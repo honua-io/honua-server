@@ -63,6 +63,9 @@ public sealed class DuckDbSqlFilterTranslatorTests
     [InlineData(2227, 1200d / 3937d)]
     [InlineData(2229, 1200d / 3937d)]
     [InlineData(2223, 0.3048d)]
+    [InlineData(3089, 1200d / 3937d)]
+    [InlineData(3365, 1200d / 3937d)]
+    [InlineData(3417, 1200d / 3937d)]
     public void Translate_DWithin_DistanceInMetersOnFootProjectedSrid_ScalesDistanceToLayerLinearUnits(int srid, double metersPerUnit)
     {
         var filter = new SpatialDistancePredicate(
@@ -79,6 +82,40 @@ public sealed class DuckDbSqlFilterTranslatorTests
         Assert.Equal("ST_DWithin(\"geometry\", ST_GeomFromWKB($1), $2)", result.Sql);
         var boundDistance = Assert.IsType<double>(result.Parameters[1]);
         Assert.Equal(100.0 / metersPerUnit, boundDistance, precision: 9);
+    }
+
+    [Fact]
+    public void Translate_DWithin_DistanceInMetersOnMetreProjectedSrid3465_DoesNotScaleToFeet()
+    {
+        var filter = new SpatialDistancePredicate(
+            SpatialOperator.DWithin,
+            new PropertyReference("geometry"),
+            new GeometryLiteral(CreatePointWkb(500000, 3500000), 3465, "POINT"),
+            new Literal(100.0, LiteralType.Number))
+        {
+            DistanceInMeters = true,
+        };
+
+        var result = new DuckDbSqlFilterTranslator().Translate(filter, CreateProjectedResource(3465));
+
+        Assert.Equal("ST_DWithin(\"geometry\", ST_GeomFromWKB($1), $2)", result.Sql);
+        Assert.Equal(100.0, Assert.IsType<double>(result.Parameters[1]), precision: 9);
+    }
+
+    [Fact]
+    public void Translate_DWithin_DistanceInMetersOnUnknownProjectedSrid_ThrowsNotSupported()
+    {
+        var filter = new SpatialDistancePredicate(
+            SpatialOperator.DWithin,
+            new PropertyReference("geometry"),
+            new GeometryLiteral(CreatePointWkb(500000, 3500000), 999999, "POINT"),
+            new Literal(100.0, LiteralType.Number))
+        {
+            DistanceInMeters = true,
+        };
+
+        Assert.Throws<NotSupportedException>(
+            () => new DuckDbSqlFilterTranslator().Translate(filter, CreateProjectedResource(999999)));
     }
 
     private static MetadataV2Object CreateProjectedResource(int srid)

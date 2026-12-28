@@ -74,7 +74,8 @@ public sealed class WmsCapabilitiesExtentFailureTests
         var content = await response.Content.ReadAsStringAsync();
 
         Assert.True(response.StatusCode == HttpStatusCode.OK, content);
-        Assert.Equal(["healthy_extent"], LayerTitles(content));
+        // Style read failures degrade gracefully (skipping only legend sizing) so the layer stays advertised.
+        Assert.Equal(["healthy_extent", "projected_extent"], LayerTitles(content));
         Assert.DoesNotContain("private style failure details", content, StringComparison.Ordinal);
         await styles.Received().GetLayerStyleAsync(2, Arg.Any<CancellationToken>());
     }

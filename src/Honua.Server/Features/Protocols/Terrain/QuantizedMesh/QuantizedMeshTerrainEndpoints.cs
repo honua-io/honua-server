@@ -9,6 +9,7 @@ using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Raster;
+using Honua.Infrastructure.Scene;
 using Honua.Infrastructure.SharedCaching;
 using Honua.Scene.Terrain;
 using Honua.ServiceDefaults;
@@ -31,6 +32,7 @@ internal static class QuantizedMeshTerrainEndpoints
             .WithSummary("Get Cesium quantized-mesh-1.0 layer.json metadata for a raster dataset")
             .WithDescription("Returns Cesium quantized-mesh-1.0 layer.json metadata with TMS geographic tile ranges and cross-format links")
             .WithTags("Terrain")
+            .WithMetadata(new SceneDeliverySurfaceMetadata(SceneDeliverySurface.Terrain))
             .CacheOutput("TerrainMetadata")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .WithETag()
@@ -46,6 +48,7 @@ internal static class QuantizedMeshTerrainEndpoints
             .WithSummary("Get a Cesium quantized-mesh-1.0 elevation tile")
             .WithDescription("Returns a gzipped quantized-mesh-1.0 binary tile with optional OctEncodedVertexNormals extension")
             .WithTags("Terrain")
+            .WithMetadata(new SceneDeliverySurfaceMetadata(SceneDeliverySurface.Terrain))
             .CacheOutput("TerrainQuantizedMeshTile")
             .WithSharedCacheClass(ResponseCacheClass.Tile)
             .Produces(StatusCodes.Status200OK, contentType: QuantizedMeshTileWriter.MediaType)
@@ -160,6 +163,14 @@ internal static class QuantizedMeshTerrainEndpoints
             }
 
             activity?.SetTag("honua.output.bytes", payload.Length);
+            var isProtected = resource.AccessPolicy?.AllowAnonymous == false;
+            SceneDeliveryMetrics.RecordCacheResponse(
+                SceneCacheSurface.Terrain,
+                isProtected ? SceneCacheOutcome.Bypass : SceneCacheOutcome.Miss);
+            SceneDeliveryMetrics.RecordEgressBytes(
+                SceneDeliverySurface.Terrain,
+                isProtected ? SceneAccessTier.Protected : SceneAccessTier.Public,
+                payload.Length);
             context.Response.Headers.ContentEncoding = GzipEncoding;
             var contentType = includeNormals ? NormalsContentType : QuantizedMeshTileWriter.MediaType;
             return Results.Bytes(payload, contentType);

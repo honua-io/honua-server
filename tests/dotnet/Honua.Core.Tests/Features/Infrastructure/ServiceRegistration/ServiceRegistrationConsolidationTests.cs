@@ -45,6 +45,52 @@ public class ServiceRegistrationConsolidationTests
         Assert.NotNull(dictionaryPool);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void ServiceRegistrationPatterns_StringBuilderPool_ClearsAndCapsCapacityOnReturn()
+    {
+        var services = new ServiceCollection();
+        services.AddPerformanceOptimizedObjectPools();
+        using var serviceProvider = services.BuildServiceProvider();
+        var pool = serviceProvider.GetRequiredService<Microsoft.Extensions.ObjectPool.ObjectPool<System.Text.StringBuilder>>();
+
+        var first = pool.Get();
+        first.Append("tenant-sensitive-payload");
+        pool.Return(first);
+
+        var reused = pool.Get();
+        Assert.Equal(0, reused.Length);
+
+        reused.Append('x', 10_000);
+        pool.Return(reused);
+
+        var afterOversized = pool.Get();
+        Assert.NotSame(reused, afterOversized);
+        Assert.True(afterOversized.Capacity <= 4096);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void DictionaryPooledObjectPolicy_ClearsAndRejectsOversizedCapacity()
+    {
+        var policy = new DictionaryPooledObjectPolicy { MaximumRetainedCapacity = 32 };
+
+        var small = policy.Create();
+        small["k"] = "v";
+        Assert.True(policy.Return(small));
+        Assert.Empty(small);
+
+        var oversized = policy.Create();
+        for (var i = 0; i < 64; i++)
+        {
+            oversized[$"k{i}"] = i;
+        }
+
+        // Clearing before returning must not bypass the retained capacity check.
+        oversized.Clear();
+        Assert.False(policy.Return(oversized));
+    }
+
     // Test interfaces and implementations
     public interface ITestService { }
 

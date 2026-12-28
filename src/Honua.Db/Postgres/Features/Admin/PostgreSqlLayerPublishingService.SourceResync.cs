@@ -46,11 +46,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private async Task<TableInfo> RequireSourceTableAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
         var layer = refresh.Layers[0];
-        return await ResolveTableInfoAsync(refresh.ConnectionString, layer.Schema, layer.Table, cancellationToken).ConfigureAwait(false)
-            ?? throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation,
-                $"Layer '{layer.LayerName}' cannot be refreshed: its source table '{layer.Schema}.{layer.Table}' no longer exists "
-                    + "or has no geometry column. Restore the table or delete the layer.");
+        var table = string.IsNullOrWhiteSpace(layer.GeometryColumn)
+            ? await ResolveTableInfoForValidationAsync(refresh.ConnectionString, layer.Schema, layer.Table, cancellationToken)
+                .ConfigureAwait(false)
+            : await ResolveTableInfoAsync(refresh.ConnectionString, layer.Schema, layer.Table, cancellationToken)
+                .ConfigureAwait(false);
+        return table ?? throw new LayerPublishingException(
+            LayerPublishingErrorKind.Validation,
+            $"Layer '{layer.LayerName}' cannot be refreshed: its source table '{layer.Schema}.{layer.Table}' no longer exists "
+                + (string.IsNullOrWhiteSpace(layer.GeometryColumn)
+                    ? ". Restore the table or delete the layer."
+                    : "or has no geometry column. Restore the table or delete the layer."));
     }
 
     private async Task<List<PublishedField>> ReadPublishedFieldsAsync(

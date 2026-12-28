@@ -8,6 +8,7 @@ using FluentAssertions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Maps;
 
@@ -109,6 +110,12 @@ public sealed class OgcMapsErrorHandlingTests(WebAppFixture fixture) : IClassFix
             $"/ogc/maps/collections/{TestLayerId}/map?bbox=-180,-90,180,90&transparent=true&f=png");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        using var bitmap = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync());
+        bitmap.Should().NotBeNull();
+        bitmap.Width.Should().Be(256);
+        bitmap.Height.Should().Be(128);
+        bitmap.GetPixel(0, 0).Alpha.Should().Be(0, "transparent=true must leave uncovered background pixels fully transparent");
     }
 
     [IntegrationTest]

@@ -83,6 +83,7 @@ internal static partial class SceneEndpoints
             Context = context,
             Scene = scene,
             AssetPath = scene.TilesetFileName,
+            Surface = SceneDeliverySurface.Copc,
             Caching = new SceneResponseCaching(cacheOptions.Value.SceneTileAsset, tokenTransport),
         };
         var asset = await FindOriginAssetAsync(request, cancellationToken).ConfigureAwait(false);

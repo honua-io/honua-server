@@ -70,6 +70,84 @@
       "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
     },
     {
+      "instrument": "honua_scene_job_peak_scratch_bytes",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "honua_scene_job_peak_scratch_bytes_bucket",
+        "honua_scene_job_peak_scratch_bytes_count",
+        "honua_scene_job_peak_scratch_bytes_sum"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_validation_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_validation_total"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_validation_duration_ms",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "honua_scene_validation_duration_ms_bucket",
+        "honua_scene_validation_duration_ms_count",
+        "honua_scene_validation_duration_ms_sum"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_tiling_cpu_ms",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "honua_scene_tiling_cpu_ms_bucket",
+        "honua_scene_tiling_cpu_ms_count",
+        "honua_scene_tiling_cpu_ms_sum"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_origin_requests_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_origin_requests_total"
+      ],
+      "source": "src/Honua.Scene/Assets/SceneDeliveryMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_origin_bytes_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_origin_bytes_total"
+      ],
+      "source": "src/Honua.Scene/Assets/SceneDeliveryMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_egress_bytes_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_egress_bytes_total"
+      ],
+      "source": "src/Honua.Scene/Assets/SceneDeliveryMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_cache_responses_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_cache_responses_total"
+      ],
+      "source": "src/Honua.Scene/Assets/SceneDeliveryMetrics.cs"
+    },
+    {
       "instrument": "honua_scene_source_bytes_total",
       "kind": "Counter",
       "unit": null,
@@ -1565,6 +1643,60 @@
         "raster_artifact_size_bytes_count",
         "raster_artifact_size_bytes_sum"
       ],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.batch.attempts",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_batch_attempts_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.batch.estimated.cost",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_batch_estimated_cost_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.batch.requested.gpus",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "raster_batch_requested_gpus_bucket",
+        "raster_batch_requested_gpus_count",
+        "raster_batch_requested_gpus_sum"
+      ],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.batch.requested.memory",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "raster_batch_requested_memory_bucket",
+        "raster_batch_requested_memory_count",
+        "raster_batch_requested_memory_sum"
+      ],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.batch.requested.vcpus",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "raster_batch_requested_vcpus_bucket",
+        "raster_batch_requested_vcpus_count",
+        "raster_batch_requested_vcpus_sum"
+      ],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.batch.status.transitions",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_batch_status_transitions_total"],
       "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
     },
     {

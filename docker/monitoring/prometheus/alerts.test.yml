@@ -110,3 +110,39 @@ tests:
         summary: Raster outputs are far larger than usual
         description: local raster executions of the last hour published 2GiB each on average, more than ten times the average of the previous days.
         runbook_url: https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts
+
+- name: Batch spend below budget stays silent; crossing warning and critical thresholds fires after hold
+  interval: 1m
+  input_series:
+  - series: raster_batch_estimated_cost_total{placement="batch",backend_family="aws-batch",pricing_model="on-demand",batch_status="succeeded",outcome="succeeded"}
+    values: 0x10 60x15 210x15
+  - series: raster_batch_estimated_cost_total{placement="batch",backend_family="aws-batch",pricing_model="spot",batch_status="succeeded",outcome="succeeded"}
+    values: 0x10 10x30
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: HonuaRasterBatchBudgetWarning
+    exp_alerts: []
+  - eval_time: 16m
+    alertname: HonuaRasterBatchBudgetWarning
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        placement: batch
+        pricing_model: on-demand
+      exp_annotations:
+        summary: AWS Batch raster spend is approaching budget
+        description: Estimated AWS Batch on-demand raster spend over the last 24h reached $60.00.
+        runbook_url: https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts
+  - eval_time: 16m
+    alertname: HonuaRasterBatchBudgetExceeded
+    exp_alerts: []
+  - eval_time: 33m
+    alertname: HonuaRasterBatchBudgetExceeded
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        placement: batch
+      exp_annotations:
+        summary: AWS Batch raster spend exceeded daily budget
+        description: Estimated AWS Batch raster spend over the last 24h reached $220.00, exceeding the $200 daily budget.
+        runbook_url: https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts

@@ -1202,14 +1202,12 @@ public sealed class SpatialAnalyticsRestTests : IClassFixture<SpatialAnalyticsRe
         using var doc = JsonDocument.Parse(content);
         var features = doc.RootElement.GetProperty("features");
 
-        // Per-feature mode emits one row per source feature, so the filter should
-        // bound the response to at most the two requested objectids.
-        features.GetArrayLength().Should().BeLessThanOrEqualTo(2);
-        foreach (var feature in features.EnumerateArray())
-        {
-            var objectId = feature.GetProperty("properties").GetProperty("objectId").GetInt64();
-            objectId.Should().BeOneOf(1L, 5L);
-        }
+        // Per-feature mode emits one row per matching source feature, so filtering to {1, 5}
+        // must return exactly objectids 1 and 5 (neither dropped, no extras).
+        var returnedObjectIds = features.EnumerateArray()
+            .Select(feature => feature.GetProperty("properties").GetProperty("objectId").GetInt64())
+            .ToArray();
+        returnedObjectIds.Should().BeEquivalentTo([1L, 5L]);
     }
 
     [IntegrationTest]
