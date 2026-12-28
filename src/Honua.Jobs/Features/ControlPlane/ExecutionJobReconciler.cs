@@ -367,12 +367,15 @@ internal sealed partial class ExecutionJobReconciler(
         var newError = observation.Status == ExecutionJobStatus.Failed
             ? observation.Message ?? job.ErrorMessage
             : job.ErrorMessage;
+        var newRasterExecutionJson = RasterBatchSummaryMerger.Merge(
+            job.RasterExecutionJson, observation.Status, observation.BatchTelemetry);
 
         if (newAttemptCount == job.AttemptCount && observation.Status == job.Status &&
             string.Equals(newProviderOpId, job.ProviderOperationId, StringComparison.Ordinal) &&
             Math.Abs((newPercent ?? 0d) - (job.PercentComplete ?? 0d)) < 0.0001 &&
             string.Equals(newPhase, job.CurrentPhase, StringComparison.Ordinal) &&
-            string.Equals(newError, job.ErrorMessage, StringComparison.Ordinal))
+            string.Equals(newError, job.ErrorMessage, StringComparison.Ordinal) &&
+            string.Equals(newRasterExecutionJson, job.RasterExecutionJson, StringComparison.Ordinal))
         {
             return job;
         }
@@ -385,6 +388,7 @@ internal sealed partial class ExecutionJobReconciler(
             UpdatedAt = now,
             CompletedAt = observation.Status.IsTerminal() ? now : job.CompletedAt,
             ProviderOperationId = newProviderOpId,
+            RasterExecutionJson = newRasterExecutionJson,
             PercentComplete = newPercent,
             CurrentPhase = newPhase,
             ErrorMessage = newError,
@@ -445,7 +449,9 @@ internal sealed partial class ExecutionJobReconciler(
             UpdatedAt = now,
             CompletedAt = null,
             ProviderOperationId = null,
-            RasterExecutionJson = null,
+            RasterExecutionJson = observation.BatchTelemetry is null
+                ? null
+                : RasterBatchSummaryMerger.Merge(job.RasterExecutionJson, ExecutionJobStatus.Failed, observation.BatchTelemetry),
             PercentComplete = null,
             CurrentPhase = $"Retrying (attempt {job.AttemptCount + 1}/{retryPolicy.MaxAttempts})",
             ErrorMessage = observation.Message,

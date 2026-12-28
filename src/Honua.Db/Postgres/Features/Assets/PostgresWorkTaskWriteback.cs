@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Assets;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.FeatureStore;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -34,6 +35,7 @@ internal sealed class PostgresWorkTaskWriteback(PostgresFeatureStoreRefactored f
             : AssetCommandResult.VersionConflict(completion.Command.CommandId, reader.GetInt64(0), "profile");
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<(AssetCommandResult? Failure, FeatureEditResult? EditResult)> ApplyAsync(
         NpgsqlTransaction transaction, WorkTaskAssetWriteback? plan, CancellationToken cancellationToken)
     {

@@ -635,52 +635,58 @@ internal static partial class ProcessPlanValidator
         }
 
         var i = 0;
+        var parenDepth = 0;
         var referencedAny = false;
         while (i < expr.Length)
         {
             var c = expr[i];
+            if (c is '(' or ')')
+            {
+                var parenUpdate = UpdateParenDepth(c, i, parenDepth);
+                if (parenUpdate.Error is not null)
+                {
+                    error = parenUpdate.Error;
+                    return false;
+                }
+
+                parenDepth = parenUpdate.Depth;
+                i++;
+                continue;
+            }
+
             if (char.IsWhiteSpace(c) || IsAllowedMapAlgebraSymbol(c))
             {
                 i++;
                 continue;
             }
 
-            if (char.IsDigit(c) || c == '.')
+            if (char.IsAsciiDigit(c) || c == '.')
             {
-                while (i < expr.Length && (char.IsDigit(expr[i]) || expr[i] is '.' or 'e' or 'E'))
-                {
-                    i++;
-                }
+                i = SkipMapAlgebraNumber(expr, i);
                 continue;
             }
 
             if (char.IsAsciiLetter(c))
             {
-                var start = i;
-                while (i < expr.Length && char.IsAsciiLetterOrDigit(expr[i]))
+                var scan = ConsumeMapAlgebraIdentifier(expr, bandCount, i);
+                if (scan.Error is not null || scan.Kind == IdentifierKind.Invalid)
                 {
-                    i++;
+                    error = scan.Error ?? "contains a disallowed identifier";
+                    return false;
                 }
-                var identifier = expr[start..i];
-                if (identifier.Length == 1 && identifier[0] is >= 'A' and <= 'Z')
-                {
-                    if (identifier[0] - 'A' >= bandCount)
-                    {
-                        error = $"references band variable '{identifier}' but only {bandCount} source raster(s) were supplied";
-                        return false;
-                    }
-                    referencedAny = true;
-                    continue;
-                }
-                if (MapAlgebraFunctions.Contains(identifier))
-                {
-                    continue;
-                }
-                error = $"contains a disallowed identifier '{identifier}'";
-                return false;
+
+                i = scan.NextIndex;
+                referencedAny |= scan.Kind == IdentifierKind.BandVariable;
+                continue;
             }
 
             error = $"contains a disallowed character '{c}'";
+            return false;
+        }
+
+        if (parenDepth != 0)
+        {
+            error = "contains an unclosed '('";
             return false;
         }
 

@@ -75,8 +75,6 @@ public sealed partial class RuntimeDdlGovernanceTests
                 new(RuntimeDdlCategory.RoutingShadow, 12, "NetworkTopologyShadowTopologyBuilder owns attempt-scoped shadow tables, their indexes (including the geography index that nearest-vertex snapping reads) and failure cleanup."),
             ["src/Honua.Routing/Features/Routing/Providers/PostgresNetworkTopologyRebuildStore.cs"] =
                 new(RuntimeDdlCategory.RoutingShadow, 2, "PostgresNetworkTopologyRebuildStore owns terminal cleanup of attempt-scoped shadow tables."),
-            ["src/Honua.Routing/Features/Routing/Providers/PostgresNetworkTopologyPromotionStore.cs"] =
-                new(RuntimeDdlCategory.RoutingShadow, 2, "PostgresNetworkTopologyPromotionStore owns trigger suspension/re-enable in the promotion transaction."),
             ["src/Honua.Db/Postgres/Features/AuditLog/PostgresAuditLogRetentionPruner.cs"] =
                 new(RuntimeDdlCategory.RetentionMaintenance, 2, "PostgresAuditLogRetentionPruner owns rule suspension/re-enable in its audited retention transaction."),
             ["src/Honua.Db/DuckDB/Features/Infrastructure/DuckDBExternalSourceSql.cs"] =

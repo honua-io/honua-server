@@ -9,7 +9,7 @@ using Honua.Core.Features.Raster.Multidimensional.Domain;
 namespace Honua.Core.Features.Raster.Multidimensional.Services;
 
 // This structure pass leaves extent and resolution unset, so those values are filled from a gdalinfo -json pass over the same source.
-public static class GdalInfoCoverageEnricher
+public static partial class GdalInfoCoverageEnricher
 {
     public static MultidimensionalCoverageMetadata Enrich(
         MultidimensionalCoverageMetadata baseMetadata,
@@ -409,13 +409,20 @@ public static class GdalInfoCoverageEnricher
 
     private static bool TryParseEpoch(string text, out DateTimeOffset epoch)
     {
-        // CF epochs look like "2026-01-01 00:00:00", "2026-01-01", or ISO-8601.
+        // Zero-pad 1..3-digit years so CF epochs like "1-1-1" parse as year 0001 instead of .NET's TwoDigitYearMax (2001).
+        var normalized = ShortYearCfEpoch().Replace(text, static match =>
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"{int.Parse(match.Groups[1].ValueSpan, CultureInfo.InvariantCulture):D4}-{int.Parse(match.Groups[2].ValueSpan, CultureInfo.InvariantCulture):D2}-{int.Parse(match.Groups[3].ValueSpan, CultureInfo.InvariantCulture):D2}{match.Groups[4].Value}"));
         return DateTimeOffset.TryParse(
-            text,
+            normalized,
             CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
             out epoch);
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(\d{1,3})-(\d{1,2})-(\d{1,2})(.*)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex ShortYearCfEpoch();
 
     private static bool TryUnitToSeconds(string unit, out double secondsPerUnit)
     {

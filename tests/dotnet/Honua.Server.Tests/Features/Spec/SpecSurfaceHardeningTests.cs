@@ -154,7 +154,13 @@ public sealed class SpecSurfaceHardeningTests(SpecSurfaceHardeningTests.GatedHos
             var body = await response.Content.ReadAsStringAsync();
 
             response.StatusCode.Should().BeOneOf([HttpStatusCode.BadRequest, HttpStatusCode.NotFound], payload);
-            body.Should().NotContain("root:", payload);
+            body.Should().NotContain("root:", payload)
+                .And.NotContain("StackTrace", payload)
+                .And.NotContain("System.", payload);
+            if (response.StatusCode == HttpStatusCode.BadRequest)
+            {
+                response.Content.Headers.ContentType?.MediaType.Should().BeOneOf("application/json", "application/problem+json");
+            }
             response.Headers.Contains("X-Spec-Content-Hash").Should().BeFalse(payload);
         }
     }

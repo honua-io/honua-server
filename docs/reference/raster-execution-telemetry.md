@@ -13,8 +13,8 @@ records metrics from it, and describes it in a trace span.
 
 | Output | Source | How to read it |
 | --- | --- | --- |
-| Job summary | Worker, stored with the job | `rasterExecution` in `GET /api/v1/admin/jobs/{jobId}`, under the same access rules as the rest of the job |
-| `raster_execution_queue_age` | Server | The server's `/metrics` |
+| Job summary | Worker and server control plane, stored with the job | `rasterExecution` in `GET /api/v1/admin/jobs/{jobId}`, under the same access rules as the rest of the job |
+| `raster_execution_queue_age`, `raster_batch_*` | Server | The server's `/metrics` |
 | Every other `raster_*` series | Long-running worker | Pushed over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set on the worker |
 | `raster.execution.run` span | Any worker | Pushed over OTLP; linked to the trace of the request that submitted the job. Its parent, `honua.controlplane.execution.run`, covers every job kind |
 
@@ -39,6 +39,10 @@ appear once and never increase, so no rate could be computed from them.
 | `raster_artifact_size_bytes` | histogram | `placement`, `backend_family`, `outcome` | Output bytes per attempt |
 | `raster_worker_peak_rss`, `raster_worker_peak_scratch` | histogram | `placement`, `backend_family`, `outcome` | Peak resident memory of the largest native tool process, and peak scratch use, per attempt |
 | `raster_worker_scratch_available_ratio` | gauge | none | Free share of the scratch volume, from 0 to 1 |
+| `raster_batch_requested_vcpus`, `raster_batch_requested_memory`, `raster_batch_requested_gpus` | histogram | `placement`, `backend_family`, `pricing_model`, `batch_status`, `outcome` | Requested AWS Batch vCPUs, memory bytes, and GPUs per submitted attempt |
+| `raster_batch_attempts_total` | counter | `placement`, `backend_family`, `pricing_model`, `batch_status`, `outcome` | AWS Batch raster execution attempts submitted |
+| `raster_batch_status_transitions_total` | counter | `placement`, `backend_family`, `pricing_model`, `batch_status`, `outcome` | AWS Batch raster job status transitions observed by the reconciler |
+| `raster_batch_estimated_cost_total` | counter | `placement`, `backend_family`, `pricing_model`, `batch_status`, `outcome` | Approximate attributable AWS Batch raster compute cost (allocation estimate, not invoice billing) |
 
 `placement` is `local` or `batch`. The native worker also runs vector and point-cloud jobs, and
 these series count them too.
@@ -54,6 +58,12 @@ It is `0` when the worker saw neither.
 
 `actual` holds what was measured: cells and bytes, artifact-store requests, failures and
 seconds, peak memory and scratch, and the seconds of each phase.
+
+`batch` holds AWS Batch requested resources (`requestedVcpus`, `requestedMemoryBytes`,
+`requestedGpuCount`, `requestedScratchBytes`), observed attempts and status, observed run
+seconds, and an explicitly approximate allocation cost (`estimatedCost`, `currencyCode`,
+`pricingModel`, `pricingVersion`, `pricedAt`) computed from `ControlPlane:AwsBatch:Pricing`
+rates. `estimatedCost` is an operator budget estimate and is not cloud invoice reconciliation.
 
 A missing value was not observed. It never stands for zero. These are not observed today:
 

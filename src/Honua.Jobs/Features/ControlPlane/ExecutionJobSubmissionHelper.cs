@@ -4,6 +4,7 @@
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Abstractions;
 
 namespace Honua.ControlPlane;
@@ -145,6 +146,8 @@ internal static partial class ExecutionJobSubmissionHelper
             UpdatedAt = now,
             CompletedAt = submission.Status.IsTerminal() ? now : provisioning.CompletedAt,
             ProviderOperationId = submission.ProviderOperationId ?? provisioning.ProviderOperationId,
+            RasterExecutionJson = RasterBatchSummaryMerger.Merge(
+                provisioning.RasterExecutionJson, submission.Status, submission.BatchTelemetry),
             CurrentPhase = submission.Message ?? provisioning.CurrentPhase,
             ErrorMessage = submission.Status == ExecutionJobStatus.Failed
                 ? submission.Message ?? provisioning.ErrorMessage
@@ -180,6 +183,10 @@ internal static partial class ExecutionJobSubmissionHelper
         }
 
         ControlPlaneTelemetry.RecordExecutionTransition(provisioning, updated);
+        if (submission.BatchTelemetry is { } batchTelemetry)
+        {
+            RasterExecutionMetrics.RecordBatchSubmission(batchTelemetry);
+        }
 
         await BridgeTerminalSubmissionProgressAsync(progressStore, updated, progressRetention, logger, cancellationToken)
             .ConfigureAwait(false);
@@ -297,6 +304,8 @@ internal static partial class ExecutionJobSubmissionHelper
             {
                 Spec = mergedSpec,
                 ProviderOperationId = mergedProviderId,
+                RasterExecutionJson = RasterBatchSummaryMerger.Merge(
+                    current.RasterExecutionJson, submission.Status, submission.BatchTelemetry),
                 AttemptCount = mergedAttemptCount,
                 NextRetryAt = null,
                 UpdatedAt = DateTimeOffset.UtcNow
@@ -304,6 +313,11 @@ internal static partial class ExecutionJobSubmissionHelper
 
             if (await jobStore.TrySetAsync(merged, cancellationToken: cancellationToken).ConfigureAwait(false))
             {
+                if (submission.BatchTelemetry is { } batchTelemetry)
+                {
+                    RasterExecutionMetrics.RecordBatchSubmission(batchTelemetry);
+                }
+
                 return merged;
             }
         }

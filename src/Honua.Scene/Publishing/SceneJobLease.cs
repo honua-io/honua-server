@@ -2,8 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.Generation;
+using Honua.Core.Features.Scene.PointCloud;
 using Honua.Infrastructure.StagedUploads;
 
 namespace Honua.Infrastructure.Scene;
@@ -20,6 +22,11 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
     private SceneUsageTotal? _outputRemaining;
     private Func<Task<SceneUsageTotal>>? _deleteUploadedOutput;
     private int _closed;
+    private int _validationRecorded;
+    private long _peakScratchBytes;
+    private bool _observedScratch;
+    private double _tilingCpuMs;
+    private bool _measuredTiling;
 
     public Guid JobId { get; } = Guid.NewGuid();
 
@@ -90,6 +97,99 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
         SceneJobMetrics.RecordStarted(_source.Kind, _source.Bytes);
     }
 
+    public T MeasureValidation<T>(Func<T> validate)
+    {
+        ArgumentNullException.ThrowIfNull(validate);
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            var result = validate();
+            RecordValidationOnce(SceneValidationOutcome.Valid, Stopwatch.GetElapsedTime(started));
+            return result;
+        }
+        catch (Exception ex) when (IsValidationFailure(ex))
+        {
+            RecordValidationOnce(SceneValidationOutcome.Invalid, Stopwatch.GetElapsedTime(started));
+            throw;
+        }
+    }
+
+    public T MeasureTiling<T>(Func<T> tile)
+    {
+        ArgumentNullException.ThrowIfNull(tile);
+        CompleteImplicitValidationIfStarted();
+        var cpuStart = ReadProcessCpuTime();
+        try
+        {
+            return tile();
+        }
+        finally
+        {
+            AccumulateTilingCpu(ReadProcessCpuTime() - cpuStart);
+        }
+    }
+
+    public async Task<T> MeasureTilingAsync<T>(Func<Task<T>> tile)
+    {
+        ArgumentNullException.ThrowIfNull(tile);
+        CompleteImplicitValidationIfStarted();
+        var cpuStart = ReadProcessCpuTime();
+        try
+        {
+            return await tile().ConfigureAwait(false);
+        }
+        finally
+        {
+            AccumulateTilingCpu(ReadProcessCpuTime() - cpuStart);
+        }
+    }
+
+    public void ObserveScratchBytes(long bytes)
+    {
+        if (bytes < 0)
+        {
+            return;
+        }
+
+        _observedScratch = true;
+        while (true)
+        {
+            var current = Volatile.Read(ref _peakScratchBytes);
+            if (bytes <= current)
+            {
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref _peakScratchBytes, bytes, current) == current)
+            {
+                return;
+            }
+        }
+    }
+
+    public void ObserveScratchDirectory(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+        {
+            return;
+        }
+
+        long total = 0;
+        try
+        {
+            foreach (var file in new DirectoryInfo(directory).EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                total += file.Length;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        ObserveScratchBytes(total);
+    }
+
     public void EnsurePointCount(ulong points)
     {
         if (points > (ulong)MaxPointCount)
@@ -127,6 +227,8 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
         SceneAssetDestination destination,
         CancellationToken cancellationToken)
     {
+        CompleteImplicitValidationIfStarted();
+        ObserveScratchBytes(output.Bytes);
         SceneJobMetrics.RecordStaged(_source.Kind, output);
         EnsureOutputFits(output);
         await control.ReserveOutputAsync(
@@ -181,6 +283,21 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
     {
         control.ReleaseInstanceCapacity(_source.Bytes);
         TimeSpan? runTime = _startedAt is { } startedAt ? Stopwatch.GetElapsedTime(startedAt) : null;
+        if (runTime is { } elapsed && outcome is SceneJobOutcome.Failed or SceneJobOutcome.LimitExceeded)
+        {
+            RecordValidationOnce(SceneValidationOutcome.Invalid, elapsed);
+        }
+
+        if (_measuredTiling)
+        {
+            SceneJobMetrics.RecordTilingCpu(_source.Kind, _tilingCpuMs);
+        }
+
+        if (_observedScratch)
+        {
+            SceneJobMetrics.RecordPeakScratch(_source.Kind, Volatile.Read(ref _peakScratchBytes));
+        }
+
         SceneJobMetrics.RecordFinished(_source.Kind, outcome, runTime);
         if (outcome == SceneJobOutcome.Published && _reservedOutput is { } output)
         {
@@ -203,6 +320,47 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
 
     private SceneLimitExceededException Refuse(SceneLimit limit, long maximum, long? requested)
         => control.Refuse(_source.Kind, new SceneLimitDiagnostic(limit, maximum, requested));
+
+    private void CompleteImplicitValidationIfStarted()
+    {
+        if (_startedAt is { } startedAt)
+        {
+            RecordValidationOnce(SceneValidationOutcome.Valid, Stopwatch.GetElapsedTime(startedAt));
+        }
+    }
+
+    private void RecordValidationOnce(SceneValidationOutcome outcome, TimeSpan duration)
+    {
+        if (Interlocked.Exchange(ref _validationRecorded, 1) == 0)
+        {
+            SceneJobMetrics.RecordValidation(_source.Kind, outcome, duration);
+        }
+    }
+
+    private void AccumulateTilingCpu(TimeSpan delta)
+    {
+        _measuredTiling = true;
+        if (delta > TimeSpan.Zero)
+        {
+            _tilingCpuMs += delta.TotalMilliseconds;
+        }
+    }
+
+    private static bool IsValidationFailure(Exception exception)
+        => exception is ValidationException or LasFormatException or ArgumentException or InvalidDataException or SceneLimitExceededException;
+
+    private static TimeSpan ReadProcessCpuTime()
+    {
+        try
+        {
+            using var process = Process.GetCurrentProcess();
+            return process.TotalProcessorTime;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or PlatformNotSupportedException or NotSupportedException)
+        {
+            return TimeSpan.Zero;
+        }
+    }
 }
 
 internal readonly record struct SceneAssetDestination(string AssetRoot, string? StoragePrefix);

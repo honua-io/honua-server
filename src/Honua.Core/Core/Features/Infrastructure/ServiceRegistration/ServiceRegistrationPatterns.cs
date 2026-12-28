@@ -15,7 +15,7 @@ public static class ServiceRegistrationPatterns
         var poolProvider = new DefaultObjectPoolProvider();
 
         services.TryAddSingleton<ObjectPool<System.Text.StringBuilder>>(provider =>
-            poolProvider.Create(new DefaultPooledObjectPolicy<System.Text.StringBuilder>()));
+            poolProvider.Create(new StringBuilderPooledObjectPolicy()));
 
         services.TryAddSingleton<ObjectPool<Dictionary<string, object?>>>(provider =>
             poolProvider.Create(new DictionaryPooledObjectPolicy()));
@@ -45,18 +45,16 @@ public static class ServiceRegistrationPatterns
 
 public class DictionaryPooledObjectPolicy : PooledObjectPolicy<Dictionary<string, object?>>
 {
+    public const int DefaultMaximumRetainedCapacity = 256;
+
+    public int MaximumRetainedCapacity { get; set; } = DefaultMaximumRetainedCapacity;
+
     public override Dictionary<string, object?> Create() => new(StringComparer.OrdinalIgnoreCase);
 
     public override bool Return(Dictionary<string, object?> obj)
     {
+        var retain = obj.Capacity <= MaximumRetainedCapacity && obj.Count <= MaximumRetainedCapacity;
         obj.Clear();
-        return true;
+        return retain;
     }
-}
-
-public class DefaultPooledObjectPolicy<T> : PooledObjectPolicy<T> where T : class, new()
-{
-    public override T Create() => new();
-
-    public override bool Return(T obj) => true;
 }

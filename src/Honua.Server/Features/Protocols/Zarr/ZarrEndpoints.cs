@@ -329,11 +329,47 @@ internal static class ZarrEndpoints
         var metadata = await extractor
             .ReadMetadataAsync(reader, registration.Bucket, registration.RootPath, cancellationToken)
             .ConfigureAwait(false);
+        metadata = PreserveDerivedAxes(registration.Metadata, metadata);
         await store.UpdateMetadataAsync(registration.Id, metadata, cancellationToken).ConfigureAwait(false);
         ZarrLog.MetadataScanCompleted(scan.Logger, registration.Id, metadata.Arrays.Length, metadata.Srid);
 
         return await store.GetAsync(registration.Id, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Zarr registration {registration.Id} was removed during refresh.");
+    }
+
+    // Derived Zarr stores carry their level/vertical axis only in registered metadata, so refresh preserves matching axes.
+    internal static ZarrStoreMetadata PreserveDerivedAxes(ZarrStoreMetadata? previous, ZarrStoreMetadata refreshed)
+    {
+        if (previous?.Axes is not { Length: > 0 } priorAxes)
+        {
+            return refreshed;
+        }
+
+        var primary = refreshed.Arrays.FirstOrDefault(array =>
+            string.Equals(array.Name, refreshed.PrimaryVariable, StringComparison.Ordinal))
+            ?? refreshed.Arrays.FirstOrDefault();
+        if (primary is null)
+        {
+            return refreshed;
+        }
+
+        var merged = new List<ZarrAxis>(refreshed.Axes);
+        foreach (var axis in priorAxes)
+        {
+            if (merged.Any(existing => string.Equals(existing.Name, axis.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            var dimIndex = Array.FindIndex(primary.DimensionNames, name =>
+                string.Equals(name, axis.Name, StringComparison.OrdinalIgnoreCase));
+            if (dimIndex >= 0 && dimIndex < primary.Shape.Length && primary.Shape[dimIndex] == axis.Count)
+            {
+                merged.Add(axis);
+            }
+        }
+
+        return merged.Count == refreshed.Axes.Length ? refreshed : refreshed with { Axes = [.. merged] };
     }
 
     private sealed record ZarrRefreshScan

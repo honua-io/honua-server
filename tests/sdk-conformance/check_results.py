@@ -22,7 +22,7 @@ from typing import Any, Iterator
 
 from assertions import ScenarioRun, checks_in, failures
 from cases import SDKS, TIERS, Case, Combination, Suite, cases_for, count_problems, is_required, label
-from json_schema import load_json, schema_errors
+from json_schema import canonical, load_json, schema_errors
 
 SUITE_DIR = Path(__file__).resolve().parent
 LONGEST_GAP = timedelta(days=30)
@@ -43,6 +43,7 @@ class Problem:
     observations: frozenset[str] = frozenset()
     unanswered: frozenset[str] = frozenset()
     message: str = ""
+    observed: frozenset[tuple[str, Any]] = frozenset()
 
     def is_excused_by(self, gaps: list[dict[str, Any]]) -> bool:
         """A gap without observations excuses everything, the others together only the observations they name."""
@@ -53,9 +54,14 @@ class Problem:
 
     def _excused_names(self, gap: dict[str, Any]) -> frozenset[str]:
         named = frozenset(gap["observations"])
-        if not gap.get("onlyUnanswered"):
+        if gap.get("onlyUnanswered"):
+            return named & self.unanswered if gap.get("expectedError", "") in self.message else frozenset()
+        if "expectedValues" not in gap:
             return named
-        return named & self.unanswered if gap.get("expectedError", "") in self.message else frozenset()
+        expected = gap["expectedValues"]
+        return frozenset(
+            name for name in named
+            if name not in expected or (name, canonical(expected[name])) in self.observed)
 
 
 Outcomes = list[tuple[Case, Problem | None]]
@@ -81,7 +87,8 @@ def problem_with(case: Case, result: dict[str, Any] | None, answer_key: dict[str
             "does not satisfy " + "; ".join(json.dumps(assertion) for assertion in broken) + failure,
             frozenset(check["actual"] for assertion in broken for check in checks_in(assertion)),
             unanswered_in(case, result),
-            message)
+            message,
+            frozenset((name, canonical(value)) for name, value in result["observations"].items()))
     if result["status"] == "failed":
         return Problem(f"reports a failure: {result.get('message', 'no reason given')}")
     return None
@@ -108,8 +115,18 @@ def date_problem(gap: dict[str, Any], today: date) -> str | None:
 def coverage_problem(gap: dict[str, Any], suite: Suite) -> str | None:
     if gap.get("onlyUnanswered") and "observations" not in gap:
         return "counts only for unanswered observations and names none"
+    if gap.get("onlyUnanswered") and "expectedError" not in gap:
+        return "counts only for unanswered observations and names no expected error"
     if "expectedError" in gap and not gap.get("onlyUnanswered"):
         return "expects an error and does not count only for unanswered observations"
+    if "expectedValues" in gap:
+        if gap.get("onlyUnanswered"):
+            return "expects values and also counts only for unanswered observations"
+        if "observations" not in gap:
+            return "expects values and names no observations"
+        outside = set(gap["expectedValues"]) - set(gap["observations"])
+        if outside:
+            return f"expects values for observations it does not name: {', '.join(sorted(outside))}"
     covered = [case for case in cases_for(suite, gap["sdk"]) if case.is_covered_by(gap)]
     if not covered:
         return "covers no combination that applies to the SDK"

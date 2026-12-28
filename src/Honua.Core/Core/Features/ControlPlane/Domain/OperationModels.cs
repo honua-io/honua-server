@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
 
 namespace Honua.Core.Features.ControlPlane.Domain;
 
@@ -757,6 +758,8 @@ public sealed record BatchComputeSubmissionResult
     public string? Message { get; init; }
 
     public IReadOnlyDictionary<string, string>? ResolvedParameters { get; init; }
+
+    public RasterBatchCostMetadata? BatchTelemetry { get; init; }
 }
 
 public sealed record BatchComputeObservation
@@ -773,4 +776,6 @@ public sealed record BatchComputeObservation
     public double? PercentComplete { get; init; }
 
     public string? Message { get; init; }
+
+    public RasterBatchCostMetadata? BatchTelemetry { get; init; }
 }
