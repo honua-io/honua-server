@@ -48,15 +48,17 @@ class GeoZarrProfileTests(unittest.TestCase):
             any("claimsConformance cannot be true while facets are incomplete" in p for p in problems),
             problems,
         )
-        all_done = _load()
-        all_done["profile"]["qualificationBoundary"]["claimsConformance"] = True
-        for facet in all_done["profile"]["requiredFacets"]:
-            facet["status"] = "implemented"
-        problems_done = validator.validate(_restamp(all_done), REPO_ROOT)
-        self.assertTrue(
-            any("conformanceCell.mode is 'proposed'" in p for p in problems_done),
-            problems_done,
-        )
+        for mode in ("proposed", "diagnostic"):
+            all_done = _load()
+            all_done["profile"]["qualificationBoundary"]["claimsConformance"] = True
+            all_done["profile"]["conformanceCell"]["mode"] = mode
+            for facet in all_done["profile"]["requiredFacets"]:
+                facet["status"] = "implemented"
+            problems_done = validator.validate(_restamp(all_done), REPO_ROOT)
+            self.assertTrue(
+                any(f"conformanceCell.mode is {mode!r}" in p for p in problems_done),
+                problems_done,
+            )
 
     def test_frozen_cng_denominator_mutation_fails_closed(self) -> None:
         doc = _load()
@@ -70,7 +72,7 @@ class GeoZarrProfileTests(unittest.TestCase):
     def test_unknown_capability_and_missing_gap_fail_closed(self) -> None:
         doc = _load()
         doc["profile"]["qualificationBoundary"]["capabilityKey"] = "raster.nope"
-        doc["profile"]["requiredFacets"][1]["currentGap"] = ""
+        doc["profile"]["requiredFacets"][0]["currentGap"] = ""
         problems = validator.validate(_restamp(doc), REPO_ROOT)
         self.assertTrue(any("unknown qualificationBoundary.capabilityKey" in p for p in problems), problems)
         self.assertTrue(any("requires currentGap" in p for p in problems), problems)

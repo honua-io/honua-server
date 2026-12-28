@@ -10,6 +10,7 @@ internal static class CloudStorageMetadata
 {
     internal const string FileNameKey = "honua-file-name";
     internal const string ExpiresAtKey = "honua-expires-at";
+    private const string EncodedFileNamePrefix = "UTF-8''";
 
     internal static Dictionary<string, string> BuildMetadata(
         ImmutableDictionary<string, string> metadata,
@@ -22,7 +23,7 @@ internal static class CloudStorageMetadata
             result[pair.Key] = pair.Value;
         }
 
-        result[FileNameKey] = fileName;
+        result[FileNameKey] = EncodeFileName(fileName);
         if (expiresAt.HasValue)
         {
             result[ExpiresAtKey] = expiresAt.Value.ToString("O", CultureInfo.InvariantCulture);
@@ -55,8 +56,46 @@ internal static class CloudStorageMetadata
     internal static string? GetFileName(IDictionary<string, string>? metadata)
     {
         return TryGetValueIgnoreCase(metadata, FileNameKey, out var value)
-            ? value
+            ? DecodeFileName(value)
             : null;
+    }
+
+    private static string EncodeFileName(string fileName)
+    {
+        if (string.IsNullOrEmpty(fileName) || !RequiresHeaderEncoding(fileName))
+        {
+            return fileName;
+        }
+
+        return EncodedFileNamePrefix + Uri.EscapeDataString(fileName);
+    }
+
+    private static string? DecodeFileName(string? value)
+    {
+        if (value is null || !value.StartsWith(EncodedFileNamePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return value;
+        }
+
+        return Uri.UnescapeDataString(value[EncodedFileNamePrefix.Length..]);
+    }
+
+    private static bool RequiresHeaderEncoding(string value)
+    {
+        if (value.StartsWith(EncodedFileNamePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        foreach (var ch in value)
+        {
+            if (ch < 0x20 || ch > 0x7E)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal static DateTimeOffset? GetExpiresAt(IDictionary<string, string>? metadata)
