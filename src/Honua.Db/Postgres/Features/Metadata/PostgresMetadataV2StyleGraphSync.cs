@@ -4,6 +4,7 @@
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
+using Honua.Core.Features.Styling.Domain;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Db.Postgres.Features.Metadata;
@@ -31,9 +32,50 @@ internal sealed class PostgresMetadataV2StyleGraphSync : IMetadataV2StyleGraphSy
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    private const int MaxConcurrencyRetries = 3;
+
+    private enum SyncAttemptStatus
+    {
+        Saved,
+        ValidationFailed,
+        Conflict,
+    }
+
     public async Task SyncLayerStylesAsync(int layerId, CancellationToken cancellationToken = default)
     {
-        MetadataV2GraphSnapshot snapshot;
+        for (var attempt = 0; ; attempt++)
+        {
+            var snapshot = await ReadBaseSnapshotAsync(layerId, cancellationToken).ConfigureAwait(false);
+            if (snapshot is null || !snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var dataResource))
+            {
+                return;
+            }
+
+            var (status, styleCount) = await TrySaveSyncedGraphAsync(snapshot, (layerId, dataResource), cancellationToken)
+                .ConfigureAwait(false);
+            if (status == SyncAttemptStatus.Saved)
+            {
+                PostgresMetadataV2StyleGraphSyncLog.Synced(_logger, layerId, styleCount);
+                return;
+            }
+
+            if (status == SyncAttemptStatus.ValidationFailed)
+            {
+                return;
+            }
+
+            if (attempt >= MaxConcurrencyRetries)
+            {
+                throw new MetadataV2GraphConcurrencyException(
+                    $"Failed to sync styles for layer {layerId} after {MaxConcurrencyRetries + 1} concurrent metadata graph updates.",
+                    snapshot.Etag,
+                    null);
+            }
+        }
+    }
+
+    private async Task<MetadataV2GraphSnapshot?> ReadBaseSnapshotAsync(int layerId, CancellationToken cancellationToken)
+    {
         if (_writeBaseReader is not null)
         {
             var persisted = await _writeBaseReader
@@ -44,36 +86,57 @@ internal sealed class PostgresMetadataV2StyleGraphSync : IMetadataV2StyleGraphSy
                 // No activated snapshot yet (fresh DB / V1-only catalog); nothing to
                 // reconcile — styles are served straight from the catalog.
                 PostgresMetadataV2StyleGraphSyncLog.NoSnapshot(_logger, layerId);
-                return;
             }
 
-            snapshot = persisted;
+            return persisted;
         }
-        else
+
+        try
         {
-            try
-            {
-                snapshot = await _graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
-            {
-                // No activated snapshot yet (fresh DB); nothing to reconcile.
-                PostgresMetadataV2StyleGraphSyncLog.NoSnapshot(_logger, layerId);
-                return;
-            }
+            return await _graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         }
-
-        var graph = snapshot.Graph;
-        if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var dataResource))
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
         {
-            // The layer is not (yet) represented in the graph; the publish path will
-            // pick up its styles when it next runs.
-            return;
+            // No activated snapshot yet (fresh DB); nothing to reconcile.
+            PostgresMetadataV2StyleGraphSyncLog.NoSnapshot(_logger, layerId);
+            return null;
+        }
+    }
+
+    private async Task<(SyncAttemptStatus Status, int StyleCount)> TrySaveSyncedGraphAsync(
+        MetadataV2GraphSnapshot snapshot,
+        (int LayerId, MetadataV2Object DataResource) target,
+        CancellationToken cancellationToken)
+    {
+        var styles = await _styleCatalog.GetStylesForLayerAsync(target.LayerId, cancellationToken).ConfigureAwait(false);
+        var (updatedGraph, styleCount) = BuildUpdatedGraph(snapshot.Graph, target.DataResource, styles);
+        var validation = MetadataV2GraphValidator.Validate(updatedGraph);
+        if (!validation.IsValid)
+        {
+            PostgresMetadataV2StyleGraphSyncLog.ValidationFailed(
+                _logger,
+                target.LayerId,
+                string.Join("; ", validation.Errors));
+            return (SyncAttemptStatus.ValidationFailed, styleCount);
         }
 
+        try
+        {
+            await _graphStore.SaveAsync(updatedGraph, snapshot.Etag, cancellationToken).ConfigureAwait(false);
+            return (SyncAttemptStatus.Saved, styleCount);
+        }
+        catch (MetadataV2GraphConcurrencyException)
+        {
+            return (SyncAttemptStatus.Conflict, styleCount);
+        }
+    }
+
+    private static (MetadataV2Graph Graph, int StyleCount) BuildUpdatedGraph(
+        MetadataV2Graph graph,
+        MetadataV2Object dataResource,
+        IReadOnlyList<StyleCatalogRecord> styles)
+    {
         var now = DateTimeOffset.UtcNow;
-        var styles = await _styleCatalog.GetStylesForLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
-
         var styleResources = new List<MetadataV2Object>(styles.Count);
         var styleResourceIds = new List<string>(styles.Count);
         foreach (var style in styles)
@@ -90,23 +153,30 @@ internal sealed class PostgresMetadataV2StyleGraphSync : IMetadataV2StyleGraphSy
             styleResourceIds.Add(MetadataV2StyleResourceFactory.BuildStyleResourceId(style.StyleId));
         }
 
-        // Replace the data resource's StyleResourceIds with the current catalog order.
         var updatedDataResource = dataResource with { StyleResourceIds = styleResourceIds };
-
-        var resources = new List<MetadataV2Object>(graph.Resources.Count + styleResources.Count);
-        foreach (var resource in graph.Resources)
+        var resources = ReplaceAndUpsertResources(graph.Resources, updatedDataResource, styleResources);
+        var updatedGraph = graph with
         {
-            if (string.Equals(resource.Metadata.Id, updatedDataResource.Metadata.Id, StringComparison.Ordinal))
-            {
-                resources.Add(updatedDataResource);
-            }
-            else
-            {
-                resources.Add(resource);
-            }
+            Revision = Math.Max(graph.Revision + 1, 1),
+            GeneratedAt = now,
+            Resources = resources
+        };
+        return (updatedGraph, styleResources.Count);
+    }
+
+    private static List<MetadataV2Object> ReplaceAndUpsertResources(
+        IReadOnlyList<MetadataV2Object> existing,
+        MetadataV2Object updatedDataResource,
+        List<MetadataV2Object> styleResources)
+    {
+        var resources = new List<MetadataV2Object>(existing.Count + styleResources.Count);
+        foreach (var resource in existing)
+        {
+            resources.Add(string.Equals(resource.Metadata.Id, updatedDataResource.Metadata.Id, StringComparison.Ordinal)
+                ? updatedDataResource
+                : resource);
         }
 
-        // Upsert (add or refresh) the layer's style resources.
         foreach (var styleResource in styleResources)
         {
             var index = resources.FindIndex(r =>
@@ -129,26 +199,7 @@ internal sealed class PostgresMetadataV2StyleGraphSync : IMetadataV2StyleGraphSy
         resources.RemoveAll(r =>
             r.Type == MetadataV2ObjectType.Style
             && !referencedStyleIds.Contains(r.Metadata.Id));
-
-        var updatedGraph = graph with
-        {
-            Revision = Math.Max(graph.Revision + 1, 1),
-            GeneratedAt = now,
-            Resources = resources
-        };
-
-        var validation = MetadataV2GraphValidator.Validate(updatedGraph);
-        if (!validation.IsValid)
-        {
-            PostgresMetadataV2StyleGraphSyncLog.ValidationFailed(
-                _logger,
-                layerId,
-                string.Join("; ", validation.Errors));
-            return;
-        }
-
-        await _graphStore.SaveAsync(updatedGraph, snapshot.Etag, cancellationToken).ConfigureAwait(false);
-        PostgresMetadataV2StyleGraphSyncLog.Synced(_logger, layerId, styleResourceIds.Count);
+        return resources;
     }
 }
 
