@@ -10,6 +10,7 @@ internal readonly struct MigrationContentReadLimits
 {
     public required long MaxBytes { get; init; }
     public TimeSpan? IdleTimeout { get; init; }
+    public TimeProvider? TimeProvider { get; init; }
 }
 
 // Responses come from operator-supplied sources, so an unbounded read of one large document could exhaust memory.
@@ -38,7 +39,7 @@ internal static class MigrationHttpContentReader
         {
             if (limits.IdleTimeout is { } limit && limit > TimeSpan.Zero && limit != Timeout.InfiniteTimeSpan)
             {
-                await using var timed = new IdleTimeoutReadStream(stream, limit);
+                await using var timed = new IdleTimeoutReadStream(stream, limit, limits.TimeProvider);
                 return await ReadStringCoreAsync(timed, options, cancellationToken).ConfigureAwait(false);
             }
 
