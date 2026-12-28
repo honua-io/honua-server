@@ -42,6 +42,28 @@ public sealed class PostgresRc3ParitySqlTests
     }
 
     [UnitTest]
+    public void Translate_PhysicalBigIntObjectIdAlongsideCustomPrimaryId_UsesPhysicalColumn()
+    {
+        var resource = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "layer", Name = "layer" },
+            Type = MetadataV2ObjectType.FeatureDataset,
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger },
+                new MetadataV2Field { Name = "public_id", Type = MetadataV2FieldType.String, SemanticRoles = ["id.primary"] }
+            ]
+        };
+        var parsed = new GeoServicesSqlParser().Parse("objectid > 900");
+        var normalized = FilterExpressionNormalizer.Normalize(parsed, resource);
+
+        var sql = new PostgresSqlFilterTranslator(useJsonAttributes: true).Translate(normalized, resource);
+
+        sql.Sql.Should().Contain("\"objectid\" >");
+        sql.Sql.Should().NotContain("\"attributes\" ->> 'objectid'");
+    }
+
+    [UnitTest]
     public void Translate_IntervalRangeCharLengthTimeNationalStringAndDecimal_EmitsParameterizedSql()
     {
         var resource = new MetadataV2Object

@@ -1141,7 +1141,10 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             (declaredField is null ||
              (declaredField.Value.IsPrimaryKey &&
               (declaredField.Value.Name.Equals(_primaryKeyColumn, StringComparison.OrdinalIgnoreCase) ||
-               context.TryGetField(_primaryKeyColumn) is null))))
+               context.TryGetField(_primaryKeyColumn) is null)) ||
+             (_useJsonAttributes &&
+              propertyName.Equals(_primaryKeyColumn, StringComparison.OrdinalIgnoreCase) &&
+              declaredField.Value.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger)))
         {
             expression = QuoteIdentifier(_primaryKeyColumn);
             return true;
