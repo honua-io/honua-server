@@ -235,6 +235,11 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 
         payload.Should().NotBeNull();
         payload!.Length.Should().BeGreaterThan(0);
+        // Verify the Geobuf protobuf envelope carries the declared keys and both feature rows
+        // (field 1 = repeated string keys, field 4 = FeatureCollection { field 1 = repeated Feature }).
+        var (keys, featureCount) = GeobufEnvelopeProbe.ReadEnvelope(payload);
+        keys.Should().Contain(["name", "population"]);
+        featureCount.Should().Be(2);
     }
 
     [Fact]
@@ -245,7 +250,19 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         var payload = await reader.QueryFlatGeobufAsync(layerId: 1, new FeatureQuery(), CancellationToken.None);
 
         payload.Should().NotBeNull();
-        payload!.Should().NotBeEmpty();
+        payload!.Take(3).Should().Equal(0x66, 0x67, 0x62);
+        using var stream = new MemoryStream(payload);
+        var header = FlatGeobuf.Helpers.ReadHeader(stream);
+        header.Crs!.Value.Code.Should().Be(4326);
+        header.FeaturesCount.Should().Be(2);
+        var features = FlatGeobuf.NTS.FeatureCollectionConversions.Deserialize(payload);
+        features.Should().HaveCount(2);
+        var honolulu = features.Single(f => Math.Abs(f.Geometry.Coordinate.X - (-157.8583)) < 0.001);
+        Convert.ToDouble(honolulu.Attributes["eo:cloud_cover"], CultureInfo.InvariantCulture).Should().BeApproximately(12.5, 0.001);
+        honolulu.Geometry.Coordinate.Y.Should().BeApproximately(21.3069, 0.001);
+        var kahului = features.Single(f => Math.Abs(f.Geometry.Coordinate.X - (-156.3319)) < 0.001);
+        Convert.ToDouble(kahului.Attributes["eo:cloud_cover"], CultureInfo.InvariantCulture).Should().BeApproximately(3.0, 0.001);
+        kahului.Geometry.Coordinate.Y.Should().BeApproximately(20.7984, 0.001);
     }
 
     [Fact]
@@ -313,6 +330,14 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 
         payload.Should().NotBeNull();
         payload!.Should().NotBeEmpty();
+        var decoded = MvtTileDecoder.Decode(payload);
+        var layer = decoded.Layer("layer");
+        layer.Features.Should().HaveCount(2);
+        layer.Features
+            .Select(feature => (
+                Convert.ToString(feature.Attributes["name"], CultureInfo.InvariantCulture),
+                Convert.ToInt32(feature.Attributes["population"], CultureInfo.InvariantCulture)))
+            .Should().BeEquivalentTo([("Honolulu", 350000), ("Kahului", 26000)]);
     }
 
     [IntegrationTheory]
