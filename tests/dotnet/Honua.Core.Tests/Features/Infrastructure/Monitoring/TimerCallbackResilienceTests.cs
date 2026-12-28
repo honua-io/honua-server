@@ -66,7 +66,11 @@ public sealed class TimerCallbackResilienceTests
         {
             Parallel.For(0, 32, index =>
             {
-                telemetry.RecordException(new InvalidOperationException($"err-{index}"), $"corr-{index}", "op");
+                telemetry.RecordException(new InvalidOperationException($"err-{index}"), new ExceptionContext
+                {
+                    CorrelationId = $"corr-{index}",
+                    OperationType = "op"
+                });
                 telemetry.CleanupRateLimiters(null);
             });
         });
