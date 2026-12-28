@@ -59,6 +59,22 @@ public static class MetadataV2StorageBindingOptions
                 : null;
     }
 
+    public static bool? ReadBoolOption(this MetadataV2StorageBinding binding, string key)
+    {
+        if (!binding.Options.TryGetValue(key, out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.String when bool.TryParse(value.GetString(), out var parsed) => parsed,
+            _ => null
+        };
+    }
+
     private static (string? SchemaName, string? TableName) ParseRelationalLocator(string? locator)
     {
         var trimmed = locator?.Trim();

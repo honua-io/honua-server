@@ -236,7 +236,7 @@ public sealed class MetadataV2AuditHardeningTests
     [UnitTest]
     public void StorageBindingOptions_HandlesNullJsonAndQuotedDottedIdentifiers()
     {
-        using var doc = JsonDocument.Parse("""{"schemaName":null,"attributesColumn":false,"obj":{},"arr":[]}""");
+        using var doc = JsonDocument.Parse("""{"schemaName":null,"attributesColumn":false,"sourceBacked":true,"sourceBackedText":"true","obj":{},"arr":[]}""");
         var options = doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
         var binding = new MetadataV2StorageBinding
         {
@@ -248,8 +248,13 @@ public sealed class MetadataV2AuditHardeningTests
 
         binding.ReadStringOption("schemaName").Should().BeNull();
         binding.ReadStringOption("attributesColumn").Should().BeNull();
+        binding.ReadStringOption("sourceBacked").Should().BeNull();
         binding.ReadStringOption("obj").Should().BeNull();
         binding.ReadStringOption("arr").Should().BeNull();
+        binding.ReadBoolOption("attributesColumn").Should().BeFalse();
+        binding.ReadBoolOption("sourceBacked").Should().BeTrue();
+        binding.ReadBoolOption("sourceBackedText").Should().BeTrue();
+        binding.ReadBoolOption("schemaName").Should().BeNull();
 
         var (schema, table) = binding.ResolveRelationalTable();
         schema.Should().Be("public");

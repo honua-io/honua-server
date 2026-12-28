@@ -97,7 +97,8 @@ public sealed class StoreProfileWritePolicyTests
         Port = 5432,
         DatabaseName = "fixture",
         Username = "fixture",
-        Provider = provider
+        Provider = provider,
+        EncryptedConnectionString = [1],
     };
 
     private sealed class RejectingPrimaryConnectionProvider : IPrimaryDatabaseConnectionProvider
