@@ -7,6 +7,7 @@ using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
 
@@ -18,16 +19,16 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
 
     private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _options;
     private readonly ILogger<GeoJsonFileSinkExecutor> _logger;
-    private readonly ICoordinateTransformService? _coordinateTransforms;
+    private readonly IServiceScopeFactory? _scopeFactory;
 
     public GeoJsonFileSinkExecutor(
         IOptionsMonitor<GeoprocessingExecutorOptions> options,
         ILogger<GeoJsonFileSinkExecutor> logger,
-        ICoordinateTransformService? coordinateTransforms = null)
+        IServiceScopeFactory? scopeFactory = null)
     {
         _options = options;
         _logger = logger;
-        _coordinateTransforms = coordinateTransforms;
+        _scopeFactory = scopeFactory;
     }
 
     // Test-friendly overload; production DI always resolves the logger.
@@ -74,11 +75,12 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
         long written = 0;
         long rejected = 0;
         string? stagedReference;
-        var reprojector = _coordinateTransforms is null
-            ? GeometryReprojector.InMemory
-            : new GeometryReprojector(_coordinateTransforms);
+        AsyncServiceScope? transformScope = _scopeFactory?.CreateAsyncScope();
         try
         {
+            var reprojector = transformScope is { } scope
+                ? GeometryReprojector.From(scope.ServiceProvider)
+                : GeometryReprojector.InMemory;
             stagedReference = await AtomicGeoJsonFeatureCollectionWriter.WriteAndCommitAsync(
                 new GeoJsonFeatureCollectionWriteRequest
                 {
@@ -111,6 +113,13 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
         {
             Log.SinkWriteFailed(_logger, job.OperationId, HandledProcessId, ex);
             return JobExecutionResult.Failed($"{HandledProcessId} write failed: {ex.GetType().Name}.");
+        }
+        finally
+        {
+            if (transformScope is { } scope)
+            {
+                await scope.DisposeAsync().ConfigureAwait(false);
+            }
         }
 
         // The rename committed an immutable output. Preserve its receipt even when
