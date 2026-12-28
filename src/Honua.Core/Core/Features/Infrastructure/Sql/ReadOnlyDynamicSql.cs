@@ -17,6 +17,7 @@ internal static class ReadOnlyDynamicSql
         "execute",
         "grant",
         "insert",
+        "into",
         "merge",
         "revoke",
         "truncate",
@@ -162,6 +163,14 @@ internal static class ReadOnlyDynamicSql
                     continue;
                 }
 
+                // PostgreSQL joins adjacent quoted literals separated by whitespace containing a newline.
+                var continuation = FindStringContinuation(sql, index + 1);
+                if (continuation >= 0)
+                {
+                    index = continuation + 1;
+                    continue;
+                }
+
                 return index + 1;
             }
 
@@ -202,6 +211,14 @@ internal static class ReadOnlyDynamicSql
                     continue;
                 }
 
+                // PostgreSQL keeps escape-string mode active across newline-separated literal continuations.
+                var continuation = FindStringContinuation(sql, index + 1);
+                if (continuation >= 0)
+                {
+                    index = continuation + 1;
+                    continue;
+                }
+
                 return index + 1;
             }
 
@@ -210,6 +227,21 @@ internal static class ReadOnlyDynamicSql
 
         throw new ArgumentException("SQL command text contains an unterminated string literal.", nameof(sql));
     }
+
+    private static int FindStringContinuation(ReadOnlySpan<char> sql, int index)
+    {
+        var sawNewline = false;
+        while (index < sql.Length && IsSqlWhitespace(sql[index]))
+        {
+            sawNewline |= sql[index] is '\n' or '\r';
+            index++;
+        }
+
+        return sawNewline && index < sql.Length && sql[index] == '\'' ? index : -1;
+    }
+
+    private static bool IsSqlWhitespace(char c)
+        => c is ' ' or '\t' or '\n' or '\r' or '\f' or '\v';
 
     private static int TrySkipDollarQuotedLiteral(ReadOnlySpan<char> sql, int start)
     {

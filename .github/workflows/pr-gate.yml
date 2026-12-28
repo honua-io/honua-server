@@ -1910,6 +1910,9 @@ jobs:
       - name: TypeScript type check (JavaScript tests)
         run: npm run typecheck
         working-directory: tests/js
+      - name: Run offline JavaScript unit tests
+        run: npm run test:unit
+        working-directory: tests/js
 
   serving-smoke-verdict:
     # The serving smoke builds an image, which stays out of this workflow
