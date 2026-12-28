@@ -25,6 +25,7 @@ Examples use `http://localhost:8080`, the repository Compose default. A quicksta
 | Export a parcels layer as cloud-native PMTiles and GeoParquet files | [Share parcels as files](publish/export-as-files.md) |
 | Serve terrain and elevation tiles | [Publish terrain and elevation](publish/publish-terrain-and-elevation.md) |
 | Serve 3D Tiles scenes | [Publish 3D scenes](publish/publish-3d-scenes.md) |
+| See all 3D Tiles, terrain, elevation, and I3S surfaces together | [3D in Honua](3d-in-honua.md) |
 
 ## Find published data
 

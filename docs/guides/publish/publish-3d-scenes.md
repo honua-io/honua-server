@@ -12,7 +12,7 @@ You'll have a 3D Tiles tileset served from Honua — generated from a PostGIS la
 
 **Prerequisites:** A running server ([quickstart](../../get-started/quickstart.md)) and admin credentials ([authentication](../secure/authentication.md)).
 
-Honua serves OGC 3D Tiles through `/scenes/{sceneId}/...` so CesiumJS resolves every nested tile, glTF, and texture URI without URL rewriting. You can generate tilesets from feature layers or host tilesets produced elsewhere.
+Honua serves OGC 3D Tiles through `/scenes/{sceneId}/...` so CesiumJS resolves every nested tile, glTF, and texture URI without URL rewriting. You can generate tilesets from feature layers or host tilesets produced elsewhere. For the full cross-surface picture across REST, JavaScript, Python, .NET, gRPC, MCP, and Console, see [3D in Honua](../3d-in-honua.md).
 
 **Edition and lifecycle:** Existing serving, discovery, elevation, generation from feature layers, and archive and model import remain Community. Specialised CityGML/BIM and point-cloud ingest and I3S remain Enterprise. 3D is Experimental in 2026.1; this guide is for evaluation, with no production commitment. See [commercial boundaries](../../concepts/editions-and-licensing.md#commercial-boundaries-for-20261).
 
@@ -37,7 +37,7 @@ In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `
 }
 ```
 
-Returns `201 Created` with `tilesetUrl`, `featureCount`, and any `warnings`. The run is synchronous, supports polygon/point/linestring layers in any PostGIS-transformable CRS, auto-registers the output with the scene registry, and gives the scene the access policies of the source layer and its services. A scene is readable without signing in only when those policies allow anonymous reads; when none is set, the scene requires authentication, as the layer does. The scene is a copy of the layer's current features taken at generation: after you tighten the layer's access, hide a field, or add a row filter or field mask policy, deactivate the scene and generate a new one. Number fields keep their full precision, and an empty value is marked as having no data instead of being written as zero. Optional fields: `description`, `includeAttributes` (attribute allowlist for the tileset metadata; fields that extrusion and symbology use are still read, but not published), `maxFeatureCount`, `cacheMaxAgeSeconds` (0–86400), `verticalUnit`.
+Returns `201 Created` with `tilesetUrl`, `featureCount`, and any `warnings`. The run is synchronous by default; when `SceneGeneration__EnableExperimentalAsyncJobs=true` is enabled on the server, pass `async=true` or `Prefer: respond-async` to receive `202 Accepted` with a `Location` header pointing at `GET /api/v1/admin/scenes/jobs/{jobId}`, and inspect the combined registry/job view at `GET /api/v1/admin/scenes/assets/{sceneId}` (see [experimental asynchronous scene jobs](../../reference/protocols/3d-tiles-and-scenes.md#experimental-asynchronous-scene-jobs)). Generation supports polygon/point/linestring layers in any PostGIS-transformable CRS, auto-registers the output with the scene registry, and gives the scene the access policies of the source layer and its services. A scene is readable without signing in only when those policies allow anonymous reads; when none is set, the scene requires authentication, as the layer does. The scene is a copy of the layer's current features taken at generation: after you tighten the layer's access, hide a field, or add a row filter or field mask policy, deactivate the scene and generate a new one. Number fields keep their full precision, and an empty value is marked as having no data instead of being written as zero. Optional fields: `description`, `includeAttributes` (attribute allowlist for the tileset metadata; fields that extrusion and symbology use are still read, but not published), `maxFeatureCount`, `cacheMaxAgeSeconds` (0–86400), `verticalUnit`.
 
 Generation projects the size of the tiles from the features as it reads them, and refuses the job with `413` `SCENE_OUTPUT_LIMIT_EXCEEDED` as soon as the projection passes `MaxOutputBytes` ([scene limits](../../reference/protocols/3d-tiles-and-scenes.md#scene-limits-and-usage)), before any tile is built.
 
@@ -110,7 +110,9 @@ Externally produced tilesets that are already on the server's disk register thro
 
 `AssetRoot` is the directory containing `tileset.json`; omit `AccessPolicy` for a public scene. Republishing is idempotent — overwrite the files and the ETag updates on the next request. Manage registry records with `GET|POST /api/v1/admin/scenes` and `GET|PUT|DELETE /api/v1/admin/scenes/{datasetId}`. The path takes the record's `datasetId` GUID, not its `id` (the scene id); a scene id in the path returns `404`. `DELETE` deactivates the record.
 
-### 4. Render in CesiumJS
+### 4. Resolve and render in CesiumJS
+
+Resolve the canonical endpoint from `GET /api/scenes/{sceneId}/resolve` (see [3D in Honua](../3d-in-honua.md#2-javascript--browser-cesiumjs-and-maplibre) for a full public and protected resolver example) or pass the resolved tileset URL directly for a public scene:
 
 ```html
 <script>
@@ -123,7 +125,7 @@ Externally produced tilesets that are already on the server's disk register thro
 </script>
 ```
 
-For protected scenes, mint a short-lived token with `POST /scenes/{sceneId}/access-envelope` (any standard Honua auth) and pass it as `queryParameters: { token: envelope.token }` on the root `Cesium.Resource` — Cesium propagates it to every nested asset request.
+For protected scenes, follow the `accessSession` POST affordance returned by `/api/scenes/{sceneId}/resolve` (`POST /scenes/{sceneId}/access-envelope`, using any standard Honua auth) and pass the returned token as `queryParameters: { token: envelope.token }` on the root `Cesium.Resource` — Cesium propagates it to every nested asset request inside the returned `assetScopes`.
 
 ## Verify
 
@@ -185,6 +187,7 @@ More help: [troubleshooting](../deploy/troubleshooting.md).
 
 ## Next steps
 
+- [3D in Honua](../3d-in-honua.md) — end-to-end 3D architecture, truth table, and cross-surface examples across REST, JavaScript, Python, .NET, gRPC, MCP, and Console.
 - [Publish terrain and elevation](publish-terrain-and-elevation.md) — terrain under your scenes.
 - [Publish layers](publish-layers.md) — publish the source feature layer.
 - [Style maps](../style/style-maps.md) — 2D styling for the same layers.

@@ -95,7 +95,7 @@ Misconfigured limits fail validation at startup.
 
 > Open `https://server.example.com/elevation/dem/profile?line=LINESTRING(-122.5%2037.7,-122.3%2037.9)&interval=50` in a browser.
 
-Use `SceneView.lineOfSight` from `@honua/sdk-js/scene-workspace` with dataset `dem`, observer `{-122.42, 37.77, height 2}`, and target `{-122.40, 37.79, height 0}`. The SDK invokes the elevation endpoint and decodes the result.
+In the authorized [API explorer](../openapi-and-explorer.md), run `POST /elevation/dem/line-of-sight` (Pro entitlement required; returns `402` when inactive) with observer `{"x": -122.42, "y": 37.77, "heightMeters": 2}` and target `{"x": -122.40, "y": 37.79, "heightMeters": 0}`.
 
 ## Conformance
 
@@ -103,6 +103,7 @@ Terrain-RGB and the elevation JSON endpoints are Honua surfaces, not OGC standar
 
 ## Guides that use this
 
+- [3D in Honua](../../guides/3d-in-honua.md) — cross-surface 3D Tiles, terrain, elevation, and I3S overview.
 - [Publish terrain and elevation](../../guides/publish/publish-terrain-and-elevation.md) — registration and publication workflow.
 - [Publish rasters](../../guides/publish/publish-rasters.md)
 - [Publish 3D scenes](../../guides/publish/publish-3d-scenes.md)
