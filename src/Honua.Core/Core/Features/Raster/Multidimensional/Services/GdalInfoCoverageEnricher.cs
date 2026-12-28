@@ -44,6 +44,7 @@ public static partial class GdalInfoCoverageEnricher
             var (temporal, vertical) = ReadAxes(root);
             var fromBands = ReadBandAxes(root);
             var yAxisAscending = ReadYAxisAscending(root);
+            var conventions = EnrichConventions(baseMetadata.Conventions, root);
 
             return baseMetadata with
             {
@@ -54,8 +55,75 @@ public static partial class GdalInfoCoverageEnricher
                 YAxisAscending = yAxisAscending ?? baseMetadata.YAxisAscending,
                 HasYAxisOrientation = yAxisAscending.HasValue || baseMetadata.HasYAxisOrientation,
                 Statistics = ReadStatistics(root) ?? baseMetadata.Statistics,
+                Conventions = conventions,
             };
         }
+    }
+
+    private static MultidimensionalCoverageConventions? EnrichConventions(
+        MultidimensionalCoverageConventions? existing,
+        JsonElement root)
+    {
+        if (!root.TryGetProperty("metadata", out var metadata) || metadata.ValueKind != JsonValueKind.Object ||
+            !metadata.TryGetProperty("", out var domain) || domain.ValueKind != JsonValueKind.Object)
+        {
+            return existing;
+        }
+
+        var rawConventions = existing?.RawConventions ?? GetString(domain, "NC_GLOBAL#Conventions") ?? GetString(domain, "Conventions");
+        var temporal = MergeTemporalConvention(existing?.Temporal, domain);
+        var vertical = MergeVerticalConvention(existing?.Vertical, domain);
+        if (existing is null && rawConventions is null && temporal is null && vertical is null)
+        {
+            return null;
+        }
+
+        return (existing ?? new MultidimensionalCoverageConventions()) with
+        {
+            RawConventions = rawConventions,
+            Temporal = temporal,
+            Vertical = vertical,
+        };
+    }
+
+    private static MultidimensionalTemporalConvention? MergeTemporalConvention(
+        MultidimensionalTemporalConvention? existing,
+        JsonElement domain)
+    {
+        var name = existing?.CoordinateName ?? "time";
+        var units = existing?.Units ?? GetString(domain, $"{name}#units") ?? GetString(domain, $"DIM_{name}_UNIT");
+        var calendar = existing?.Calendar ?? GetString(domain, $"{name}#calendar");
+        if (existing is null && units is null && calendar is null)
+        {
+            return null;
+        }
+
+        return (existing ?? new MultidimensionalTemporalConvention { CoordinateName = name }) with
+        {
+            Units = units,
+            Calendar = calendar,
+        };
+    }
+
+    private static MultidimensionalVerticalConvention? MergeVerticalConvention(
+        MultidimensionalVerticalConvention? existing,
+        JsonElement domain)
+    {
+        var name = existing?.CoordinateName;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return existing;
+        }
+
+        var units = existing?.Units ?? GetString(domain, $"{name}#units") ?? GetString(domain, $"DIM_{name}_UNIT");
+        var positive = existing?.Positive ?? GdalMultidimensionalConventionExtractor.NormalizePositive(
+            GetString(domain, $"{name}#positive"), null);
+
+        return existing! with
+        {
+            Units = units,
+            Positive = positive,
+        };
     }
 
     private static (double X, double Y)? ReadResolution(JsonElement root)

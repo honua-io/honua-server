@@ -9,11 +9,11 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Multidimensional.Abstractions;
 using Honua.Core.Features.Raster.Multidimensional.Domain;
 using Honua.Core.Features.Raster.Multidimensional.Services;
-using Microsoft.Extensions.Logging;
-
 using Honua.Core.Features.Raster.ZarrParser;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Protocols.Coverages.Multidimensional;
 
@@ -45,8 +45,6 @@ internal static class MultidimCoverageScanJob
             TargetKind = BatchComputeTargetKind.KubernetesJob,
             Backend = LocalBatchComputeBackend.BackendId,
             WorkloadName = $"coverage-multidim-scan:{registration.Id}",
-            // Native profile routes the job to the GDAL worker (NetCDF/HDF5 drivers)
-            // via the claim fence and away from the lean managed dispatcher.
             RuntimeProfile = RuntimeProfiles.Native,
             Parameters = parameters,
         };
@@ -96,52 +94,41 @@ internal static class MultidimCoverageScanJob
                long.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out registrationId);
     }
 
-    public static MultidimensionalCoverageMetadata? TryMapArtifact(
+    public static MultidimArtifactMappingResult MapArtifact(
         string? artifactReference,
         MultidimensionalCoverageFormat format,
         IReadOnlyList<string> variables)
     {
         if (!TryDecodeDataUri(artifactReference, out var json))
         {
-            return null;
+            return MultidimArtifactMappingResult.Failed(BuildProblem(MultidimensionalCoverageProblemCodes.UnsupportedLayout));
         }
 
         try
         {
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object ||
-                !root.TryGetProperty("mdiminfo", out var mdim))
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("mdiminfo", out var mdim))
             {
-                return null;
+                return MultidimArtifactMappingResult.Failed(BuildProblem(MultidimensionalCoverageProblemCodes.UnsupportedLayout));
             }
 
             var metadata = GdalMultidimensionalMetadataMapper.Map(mdim.GetRawText(), format, variables);
-
-            if (root.TryGetProperty("info", out var info) && info.ValueKind == JsonValueKind.Object)
-            {
-                metadata = GdalInfoCoverageEnricher.Enrich(metadata, info.GetRawText());
-            }
-
-            // The classic raster view can normalize NetCDF rows to north-up.
-            // Explicit coordinate endpoints describe the preserved Zarr row order.
-            if (root.TryGetProperty("yAxisAscending", out var ascending) &&
-                ascending.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            {
-                metadata = metadata with { YAxisAscending = ascending.GetBoolean(), HasYAxisOrientation = true };
-            }
-
-            return metadata;
+            metadata = ApplyArtifactEnrichments(metadata, root);
+            var zarrError = ReadArtifactZarrError(root);
+            return new MultidimArtifactMappingResult(metadata, Problem: null, ZarrConversionProblem: zarrError);
+        }
+        catch (MultidimensionalCoverageUnsupportedLayoutException ex)
+        {
+            return MultidimArtifactMappingResult.Failed(BuildProblem(ex.Code));
         }
         catch (JsonException)
         {
-            return null;
+            return MultidimArtifactMappingResult.Failed(BuildProblem(MultidimensionalCoverageProblemCodes.UnsupportedLayout));
         }
         catch (InvalidOperationException)
         {
-            // MultidimensionalCoverageUnsupportedLayoutException et al. — the worker
-            // produced output the mapper could not interpret. Treat as no metadata.
-            return null;
+            return MultidimArtifactMappingResult.Failed(BuildProblem(MultidimensionalCoverageProblemCodes.UnsupportedLayout));
         }
     }
 
@@ -160,14 +147,11 @@ internal static class MultidimCoverageScanJob
                 document.RootElement.TryGetProperty("zarr", out var zarr) &&
                 zarr.ValueKind == JsonValueKind.Object &&
                 zarr.TryGetProperty("rootPath", out var rp) &&
-                rp.ValueKind == JsonValueKind.String)
+                rp.ValueKind == JsonValueKind.String &&
+                rp.GetString() is { Length: > 0 } value)
             {
-                var value = rp.GetString();
-                if (!string.IsNullOrWhiteSpace(value))
-                {
-                    rootPath = value;
-                    return true;
-                }
+                rootPath = value;
+                return true;
             }
         }
         catch (JsonException)
@@ -178,24 +162,90 @@ internal static class MultidimCoverageScanJob
         return false;
     }
 
-    public static async Task RegisterDerivedZarrAsync(
-        IZarrStore zarrStore,
-        ZarrMetadataExtractor zarrMetadataReader,
-        IEnumerable<ICloudRangeReader> rangeReaders,
-        MultidimensionalCoverageRegistration registration,
-        string zarrRootPath,
-        ILogger logger,
+    public static async Task<DerivedZarrRegistrationResult> RegisterDerivedZarrAsync(
+        DerivedZarrRegistrationContext input,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(zarrStore);
-        ArgumentNullException.ThrowIfNull(registration);
+        ArgumentNullException.ThrowIfNull(input);
 
-        var existing = await zarrStore.ListByLayerAsync(registration.LayerId, cancellationToken).ConfigureAwait(false);
-        var zarr = existing.FirstOrDefault(candidate =>
-            candidate.Provider == registration.Provider &&
-            string.Equals(candidate.Bucket, registration.Bucket, StringComparison.Ordinal) &&
-            string.Equals(candidate.RootPath, zarrRootPath, StringComparison.Ordinal));
-        zarr ??= await zarrStore.RegisterAsync(
+        var zarr = await ResolveOrRegisterStoreAsync(input, cancellationToken).ConfigureAwait(false);
+        var rangeReader = input.RangeReaders?.FirstOrDefault(r => r.Provider == input.Registration.Provider);
+        if (rangeReader is null)
+        {
+            return BuildDeferredResult(zarr, input);
+        }
+
+        return await ScanAndRecordDerivedZarrAsync(
+                new DerivedZarrScanTarget { Zarr = zarr, RangeReader = rangeReader, Input = input },
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    internal static MultidimensionalCoverageProblem BuildProblem(string code, string? zarrReasonCode = null)
+    {
+        var resolvedCode = string.IsNullOrWhiteSpace(code)
+            ? MultidimensionalCoverageProblemCodes.ScanFailed
+            : code;
+        return new MultidimensionalCoverageProblem
+        {
+            Code = resolvedCode,
+            Title = MultidimensionalCoverageProblemCodes.DescribeTitle(resolvedCode),
+            Detail = MultidimensionalCoverageProblemCodes.DescribeSafeDetail(resolvedCode),
+            ZarrReasonCode = zarrReasonCode ?? (MultidimensionalCoverageProblemCodes.IsZarrReasonCode(resolvedCode) ? resolvedCode : null),
+        };
+    }
+
+    private static MultidimensionalCoverageMetadata ApplyArtifactEnrichments(
+        MultidimensionalCoverageMetadata metadata,
+        JsonElement root)
+    {
+        if (root.TryGetProperty("info", out var info) && info.ValueKind == JsonValueKind.Object)
+        {
+            metadata = GdalInfoCoverageEnricher.Enrich(metadata, info.GetRawText());
+        }
+
+        // The classic raster view can normalize NetCDF rows to north-up.
+        // Explicit coordinate endpoints describe the preserved Zarr row order.
+        if (root.TryGetProperty("yAxisAscending", out var ascending) &&
+            ascending.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            metadata = metadata with { YAxisAscending = ascending.GetBoolean(), HasYAxisOrientation = true };
+        }
+
+        return metadata;
+    }
+
+    private static MultidimensionalCoverageProblem? ReadArtifactZarrError(JsonElement root)
+    {
+        if (!root.TryGetProperty("zarrError", out var errorEl) || errorEl.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var code = errorEl.TryGetProperty("code", out var codeEl) && codeEl.ValueKind == JsonValueKind.String
+            ? codeEl.GetString()
+            : null;
+        return string.IsNullOrWhiteSpace(code) ? null : BuildProblem(code);
+    }
+
+    private static async Task<ZarrRegistration> ResolveOrRegisterStoreAsync(
+        DerivedZarrRegistrationContext input,
+        CancellationToken cancellationToken)
+    {
+        if (await TryGetRecordedStoreAsync(input, cancellationToken).ConfigureAwait(false) is { } recorded)
+        {
+            return recorded;
+        }
+
+        var registration = input.Registration;
+        var existing = await input.ZarrStore.ListByLayerAsync(registration.LayerId, cancellationToken).ConfigureAwait(false);
+        var byPath = existing.FirstOrDefault(candidate => MatchesDerivedLocation(candidate, registration, input.ZarrRootPath));
+        if (byPath is not null)
+        {
+            return byPath;
+        }
+
+        return await input.ZarrStore.RegisterAsync(
             new ZarrRegistrationRequest
             {
                 LayerId = registration.LayerId,
@@ -203,33 +253,167 @@ internal static class MultidimCoverageScanJob
                 Description = $"Derived from multidimensional coverage {registration.Id}.",
                 Provider = registration.Provider,
                 Bucket = registration.Bucket,
-                RootPath = zarrRootPath,
+                RootPath = input.ZarrRootPath,
             },
             cancellationToken).ConfigureAwait(false);
+    }
 
-        var rangeReader = rangeReaders?.FirstOrDefault(r => r.Provider == registration.Provider);
-        if (rangeReader is null)
+    private static async Task<ZarrRegistration?> TryGetRecordedStoreAsync(
+        DerivedZarrRegistrationContext input,
+        CancellationToken cancellationToken)
+    {
+        var recordedId = input.ExistingDerivedZarr?.ZarrStoreId ?? input.Registration.Metadata?.DerivedZarr?.ZarrStoreId;
+        if (recordedId is not > 0)
         {
-            return;
+            return null;
         }
 
+        var recorded = await input.ZarrStore.GetAsync(recordedId.Value, cancellationToken).ConfigureAwait(false);
+        return recorded is not null && MatchesDerivedLocation(recorded, input.Registration, input.ZarrRootPath)
+            ? recorded
+            : null;
+    }
+
+    private static bool MatchesDerivedLocation(
+        ZarrRegistration candidate,
+        MultidimensionalCoverageRegistration registration,
+        string zarrRootPath)
+        => candidate.LayerId == registration.LayerId
+           && candidate.Provider == registration.Provider
+           && string.Equals(candidate.Bucket, registration.Bucket, StringComparison.Ordinal)
+           && string.Equals(candidate.RootPath, zarrRootPath, StringComparison.Ordinal);
+
+    private static DerivedZarrRegistrationResult BuildDeferredResult(
+        ZarrRegistration zarr,
+        DerivedZarrRegistrationContext input)
+    {
+        var version = MultidimDerivedZarrVersioning.ComputeDeferredVersion(zarr.Id, input.SourceMetadata);
+        var reference = BuildReference(new DerivedReferenceBuildInput
+        {
+            Zarr = zarr,
+            Version = version,
+            Existing = input.ExistingDerivedZarr,
+            RootVersion = zarr.RootVersion,
+            Metadata = zarr.Metadata,
+        });
+        return new DerivedZarrRegistrationResult(reference, Problem: null);
+    }
+
+    private static async Task<DerivedZarrRegistrationResult> ScanAndRecordDerivedZarrAsync(
+        DerivedZarrScanTarget target,
+        CancellationToken cancellationToken)
+    {
+        var (zarr, rangeReader, input) = (target.Zarr, target.RangeReader, target.Input);
         try
         {
-            var metadata = await zarrMetadataReader
-                .ReadMetadataAsync(rangeReader, registration.Bucket, zarrRootPath, cancellationToken)
+            var (metadata, rootVersion) = await RefreshDerivedZarrStoreMetadataAsync(target, cancellationToken)
                 .ConfigureAwait(false);
-            if (registration.Metadata is { } sourceMetadata)
+            var version = await MultidimDerivedZarrVersioning.ComputeFromScannedStoreAsync(
+                new DerivedZarrVersionInput
+                {
+                    RangeReader = rangeReader,
+                    Bucket = input.Registration.Bucket,
+                    RootPath = input.ZarrRootPath,
+                    Metadata = metadata,
+                },
+                cancellationToken).ConfigureAwait(false);
+
+            var reference = BuildReference(new DerivedReferenceBuildInput
             {
-                metadata = EnrichDerivedZarrMetadata(metadata, sourceMetadata);
-            }
-            await zarrStore.UpdateMetadataAsync(zarr.Id, metadata, cancellationToken).ConfigureAwait(false);
+                Zarr = zarr,
+                Version = version,
+                Existing = input.ExistingDerivedZarr,
+                RootVersion = rootVersion,
+                Metadata = metadata,
+            });
+            return new DerivedZarrRegistrationResult(reference, Problem: null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Registration stands; the derived store becomes servable once its
-            // metadata is scanned (e.g. via the Zarr admin refresh).
-            MultidimensionalCoverageLog.DerivedZarrScanDeferred(logger, zarr.Id, ex.Message);
+            MultidimensionalCoverageLog.DerivedZarrScanDeferred(input.Logger, zarr.Id, ex.Message);
+            return new DerivedZarrRegistrationResult(Reference: null, Problem: BuildDerivedZarrExceptionProblem(ex));
         }
+    }
+
+    private static async Task<(ZarrStoreMetadata Metadata, string? RootVersion)> RefreshDerivedZarrStoreMetadataAsync(
+        DerivedZarrScanTarget target,
+        CancellationToken cancellationToken)
+    {
+        var (zarr, rangeReader, input) = (target.Zarr, target.RangeReader, target.Input);
+        var root = new ZarrStoreRoot(input.Registration.Bucket, input.ZarrRootPath);
+        var rootVersion = await TryResolveRootVersionAsync(rangeReader, root, cancellationToken).ConfigureAwait(false);
+        if (rootVersion is not null)
+        {
+            await input.ZarrStore
+                .InvalidateMetadataIfRootVersionChangedAsync(zarr.Id, rootVersion, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var metadata = await input.ZarrMetadataReader
+            .ReadMetadataAsync(rangeReader, input.Registration.Bucket, input.ZarrRootPath, cancellationToken)
+            .ConfigureAwait(false);
+        if (input.SourceMetadata is { } sourceMetadata)
+        {
+            metadata = EnrichDerivedZarrMetadata(metadata, sourceMetadata);
+        }
+
+        await input.ZarrStore.UpdateMetadataAsync(zarr.Id, metadata, cancellationToken).ConfigureAwait(false);
+        return (metadata, rootVersion);
+    }
+
+    internal static MultidimensionalCoverageProblem BuildDerivedZarrExceptionProblem(Exception ex)
+        => ZarrSupportMatrix.FindReasonCode(ex) is { } zarrReasonCode
+            ? BuildProblem(zarrReasonCode, zarrReasonCode)
+            : BuildProblem(MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
+
+    private static async Task<string?> TryResolveRootVersionAsync(
+        ICloudRangeReader rangeReader,
+        ZarrStoreRoot root,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ZarrRootVersion.ResolveAsync(rangeReader, root, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private static MultidimensionalDerivedZarrReference BuildReference(DerivedReferenceBuildInput input)
+    {
+        var unchanged = input.Existing is not null
+            && input.Existing.ZarrStoreId == input.Zarr.Id
+            && string.Equals(input.Existing.Version, input.Version, StringComparison.Ordinal);
+
+        return new MultidimensionalDerivedZarrReference
+        {
+            ZarrStoreId = input.Zarr.Id,
+            Version = input.Version,
+            RootVersion = input.RootVersion ?? input.Zarr.RootVersion,
+            ZarrFormat = input.Metadata is null
+                ? input.Existing?.ZarrFormat
+                : input.Metadata.ZarrFormat == ZarrFormatVersion.V3 ? "v3" : "v2",
+            PrimaryVariable = input.Metadata?.PrimaryVariable ?? input.Existing?.PrimaryVariable,
+            RecordedAt = unchanged ? input.Existing!.RecordedAt : DateTimeOffset.UtcNow,
+        };
+    }
+
+    private sealed record DerivedZarrScanTarget
+    {
+        public required ZarrRegistration Zarr { get; init; }
+        public required ICloudRangeReader RangeReader { get; init; }
+        public required DerivedZarrRegistrationContext Input { get; init; }
+    }
+
+    private sealed record DerivedReferenceBuildInput
+    {
+        public required ZarrRegistration Zarr { get; init; }
+        public required string Version { get; init; }
+        public MultidimensionalDerivedZarrReference? Existing { get; init; }
+        public string? RootVersion { get; init; }
+        public ZarrStoreMetadata? Metadata { get; init; }
     }
 
     // Derived Zarr metadata needs the source georeferencing manifest because conversion preserves array data and row order without that manifest.
@@ -249,32 +433,10 @@ internal static class MultidimCoverageScanJob
         var yDim = zarrMetadata.SpatialYDimension ?? FindDimension(primary, IsYDimension);
         var tDim = zarrMetadata.TemporalDimension ?? FindDimension(primary, IsTimeDimension);
 
-        var axes = zarrMetadata.Axes;
-        if (sourceMetadata.Vertical is { StoredLevels: { Length: > 0 } levels } vertical && primary is not null)
-        {
-            var axisName = primary.DimensionNames.FirstOrDefault(name =>
-                !IsSame(name, xDim) && !IsSame(name, yDim) && !IsSame(name, tDim));
-
-            // Levels that do not describe every stored index cannot locate a slice, so no axis is declared
-            // and a level request is rejected.
-            if (axisName is not null && axes.All(axis => !IsSame(axis.Name, axisName)) &&
-                primary.Shape[Array.IndexOf(primary.DimensionNames, axisName)] == levels.Length)
-            {
-                axes =
-                [
-                    ..axes,
-                    new ZarrAxis(
-                        axisName,
-                        levels.Length,
-                        levels,
-                        levels[0],
-                        levels[^1],
-                        vertical.Units,
-                        Positive: null),
-                ];
-            }
-        }
-
+        var axes = AppendSourceVerticalAxis(
+            zarrMetadata.Axes,
+            sourceMetadata,
+            new VerticalAxisTarget { Primary = primary, XDim = xDim, YDim = yDim, TDim = tDim });
         var hasSourceGrid = sourceMetadata.Extent is not null ||
             sourceMetadata.Resolution is { X: not 0, Y: not 0 };
 
@@ -290,6 +452,47 @@ internal static class MultidimCoverageScanJob
             YAxisAscending = sourceMetadata.HasYAxisOrientation || hasSourceGrid
                 ? sourceMetadata.YAxisAscending : zarrMetadata.YAxisAscending,
         };
+    }
+
+    private static ZarrAxis[] AppendSourceVerticalAxis(
+        ZarrAxis[] existingAxes,
+        MultidimensionalCoverageMetadata sourceMetadata,
+        VerticalAxisTarget target)
+    {
+        if (sourceMetadata.Vertical is not { StoredLevels: { Length: > 0 } levels } vertical || target.Primary is null)
+        {
+            return existingAxes;
+        }
+
+        var axisName = target.Primary.DimensionNames.FirstOrDefault(name =>
+            !IsSame(name, target.XDim) && !IsSame(name, target.YDim) && !IsSame(name, target.TDim));
+        if (axisName is null
+            || existingAxes.Any(axis => IsSame(axis.Name, axisName))
+            || target.Primary.Shape[Array.IndexOf(target.Primary.DimensionNames, axisName)] != levels.Length)
+        {
+            return existingAxes;
+        }
+
+        return
+        [
+            ..existingAxes,
+            new ZarrAxis(
+                axisName,
+                levels.Length,
+                levels,
+                levels[0],
+                levels[^1],
+                vertical.Units,
+                Positive: sourceMetadata.Conventions?.Vertical?.Positive),
+        ];
+    }
+
+    private sealed record VerticalAxisTarget
+    {
+        public ZarrArrayMetadata? Primary { get; init; }
+        public string? XDim { get; init; }
+        public string? YDim { get; init; }
+        public string? TDim { get; init; }
     }
 
     private static string? FindDimension(ZarrArrayMetadata? array, Func<string, bool> predicate)
@@ -338,6 +541,31 @@ internal static class MultidimCoverageScanJob
         }
     }
 }
+
+internal sealed record MultidimArtifactMappingResult(
+    MultidimensionalCoverageMetadata? Metadata,
+    MultidimensionalCoverageProblem? Problem,
+    MultidimensionalCoverageProblem? ZarrConversionProblem)
+{
+    public static MultidimArtifactMappingResult Failed(MultidimensionalCoverageProblem problem)
+        => new(null, problem, null);
+}
+
+internal sealed record DerivedZarrRegistrationContext
+{
+    public required IZarrStore ZarrStore { get; init; }
+    public required ZarrMetadataExtractor ZarrMetadataReader { get; init; }
+    public required IEnumerable<ICloudRangeReader> RangeReaders { get; init; }
+    public required MultidimensionalCoverageRegistration Registration { get; init; }
+    public required string ZarrRootPath { get; init; }
+    public MultidimensionalCoverageMetadata? SourceMetadata { get; init; }
+    public MultidimensionalDerivedZarrReference? ExistingDerivedZarr { get; init; }
+    public required ILogger Logger { get; init; }
+}
+
+internal sealed record DerivedZarrRegistrationResult(
+    MultidimensionalDerivedZarrReference? Reference,
+    MultidimensionalCoverageProblem? Problem);
 
 // One coverage scan submission; the tenant that requested it is recorded as the job's owner.
 internal sealed record MultidimCoverageScanSubmission
