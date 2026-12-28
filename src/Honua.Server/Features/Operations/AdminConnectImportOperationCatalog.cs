@@ -51,7 +51,10 @@ internal static class AdminConnectImportOperationCatalog
         Read("admin.import.jobs.list", "List import jobs", "/import/jobs", "getActiveImportJobs"),
         Read("admin.import.jobs.get", "Get import job", "/import/jobs/{jobId}", "getImportJobStatus"),
         Write("admin.import.jobs.cancel", "Cancel import job", HttpMethod.Post, "/import/jobs/{jobId}/cancel", "cancelImportJob", OperationSideEffectClass.DestroysState),
-        Read("admin.import.uploads.progress", "Get import upload progress", "/import/uploads/{uploadId}/progress", "getImportUploadProgress")
+        Read("admin.import.uploads.progress", "Get import upload progress", "/import/uploads/{uploadId}/progress", "getImportUploadProgress"),
+        Write("admin.import.raster.staged", "Submit staged raster import", HttpMethod.Post, "/import/raster/staged", "submitStagedRasterImport", OperationSideEffectClass.CreatesMetadata),
+        Read("admin.import.raster.jobs.get", "Get staged raster import job", "/import/raster/jobs/{jobId}", "getStagedRasterImportJob"),
+        Write("admin.import.raster.jobs.cancel", "Cancel staged raster import job", HttpMethod.Post, "/import/raster/jobs/{jobId}/cancel", "cancelStagedRasterImportJob", OperationSideEffectClass.DestroysState)
     ];
 
     public static IReadOnlyList<OperationDescriptor> Descriptors { get; } = BuildDescriptors();

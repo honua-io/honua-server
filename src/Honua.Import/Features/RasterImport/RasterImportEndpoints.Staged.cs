@@ -3,9 +3,11 @@
 
 using System.Globalization;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Hosting;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Mvc;
@@ -14,27 +16,75 @@ namespace Honua.Import.RasterImport;
 
 internal static partial class RasterImportEndpoints
 {
-    private static void MapStagedRasterImportEndpoints(IEndpointRouteBuilder v1Group)
+    private sealed record StagedRouteFallback(string OperationId, string RoutePattern, string Method);
+
+    private readonly record struct ResolvedStagedRoute(
+        string RoutePattern,
+        string[] Methods,
+        IAdminHttpOperationDefinition? Definition);
+
+    private static void MapStagedRasterImportEndpoints(
+        IEndpointRouteBuilder v1Group,
+        IReadOnlyList<IAdminHttpOperationDefinition>? definitions)
     {
-        _ = v1Group.MapPost("/staged", HandleSubmitStagedRasterImport)
-            .WithName("SubmitStagedRasterImportV1")
-            .WithSummary("Submit a durable staged raster import job from a completed upload session or registered object source")
-            .RequireAdminAuthorization()
-            .RequirePlatformAdminAuthorization()
-            .DisableAntiforgery();
+        var lookup = definitions?.ToDictionary(static d => d.OperationId, StringComparer.Ordinal);
+        var staged = ResolveStagedBinding(lookup, new("admin.import.raster.staged", "/staged", HttpMethods.Post));
+        ApplyStagedMetadata(
+            v1Group.MapMethods(staged.RoutePattern, staged.Methods, HandleSubmitStagedRasterImport)
+                .RequireAdminAuthorization()
+                .RequirePlatformAdminAuthorization()
+                .WithSummary("Submit a durable staged raster import job from a completed upload session or registered object source")
+                .DisableAntiforgery(),
+            staged.Definition,
+            "SubmitStagedRasterImportV1");
 
-        _ = v1Group.MapGet("/jobs/{jobId}", HandleGetStagedRasterImportJob)
-            .WithName("GetStagedRasterImportJobV1")
-            .WithSummary("Get the status and published catalog result of a durable staged raster import job")
-            .RequireAdminAuthorization()
-            .RequirePlatformAdminAuthorization();
+        var getJob = ResolveStagedBinding(lookup, new("admin.import.raster.jobs.get", "/jobs/{jobId}", HttpMethods.Get));
+        ApplyStagedMetadata(
+            v1Group.MapMethods(getJob.RoutePattern, getJob.Methods, HandleGetStagedRasterImportJob)
+                .RequireAdminAuthorization()
+                .RequirePlatformAdminAuthorization()
+                .WithSummary("Get the status and published catalog result of a durable staged raster import job"),
+            getJob.Definition,
+            "GetStagedRasterImportJobV1");
 
-        _ = v1Group.MapPost("/jobs/{jobId}/cancel", HandleCancelStagedRasterImportJob)
-            .WithName("CancelStagedRasterImportJobV1")
-            .WithSummary("Cancel an in-flight durable staged raster import job")
-            .RequireAdminAuthorization()
-            .RequirePlatformAdminAuthorization()
-            .DisableAntiforgery();
+        var cancelJob = ResolveStagedBinding(lookup, new("admin.import.raster.jobs.cancel", "/jobs/{jobId}/cancel", HttpMethods.Post));
+        ApplyStagedMetadata(
+            v1Group.MapMethods(cancelJob.RoutePattern, cancelJob.Methods, HandleCancelStagedRasterImportJob)
+                .RequireAdminAuthorization()
+                .RequirePlatformAdminAuthorization()
+                .WithSummary("Cancel an in-flight durable staged raster import job")
+                .DisableAntiforgery(),
+            cancelJob.Definition,
+            "CancelStagedRasterImportJobV1");
+    }
+
+    private static ResolvedStagedRoute ResolveStagedBinding(
+        Dictionary<string, IAdminHttpOperationDefinition>? definitions,
+        StagedRouteFallback fallback)
+    {
+        if (definitions is null)
+        {
+            return new(fallback.RoutePattern, [fallback.Method], null);
+        }
+
+        if (!definitions.TryGetValue(fallback.OperationId, out var definition))
+        {
+            throw new InvalidOperationException(
+                $"Staged raster import operation '{fallback.OperationId}' is missing from the admin operation catalog.");
+        }
+
+        var binding = AdminHttpOperationBinding.ForDefinition(definition, "/import/raster");
+        return new(binding.RoutePattern, binding.Methods, binding.Definition);
+    }
+
+    private static void ApplyStagedMetadata(
+        RouteHandlerBuilder builder,
+        IAdminHttpOperationDefinition? definition,
+        string fallbackEndpointName)
+    {
+        _ = definition is not null
+            ? AdminHttpOperationBinding.ApplyOperationMetadata(builder, definition)
+            : builder.WithName(fallbackEndpointName);
     }
 
     private static async Task<IResult> HandleSubmitStagedRasterImport(
