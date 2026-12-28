@@ -70,6 +70,84 @@
       "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
     },
     {
+      "instrument": "honua_scene_job_peak_scratch_bytes",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "honua_scene_job_peak_scratch_bytes_bucket",
+        "honua_scene_job_peak_scratch_bytes_count",
+        "honua_scene_job_peak_scratch_bytes_sum"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_validation_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_validation_total"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_validation_duration_ms",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "honua_scene_validation_duration_ms_bucket",
+        "honua_scene_validation_duration_ms_count",
+        "honua_scene_validation_duration_ms_sum"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_tiling_cpu_ms",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "honua_scene_tiling_cpu_ms_bucket",
+        "honua_scene_tiling_cpu_ms_count",
+        "honua_scene_tiling_cpu_ms_sum"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_origin_requests_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_origin_requests_total"
+      ],
+      "source": "src/Honua.Scene/Assets/SceneDeliveryMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_origin_bytes_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_origin_bytes_total"
+      ],
+      "source": "src/Honua.Scene/Assets/SceneDeliveryMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_egress_bytes_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_egress_bytes_total"
+      ],
+      "source": "src/Honua.Scene/Assets/SceneDeliveryMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_cache_responses_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_cache_responses_total"
+      ],
+      "source": "src/Honua.Scene/Assets/SceneDeliveryMetrics.cs"
+    },
+    {
       "instrument": "honua_scene_source_bytes_total",
       "kind": "Counter",
       "unit": null,

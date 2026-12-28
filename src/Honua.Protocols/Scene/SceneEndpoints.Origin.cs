@@ -29,6 +29,8 @@ internal static partial class SceneEndpoints
 
         public required SceneResponseCaching Caching { get; init; }
 
+        public required SceneDeliverySurface Surface { get; init; }
+
         public required string ETag { get; init; }
     }
 
@@ -43,6 +45,8 @@ internal static partial class SceneEndpoints
 
         public required string AssetPath { get; init; }
 
+        public required SceneDeliverySurface Surface { get; init; }
+
         public required SceneResponseCaching Caching { get; init; }
     }
 
@@ -56,6 +60,101 @@ internal static partial class SceneEndpoints
             await hydrator.EnsureLocalAsync(scene, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    private static async Task<IResult> ServeLocalAssetAsync(
+        OriginAssetRequest request,
+        ResolvedSceneAsset resolved,
+        ILogger logger)
+    {
+        var (context, scene, surface) = (request.Context, request.Scene, request.Surface);
+        var isProtected = scene.AccessPolicy is not null;
+
+        SceneDeliveryMetrics.RecordOriginRequest(
+            new SceneOriginEvent(SceneOriginKind.Local, SceneOriginOperation.Metadata, SceneOriginOutcome.Ok));
+        var etag = await ConfigurationResponseETag.ForResponseAsync(context, ComputeETag(resolved.File), resolved.ContentType)
+            .ConfigureAwait(false);
+        SetCacheHeaders(context, etag, resolved.File, request.Caching.MaxAge, isProtected, scene.CachePolicy, request.Caching.TokenTransport);
+
+        if (TryAnswerLocalWithoutBody(request, resolved, etag) is { } answered)
+        {
+            return answered;
+        }
+
+        var fileLength = resolved.File.Length;
+        var cacheOutcome = context.Request.Headers.ContainsKey(HeaderNames.Range)
+            ? SceneCacheOutcome.Bypass
+            : ResolveUnrangedCacheOutcome(surface, scene, request.Caching.TokenTransport);
+        SceneDeliveryMetrics.RecordCacheResponse(SceneDeliveryMetrics.ToCacheSurface(surface), cacheOutcome);
+        TrackLocalFileDelivery(request, isProtected ? SceneAccessTier.Protected : SceneAccessTier.Public, fileLength);
+
+        Log.ServingAsset(logger, scene.Id, request.AssetPath, resolved.ContentType, fileLength);
+        return Results.File(
+            resolved.File.FullName,
+            resolved.ContentType,
+            lastModified: resolved.File.LastWriteTimeUtc,
+            entityTag: EntityTagHeaderValue.Parse(etag),
+            enableRangeProcessing: true);
+    }
+
+    private static IResult? TryAnswerLocalWithoutBody(
+        OriginAssetRequest request,
+        ResolvedSceneAsset resolved,
+        string etag)
+    {
+        var context = request.Context;
+        var cacheSurface = SceneDeliveryMetrics.ToCacheSurface(request.Surface);
+        var ifNoneMatch = context.Request.Headers[HeaderNames.IfNoneMatch].ToString();
+        if (!context.RequestServices.GetRequiredService<IETagService>().IsModified(ifNoneMatch, etag))
+        {
+            SceneDeliveryMetrics.RecordCacheResponse(cacheSurface, SceneCacheOutcome.NotModified);
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+
+        if (!HttpMethods.IsHead(context.Request.Method))
+        {
+            return null;
+        }
+
+        SceneDeliveryMetrics.RecordCacheResponse(cacheSurface, SceneCacheOutcome.Bypass);
+        context.Response.ContentType = resolved.ContentType;
+        context.Response.ContentLength = resolved.File.Length;
+        return Results.Empty;
+    }
+
+    private static void TrackLocalFileDelivery(
+        OriginAssetRequest request,
+        SceneAccessTier accessTier,
+        long fileLength)
+    {
+        var response = request.Context.Response;
+        response.OnStarting(() =>
+        {
+            if (response.StatusCode is StatusCodes.Status200OK or StatusCodes.Status206PartialContent)
+            {
+                var bytes = response.ContentLength ?? fileLength;
+                var operation = response.StatusCode == StatusCodes.Status206PartialContent
+                    ? SceneOriginOperation.RangeRead
+                    : SceneOriginOperation.Read;
+                var originEvent = new SceneOriginEvent(SceneOriginKind.Local, operation, SceneOriginOutcome.Ok);
+                SceneDeliveryMetrics.RecordOriginRequest(originEvent);
+                SceneDeliveryMetrics.RecordOriginBytes(originEvent, bytes);
+                SceneDeliveryMetrics.RecordEgressBytes(request.Surface, accessTier, bytes);
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
+    private static SceneCacheOutcome ResolveUnrangedCacheOutcome(
+        SceneDeliverySurface surface,
+        SceneDataset scene,
+        SceneAccessTokenTransport tokenTransport)
+        => surface == SceneDeliverySurface.Copc
+            || scene.AccessPolicy is not null
+            || scene.CachePolicy?.NoStore == true
+            || tokenTransport != SceneAccessTokenTransport.None
+            ? SceneCacheOutcome.Bypass
+            : SceneCacheOutcome.Miss;
 
     private static async Task<IResult> ServeFromObjectOriginAsync(OriginAssetRequest request, CancellationToken cancellationToken)
     {
@@ -99,6 +198,7 @@ internal static partial class SceneEndpoints
                 Metadata = metadata,
                 Reader = reader,
                 Caching = request.Caching,
+                Surface = request.Surface,
                 ETag = await ConfigurationResponseETag
                     .ForResponseAsync(context, metadata.ETag, metadata.ContentType)
                     .ConfigureAwait(false)
@@ -113,6 +213,12 @@ internal static partial class SceneEndpoints
         if (RepresentationConditions.Evaluate(request.Headers, EntityTagHeaderValue.Parse(asset.ETag), lastModified) is { } statusCode)
         {
             SetRepresentationHeaders(asset);
+            if (statusCode == StatusCodes.Status304NotModified)
+            {
+                SceneDeliveryMetrics.RecordCacheResponse(
+                    SceneDeliveryMetrics.ToCacheSurface(asset.Surface), SceneCacheOutcome.NotModified);
+            }
+
             return Results.StatusCode(statusCode);
         }
 
@@ -121,6 +227,8 @@ internal static partial class SceneEndpoints
             return null;
         }
 
+        SceneDeliveryMetrics.RecordCacheResponse(
+            SceneDeliveryMetrics.ToCacheSurface(asset.Surface), SceneCacheOutcome.Bypass);
         SetRepresentationHeaders(asset);
         asset.Context.Response.ContentType = asset.Metadata.ContentType;
         asset.Context.Response.ContentLength = asset.Metadata.ContentLength;
@@ -172,7 +280,16 @@ internal static partial class SceneEndpoints
                 string.Create(CultureInfo.InvariantCulture, $"bytes {slice.Start}-{slice.End}/{asset.Metadata.ContentLength}");
         }
 
+        var cacheOutcome = range.HasValue
+            ? SceneCacheOutcome.Bypass
+            : ResolveUnrangedCacheOutcome(asset.Surface, asset.Scene, asset.Caching.TokenTransport);
+        SceneDeliveryMetrics.RecordCacheResponse(SceneDeliveryMetrics.ToCacheSurface(asset.Surface), cacheOutcome);
+
         await content.CopyToAsync(response.Body, cancellationToken).ConfigureAwait(false);
+        SceneDeliveryMetrics.RecordEgressBytes(
+            asset.Surface,
+            asset.Scene.AccessPolicy is not null ? SceneAccessTier.Protected : SceneAccessTier.Public,
+            content.Position);
         return Results.Empty;
     }
 

@@ -151,6 +151,7 @@ public sealed class ObservabilitySpineTests
             "honua-serving-overview.json",
             "honua-gp-jobs-overview.json",
             "honua-ops-alerts-overview.json",
+            "honua-scene-operations.json",
         ];
 
         foreach (var name in curated)
