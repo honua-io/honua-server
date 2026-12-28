@@ -132,6 +132,58 @@ public sealed class MigrationRunCheckpointStoreTests
         await delete.Should().ThrowAsync<ArgumentException>();
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task FileSystem_WithTrailingSeparatorRoot_RoundTripsCheckpoint()
+    {
+        using var temp = new TempDirectory();
+        var rootWithSeparator = temp.Path.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        using var store = new FileSystemMigrationRunCheckpointStore(rootWithSeparator);
+
+        await store.SaveAsync(NewCheckpoint("run-trailing", "apply", "layer-1", completed: 1));
+        var loaded = await store.LoadAsync("run-trailing");
+
+        loaded.Should().NotBeNull();
+        loaded!.RunId.Should().Be("run-trailing");
+        (await store.DeleteAsync("run-trailing")).Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task FileSystem_WithDistinctRunIdsNormalizingSimilarly_StoresSeparately()
+    {
+        using var temp = new TempDirectory();
+        using var store = new FileSystemMigrationRunCheckpointStore(temp.Path);
+
+        await store.SaveAsync(NewCheckpoint("a/b", "scan", "marker-1", completed: 1));
+        await store.SaveAsync(NewCheckpoint("a_b", "apply", "marker-2", completed: 2));
+        await store.SaveAsync(NewCheckpoint("a..b", "verify", "marker-3", completed: 3));
+        await store.SaveAsync(NewCheckpoint("a__b", "done", "marker-4", completed: 4));
+
+        (await store.LoadAsync("a/b"))!.CompletedItemCount.Should().Be(1);
+        (await store.LoadAsync("a_b"))!.CompletedItemCount.Should().Be(2);
+        (await store.LoadAsync("a..b"))!.CompletedItemCount.Should().Be(3);
+        (await store.LoadAsync("a__b"))!.CompletedItemCount.Should().Be(4);
+
+        (await store.DeleteAsync("a/b")).Should().BeTrue();
+        (await store.LoadAsync("a_b"))!.CompletedItemCount.Should().Be(2);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task FileSystem_SaveOverwritesAtomically_LeavesNoTempFiles()
+    {
+        using var temp = new TempDirectory();
+        using var store = new FileSystemMigrationRunCheckpointStore(temp.Path);
+
+        await store.SaveAsync(NewCheckpoint("run-atomic", "scan", "m1", completed: 1, attempt: 1));
+        await store.SaveAsync(NewCheckpoint("run-atomic", "apply", "m2", completed: 2, attempt: 2));
+
+        var loaded = await store.LoadAsync("run-atomic");
+        loaded!.CompletedItemCount.Should().Be(2);
+        Directory.GetFiles(temp.Path, "*.tmp").Should().BeEmpty();
+    }
+
     private static MigrationRunCheckpoint NewCheckpoint(
         string runId,
         string phase,

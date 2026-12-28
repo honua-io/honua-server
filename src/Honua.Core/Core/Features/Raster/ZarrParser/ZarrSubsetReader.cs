@@ -420,8 +420,9 @@ public sealed class ZarrSubsetReader
         var rank = context.Array.Shape.Length;
         for (var i = 0; i < rank; i++)
         {
-            var cStart = chunkIndex[i] * context.Array.Chunks[i];
-            var cStop = Math.Min(cStart + context.Array.Chunks[i], context.Array.Shape[i]);
+            var cStartLong = (long)chunkIndex[i] * context.Array.Chunks[i];
+            var cStart = (int)Math.Min(cStartLong, context.Array.Shape[i]);
+            var cStop = (int)Math.Min(cStartLong + context.Array.Chunks[i], context.Array.Shape[i]);
             buffers.ChunkStart[i] = cStart;
 
             var iStart = Math.Max(cStart, context.Request.Start[i]);

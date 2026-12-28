@@ -122,7 +122,9 @@ public static class CfTimeAxisIndexer
         error = null;
 
         var halfStep = TimeSpan.FromTicks(step.Ticks / 2);
-        if (instant < start - halfStep || instant > end + halfStep)
+        var tooEarly = instant < start && (start - instant) > halfStep;
+        var tooLate = instant > end && (instant - end) > halfStep;
+        if (tooEarly || tooLate)
         {
             error = string.Create(
                 CultureInfo.InvariantCulture,
@@ -144,9 +146,9 @@ public static class CfTimeAxisIndexer
         if (ticks <= 0)
         {
             // Floor division toward negative infinity keeps below-axis requests at/under index 0.
-            return (int)Math.Max(long.MinValue + 1, FloorDivTicks(ticks, stepTicks));
+            return (int)Math.Clamp(FloorDivTicks(ticks, stepTicks), int.MinValue, int.MaxValue);
         }
-        return (int)Math.Min(int.MaxValue, (ticks + stepTicks - 1) / stepTicks);
+        return (int)Math.Min(int.MaxValue, ((ticks - 1) / stepTicks) + 1);
     }
 
     private static int FloorDiv(TimeSpan offset, TimeSpan step)

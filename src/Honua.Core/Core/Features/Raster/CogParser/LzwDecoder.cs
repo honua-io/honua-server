@@ -29,8 +29,8 @@ internal static class LzwDecoder
 
         var initialCapacity = expectedBytes > 0
             ? Math.Min(expectedBytes, maxDecompressedBytes)
-            : Math.Max(input.Length * 3, 4096);
-        var output = bytePool.Rent(Math.Max(initialCapacity, 4096));
+            : (int)Math.Min(Math.Max((long)input.Length * 3L, 4096L), Math.Max(maxDecompressedBytes, 1));
+        var output = bytePool.Rent(Math.Max(initialCapacity, 1));
         var written = 0;
 
         try
