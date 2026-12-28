@@ -137,7 +137,8 @@ public sealed partial class McpServiceCollectionExtensionsTests
                 typeof(OpsHealthTool),
                 typeof(OpsFindingsTool),
                 typeof(AlertEventsTool),
-                typeof(OperateEventsTool)
+                typeof(OperateEventsTool),
+                typeof(OpsRecentErrorsTool)
             }, "ops observability tools must only be advertised when the server reader is wired");
         RegisteredResourceHandlers(services)
             .Should().NotContain(new[]
@@ -161,7 +162,8 @@ public sealed partial class McpServiceCollectionExtensionsTests
                 typeof(OpsHealthTool),
                 typeof(OpsFindingsTool),
                 typeof(AlertEventsTool),
-                typeof(OperateEventsTool)
+                typeof(OperateEventsTool),
+                typeof(OpsRecentErrorsTool)
             }, "the full server composition registers the MCP ops reader before the operator surface");
         RegisteredResourceHandlers(services)
             .Should().Contain(new[]

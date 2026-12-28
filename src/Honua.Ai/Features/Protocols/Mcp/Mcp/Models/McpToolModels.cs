@@ -69,6 +69,21 @@ internal sealed class McpOpsFindingsArgument
     public string? Rule { get; set; }
 }
 
+internal sealed class McpOpsRecentErrorsArgument
+{
+    [JsonPropertyName("kind")]
+    public string? Kind { get; set; }
+
+    [JsonPropertyName("service")]
+    public string? Service { get; set; }
+
+    [JsonPropertyName("layerId")]
+    public string? LayerId { get; set; }
+
+    [JsonPropertyName("pageSize")]
+    public int? PageSize { get; set; }
+}
+
 internal sealed class McpAlertEventsArgument
 {
     [JsonPropertyName("source")]
