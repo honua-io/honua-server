@@ -90,6 +90,9 @@ def test_build_child_env_preserves_gdal_redirect_guard_and_strips_ambient_vars()
 
 def test_main_uses_execve_to_scrub_pid1_environ(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: list[tuple[str, list[str], dict[str, str]]] = []
+    # CI runners may expose ambient cloud variables that launch_production refuses.
+    for key in find_forbidden_env(os.environ):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("UNLISTED_PARENT_SECRET", "leaked")
     monkeypatch.setenv("GDAL_HTTP_MAX_REDIRECTS", "0")
     monkeypatch.delenv(EVENTS_PATH_ENV, raising=False)
