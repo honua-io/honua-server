@@ -106,20 +106,36 @@ internal static class ZarrTilePlanBuilder
                 $"Requested CRS EPSG:{input.RequestedSrid.ToString(CultureInfo.InvariantCulture)} does not match coverage CRS EPSG:{metadata.Srid.ToString(CultureInfo.InvariantCulture)}.");
         }
 
-        if (!ZarrTileSlicePlanner.TryPlan(
-                metadata, input.Request.Variable, input.Bounds, input.Datetime, input.VerticalIndex, input.MaxOutputBytes, out var slice, out var error))
+        var planned = ZarrTileSlicePlanner.Plan(BuildSliceRequest(input, metadata));
+        if (planned.Plan is not { } slice)
         {
-            var (code, message) = ClassifyPlanError(error);
+            var (code, message) = ClassifyPlanError(planned.Error);
             return RefuseFor(input, code, message);
         }
 
-        if (ValidateSubsetLimits(slice!, input.SubsetLimits) is { } limitError)
+        if (ValidateSubsetLimits(slice, input.SubsetLimits) is { } limitError)
         {
             var (code, message) = ClassifyPlanError(limitError);
             return RefuseFor(input, code, message);
         }
 
-        return BuildFromSlice(input.Request, input.StoreResolution.Selection, slice!);
+        return BuildFromSlice(input.Request, input.StoreResolution.Selection, slice);
+    }
+
+    private static ZarrTileSliceRequest BuildSliceRequest(ZarrPlanSliceInput input, ZarrStoreMetadata metadata)
+    {
+        var isTileRequest = input.Request.Tile is not null;
+        return new ZarrTileSliceRequest
+        {
+            Metadata = metadata,
+            Variable = input.Request.Variable,
+            Bounds = input.Bounds,
+            Datetime = input.Datetime,
+            VerticalIndex = input.VerticalIndex,
+            MaxOutputBytes = input.MaxOutputBytes,
+            TargetPixelWidth = isTileRequest ? ZarrTileRenderer.DefaultTileSize : null,
+            TargetPixelHeight = isTileRequest ? ZarrTileRenderer.DefaultTileSize : null,
+        };
     }
 
     private static string? ValidateSubsetLimits(ZarrTileSlicePlan slice, ZarrSubsetReadLimits? limits)

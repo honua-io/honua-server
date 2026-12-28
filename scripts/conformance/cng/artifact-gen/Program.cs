@@ -44,6 +44,20 @@ using Honua.Infrastructure.Services;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
+if (args.Length >= 3 && string.Equals(args[0], "--geozarr-only", StringComparison.Ordinal))
+{
+    var geoFixtureDir = args[1];
+    var geoOutDir = args[2];
+    Directory.CreateDirectory(geoOutDir);
+    var geoEvidence = await GeoZarrConsumerArtifacts.GenerateAsync(geoFixtureDir).ConfigureAwait(false);
+    var geoOutPath = Path.Join(geoOutDir, "geozarr-consumer-evidence.json");
+    await File.WriteAllTextAsync(
+        geoOutPath,
+        geoEvidence.ToJsonString(new JsonSerializerOptions { WriteIndented = true })).ConfigureAwait(false);
+    Console.WriteLine($"GeoZarr consumer evidence: {geoOutPath}");
+    return 0;
+}
+
 var outDir = args.Length > 0 ? args[0] : "cng-artifacts";
 var fixtureDir = args.Length > 1 ? args[1] : outDir;
 Directory.CreateDirectory(outDir);
