@@ -305,7 +305,7 @@ internal static partial class WmtsRequestHandlers
             // Capabilities advertises resources that carry geometry or raster imagery and that the
             // caller is allowed to read.
             var visibleLayers = accessibleLayers
-                .Where(l => OgcClassicRasterSupport.IsRenderableResource(l.Resource))
+                .Where(l => l.Publication.IsAdvertised() && OgcClassicRasterSupport.IsRenderableResource(l.Resource))
                 .ToArray();
             var cacheKey = ShouldDisableWmtsCaching(context)
                 ? null

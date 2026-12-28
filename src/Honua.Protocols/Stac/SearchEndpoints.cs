@@ -278,11 +278,13 @@ internal static partial class SearchEndpoints
                     context, cancellationToken).ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
 
-            IEnumerable<StacV2Lookups.ResolvedStacPublication> matchedPublications = visible;
+            IEnumerable<StacV2Lookups.ResolvedStacPublication> matchedPublications =
+                visible.Where(static item => item.Publication.IsAdvertised());
             if (request.Collections is { IsDefault: false } requestedCollections && requestedCollections.Length > 0)
             {
                 // Match requested collection IDs against all visible STAC publications before
-                // storage-layer deduplication so an alias on a secondary publication is not dropped.
+                // storage-layer deduplication so an alias on a secondary publication is not dropped
+                // and unadvertised collections stay directly requestable by name.
                 var selection = SelectRequestedCollections(visible, requestedCollections);
                 if (selection.AmbiguityError is not null)
                 {

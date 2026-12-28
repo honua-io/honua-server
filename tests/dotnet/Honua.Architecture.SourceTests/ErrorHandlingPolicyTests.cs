@@ -95,6 +95,8 @@ public sealed class ErrorHandlingPolicyTests
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "LicenseAdminEndpoints.cs"),
         // Read-only diagnostics endpoints returning telemetry/recent-error snapshots via Results.Json.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "ObservabilityEndpoints.cs"),
+        // Error shaping uses ApiResponse<object>.Failure via Results.Json with explicit 400/404 status codes.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Catalog", "PublicCatalogEndpoints.cs"),
         // Error shaping uses a private JsonProblem helper returning Results.Json with status code and code/message.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "CloudDemo", "CloudDemoEndpoints.cs"),
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Collaboration", "CollaborationEndpoints.cs"),

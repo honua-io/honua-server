@@ -36,6 +36,8 @@ anonymous GET /api/v{version:apiVersion}/admin/auth/session
 anonymous GET /api/v{version:apiVersion}/admin/capabilities
 anonymous GET /api/v{version:apiVersion}/admin/openapi.json
 anonymous GET /api/v{version:apiVersion}/capabilities/manifest
+anonymous GET /api/v{version:apiVersion}/catalog/
+anonymous GET /api/v{version:apiVersion}/catalog/services/{serviceId}
 anonymous GET /api/v{version:apiVersion}/console/share/content/{id}
 anonymous GET /api/v{version:apiVersion}/console/share/link/{token}
 anonymous GET /api/v{version:apiVersion}/embed/policy
