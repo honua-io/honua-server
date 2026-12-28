@@ -444,28 +444,57 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
         {
             var publication = graph.Publications.First(candidate => candidate.LayerIndex == WebAppFixture.TestLayerId);
             var resource = graph.Resources.Single(candidate => candidate.Metadata.Id == publication.ResourceId);
-            var clones = Enumerable.Range(1, count).Select(i =>
-            {
-                var index = 9000 + i;
-                var id = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                return (
-                    Resource: resource with { Metadata = resource.Metadata with { Id = $"{resource.Metadata.Id}-cap-{id}", Name = $"{resource.Metadata.Name}_cap_{id}" } },
-                    Publication: publication with
-                    {
-                        Metadata = publication.Metadata with { Id = $"{publication.Metadata.Id}-cap-{id}" },
-                        ResourceId = $"{resource.Metadata.Id}-cap-{id}",
-                        Identifier = publication.Identifier with { Value = id },
-                        LayerIndex = index,
-                        ServiceLocalId = $"cap-{id}",
-                        IsPrimary = true,
-                    });
-            }).ToArray();
+            var sourceBindings = graph.StorageBindings
+                .Where(binding => string.Equals(binding.ResourceId, resource.Metadata.Id, StringComparison.Ordinal))
+                .ToArray();
+            var clones = Enumerable.Range(1, count)
+                .Select(i => CloneCollectionEntry(9000 + i, (resource, publication, sourceBindings)))
+                .ToArray();
             return graph with
             {
                 Resources = graph.Resources.Concat(clones.Select(clone => clone.Resource)).ToArray(),
+                StorageBindings = graph.StorageBindings.Concat(clones.SelectMany(clone => clone.Bindings)).ToArray(),
                 Publications = graph.Publications.Concat(clones.Select(clone => clone.Publication)).ToArray(),
             };
         });
+    }
+
+    private static (MetadataV2Object Resource, MetadataV2StorageBinding[] Bindings, MetadataV2Layer Publication) CloneCollectionEntry(
+        int index,
+        (MetadataV2Object Resource, MetadataV2Layer Publication, MetadataV2StorageBinding[] SourceBindings) template)
+    {
+        var id = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var (resource, publication, sourceBindings) = template;
+        var clonedResourceId = $"{resource.Metadata.Id}-cap-{id}";
+        var clonedBindings = sourceBindings.Select(binding => binding with
+        {
+            Metadata = binding.Metadata with { Id = $"{binding.Metadata.Id}-cap-{id}" },
+            ResourceId = clonedResourceId,
+        }).ToArray();
+        var bindingIdMap = sourceBindings
+            .Zip(clonedBindings, static (original, cloned) => (original.Metadata.Id, ClonedId: cloned.Metadata.Id))
+            .ToDictionary(static pair => pair.Id, static pair => pair.ClonedId, StringComparer.Ordinal);
+        string? MapBindingId(string? bindingId)
+            => bindingId is not null && bindingIdMap.TryGetValue(bindingId, out var mapped) ? mapped : bindingId;
+
+        return (
+            Resource: resource with
+            {
+                Metadata = resource.Metadata with { Id = clonedResourceId, Name = $"{resource.Metadata.Name}_cap_{id}" },
+                PrimaryStorageBindingId = MapBindingId(resource.PrimaryStorageBindingId),
+                StorageBindingIds = resource.StorageBindingIds.Select(bindingId => MapBindingId(bindingId)!).ToArray(),
+            },
+            Bindings: clonedBindings,
+            Publication: publication with
+            {
+                Metadata = publication.Metadata with { Id = $"{publication.Metadata.Id}-cap-{id}" },
+                ResourceId = clonedResourceId,
+                StorageBindingId = MapBindingId(publication.StorageBindingId),
+                Identifier = publication.Identifier with { Value = id },
+                LayerIndex = index,
+                ServiceLocalId = $"cap-{id}",
+                IsPrimary = true,
+            });
     }
 
     [IntegrationTest]
