@@ -375,7 +375,11 @@ internal sealed partial class AwsBatchComputeBackend(
             owner.PrincipalId, owner.TenantId, owner.Roles, owner.Grants,
             job.OperationId, owner.DeclaredScope,
             startDeadline.AddSeconds(runSeconds).AddMinutes(5))
-        { Attempt = attempt }, cancellationToken).ConfigureAwait(false);
+        {
+            Attempt = attempt,
+            SubjectId = owner.SubjectId,
+            PrincipalName = owner.PrincipalName,
+        }, cancellationToken).ConfigureAwait(false);
         var prepared = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [JobTokenParameter] = issuance.Token,

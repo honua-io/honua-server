@@ -335,4 +335,127 @@ public sealed partial class GrpcFeatureServiceTests
         State = AttachmentUploadState.Uploading,
         ExpiresAt = DateTimeOffset.UtcNow.AddHours(24)
     };
+
+    [UnitTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/UploadAttachment")]
+    [Endpoint("POST /geospatial.v1.FeatureService/DeleteAttachment")]
+    [Endpoint("POST /geospatial.v1.FeatureService/ListAttachments")]
+    [Endpoint("POST /geospatial.v1.FeatureService/GetAttachmentUrl")]
+    public async Task WriteOnlyCaller_CanUploadAndDeleteAttachment_WhileReadsDeny()
+    {
+        ArrangeWriteOnlyAttachmentLayer();
+        var store = Substitute.For<IAttachmentUploadSessionStore>();
+        store.BeginAsync(Arg.Any<AttachmentUploadRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(NewAttachmentSession(call.Arg<AttachmentUploadRequest>())));
+        var mutations = Substitute.For<IAttachmentMutationStore>();
+        var writer = CreateAuthenticatedUser("data-editor");
+        using var context = CreateCallContext(writer, null, null, services =>
+        {
+            services.AddSingleton(store);
+            services.AddSingleton(mutations);
+        });
+
+        var begin = await _sut.BeginAttachmentUpload(new Proto.BeginAttachmentUploadRequest
+        {
+            Upload = ValidAttachmentUpload()
+        }, context);
+        begin.Session.SessionId.Should().NotBeNullOrEmpty();
+
+        var deleted = await _sut.DeleteAttachment(new Proto.DeleteAttachmentRequest
+        {
+            Parent = new Proto.AttachmentParent { ServiceId = "test", LayerId = 7, ObjectId = 17 },
+            AttachmentId = 5,
+            IdempotencyKey = "delete-key"
+        }, context);
+        deleted.AttachmentId.Should().Be(5);
+
+        await AssertAttachmentReadsDeniedAsync(context);
+    }
+
+    private async Task AssertAttachmentReadsDeniedAsync(ServerCallContext context)
+    {
+        var list = () => _sut.ListAttachments(new Proto.ListAttachmentsRequest
+        {
+            Parent = new Proto.AttachmentParent { ServiceId = "test", LayerId = 7, ObjectId = 17 }
+        }, context);
+        (await list.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.PermissionDenied);
+
+        var url = () => _sut.GetAttachmentUrl(new Proto.GetAttachmentUrlRequest
+        {
+            Parent = new Proto.AttachmentParent { ServiceId = "test", LayerId = 7, ObjectId = 17 },
+            AttachmentId = 5
+        }, context);
+        (await url.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.PermissionDenied);
+    }
+
+    [UnitTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/BeginAttachmentUpload")]
+    [Endpoint("POST /geospatial.v1.FeatureService/DeleteAttachment")]
+    public async Task WriteOnlyCaller_HiddenParent_ReturnsNotFound_AndNoAccessDeniesBeforeRead()
+    {
+        ArrangeWriteOnlyAttachmentLayerWithHiddenParent();
+        var store = Substitute.For<IAttachmentUploadSessionStore>();
+        var mutations = Substitute.For<IAttachmentMutationStore>();
+        var writer = CreateAuthenticatedUser("data-editor");
+        using var writerCtx = CreateCallContext(writer, null, null, services =>
+        {
+            services.AddSingleton(store);
+            services.AddSingleton(mutations);
+        });
+
+        var begin = () => _sut.BeginAttachmentUpload(new Proto.BeginAttachmentUploadRequest
+        {
+            Upload = ValidAttachmentUpload()
+        }, writerCtx);
+        (await begin.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
+
+        var delete = () => _sut.DeleteAttachment(new Proto.DeleteAttachmentRequest
+        {
+            Parent = new Proto.AttachmentParent { ServiceId = "test", LayerId = 7, ObjectId = 17 },
+            AttachmentId = 5,
+            IdempotencyKey = "delete-hidden"
+        }, writerCtx);
+        (await delete.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
+
+        _featureReader.ClearReceivedCalls();
+        using var deniedCtx = CreateCallContext(CreateAuthenticatedUser("outsider"), null, null, services =>
+        {
+            services.AddSingleton(store);
+            services.AddSingleton(mutations);
+        });
+        var denied = () => _sut.BeginAttachmentUpload(new Proto.BeginAttachmentUploadRequest
+        {
+            Upload = ValidAttachmentUpload()
+        }, deniedCtx);
+        (await denied.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.PermissionDenied);
+        await _featureReader.DidNotReceiveWithAnyArgs().QueryAsync(default, default!, default);
+    }
+
+    private void ArrangeWriteOnlyAttachmentLayer()
+        => ConfigureWriteOnlyAttachmentLayer(
+            QueryResult<Feature>.Create(1, [Feature.Create(900, null, ImmutableDictionary<string, object?>.Empty)]));
+
+    private void ArrangeWriteOnlyAttachmentLayerWithHiddenParent()
+        => ConfigureWriteOnlyAttachmentLayer(QueryResult<Feature>.Create(0, []));
+
+    private void ConfigureWriteOnlyAttachmentLayer(QueryResult<Feature> parentQueryResult)
+    {
+        var policy = new AccessPolicy { AllowedRoles = ["reader"], AllowedWriteRoles = ["data-editor"] };
+        var service = _testService with { AccessPolicy = policy };
+        var resource = _testResource with
+        {
+            AccessPolicy = policy,
+            Editing = new MetadataV2ObjectEditing { SupportsAttachments = true }
+        };
+        var triple = CreateTriple(service, resource);
+        triple = triple with
+        {
+            StorageLayerId = 42,
+            Publication = triple.Publication with { Identifier = new MetadataV2LayerIdentifier { Value = "7", IsNumeric = true } }
+        };
+        _resourceValidator.ValidateServiceLayerV2Async("test", 7, Arg.Any<CancellationToken>())
+            .Returns(ResourceValidationResult.Success(triple));
+        _featureReader.QueryAsync(42, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(parentQueryResult);
+    }
 }

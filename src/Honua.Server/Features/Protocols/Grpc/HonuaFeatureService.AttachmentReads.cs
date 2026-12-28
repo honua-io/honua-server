@@ -104,8 +104,8 @@ internal sealed partial class HonuaFeatureService
         {
             throw AttachmentError(StatusCode.InvalidArgument, "An attachment identifier and idempotency key are required.");
         }
-        var target = await ResolveAttachmentParentAsync(request.Parent, context).ConfigureAwait(false);
-        await EnsureAttachmentEditAccessAsync(target, context, AuthorizationOperation.Delete).ConfigureAwait(false);
+        var target = await ResolveAttachmentParentAsync(request.Parent, context, AuthorizationOperation.Delete).ConfigureAwait(false);
+        await EnsureAttachmentOwnerEditAccessAsync(target, context, AuthorizationOperation.Delete).ConfigureAwait(false);
         await AttachmentService<IAttachmentMutationStore>(context).DeleteAsync(new AttachmentDeleteRequest
         {
             OwnerId = AttachmentOwner(context),
