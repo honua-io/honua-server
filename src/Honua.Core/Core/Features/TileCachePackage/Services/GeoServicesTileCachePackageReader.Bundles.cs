@@ -63,7 +63,7 @@ public sealed partial class GeoServicesTileCachePackageReader
             // streams are forward-only, so materialize the bundle under the byte cap.
             var bundle = ReadBounded(entry, MaxBundleBytes, budget);
 
-            foreach (var tile in DecodeCompactV2Bundle(bundle, origin.Level, origin.Row, origin.Column, budget, cancellationToken))
+            foreach (var tile in DecodeCompactV2Bundle(bundle, origin.Level, origin.Row, origin.Column, cancellationToken))
             {
                 yield return tile;
             }

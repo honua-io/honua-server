@@ -18,11 +18,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private const string TemporalColumnOption = "temporalColumn";
     private const string DataExceptionSqlStateClass = "22";
 
-    private sealed record TimeColumn(string AttributeName, string StorageColumn);
+    internal sealed record TimeColumn(string AttributeName, string StorageColumn);
 
-    private sealed record LayerTimeColumns(TimeColumn Start, TimeColumn? End);
+    internal sealed record LayerTimeColumns(TimeColumn Start, TimeColumn? End);
 
-    private sealed record LayerTimeScan(LayerExtentRefreshMetadata Layer, LayerTimeColumns Columns);
+    internal sealed record LayerTimeScan(LayerExtentRefreshMetadata Layer, LayerTimeColumns Columns);
 
     private sealed record LayerDataExtent(LayerExtentInsert? Spatial, MetadataV2TimeRange? Temporal);
 
@@ -130,24 +130,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         LayerTimeScan scan,
         CancellationToken cancellationToken)
     {
-        var (layer, columns) = scan;
-        var start = TimeExpression(layer, columns.Start, "@startAttribute");
-        var end = columns.End is { } endColumn ? TimeExpression(layer, endColumn, "@endAttribute") : start;
-        var layerPredicate = layer.IsManagedStore
-            ? $" WHERE {SqlIdentifier.QuoteIdentifier(ManagedLayerDiscriminatorColumn)} = @layerId"
-            : string.Empty;
-        await using var command = new NpgsqlCommand(
-            $"""
-            SELECT MIN({start}) FILTER (WHERE isfinite({start})),
-                   MAX({start}) FILTER (WHERE isfinite({start})),
-                   MAX({end}) FILTER (WHERE isfinite({end}))
-            FROM {SqlIdentifier.QuoteIdentifier(layer.Schema)}.{SqlIdentifier.QuoteIdentifier(layer.Table)}{layerPredicate}
-            """,
-            transaction.Connection,
-            transaction);
-        command.Parameters.AddWithValue("@startAttribute", columns.Start.AttributeName);
-        command.Parameters.AddWithValue("@endAttribute", columns.End?.AttributeName ?? columns.Start.AttributeName);
-        command.Parameters.AddWithValue("@layerId", layer.LayerId);
+        await using var command = CreateLayerTimeSpanCommand(transaction, scan);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -157,6 +140,33 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var earliest = ReadInstant(reader, 0);
         var latest = Later(ReadInstant(reader, 1), ReadInstant(reader, 2));
         return earliest is null && latest is null ? null : new MetadataV2TimeRange { Start = earliest, End = latest };
+    }
+
+    internal static NpgsqlCommand CreateLayerTimeSpanCommand(NpgsqlTransaction? transaction, LayerTimeScan scan)
+    {
+        var (layer, columns) = scan;
+        var start = TimeExpression(layer, columns.Start, "@startAttribute");
+        var end = columns.End is { } endColumn ? TimeExpression(layer, endColumn, "@endAttribute") : start;
+        var layerPredicate = layer.IsManagedStore
+            ? $" WHERE {SqlIdentifier.QuoteIdentifier(ManagedLayerDiscriminatorColumn)} = @layerId"
+            : string.Empty;
+        var command = new NpgsqlCommand(
+            $"""
+            SELECT MIN({start}) FILTER (WHERE isfinite({start})),
+                   MAX({start}) FILTER (WHERE isfinite({start})),
+                   MAX({end}) FILTER (WHERE isfinite({end}))
+            FROM {SqlIdentifier.QuoteIdentifier(layer.Schema)}.{SqlIdentifier.QuoteIdentifier(layer.Table)}{layerPredicate}
+            """,
+            transaction?.Connection,
+            transaction)
+        {
+            // Scan shares the extent timeout budget rather than the driver's 30-second default.
+            CommandTimeout = LayerExtentCommandTimeoutSeconds
+        };
+        command.Parameters.AddWithValue("@startAttribute", columns.Start.AttributeName);
+        command.Parameters.AddWithValue("@endAttribute", columns.End?.AttributeName ?? columns.Start.AttributeName);
+        command.Parameters.AddWithValue("@layerId", layer.LayerId);
+        return command;
     }
 
     // Managed rows keep attributes as JSON text: epoch milliseconds, or ISO-8601 that is UTC when no offset follows

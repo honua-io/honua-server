@@ -56,10 +56,35 @@ public sealed class PostgresOgcTileCacheSinkTests(PostgresFixture fixture)
         (await ReadTileAsync(cacheId, 1, 2, 0)).Content.Should().Equal([8]);
     }
 
+    [Fact]
+    public async Task ImportAsync_DifferentZoomRange_PreservesPriorZoomLevelsAndExpandsRange()
+    {
+        await ClearTileCachesAsync();
+        var cacheId = (await ImportPackageAsync(
+            TilesAtZoom(1, (0, 1), (1, 2)), minZoom: 1, maxZoom: 1)).TileCacheId!;
+
+        var added = await ImportPackageAsync(
+            TilesAtZoom(2, (0, 7)), minZoom: 2, maxZoom: 2);
+
+        added.TilesImported.Should().Be(1);
+        (await ReadTileAsync(cacheId, 1, 0, 0)).Content.Should().Equal([1], "importing zoom 2 must preserve zoom 1 tiles");
+        (await ReadTileAsync(cacheId, 1, 1, 0)).Content.Should().Equal([2]);
+        (await ReadTileAsync(cacheId, 2, 0, 0)).Content.Should().Equal([7]);
+        (await ReadCacheZoomRangeAsync(cacheId)).Should().Be((1, 2));
+
+        // Re-importing zoom 1 replaces stale tiles inside zoom 1 while still preserving zoom 2.
+        await ImportPackageAsync(TilesAtZoom(1, (0, 9)), minZoom: 1, maxZoom: 1);
+
+        (await ReadTileAsync(cacheId, 1, 0, 0)).Content.Should().Equal([9]);
+        (await ReadTileAsync(cacheId, 1, 1, 0)).RowCount.Should().Be(0);
+        (await ReadTileAsync(cacheId, 2, 0, 0)).Content.Should().Equal([7]);
+        (await ReadCacheZoomRangeAsync(cacheId)).Should().Be((1, 2));
+    }
+
     private static TileCachePackageImportRequest PackageRequest()
         => new() { Package = new MemoryStream([1]), FileName = "atomic.tpkx", TilesetId = "atomic-reimport" };
 
-    private static ITileCachePackageReader PackageHolding(IAsyncEnumerable<TileCachePackageTile> tiles)
+    private static ITileCachePackageReader PackageHolding(IAsyncEnumerable<TileCachePackageTile> tiles, int minLevel = 1, int maxLevel = 1)
     {
         var descriptor = new TileCachePackageDescriptor
         {
@@ -69,8 +94,8 @@ public sealed class PostgresOgcTileCacheSinkTests(PostgresFixture fixture)
             TileMatrixSetIdentifier = "WebMercatorQuad",
             Wkid = 3857,
             TileSize = 256,
-            MinLevel = 1,
-            MaxLevel = 1,
+            MinLevel = minLevel,
+            MaxLevel = maxLevel,
             TileBundlesPath = "tile"
         };
         var reader = new Mock<ITileCachePackageReader>();
@@ -82,15 +107,18 @@ public sealed class PostgresOgcTileCacheSinkTests(PostgresFixture fixture)
         return reader.Object;
     }
 
-    private Task<TileCachePackageImportResult> ImportPackageAsync(IAsyncEnumerable<TileCachePackageTile> tiles)
+    private Task<TileCachePackageImportResult> ImportPackageAsync(IAsyncEnumerable<TileCachePackageTile> tiles, int minZoom = 1, int maxZoom = 1)
         => new TileCachePackageImportService(
-                PackageHolding(tiles),
+                PackageHolding(tiles, minZoom, maxZoom),
                 new PostgresOgcTileCacheSink(new FixtureConnectionProvider(fixture), NullLogger<PostgresOgcTileCacheSink>.Instance),
                 NullLogger<TileCachePackageImportService>.Instance)
             .ImportAsync(PackageRequest());
 
     private static IAsyncEnumerable<TileCachePackageTile> Tiles(params (int X, byte Value)[] tiles)
-        => tiles.Select(tile => new TileCachePackageTile { Z = 1, X = tile.X, Y = 0, Content = [tile.Value] }).ToAsyncEnumerable();
+        => TilesAtZoom(1, tiles);
+
+    private static IAsyncEnumerable<TileCachePackageTile> TilesAtZoom(int z, params (int X, byte Value)[] tiles)
+        => tiles.Select(tile => new TileCachePackageTile { Z = z, X = tile.X, Y = 0, Content = [tile.Value] }).ToAsyncEnumerable();
 
     private static async IAsyncEnumerable<TileCachePackageTile> CutShortAfter(IAsyncEnumerable<TileCachePackageTile> tiles)
     {
