@@ -38,15 +38,11 @@ internal sealed record FeatureLockMutationRequest
             return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(principal.Identity.Name))
-        {
-            return principal.Identity.Name;
-        }
-
-        var fallback = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
+        var subject = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
             ?? principal.FindFirst("sub")?.Value
-            ?? principal.FindFirst("api_key_id")?.Value;
-        return string.IsNullOrWhiteSpace(fallback) ? null : fallback;
+            ?? principal.FindFirst("api_key_id")?.Value
+            ?? principal.Identity.Name;
+        return string.IsNullOrWhiteSpace(subject) ? null : subject;
     }
 
     public TimeSpan ToLeaseDuration() => TimeSpan.FromSeconds(LeaseSeconds);
