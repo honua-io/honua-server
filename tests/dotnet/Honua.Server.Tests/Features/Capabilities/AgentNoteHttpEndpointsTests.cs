@@ -116,9 +116,7 @@ public sealed class AgentNoteHttpEndpointsTests
     private static WebAppFixture CreateHost(AccessPolicy policy, IFieldMaskSource? maskSource)
     {
         var graph = BuildTestGraph(policy);
-        var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
-        graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>())
-            .Returns(new ValueTask<MetadataV2GraphSnapshot>(new MetadataV2GraphSnapshot(graph, "etag-1", DateTimeOffset.UtcNow)));
+        var graphProvider = new TestMetadataV2GraphProvider(graph);
 
         var fixture = new WebAppFixture()
             .ConfigureWebHost(builder =>
