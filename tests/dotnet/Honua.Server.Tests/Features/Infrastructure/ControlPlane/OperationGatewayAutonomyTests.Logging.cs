@@ -12,6 +12,7 @@ using Honua.Core.Features.Observability.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Server.Tests.Infrastructure;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
@@ -20,7 +21,7 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
 public sealed partial class OperationGatewayAutonomyTests
 {
-    [Fact]
+    [UnitTest]
     public async Task RouteRemediationAsync_WhenAutonomousExecutionThrows_LogsExceptionWithoutLeakingMessage()
     {
         const string secret = "sql-secret-execution-detail";
@@ -46,7 +47,7 @@ public sealed partial class OperationGatewayAutonomyTests
         evaluator.LastMessage.Should().NotContain(secret);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task RouteRemediationAsync_WhenVerificationThrows_LogsExceptionAndHidesSecretFromOutcome()
     {
         const string secret = "sql-secret-verification-detail";
@@ -68,7 +69,7 @@ public sealed partial class OperationGatewayAutonomyTests
             && entry.Exception.Message == secret);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task RouteRemediationAsync_WhenCompensationThrows_LogsExceptionAndHidesSecretFromOutcome()
     {
         const string secret = "sql-secret-compensation-detail";
