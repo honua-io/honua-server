@@ -18,6 +18,10 @@ LANGUAGE sql IMMUTABLE AS $$
                     '{"editing": {"globalIdField": "globalid", "supportsAttachments": true}}'::jsonb
                 WHEN 'res-layer-72007' THEN
                     '{"editing": {"globalIdField": "globalid"}}'::jsonb
+                WHEN 'res-layer-72101' THEN
+                    '{"permanentFilter": {"language": "geoservices-sql", "expression": "visibility = ''public''"}}'::jsonb
+                WHEN 'res-layer-72104' THEN
+                    '{"editing": {"supportsAttachments": false}}'::jsonb
                 ELSE '{}'::jsonb
             END ORDER BY position)
             FROM jsonb_array_elements(graph -> 'resources') WITH ORDINALITY AS item(resource, position)),

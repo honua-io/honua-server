@@ -497,6 +497,8 @@ internal static partial class GeoServicesGeometryConverter
     {
         var shells = new List<LinearRing>();
         var holes = new List<LinearRing>();
+        var maxShellArea = 0.0;
+        var maxHoleArea = 0.0;
         var validRingCount = 0;
 
         foreach (var validRing in geometry.Rings!.Select(ring => FilterValidPoints(ring)))
@@ -513,15 +515,18 @@ internal static partial class GeoServicesGeometryConverter
             }
 
             var linearRing = factory.CreateLinearRing(coords);
+            var ringArea = Area.OfRing(coords);
             validRingCount++;
 
             if (Orientation.IsCCW(coords))
             {
                 holes.Add(linearRing);
+                maxHoleArea = Math.Max(maxHoleArea, ringArea);
             }
             else
             {
                 shells.Add(linearRing);
+                maxShellArea = Math.Max(maxShellArea, ringArea);
             }
         }
 
@@ -536,27 +541,48 @@ internal static partial class GeoServicesGeometryConverter
             holes.Clear();
         }
 
-        var holeAssignments = new Dictionary<LinearRing, List<LinearRing>>(ReferenceEqualityComparer.Instance);
-        if (holes.Count > 0 || shells.Count > 1)
-        {
-            var lookup = new ShellContainmentLookup(shells, factory, ringCoverage);
-            lookup.AssignHoles(holes);
+        var (resolvedShells, holeAssignments) = AssignPolygonRings(
+            (shells, holes),
+            (maxShellArea, maxHoleArea),
+            (factory, ringCoverage));
 
-            if (holes.Count == 0 && shells.Count > 1)
-            {
-                lookup.NestSameOrientationShells();
-            }
-
-            holeAssignments = lookup.Assignments;
-        }
-
-        var polygons = shells.Select(shell =>
+        var polygons = resolvedShells.Select(shell =>
         {
             holeAssignments.TryGetValue(shell, out var assigned);
             return factory.CreatePolygon(shell, assigned?.ToArray() ?? Array.Empty<LinearRing>());
         }).ToArray();
 
         return polygons.Length == 1 ? polygons[0] : factory.CreateMultiPolygon(polygons);
+    }
+
+    private static (List<LinearRing> Shells, Dictionary<LinearRing, List<LinearRing>> HoleAssignments) AssignPolygonRings(
+        (List<LinearRing> Shells, List<LinearRing> Holes) rings,
+        (double MaxShellArea, double MaxHoleArea) maxAreas,
+        (GeometryFactory Factory, RingCoverageTester RingCoverage) context)
+    {
+        if (rings.Holes.Count == 0 && rings.Shells.Count <= 1)
+        {
+            return (rings.Shells, new Dictionary<LinearRing, List<LinearRing>>(ReferenceEqualityComparer.Instance));
+        }
+
+        if (rings.Holes.Count > 0 && maxAreas.MaxHoleArea > maxAreas.MaxShellArea)
+        {
+            var reversedLookup = new ShellContainmentLookup(rings.Holes, context.Factory, context.RingCoverage);
+            if (reversedLookup.CoversAnySmallerRing(rings.Shells))
+            {
+                reversedLookup.AssignHoles(rings.Shells);
+                return (rings.Holes, reversedLookup.Assignments);
+            }
+        }
+
+        var lookup = new ShellContainmentLookup(rings.Shells, context.Factory, context.RingCoverage);
+        lookup.AssignHoles(rings.Holes);
+        if (rings.Holes.Count == 0 && rings.Shells.Count > 1)
+        {
+            lookup.NestSameOrientationShells();
+        }
+
+        return (rings.Shells, lookup.Assignments);
     }
 
     private static double[][] FilterValidPoints(double[][]? points)
