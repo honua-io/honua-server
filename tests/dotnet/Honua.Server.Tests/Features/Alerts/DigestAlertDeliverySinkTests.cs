@@ -176,6 +176,76 @@ public sealed class DigestAlertDeliverySinkTests
         await dispatchStore.DidNotReceiveWithAnyArgs().MarkDeliveredAsync(default, default, default, default);
     }
 
+    [UnitTheory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    [InlineData(HttpStatusCode.Gone)]
+    public async Task FlushAsync_RetriesEndpointRefusalStatuses(HttpStatusCode statusCode)
+    {
+        var (dispatchStore, claimToken) = await FlushWithStatusAsync(statusCode);
+
+        await dispatchStore.Received(1).MarkFailedAsync(
+            41,
+            claimToken,
+            Arg.Any<DateTimeOffset>(),
+            Arg.Any<DateTimeOffset>(),
+            false,
+            Arg.Is<string?>(value => value != null && value.Contains(((int)statusCode).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.UnprocessableEntity)]
+    public async Task FlushAsync_DeadLettersClientRejectionStatuses(HttpStatusCode statusCode)
+    {
+        var (dispatchStore, claimToken) = await FlushWithStatusAsync(statusCode);
+
+        await dispatchStore.Received(1).MarkFailedAsync(
+            41,
+            claimToken,
+            Arg.Any<DateTimeOffset>(),
+            Arg.Any<DateTimeOffset>(),
+            true,
+            Arg.Is<string?>(value => value != null && value.Contains(((int)statusCode).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)),
+            Arg.Any<CancellationToken>());
+    }
+
+    private static async Task<(IAlertDispatchStore DispatchStore, Guid ClaimToken)> FlushWithStatusAsync(HttpStatusCode statusCode)
+    {
+        var dispatchStore = Substitute.For<IAlertDispatchStore>();
+        var eventStore = Substitute.For<IAlertEventStore>();
+        var dispatchItem = AlertTestFixtures.CreateDispatchItem(AlertChannelType.Digest) with
+        {
+            DispatchId = 41,
+            EventId = 401,
+            Attempts = 0,
+            MaxAttempts = 3
+        };
+
+        dispatchStore.ClaimPendingDigestAsync(2, Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
+            .Returns([dispatchItem]);
+        eventStore.GetAsync(401, Arg.Any<CancellationToken>())
+            .Returns(AlertTestFixtures.CreateAlertEvent(dedupeKey: "evt-401"));
+
+        var handler = new CapturingHandler(statusCode);
+        using var httpClient = new HttpClient(handler);
+        var httpClientFactory = Substitute.For<IHttpClientFactory>();
+        httpClientFactory.CreateClient("alerts-digest").Returns(httpClient);
+
+        using var provider = CreateServiceProvider(dispatchStore, eventStore);
+        var service = new DigestFlushBackgroundService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            httpClientFactory,
+            Options.Create(CreateDigestOptions()),
+            NullLogger<DigestFlushBackgroundService>.Instance);
+
+        await service.FlushAsync(CancellationToken.None);
+        return (dispatchStore, dispatchItem.ClaimToken);
+    }
+
     [UnitTest]
     public async Task FlushAsync_WithTransientResolutionFailure_MarksBatchFailedForRetry()
     {

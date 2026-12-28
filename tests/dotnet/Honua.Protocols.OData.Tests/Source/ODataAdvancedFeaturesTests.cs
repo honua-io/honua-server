@@ -70,6 +70,10 @@ public sealed class ODataAdvancedFeaturesTests : IClassFixture<ODataProHost>, IA
         var firstResponse = responses[0];
         firstResponse.GetProperty("id").GetString().Should().Be("1");
         firstResponse.GetProperty("status").GetInt32().Should().Be(200);
+        var body = firstResponse.GetProperty("body");
+        body.GetProperty("ObjectId").GetInt64().Should().Be(1);
+        body.GetProperty("LayerId").GetInt32().Should().Be(TestLayerId);
+        ODataTestHelpers.ParseAttributes(body).GetProperty("name").GetString().Should().NotBeNullOrWhiteSpace();
     }
 
     [IntegrationTest]

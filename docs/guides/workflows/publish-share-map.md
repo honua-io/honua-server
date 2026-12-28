@@ -180,12 +180,12 @@ workflow:
 
 Routine [Map](compose-map.md) stays in the direct edit-and-preview loop. This workflow is the separate transition that makes a saved version available through a serving route.
 
-Identify the current saved version, hash, route, audience, and data dependencies.
+Identify the map document payload, route slug, visibility, and data dependencies.
 Every MCP caller is an agent, administrators included, so
-a new `honua_studio_propose_publication` call returns `AwaitingApproval`,
-`humanConfirmationRequired: true`, a proposal handle, and no share URL. A retry
-with the same arguments returns that proposal and its current status. The
-published pointer moves only after a person approves the proposal in Console;
+a new `honua_publish_map` call returns `AwaitingApproval`,
+`humanConfirmationRequired: true`, a proposal handle (`proposalId` and `proposalUri`),
+and no active share URL. The
+published route activates only after a person approves the proposal in Console;
 see [Approve agent changes](../secure/approve-agent-changes.md). A pending result
 stops short of the workflow's successful output.
 

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -171,9 +172,12 @@ internal sealed partial class OgcFeaturesQueryHandler
     private sealed class SingleItemGmlInput
     {
         public IGmlFeatureStore? Store { get; init; }
+        public required HttpContext Context { get; init; }
+        public required IETagService ETagService { get; init; }
         public required int LayerId { get; init; }
         public required long ObjectId { get; init; }
         public required MetadataV2Object Resource { get; init; }
+        public string? EntityETag { get; init; }
         public string? HiddenIdAttribute { get; init; }
         public required int ResourceSrid { get; init; }
         public required CrsDefinition CrsDefinition { get; init; }
@@ -210,7 +214,13 @@ internal sealed partial class OgcFeaturesQueryHandler
             input.CrsDefinition.Uri,
             input.CrsDefinition.AxisOrder,
             GetHiddenFields(input.Resource));
-        return new NativeGmlOutcome(Results.Text(gml, MediaTypes.Gml)) { Handled = true };
+        var result = string.IsNullOrWhiteSpace(input.EntityETag)
+            ? Results.Text(gml, MediaTypes.Gml)
+            : ResponseCacheUtilities.CreateResultFromCachedResponse(
+                input.Context,
+                new CachedResponse(Encoding.UTF8.GetBytes(gml), MediaTypes.Gml, input.EntityETag),
+                input.ETagService);
+        return new NativeGmlOutcome(result) { Handled = true };
     }
 
     private sealed class SingleItemOgcFeatureInput
@@ -266,6 +276,9 @@ internal sealed partial class OgcFeaturesQueryHandler
 
     private sealed class SingleItemTextFormat
     {
+        public required HttpContext Context { get; init; }
+        public required IETagService ETagService { get; init; }
+        public required string EntityETag { get; init; }
         public required GeoJsonFeature Feature { get; init; }
         public required string OutputFormat { get; init; }
         public required CrsDefinition CrsDefinition { get; init; }
@@ -274,19 +287,127 @@ internal sealed partial class OgcFeaturesQueryHandler
         public required OgcExposedFieldMapping ExposedFields { get; init; }
     }
 
-    private static IResult FormatSingleItemTextResult(SingleItemTextFormat format)
+    private sealed class SingleItemFormatResultInput
     {
-        if (string.Equals(format.OutputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase))
+        public required HttpContext Context { get; init; }
+        public required GeoJsonFeature Feature { get; init; }
+        public required string OutputFormat { get; init; }
+        public required string EntityETag { get; init; }
+    }
+
+    private sealed class SingleItemResponseContext
+    {
+        public required HttpContext Context { get; init; }
+        public required string CollectionId { get; init; }
+        public required string FeatureId { get; init; }
+        public required string OutputFormat { get; init; }
+        public string? CacheBaseUrl { get; init; }
+        public required CrsDefinition CrsDefinition { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required MetadataV2Object CallerResource { get; init; }
+        public required OgcExposedFieldMapping ExposedFields { get; init; }
+        public required SingleItemLoadResult LoadedFeatures { get; init; }
+        public required bool CacheableFormat { get; init; }
+        public required bool CanCache { get; init; }
+        public string? CacheKey { get; init; }
+        public required TimeSpan CacheTtl { get; init; }
+    }
+
+    private async Task<IResult> FormatSingleItemResponseAsync(
+        SingleItemResponseContext input,
+        CancellationToken cancellationToken)
+    {
+        var entityETag = OgcFeatureEntityTag.Compute(input.LoadedFeatures.Entity, _etagService, input.CallerResource);
+        var linkTemplate = OgcFeatureLinkTemplate.Create(input.Context.Request, new(input.CollectionId, input.OutputFormat), input.CacheBaseUrl);
+        var ogcFeature = BuildSingleItemOgcFeature(new SingleItemOgcFeatureInput
         {
-            var gml = OgcResponseFormatter.BuildGmlSingleFeature(
-                format.Feature, format.CrsDefinition.Uri, format.CrsDefinition.AxisOrder);
-            return Results.Text(gml, MediaTypes.Gml);
+            ResponseFeature = input.LoadedFeatures.Response,
+            LinkTemplate = _ogcFeaturesOptions.IncludeFeatureLinks ? linkTemplate : null,
+            Resource = input.Resource,
+            AxisOrder = input.CrsDefinition.AxisOrder,
+            ExposedFields = input.ExposedFields
+        });
+
+        if (string.Equals(input.OutputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(input.OutputFormat, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase))
+        {
+            AppendLinkHeaders(input.Context, linkTemplate.Build(input.FeatureId));
+            return FormatSingleItemTextResult(CreateTextFormat(input, ogcFeature, entityETag));
         }
 
-        var fieldNames = ResolveExposedCsvFieldNames(format.CallerResource, null, format.ExposedFields);
-        var csv = OgcResponseFormatter.BuildCsvResponse(
-            [format.Feature], fieldNames, format.ExposedFields.ExposedIdentifierName(format.Resource));
-        return Results.Text(csv, MediaTypes.Csv);
+        return input.CacheableFormat
+            ? await CreateCachedSingleItemResultAsync(CreateCacheInput(input, ogcFeature, entityETag), cancellationToken).ConfigureAwait(false)
+            : CreateTaggedSingleItemResult(new SingleItemFormatResultInput
+            {
+                Context = input.Context,
+                Feature = ogcFeature,
+                OutputFormat = input.OutputFormat,
+                EntityETag = entityETag
+            });
+    }
+
+    private SingleItemTextFormat CreateTextFormat(SingleItemResponseContext input, GeoJsonFeature feature, string entityETag) => new()
+    {
+        Context = input.Context,
+        ETagService = _etagService,
+        EntityETag = entityETag,
+        Feature = feature,
+        OutputFormat = input.OutputFormat,
+        CrsDefinition = input.CrsDefinition,
+        CallerResource = input.CallerResource,
+        Resource = input.Resource,
+        ExposedFields = input.ExposedFields
+    };
+
+    private static SingleItemCacheInput CreateCacheInput(SingleItemResponseContext input, GeoJsonFeature feature, string entityETag) => new()
+    {
+        Context = input.Context,
+        OgcFeature = feature,
+        OutputFormat = input.OutputFormat,
+        EntityETag = entityETag,
+        CanCache = input.CanCache,
+        CacheKey = input.CacheKey,
+        CacheTtl = input.CacheTtl
+    };
+
+    private static IResult FormatSingleItemTextResult(SingleItemTextFormat format)
+    {
+        string body;
+        string contentType;
+        if (string.Equals(format.OutputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase))
+        {
+            body = OgcResponseFormatter.BuildGmlSingleFeature(
+                format.Feature, format.CrsDefinition.Uri, format.CrsDefinition.AxisOrder);
+            contentType = MediaTypes.Gml;
+        }
+        else
+        {
+            var fieldNames = ResolveExposedCsvFieldNames(format.CallerResource, null, format.ExposedFields);
+            body = OgcResponseFormatter.BuildCsvResponse(
+                [format.Feature], fieldNames, format.ExposedFields.ExposedIdentifierName(format.Resource));
+            contentType = MediaTypes.Csv;
+        }
+
+        var cached = new CachedResponse(Encoding.UTF8.GetBytes(body), contentType, format.EntityETag);
+        return ResponseCacheUtilities.CreateResultFromCachedResponse(format.Context, cached, format.ETagService);
+    }
+
+    private IResult CreateTaggedSingleItemResult(SingleItemFormatResultInput input)
+    {
+        if (string.Equals(input.OutputFormat, MediaTypes.Html, StringComparison.OrdinalIgnoreCase))
+        {
+            var json = JsonSerializer.Serialize(input.Feature, OgcJsonContext.Default.GeoJsonFeature);
+            var html = OgcResponseFormatter.BuildHtmlDocument("Feature", json);
+            var cached = new CachedResponse(Encoding.UTF8.GetBytes(html), MediaTypes.Html, input.EntityETag);
+            return ResponseCacheUtilities.CreateResultFromCachedResponse(input.Context, cached, _etagService);
+        }
+
+        var contentType = string.Equals(input.OutputFormat, MediaTypes.GeoJson, StringComparison.OrdinalIgnoreCase)
+            ? MediaTypes.GeoJson
+            : MediaTypes.Json;
+        var payload = JsonSerializer.SerializeToUtf8Bytes(input.Feature, OgcJsonContext.Default.GeoJsonFeature);
+        var jsonCached = new CachedResponse(payload, contentType, input.EntityETag);
+        return ResponseCacheUtilities.CreateResultFromCachedResponse(input.Context, jsonCached, _etagService);
     }
 
     private static string[] ResolveExposedCsvFieldNames(
