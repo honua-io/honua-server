@@ -443,7 +443,7 @@ public sealed class ODataErrorHandlingTests : IClassFixture<ODataProHost>, IAsyn
             Geometry = new
             {
                 type = "Point",
-                coordinates = sentinel
+                coordinates = new[] { sentinel, sentinel }
             },
             Attributes = new { name = "Test" }
         };
@@ -457,6 +457,37 @@ public sealed class ODataErrorHandlingTests : IClassFixture<ODataProHost>, IAsyn
 
         var message = await GetODataErrorMessageAsync(response);
         message.Should().Be("Invalid geometry payload.");
+
+        var content = await response.Content.ReadAsStringAsync();
+        content.Should().NotContain(sentinel);
+        content.Should().NotContain("System.Text.Json");
+        content.Should().NotContain("BytePositionInLine");
+        content.Should().NotContain("LineNumber");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("POST /odata/Layers({layerId})/Features rejects string coordinates without leaking details")]
+    public async Task Create_StringGeometryCoordinates_RejectsWithoutLeakingDetails()
+    {
+        var fixture = await StartMutableFixtureAsync();
+        const string sentinel = "SENTINEL_STRING_COORDINATES";
+        var payload = new
+        {
+            Geometry = new
+            {
+                type = "Point",
+                coordinates = sentinel
+            },
+            Attributes = new { name = "Test" }
+        };
+
+        var json = JsonSerializer.Serialize(payload);
+        using var requestContent = new StringContent(json, Encoding.UTF8, "application/json");
+        var response = await fixture.Client.PostAsync($"/odata/Layers({TestLayerId})/Features", requestContent);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        await AssertODataErrorAsync(response, "InvalidRequest");
 
         var content = await response.Content.ReadAsStringAsync();
         content.Should().NotContain(sentinel);
