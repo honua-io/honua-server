@@ -82,6 +82,9 @@ public sealed class ODataETagConcurrencyTests : IAsyncLifetime
 
         var response = await _fixture.Client.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("ObjectId").GetInt64().Should().Be(1);
+        doc.RootElement.GetProperty("@odata.etag").GetString().Should().NotBeNullOrWhiteSpace();
     }
 
     [IntegrationTest]
@@ -103,6 +106,9 @@ public sealed class ODataETagConcurrencyTests : IAsyncLifetime
 
         var response = await _fixture.Client.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("ObjectId").GetInt64().Should().Be(1);
+        doc.RootElement.GetProperty("@odata.etag").GetString().Should().Be(etag);
     }
 
     [IntegrationTest]
@@ -129,6 +135,9 @@ public sealed class ODataETagConcurrencyTests : IAsyncLifetime
 
         var response = await _fixture.Client.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("ObjectId").GetInt64().Should().Be(1);
+        doc.RootElement.GetProperty("@odata.etag").GetString().Should().NotBeNullOrWhiteSpace();
     }
 
     [IntegrationTest]

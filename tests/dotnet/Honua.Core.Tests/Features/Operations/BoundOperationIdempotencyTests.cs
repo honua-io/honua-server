@@ -241,6 +241,117 @@ public sealed class BoundOperationIdempotencyTests
         Assert.Equal("winner-job", winner.JobId);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Acceptance_AbandonedAcceptedRetry_SettlesAsIndeterminateAfterTimeLimit()
+    {
+        var clock = new AdjustableTimeProvider(new DateTimeOffset(2026, 12, 27, 12, 0, 0, TimeSpan.Zero));
+        var store = new VolatileOperationInstanceStore();
+        var audit = new RecordingAuditLog();
+        var factory = new OperationEnvelopeFactory(store, audit, clock);
+        var context = Context();
+
+        var first = await factory.CreateAcceptedAsync("admin.import.upload-url", context);
+        clock.Advance(OperationEnvelopeFactory.AbandonedAcceptedAge - TimeSpan.FromSeconds(1));
+        var stillInFlight = await factory.CreateAcceptedAsync("admin.import.upload-url", context);
+        Assert.Equal(OperationHandleStatus.Failed, stillInFlight.Status);
+        Assert.Equal("409", stillInFlight.Result!.Details["statusCode"]);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var settled = await factory.CreateAcceptedAsync("admin.import.upload-url", context);
+        Assert.Equal(OperationHandleStatus.Indeterminate, settled.Status);
+        Assert.Equal(first.OperationInstanceId, settled.OperationInstanceId);
+        Assert.Contains(audit.Events, e => e.Action == "operation.indeterminate");
+        var stored = await store.GetAsync(first.OperationInstanceId);
+        Assert.Equal(OperationHandleStatus.Indeterminate, stored!.Status);
+        Assert.Null(stored.PendingReconciliationAudit);
+
+        var repeated = await factory.CreateAcceptedAsync("admin.import.upload-url", context);
+        Assert.Equal(OperationHandleStatus.Indeterminate, repeated.Status);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Acceptance_UnboundAbandonedAcceptedRetry_SettlesAsIndeterminateAfterTimeLimit()
+    {
+        var clock = new AdjustableTimeProvider(new DateTimeOffset(2026, 12, 27, 12, 0, 0, TimeSpan.Zero));
+        var store = new VolatileOperationInstanceStore();
+        var audit = new RecordingAuditLog();
+        var factory = new OperationEnvelopeFactory(store, audit, clock);
+        var context = Context() with { IdempotencyRequestHash = null };
+
+        var first = await factory.CreateAcceptedAsync("admin.import.upload-url", context);
+        clock.Advance(OperationEnvelopeFactory.AbandonedAcceptedAge);
+        var settled = await factory.CreateAcceptedAsync("admin.import.upload-url", context);
+
+        Assert.Equal(OperationHandleStatus.Indeterminate, settled.Status);
+        Assert.Equal(OperationHandleStatus.Indeterminate, (await store.GetAsync(first.OperationInstanceId))!.Status);
+        Assert.Contains(audit.Events, e => e.Action == "operation.indeterminate");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Acceptance_UnboundUnauditedAbandonedAcceptedRetry_SettlesAsIndeterminateAfterTimeLimit()
+    {
+        var clock = new AdjustableTimeProvider(new DateTimeOffset(2026, 12, 27, 12, 0, 0, TimeSpan.Zero));
+        var store = new VolatileOperationInstanceStore();
+        var audit = new RecordingAuditLog();
+        var factory = new OperationEnvelopeFactory(store, audit, clock);
+        var context = Context() with { IdempotencyRequestHash = null };
+
+        var first = await factory.CreateAcceptedAsync("admin.import.upload-url", context);
+        await store.SetAsync(first with { AuditId = null });
+        clock.Advance(OperationEnvelopeFactory.AbandonedAcceptedAge);
+        var settled = await factory.CreateAcceptedAsync("admin.import.upload-url", context);
+
+        Assert.Equal(OperationHandleStatus.Indeterminate, settled.Status);
+        Assert.Equal(OperationHandleStatus.Indeterminate, (await store.GetAsync(first.OperationInstanceId))!.Status);
+        Assert.Contains(audit.Events, e => e.Action == "operation.indeterminate");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Acceptance_AbandonedRetry_ConcurrentCompletionWinsWithoutIndeterminateAudit()
+    {
+        var clock = new AdjustableTimeProvider(new DateTimeOffset(2026, 12, 27, 12, 0, 0, TimeSpan.Zero));
+        var store = new HookInstanceStore();
+        var audit = new RecordingAuditLog();
+        var factory = new OperationEnvelopeFactory(store, audit, clock);
+        var context = Context();
+
+        var first = await factory.CreateAcceptedAsync("admin.import.upload-url", context);
+        clock.Advance(OperationEnvelopeFactory.AbandonedAcceptedAge);
+        store.BeforeCompareAndSet = async () =>
+        {
+            var current = await store.GetAsync(first.OperationInstanceId);
+            await store.SetAsync(current! with { Status = OperationHandleStatus.Completed, JobId = "finished-job" });
+        };
+
+        var retry = await factory.CreateAcceptedAsync("admin.import.upload-url", context);
+
+        Assert.Equal(OperationHandleStatus.Completed, retry.Status);
+        Assert.Equal("finished-job", retry.JobId);
+        Assert.DoesNotContain(audit.Events, e => e.Action == "operation.indeterminate");
+    }
+
+    private sealed class AdjustableTimeProvider(DateTimeOffset initial) : TimeProvider
+    {
+        private DateTimeOffset _now = initial;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan delta) => _now += delta;
+    }
+
+    private sealed class RecordingAuditLog : IAuditLog
+    {
+        private int _nextId;
+        public List<AuditEvent> Events { get; } = [];
+        public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
+        {
+            Events.Add(auditEvent);
+            return Task.FromResult<string?>($"audit-{Interlocked.Increment(ref _nextId)}");
+        }
+    }
+
     private sealed class HookInstanceStore : IOperationInstanceStore
     {
         private VolatileOperationInstanceStore _inner = new();

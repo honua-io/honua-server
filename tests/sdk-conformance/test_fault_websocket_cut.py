@@ -102,6 +102,7 @@ class WebSocketCutProxyTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.log = RequestLog(Path(self.temp.name) / "log.jsonl", Credentials([]))
+        self.addCleanup(self.log.close)
         self.faults = Faults()
         self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.listener.bind(("127.0.0.1", 0))
@@ -138,13 +139,26 @@ class WebSocketCutProxyTests(unittest.TestCase):
         thread.start()
         return thread
 
-    def _open_ws(self, extra_headers: str = "") -> socket.socket:
+    def _open_ws(self, extra_headers: str = "", path: str = "/gis/ws") -> socket.socket:
         host, port = self.server.server_address
         sock = socket.create_connection((host, port), timeout=3.0)
         sock.sendall(
-            f"GET /gis/ws HTTP/1.1\r\nHost: test\r\nUpgrade: websocket\r\n"
+            f"GET {path} HTTP/1.1\r\nHost: test\r\nUpgrade: websocket\r\n"
             f"Connection: Upgrade\r\nSec-WebSocket-Key: abc123\r\n{extra_headers}\r\n".encode("latin-1"))
         return sock
+
+    def _serve_status(self, status_line: bytes, body: bytes) -> threading.Thread:
+        def handler():
+            conn, _ = self.listener.accept()
+            with conn:
+                buf = bytearray()
+                while b"\r\n\r\n" not in buf and (chunk := conn.recv(4096)):
+                    buf += chunk
+                conn.sendall(
+                    status_line + f"Content-Length: {len(body)}\r\n\r\n".encode("latin-1") + body)
+        thread = threading.Thread(target=handler, daemon=True)
+        thread.start()
+        return thread
 
     def _logged(self):
         return self.log.entries()
@@ -190,6 +204,59 @@ class WebSocketCutProxyTests(unittest.TestCase):
         self.assertEqual(body, only)
         self.assertEqual(self.faults.describe()[0]["remaining"], 1)
         self.assertEqual((self._logged()[-1]["outcome"], self._logged()[-1]["status"]), ("forwarded", 101))
+
+    def test_w10_upgrade_attempts_are_each_logged_with_timestamps(self):
+        stream_path = "/api/v1/streaming/features"
+        self.faults.arm({
+            "id": "w10-cut", "kind": "cut", "afterEvents": 2, "eventText": "feature-change",
+            "times": 2, "match": {"path": "/streaming/features$"}})
+        self.faults.arm({
+            "id": "w10-refuse", "kind": "refuse", "times": 5,
+            "match": {"path": "/streaming/features$"}})
+        three_events = b"".join(ws_frame(f'{{"event":"feature-change","n":{n}}}'.encode()) for n in (1, 2, 3))
+        for _ in range(2):
+            seen: list[bytes] = []
+            upstream = self._serve_frames(three_events, seen)
+            with self._open_ws(path=f"{stream_path}?serviceId=sdk_conformance&layers=72006") as client:
+                read_all(client)
+            upstream.join(timeout=2.0)
+        for _ in range(5):
+            with self._open_ws(path=f"{stream_path}?serviceId=sdk_conformance&layers=72006") as client:
+                read_all(client)
+        seen = []
+        upstream = self._serve_frames(ws_frame(b'{"event":"feature-change","n":91}'), seen)
+        with self._open_ws(path=f"{stream_path}?serviceId=sdk_conformance&layers=72006") as client:
+            payload = read_all(client)
+        upstream.join(timeout=2.0)
+        self.assertIn(b"101 Switching Protocols", payload)
+
+        requests = [entry for entry in self._logged() if entry["event"] == "request"]
+        responses = [entry for entry in self._logged() if entry["event"] == "response"]
+        self.assertEqual(len(requests), 8)
+        self.assertEqual(len(responses), 8)
+        self.assertEqual([entry["path"] for entry in requests], [stream_path] * 8)
+        self.assertTrue(all("upgrade" in entry["headerNames"] for entry in requests))
+        self.assertEqual(
+            [entry["outcome"] for entry in responses],
+            ["stream-cut", "stream-cut", *(["connection-refused"] * 5), "forwarded"])
+        for req, resp in zip(requests, responses):
+            self.assertEqual(req["sequence"], resp["sequence"])
+            self.assertIsInstance(req["at"], float)
+            self.assertIsInstance(resp["at"], float)
+            self.assertLessEqual(req["at"], resp["at"])
+        self.assertEqual([req["at"] for req in requests], sorted(req["at"] for req in requests))
+
+    def test_rejected_upgrade_logs_timestamp_and_withdraws_cut_fault(self):
+        self.faults.arm({"id": "ws-cut", "kind": "cut", "afterEvents": 1, "eventText": "feature", "times": 1})
+        upstream = self._serve_status(b"HTTP/1.1 403 Forbidden\r\n", b"denied")
+        with self._open_ws(path="/api/v1/streaming/features") as client:
+            payload = read_all(client)
+        upstream.join(timeout=2.0)
+        self.assertIn(b"403 Forbidden", payload)
+        self.assertEqual(self.faults.describe()[0]["remaining"], 1)
+        req, resp = self._logged()
+        self.assertEqual((req["event"], resp["event"], resp["status"], resp["outcome"]), ("request", "response", 403, "forwarded"))
+        self.assertLessEqual(req["at"], resp["at"])
 
 
 if __name__ == "__main__":

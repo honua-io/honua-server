@@ -38,6 +38,8 @@ anonymous GET /api/v{version:apiVersion}/admin/openapi.json
 anonymous GET /api/v{version:apiVersion}/capabilities/manifest
 anonymous GET /api/v{version:apiVersion}/console/share/content/{id}
 anonymous GET /api/v{version:apiVersion}/console/share/link/{token}
+# MultidimensionalCoverageEndpoints.Public.cs: HandleGetPublicScanDocument calls LayerIndexPublicationAuthorizer.AuthorizeQueryAsync.
+anonymous GET /api/v{version:apiVersion}/datacubes/{layerId:int}/scan
 anonymous GET /api/v{version:apiVersion}/embed/policy
 anonymous GET /api/v{version:apiVersion}/open-data/datasets
 anonymous GET /api/v{version:apiVersion}/open-data/datasets/{id}

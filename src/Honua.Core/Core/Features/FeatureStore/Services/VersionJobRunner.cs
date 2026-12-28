@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Diagnostics;
 using Honua.Core.Features.Caching.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -79,7 +80,9 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
         _maxTerminalSaveRetryDelay = options.MaxTerminalSaveRetryDelay;
     }
 
-    private delegate Task<VersionJob> VersionJobWork(
+    private readonly record struct VersionJobOutcome(VersionJob Job, ImmutableArray<int> PostedLayerIds = default);
+
+    private delegate Task<VersionJobOutcome> VersionJobWork(
         IVersionManager manager,
         VersionJob running,
         CancellationToken cancellationToken);
@@ -213,7 +216,8 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
 
             await store.SaveAsync(running, CancellationToken.None).ConfigureAwait(false);
 
-            var completed = await work(manager, running, shutdownToken).ConfigureAwait(false);
+            var outcome = await work(manager, running, shutdownToken).ConfigureAwait(false);
+            var completed = outcome.Job;
 
             activity?.SetTag("honua.version.conflict_count", completed.ConflictCount);
             activity?.SetTag("honua.version.auto_resolved_count", completed.AutoResolvedCount);
@@ -222,6 +226,7 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
             activity?.SetStatus(ActivityStatusCode.Ok);
             if (completed.Status == VersionJobStatus.Succeeded)
             {
+                await InvalidatePostedLayersBestEffortAsync(scope.ServiceProvider, outcome.PostedLayerIds).ConfigureAwait(false);
                 await InvalidateQueryResponsesBestEffortAsync(scope.ServiceProvider).ConfigureAwait(false);
             }
             await SaveTerminalStateAsync(completed).ConfigureAwait(false);
@@ -273,6 +278,34 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
                 ErrorMessage = "The reconcile/post job failed. See server logs for details.",
             };
             await SaveTerminalStateAsync(failed).ConfigureAwait(false);
+        }
+    }
+
+    private async Task InvalidatePostedLayersBestEffortAsync(
+        IServiceProvider services,
+        ImmutableArray<int> postedLayerIds)
+    {
+        if (postedLayerIds.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        try
+        {
+            var invalidator = services.GetService<IEditedLayerCacheInvalidator>();
+            if (invalidator is null)
+            {
+                return;
+            }
+
+            foreach (var layerId in postedLayerIds.Distinct())
+            {
+                await invalidator.InvalidateEditedStorageLayerAsync(layerId, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.QueryResponseInvalidationFailed(_logger, ex);
         }
     }
 
@@ -343,14 +376,14 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
         return TimeSpan.FromTicks(Math.Max(1L, jitteredTicks));
     }
 
-    private static async Task<VersionJob> RunReconcileAsync(
+    private static async Task<VersionJobOutcome> RunReconcileAsync(
         IVersionManager manager,
         VersionJob job,
         CancellationToken cancellationToken)
     {
         var result = await manager.ReconcileAsync(job.VersionId, job.Policy, job.ConflictDetection, cancellationToken).ConfigureAwait(false);
         var conflictCount = result.Conflicts.IsDefaultOrEmpty ? 0 : result.Conflicts.Length;
-        return job with
+        return new VersionJobOutcome(job with
         {
             Status = VersionJobStatus.Succeeded,
             CompletedAt = DateTimeOffset.UtcNow,
@@ -358,19 +391,21 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
             AutoResolvedCount = result.AutoResolvedCount,
             CanPost = result.CanPost,
             ServerGeneration = result.NewCommonAncestorGeneration,
-        };
+        });
     }
 
-    private static VersionJob CompletePost(VersionJob job, VersionPostResult result)
-        => job with
-        {
-            Status = VersionJobStatus.Succeeded,
-            CompletedAt = DateTimeOffset.UtcNow,
-            AppliedChanges = result.AppliedChanges,
-            ServerGeneration = result.ServerGeneration,
-            BlockedByConflicts = result.BlockedByConflicts,
-            CanPost = !result.BlockedByConflicts,
-        };
+    private static VersionJobOutcome CompletePost(VersionJob job, VersionPostResult result)
+        => new(
+            job with
+            {
+                Status = VersionJobStatus.Succeeded,
+                CompletedAt = DateTimeOffset.UtcNow,
+                AppliedChanges = result.AppliedChanges,
+                ServerGeneration = result.ServerGeneration,
+                BlockedByConflicts = result.BlockedByConflicts,
+                CanPost = !result.BlockedByConflicts,
+            },
+            result.Posted ? result.PostedLayerIds : default);
 
     private static partial class Log
     {

@@ -79,8 +79,9 @@ public sealed class QuantizedQueryResponseTests
 
     private static QuantizationTransform Parse(string json)
     {
-        FeatureQuantizer.TryParse(json, out var transform, out var error).Should().BeTrue(error);
-        return transform!;
+        var result = FeatureQuantizer.Parse(json);
+        result.Error.Should().BeNull();
+        return result.Transform!;
     }
 
     // A clockwise (y-up) closed rectangle whose corners sit on the quantization grid.

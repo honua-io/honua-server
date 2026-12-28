@@ -192,7 +192,7 @@ public sealed partial class FormPackageEndpointsTests
         => new()
         {
             Enabled = true,
-            MaxAttachmentsPerSubmission = 10,
+            MaxAttachmentsPerSubmission = 5,
             MaxAttachmentBytes = 1_000_000,
             MaxTotalBytes = 5_000_000,
             AllowedContentTypes = ["image/png"],

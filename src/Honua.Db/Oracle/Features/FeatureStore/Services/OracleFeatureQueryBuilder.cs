@@ -56,7 +56,8 @@ internal static partial class OracleFeatureQueryBuilder
         {
             if (IsPaging(query) || query.OrderBy is { IsDefaultOrEmpty: false })
             {
-                AppendDistinctOrderBy(sb, query, projectedAttributes, resolveColumnName);
+                var strictColumnResolver = CreateColumnNameResolver(mapping, attributeColumns, rejectAmbiguousMatch: true);
+                AppendDistinctOrderBy(sb, query, projectedAttributes, strictColumnResolver);
             }
         }
         else

@@ -272,8 +272,14 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
     public async Task CancelSceneJob_UnknownIdWhenEnabled_ReturnsNotFound()
     {
         EnableExperimentalAsyncJobs();
-        using var response = await _client.DeleteAsync("/api/v1/admin/scenes/jobs/00000000000000000000000000000000");
+        const string missingJobId = "00000000000000000000000000000000";
+        using var response = await _client.DeleteAsync($"/api/v1/admin/scenes/jobs/{missingJobId}");
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.NotEmpty(body);
+        using var doc = JsonDocument.Parse(body);
+        Assert.Equal((int)HttpStatusCode.NotFound, doc.RootElement.GetProperty("status").GetInt32());
     }
 
     private void EnableExperimentalAsyncJobs()
