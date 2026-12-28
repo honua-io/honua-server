@@ -22,7 +22,12 @@ public sealed partial class TemporalHistoryService
         ArgumentNullException.ThrowIfNull(request);
 
         var resolved = await ResolveHistoryLayerAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
-        RefuseFilteredLayer(resolved);
+        await _securityGuard
+            .EnsureReadableAsync(ToSecurityTarget(resolved, serviceId, layerId), cancellationToken)
+            .ConfigureAwait(false);
+        var maskedFields = await _securityGuard
+            .ResolveMaskedFieldsAsync(resolved.Resource, cancellationToken)
+            .ConfigureAwait(false);
         var storageLayerId = resolved.StorageLayerId!.Value;
 
         var currentGeneration = await _changeTracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
@@ -77,6 +82,7 @@ public sealed partial class TemporalHistoryService
         {
             ServiceId = serviceId,
             LayerId = layerId,
+            MaskedFields = maskedFields,
             AttributesById = await FetchAttributesByIdAsync(storageLayerId, addedIds, cancellationToken).ConfigureAwait(false),
             UpdateImages = await LoadUpdateImagesAsync(UpdatedIn(storageLayerId, (from.Generation, to.Generation), pageGroups), cancellationToken)
                 .ConfigureAwait(false)
@@ -119,7 +125,9 @@ public sealed partial class TemporalHistoryService
         }
 
         var resolved = await ResolveHistoryLayerAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
-        RefuseFilteredLayer(resolved);
+        await _securityGuard
+            .EnsureReadableAsync(ToSecurityTarget(resolved, serviceId, layerId), cancellationToken)
+            .ConfigureAwait(false);
         var storageLayerId = resolved.StorageLayerId!.Value;
 
         var currentGeneration = await _changeTracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
@@ -217,7 +225,9 @@ public sealed partial class TemporalHistoryService
         CancellationToken cancellationToken)
     {
         var resolved = await ResolveHistoryLayerAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
-        RefuseFilteredLayer(resolved);
+        await _securityGuard
+            .EnsureRollbackAllowedAsync(ToSecurityTarget(resolved, serviceId, layerId), cancellationToken)
+            .ConfigureAwait(false);
         if (resolved.IsSourceBacked)
         {
             throw new TemporalNotSupportedException(
@@ -409,13 +419,16 @@ public sealed partial class TemporalHistoryService
 
     private TemporalFieldChange FieldChange(DiffPage page, string field, (JsonElement? Old, JsonElement? New) values)
     {
-        var masked = _maskingPolicy.IsFieldMasked(page.ServiceId, page.LayerId, field);
+        var masked = IsFieldMasked(page, field);
         return new TemporalFieldChange(
             Field: field,
             OldValue: masked ? null : values.Old,
             NewValue: masked ? null : values.New,
             Masked: masked);
     }
+
+    private bool IsFieldMasked(DiffPage page, string field)
+        => page.MaskedFields.Contains(field) || _maskingPolicy.IsFieldMasked(page.ServiceId, page.LayerId, field);
 
     private static OrderedDictionary<string, JsonElement> ReadFields(JsonElement image)
     {
@@ -444,7 +457,7 @@ public sealed partial class TemporalHistoryService
         var builder = ImmutableArray.CreateBuilder<TemporalFieldChange>(attributes.Count);
         foreach (var (field, value) in attributes)
         {
-            var masked = _maskingPolicy.IsFieldMasked(page.ServiceId, page.LayerId, field);
+            var masked = IsFieldMasked(page, field);
             builder.Add(new TemporalFieldChange(
                 Field: field,
                 OldValue: null,
@@ -473,17 +486,6 @@ public sealed partial class TemporalHistoryService
         }
 
         return resolved;
-    }
-
-    // The change log is kept for the whole dataset and cannot say which layer a past row belonged to.
-    private static void RefuseFilteredLayer(ResolvedLayer resolved)
-    {
-        if (!string.IsNullOrWhiteSpace(resolved.Publication.PermanentFilter?.Expression)
-            || !string.IsNullOrWhiteSpace(resolved.Resource.PermanentFilter?.Expression))
-        {
-            throw new TemporalNotSupportedException(
-                $"Layer '{resolved.Publication.Metadata.Name}' has a filter, and temporal history cannot be read or rolled back through a filtered layer.");
-        }
     }
 
     private static List<long> CollectDistinctObjectIds(IReadOnlyList<TemporalChangeRecord> rows)
@@ -622,6 +624,8 @@ public sealed partial class TemporalHistoryService
         public required string ServiceId { get; init; }
 
         public required int LayerId { get; init; }
+
+        public required ImmutableHashSet<string> MaskedFields { get; init; }
 
         public required IReadOnlyDictionary<long, IReadOnlyDictionary<string, object?>> AttributesById { get; init; }
 

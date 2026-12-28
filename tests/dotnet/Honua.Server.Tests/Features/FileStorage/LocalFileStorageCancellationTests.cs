@@ -11,7 +11,6 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.FileStorage;
 
-[Collection("Unit")]
 public sealed class LocalFileStorageCancellationTests : IDisposable
 {
     private const string UploadId = "shared-upload";

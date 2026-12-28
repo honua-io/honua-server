@@ -196,7 +196,7 @@ internal sealed class HtmlReportRenderer : IAnalysisReportRenderer
             .AppendLine("</p>");
     }
 
-    private static bool IsSafeHref(string? value)
+    internal static bool IsSafeHref(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {

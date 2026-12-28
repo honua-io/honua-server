@@ -62,6 +62,15 @@ internal static class HonuaConsumerArtifacts
 
         evidence["cog"] = await TranscodeCogTileAsync(fixtureDirectory, outputDirectory).ConfigureAwait(false);
         evidence["zarr"] = await ReadZarrSubsetAsync(fixtureDirectory).ConfigureAwait(false);
+        if (Directory.Exists(Path.Join(fixtureDirectory, GeoZarrConsumerArtifacts.PositiveRootKey)))
+        {
+            var geoZarr = await GeoZarrConsumerArtifacts.GenerateAsync(fixtureDirectory).ConfigureAwait(false);
+            evidence["geozarr"] = geoZarr;
+            var geoZarrPath = Path.Join(outputDirectory, "geozarr-consumer-evidence.json");
+            await File.WriteAllTextAsync(
+                geoZarrPath,
+                geoZarr.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true })).ConfigureAwait(false);
+        }
         return evidence;
     }
 

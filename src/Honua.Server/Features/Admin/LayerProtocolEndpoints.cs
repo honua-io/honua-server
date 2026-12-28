@@ -88,9 +88,10 @@ internal static class LayerProtocolEndpoints
             return error;
         }
 
-        await InvalidateCacheAsync(context, address, target!.ServiceIds).ConfigureAwait(false);
+        var resolvedTarget = target!;
+        await InvalidateCacheAsync(context, address, resolvedTarget).ConfigureAwait(false);
         context.Response.Headers.ETag = saved!.Etag;
-        var payload = BuildResponse(target, address);
+        var payload = BuildResponse(resolvedTarget, address);
         return Results.Json(
             ApiResponse<LayerProtocolsResponse>.CreateSuccess(payload),
             LayerProtocolsJsonContext.Default.ApiResponseLayerProtocolsResponse);
@@ -235,11 +236,17 @@ internal static class LayerProtocolEndpoints
                 && pub.LayerIndex == address.LayerIndex
                 && IsTenantVisible(context, snapshot, pub.ResourceId))
             .ToArray();
-        return BuildResolvedTarget((services, serviceIds, matching), address);
+        var storageLayerIds = matching
+            .Select(pub => snapshot.ResolveStorageLayerId(pub, snapshot.ResolveResource(pub)))
+            .Where(static id => id.HasValue)
+            .Select(static id => id!.Value)
+            .Distinct()
+            .ToArray();
+        return BuildResolvedTarget((services, serviceIds, matching, storageLayerIds), address);
     }
 
     private static (ResolvedTarget? Target, IResult? Error) BuildResolvedTarget(
-        (MetadataV2Service[] Services, HashSet<string> ServiceIds, MetadataV2Layer[] Matching) match,
+        (MetadataV2Service[] Services, HashSet<string> ServiceIds, MetadataV2Layer[] Matching, int[] StorageLayerIds) match,
         LayerAddress address)
     {
         var resourceIds = match.Matching.Select(static p => p.ResourceId).Distinct(StringComparer.Ordinal).ToArray();
@@ -271,6 +278,7 @@ internal static class LayerProtocolEndpoints
             Services = match.Services,
             ServiceIds = match.ServiceIds,
             PublicationIds = publicationIds,
+            StorageLayerIds = match.StorageLayerIds,
             ServiceProtocols = serviceProtocols,
             DisabledProtocols = disabled,
         }, null);
@@ -301,18 +309,30 @@ internal static class LayerProtocolEndpoints
     private static async Task InvalidateCacheAsync(
         HttpContext context,
         LayerAddress address,
-        HashSet<string> serviceIds)
+        ResolvedTarget target)
     {
         var invalidator = context.RequestServices.GetService<OutputCacheInvalidationService>();
-        if (invalidator is null || serviceIds.Count == 0)
+        if (invalidator is null || target.ServiceIds.Count == 0)
         {
             return;
         }
 
+        var layerIds = BuildInvalidatedLayerIds(address.LayerIndex, target.StorageLayerIds);
         await invalidator.InvalidateServiceCatalogAsync(
             address.ServiceName,
-            [address.LayerIndex],
+            layerIds,
             context.RequestAborted).ConfigureAwait(false);
+    }
+
+    private static int[] BuildInvalidatedLayerIds(int layerIndex, int[] storageLayerIds)
+    {
+        if (storageLayerIds.Length == 0)
+        {
+            return [layerIndex];
+        }
+
+        var ids = new HashSet<int>(storageLayerIds) { layerIndex };
+        return [.. ids];
     }
 
     private readonly record struct LayerAddress(string ServiceName, int LayerIndex);
@@ -324,6 +344,7 @@ internal static class LayerProtocolEndpoints
         public required MetadataV2Service[] Services { get; init; }
         public required HashSet<string> ServiceIds { get; init; }
         public required HashSet<string> PublicationIds { get; init; }
+        public required int[] StorageLayerIds { get; init; }
         public required string[] ServiceProtocols { get; init; }
         public required string[] DisabledProtocols { get; init; }
     }

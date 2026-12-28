@@ -399,5 +399,17 @@ public class OidcProviderEndpointsTests : IAsyncLifetime
         Assert.NotNull(result);
         Assert.NotNull(result.Data);
         Assert.Equal(created.Data.ProviderId, result.Data.ProviderId);
+
+        var fetched = await _client.GetFromJsonAsync<ApiResponse<OidcProviderResponse>>(
+            $"/api/v1/admin/oidc/providers/{created.Data.ProviderId}", _jsonOptions);
+        Assert.NotNull(fetched?.Data);
+        Assert.Equal(result.Data.IsReachable, fetched.Data.IsHealthy);
+        Assert.Equal(result.Data.TestedAt, fetched.Data.LastHealthCheck);
+
+        var listed = await _client.GetFromJsonAsync<ApiResponse<OidcProviderResponse[]>>(
+            "/api/v1/admin/oidc/providers", _jsonOptions);
+        var entry = Assert.Single(listed!.Data!, p => p.ProviderId == created.Data.ProviderId);
+        Assert.Equal(result.Data.IsReachable, entry.IsHealthy);
+        Assert.Equal(result.Data.TestedAt, entry.LastHealthCheck);
     }
 }

@@ -185,7 +185,8 @@ internal sealed class CogTileEndpointService
         => query.ContainsKey("format")
             ? RasterRenderSpecBindResult.Fail(
                 RasterRenderErrorCodes.UnsupportedParameter,
-                "Parameter 'format' is not supported on this endpoint; specify the format in the route extension.")
+                "Parameter 'format' is not supported on this endpoint; specify the format in the route extension.",
+                ["format"])
             : RasterRenderHttp.BindQuery(query);
 
     private static CogStandaloneTileRequest BuildTileRequest(

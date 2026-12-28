@@ -293,7 +293,10 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             activity?.SetTag("honua.routing.barriers", request.Barriers.Count);
             activity?.SetTag("honua.routing.blocked_edges", blockedEdgeCount);
             var edgesSql = BuildRouteEdgesSql(dataset, profile, blockedEdgeCount);
-            var restrictionsSql = await PgRoutingTurnRestrictions.TryBuildRestrictionsSqlAsync(session, dataset, cancellationToken)
+            var restrictionsSql = await PgRoutingTurnRestrictions.TryBuildRestrictionsSqlAsync(
+                    session,
+                    new TurnRestrictionContext(dataset, _costUnit),
+                    cancellationToken)
                 .ConfigureAwait(false);
 
             // Snap each stop to its nearest graph vertex (input transformed from the
@@ -468,6 +471,8 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             // ToFacility coverage runs driving-distance over the reversed graph
             // (source/target swapped) so it computes who can reach the facility
             // within the cost cutoff; FromFacility uses the outbound graph.
+            // Note: pgRouting 3.7 does not offer a turn-restricted driving-distance
+            // solver, so service-area polygons do not apply turn restrictions.
             var edgesSql = ApplyBlockedEdgeFilter(ServiceAreaEdgesSql(dataset, profile, request), blockedEdgeCount);
 
             // Time breaks arrive in minutes and are converted to the raw cost
@@ -581,10 +586,22 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             // graph; FromFacility ranks by facility -> incident, which is the cost
             // incident -> facility over the reversed graph (so the same one-to-many
             // probe from the incident vertex applies).
-            var baseEdgesSql = request.Direction == ClosestFacilityTravelDirection.FromFacility
+            var orientation = request.Direction == ClosestFacilityTravelDirection.FromFacility
+                ? EdgeOrientation.Reversed
+                : EdgeOrientation.Forward;
+            var restrictionDirection = orientation == EdgeOrientation.Reversed
+                ? TurnRestrictionDirection.Reversed
+                : TurnRestrictionDirection.Forward;
+            var baseEdgesSql = orientation == EdgeOrientation.Reversed
                 ? ReversedEdgesSql(dataset, profile)
                 : OutboundEdgesSql(dataset, profile);
             var edgesSql = ApplyBlockedEdgeFilter(baseEdgesSql, blockedEdgeCount);
+            var restrictionsSql = await PgRoutingTurnRestrictions.TryBuildRestrictionsSqlAsync(
+                    session,
+                    new TurnRestrictionContext(dataset, _costUnit, restrictionDirection),
+                    cancellationToken)
+                .ConfigureAwait(false);
+            var sqlSpec = new RoutingSqlSpec(edgesSql, restrictionsSql);
 
             // Snap facilities once; reused across incidents. targetCount was capped above.
             var facilityVertices = await SnapAllAsync(
@@ -615,7 +632,9 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 }
 
                 var costs = await OneToManyCostAsync(
-                    session, edgesSql, incidentVertex.Value, destVids, cancellationToken).ConfigureAwait(false);
+                    session,
+                    new OneToManyCostQuery(sqlSpec, incidentVertex.Value, destVids),
+                    cancellationToken).ConfigureAwait(false);
 
                 // The cutoff arrives in minutes; convert it to the raw cost unit so it
                 // compares against the pgRouting aggregate costs (the same cost-unit
@@ -635,35 +654,19 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                     .Take(targetCount)
                     .ToList();
 
+                var geometriesByTarget = await MaterializeClosestFacilityPathsAsync(
+                    session,
+                    new ClosestFacilityBatchRequest(
+                        new ClosestFacilityLegTarget(dataset, sqlSpec, request.OutSrid),
+                        new ClosestFacilityTargets(incidentVertex.Value, facilityVertices, ranked),
+                        orientation),
+                    cancellationToken).ConfigureAwait(false);
+
                 var rank = 1;
                 foreach (var (facilityId, cost) in ranked)
                 {
-                    // Materialize the route geometry for the chosen pair via a single
-                    // pgr_dijkstra leg, then merge into a LineString.
-                    var leg = await SolveDijkstraLegAsync(
-                        session,
-                        new RouteLegQuery
-                        {
-                            EdgesSql = edgesSql,
-                            SourceVertex = incidentVertex.Value,
-                            TargetVertex = facilityVertices[facilityId].VertexId!.Value,
-                        },
-                        cancellationToken)
-                        .ConfigureAwait(false);
-
-                    var geometry = string.Empty;
-                    var length = 0.0;
-                    if (leg is { } legValue && legValue.Steps.Count > 0)
-                    {
-                        // The leg is solved from the incident over whichever graph
-                        // ranked the facility, so the merged line starts at the
-                        // incident. FromFacility travel runs facility -> incident;
-                        // reverse the merged line so its first vertex is the facility.
-                        var reverseLine = request.Direction == ClosestFacilityTravelDirection.FromFacility;
-                        (geometry, length) = await MergeEdgeGeometryAsync(
-                            session, dataset, legValue.Steps, request.OutSrid, reverseLine, cancellationToken)
-                            .ConfigureAwait(false);
-                    }
+                    var targetVertex = facilityVertices[facilityId].VertexId!.Value;
+                    var (geometry, length) = geometriesByTarget.GetValueOrDefault(targetVertex, (string.Empty, 0.0));
 
                     // Convert the raw cost impedance to travel-time minutes for the
                     // route time and its single summary direction step.
@@ -753,6 +756,11 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             var blockedEdgeCount = await ResolveBlockedEdgesAsync(
                 session, dataset, request.Barriers, request.InSrid, cancellationToken).ConfigureAwait(false);
             var edgesSql = ApplyBlockedEdgeFilter(OutboundEdgesSql(dataset, profile), blockedEdgeCount);
+            var restrictionsSql = await PgRoutingTurnRestrictions.TryBuildRestrictionsSqlAsync(
+                    session,
+                    new TurnRestrictionContext(dataset, _costUnit),
+                    cancellationToken)
+                .ConfigureAwait(false);
 
             var originVertices = await SnapAllAsync(
                 session, dataset, request.Origins, request.InSrid, cancellationToken).ConfigureAwait(false);
@@ -780,8 +788,13 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                     continue;
                 }
 
-                var costs = await OneToManyCostAsync(
-                    session, edgesSql, originVid.Value, destVids, cancellationToken).ConfigureAwait(false);
+                var costAndLengths = await OneToManyCostAndLengthAsync(
+                    session,
+                    new OneToManyPaths(dataset, new RoutingSqlSpec(edgesSql, restrictionsSql), originVid.Value)
+                    {
+                        Targets = destVids,
+                    },
+                    cancellationToken).ConfigureAwait(false);
 
                 // The cutoff arrives in minutes; convert it to the raw cost unit so it
                 // compares against the pgRouting aggregate costs.
@@ -789,21 +802,21 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                     ? RoutingCostUnitConverter.MinutesToCost(cutoffMinutes, _costUnit)
                     : (double?)null;
 
-                var perOrigin = new List<(int DestinationId, double Cost)>();
+                var perOrigin = new List<(int DestinationId, double Cost, double LengthMeters)>();
                 for (var destId = 0; destId < destVertices.Count; destId++)
                 {
                     var destVid = destVertices[destId].VertexId;
-                    if (destVid is null || !costs.TryGetValue(destVid.Value, out var cost))
+                    if (destVid is null || !costAndLengths.TryGetValue(destVid.Value, out var entry))
                     {
                         continue;
                     }
 
-                    if (cutoffCost is { } cutoff && cost > cutoff)
+                    if (cutoffCost is { } cutoff && entry.Cost > cutoff)
                     {
                         continue;
                     }
 
-                    perOrigin.Add((destId, cost));
+                    perOrigin.Add((destId, entry.Cost, entry.LengthMeters));
                 }
 
                 var ranked = perOrigin.OrderBy(x => x.Cost).AsEnumerable();
@@ -812,20 +825,11 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                     ranked = ranked.Take(k);
                 }
 
-                var rankedPairs = ranked.ToList();
-                var lengths = await OneToManyLengthAsync(
-                    session,
-                    new OneToManyPaths(dataset, edgesSql, originVid.Value)
-                    {
-                        Targets = rankedPairs.Select(pair => destVertices[pair.DestinationId].VertexId!.Value).Distinct().ToArray(),
-                    },
-                    cancellationToken).ConfigureAwait(false);
                 var rank = 1;
-                foreach (var (destinationId, cost) in rankedPairs)
+                foreach (var (destinationId, cost, lengthMeters) in ranked)
                 {
                     // Emit the impedance in travel-time minutes (OdLine.TotalCostMinutes).
                     var costMinutes = RoutingCostUnitConverter.CostToMinutes(cost, _costUnit);
-                    var lengthMeters = lengths.GetValueOrDefault(destVertices[destinationId].VertexId!.Value);
                     lines.Add(new OdLine(originId, destinationId, rank, costMinutes, lengthMeters));
                     rank++;
                 }
@@ -978,6 +982,11 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             // OneToManyCostAsync probes pgr_dijkstraCost from facilityVid to demandVids,
             // so we run over OutboundEdgesSql to preserve directed one-way streets.
             var edgesSql = ApplyBlockedEdgeFilter(OutboundEdgesSql(dataset, profile), blockedEdgeCount);
+            var restrictionsSql = await PgRoutingTurnRestrictions.TryBuildRestrictionsSqlAsync(
+                    session,
+                    new TurnRestrictionContext(dataset, _costUnit),
+                    cancellationToken)
+                .ConfigureAwait(false);
 
             // Build the candidate-facility × demand-point impedance matrix:
             // matrix[facility][demand] = network cost (PositiveInfinity when
@@ -1011,7 +1020,9 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 }
 
                 var costs = await OneToManyCostAsync(
-                    session, edgesSql, facilityVid.Value, demandVids, cancellationToken).ConfigureAwait(false);
+                    session,
+                    new OneToManyCostQuery(new RoutingSqlSpec(edgesSql, restrictionsSql), facilityVid.Value, demandVids),
+                    cancellationToken).ConfigureAwait(false);
                 for (var d = 0; d < request.DemandPoints.Count; d++)
                 {
                     var demandVid = demandVertices[d].VertexId;
@@ -1054,107 +1065,6 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         }
 
         return snapped;
-    }
-
-    private static async Task<IReadOnlyDictionary<long, double>> OneToManyCostAsync(
-        IDatabaseSession session,
-        string edgesSql,
-        long sourceVertex,
-        long[] destinationVertices,
-        CancellationToken cancellationToken)
-    {
-        const string sql = """
-            SELECT end_vid, agg_cost
-            FROM pgr_dijkstraCost(
-                @edges_sql,
-                @source, @targets, directed => true);
-            """;
-
-        // pgRouting 3.x returns no row when start = end. Drop the source from the
-        // target array and seed cost 0 so a co-located facility, OD pair, or
-        // demand point is reachable at cost 0 instead of missing.
-        var targets = new List<long>(destinationVertices.Length);
-        var includeSource = false;
-        foreach (var destination in destinationVertices)
-        {
-            if (destination == sourceVertex)
-            {
-                includeSource = true;
-                continue;
-            }
-
-            targets.Add(destination);
-        }
-
-        var costs = new Dictionary<long, double>();
-        if (targets.Count > 0)
-        {
-            await foreach (var row in session.QueryAsync(
-                               sql,
-                               static row => (
-                                   EndVid: row.GetFieldValue<long>(0),
-                                   Cost: row.GetFieldValue<double>(1)),
-                               new Dictionary<string, object?>
-                               {
-                                   ["edges_sql"] = edgesSql,
-                                   ["source"] = sourceVertex,
-                                   ["targets"] = targets.ToArray(),
-                               },
-                               cancellationToken).ConfigureAwait(false))
-            {
-                // pgr_dijkstraCost returns the minimum agg_cost per (start,end) pair.
-                costs[row.EndVid] = row.Cost;
-            }
-        }
-
-        if (includeSource)
-        {
-            costs.TryAdd(sourceVertex, 0);
-        }
-
-        return costs;
-    }
-
-    private sealed record OneToManyPaths(NetworkDataset Dataset, string EdgesSql, long SourceVertex)
-    {
-        public required long[] Targets { get; init; }
-    }
-
-    // Sums the geodesic length of the edges on each least-cost path, the same paths
-    // pgr_dijkstraCost ranks; a destination at the source vertex has length 0.
-    private static async Task<IReadOnlyDictionary<long, double>> OneToManyLengthAsync(
-        IDatabaseSession session,
-        OneToManyPaths paths,
-        CancellationToken cancellationToken)
-    {
-        var targets = paths.Targets.Where(vertex => vertex != paths.SourceVertex).ToArray();
-        var lengths = new Dictionary<long, double>();
-        if (targets.Length == 0)
-        {
-            return lengths;
-        }
-
-        var sql = $"""
-            SELECT path.end_vid, COALESCE(SUM(ST_Length(edge.the_geom::geography)), 0) AS length_m
-            FROM pgr_dijkstra(@edges_sql, @source, @targets, directed => true) AS path
-            JOIN {paths.Dataset.EdgeTable} edge ON edge.gid = path.edge
-            GROUP BY path.end_vid;
-            """;
-        await foreach (var row in session.QueryAsync(
-                           sql,
-                           static row => (EndVid: row.GetFieldValue<long>(0), Length: row.GetFieldValue<double>(1)),
-                           new Dictionary<string, object?>
-                           {
-                               ["edges_sql"] = paths.EdgesSql,
-                               ["source"] = paths.SourceVertex,
-                               ["targets"] = targets,
-                           },
-                           cancellationToken).ConfigureAwait(false))
-        {
-            lengths[row.EndVid] = row.Length;
-        }
-
-        return lengths;
     }
 
     private static async Task<long?> SnapToNearestVertexAsync(
@@ -1501,6 +1411,7 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 CROSS JOIN LATERAL (
                     SELECT w.gid
                     FROM {dataset.EdgeTable} w
+                    WHERE ST_DWithin(w.the_geom::geography, i.geom::geography, @snap_tolerance_m, false)
                     ORDER BY w.the_geom::geography <-> i.geom::geography
                     LIMIT 1
                 ) AS nearest
@@ -1540,6 +1451,7 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                     ["geojson"] = geoJson,
                     ["kinds"] = kinds,
                     ["in_srid"] = inSrid,
+                    ["snap_tolerance_m"] = NetworkLocateTolerance.MaximumSnapDistanceMeters,
                 },
                 cancellationToken)
             .ConfigureAwait(false);

@@ -7,7 +7,6 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
-[Collection("Unit")]
 public sealed class PostgresRasterRawDecoderTests
 {
     // Real PostGIS WKB from the independent protected 4x3, two-band SQL fixture.

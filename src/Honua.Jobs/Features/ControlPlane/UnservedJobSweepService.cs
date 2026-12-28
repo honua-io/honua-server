@@ -64,11 +64,18 @@ internal sealed partial class UnservedJobSweepService(
 
         foreach (var (operationId, _) in _sightings.Where(static sighting => sighting.Value >= RequiredSightings))
         {
-            var job = await storage.JobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
-            if (job?.Status is ExecutionJobStatus.Queued
-                && !await availability.LocalQueueServesAsync(job.Spec.RuntimeProfile, cancellationToken).ConfigureAwait(false))
+            try
             {
-                await FailAsync(job, cancellationToken).ConfigureAwait(false);
+                var job = await storage.JobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+                if (job?.Status is ExecutionJobStatus.Queued
+                    && !await availability.LocalQueueServesAsync(job.Spec.RuntimeProfile, cancellationToken).ConfigureAwait(false))
+                {
+                    await FailAsync(job, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
+            {
+                UnreadableJobSkipped(logger, operationId, exception);
             }
         }
     }
@@ -136,6 +143,9 @@ internal sealed partial class UnservedJobSweepService(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Follow-up work for failed job {OperationId} did not complete.")]
     private static partial void CleanupFailed(ILogger logger, string operationId, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Skipping unserved job {OperationId} during sweep because its record could not be read or failed.")]
+    private static partial void UnreadableJobSkipped(ILogger logger, string operationId, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The sweep for jobs without a worker failed; it runs again at the next interval.")]
     private static partial void SweepFailed(ILogger logger, Exception exception);

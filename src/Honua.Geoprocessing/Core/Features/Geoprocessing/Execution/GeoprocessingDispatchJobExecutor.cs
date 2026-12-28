@@ -16,6 +16,17 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Geoprocessing.Execution;
 
+internal sealed record GeoprocessingDispatchDependencies
+{
+    public IProcessUsageTelemetry? UsageTelemetry { get; init; }
+    public IServiceScopeFactory? ServiceScopeFactory { get; init; }
+    public IGeoprocessingOutputObjectStore? OutputStore { get; init; }
+    public IExecutionJobStore? JobStore { get; init; }
+    public IOptionsMonitor<GeoprocessingOutputStagingOptions>? StagingOptions { get; init; }
+    public IOptionsMonitor<GeoprocessingExecutorOptions>? ExecutorOptions { get; init; }
+    public WorkerScratchDiskQuota? ScratchQuota { get; init; }
+}
+
 internal sealed partial class GeoprocessingDispatchJobExecutor : IJobExecutor
 {
     private readonly FrozenDictionary<string, IProcessExecutor> _handlers;
@@ -25,16 +36,14 @@ internal sealed partial class GeoprocessingDispatchJobExecutor : IJobExecutor
     private readonly IGeoprocessingOutputObjectStore? _outputStore;
     private readonly IExecutionJobStore? _jobStore;
     private readonly IOptionsMonitor<GeoprocessingOutputStagingOptions>? _stagingOptions;
+    private readonly IOptionsMonitor<GeoprocessingExecutorOptions>? _executorOptions;
+    private readonly WorkerScratchDiskQuota _scratchQuota;
 
     // The dispatcher is a singleton, so the scoped workspace service is resolved per dispatch and cannot be constructor-injected.
     public GeoprocessingDispatchJobExecutor(
         IEnumerable<IProcessExecutor> executors,
         ILogger<GeoprocessingDispatchJobExecutor> logger,
-        IProcessUsageTelemetry? usageTelemetry = null,
-        IServiceScopeFactory? serviceScopeFactory = null,
-        IGeoprocessingOutputObjectStore? outputStore = null,
-        IExecutionJobStore? jobStore = null,
-        IOptionsMonitor<GeoprocessingOutputStagingOptions>? stagingOptions = null)
+        GeoprocessingDispatchDependencies? dependencies = null)
     {
         ArgumentNullException.ThrowIfNull(executors);
         ArgumentNullException.ThrowIfNull(logger);
@@ -44,11 +53,13 @@ internal sealed partial class GeoprocessingDispatchJobExecutor : IJobExecutor
         // single route-table scan picks them up alongside every other per-process executor.
         _handlers = ProcessExecutorRouteTable.Build(executors);
         _logger = logger;
-        _usageTelemetry = usageTelemetry;
-        _serviceScopeFactory = serviceScopeFactory;
-        _outputStore = outputStore;
-        _jobStore = jobStore;
-        _stagingOptions = stagingOptions;
+        _usageTelemetry = dependencies?.UsageTelemetry;
+        _serviceScopeFactory = dependencies?.ServiceScopeFactory;
+        _outputStore = dependencies?.OutputStore;
+        _jobStore = dependencies?.JobStore;
+        _stagingOptions = dependencies?.StagingOptions;
+        _executorOptions = dependencies?.ExecutorOptions;
+        _scratchQuota = dependencies?.ScratchQuota ?? new WorkerScratchDiskQuota();
     }
 
     public ExecutionJobKind Kind => ExecutionJobKind.Geoprocessing;
@@ -94,9 +105,9 @@ internal sealed partial class GeoprocessingDispatchJobExecutor : IJobExecutor
         // visible to the awaited executor.
         using var securityScope = JobSecurityScope.Begin(job.Audit.SubmitterSecurityContext);
 
-        JobExecutionResult result;
         var (workspaceScope, effectiveContext, workspaceError, workspaceErrorIsRetryable) =
             await TryResolveWorkspaceRoutingAsync(job, context, cancellationToken).ConfigureAwait(false);
+        JobExecutionResult result;
         using (workspaceScope)
         {
             if (workspaceError is not null)
@@ -106,33 +117,9 @@ internal sealed partial class GeoprocessingDispatchJobExecutor : IJobExecutor
                 return JobExecutionResult.Failed(workspaceError) with { IsRetryable = workspaceErrorIsRetryable };
             }
 
-            try
-            {
-                var streamContext = new ManagedFeatureStreamContext(effectiveContext, job, _outputStore, _jobStore,
-                    _stagingOptions?.CurrentValue ?? new GeoprocessingOutputStagingOptions(), _serviceScopeFactory);
-                result = await handler.ExecuteAsync(job, streamContext, cancellationToken).ConfigureAwait(false);
-            }
-            catch (TransformInputException ex)
-            {
-                return JobExecutionResult.Failed(ex.PublicMessage) with { IsRetryable = false };
-            }
-            catch (ArtifactAlreadyExistsException ex)
-            {
-                Log.OutputCollision(_logger, job.OperationId, ex.Message);
-                activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                return JobExecutionResult.Failed(ex.Message) with { IsRetryable = false };
-            }
-            catch (WorkspaceQuotaExceededException ex)
-            {
-                activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                return JobExecutionResult.Failed(ex.Message) with { IsRetryable = false };
-            }
-            catch (ArtifactReplacementFailedException ex)
-            {
-                Log.OutputCollision(_logger, job.OperationId, ex.Message);
-                activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                return JobExecutionResult.Failed(ex.Message);
-            }
+            result = await InvokeHandlerAsync(
+                new DispatchInvocation(handler, job, effectiveContext), activity, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         if (result.Status != ExecutionJobStatus.Succeeded)
@@ -145,6 +132,71 @@ internal sealed partial class GeoprocessingDispatchJobExecutor : IJobExecutor
         _usageTelemetry?.RecordInvocation(processId, result.Status == ExecutionJobStatus.Succeeded);
 
         return result;
+    }
+
+    private sealed record DispatchInvocation(
+        IProcessExecutor Handler,
+        ExecutionJobRecord Job,
+        IJobExecutionContext EffectiveContext);
+
+    private ManagedFeatureStreamContext CreateManagedStreamContext(
+        ExecutionJobRecord job,
+        IJobExecutionContext effectiveContext)
+    {
+        var streamingLimits = _executorOptions is null
+            ? GeoprocessingStreamingLimits.Default
+            : GeoprocessingStreamingLimits.From(_executorOptions.CurrentValue);
+        var scratchBudget = _scratchQuota.ForJob(job.OperationId, streamingLimits);
+        return new ManagedFeatureStreamContext(
+            effectiveContext,
+            job,
+            new ManagedFeatureStreamServices
+            {
+                Store = _outputStore,
+                Jobs = _jobStore,
+                Options = _stagingOptions?.CurrentValue ?? new GeoprocessingOutputStagingOptions(),
+                WorkspaceScopes = _serviceScopeFactory,
+                ScratchBudget = scratchBudget,
+                StreamingLimits = streamingLimits,
+            });
+    }
+
+    private async Task<JobExecutionResult> InvokeHandlerAsync(
+        DispatchInvocation invocation,
+        Activity? activity,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var streamContext = CreateManagedStreamContext(invocation.Job, invocation.EffectiveContext);
+            return await invocation.Handler.ExecuteAsync(invocation.Job, streamContext, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (ScratchDiskQuotaExceededException ex)
+        {
+            return JobExecutionResult.Failed(ex.PublicMessage) with { IsRetryable = ex.IsWorkerContention };
+        }
+        catch (TransformInputException ex)
+        {
+            return JobExecutionResult.Failed(ex.PublicMessage) with { IsRetryable = false };
+        }
+        catch (ArtifactAlreadyExistsException ex)
+        {
+            Log.OutputCollision(_logger, invocation.Job.OperationId, ex.Message);
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            return JobExecutionResult.Failed(ex.Message) with { IsRetryable = false };
+        }
+        catch (WorkspaceQuotaExceededException ex)
+        {
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            return JobExecutionResult.Failed(ex.Message) with { IsRetryable = false };
+        }
+        catch (ArtifactReplacementFailedException ex)
+        {
+            Log.OutputCollision(_logger, invocation.Job.OperationId, ex.Message);
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            return JobExecutionResult.Failed(ex.Message);
+        }
     }
 
     // env:workspace is a label, not a workspace id, and artifact writes require the resolved id.

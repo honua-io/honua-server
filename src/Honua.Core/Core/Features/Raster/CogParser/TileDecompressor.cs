@@ -90,6 +90,7 @@ public static class TileDecompressor
     // so we still allocate a sized byte[] for the result but pool the growing scratch buffer
     private static byte[] DecompressZlib(byte[] compressedData, int maxDecompressedBytes)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxDecompressedBytes);
         // MemoryStream(byte[]) is a non-copying wrapper over the input, so no pooling needed there.
         using var input = new MemoryStream(compressedData);
         using var zlib = new ZLibStream(input, CompressionMode.Decompress);
@@ -97,33 +98,35 @@ public static class TileDecompressor
         // Start with a buffer sized to the compressed input (decompressed output is typically
         // 2-4x larger, but we grow on demand from the pool rather than via MemoryStream doubling).
         var pool = ArrayPool<byte>.Shared;
-        var scratch = pool.Rent(Math.Max(compressedData.Length * 2, 4096));
+        var initialSize = (int)Math.Min(Math.Max((long)compressedData.Length * 2L, 4096L), Math.Max(maxDecompressedBytes, 1));
+        var scratch = pool.Rent(initialSize);
         var written = 0;
         try
         {
             while (true)
             {
-                if (written == scratch.Length)
+                if (written >= maxDecompressedBytes)
                 {
-                    if (written >= maxDecompressedBytes)
+                    // Probe one byte to distinguish an exact-ceiling payload at EOF from a true overflow.
+                    if (zlib.ReadByte() == -1)
                     {
-                        // Probe one byte to distinguish an exact-ceiling payload at EOF from a true overflow.
-                        if (zlib.ReadByte() == -1)
-                        {
-                            break;
-                        }
-
-                        throw new InvalidDataException(
-                            $"DEFLATE tile decompressed beyond the {maxDecompressedBytes}-byte limit; refusing to inflate further (possible decompression bomb).");
+                        break;
                     }
 
+                    throw new InvalidDataException(
+                        $"DEFLATE tile decompressed beyond the {maxDecompressedBytes}-byte limit; refusing to inflate further (possible decompression bomb).");
+                }
+
+                if (written == scratch.Length)
+                {
                     var bigger = pool.Rent((int)Math.Min(scratch.Length * 2L, maxDecompressedBytes));
                     Buffer.BlockCopy(scratch, 0, bigger, 0, written);
                     pool.Return(scratch);
                     scratch = bigger;
                 }
 
-                var read = zlib.Read(scratch.AsSpan(written));
+                var maxRead = Math.Min(scratch.Length - written, maxDecompressedBytes - written);
+                var read = zlib.Read(scratch.AsSpan(written, maxRead));
                 if (read == 0)
                 {
                     break;

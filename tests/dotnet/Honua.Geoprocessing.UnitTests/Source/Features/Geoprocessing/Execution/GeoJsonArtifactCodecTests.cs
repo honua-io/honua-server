@@ -87,14 +87,12 @@ public sealed class GeoJsonArtifactCodecTests
             new AttributesTable { { "serial", 9007199254740993L } });
 
         var line = FeatureStreamArtifact.SerializeLine(GeoJsonArtifactCodec.CreateWriter(), original);
-        var restored = FeatureStreamArtifact.DeserializeLine(
-            GeoJsonArtifactCodec.CreateReader(),
-            line,
-            out var hasProducerSpatialReference);
+        var decoded = FeatureStreamFidelityCodec.DecodeLine(GeoJsonArtifactCodec.CreateReader(), line);
 
-        restored.Should().NotBeNull();
-        hasProducerSpatialReference.Should().BeTrue();
-        restored!.Geometry.SRID.Should().Be(3857);
+        decoded.Should().NotBeNull();
+        decoded!.Value.HasProducerSpatialReference.Should().BeTrue();
+        var restored = decoded.Value.Feature;
+        restored.Geometry.SRID.Should().Be(3857);
         restored.Attributes["serial"].Should().BeOfType<long>().Which.Should().Be(9007199254740993L);
     }
 

@@ -305,7 +305,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             throw new InvalidOperationException("The proposal approval window has expired. Create a new proposal.");
         }
 
-        await VerifyHumanApprovalAsync(proposal, approval, cancellationToken).ConfigureAwait(false);
+        await PreCheckHumanApprovalAsync(proposal, approval, cancellationToken).ConfigureAwait(false);
 
         try
         {
@@ -1373,21 +1373,35 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         };
     }
 
-    private async Task<OperationHumanApprovalEvidence> VerifyHumanApprovalAsync(
+    // Refuses an invalid approval before proposer and evidence checks, without spending the capability nonce.
+    private Task<OperationHumanApprovalEvidence> PreCheckHumanApprovalAsync(
         OperationProposal proposal, OperationProposalApprovalContext approval, CancellationToken cancellationToken)
+        => AuditHumanApprovalAsync(new(proposal, approval), verifier => verifier is OperationHumanApprovalAuthority authority
+            ? authority.ValidateWithoutConsumingAsync(proposal, approval, cancellationToken)
+            : verifier.VerifyAsync(proposal, approval, cancellationToken), cancellationToken);
+
+    private Task<OperationHumanApprovalEvidence> VerifyHumanApprovalAsync(
+        OperationProposal proposal, OperationProposalApprovalContext approval, CancellationToken cancellationToken)
+        => AuditHumanApprovalAsync(new(proposal, approval),
+            verifier => verifier.VerifyAsync(proposal, approval, cancellationToken), cancellationToken);
+
+    private async Task<OperationHumanApprovalEvidence> AuditHumanApprovalAsync(
+        HumanApprovalAttempt attempt,
+        Func<IOperationHumanApprovalVerifier, Task<OperationHumanApprovalEvidence>> verify,
+        CancellationToken cancellationToken)
     {
         try
         {
             if (_humanApprovalVerifier is null) throw new HumanApprovalRequiredException();
-            return await _humanApprovalVerifier.VerifyAsync(proposal, approval, cancellationToken).ConfigureAwait(false);
+            return await verify(_humanApprovalVerifier).ConfigureAwait(false);
         }
         catch (InvalidOperationException exception) when (exception is not ServiceUnavailableException)
         {
             await OperationApprovalDenialRecorder.RecordAsync(_scopeFactory,
                 new()
                 {
-                    Subject = OperationApprovalDenialSubject.For(proposal),
-                    Actor = approval.ApprovedBy,
+                    Subject = OperationApprovalDenialSubject.For(attempt.Proposal),
+                    Actor = attempt.Approval.ApprovedBy,
                     Reason = OperationApprovalDenialRecorder.HumanApprovalReason(exception),
                     Decision = OperationApprovalDecision.Approve,
                 },
@@ -1395,6 +1409,9 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             throw;
         }
     }
+
+    private readonly record struct HumanApprovalAttempt(
+        OperationProposal Proposal, OperationProposalApprovalContext Approval);
 
     // The claim is a compare-and-swap, and a lost claim throws instead of double-applying the proposal.
     private async Task<OperationProposal> ClaimForExecutionAsync(

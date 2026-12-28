@@ -172,7 +172,8 @@ public sealed class Harness
             state.Uploader = _options.UploaderFactory is { } factory
                 ? factory(spec.OutputPrefix)
                 : ArtifactUploader.CreateBroker(spec.BaseUrl, spec.JobToken,
-                    ReadEnvironment("HONUA_JOB_ID"), ReadEnvironment("HONUA_JOB_ATTEMPT"));
+                    ReadEnvironment("HONUA_JOB_ID"), ReadEnvironment("HONUA_JOB_ATTEMPT"))
+                    .RestrictToWorkDirectory(_options.WorkDir, journal.Path);
             var deadline = ReadEnvironment("HONUA_JOB_START_DEADLINE");
             if ((deadline is not null || _options.UploaderFactory is null) &&
                 (!long.TryParse(deadline, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var latestStart) ||
@@ -188,36 +189,7 @@ public sealed class Harness
             return ExitHarnessError;
         }
 
-        // --- 2. Pinned source ----------------------------------------------
-        state.Phase = "source";
-        journal.Phase("source");
-        try
-        {
-            log.Info($"cloning {spec.RepoUrl} @ {spec.GitRef}");
-            _options.SourceFetch.ClonePinned(spec.RepoUrl, spec.GitRef, _options.SourceRoot);
-        }
-        catch (SourceFetchException ex)
-        {
-            log.Warn($"source fetch failed: {ex.Message}");
-            return ExitHarnessError;
-        }
-
-        // --- 3. Build the user project (NTS + SDK already warm-cached) ------
-        state.Phase = "build";
-        journal.Phase("build");
-        UserBuildResult build;
-        try
-        {
-            log.Info($"building {spec.DepsManifest}");
-            build = _options.ProjectBuilder.Build(_options.SourceRoot, spec.DepsManifest, _options.BuildOutput);
-        }
-        catch (UserBuildException ex)
-        {
-            log.Warn($"user project build failed: {ex.Message}");
-            return ExitHarnessError;
-        }
-
-        // --- 4. Scoped client, THEN scrub credentials ----------------------
+        // --- 2. Scoped client, THEN scrub credentials BEFORE git/build/user code ---
         state.Phase = "client";
         journal.Phase("client");
         object? client;
@@ -238,45 +210,77 @@ public sealed class Harness
         if (_options.StripEnvironment)
         {
             var removed = CredentialSandbox.StripCredentialEnv(_options.MutableEnv);
-            log.Info($"stripped credential env before user code: {string.Join(", ", removed)}");
-            // Invariant: nothing sensitive may remain visible to the tool.
+            if (_options.MutableEnv is null)
+            {
+                LaunchSandbox.DisableProcessDumping();
+            }
+
+            log.Info($"stripped credential env before source/build/user code: {string.Join(", ", removed)}");
+            // Invariant: nothing sensitive may remain visible to git, MSBuild, or user code.
             CredentialSandbox.AssertCredentialsStripped(_options.MutableEnv);
         }
 
-        // --- 5. Load + activate the entrypoint, then run -------------------
-        state.Phase = "execute";
-        journal.Phase("execute");
-        Directory.CreateDirectory(_options.WorkDir);
-        var output = new OutputSink(spec.OutputMaxBytes);
-        var context = new GpContext(
-            spec.Params,
-            new Dictionary<string, string>(),
-            client,
-            output,
-            journal,
-            log,
-            _options.WorkDir);
-
-        IGeoprocessingTool tool;
-        try
-        {
-            tool = _options.EntrypointLoader.Load(build.OutputDirectory, spec.Entrypoint);
-        }
-        catch (EntrypointException ex)
-        {
-            log.Warn($"entrypoint load failed: {ex.Message}");
-            return ExitHarnessError;
-        }
-
-        // Scope the scoped-client disposal to the tool run itself: the credential-bearing
-        // client must be released as soon as the tool finishes, not linger through the
-        // artifact-upload step below.
+        // Scope the scoped-client disposal to source/build/execute: the credential-bearing
+        // client must be released as soon as the tool finishes (or earlier on setup failure),
+        // not linger through the artifact-upload step below.
+        OutputSink output;
         GpResult result;
-        // No named local: only disposal is needed here (the tool itself reads the
-        // client via `context`), and naming the resource variable trips
-        // cs/useless-assignment-to-local since it is never read afterward.
         using (client as IDisposable)
         {
+            // --- 3. Pinned source ------------------------------------------
+            state.Phase = "source";
+            journal.Phase("source");
+            try
+            {
+                log.Info($"cloning {spec.RepoUrl} @ {spec.GitRef}");
+                _options.SourceFetch.ClonePinned(spec.RepoUrl, spec.GitRef, _options.SourceRoot);
+            }
+            catch (SourceFetchException ex)
+            {
+                log.Warn($"source fetch failed: {ex.Message}");
+                return ExitHarnessError;
+            }
+
+            // --- 4. Build the user project (NTS + SDK already warm-cached) -
+            state.Phase = "build";
+            journal.Phase("build");
+            UserBuildResult build;
+            try
+            {
+                log.Info($"building {spec.DepsManifest}");
+                build = _options.ProjectBuilder.Build(_options.SourceRoot, spec.DepsManifest, _options.BuildOutput);
+            }
+            catch (UserBuildException ex)
+            {
+                log.Warn($"user project build failed: {ex.Message}");
+                return ExitHarnessError;
+            }
+
+            // --- 5. Load + activate the entrypoint, then run ---------------
+            state.Phase = "execute";
+            journal.Phase("execute");
+            Directory.CreateDirectory(_options.WorkDir);
+            output = new OutputSink(spec.OutputMaxBytes, _options.WorkDir);
+            var context = new GpContext(
+                spec.Params,
+                new Dictionary<string, string>(),
+                client,
+                output,
+                journal,
+                log,
+                _options.WorkDir);
+
+            IGeoprocessingTool tool;
+            try
+            {
+                tool = _options.EntrypointLoader.Load(build.OutputDirectory, spec.Entrypoint);
+            }
+            catch (EntrypointException ex)
+            {
+                log.Warn($"entrypoint load failed: {ex.Message}");
+                return ExitHarnessError;
+            }
+
             try
             {
                 result = await tool.ExecuteAsync(context, cancellationToken).ConfigureAwait(false)
@@ -311,15 +315,17 @@ public sealed class Harness
         journal.Phase("upload");
         try
         {
+            OutputSink.ValidateStagedArtifacts(output.Artifacts, _options.WorkDir);
             foreach (var uploaded in state.Uploader!.Upload(output.Artifacts))
             {
                 log.Info($"uploaded {uploaded.Name} -> {uploaded.Uri} ({uploaded.SizeBytes} bytes)");
                 journal.Artifact(uploaded.Name, uploaded.SizeBytes, uri: uploaded.Uri);
             }
         }
-        catch (OutputSizeExceededException ex)
+        catch (Exception ex) when (ex is OutputSizeExceededException or ArgumentException or IOException)
         {
-            log.Warn($"output cap exceeded: {ex.Message}");
+            log.Warn($"artifact validation or output cap failed: {ex.Message}");
+            journal.Failure(ex.GetType().Name, ex.Message, "upload");
             return ExitToolFailed;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

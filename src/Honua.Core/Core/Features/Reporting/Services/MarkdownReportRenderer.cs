@@ -82,11 +82,19 @@ internal sealed class MarkdownReportRenderer : IAnalysisReportRenderer
                 break;
 
             case MapEmbedSection map:
-                sb.Append("- Map: [")
-                    .Append(map.Caption)
-                    .Append("](")
-                    .Append(map.MapUri)
-                    .AppendLine(")");
+                if (HtmlReportRenderer.IsSafeHref(map.MapUri))
+                {
+                    sb.Append("- Map: [")
+                        .Append(EscapeMarkdownLinkText(map.Caption))
+                        .Append("](")
+                        .Append(EscapeMarkdownLinkTarget(map.MapUri))
+                        .AppendLine(")");
+                }
+                else
+                {
+                    sb.Append("- Map: ")
+                        .AppendLine(EscapeMarkdownLinkText(map.Caption));
+                }
                 break;
 
             case NarrativeSection narrative:
@@ -151,7 +159,7 @@ internal sealed class MarkdownReportRenderer : IAnalysisReportRenderer
 
     private static void RenderChartAsTable(StringBuilder sb, ChartSection chart)
     {
-        sb.Append('|').Append(' ').Append(chart.XAxisLabel ?? "Category").Append(" |");
+        sb.Append('|').Append(' ').Append(EscapePipe(chart.XAxisLabel ?? "Category")).Append(" |");
         foreach (var series in chart.Series)
         {
             sb.Append(' ').Append(EscapePipe(series.Name)).Append(" |");
@@ -177,5 +185,29 @@ internal sealed class MarkdownReportRenderer : IAnalysisReportRenderer
         }
     }
 
-    private static string EscapePipe(string value) => value.Replace("|", "\\|", StringComparison.Ordinal);
+    private static string EscapePipe(string value)
+        => value
+            .Replace("\r\n", " ", StringComparison.Ordinal)
+            .Replace("\r", " ", StringComparison.Ordinal)
+            .Replace("\n", " ", StringComparison.Ordinal)
+            .Replace("|", "\\|", StringComparison.Ordinal);
+
+    private static string EscapeMarkdownLinkText(string value)
+        => value
+            .Replace("\r\n", " ", StringComparison.Ordinal)
+            .Replace("\r", " ", StringComparison.Ordinal)
+            .Replace("\n", " ", StringComparison.Ordinal)
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("[", "\\[", StringComparison.Ordinal)
+            .Replace("]", "\\]", StringComparison.Ordinal)
+            .Replace("(", "\\(", StringComparison.Ordinal)
+            .Replace(")", "\\)", StringComparison.Ordinal);
+
+    private static string EscapeMarkdownLinkTarget(string value)
+        => value
+            .Trim()
+            .Replace("(", "%28", StringComparison.Ordinal)
+            .Replace(")", "%29", StringComparison.Ordinal)
+            .Replace("[", "%5B", StringComparison.Ordinal)
+            .Replace("]", "%5D", StringComparison.Ordinal);
 }

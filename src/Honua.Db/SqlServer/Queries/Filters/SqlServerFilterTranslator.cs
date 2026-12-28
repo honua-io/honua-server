@@ -4,6 +4,7 @@
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Db.SqlServer.Features.FeatureStore.Services;
 
@@ -12,8 +13,21 @@ namespace Honua.Db.SqlServer.Queries.Filters;
 internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping = null)
     : SqlFilterExpressionVisitorBase(SqlServerSqlDialect.Instance), ISqlFilterTranslator
 {
+    internal const int MaxParameters = 2_000;
+
+    private int _parameterCount;
+
     public SqlFragment Translate(FilterExpression filter, MetadataV2Object resource)
         => Translate(filter, FilterTranslationContext.FromResource(resource));
+
+    protected override void ValidateFilterBeforeTranslate(FilterExpression filter)
+        => _parameterCount = 0;
+
+    protected override string TranslateLiteral(Literal literal)
+    {
+        ArgumentNullException.ThrowIfNull(literal);
+        return literal.Type == LiteralType.Null ? "NULL" : AddBoundedParameter(literal.Value);
+    }
 
     protected override string TranslateBinary(BinaryExpression binary, FilterTranslationContext context)
     {
@@ -144,15 +158,30 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
             return TranslateProperty(property, context);
         }
         var srid = mapping?.Srid ?? context.Wkid;
-        if (operand is not GeometryLiteral geometry || (geometry.Srid != 0 && geometry.Srid != srid))
+        if (operand is not GeometryLiteral geometry
+            || (geometry.Srid != 0
+                && SpatialReferenceExtensions.NormalizeWebMercatorSrid(geometry.Srid)
+                    != SpatialReferenceExtensions.NormalizeWebMercatorSrid(srid)))
         {
             throw new NotSupportedException("SQL Server spatial filters require a geometry in the layer's coordinate reference system.");
         }
         var geography = mapping?.GeometryColumnType == SqlServerGeometryColumnType.Geography;
         var binary = geography ? SqlServerGeographyWinding.NormalizeToCcwExterior(geometry.Wkb)
             : SqlServerGeographyWinding.NormalizeToPlainWkb(geometry.Wkb);
-        var value = AddParameter(WkbSridNormalizer.RemoveEmbeddedSrid(binary));
-        return $"{(geography ? "geography" : "geometry")}::STGeomFromWKB({value}, {AddParameter(srid)})";
+        var value = AddBoundedParameter(WkbSridNormalizer.RemoveEmbeddedSrid(binary));
+        return $"{(geography ? "geography" : "geometry")}::STGeomFromWKB({value}, {AddBoundedParameter(srid)})";
+    }
+
+    private string AddBoundedParameter(object? value)
+    {
+        if (_parameterCount >= MaxParameters)
+        {
+            throw new NotSupportedException(
+                $"SQL Server filter exceeds the provider parameter limit of {MaxParameters} parameters (SQL Server allows at most 2,100 per command).");
+        }
+
+        _parameterCount++;
+        return AddParameter(value);
     }
 
     protected override string TranslateSpatial(SpatialPredicate spatial, FilterTranslationContext context)

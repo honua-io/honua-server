@@ -93,3 +93,66 @@ internal sealed class OperateLogPageResponse
 
     public required IReadOnlyList<OperateLogEntryResponse> Items { get; init; }
 }
+
+internal sealed class OpsRecentErrorItemResponse
+{
+    public required DateTimeOffset RecordedAt { get; init; }
+
+    public string? InstanceId { get; init; }
+
+    public required string CorrelationId { get; init; }
+
+    public required string Path { get; init; }
+
+    public required string RouteTemplate { get; init; }
+
+    public required int StatusCode { get; init; }
+
+    public required string Message { get; init; }
+
+    public required string ErrorType { get; init; }
+
+    public string? ExceptionType { get; init; }
+
+    public string? Protocol { get; init; }
+
+    public string? Operation { get; init; }
+
+    public string? Service { get; init; }
+
+    public required IReadOnlyList<string> LayerIds { get; init; }
+}
+
+internal sealed class OpsSlowQueryItemResponse
+{
+    public required DateTimeOffset RecordedAt { get; init; }
+
+    public string? InstanceId { get; init; }
+
+    public required string QueryType { get; init; }
+
+    public required double DurationMs { get; init; }
+
+    public int? RowCount { get; init; }
+
+    public string? Protocol { get; init; }
+
+    public string? Service { get; init; }
+
+    public required IReadOnlyList<string> LayerIds { get; init; }
+}
+
+internal sealed class OpsRecentErrorsResponse
+{
+    public required DateTimeOffset GeneratedAt { get; init; }
+
+    public EvidencePosture? EvidencePosture { get; init; }
+
+    public required IReadOnlyList<OpsRecentErrorItemResponse> Errors { get; init; }
+
+    public required IReadOnlyList<OpsSlowQueryItemResponse> SlowQueries { get; init; }
+
+    public bool PartialResult { get; init; }
+
+    public IReadOnlyDictionary<string, string>? SourceErrors { get; init; }
+}

@@ -99,7 +99,7 @@ public sealed class ProcessUsageTelemetryTests
         var dispatcher = new GeoprocessingDispatchJobExecutor(
             executors,
             NullLogger<GeoprocessingDispatchJobExecutor>.Instance,
-            telemetry);
+            new GeoprocessingDispatchDependencies { UsageTelemetry = telemetry });
 
         var (status, _) = await RunDispatchAsync(
             dispatcher,

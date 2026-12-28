@@ -122,6 +122,32 @@ public sealed class McpOpsObservabilityToolTests
     }
 
     [UnitTest]
+    public async Task OpsRecentErrorsTool_Invoke_PassesFiltersToReader()
+    {
+        var reader = new FakeOpsObservabilityReader();
+        var context = BuildContext(reader);
+        var tool = new OpsRecentErrorsTool(NullLogger<OpsRecentErrorsTool>.Instance);
+        var arguments = Json(
+            """
+            {
+              "kind": "errors",
+              "service": "parcels",
+              "layerId": "0",
+              "pageSize": 15
+            }
+            """);
+
+        var result = await tool.InvokeAsync(context, arguments, CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        reader.RecentErrorsArgument.Should().NotBeNull();
+        reader.RecentErrorsArgument!.Kind.Should().Be("errors");
+        reader.RecentErrorsArgument.Service.Should().Be("parcels");
+        reader.RecentErrorsArgument.LayerId.Should().Be("0");
+        reader.RecentErrorsArgument.PageSize.Should().Be(15);
+    }
+
+    [UnitTest]
     public async Task OpsResources_Read_ReturnReaderPayloads()
     {
         var reader = new FakeOpsObservabilityReader();
@@ -174,6 +200,8 @@ public sealed class McpOpsObservabilityToolTests
 
         public McpOperateEventsArgument? OperateArgument { get; private set; }
 
+        public McpOpsRecentErrorsArgument? RecentErrorsArgument { get; private set; }
+
         public Task<JsonElement> GetOpsHealthAsync(
             ClaimsPrincipal principal,
             CancellationToken cancellationToken)
@@ -211,6 +239,16 @@ public sealed class McpOpsObservabilityToolTests
             LastPrincipal = principal;
             OperateArgument = argument;
             return Task.FromResult(Json("""{"items":[],"partialResult":false}"""));
+        }
+
+        public Task<JsonElement> ListRecentErrorsAsync(
+            ClaimsPrincipal principal,
+            McpOpsRecentErrorsArgument argument,
+            CancellationToken cancellationToken)
+        {
+            LastPrincipal = principal;
+            RecentErrorsArgument = argument;
+            return Task.FromResult(Json("""{"generatedAt":"2026-07-01T00:00:00Z","errors":[],"slowQueries":[]}"""));
         }
     }
 }

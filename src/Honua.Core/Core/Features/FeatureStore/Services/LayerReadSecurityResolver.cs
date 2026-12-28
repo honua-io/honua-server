@@ -180,9 +180,19 @@ public sealed class LayerReadSecurityResolver
         CancellationToken cancellationToken)
     {
         var resource = await FindResourceAsync(layerId, cancellationToken).ConfigureAwait(false);
-        return resource is null || _rlsFilterSource is null
+        return resource is null
             ? null
-            : await _rlsFilterSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false);
+            : await ResolveRowLevelSecurityFilterAsync(resource, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<SqlFragment?> ResolveRowLevelSecurityFilterAsync(
+        MetadataV2Object resource,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        return _rlsFilterSource is null
+            ? Task.FromResult<SqlFragment?>(null)
+            : _rlsFilterSource.ResolveAsync(resource, cancellationToken);
     }
 
     // The rows of a resource left to this caller before any published layer narrows them.
@@ -254,10 +264,13 @@ public sealed class LayerReadSecurityResolver
            && _fieldMaskSource is not null
            && combined.CanResolveWith(_fieldMaskSource);
 
-    private Task<ImmutableArray<string>> ResolveMaskedFieldsAsync(
+    public Task<ImmutableArray<string>> ResolveMaskedFieldsAsync(
         MetadataV2Object resource,
         CancellationToken cancellationToken)
-        => ResolveQueryMaskedFieldsAsync(resource, publicIdAttributeName: null, cancellationToken);
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        return ResolveQueryMaskedFieldsAsync(resource, publicIdAttributeName: null, cancellationToken);
+    }
 
     private async Task<ImmutableArray<string>> ResolveQueryMaskedFieldsAsync(
         MetadataV2Object resource,
@@ -326,17 +339,45 @@ public sealed class LayerReadSecurityResolver
             }
         }
 
-        // Storage-mapped relational readers also resolve fields by physical SourceColumn, so any
-        // masked or hidden logical field must also withhold its mapped column alias.
+        AddSchemaColumnAliases(resource, combined, publicIdAttributeName);
+        return combined.Count == 0 ? ImmutableArray<string>.Empty : combined.ToImmutableArray();
+    }
+
+    // Storage-mapped relational readers also resolve fields by physical SourceColumn when no
+    // published field owns that name, so any masked or hidden logical field withholds its
+    // unshadowed physical column alias without blocking a visible published field of the same
+    // name, and a policy targeting an unshadowed physical column withholds its logical field.
+    private static void AddSchemaColumnAliases(
+        MetadataV2Object resource,
+        HashSet<string> maskedFields,
+        string? publicIdAttributeName)
+    {
+        var publishedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var field in resource.SchemaFields)
         {
-            if (!string.IsNullOrWhiteSpace(field.SourceColumn) && combined.Contains(field.Name))
-            {
-                combined.Add(field.SourceColumn);
-            }
+            publishedNames.Add(field.Name);
         }
 
-        return combined.Count == 0 ? ImmutableArray<string>.Empty : combined.ToImmutableArray();
+        foreach (var field in resource.SchemaFields)
+        {
+            if (string.IsNullOrWhiteSpace(field.SourceColumn)
+                || publishedNames.Contains(field.SourceColumn))
+            {
+                continue;
+            }
+
+            if (maskedFields.Contains(field.Name)
+                && !string.Equals(field.SourceColumn, publicIdAttributeName, StringComparison.OrdinalIgnoreCase))
+            {
+                maskedFields.Add(field.SourceColumn);
+            }
+            else if (maskedFields.Contains(field.SourceColumn)
+                && (string.IsNullOrWhiteSpace(publicIdAttributeName)
+                    || !string.Equals(field.Name, publicIdAttributeName, StringComparison.OrdinalIgnoreCase)))
+            {
+                maskedFields.Add(field.Name);
+            }
+        }
     }
 
     [RequiresPublishedLayerScope]

@@ -52,6 +52,7 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
     }
 
     private const int TestLayerId = 0;
+    private const MetadataV2LayerType ImagePublicationType = MetadataV2LayerType.EsriImageLayer;
 
     private static IRasterStore CreateRasterStoreSubstitute(int bandCount = 1)
     {
@@ -534,16 +535,43 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
 
     private static async Task<WebAppFixture> CreateFixtureAsync(
         IRasterStore rasterStore,
-        IElevationService elevationService)
+        IElevationService? elevationService = null)
     {
+        var provider = CreateDemGraphProvider();
         var fixture = new WebAppFixture()
             .ConfigureServices(services =>
             {
+                services.RemoveAll<IMetadataV2GraphProvider>();
+                services.RemoveAll<IMetadataV2GraphStore>();
+                services.AddSingleton<IMetadataV2GraphProvider>(provider);
+                services.AddSingleton<IMetadataV2GraphStore>(provider);
                 services.AddSingleton(rasterStore);
-                services.AddSingleton(elevationService);
+                if (elevationService is not null)
+                {
+                    services.AddSingleton(elevationService);
+                }
             });
         await fixture.InitializeAsync();
         return fixture;
+    }
+
+    private static TestMetadataV2GraphProvider CreateDemGraphProvider()
+    {
+        var anonymous = new AccessPolicy { AllowAnonymous = true };
+        return new TestMetadataV2GraphProvider(
+            new TestMetadataV2GraphBuilder()
+                .AddResource("test-image-resource", "Test Image", MetadataV2ObjectType.RasterDataset, accessPolicy: anonymous)
+                .AddStorageBinding("test-image-binding", "test-image-resource", "raster_data",
+                    storageType: MetadataV2StorageType.RelationalTable, storageLayerId: TestLayerId)
+                .AddResource("dem-777-resource", "DEM 777", MetadataV2ObjectType.RasterDataset, accessPolicy: anonymous)
+                .AddStorageBinding("dem-777-binding", "dem-777-resource", "raster_data",
+                    storageType: MetadataV2StorageType.RelationalTable, storageLayerId: 777)
+                .AddService("test-image-service", WebAppFixture.TestServiceId,
+                    protocols: [MetadataV2ServiceProtocols.ImageServer], accessPolicy: anonymous)
+                .AddPublication("test-image-publication", "test-image-service", "test-image-resource",
+                    layerIndex: TestLayerId, storageBindingId: "test-image-binding",
+                    publicationType: ImagePublicationType)
+                .Build());
     }
 
     [IntegrationTest]
@@ -724,7 +752,7 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
                     "aliased-image-resource",
                     layerIndex: publicationLayerIndex,
                     storageBindingId: "aliased-image-binding",
-                    publicationType: MetadataV2LayerType.EsriImageLayer)
+                    publicationType: ImagePublicationType)
                 .Build());
         var rasterStore = CreateTileExportRasterStoreSubstitute();
         var fixture = new WebAppFixture().ConfigureServices(services =>
@@ -799,7 +827,7 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
                     protocols: [MetadataV2ServiceProtocols.ImageServer], accessPolicy: anonymous)
                 .AddPublication("aliased-image-publication", "aliased-image-service", "aliased-image-resource",
                     layerIndex: aliasedLayerIndex, storageBindingId: "aliased-image-binding",
-                    publicationType: MetadataV2LayerType.EsriImageLayer)
+                    publicationType: ImagePublicationType)
                 .AddResource("colliding-image-resource", "Colliding image", MetadataV2ObjectType.RasterDataset, accessPolicy: anonymous)
                 .AddStorageBinding("colliding-image-binding", "colliding-image-resource", "raster_data_other",
                     storageType: MetadataV2StorageType.RelationalTable, storageLayerId: collidingStorageLayerId)
@@ -807,7 +835,7 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
                     protocols: [MetadataV2ServiceProtocols.ImageServer], accessPolicy: anonymous)
                 .AddPublication("colliding-image-publication", "colliding-image-service", "colliding-image-resource",
                     layerIndex: TestLayerId, storageBindingId: "colliding-image-binding",
-                    publicationType: MetadataV2LayerType.EsriImageLayer)
+                    publicationType: ImagePublicationType)
                 .Build());
         var rasterStore = CreateSamplingRasterStoreSubstitute();
         var fixture = new WebAppFixture().ConfigureServices(services =>
@@ -2533,7 +2561,7 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
         //   deltas [+2, +2, -2, -2] => cut = 4·100 = 400, fill = -4·100 = -400,
         //   area = 4·100 = 400, minz = 8, maxz = 12, meanz = 10 (hand-verifiable).
         var store = CreateVolumeRasterStoreSubstitute([12d, 12d, 8d, 8d]);
-        var fixture = await UseRasterStoreAsync(store);
+        var fixture = await CreateFixtureAsync(store);
         try
         {
             const string geometries =
@@ -2624,7 +2652,7 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
         // A DEM is modeled but the AOI clip exceeds the synchronous pixel budget: reject with an
         // actionable 400 rather than analysing a truncated (wrong) volume.
         var store = CreateVolumeRasterStoreSubstitute([12d, 8d], exceedBudget: true);
-        var fixture = await UseRasterStoreAsync(store);
+        var fixture = await CreateFixtureAsync(store);
         try
         {
             const string geometries =
@@ -2647,7 +2675,7 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
     {
         // baseType=0 requires the constant base plane; omitting constantZ is a 400.
         var store = CreateVolumeRasterStoreSubstitute([12d, 8d]);
-        var fixture = await UseRasterStoreAsync(store);
+        var fixture = await CreateFixtureAsync(store);
         try
         {
             const string geometries =
@@ -2670,7 +2698,7 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
     {
         // Only baseType=0 (constant plane) is supported; a best-fitting/perimeter base is 501.
         var store = CreateVolumeRasterStoreSubstitute([12d, 8d]);
-        var fixture = await UseRasterStoreAsync(store);
+        var fixture = await CreateFixtureAsync(store);
         try
         {
             const string geometries =

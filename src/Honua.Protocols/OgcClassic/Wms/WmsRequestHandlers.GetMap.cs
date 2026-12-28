@@ -159,6 +159,8 @@ internal static partial class WmsRequestHandlers
         trace.Record(RasterRenderTrace.RendererWait, started);
         if (!reserved)
         {
+            context.Response.Headers.RetryAfter =
+                RasterRenderCapacityLimiter.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
             return CreateWmsServiceException(context, "NoApplicableCode",
                 RasterRenderCapacityLimiter.CapacityExceededMessage, StatusCodes.Status503ServiceUnavailable);
         }

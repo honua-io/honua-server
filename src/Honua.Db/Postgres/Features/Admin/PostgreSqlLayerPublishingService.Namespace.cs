@@ -44,7 +44,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return created;
         }
 
-        if (scope.Namespace is not null && !MetadataV2TenantVisibility.IsVisibleToTenant(existing.Tenant, scope.Tenant))
+        if (!MetadataV2TenantVisibility.IsVisibleToTenant(existing.Tenant, scope.Tenant))
         {
             throw new LayerPublishingException(LayerPublishingErrorKind.NotFound, "The requested resource was not found.");
         }

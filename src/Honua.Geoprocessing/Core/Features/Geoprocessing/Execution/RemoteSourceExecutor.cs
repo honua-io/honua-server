@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Text;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -13,9 +12,6 @@ using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using NetTopologySuite.Features;
-using NetTopologySuite.IO;
-using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -131,38 +127,16 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
         cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(20, $"Streaming features from {_processId}", cancellationToken).ConfigureAwait(false);
 
-        var geoJsonReader = GeoJsonArtifactCodec.CreateReader(DefaultCoordinateSrid());
-        var features = new List<IFeature>();
-        var maxBytes = _options.CurrentValue.MaxArtifactBytes;
-
-        // BH6-024: track a running byte estimate from the raw source strings while
-        // streaming so the size guard fires before the full list is materialized and
-        // passed to WriteFeatureCollection. Without this guard a malicious or
-        // misconfigured remote can push arbitrarily large payloads into the worker's
-        // heap long before the post-loop payload.Length check ever runs.
-        long streamingByteEstimate = 0L;
-
+        FeatureStreamPublisher.PublishResult published;
         try
         {
-            await foreach (var sourceFeature in source.ReadAsync(request, cancellationToken).ConfigureAwait(false))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                streamingByteEstimate +=
-                    (long)Encoding.UTF8.GetByteCount(sourceFeature.GeometryGeoJson ?? "null")
-                    + sourceFeature.Attributes.Sum(static kv =>
-                        (long)Encoding.UTF8.GetByteCount(kv.Key)
-                        + (long)Encoding.UTF8.GetByteCount(kv.Value?.ToString() ?? "null")
-                        + 10L); // per-attribute JSON punctuation overhead
-
-                if (streamingByteEstimate > maxBytes)
-                {
-                    return LayerComputationBudget.Refusal(
-                        $"{_processId} artifact size exceeds configured MaxArtifactBytes={maxBytes} during streaming.");
-                }
-
-                features.Add(LayerSourcedFeatureExecutor.ToNtsFeature(sourceFeature, geoJsonReader));
-            }
+            published = await StreamAndPublishAsync(
+                    new RemoteStreamCall(source, request, job.OperationId), context, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (ScratchDiskQuotaExceededException ex)
+        {
+            return JobExecutionResult.Failed(ex.PublicMessage) with { IsRetryable = ex.IsWorkerContention };
         }
         catch (DagSourceSelectionException ex)
         {
@@ -175,7 +149,7 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
         }
         catch (TransformInputException ex)
         {
-            // The remote service returned a feature that cannot be read, and returns it again on every attempt.
+            // The remote service returned an unreadable or over-budget feature set that fails the same way every attempt.
             return LayerComputationBudget.Refusal($"{_processId} failed during read: {ex.PublicMessage}");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -192,22 +166,8 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        await context.ReportProgressAsync(80, "Encoding source artifact", cancellationToken).ConfigureAwait(false);
-
-        var payload = FeatureCollectionArtifact.WriteFeatureCollection(features, _processId,
-            (_processId is "source.honua-layer" or FeatureServiceSourceId)
-                && request.OutputSrid is { } outputSrid ? [("srid", outputSrid)] : null);
-        if (payload.Length > maxBytes)
-        {
-            return LayerComputationBudget.Refusal(
-                $"{_processId} artifact size {payload.Length} bytes exceeds configured MaxArtifactBytes={maxBytes}.");
-        }
-
-        var artifactUri = FeatureCollectionArtifact.BuildDataUri(payload);
-
-        cancellationToken.ThrowIfCancellationRequested();
-        await context.PublishArtifactAsync(artifactUri, cancellationToken).ConfigureAwait(false);
-        await context.ReportProgressAsync(100, $"{_processId} completed ({features.Count} features)", cancellationToken)
+        await context.PublishArtifactAsync(published.ArtifactReference, cancellationToken).ConfigureAwait(false);
+        await context.ReportProgressAsync(100, $"{_processId} completed ({published.OutputCount} features)", cancellationToken)
             .ConfigureAwait(false);
 
         return JobExecutionResult.Succeeded();

@@ -32,7 +32,9 @@ public static class GeoservicesImportTargetPlanner
         if (publicName is null || !MetadataV2ServicePaths.IsPublicName(publicName, folder?.Metadata.Id))
             throw InvalidMapping("The source public name requires an explicit valid target service name or publicName.");
 
-        var serviceName = selection.ServiceName ?? AllocateServiceName(graph, publicName, folder?.Metadata.Name);
+        var serviceName = selection.ServiceName ?? AllocateServiceName(
+            graph,
+            new ServiceNameAllocationRequest(publicName, folder?.Metadata.Name, tenant));
         if (!MetadataV2ServicePaths.IsIdentifier(serviceName) || MetadataV2ServicePaths.IsReserved(serviceName))
             throw InvalidMapping("The target logical service name must be an unreserved ASCII identifier of at most 64 characters.");
         var target = new GeoservicesImportTarget
@@ -97,7 +99,7 @@ public static class GeoservicesImportTargetPlanner
         var first = services[0];
         if (services.Any(service => !MetadataV2ServicePaths.SameTenant(service.Metadata.Tenant, tenant) ||
             service.Metadata.Namespace != selection.Namespace))
-            throw new LayerPublishingException(LayerPublishingErrorKind.Conflict, "The existing service belongs to a different publication scope.");
+            throw new LayerPublishingException(LayerPublishingErrorKind.Conflict, "The target service name is unavailable. Select a different target service name.");
         if ((selection.FolderId.IsSpecified && selection.FolderId.Value != first.FolderId) ||
             (selection.PublicName is not null && selection.PublicName != first.EffectivePublicName))
             throw new LayerPublishingException(LayerPublishingErrorKind.Conflict,
@@ -143,18 +145,22 @@ public static class GeoservicesImportTargetPlanner
         => serviceId.Length == ServiceIdPrefix.Length + 32 && serviceId.StartsWith(ServiceIdPrefix, StringComparison.Ordinal) &&
            serviceId.AsSpan(ServiceIdPrefix.Length).IndexOfAnyExcept(ServiceIdHexDigits) < 0;
 
-    private static string AllocateServiceName(MetadataV2Graph graph, string publicName, string? folderName)
+    private readonly record struct ServiceNameAllocationRequest(string PublicName, string? FolderName, string? Tenant);
+
+    private static string AllocateServiceName(MetadataV2Graph graph, ServiceNameAllocationRequest request)
     {
         var reserved = graph.Services.Select(service => service.Metadata.Name)
             .Concat(graph.Services.Select(service => service.Metadata.Id))
-            .Concat(graph.Folders.SelectMany(folder => folder.PreviousNames.Append(folder.Metadata.Name)))
+            .Concat(graph.Folders
+                .Where(folder => MetadataV2ServicePaths.ScopesOverlap(folder.Metadata.Tenant, request.Tenant))
+                .SelectMany(folder => folder.PreviousNames.Append(folder.Metadata.Name)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (folderName is not null) reserved.Add(folderName);
-        if (!reserved.Contains(publicName)) return publicName;
+        if (request.FolderName is not null) reserved.Add(request.FolderName);
+        if (!reserved.Contains(request.PublicName)) return request.PublicName;
         for (var ordinal = 2; ; ordinal++)
         {
             var suffix = $"-{ordinal.ToString(CultureInfo.InvariantCulture)}";
-            var candidate = publicName[..Math.Min(publicName.Length, 64 - suffix.Length)] + suffix;
+            var candidate = request.PublicName[..Math.Min(request.PublicName.Length, 64 - suffix.Length)] + suffix;
             if (!reserved.Contains(candidate)) return candidate;
         }
     }

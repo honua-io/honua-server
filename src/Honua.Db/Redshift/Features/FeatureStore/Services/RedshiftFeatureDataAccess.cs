@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
+using System.Net.Sockets;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Security.Domain;
@@ -153,14 +154,33 @@ internal sealed class RedshiftFeatureDataAccess
             },
             cancellationToken);
 
-    private static Exception WrapException(int layerId, string operationType, Exception ex)
-        => ex switch
+    internal static Exception WrapException(int layerId, string operationType, Exception ex)
+        => IsTimeoutException(ex)
+            ? new TimeoutException(
+                $"Redshift {operationType} query timed out for layer {layerId}.", ex)
+            : new InvalidOperationException(
+                $"Redshift {operationType} query failed for layer {layerId}.", ex);
+
+    private static bool IsTimeoutException(Exception ex)
+    {
+        for (Exception? current = ex; current is not null; current = current.InnerException)
         {
-            TimeoutException => new TimeoutException(
-                $"Redshift {operationType} query timed out for layer {layerId}.", ex),
-            _ => new InvalidOperationException(
-                $"Redshift {operationType} query failed for layer {layerId}.", ex)
-        };
+            if (current is TimeoutException
+                or SocketException { SocketErrorCode: SocketError.TimedOut }
+                or PostgresException { SqlState: "57014" })
+            {
+                return true;
+            }
+
+            if (current is NpgsqlException npgsql
+                && string.Equals(npgsql.SqlState, "57014", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private NpgsqlCommand CreateCommand(NpgsqlConnection connection, ParameterizedQuery query)
     {

@@ -20,8 +20,8 @@ internal static class GeoServicesRestQueryParameters
         AppendCommonQueryParameters(builder, query);
         AppendOutFields(builder, query);
         // GSR warns that geometry is unreliable alongside returnDistinctValues.
-        // Distinct federated reads therefore request attribute rows only.
-        AppendReturnGeometry(builder, returnGeometry: !query.Distinct);
+        // Distinct federated reads and ExcludeGeometry queries therefore request attribute rows only.
+        AppendReturnGeometry(builder, returnGeometry: !query.Distinct && !query.ExcludeGeometry);
         AppendOutSr(builder, query);
         AppendOrderBy(builder, query);
         AppendPaging(builder, query);
@@ -38,6 +38,13 @@ internal static class GeoServicesRestQueryParameters
         var builder = new StringBuilder();
         builder.Append(serviceUrl).Append('/').Append(layerId).Append("/query?f=json&returnCountOnly=true");
         AppendCommonQueryParameters(builder, query);
+        if (query.Distinct)
+        {
+            AppendOutFields(builder, query);
+            AppendReturnGeometry(builder, returnGeometry: false);
+            AppendDistinct(builder, query);
+        }
+
         return builder.ToString();
     }
 
@@ -84,6 +91,32 @@ internal static class GeoServicesRestQueryParameters
 
     private static void AppendCommonQueryParameters(StringBuilder builder, FeatureQuery query)
     {
+        ValidateSupportedQueryFeatures(query);
+
+        var whereClause = ResolveWhereClause(query);
+        AppendEncoded(builder, "where", whereClause);
+
+        if (query.ObjectIds is { Length: > 0 } objectIds)
+        {
+            if (objectIds.Length > 2000)
+            {
+                throw new NotSupportedException(
+                    $"ArcGIS REST federated provider cannot forward more than 2000 object IDs in a single GET request " +
+                    $"(requested {objectIds.Length}). Chunk the request into batches of at most 2000 object IDs.");
+            }
+
+            var joined = string.Join(',', objectIds.Select(id => id.ToString(CultureInfo.InvariantCulture)));
+            AppendEncoded(builder, "objectIds", joined);
+        }
+
+        if (query.SpatialFilter is { } spatial && spatial.IsSimpleEnvelope)
+        {
+            AppendSpatialEnvelope(builder, spatial);
+        }
+    }
+
+    private static void ValidateSupportedQueryFeatures(FeatureQuery query)
+    {
         // Unsupported query aspects must fail loudly rather than return over-broad results.
         // The federated provider cannot translate parameterized SQL fragments or temporal
         // filters into the GeoServices REST wire format; returning unfiltered data would expose
@@ -93,6 +126,19 @@ internal static class GeoServicesRestQueryParameters
             throw new NotSupportedException(
                 "ArcGIS REST federated provider does not support EnforcedSqlFilter. " +
                 "Layers with server-enforced definition or security filters cannot be federated via this provider.");
+        }
+
+        if (query.EnforcedMaskedFields is { IsDefaultOrEmpty: false })
+        {
+            throw new NotSupportedException(
+                "Field masks (EnforcedMaskedFields) are not supported by the GeoServices REST federated provider. " +
+                "Configure field-mask policies only on Postgres layers, or remove the field masks targeting this layer.");
+        }
+
+        if (query.TextSearch is not null)
+        {
+            throw new NotSupportedException(
+                "GeoServices REST federated provider does not support TextSearch queries on this path.");
         }
 
         // FeatureServer always attaches a SqlFilter that is the translation of the
@@ -143,27 +189,6 @@ internal static class GeoServicesRestQueryParameters
                 "with a non-envelope geometry. Only axis-aligned envelope filters (IsSimpleEnvelope=true) are " +
                 "forwarded to the upstream service on this path.");
         }
-
-        var whereClause = ResolveWhereClause(query);
-        AppendEncoded(builder, "where", whereClause);
-
-        if (query.ObjectIds is { Length: > 0 } objectIds)
-        {
-            if (objectIds.Length > 2000)
-            {
-                throw new NotSupportedException(
-                    $"ArcGIS REST federated provider cannot forward more than 2000 object IDs in a single GET request " +
-                    $"(requested {objectIds.Length}). Chunk the request into batches of at most 2000 object IDs.");
-            }
-
-            var joined = string.Join(',', objectIds.Select(id => id.ToString(CultureInfo.InvariantCulture)));
-            AppendEncoded(builder, "objectIds", joined);
-        }
-
-        if (query.SpatialFilter is { } spatial && spatial.IsSimpleEnvelope)
-        {
-            AppendSpatialEnvelope(builder, spatial);
-        }
     }
 
     private static void AppendSpatialEnvelope(StringBuilder builder, SpatialFilter spatial)
@@ -212,15 +237,20 @@ internal static class GeoServicesRestQueryParameters
 
     private static void AppendOutFields(StringBuilder builder, FeatureQuery query)
     {
-        if (query.OutFields is { Length: > 0 } fields)
+        if (query.ExcludeAttributes)
         {
-            var joined = string.Join(',', fields);
+            AppendEncoded(builder, "outFields", string.Empty);
+            return;
+        }
+
+        if (query.OutFields is { IsDefault: false } fields)
+        {
+            var joined = fields.IsEmpty ? string.Empty : string.Join(',', fields);
             AppendEncoded(builder, "outFields", joined);
+            return;
         }
-        else
-        {
-            AppendEncoded(builder, "outFields", "*");
-        }
+
+        AppendEncoded(builder, "outFields", "*");
     }
 
     private static void AppendOrderBy(StringBuilder builder, FeatureQuery query)

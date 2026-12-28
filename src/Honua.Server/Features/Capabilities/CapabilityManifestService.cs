@@ -142,7 +142,8 @@ internal sealed class CapabilityManifestService(
         capabilitiesList.Add(BuildAggregateCapability(policyContext));
         capabilitiesList.Add(await BuildTravelTimeAreasCapabilityAsync(policyContext, cancellationToken).ConfigureAwait(false));
         capabilitiesList.AddRange(BuildFileFormatCapabilities(policyContext, request.Principal));
-        var capabilities = ApplyCompiledProtocolProfile(capabilitiesList.ToArray());
+        var projection = runtimeInventory.RoutedCapabilities.Projection;
+        var capabilities = projection.ApplyAll(ApplyCompiledProtocolProfile(capabilitiesList.ToArray()));
         var packages = options.ManifestFromRegistry
             ? BuildPackagesFromRegistry(gateContext)
             : StaticPackages;
@@ -175,6 +176,7 @@ internal sealed class CapabilityManifestService(
                 InstalledProviders = options.GetOrCreateInstalledProviders(
                     () => runtimeInventory.FeatureDataProviders.Order(StringComparer.Ordinal).ToArray())
             } : null,
+            Projection = projection.ToDocumentInfo(),
             Links = StaticLinks
         };
 

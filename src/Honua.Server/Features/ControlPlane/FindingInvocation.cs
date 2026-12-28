@@ -21,7 +21,7 @@ internal sealed class FindingInvocation(IOperationEnvelopeFactory factory)
         var unbound = context with { IdempotencyRequestHash = null };
         var operationId = LegacyOperationIds.For(kind);
         var envelope = await factory.CreateAcceptedAsync(operationId, unbound, cancellationToken).ConfigureAwait(false);
-        if (!IsFinished(envelope.Status))
+        if (!IsFinished(envelope.Status) || IsConflict(envelope))
         {
             return envelope;
         }
@@ -29,6 +29,12 @@ internal sealed class FindingInvocation(IOperationEnvelopeFactory factory)
         var renewal = unbound with { IdempotencyKey = $"{unbound.IdempotencyKey}:renewal:{Guid.NewGuid():N}" };
         return await factory.CreateAcceptedAsync(operationId, renewal, cancellationToken).ConfigureAwait(false);
     }
+
+    // Conflict means the keyed invocation is still in flight or rejected for a root mismatch;
+    // never treat it as a finished invocation and bypass idempotency with a renewal key.
+    private static bool IsConflict(OperationHandle envelope) =>
+        envelope.Result?.Details.TryGetValue("errorKind", out var errorKind) == true
+        && string.Equals(errorKind, "conflict", StringComparison.Ordinal);
 
     private static bool IsFinished(OperationHandleStatus status) => status is OperationHandleStatus.Completed
         or OperationHandleStatus.Rejected

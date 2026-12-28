@@ -265,8 +265,16 @@ internal sealed class ManagedBufferAggregateExecutor(
     }
 
     private static bool TryResolveSrid(string value, out int srid)
-        => (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out srid)
-            || CrsIdentifier.TryParseEpsgCode(value, out srid)) && srid > 0;
+    {
+        var candidate = value.Trim();
+        if (candidate.StartsWith("EPSG:", StringComparison.OrdinalIgnoreCase))
+        {
+            candidate = candidate["EPSG:".Length..].TrimStart();
+        }
+
+        return (int.TryParse(candidate, NumberStyles.None, CultureInfo.InvariantCulture, out srid)
+            || CrsIdentifier.TryParseEpsgCode(candidate, out srid)) && srid > 0;
+    }
 
     private static List<string> ReadGroupByFields(StepInputReader inputs)
     {

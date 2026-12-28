@@ -1,12 +1,61 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal static partial class FeatureServerEndpoints
 {
     private sealed partial class CalcSqlExpressionParser
     {
+        private bool TryApplyNumeric(TokenKind operation, object? left, object? right, out object? value, out string? error)
+        {
+            value = null;
+            error = null;
+            if (_validationOnly)
+            {
+                value = null;
+                return true;
+            }
+
+            decimal leftNumber = 0;
+            decimal rightNumber = 0;
+            if ((left is not null && !TryGetDecimal(left, out leftNumber)) ||
+                (right is not null && !TryGetDecimal(right, out rightNumber)))
+            {
+                error = "Arithmetic operators require numeric values.";
+                return false;
+            }
+
+            if (left is null || right is null)
+            {
+                return true;
+            }
+
+            if ((operation == TokenKind.Slash || operation == TokenKind.Percent) && rightNumber == 0)
+            {
+                error = "Division by zero is not allowed.";
+                return false;
+            }
+
+            var result = ComputeWithinRange(operation, leftNumber, rightNumber);
+            if (!result.HasValue)
+            {
+                error = "Arithmetic result is outside the supported numeric range.";
+                return false;
+            }
+
+            value = result.Value;
+            return true;
+        }
+
+        private static bool TryGetDecimal(object? value, out decimal number)
+        {
+            number = 0;
+            return value is not null && decimal.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Number | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out number);
+        }
+
         // Decimal arithmetic always throws on overflow; report it as an expression error instead of a 500.
         private static decimal? ComputeWithinRange(TokenKind operation, decimal left, decimal right)
         {

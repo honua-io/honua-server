@@ -58,6 +58,111 @@ internal sealed record OgcCoverageCollection
 
     [JsonPropertyName("defaultFields")]
     public required ImmutableArray<string> DefaultFields { get; init; }
+
+    [JsonPropertyName("geozarr")]
+    public GeoZarrCoverageDescriptor? GeoZarr { get; init; }
+}
+
+internal sealed record GeoZarrCoverageDescriptor
+{
+    [JsonPropertyName("proj:code")]
+    public required string ProjCode { get; init; }
+
+    [JsonPropertyName("proj:epsg")]
+    public int? ProjEpsg { get; init; }
+
+    [JsonPropertyName("proj:wkt2")]
+    public string? ProjWkt2 { get; init; }
+
+    [JsonPropertyName("proj:transform")]
+    public ImmutableArray<double>? ProjTransform { get; init; }
+
+    [JsonPropertyName("proj:bbox")]
+    public required ImmutableArray<double> ProjBbox { get; init; }
+
+    [JsonPropertyName("spatial:dimensions")]
+    public required ImmutableArray<string> SpatialDimensions { get; init; }
+
+    [JsonPropertyName("spatial:registration")]
+    public required string Registration { get; init; }
+
+    [JsonPropertyName("roles")]
+    public required ImmutableArray<string> AssetRoles { get; init; }
+
+    [JsonPropertyName("resolutionLevels")]
+    public required ImmutableArray<GeoZarrCoverageLevelDescriptor> ResolutionLevels { get; init; }
+
+    [JsonPropertyName("tileMatrixSet")]
+    public GeoZarrCoverageTileMatrixSet? TileMatrixSet { get; init; }
+}
+
+internal sealed record GeoZarrCoverageLevelDescriptor
+{
+    [JsonPropertyName("asset")]
+    public required string AssetPath { get; init; }
+
+    [JsonPropertyName("shape")]
+    public ImmutableArray<int>? Shape { get; init; }
+
+    [JsonPropertyName("resolutionX")]
+    public double ResolutionX { get; init; }
+
+    [JsonPropertyName("resolutionY")]
+    public double ResolutionY { get; init; }
+
+    [JsonPropertyName("resamplingMethod")]
+    public string? ResamplingMethod { get; init; }
+
+    [JsonPropertyName("derivedFrom")]
+    public string? DerivedFrom { get; init; }
+}
+
+internal sealed record GeoZarrCoverageTileMatrixSet
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    [JsonPropertyName("title")]
+    public string? Title { get; init; }
+
+    [JsonPropertyName("crs")]
+    public required string Crs { get; init; }
+
+    [JsonPropertyName("orderedAxes")]
+    public required ImmutableArray<string> OrderedAxes { get; init; }
+
+    [JsonPropertyName("tileMatrices")]
+    public required ImmutableArray<GeoZarrCoverageTileMatrix> TileMatrices { get; init; }
+}
+
+internal sealed record GeoZarrCoverageTileMatrix
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    [JsonPropertyName("asset")]
+    public required string AssetPath { get; init; }
+
+    [JsonPropertyName("scaleDenominator")]
+    public double ScaleDenominator { get; init; }
+
+    [JsonPropertyName("cellSize")]
+    public double CellSize { get; init; }
+
+    [JsonPropertyName("pointOfOrigin")]
+    public required ImmutableArray<double> PointOfOrigin { get; init; }
+
+    [JsonPropertyName("tileWidth")]
+    public int TileWidth { get; init; }
+
+    [JsonPropertyName("tileHeight")]
+    public int TileHeight { get; init; }
+
+    [JsonPropertyName("matrixWidth")]
+    public long MatrixWidth { get; init; }
+
+    [JsonPropertyName("matrixHeight")]
+    public long MatrixHeight { get; init; }
 }
 
 internal sealed record CoverageDomainSet

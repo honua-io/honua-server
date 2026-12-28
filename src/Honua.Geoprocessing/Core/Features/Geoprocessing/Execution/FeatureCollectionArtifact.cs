@@ -111,11 +111,18 @@ internal static class FeatureCollectionArtifact
 
     private static FeatureCollection? ReadLabelledFeatureCollection(string json)
     {
-        var frame = ReadJsonFrame(json);
-        var parsed = GeoJsonArtifactCodec.CreateReader(frame.Srid).Read<FeatureCollection>(json);
-        if (parsed is not null && frame.FeatureSrids is { } featureSrids)
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+        var root = document.RootElement;
+        var frame = ReadJsonFrame(root);
+        var parsed = GeoJsonArtifactCodec.CreateReader(frame.Srid).ReadFeatureCollectionElement(root);
+        if (parsed is not null)
         {
-            FeatureArtifactFeatureSrids.Apply(parsed, featureSrids);
+            if (frame.FeatureSrids is { } featureSrids)
+            {
+                FeatureArtifactFeatureSrids.Apply(parsed, featureSrids);
+            }
+
+            FeatureCollectionFidelity.Apply(parsed, root);
         }
 
         return parsed;
@@ -172,6 +179,7 @@ internal static class FeatureCollectionArtifact
                 FeatureArtifactFeatureSrids.Write(jsonWriter, features);
             }
 
+            FeatureCollectionFidelity.Write(jsonWriter, features);
             jsonWriter.WriteEndObject();
         }
 
@@ -214,10 +222,8 @@ internal static class FeatureCollectionArtifact
 
     private readonly record struct JsonFrame(int Srid, int[]? FeatureSrids = null);
 
-    private static JsonFrame ReadJsonFrame(string json)
+    private static JsonFrame ReadJsonFrame(System.Text.Json.JsonElement root)
     {
-        using var document = System.Text.Json.JsonDocument.Parse(json);
-        var root = document.RootElement;
         if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
         {
             return new JsonFrame(Wgs84Srid);

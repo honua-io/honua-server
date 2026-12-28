@@ -8,7 +8,7 @@
   "matrixSource": "docs/gis/data/client-certification-matrix.v1.json",
   "proseContract": "docs/gis/CLIENT_CERTIFICATION_FIXTURE_CONTRACT.md",
   "evidenceSchema": "docs/gis/CROSS_CLIENT_CERTIFICATION_EVIDENCE.md",
-  "fixtureRevision": "sha256:4cad9960b4eaff9e83776d82b53c7515737add047db17e79ec4b829b9fd4302a",
+  "fixtureRevision": "sha256:1e21cd82ea68adabdafe665118c75ac1b9f6782ce061d63286eea56760cc6100",
   "serverConfigRevision": "sha256:86d998ea03183b92f43a4f207e94498806c02aa50acdcb685618d6baf1eb71cf",
   "authPolicyRevision": "sha256:362402bd79acee4491ed20df719137acfb23aeabf82de2ca508b60de8d523212",
   "digestAlgorithms": {
@@ -77,7 +77,7 @@
     {
       "path": "docker/client-compat/seed/publish-pmtiles.py",
       "role": "fixture",
-      "sha256": "sha256:90301425ffd2e4f86f008fe36d889257255e509ab032b9d87ca1594fd39f9f37",
+      "sha256": "sha256:208c1203c1669e9252acff350bc25b147561c24d6daa17d28e1cce5f5f88fcad",
       "purpose": "Publishes the deterministic PMTiles derivative used by client certification."
     },
     {

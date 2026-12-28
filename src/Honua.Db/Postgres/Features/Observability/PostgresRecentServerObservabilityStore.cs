@@ -98,6 +98,36 @@ internal sealed class PostgresRecentServerObservabilityStore : IRecentServerObse
         await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<SlowDatabaseQueryRecord>> ListSlowQueriesAsync(
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        if (limit <= 0)
+        {
+            return [];
+        }
+
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(
+            $"""
+            SELECT recorded_at, event_id, instance_id, query_type, duration_ms, row_count, protocol, service, layer_ids
+            FROM {_slowQueriesTable}
+            ORDER BY recorded_at DESC, event_id DESC
+            LIMIT @limit
+            """,
+            connection.Connection);
+        command.Parameters.AddWithValue("limit", NpgsqlDbType.Integer, limit);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var items = new List<SlowDatabaseQueryRecord>();
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            items.Add(await ReadSlowQueryRecordAsync(reader, cancellationToken).ConfigureAwait(false));
+        }
+
+        return items;
+    }
+
     public async Task<int> PruneAsync(
         RecentServerEventRetention retention,
         CancellationToken cancellationToken = default)
@@ -241,6 +271,22 @@ internal sealed class PostgresRecentServerObservabilityStore : IRecentServerObse
             Service = await ReadTextAsync(reader, 11, cancellationToken).ConfigureAwait(false),
             LayerIds = reader.GetFieldValue<string[]>(12),
             ExceptionType = await ReadTextAsync(reader, 13, cancellationToken).ConfigureAwait(false),
+        };
+
+    private static async Task<SlowDatabaseQueryRecord> ReadSlowQueryRecordAsync(
+        NpgsqlDataReader reader,
+        CancellationToken cancellationToken)
+        => new()
+        {
+            RecordedAt = reader.GetFieldValue<DateTimeOffset>(0),
+            EventId = reader.GetGuid(1),
+            InstanceId = reader.GetString(2),
+            QueryType = reader.GetString(3),
+            DurationMs = reader.GetDouble(4),
+            RowCount = await reader.IsDBNullAsync(5, cancellationToken).ConfigureAwait(false) ? null : reader.GetInt32(5),
+            Protocol = await ReadTextAsync(reader, 6, cancellationToken).ConfigureAwait(false),
+            Service = await ReadTextAsync(reader, 7, cancellationToken).ConfigureAwait(false),
+            LayerIds = reader.GetFieldValue<string[]>(8),
         };
 
     private static async Task<string?> ReadTextAsync(
