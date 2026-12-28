@@ -171,7 +171,7 @@ internal sealed partial class ODataBatchOperationHandler(
                 ODataJsonContext.Default.ODataBatchRequest,
                 cancellationToken);
 
-            if (requestModel != null &&
+            if (requestModel != null && !requestModel.Requests.IsDefault &&
                 !TryValidateBatchOperationCount(requestModel.Requests.Length, out var operationLimitError))
             {
                 return (null, false, operationLimitError);
@@ -259,6 +259,11 @@ internal sealed partial class ODataBatchOperationHandler(
                 if (!IsMultipartContentType(sectionContentType))
                 {
                     return (null, $"Unsupported multipart section content type '{sectionContentType ?? "(missing)"}'.");
+                }
+
+                if (!TryValidateBatchOperationCount(atomicitySequence, out var changesetLimitError))
+                {
+                    return (null, changesetLimitError);
                 }
 
                 var groupId = $"changeset-{atomicitySequence.ToString(CultureInfo.InvariantCulture)}";
@@ -428,6 +433,11 @@ internal sealed partial class ODataBatchOperationHandler(
             section.Headers.TryGetValue("Content-ID", out var contentIdValues))
         {
             var contentId = contentIdValues.ToString().Trim();
+            if (contentId.Any(char.IsControl))
+            {
+                return (null, "Multipart Content-ID header must not contain control characters.");
+            }
+
             if (!string.IsNullOrWhiteSpace(contentId))
             {
                 requestId = contentId;

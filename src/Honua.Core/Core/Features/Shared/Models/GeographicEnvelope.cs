@@ -72,13 +72,14 @@ public static class GeographicEnvelope
 
     private static Normalized WrapWithinWorld(double minX, double maxX, (double MinY, double MaxY) lat)
     {
-        var west = WrapLongitude(minX);
-        var width = maxX - minX;
-        var east = minX is >= -180d and < 180d && maxX <= 180d ? maxX : west + width;
+        // Deriving the east bound from the width would round it below the requested one.
+        var worldOffset = WorldOffset(minX);
+        var west = minX - worldOffset;
+        var east = maxX - worldOffset;
         if (east > 180d)
         {
-            var wrappedEast = east - 360d;
-            if (wrappedEast <= -180d + 1e-12 && width < 360d
+            var wrappedEast = maxX - (worldOffset + 360d);
+            if (wrappedEast <= -180d + 1e-12 && maxX - minX < 360d
                 && BitConverter.DoubleToInt64Bits(WrapLongitude(maxX)) == BitConverter.DoubleToInt64Bits(-180d))
             {
                 return new Normalized(west, lat.MinY, 180d, lat.MaxY, CrossesAntimeridian: false);
@@ -91,5 +92,8 @@ public static class GeographicEnvelope
     }
 
     public static double WrapLongitude(double longitude)
-        => longitude - (360d * Math.Floor((longitude + 180d) / 360d));
+        => longitude - WorldOffset(longitude);
+
+    private static double WorldOffset(double longitude)
+        => 360d * Math.Floor((longitude + 180d) / 360d);
 }

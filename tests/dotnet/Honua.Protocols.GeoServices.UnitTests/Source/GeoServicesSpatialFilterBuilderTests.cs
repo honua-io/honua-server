@@ -170,18 +170,26 @@ public sealed class GeoServicesSpatialFilterBuilderTests
     }
 
     [UnitTheory]
-    [InlineData("esriSpatialRelContains")]
-    [InlineData("esriSpatialRelWithin")]
-    [InlineData("esriSpatialRelTouches")]
-    [InlineData("esriSpatialRelEnvelopeIntersects")]
-    public void BuildSpatialFilter_DistanceWithNonIntersectsRelationship_IsRefused(string spatialRel)
+    [InlineData("esriSpatialRelContains", SpatialRelationship.Contains)]
+    [InlineData("esriSpatialRelWithin", SpatialRelationship.Within)]
+    [InlineData("esriSpatialRelTouches", SpatialRelationship.Touches)]
+    [InlineData("esriSpatialRelEnvelopeIntersects", SpatialRelationship.EnvelopeIntersects)]
+    [InlineData("esriSpatialRelCrosses", SpatialRelationship.Crosses)]
+    [InlineData("esriSpatialRelOverlaps", SpatialRelationship.Overlaps)]
+    public void BuildSpatialFilter_DistanceWithNonIntersectsRelationship_PreservesRelationshipAndDistance(
+        string spatialRel,
+        SpatialRelationship expectedRelationship)
     {
-        var build = () => GeoServicesSpatialFilterBuilder.BuildSpatialFilter(
+        var filter = GeoServicesSpatialFilterBuilder.BuildSpatialFilter(
             new QueryParameters { SpatialRel = spatialRel, Distance = 500, Units = "esriSRUnit_Foot" },
             new GeoServicesGeometry { X = 0, Y = 0 },
             2229);
 
-        build.Should().Throw<ArgumentException>().WithMessage($"*{spatialRel}*");
+        filter.SpatialRelationship.Should().Be(expectedRelationship);
+        filter.Distance.Should().Be(500);
+        filter.DistanceUnit.Should().Be(DistanceUnit.Feet);
+        filter.IsSimpleEnvelope.Should().BeFalse();
+        filter.AllowEnvelopeOnly.Should().BeFalse();
     }
 
     [UnitTest]

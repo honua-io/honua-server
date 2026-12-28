@@ -156,6 +156,25 @@ public sealed class InMemoryGeoServicesMigrationEvidenceStoreTests
     }
 
     [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("Pass", GeoServicesMigrationRunStatuses.Pass)]
+    [InlineData("PASS", GeoServicesMigrationRunStatuses.Pass)]
+    [InlineData("Warn", GeoServicesMigrationRunStatuses.Warn)]
+    [InlineData("FAIL", GeoServicesMigrationRunStatuses.Fail)]
+    public async Task ListAsync_NormalizesParityClassificationCase(string classification, string expectedStatus)
+    {
+        var store = new InMemoryGeoServicesMigrationEvidenceStore();
+        await store.SaveManifestAsync(NewRecord("run-case", "https://example.com/v1"), BuildManifest());
+        await store.SaveParityAsync("run-case", BuildParity(classification));
+
+        var list = await store.ListAsync(new GeoServicesMigrationRunFilter());
+
+        list.Items.Should().ContainSingle();
+        list.Items[0].Status.Should().Be(expectedStatus);
+        list.Items[0].HasParity.Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
     [Fact]
     public async Task SaveManifestAsync_Twice_IsIdempotentUpsert()
     {

@@ -109,4 +109,15 @@ public sealed class GeographicEnvelopeTests
         normalized.West.Should().Be(expected[0]);
         normalized.East.Should().Be(expected[1]);
     }
+
+    [UnitTheory]
+    [InlineData(-10.1, 20.3, 20.3)]
+    [InlineData(-122.7, -122.3, -122.3)]
+    [InlineData(349.9, 380.3, 20.3)]
+    public void TryNormalize_EastBound_IsNotRoundedBelowTheRequestedOne(double minX, double maxX, double expectedEast)
+    {
+        GeographicEnvelope.TryNormalize(minX, 0d, maxX, 1d, out var normalized, out _).Should().BeTrue();
+
+        normalized.East.Should().BeGreaterThanOrEqualTo(expectedEast).And.BeApproximately(expectedEast, 1e-9);
+    }
 }

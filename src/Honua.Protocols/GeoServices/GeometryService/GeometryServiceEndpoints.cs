@@ -306,7 +306,7 @@ internal static class GeometryServiceEndpoints
     // their discovery handshake before invoking buffer/simplify/etc.
     private const string GeometryServerInfoJson =
         // No the reference GSR server version (currentVersion) is advertised — Honua does not impersonate
-        // a specific the reference GSR server release (guarded by NoGeoServicesServerVersionTests).
+        // a specific the reference GSR server release (guarded by GeometryServiceInfoTests).
         "{\"serviceDescription\":\"Honua Geometry Service — buffer, simplify, project, intersect, union, clip, difference, areasAndLengths, lengths, distance, relation, densify, convexHull, generalize, labelPoints, cut, trimExtend, offset, autoComplete, reshape, findTransformations, toGeoCoordinateString, fromGeoCoordinateString.\","
         + "\"maxBufferCount\":1000,"
         + "\"maxSimplifyCount\":1000,"

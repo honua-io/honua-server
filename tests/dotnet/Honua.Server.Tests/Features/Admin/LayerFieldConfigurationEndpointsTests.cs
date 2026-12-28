@@ -5,13 +5,21 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Server.Features.Admin;
 using Honua.Server.Features.Admin.Models;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.MultiTenancy;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -292,6 +300,130 @@ public sealed class LayerFieldConfigurationEndpointsTests : IAsyncLifetime
 
         response.Be400BadRequest();
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/fields")]
+    public async Task ScopedWriteKey_CannotChangeFieldVisibility()
+    {
+        const string adminPassword = "layer-fields-auth-admin-key";
+        await using var fixture = new WebAppFixture()
+            .UseSeed("tests/seed/server.yaml")
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", adminPassword);
+            });
+        await fixture.InitializeAsync();
+        using var adminClient = fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", adminPassword));
+        var path = $"/api/v1/admin/metadata/layers/{WebAppFixture.TestLayerId}/fields";
+        var key = await fixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            "fields-scoped-write", ["admin:read", "admin:write"], null, "test", CancellationToken.None);
+        using var scopedClient = fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", key.Key));
+
+        try
+        {
+            using var scopedHide = new StringContent("""{"fields":[{"name":"description","hidden":true}]}""", System.Text.Encoding.UTF8, "application/json");
+            (await scopedClient.PutAsync(path, scopedHide)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+            using var hide = new StringContent("""{"fields":[{"name":"description","hidden":true}]}""", System.Text.Encoding.UTF8, "application/json");
+            (await adminClient.PutAsync(path, hide)).Be200Ok();
+
+            using var unhide = new StringContent("""{"fields":[{"name":"description","hidden":false}]}""", System.Text.Encoding.UTF8, "application/json");
+            (await scopedClient.PutAsync(path, unhide)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+            using var aliasOnly = new StringContent("""{"fields":[{"name":"category","alias":"Updated Alias"}]}""", System.Text.Encoding.UTF8, "application/json");
+            (await scopedClient.PutAsync(path, aliasOnly)).Be200Ok();
+        }
+        finally
+        {
+            using var reset = new StringContent("""{"fields":[{"name":"category","alias":null},{"name":"description","hidden":false}]}""", System.Text.Encoding.UTF8, "application/json");
+            _ = await adminClient.PutAsync(path, reset);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/fields")]
+    public async Task TenantBoundAdmin_CannotChangeFieldVisibility()
+    {
+        await using var fixture = CreateTenantAdminVisibilityFixture();
+        await fixture.InitializeAsync();
+        var graphStore = fixture.Services.GetRequiredService<IMetadataV2GraphStore>();
+        var originalTenant = await SetLayerTenantAsync(graphStore, "test-tenant");
+
+        var path = $"/api/v1/admin/metadata/layers/{WebAppFixture.TestLayerId}/fields";
+        using var tenantAdmin = fixture.CreateClient(c => c.DefaultRequestHeaders.Add(PlatformAdminTestAuthentication.IdentityHeader, "tenant-admin"));
+        using var platformAdmin = fixture.CreateClient(c => c.DefaultRequestHeaders.Add(PlatformAdminTestAuthentication.IdentityHeader, "platform-admin"));
+        try
+        {
+            await AssertTenantVisibilityDeniedAsync(tenantAdmin, path, """{"fields":[{"name":"description","hidden":true}]}""");
+            using var platformHide = JsonBody("""{"fields":[{"name":"description","hidden":true}]}""");
+            (await platformAdmin.PutAsync(path, platformHide)).Be200Ok();
+
+            await AssertTenantVisibilityDeniedAsync(tenantAdmin, path, """{"fields":[{"name":"description","hidden":false}]}""");
+            using var aliasOnly = JsonBody("""{"fields":[{"name":"category","alias":"Tenant Alias"}]}""");
+            (await tenantAdmin.PutAsync(path, aliasOnly)).Be200Ok();
+        }
+        finally
+        {
+            using var reset = JsonBody("""{"fields":[{"name":"category","alias":null},{"name":"description","hidden":false}]}""");
+            _ = await platformAdmin.PutAsync(path, reset);
+            _ = await SetLayerTenantAsync(graphStore, originalTenant);
+        }
+    }
+
+    private static WebAppFixture CreateTenantAdminVisibilityFixture() => new WebAppFixture()
+        .UseSeed("tests/seed/server.yaml")
+        .ConfigureWebHost(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.UseSetting("HONUA_DEV_AUTH", "false");
+            builder.UseSetting("HONUA_ADMIN_PASSWORD", "layer-fields-tenant-admin-key");
+        })
+        .ConfigureServices(services =>
+        {
+            services.Configure<TenantContextOptions>(options => options.Enabled = true);
+            services.AddAuthentication(options =>
+                {
+                    options.DefaultAuthenticateScheme = PlatformAdminTestAuthentication.SchemeName;
+                    options.DefaultChallengeScheme = PlatformAdminTestAuthentication.SchemeName;
+                })
+                .AddScheme<AuthenticationSchemeOptions, PlatformAdminTestAuthentication>(
+                    PlatformAdminTestAuthentication.SchemeName, _ => { });
+            services.PostConfigure<AuthorizationOptions>(options =>
+            {
+                var policy = new AuthorizationPolicyBuilder(PlatformAdminTestAuthentication.SchemeName)
+                    .RequireAuthenticatedUser().RequireRole("admin").Build();
+                options.AddPolicy(AuthenticationExtensions.AdminPolicy, policy);
+                options.AddPolicy(AuthenticationExtensions.AdminPolicyAlias, policy);
+            });
+        });
+
+    private static async Task<string?> SetLayerTenantAsync(IMetadataV2GraphStore graphStore, string? tenant)
+    {
+        var current = AdminLayerConfigurationTargets.Resolve(
+            await graphStore.GetCurrentAsync(CancellationToken.None),
+            WebAppFixture.TestLayerId);
+        var previousTenant = current.Resource!.Metadata.Tenant;
+        await AdminLayerConfigurationTargets.WriteAsync(
+            graphStore,
+            WebAppFixture.TestLayerId,
+            resource => resource with { Metadata = resource.Metadata with { Tenant = tenant } },
+            CancellationToken.None);
+        return previousTenant;
+    }
+
+    private static async Task AssertTenantVisibilityDeniedAsync(HttpClient client, string path, string payload)
+    {
+        using var body = JsonBody(payload);
+        using var response = await client.PutAsync(path, body);
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("platform_admin_required");
+    }
+
+    private static StringContent JsonBody(string json) => new(json, System.Text.Encoding.UTF8, "application/json");
 
     private static async Task<ApiResponse<LayerFieldConfigurationResponse>> ReadFieldConfigurationResponseAsync(
         HttpResponseMessage response)

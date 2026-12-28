@@ -319,6 +319,13 @@ internal static partial class MapServerEndpoints
                (display?.MaxScale is not > 0 || scale >= display.MaxScale.Value);
     }
 
+    internal static RenderLayerDescriptor[] FilterRenderLayersForTileZoom(
+        IReadOnlyList<RenderLayerDescriptor> renderLayers,
+        int z)
+        => renderLayers
+            .Where(layer => layer.Resource is null || IsTileLayerVisibleAtScale(layer.Resource, z))
+            .ToArray();
+
     // The tile-cache key includes the row-level-security predicate and its bound claim values, so one principal's tile is never served to a principal with different visibility.
     internal static Task<string> BuildTileRlsFingerprintAsync(
         IRowLevelSecurityFilterSource? rlsFilterSource,

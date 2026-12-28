@@ -39,13 +39,27 @@ internal sealed class FeatureQueryValidator
 
     public QueryValidationResult ValidateQueryLimits(QueryParameters queryParams)
     {
-        var effectiveResultRecordCount = queryParams.ResultRecordCount;
-        if (!queryParams.ReturnIdsOnly &&
-            !effectiveResultRecordCount.HasValue &&
-            queryParams.ObjectIds is { Length: > 0 })
+        if (queryParams.ReturnIdsOnly && queryParams.ResultRecordCount is < 0)
         {
-            // ObjectIds queries should not be truncated by the default record-count limit.
-            effectiveResultRecordCount = queryParams.ObjectIds.Length;
+            return QueryValidationResult.Invalid("resultRecordCount must be 0 or greater.");
+        }
+
+        var effectiveResultRecordCount = queryParams.ReturnIdsOnly
+            ? null
+            : queryParams.ResultRecordCount;
+        if (!queryParams.ReturnIdsOnly && !effectiveResultRecordCount.HasValue)
+        {
+            if (queryParams.ObjectIds is { Length: > 0 })
+            {
+                // ObjectIds queries should not be truncated by the default record-count limit.
+                effectiveResultRecordCount = queryParams.ObjectIds.Length;
+            }
+            else if (queryParams.ResultOffset.HasValue)
+            {
+                // GeoServices REST: when resultOffset is provided without resultRecordCount,
+                // return up to maxRecordCount features.
+                effectiveResultRecordCount = _commonQueryValidator.QueryLimits.MaxRecordCount;
+            }
         }
 
         var paginationResult = _commonQueryValidator.ValidateAndNormalizePagination(
@@ -59,51 +73,12 @@ internal sealed class FeatureQueryValidator
 
         var pagination = paginationResult.Value!;
 
-        // Create new validated parameters object
-        var validatedParams = new QueryParameters
+        var validatedParams = queryParams with
         {
-            Where = queryParams.Where,
-            OutFields = queryParams.OutFields,
-            OrderByFields = queryParams.OrderByFields,
-            ReturnGeometry = queryParams.ReturnGeometry,
-            ReturnIdsOnly = queryParams.ReturnIdsOnly,
-            ReturnCountOnly = queryParams.ReturnCountOnly,
-            ReturnExtentOnly = queryParams.ReturnExtentOnly,
-            ReturnCentroid = queryParams.ReturnCentroid,
-            ReturnDistinctValues = queryParams.ReturnDistinctValues,
-            ReturnZ = queryParams.ReturnZ,
-            ReturnM = queryParams.ReturnM,
-            ReturnTrueCurves = queryParams.ReturnTrueCurves,
-            ReturnExceededLimitFeatures = queryParams.ReturnExceededLimitFeatures,
-            F = queryParams.F,
-            FormatSpecified = queryParams.FormatSpecified,
-            ResultOffset = queryParams.ReturnIdsOnly ? null : pagination.Offset,
-            ResultRecordCount = queryParams.ReturnIdsOnly ? null : pagination.Limit,
-            Geometry = queryParams.Geometry,
-            InSr = queryParams.InSr,
-            InSrSpecified = queryParams.InSrSpecified,
-            OutSr = queryParams.OutSr,
-            OutSrSpecified = queryParams.OutSrSpecified,
-            GeometryType = queryParams.GeometryType,
-            SpatialRel = queryParams.SpatialRel,
-            Distance = queryParams.Distance,
-            Units = queryParams.Units,
-            NearestCount = queryParams.NearestCount,
-            ReturnDistance = queryParams.ReturnDistance,
-            GeometryPrecision = queryParams.GeometryPrecision,
-            MaxAllowableOffset = queryParams.MaxAllowableOffset,
-            ResultType = queryParams.ResultType,
-            OutStatistics = queryParams.OutStatistics,
-            GroupByFieldsForStatistics = queryParams.GroupByFieldsForStatistics,
-            Having = queryParams.Having,
-            SqlFormat = queryParams.SqlFormat,
-            GdbVersion = queryParams.GdbVersion,
-            QuantizationParameters = queryParams.QuantizationParameters,
-            DatumTransformation = queryParams.DatumTransformation,
-            CoordinateEpoch = queryParams.CoordinateEpoch,
-            Time = queryParams.Time,
-            TimeRelation = queryParams.TimeRelation,
-            ObjectIds = queryParams.ObjectIds
+            ResultOffset = queryParams.ReturnIdsOnly
+                ? (queryParams.ResultOffset.HasValue ? pagination.Offset : null)
+                : pagination.Offset,
+            ResultRecordCount = queryParams.ReturnIdsOnly ? queryParams.ResultRecordCount : pagination.Limit
         };
 
         return QueryValidationResult.Valid(validatedParams);

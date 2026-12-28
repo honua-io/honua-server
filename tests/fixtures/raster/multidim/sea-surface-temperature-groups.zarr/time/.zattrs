@@ -1,0 +1,9 @@
+{
+  "axis":"T",
+  "calendar":"gregorian",
+  "standard_name":"time",
+  "units":"hours since 2024-01-01 00:00:00",
+  "_ARRAY_DIMENSIONS":[
+    "time"
+  ]
+}
