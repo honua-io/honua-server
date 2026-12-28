@@ -995,6 +995,21 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         CancellationToken cancellationToken)
     {
         query = await ApplyPermanentFilterAsync(layerId, query, cancellationToken).ConfigureAwait(false);
+        return await ExecuteSecuredFormatQueryAsync(
+            layerId, query, buildSelect, executeSelect, executeOptimized, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Callers that already ran ApplyPermanentFilterAsync (notably QueryWithReadStateTokensAsync,
+    // which temporarily clears EnforcedMaskedFields to hash the complete row before masking it)
+    // must use this entry point so hidden schema fields are not re-applied in SQL.
+    private async Task<QueryResult<T>> ExecuteSecuredFormatQueryAsync<T>(
+        int layerId,
+        FeatureQuery query,
+        Func<int, FeatureQuery, CoreGeometryStorageType, ParameterizedQuery> buildSelect,
+        Func<ParameterizedQuery, FeatureQuery, int, CancellationToken, Task<ImmutableArray<T>>> executeSelect,
+        Func<int, FeatureQuery, CoreGeometryStorageType, CancellationToken, Task<QueryResult<T>>> executeOptimized,
+        CancellationToken cancellationToken)
+    {
         var isKnnQuery = query.SpatialFilter.HasValue &&
                          query.SpatialFilter.Value.SpatialRelationship == SpatialRelationship.NearestNeighbor;
         var geometryStorageType = await _cacheManager.GetGeometryStorageTypeAsync(cancellationToken).ConfigureAwait(false);

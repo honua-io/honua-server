@@ -145,7 +145,7 @@ internal sealed partial class PostgresFeatureStoreRefactored
         var maskedFields = secured.EnforcedMaskedFields ?? ImmutableArray<string>.Empty;
         if (maskedFields.IsDefaultOrEmpty || secured.ExcludeAttributes)
         {
-            return await ExecuteFormatQueryAsync(
+            return await ExecuteSecuredFormatQueryAsync(
                 layerId, secured,
                 _queryBuilder.BuildSelectQuery,
                 _dataAccess.ExecuteSelectQueryAsync,
@@ -154,7 +154,7 @@ internal sealed partial class PostgresFeatureStoreRefactored
         }
 
         var unmaskedQuery = secured with { EnforcedMaskedFields = ImmutableArray<string>.Empty };
-        var result = await ExecuteFormatQueryAsync(
+        var result = await ExecuteSecuredFormatQueryAsync(
             layerId, unmaskedQuery,
             _queryBuilder.BuildSelectQuery,
             _dataAccess.ExecuteSelectQueryAsync,
