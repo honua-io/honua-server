@@ -120,13 +120,10 @@ internal sealed class ClientCertificateAuthenticationOptionsValidator
                 continue;
             }
 
-            if (!ClientCertificateValidator.TryParseTrustAnchor(anchor, out var parsed))
+            if (!ClientCertificateValidator.IsValidTrustAnchor(anchor))
             {
                 failures.Add($"{ClientCertificateAuthenticationOptions.SectionName}:TrustProfiles:{profile.ProfileId}:CustomTrustAnchorCertificates[{index}] is not a valid PEM or base64 DER certificate.");
-                continue;
             }
-
-            parsed.Dispose();
         }
     }
 

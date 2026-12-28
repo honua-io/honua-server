@@ -320,21 +320,11 @@ internal sealed class ClientCertificateValidator(
             chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
             chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
 
-            if (checkCustomAnchors)
+            if (checkCustomAnchors && !TryLoadCustomTrustAnchors(profile.CustomTrustAnchorCertificates, chain, anchors))
             {
-                chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-                foreach (var anchorPem in profile.CustomTrustAnchorCertificates)
-                {
-                    if (!TryParseTrustAnchor(anchorPem, out var parsed))
-                    {
-                        // A malformed configured anchor never matches; fail this profile
-                        // so the validator can surface a sanitized failure instead of a 500.
-                        return false;
-                    }
-
-                    anchors.Add(parsed);
-                    chain.ChainPolicy.CustomTrustStore.Add(parsed);
-                }
+                // A malformed configured anchor never matches; fail this profile
+                // so the validator can surface a sanitized failure instead of a 500.
+                return false;
             }
 
             if (!chain.Build(certificate))
@@ -433,20 +423,11 @@ internal sealed class ClientCertificateValidator(
             chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
             chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
 
-            if (profile.CustomTrustAnchorCertificates.Count > 0)
+            if (profile.CustomTrustAnchorCertificates.Count > 0 &&
+                !TryLoadCustomTrustAnchors(profile.CustomTrustAnchorCertificates, chain, anchors))
             {
-                chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-                foreach (var anchorPem in profile.CustomTrustAnchorCertificates)
-                {
-                    if (!TryParseTrustAnchor(anchorPem, out var parsed))
-                    {
-                        // A malformed configured anchor never validates a chain.
-                        return ChainTrustOutcome.Untrusted;
-                    }
-
-                    anchors.Add(parsed);
-                    chain.ChainPolicy.CustomTrustStore.Add(parsed);
-                }
+                // A malformed configured anchor never validates a chain.
+                return ChainTrustOutcome.Untrusted;
             }
 
             var built = chain.Build(certificate);
@@ -503,6 +484,12 @@ internal sealed class ClientCertificateValidator(
         return ChainTrustOutcome.Untrusted;
     }
 
+    internal static bool IsValidTrustAnchor(string configuredCertificate)
+    {
+        using var anchor = ParseTrustAnchor(configuredCertificate);
+        return anchor is not null;
+    }
+
     internal static bool TryParseTrustAnchor(string configuredCertificate, out X509Certificate2 anchor)
     {
         if (string.IsNullOrWhiteSpace(configuredCertificate))
@@ -527,6 +514,59 @@ internal sealed class ClientCertificateValidator(
         {
             anchor = null!;
             return false;
+        }
+    }
+
+    private static bool TryLoadCustomTrustAnchors(
+        IReadOnlyList<string> configuredAnchors,
+        X509Chain chain,
+        List<X509Certificate2> anchors)
+    {
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        foreach (var anchorPem in configuredAnchors)
+        {
+            X509Certificate2? parsed = null;
+            try
+            {
+                parsed = ParseTrustAnchor(anchorPem);
+                if (parsed is null)
+                {
+                    return false;
+                }
+
+                anchors.Add(parsed);
+                chain.ChainPolicy.CustomTrustStore.Add(parsed);
+                parsed = null;
+            }
+            finally
+            {
+                parsed?.Dispose();
+            }
+        }
+
+        return true;
+    }
+
+    private static X509Certificate2? ParseTrustAnchor(string configuredCertificate)
+    {
+        if (string.IsNullOrWhiteSpace(configuredCertificate))
+        {
+            return null;
+        }
+
+        var value = configuredCertificate.Trim();
+        try
+        {
+            if (value.Contains("-----BEGIN CERTIFICATE-----", StringComparison.Ordinal))
+            {
+                return X509Certificate2.CreateFromPem(value);
+            }
+
+            return X509CertificateLoader.LoadCertificate(Convert.FromBase64String(value));
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException)
+        {
+            return null;
         }
     }
 
