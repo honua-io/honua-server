@@ -25,6 +25,7 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
     private readonly ITemporalCheckpointResolver _checkpointResolver;
     private readonly ITemporalMaskingPolicy _maskingPolicy;
     private readonly ITemporalRollbackRunner _rollbackRunner;
+    private readonly TemporalLayerSecurityGuard _securityGuard;
 
     public TemporalHistoryService(
         IMetadataV2GraphProvider graphProvider,
@@ -34,14 +35,39 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
         ITemporalCheckpointResolver checkpointResolver,
         ITemporalMaskingPolicy maskingPolicy,
         ITemporalRollbackRunner rollbackRunner)
+        : this(new TemporalHistoryDependencies
+        {
+            GraphProvider = graphProvider ?? throw new ArgumentNullException(nameof(graphProvider)),
+            ChangeTracker = changeTracker ?? throw new ArgumentNullException(nameof(changeTracker)),
+            FeatureReader = featureReader ?? throw new ArgumentNullException(nameof(featureReader)),
+            HistoryStore = historyStore ?? throw new ArgumentNullException(nameof(historyStore)),
+            CheckpointResolver = checkpointResolver ?? throw new ArgumentNullException(nameof(checkpointResolver)),
+            MaskingPolicy = maskingPolicy ?? throw new ArgumentNullException(nameof(maskingPolicy)),
+            RollbackRunner = rollbackRunner ?? throw new ArgumentNullException(nameof(rollbackRunner)),
+            ReadSecurity = new LayerReadSecurityResolver(graphProvider, filterExpressionService: null, rlsFilterSource: null, fieldMaskSource: null),
+        })
     {
-        _graphProvider = graphProvider ?? throw new ArgumentNullException(nameof(graphProvider));
-        _changeTracker = changeTracker ?? throw new ArgumentNullException(nameof(changeTracker));
-        _featureReader = featureReader ?? throw new ArgumentNullException(nameof(featureReader));
-        _historyStore = historyStore ?? throw new ArgumentNullException(nameof(historyStore));
-        _checkpointResolver = checkpointResolver ?? throw new ArgumentNullException(nameof(checkpointResolver));
-        _maskingPolicy = maskingPolicy ?? throw new ArgumentNullException(nameof(maskingPolicy));
-        _rollbackRunner = rollbackRunner ?? throw new ArgumentNullException(nameof(rollbackRunner));
+    }
+
+    public TemporalHistoryService(TemporalHistoryDependencies dependencies)
+    {
+        ArgumentNullException.ThrowIfNull(dependencies);
+        _graphProvider = dependencies.GraphProvider ?? throw new ArgumentNullException(nameof(dependencies));
+        _changeTracker = dependencies.ChangeTracker ?? throw new ArgumentNullException(nameof(dependencies));
+        _featureReader = dependencies.FeatureReader ?? throw new ArgumentNullException(nameof(dependencies));
+        _historyStore = dependencies.HistoryStore ?? throw new ArgumentNullException(nameof(dependencies));
+        _checkpointResolver = dependencies.CheckpointResolver ?? throw new ArgumentNullException(nameof(dependencies));
+        _maskingPolicy = dependencies.MaskingPolicy ?? throw new ArgumentNullException(nameof(dependencies));
+        _rollbackRunner = dependencies.RollbackRunner ?? throw new ArgumentNullException(nameof(dependencies));
+        var readSecurity = dependencies.ReadSecurity
+            ?? new LayerReadSecurityResolver(_graphProvider, filterExpressionService: null, rlsFilterSource: null, fieldMaskSource: null);
+        _securityGuard = new TemporalLayerSecurityGuard(new TemporalLayerSecurityOptions
+        {
+            ReadSecurity = readSecurity,
+            RlsPolicyStore = dependencies.RlsPolicyStore,
+            FieldMaskPolicyStore = dependencies.FieldMaskPolicyStore,
+            MaskingPolicy = _maskingPolicy,
+        });
     }
 
     public async Task<TemporalCapability> GetCapabilityAsync(
@@ -50,18 +76,17 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
         CancellationToken cancellationToken = default)
     {
         var resolved = await ResolveLayerAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
-
+        var securityTarget = ToSecurityTarget(resolved, serviceId, layerId);
         var temporalColumn = resolved.StorageMapping?.TemporalColumn;
-        var historyCapable = !string.IsNullOrWhiteSpace(temporalColumn)
-            && resolved.StorageLayerId is not null
-            && IsHistoryTrackingTracker(_changeTracker);
+        var historyCapable = await IsHistoryCapableAsync(resolved, temporalColumn, cancellationToken).ConfigureAwait(false);
 
         long? currentGeneration = null;
+        var rollbackSupported = false;
         if (historyCapable)
         {
-            currentGeneration = await _changeTracker
-                .GetCurrentGenerationAsync(cancellationToken)
-                .ConfigureAwait(false);
+            currentGeneration = await _changeTracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
+            rollbackSupported = !resolved.IsSourceBacked
+                && !await _securityGuard.HasRollbackBlockingPoliciesAsync(securityTarget, cancellationToken).ConfigureAwait(false);
         }
 
         return new TemporalCapability(
@@ -74,11 +99,26 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
             CursorKind: TemporalCursorKind.Generation,
             CurrentGeneration: currentGeneration,
             DeferredCapabilities: new TemporalDeferredCapabilities(
-                // History-capable layers support diff/timeline/attribution/rollback.
                 SupportsDiff: historyCapable,
                 SupportsTimeline: historyCapable,
                 SupportsAttribution: historyCapable,
-                SupportsRollback: historyCapable && !resolved.IsSourceBacked));
+                SupportsRollback: rollbackSupported));
+    }
+
+    private async Task<bool> IsHistoryCapableAsync(
+        ResolvedLayer resolved,
+        string? temporalColumn,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(temporalColumn)
+            || resolved.StorageLayerId is null
+            || !IsHistoryTrackingTracker(_changeTracker)
+            || TemporalLayerSecurityGuard.HasPermanentFilter(resolved.Snapshot, resolved.Resource, resolved.Publication))
+        {
+            return false;
+        }
+
+        return !await _securityGuard.HasActiveRowLevelSecurityAsync(resolved.Resource, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<TemporalAsOfResult> ReadAsOfAsync(
@@ -126,7 +166,12 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
                 + "does not support temporal history reads.");
         }
 
-        RefuseFilteredLayer(resolved);
+        await _securityGuard
+            .EnsureReadableAsync(ToSecurityTarget(resolved, serviceId, layerId), cancellationToken)
+            .ConfigureAwait(false);
+        var maskedFields = await _securityGuard
+            .ResolveMaskedFieldsAsync(resolved.Resource, cancellationToken)
+            .ConfigureAwait(false);
         var storageLayerId = resolved.StorageLayerId.Value;
 
         // Timestamp cursors are rejected above; slice 1 only resolves generation cursors.
@@ -190,7 +235,7 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
             if (kind != TemporalChangeKind.Delete
                 && attributesById.TryGetValue(change.ObjectId, out var current))
             {
-                attributes = current;
+                attributes = FilterMaskedAttributes(current, maskedFields, (serviceId, layerId));
             }
 
             states.Add(new TemporalFeatureState(
@@ -284,10 +329,59 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
             storageLayerId = storageBinding.StorageLayerId;
         }
 
-        return new ResolvedLayer(service, publication, resource!, storageMapping, storageLayerId)
+        return new ResolvedLayer
         {
+            Snapshot = snapshot,
+            Service = service,
+            Publication = publication,
+            Resource = resource!,
+            StorageMapping = storageMapping,
+            StorageLayerId = storageLayerId,
             IsSourceBacked = ManagedWriteStorage.SourceTableOf(snapshot, publication) is not null
         };
+    }
+
+    private static TemporalLayerSecurityTarget ToSecurityTarget(ResolvedLayer resolved, string serviceId, int layerId)
+        => new()
+        {
+            Snapshot = resolved.Snapshot,
+            Resource = resolved.Resource,
+            Publication = resolved.Publication,
+            Service = resolved.Service,
+            ServiceId = serviceId,
+            LayerId = layerId,
+        };
+
+    private IReadOnlyDictionary<string, object?> FilterMaskedAttributes(
+        IReadOnlyDictionary<string, object?> attributes,
+        ImmutableHashSet<string> maskedFields,
+        (string ServiceId, int LayerId) target)
+    {
+        var hasMasked = false;
+        foreach (var key in attributes.Keys)
+        {
+            if (maskedFields.Contains(key) || _maskingPolicy.IsFieldMasked(target.ServiceId, target.LayerId, key))
+            {
+                hasMasked = true;
+                break;
+            }
+        }
+
+        if (!hasMasked)
+        {
+            return attributes;
+        }
+
+        var filtered = new Dictionary<string, object?>(attributes.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in attributes)
+        {
+            if (!maskedFields.Contains(key) && !_maskingPolicy.IsFieldMasked(target.ServiceId, target.LayerId, key))
+            {
+                filtered[key] = value;
+            }
+        }
+
+        return filtered;
     }
 
     // Read-only providers (DuckDB, MySQL/MariaDB) register a no-op change tracker so DI activation
@@ -295,13 +389,20 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
     private static bool IsHistoryTrackingTracker(IChangeTracker tracker)
         => tracker is not Honua.Core.Features.FeatureStore.ReadOnlyProviders.NoOpChangeTracker;
 
-    private sealed record ResolvedLayer(
-        MetadataV2Service Service,
-        MetadataV2Layer Publication,
-        MetadataV2Object Resource,
-        FeatureStorageMapping? StorageMapping,
-        int? StorageLayerId)
+    private sealed record ResolvedLayer
     {
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+
+        public required MetadataV2Service Service { get; init; }
+
+        public required MetadataV2Layer Publication { get; init; }
+
+        public required MetadataV2Object Resource { get; init; }
+
+        public FeatureStorageMapping? StorageMapping { get; init; }
+
+        public int? StorageLayerId { get; init; }
+
         public bool IsSourceBacked { get; init; }
     }
 }

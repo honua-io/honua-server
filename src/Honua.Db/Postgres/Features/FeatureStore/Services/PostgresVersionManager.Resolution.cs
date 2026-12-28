@@ -139,19 +139,20 @@ internal sealed partial class PostgresVersionManager
             return ExecuteResolutionCommandAsync(BuildTakeVersionRebaseSql(featuresTable), target, db);
         }
 
-        // DEFAULT deleted the row (UpdateDelete): promote the branch update to an insert when DEFAULT
-        // is still absent so post recreates the feature; post validates expected absence transactionally.
-        var promoteSql = $"""
-            UPDATE honua.version_edits ve
-            SET operation = 1, modified_at = now()
-            WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
-              AND ve.operation = 2
-              AND NOT EXISTS (
-                  SELECT 1 FROM {featuresTable} f
-                  WHERE f.layer_id = ve.layer_id AND f.objectid = ve.objectid)
-            """;
-        return ExecuteResolutionCommandAsync(promoteSql, target, db);
+        // DEFAULT deleted the row (UpdateDelete): promote a branch update or keep a restored insert
+        // when DEFAULT is still absent so post recreates the feature; post validates expected absence transactionally.
+        return ExecuteResolutionCommandAsync(BuildTakeVersionPromoteSql(featuresTable), target, db);
     }
+
+    internal static string BuildTakeVersionPromoteSql(string featuresTable) => $"""
+        UPDATE honua.version_edits ve
+        SET operation = 1, modified_at = now()
+        WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
+          AND ve.operation IN (1, 2)
+          AND NOT EXISTS (
+              SELECT 1 FROM {featuresTable} f
+              WHERE f.layer_id = ve.layer_id AND f.objectid = ve.objectid)
+        """;
 
     private Task<int> ApplyTakeDefaultAsync(
         OverlayResolutionTarget target,

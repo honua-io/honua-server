@@ -175,6 +175,24 @@ class Sta10ParserTests(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertTrue(any("obtainTestSubject" in err for err in report["errors"]))
 
+    def test_profile_disposition_reports_sta10_subset_and_refuses_version_relabeling(self) -> None:
+        report = self.evaluate(build_xml(UPSTREAM_DEFECT_OVERRIDES), profile="default")
+        disposition = report["profileDisposition"]
+        self.assertEqual(disposition["etsSpecVersion"], "1.0")
+        self.assertEqual(disposition["targetEndpointVersion"], "1.1")
+        self.assertFalse(disposition["certifiesTargetVersion"])
+        self.assertTrue(disposition["provesCompatibilitySubset"])
+
+        mislabeled = json.loads(json.dumps(BASELINE))
+        mislabeled["profileDisposition"]["certifiesTargetVersion"] = True
+        with tempfile.TemporaryDirectory() as tmp:
+            xml_path = Path(tmp) / "testng-results.xml"
+            xml_path.write_text(build_xml(UPSTREAM_DEFECT_OVERRIDES), encoding="utf-8")
+            parsed = MODULE.parse_testng(xml_path)
+            bad = MODULE.evaluate(MODULE.EvalRequest(parsed=parsed, profile="default", baseline=mislabeled))
+        self.assertFalse(bad["passed"])
+        self.assertTrue(any("cannot certify STA 1.1" in err for err in bad["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()

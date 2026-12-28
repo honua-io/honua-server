@@ -40,7 +40,20 @@ internal sealed record CapabilityManifestDocument
 
     public CapabilityManifestDataStores? DataStores { get; init; }
 
+    public CapabilityManifestProjectionInfo? Projection { get; init; }
+
     public required CapabilityManifestLink[] Links { get; init; }
+}
+
+internal sealed record CapabilityManifestProjectionInfo
+{
+    public required string SchemaVersion { get; init; }
+
+    public required string Generator { get; init; }
+
+    public required int CapabilityCount { get; init; }
+
+    public required int ManifestCount { get; init; }
 }
 
 internal sealed record CapabilityManifestDeploymentProfile
@@ -159,6 +172,27 @@ internal sealed record CapabilityManifestCapability
     public string? Runner { get; init; }
 
     public string[]? Schemes { get; init; }
+
+    public string? CapabilityKey { get; init; }
+
+    public string? ReleaseMaturity { get; init; }
+
+    public CapabilityManifestCertification? Certification { get; init; }
+}
+
+internal sealed record CapabilityManifestCertification
+{
+    public required bool Required { get; init; }
+
+    public required int MinProvingTests { get; init; }
+
+    public required int MinSecurityTests { get; init; }
+
+    public required string[] ExpectedCiteSuites { get; init; }
+
+    public required string[] ExpectedParityServices { get; init; }
+
+    public required string[] RequiredInteropPairs { get; init; }
 }
 
 internal sealed record CapabilityManifestRollbackTarget

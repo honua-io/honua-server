@@ -54,7 +54,7 @@ internal static partial class OracleFeatureQueryBuilder
         AppendSpatialFilter(sb, mapping, query, parameters);
         if (query.Distinct)
         {
-            if (IsPaging(query))
+            if (IsPaging(query) || query.OrderBy is { IsDefaultOrEmpty: false })
             {
                 AppendDistinctOrderBy(sb, query, projectedAttributes, resolveColumnName);
             }
@@ -185,6 +185,13 @@ internal static partial class OracleFeatureQueryBuilder
 
     private static void GuardUnsupportedQueryFeatures(FeatureQuery query)
     {
+        if (query.EnforcedMaskedFields is { IsDefaultOrEmpty: false })
+        {
+            throw new NotSupportedException(
+                "Field masks (EnforcedMaskedFields) are not supported by the Oracle provider. " +
+                "Configure field-mask policies only on Postgres layers, or remove the field masks targeting this layer.");
+        }
+
         if (query.TemporalFilter.HasValue)
         {
             throw new NotSupportedException(

@@ -246,6 +246,12 @@ internal readonly record struct GdalRasterInput(
             return false;
         }
 
+        if (ValidateLocalReferencedFile(options, dimensions) is { } localError)
+        {
+            error = localError;
+            return false;
+        }
+
         // ObjectStoreCogRasterSourceDescriptor is definitionally TIFF. Apply the same
         // positive format allowlist as inline payloads before GDAL receives the VSI path.
         if (!GdalRasterDimensionGuard.TryAdmitContainerFormat(
@@ -264,6 +270,25 @@ internal readonly record struct GdalRasterInput(
                 dimensions.BitsPerSample),
             options,
             out error);
+    }
+
+    private string? ValidateLocalReferencedFile(GdalWorkerOptions options, RasterSourceDimensions dimensions)
+    {
+        if (string.IsNullOrWhiteSpace(ReferencedPath)
+            || ReferencedPath.StartsWith("/vsi", StringComparison.OrdinalIgnoreCase)
+            || !File.Exists(ReferencedPath))
+        {
+            return null;
+        }
+
+        var admission = GdalRasterFileHeaderGuard.AdmitStagedFile(
+            new StagedHeaderCheckRequest
+            {
+                FilePath = ReferencedPath,
+                DeclaredDimensions = dimensions,
+                Options = options,
+            });
+        return admission.IsAdmitted ? null : admission.Error;
     }
 
     public async Task<string> PreparePathAsync(

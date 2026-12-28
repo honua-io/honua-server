@@ -80,7 +80,10 @@ public static class WorkProgrammeCalendar
         return new DateTimeOffset(local, offset).ToUniversalTime();
     }
 
-    public static WorkProgrammeCycleWindow GenerateDueDateCycles(WorkProgrammeSchedule schedule, WorkProgrammeWindow window)
+    public static WorkProgrammeCycleWindow GenerateDueDateCycles(
+        WorkProgrammeSchedule schedule,
+        WorkProgrammeWindow window,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(schedule);
         ArgumentNullException.ThrowIfNull(window);
@@ -99,7 +102,7 @@ public static class WorkProgrammeCalendar
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(window.MaxCycles);
 
         var timeZone = TimeZoneInfo.FindSystemTimeZoneById(schedule.TimeZoneId);
-        return CollectDueDateCycles(schedule, window, timeZone);
+        return CollectDueDateCycles(new DueDateCycleQuery(schedule, window, timeZone), cancellationToken);
     }
 
     public static WorkProgrammeCycle? ComputeNextCompletionCycle(
@@ -136,34 +139,31 @@ public static class WorkProgrammeCalendar
         };
     }
 
+    private readonly record struct DueDateCycleQuery(
+        WorkProgrammeSchedule Schedule,
+        WorkProgrammeWindow Window,
+        TimeZoneInfo TimeZone);
+
     private static WorkProgrammeCycleWindow CollectDueDateCycles(
-        WorkProgrammeSchedule schedule,
-        WorkProgrammeWindow window,
-        TimeZoneInfo timeZone)
+        DueDateCycleQuery query,
+        CancellationToken cancellationToken)
     {
         var cycles = new List<WorkProgrammeCycle>();
         var truncated = false;
-
-        for (var index = 0; ; index++)
+        var startIndex = EstimateStartIndex(query.Schedule, query.Window.StartUtc);
+        for (var index = startIndex; ; index++)
         {
-            if (TryComputeDueDate(schedule, index) is not { } date
-                || (schedule.EndDate is { } endDate && date > endDate))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (TryComputeDueDate(query.Schedule, index) is not { } date
+                || (query.Schedule.EndDate is { } endDate && date > endDate))
             {
                 break;
             }
 
-            var dueAtUtc = ResolveDueAtUtc(date, schedule.DueTimeOfDay, timeZone);
-            if (dueAtUtc > window.EndUtc)
-            {
-                break;
-            }
-
-            if (dueAtUtc < window.StartUtc)
-            {
-                continue;
-            }
-
-            if (cycles.Count >= window.MaxCycles)
+            var dueAtUtc = ResolveDueAtUtc(date, query.Schedule.DueTimeOfDay, query.TimeZone);
+            if (dueAtUtc > query.Window.EndUtc) break;
+            if (dueAtUtc < query.Window.StartUtc) continue;
+            if (cycles.Count >= query.Window.MaxCycles)
             {
                 truncated = true;
                 break;
@@ -173,6 +173,28 @@ public static class WorkProgrammeCalendar
         }
 
         return new WorkProgrammeCycleWindow { Cycles = cycles, Truncated = truncated };
+    }
+
+    private static int EstimateStartIndex(WorkProgrammeSchedule schedule, DateTimeOffset startUtc)
+    {
+        var targetDate = DateOnly.FromDateTime(startUtc.UtcDateTime);
+        // Subtract a 2-day safety margin so DST transitions, leap years, and month-end clamping never skip a cycle.
+        var daysDelta = targetDate.DayNumber - schedule.AnchorDate.DayNumber - 2;
+        if (daysDelta <= 0)
+        {
+            return 0;
+        }
+
+        var stepDays = schedule.Unit switch
+        {
+            WorkProgrammeUnit.Days => (double)schedule.Interval,
+            WorkProgrammeUnit.Weeks => schedule.Interval * (double)DaysPerWeek,
+            // Use 31 days per month as a conservative upper bound so the estimate never overshoots.
+            _ => schedule.Interval * 31d,
+        };
+
+        var estimated = (int)Math.Floor(daysDelta / stepDays);
+        return Math.Max(0, estimated);
     }
 
     private static WorkProgrammeCycle CreateDueDateCycle(int index, DateOnly date, DateTimeOffset dueAtUtc) => new()

@@ -598,11 +598,18 @@ internal sealed class ImageServerIdentifyHandler
         // Add individual band values
         foreach (var band in pixelResult.BandValues.OrderBy(kvp => kvp.Key))
         {
-            properties[$"Band_{band.Key}"] = band.Value;
+            properties[$"Band_{band.Key}"] = SanitizeBandValue(band.Value);
         }
 
         return WithoutNulls(properties);
     }
+
+    private static object? SanitizeBandValue(object? value) => value switch
+    {
+        double d when !double.IsFinite(d) => null,
+        float f when !float.IsFinite(f) => null,
+        _ => value,
+    };
 
     // GSR identify "properties" is a flat name/value bag; native readers reject a JSON null
     // where they expect a value, so a member without a value is omitted rather than written null

@@ -154,6 +154,7 @@ public static class EvidencePostureVocabulary
         public const string FindingsLayerSourceDrift = "honua_ops_findings.layer_source_drift";
         public const string AlertEvents = "honua_alert_events";
         public const string OperateEvents = "honua_operate_events";
+        public const string OpsRecentErrors = "honua_ops_recent_errors";
         public const string PlatformReleaseStatus = "honua_platform_release_status";
         public const string DeployOperations = "honua_deploy_operations";
     }

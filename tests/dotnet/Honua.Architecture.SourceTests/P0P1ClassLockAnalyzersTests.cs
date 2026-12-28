@@ -358,6 +358,214 @@ public sealed class P0P1ClassLockAnalyzersTests
         Assert.Contains(messages, m => m.Contains("'ReadBackAsync'", StringComparison.Ordinal));
     }
 
+    private const string Hn0002BypassSampleSource = """
+        #nullable enable
+        using System.Data;
+        using System.Data.Common;
+        using System.Globalization;
+        using System.Text;
+
+        namespace Honua.Core.Queries.Filters
+        {
+            public static class SqlIdentifier
+            {
+                public static string QuoteIdentifier(string name) => $"\"{name}\"";
+            }
+        }
+
+        public sealed class FakeCommand : DbCommand
+        {
+            public override string CommandText { get; set; } = string.Empty;
+            public override int CommandTimeout { get; set; }
+            public override CommandType CommandType { get; set; }
+            public override bool DesignTimeVisible { get; set; }
+            public override UpdateRowSource UpdatedRowSource { get; set; }
+            protected override DbConnection? DbConnection { get; set; }
+            protected override DbParameterCollection DbParameterCollection => throw new System.NotImplementedException();
+            protected override DbTransaction? DbTransaction { get; set; }
+            public override void Cancel() { }
+            public override int ExecuteNonQuery() => 0;
+            public override object? ExecuteScalar() => null;
+            public override void Prepare() { }
+            protected override DbParameter CreateDbParameter() => throw new System.NotImplementedException();
+            protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new System.NotImplementedException();
+        }
+
+        public sealed class BypassCases
+        {
+            public void Run(
+                FakeCommand cmd,
+                string? cached,
+                string coalesceInput,
+                string castInput,
+                string bangInput,
+                string coalesceAssignInput,
+                string joinInput,
+                string sbInterp,
+                string sbVar,
+                string sbChain,
+                string sbFormat,
+                string namedArg,
+                int capacity)
+            {
+                cmd.CommandText = cached ?? $"SELECT * FROM {coalesceInput}";
+                cmd.CommandText = (string)$"SELECT * FROM {castInput}";
+                cmd.CommandText = ($"SELECT * FROM {bangInput}")!;
+                cmd.CommandText ??= $"SELECT * FROM {coalesceAssignInput}";
+                cmd.CommandText = string.Join(", ", $"col = {joinInput}", "id");
+
+                var sb = new StringBuilder(capacity);
+                sb.Append($"SELECT * FROM {sbInterp}");
+                sb.Append(sbVar);
+                cmd.CommandText = sb.ToString();
+
+                cmd.CommandText = new StringBuilder("SELECT * FROM ").Append(sbChain).ToString();
+
+                var sbFormatted = new StringBuilder();
+                sbFormatted.AppendFormat(CultureInfo.InvariantCulture, "SELECT * FROM {0}", sbFormat);
+                cmd.CommandText = sbFormatted.ToString();
+
+                cmd.CommandText = string.Format(
+                    arg0: namedArg,
+                    format: "SELECT * FROM {0}",
+                    provider: CultureInfo.InvariantCulture);
+
+                cmd.CommandText = string.Join(", ", Honua.Core.Queries.Filters.SqlIdentifier.QuoteIdentifier(sbVar), "id");
+                var safeBuilder = new StringBuilder(64);
+                safeBuilder.Insert(0, "SELECT * FROM ");
+                safeBuilder.Append(Honua.Core.Queries.Filters.SqlIdentifier.QuoteIdentifier(sbVar));
+                cmd.CommandText = safeBuilder.ToString();
+            }
+        }
+        """;
+
+    private const string Hn0004BypassSampleSource = """
+        using System.Data.Common;
+        using System.Threading;
+        using System.Threading.Tasks;
+
+        public static class DbTransactionExtensions
+        {
+            public static Task CommitSafelyAsync(this DbTransaction tx, CancellationToken ct) => Task.CompletedTask;
+        }
+
+        public sealed class FakeHttpContext
+        {
+            public CancellationToken RequestAborted { get; set; }
+        }
+
+        public sealed class TryAndMemberTokenCases
+        {
+            private readonly CancellationToken _fieldToken;
+
+            public TryAndMemberTokenCases(CancellationToken fieldToken)
+            {
+                _fieldToken = fieldToken;
+            }
+
+            private static Task NotifyAsync(CancellationToken ct) => Task.CompletedTask;
+
+            public async Task UnsafeAfterTryCommit(DbTransaction tx, CancellationToken ct)
+            {
+                try
+                {
+                    await tx.CommitSafelyAsync(ct);
+                }
+                catch
+                {
+                    await tx.RollbackAsync(ct);
+                }
+
+                await NotifyAsync(ct);
+            }
+
+            public async Task UnsafeRequestAborted(DbTransaction tx, FakeHttpContext httpContext, FakeHttpContext otherContext)
+            {
+                await tx.CommitSafelyAsync(httpContext.RequestAborted);
+                await NotifyAsync(otherContext.RequestAborted);
+                await NotifyAsync(httpContext.RequestAborted);
+            }
+
+            public async Task UnsafeCtsToken(DbTransaction tx, CancellationTokenSource cts)
+            {
+                await tx.CommitAsync(cts.Token);
+                await NotifyAsync(cts.Token);
+            }
+
+            public async Task UnsafeFieldAndNamedArg(DbTransaction tx)
+            {
+                await tx.CommitAsync(cancellationToken: _fieldToken);
+                await NotifyAsync(_fieldToken);
+            }
+
+            public async Task SafeWhenTryReturns(DbTransaction tx, CancellationToken ct)
+            {
+                try
+                {
+                    await tx.CommitAsync(ct);
+                    return;
+                }
+                catch
+                {
+                }
+
+                await NotifyAsync(ct);
+            }
+
+            public async Task SafeCancellationTokenNone(DbTransaction tx)
+            {
+                await tx.CommitAsync(CancellationToken.None);
+                await NotifyAsync(CancellationToken.None);
+            }
+        }
+        """;
+
+    [Fact]
+    public async Task HN0002_UnsafeCommandTextInterpolationAnalyzer_DetectsBypassOperatorsJoinStringBuilderAndNamedArgs()
+    {
+        var diagnostics = await RunAnalyzerOnCleanCompilationAsync(
+            new AnalyzerRunRequest { Source = Hn0002BypassSampleSource, Analyzer = new UnsafeCommandTextInterpolationAnalyzer() });
+        var messages = diagnostics
+            .Where(d => d.Id == UnsafeCommandTextInterpolationAnalyzer.DiagnosticId)
+            .Select(d => d.GetMessage(CultureInfo.InvariantCulture))
+            .ToArray();
+
+        Assert.Equal(10, messages.Length);
+        foreach (var expected in new[]
+                 {
+                     "coalesceInput",
+                     "castInput",
+                     "bangInput",
+                     "coalesceAssignInput",
+                     "joinInput",
+                     "sbInterp",
+                     "sbVar",
+                     "sbChain",
+                     "sbFormat",
+                     "namedArg",
+                 })
+        {
+            Assert.Contains(messages, m => m.Contains($"'{expected}'", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task HN0004_PostCommitLiveTokenReuseAnalyzer_DetectsTryBlockPropertyFieldAndNamedArgs()
+    {
+        var diagnostics = await RunAnalyzerOnCleanCompilationAsync(
+            new AnalyzerRunRequest { Source = Hn0004BypassSampleSource, Analyzer = new PostCommitLiveTokenReuseAnalyzer() });
+        var messages = diagnostics
+            .Where(d => d.Id == PostCommitLiveTokenReuseAnalyzer.DiagnosticId)
+            .Select(d => d.GetMessage(CultureInfo.InvariantCulture))
+            .ToArray();
+
+        Assert.Equal(4, messages.Length);
+        Assert.Contains(messages, m => m.Contains("'ct'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'httpContext.RequestAborted'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'cts.Token'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'_fieldToken'", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task HN0005_ReflectionJsonSerializerAnalyzer_ErrorsOnReflectionGenericOverloadsAndAllowsTypeInfo()
     {

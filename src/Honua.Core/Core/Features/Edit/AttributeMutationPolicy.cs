@@ -14,7 +14,7 @@ public static class AttributeMutationPolicy
     internal static ImmutableArray<string> ProtectedFieldNames(MetadataV2Object resource)
     {
         var names = resource.SchemaFields
-            .Where(field => IsReadOnlyOnUpdate(resource, field))
+            .Where(field => IsReadOnlyOnUpdate(resource, field) || field.Hidden)
             .Select(field => field.Name);
         var globalIdField = resource.Editing?.GlobalIdField;
         if (!string.IsNullOrWhiteSpace(globalIdField))

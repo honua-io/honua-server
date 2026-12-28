@@ -176,8 +176,8 @@ internal sealed class TiffIfdParser
                 TiffConstants.TypeByte or TiffConstants.TypeAscii => data[pos],
                 TiffConstants.TypeShort => ReadUInt16(data, pos, _isLittleEndian),
                 TiffConstants.TypeLong => ReadUInt32(data, pos, _isLittleEndian),
-                TiffConstants.TypeLong8 => ReadInt64(data, pos, _isLittleEndian),
-                _ => ReadUInt32(data, pos, _isLittleEndian)
+                TiffConstants.TypeLong8 => ReadNonNegativeInt64(data, pos),
+                _ => throw new InvalidDataException($"Unsupported TIFF array field type: {type}.")
             };
         }
 
@@ -197,21 +197,43 @@ internal sealed class TiffIfdParser
             {
                 TiffConstants.TypeByte or TiffConstants.TypeAscii or TiffConstants.TypeUndefined => data[pos],
                 TiffConstants.TypeShort => ReadUInt16(data, pos, _isLittleEndian),
-                TiffConstants.TypeLong => (int)ReadUInt32(data, pos, _isLittleEndian),
+                TiffConstants.TypeLong => ReadBoundedInt32FromUInt32(data, pos),
                 TiffConstants.TypeLong8 => ReadBoundedInt32FromInt64(data, pos),
-                _ => (int)ReadUInt32(data, pos, _isLittleEndian)
+                _ => throw new InvalidDataException($"Unsupported TIFF array field type: {type}.")
             };
         }
 
         return result;
     }
 
+    private long ReadNonNegativeInt64(ReadOnlySpan<byte> data, int pos)
+    {
+        var value = ReadInt64(data, pos, _isLittleEndian);
+        if (value < 0)
+        {
+            throw new InvalidDataException($"TIFF LONG8 array element {value} is negative.");
+        }
+
+        return value;
+    }
+
+    private int ReadBoundedInt32FromUInt32(ReadOnlySpan<byte> data, int pos)
+    {
+        var value = ReadUInt32(data, pos, _isLittleEndian);
+        if (value > int.MaxValue)
+        {
+            throw new InvalidDataException($"TIFF LONG array element {value} is outside the 32-bit signed integer range.");
+        }
+
+        return (int)value;
+    }
+
     private int ReadBoundedInt32FromInt64(ReadOnlySpan<byte> data, int pos)
     {
         var value = ReadInt64(data, pos, _isLittleEndian);
-        if (value is < int.MinValue or > int.MaxValue)
+        if (value is < 0 or > int.MaxValue)
         {
-            throw new InvalidDataException($"TIFF LONG8 array element {value} is outside the 32-bit integer range.");
+            throw new InvalidDataException($"TIFF LONG8 array element {value} is outside the non-negative 32-bit integer range.");
         }
 
         return (int)value;

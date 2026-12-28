@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using Honua.Alerts;
 using Honua.Core.Features.Alerts.Domain;
@@ -90,6 +91,29 @@ public sealed partial class DefaultAlertEvaluatorTests
             "a replay before the state commit is deduplicated by the outbox, whatever the wall clock says");
         replay.Events[0].OccurredAt.Should().Be(first.Events[0].OccurredAt, "occurred_at follows the source change, not the evaluation");
         afterCommit.Events.Should().BeEmpty("a replay after the commit is not a new edge");
+    }
+
+    [UnitTest]
+    public async Task EvaluateAsync_NonFiniteFloatAndDoubleAttributes_EmitsValidJsonWithoutThrowing()
+    {
+        var rule = CreateRule(AlertTriggerType.Threshold, """{"field":"value","operator":">","value":50}""", cooldownSeconds: 60);
+        var attributes = ImmutableDictionary<string, object?>.Empty
+            .Add("value", 65.0)
+            .Add("nan_metric", double.NaN)
+            .Add("pos_inf", double.PositiveInfinity)
+            .Add("neg_inf_f", float.NegativeInfinity)
+            .Add("exact_dec", 12.345m);
+        var feature = Feature.Create(100, null, attributes);
+
+        var result = await EvaluateAtAsync(rule, feature, null);
+
+        var emitted = result.Events.Should().ContainSingle().Subject;
+        var parsed = JsonNode.Parse(emitted.PayloadJson)!.AsObject();
+        var props = parsed["attributes"]!.AsObject();
+        props["nan_metric"].Should().BeNull();
+        props["pos_inf"].Should().BeNull();
+        props["neg_inf_f"].Should().BeNull();
+        props["exact_dec"]!.GetValue<decimal>().Should().Be(12.345m);
     }
 
     private Task<AlertEvaluationResult> EvaluateAtAsync(AlertRuleDefinition rule, Feature feature, AlertStateSnapshot? state)

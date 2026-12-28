@@ -92,6 +92,9 @@ internal static partial class ExceptionMapper
     // filter, expression or edit values and are client errors.
     internal static bool IsDataException(Exception exception) => FindDataException(exception) is not null;
 
+    internal static string? GetDataExceptionMessage(Exception exception)
+        => FindDataException(exception) is { } dataException ? DescribeDataException(dataException) : null;
+
     private static DbException? FindDataException(Exception exception)
     {
         for (var current = exception; current is not null; current = current.InnerException)

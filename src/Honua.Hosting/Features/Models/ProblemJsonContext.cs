@@ -23,6 +23,7 @@ namespace Honua.Infrastructure.Models;
 [JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(Guid))]
 [JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(IReadOnlyList<string>))]
 [JsonSerializable(typeof(JsonElement))]
 internal sealed partial class ProblemJsonContext : JsonSerializerContext
 {

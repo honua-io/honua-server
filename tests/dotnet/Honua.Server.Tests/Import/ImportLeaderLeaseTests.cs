@@ -15,7 +15,6 @@ using Npgsql;
 
 namespace Honua.Server.Tests.Import;
 
-[Collection("Unit")]
 public sealed class ImportLeaderLeaseUnitTests
 {
     [UnitTest]

@@ -52,7 +52,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         AppendSpatialFilter(sb, mapping, query, parameters);
         if (query.Distinct)
         {
-            if (IsPaging(query))
+            if (IsPaging(query) || query.OrderBy is { IsDefaultOrEmpty: false })
             {
                 AppendDistinctOrderBy(sb, query, projectedAttributes);
             }
@@ -168,10 +168,7 @@ internal static partial class SqlServerFeatureQueryBuilder
             : geometryColumn;
 
         sb.Append("SELECT ");
-        sb.Append("envelope.STPointN(1).STX AS [min_x], ");
-        sb.Append("envelope.STPointN(1).STY AS [min_y], ");
-        sb.Append("envelope.STPointN(3).STX AS [max_x], ");
-        sb.Append("envelope.STPointN(3).STY AS [max_y] ");
+        AppendEnvelopeAggregateBounds(sb);
         sb.Append("FROM (SELECT geometry::EnvelopeAggregate(").Append(extentGeometryExpr).Append(") AS envelope FROM ");
         sb.Append(mapping.QuotedTableReference);
         sb.Append(" WHERE ").Append(geometryColumn).Append(" IS NOT NULL");
@@ -188,8 +185,25 @@ internal static partial class SqlServerFeatureQueryBuilder
         return new ParameterizedQuery(sb.ToString(), parameters);
     }
 
+    private static void AppendEnvelopeAggregateBounds(StringBuilder sb)
+    {
+        // EnvelopeAggregate collapses a single point to a 1-point POINT and a collinear
+        // horizontal/vertical extent to a 2-point LINESTRING, where STPointN(3) returns NULL.
+        sb.Append("CASE envelope.STNumPoints() WHEN 1 THEN envelope.STPointN(1).STX WHEN 2 THEN IIF(envelope.STPointN(1).STX <= envelope.STPointN(2).STX, envelope.STPointN(1).STX, envelope.STPointN(2).STX) ELSE envelope.STPointN(1).STX END AS [min_x], ");
+        sb.Append("CASE envelope.STNumPoints() WHEN 1 THEN envelope.STPointN(1).STY WHEN 2 THEN IIF(envelope.STPointN(1).STY <= envelope.STPointN(2).STY, envelope.STPointN(1).STY, envelope.STPointN(2).STY) ELSE envelope.STPointN(1).STY END AS [min_y], ");
+        sb.Append("CASE envelope.STNumPoints() WHEN 1 THEN envelope.STPointN(1).STX WHEN 2 THEN IIF(envelope.STPointN(1).STX >= envelope.STPointN(2).STX, envelope.STPointN(1).STX, envelope.STPointN(2).STX) ELSE envelope.STPointN(3).STX END AS [max_x], ");
+        sb.Append("CASE envelope.STNumPoints() WHEN 1 THEN envelope.STPointN(1).STY WHEN 2 THEN IIF(envelope.STPointN(1).STY >= envelope.STPointN(2).STY, envelope.STPointN(1).STY, envelope.STPointN(2).STY) ELSE envelope.STPointN(3).STY END AS [max_y] ");
+    }
+
     private static void GuardUnsupportedQueryFeatures(FeatureQuery query)
     {
+        if (query.EnforcedMaskedFields is { IsDefaultOrEmpty: false })
+        {
+            throw new NotSupportedException(
+                "Field masks (EnforcedMaskedFields) are not supported by the SQL Server provider. " +
+                "Configure field-mask policies only on Postgres layers, or remove the field masks targeting this layer.");
+        }
+
         if (query.TemporalFilter.HasValue)
         {
             throw new NotSupportedException(

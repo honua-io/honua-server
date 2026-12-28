@@ -77,6 +77,11 @@ internal sealed class PublicExportEligibility(
 
         foreach (var layer in layers)
         {
+            if (LayerReadSecurityTarget.ForLayer(snapshot, resource, layer).HasPermanentFilter)
+            {
+                return PublicExportEligibilityResult.Ineligible(ReasonRowFilter);
+            }
+
             var result = await EvaluateAsync(new PublicExportLayer(resource, service, layer), cancellationToken).ConfigureAwait(false);
             if (!result.IsEligible)
             {
@@ -93,7 +98,7 @@ internal sealed class PublicExportEligibility(
     {
         ArgumentNullException.ThrowIfNull(layer);
         var (resource, service, publication) = layer;
-        if (EvaluateStaticRestrictions(resource, service) is { } staticFailure)
+        if (EvaluateStaticRestrictions(layer) is { } staticFailure)
         {
             return staticFailure;
         }
@@ -116,10 +121,9 @@ internal sealed class PublicExportEligibility(
         return await EvaluateAnonymousPoliciesAsync(resource, cancellationToken).ConfigureAwait(false);
     }
 
-    private PublicExportEligibilityResult? EvaluateStaticRestrictions(
-        MetadataV2Object resource,
-        MetadataV2Service service)
+    private PublicExportEligibilityResult? EvaluateStaticRestrictions(PublicExportLayer layer)
     {
+        var (resource, service, publication) = layer;
         if (tenantIsolation?.Value.Enabled == true || tenantContext?.Value.Enabled == true)
         {
             return PublicExportEligibilityResult.Ineligible(ReasonMultiTenancyEnabled);
@@ -131,7 +135,8 @@ internal sealed class PublicExportEligibility(
             return PublicExportEligibilityResult.Ineligible(ReasonTenantScoped);
         }
 
-        if (!string.IsNullOrWhiteSpace(resource.PermanentFilter?.Expression))
+        if (!string.IsNullOrWhiteSpace(resource.PermanentFilter?.Expression) ||
+            !string.IsNullOrWhiteSpace(publication.PermanentFilter?.Expression))
         {
             return PublicExportEligibilityResult.Ineligible(ReasonRowFilter);
         }

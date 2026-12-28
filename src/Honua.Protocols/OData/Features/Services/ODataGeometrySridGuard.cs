@@ -40,7 +40,7 @@ internal static class ODataGeometrySridGuard
 
         try
         {
-            return FilterGeometryCrsValidator.GetExplicitGeometrySrids(new ODataFilterParser().Parse(odataFilter));
+            return FilterGeometryCrsValidator.GetExplicitGeometrySrids(new ODataFilterParser().ParseQueryFilter(odataFilter));
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
         {

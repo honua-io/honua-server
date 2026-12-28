@@ -108,10 +108,9 @@ internal sealed class OracleSpatialMetadataProbe : IOracleSpatialMetadataProbe
             .Append("WHERE TABLE_NAME = :p_table ")
             .Append("AND COLUMN_NAME = :p_column");
 
-        if (includeOwner)
-        {
-            sb.Append(" AND OWNER = :p_owner");
-        }
+        sb.Append(includeOwner
+            ? " AND OWNER = :p_owner"
+            : " AND OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')");
 
         return sb.ToString();
     }
@@ -123,10 +122,9 @@ internal sealed class OracleSpatialMetadataProbe : IOracleSpatialMetadataProbe
             .Append("WHERE TABLE_NAME = :p_table ")
             .Append("AND COLUMN_NAME IN ('GDB_FROM_DATE','GDB_TO_DATE','SDE_STATE_ID')");
 
-        if (includeOwner)
-        {
-            sb.Append(" AND OWNER = :p_owner");
-        }
+        sb.Append(includeOwner
+            ? " AND OWNER = :p_owner"
+            : " AND OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')");
 
         return sb.ToString();
     }

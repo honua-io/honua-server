@@ -595,7 +595,8 @@ internal static partial class FeatureStreamEndpoints
     {
         var resource = targets[0].Resource;
         var predicates = (await sources.RowSource.ResolveExpressionsAsync(resource, cancellationToken).ConfigureAwait(false)).ToList();
-        if (!PermanentFilterAccepted(targets, sources.FilterService, predicates) ||
+        var permanentFilterBranches = TryResolveAcceptedPermanentFilterBranches(targets, sources.FilterService, predicates);
+        if (permanentFilterBranches is null ||
             predicates.Any(static predicate => !InMemoryFilterEvaluator.TryValidateStreamingExpression(predicate, out _)))
         {
             return (null, true);
@@ -613,7 +614,10 @@ internal static partial class FeatureStreamEndpoints
 
         var unavailable = new HashSet<string>(masked, StringComparer.OrdinalIgnoreCase);
         unavailable.UnionWith(resource.HiddenSchemaFieldNames());
-        return (new StreamLayerReadPolicy(predicates, unavailable), false);
+        IReadOnlyList<IReadOnlyList<FilterExpression>>? anyOfGroups = permanentFilterBranches.Length > 0
+            ? [permanentFilterBranches]
+            : null;
+        return (new StreamLayerReadPolicy(predicates, unavailable, anyOfGroups), false);
     }
 
     private static bool TryResolveFilterLanguage(string? filterLang, out FilterLanguage language, out string error)

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
@@ -56,7 +57,7 @@ internal static class LayerSinkTableCreation
         (bool HasZ, bool HasM)? uniform = null;
         foreach (var row in rows)
         {
-            if (ReadDimensionMask(row.WellKnownBinary) is not { } mask)
+            if (GeometryColumnDimension.ReadOrdinateMask(row.WellKnownBinary) is not { } mask)
             {
                 continue;
             }
@@ -76,21 +77,6 @@ internal static class LayerSinkTableCreation
             (false, true) => $"{quoted} geometry(GeometryM, {sridText})",
             _ => $"{quoted} geometry(Geometry, {sridText})",
         };
-    }
-
-    private static (bool HasZ, bool HasM)? ReadDimensionMask(byte[]? wkb)
-    {
-        if (wkb is not { Length: >= 5 })
-        {
-            return null;
-        }
-
-        var typeCode = wkb[0] == 1
-            ? BitConverter.ToUInt32(wkb, 1)
-            : System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(wkb.AsSpan(1, 4));
-        var isoDim = (typeCode & 0x0FFFFFFFu) / 1000u;
-        return (isoDim is 1 or 3 || (typeCode & 0x80000000u) != 0,
-            isoDim is 2 or 3 || (typeCode & 0x40000000u) != 0);
     }
 
     private static List<(string Name, string Type)> InferFieldTypes(IReadOnlyList<HonuaLayerSinkRow> rows, string geometryColumn)

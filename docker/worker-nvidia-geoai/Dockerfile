@@ -60,6 +60,7 @@ RUN python3 -m pip install --no-cache-dir --break-system-packages \
       "einops==0.8.1" \
       "fsspec==2026.6.0" \
       "geopandas==1.1.2" \
+      "hatchling==1.33.0" \
       "honua-sdk==${HONUA_SDK_VERSION}" \
       "jaraco.context==6.1.0" \
       "pandas==2.2.3" \
@@ -77,10 +78,12 @@ RUN python3 -m pip install --no-cache-dir --break-system-packages \
       "wheel==0.46.2" \
  && git clone --no-checkout https://github.com/Clay-foundation/model.git /opt/clay-source \
  && git -C /opt/clay-source checkout "${CLAY_SOURCE_SHA}" \
+ && test "$(git -C /opt/clay-source rev-parse HEAD)" = "${CLAY_SOURCE_SHA}" \
  && python3 -m pip install --no-cache-dir --break-system-packages --no-deps /opt/clay-source \
  && rm -rf /opt/clay-source/.git \
  && git clone --no-checkout https://github.com/NVIDIA/GeoNeMo.git /opt/geonemo-src \
  && git -C /opt/geonemo-src checkout "${GEONEMO_GIT_SHA}" \
+ && test "$(git -C /opt/geonemo-src rev-parse HEAD)" = "${GEONEMO_GIT_SHA}" \
  && mkdir -p /opt/geonemo/geonemo/packs \
  && cp -r /opt/geonemo-src/packs/clay /opt/geonemo/geonemo/packs/clay \
  && cp -r /opt/geonemo-src/packs/sentinel /opt/geonemo/geonemo/packs/sentinel \
@@ -90,11 +93,13 @@ RUN python3 -m pip install --no-cache-dir --break-system-packages \
 # Install Honua's shared custom-code harness (ENTRYPOINT)
 COPY docker/worker-customcode-python/harness /opt/honua-customcode-harness
 # hadolint ignore=DL3013
-RUN python3 -m pip install --no-cache-dir --break-system-packages /opt/honua-customcode-harness
+RUN python3 -m pip install --no-cache-dir --break-system-packages \
+      --no-deps --no-build-isolation /opt/honua-customcode-harness
 
 # Bake pinned Apache-2.0 honua-nvidia-packs at exact 40-hex commit SHA
 RUN git clone --no-checkout "${HONUA_NVIDIA_PACKS_REPO}" /opt/honua-packs \
  && git -C /opt/honua-packs checkout "${HONUA_NVIDIA_PACKS_SHA}" \
+ && test "$(git -C /opt/honua-packs rev-parse HEAD)" = "${HONUA_NVIDIA_PACKS_SHA}" \
  && rm -rf /opt/honua-packs/.git
 
 # Build-time ABI & import smoke check

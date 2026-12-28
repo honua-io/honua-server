@@ -31,6 +31,13 @@ public sealed class PublishedLayerScopeAnalyzerTests
 
         public interface IUnmarkedStatistics { Task<int> CountAsync(int layerId); }
 
+        public interface IMethodScopedWriter
+        {
+            [RequiresPublishedLayerScope]
+            Task<int> ApplyAsync(int layerId);
+            Task FlushAsync();
+        }
+
         public sealed class PublishedLayer;
 
         public static class LayerDefinitionFilterScope
@@ -38,6 +45,7 @@ public sealed class PublishedLayerScopeAnalyzerTests
             public static PublishedLayer? Current => null;
             public static IDisposable Push(PublishedLayer? layer) => throw new NotSupportedException();
             public static IDisposable PushOnlyLayerOf(object? catalog, int layerId) => throw new NotSupportedException();
+            public static IDisposable PushUnlessNamed(object? resource, PublishedLayer? boundLayer) => throw new NotSupportedException();
             public static IDisposable PushWholeResource() => throw new NotSupportedException();
             public static IAsyncEnumerable<T> PushForStream<T>(PublishedLayer? layer, Func<IAsyncEnumerable<T>> open) => throw new NotSupportedException();
         }
@@ -91,6 +99,20 @@ public sealed class PublishedLayerScopeAnalyzerTests
         "private sealed class Decorator(IFeatureReader rows) : IFeatureReader { public Task<int> CountAsync(int layerId) => rows.CountAsync(layerId); public IAsyncEnumerable<int> StreamAsync(int layerId) => rows.StreamAsync(layerId); public Task<int> Warm() => rows.CountAsync(1); }")]
     [InlineData("a scoped class behind a contract that hides the duty",
         "[RequiresPublishedLayerScope] private sealed class Statistics(IFeatureReader rows) : IUnmarkedStatistics { public Task<int> CountAsync(int layerId) => rows.CountAsync(layerId); }")]
+    [InlineData("a one-hop private helper called from an unscoped public method",
+        "private sealed class Decorator(IFeatureReader rows) : IFeatureReader { public Task<int> CountAsync(int layerId) => rows.CountAsync(layerId); public IAsyncEnumerable<int> StreamAsync(int layerId) => rows.StreamAsync(layerId); public Task<int> Warm() => Helper(1); private Task<int> Helper(int layerId) => rows.CountAsync(layerId); }")]
+    [InlineData("a private helper escaping as a method group from an unscoped public method",
+        "private sealed class Decorator(IFeatureReader rows) : IFeatureReader { public Task<int> CountAsync(int layerId) => rows.CountAsync(layerId); public IAsyncEnumerable<int> StreamAsync(int layerId) => rows.StreamAsync(layerId); public Func<int, Task<int>> Warm() => Helper; private Task<int> Helper(int layerId) => rows.CountAsync(layerId); }")]
+    [InlineData("PushUnlessNamed with a literal null boundLayer",
+        "public async Task Read() { using var scope = LayerDefinitionFilterScope.PushUnlessNamed(null, boundLayer: null); await reader.CountAsync(1); }")]
+    [InlineData("PushUnlessNamed with a default boundLayer",
+        "public async Task Read() { using var scope = LayerDefinitionFilterScope.PushUnlessNamed(null, default); await reader.CountAsync(1); }")]
+    [InlineData("a method-level scoped interface whose unscoped member calls a private helper",
+        "private sealed class Writer(IFeatureReader rows) : IMethodScopedWriter { public Task<int> ApplyAsync(int layerId) => Helper(layerId); public Task FlushAsync() => Helper(1); private Task<int> Helper(int layerId) => rows.CountAsync(layerId); }")]
+    [InlineData("an unawaited Task.Run lambda outliving the scope",
+        "public Task Read() { using var scope = LayerDefinitionFilterScope.Push(layer); _ = Task.Run(() => reader.CountAsync(1)); return Task.CompletedTask; }")]
+    [InlineData("an enqueued lambda outliving the scope",
+        "public void Read() { using var scope = LayerDefinitionFilterScope.Push(layer); Enqueue(() => reader.CountAsync(1)); } private static void Enqueue(Func<Task<int>> work) { }")]
     public async Task UnscopedCall_IsABuildError(string reason, string member)
     {
         var diagnostics = await AnalyzeAsync(member);
@@ -123,6 +145,18 @@ public sealed class PublishedLayerScopeAnalyzerTests
         "public async Task Read(bool a) { using var scope = a ? LayerDefinitionFilterScope.PushWholeResource() : LayerDefinitionFilterScope.Push(layer); await reader.CountAsync(1); }")]
     [InlineData("a private helper of a store",
         "private sealed class Decorator(IFeatureReader rows) : IFeatureReader { public Task<int> CountAsync(int layerId) => Helper(layerId); public IAsyncEnumerable<int> StreamAsync(int layerId) => rows.StreamAsync(layerId); private Task<int> Helper(int layerId) => rows.CountAsync(layerId); }")]
+    [InlineData("PushUnlessNamed with a non-null boundLayer",
+        "public async Task Read() { using var scope = LayerDefinitionFilterScope.PushUnlessNamed(null, layer); await reader.CountAsync(1); }")]
+    [InlineData("an awaited Task.Run with ConfigureAwait inside the scope",
+        "public async Task<int> Read() { using var scope = LayerDefinitionFilterScope.Push(layer); return await Task.Run(() => reader.CountAsync(1)).ConfigureAwait(false); }")]
+    [InlineData("a private helper whose unscoped caller enters a scope",
+        "private sealed class Decorator(IFeatureReader rows, PublishedLayer bound) : IFeatureReader { public Task<int> CountAsync(int layerId) => Helper(layerId); public IAsyncEnumerable<int> StreamAsync(int layerId) => rows.StreamAsync(layerId); public async Task<int> Warm() { using var scope = LayerDefinitionFilterScope.Push(bound); return await Helper(1); } private Task<int> Helper(int layerId) => rows.CountAsync(layerId); }")]
+    [InlineData("mutually recursive private helpers rooted in a scoped member",
+        "private sealed class Decorator(IFeatureReader rows) : IFeatureReader { public Task<int> CountAsync(int layerId) => A(layerId); public IAsyncEnumerable<int> StreamAsync(int layerId) => rows.StreamAsync(layerId); private Task<int> A(int layerId) => layerId == 0 ? B(1) : rows.CountAsync(layerId); private Task<int> B(int layerId) => A(layerId); }")]
+    [InlineData("a private helper on a method-level scoped interface called only by the scoped method",
+        "private sealed class Writer(IFeatureReader rows) : IMethodScopedWriter { public Task<int> ApplyAsync(int layerId) => Helper(layerId); public Task FlushAsync() => Task.CompletedTask; private Task<int> Helper(int layerId) => rows.CountAsync(layerId); }")]
+    [InlineData("nameof reference to a private helper from an unscoped method",
+        "private sealed class Decorator(IFeatureReader rows) : IFeatureReader { public Task<int> CountAsync(int layerId) => Helper(layerId); public IAsyncEnumerable<int> StreamAsync(int layerId) => rows.StreamAsync(layerId); public string Describe() => nameof(Helper); private Task<int> Helper(int layerId) => rows.CountAsync(layerId); }")]
     public async Task ScopedCall_IsAccepted(string reason, string member)
         => (await AnalyzeAsync(member)).Should().BeEmpty(reason);
 

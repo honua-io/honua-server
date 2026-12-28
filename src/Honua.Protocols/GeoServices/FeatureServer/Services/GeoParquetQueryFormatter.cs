@@ -46,8 +46,9 @@ internal static class GeoParquetQueryFormatter
 
     internal static List<(string name, IArrowType type)> DetectRuntimeFields(
         ImmutableArray<Feature> features,
-        MetadataV2Object resource)
-        => GeoParquetFeatureWriter.DetectRuntimeFields(features, resource);
+        MetadataV2Object resource,
+        CancellationToken cancellationToken = default)
+        => GeoParquetFeatureWriter.DetectRuntimeFields(features, resource, cancellationToken);
 
     internal static object? GetAttributeValue(Feature feature, string fieldName)
         => GeoParquetFeatureWriter.GetAttributeValue(feature, fieldName);

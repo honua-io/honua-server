@@ -247,13 +247,11 @@ internal sealed class PackageReviewService : IPackageReviewService
 
     private static bool IsExecuteBlocker(PackageFinding finding)
         => IsUnresolvedBlocker(finding) &&
-           (string.Equals(finding.AppliesTo, PackageReviewActionScope.Both, StringComparison.Ordinal) ||
-            string.Equals(finding.AppliesTo, PackageReviewActionScope.Execute, StringComparison.Ordinal));
+           !string.Equals(finding.AppliesTo, PackageReviewActionScope.Publish, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsPublishBlocker(PackageFinding finding)
         => IsUnresolvedBlocker(finding) &&
-           (string.Equals(finding.AppliesTo, PackageReviewActionScope.Both, StringComparison.Ordinal) ||
-            string.Equals(finding.AppliesTo, PackageReviewActionScope.Publish, StringComparison.Ordinal));
+           !string.Equals(finding.AppliesTo, PackageReviewActionScope.Execute, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsUnresolvedBlocker(PackageFinding finding)
         => string.Equals(finding.Severity, PackageFindingSeverity.Blocker, StringComparison.Ordinal) &&

@@ -13,7 +13,6 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Import;
 
-[Collection("Unit")]
 public sealed class MigrationBatchBackgroundServiceTests
 {
     [UnitTest]

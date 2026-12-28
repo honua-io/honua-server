@@ -77,6 +77,8 @@ public sealed class ObjectStorageConnectionResolverTests
     [InlineData("mapserver/export-tiles")]
     [InlineData("attachments")]
     [InlineData("scenes")]
+    [InlineData("staged-uploads")]
+    [InlineData("staged-uploads/session-1")]
     public void BuiltIns_RefuseFoldersTheServerWrites(string folder)
     {
         var builtIn = EnabledBuiltIns(folder);
