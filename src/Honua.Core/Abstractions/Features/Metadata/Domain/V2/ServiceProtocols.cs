@@ -13,6 +13,8 @@ public static class ServiceProtocols
 
     public const string GPServer = "GPServer";
 
+    public const string NAServer = "NAServer";
+
     public const string VectorTileServer = "VectorTileServer";
 
     public const string OgcFeatures = "OgcFeatures";
@@ -51,6 +53,7 @@ public static class ServiceProtocols
         MapServer,
         ImageServer,
         GPServer,
+        NAServer,
         VectorTileServer,
         OgcFeatures,
         OgcApiMaps,
@@ -95,8 +98,11 @@ public static class ServiceProtocols
         OgcApiProcesses
     ];
 
-    // Protocols exposed by data/layer services (excludes geoprocessing-only protocols).
-    public static readonly string[] LayerServices = All.Except(Geoprocessing, StringComparer.Ordinal).ToArray();
+    // Protocols exposed by data/layer services (excludes geoprocessing and network-analysis protocols).
+    public static readonly string[] LayerServices = All
+        .Except(Geoprocessing, StringComparer.Ordinal)
+        .Except([NAServer], StringComparer.Ordinal)
+        .ToArray();
 
     // Protocols that read only imported rasters (postgis_raster). ImageServer, coverages and WCS
     // stay: they also serve cloud-optimized GeoTIFF and Zarr sources, which need no raster extension.
