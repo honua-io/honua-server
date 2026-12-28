@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Capabilities;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Progress;
 using Honua.Infrastructure.Services;
 using Honua.Ai.Protocols.Mcp;
@@ -437,5 +438,23 @@ public sealed class McpErrorMappingTests
 
         toolContext.Response.Headers["Honua-Retryable"].ToString().Should().Be("true");
         toolContext.Response.Headers.RetryAfter.ToString().Should().Be("9");
+    }
+
+    [UnitTest]
+    public void SqlDivisionByZero_MapsToInvalidArgumentWithSameMessageAsHttp()
+    {
+        var dbException = new FakeSqlStateException("division by zero", "22012");
+        var error = McpErrorMapper.Map(new InvalidOperationException("wrapper", dbException));
+
+        error.Code.Should().Be(JsonRpcInvalidParams);
+        error.Data!.Code.Should().Be(McpErrorMapper.Codes.InvalidArgument);
+        error.Message.Should().Be(ExceptionMapper.GetDataExceptionMessage(dbException));
+        error.Message.Should().Contain("Division by zero");
+    }
+
+    private sealed class FakeSqlStateException(string message, string sqlState)
+        : System.Data.Common.DbException(message)
+    {
+        public override string? SqlState { get; } = sqlState;
     }
 }

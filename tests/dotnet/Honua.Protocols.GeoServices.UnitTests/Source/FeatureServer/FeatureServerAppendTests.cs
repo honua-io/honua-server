@@ -33,6 +33,40 @@ public sealed class FeatureServerAppendTests
         error.Should().BeNull();
         options.RollbackOnFailure.Should().BeTrue();
         options.Upsert.Should().BeFalse();
+        options.SkipInserts.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void TryReadAppendOptions_SkipInsertsTrue_IsHonored()
+    {
+        var values = new Dictionary<string, StringValues> { ["skipInserts"] = "true" };
+
+        var read = FeatureServerEndpoints.TryReadAppendOptions(values, out var options, out var error);
+
+        read.Should().BeTrue();
+        error.Should().BeNull();
+        options.SkipInserts.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task AppendWriter_SkipInsertsTrueWithoutUpsert_ReturnsEmptySuccessWithoutCallingEdits()
+    {
+        var feature = new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["name"] = "ignored" } };
+        using var writer = new AppendWriter(new DefaultHttpContext(), new AppendWriteRequest("svc", 0, [feature])
+        {
+            RollbackOnFailure = true,
+            SkipInserts = true,
+        });
+
+        var write = await writer.WriteAsync(CancellationToken.None);
+
+        write.Partition.Adds.Should().BeEmpty();
+        write.Partition.Updates.Should().BeEmpty();
+        writer.Outcome.MayHaveCommitted.Should().BeFalse();
+        var json = write.Result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse>>().Subject;
+        json.Value!.Success.Should().BeTrue();
+        json.Value.AddResults.Should().BeEmpty();
+        json.Value.UpdateResults.Should().BeEmpty();
     }
 
     [UnitTest]

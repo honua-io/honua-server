@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using System.Xml.Linq;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -116,6 +117,27 @@ public sealed class WfsLegacyEndpointsTests
         var content = await CreateWfs10CapabilitiesAsync(reader);
 
         ReadWfs10OperationNames(content).Should().Equal("Query", "Update");
+    }
+
+    [UnitTheory]
+    [InlineData("1.0.0")]
+    [InlineData("1.1.0")]
+    public async Task CreateLegacyWfsFailure_ServiceUnavailable_Returns503WithRetryAfter(string version)
+    {
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+
+        var result = Wfs20Handler.CreateLegacyWfsFailure(
+            version,
+            new ServiceUnavailableException("Database query slot timed out.", retryAfterSeconds: 4),
+            "Failed to process GetFeature request.");
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers.RetryAfter.ToString().Should().Be("4");
+        context.Response.Body.Position = 0;
+        var xml = await new StreamReader(context.Response.Body, Encoding.UTF8).ReadToEndAsync();
+        xml.Should().Contain("NoApplicableCode").And.NotContain("query slot");
     }
 
     private static string[] ReadWfs10OperationNames(string xml)

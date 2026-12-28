@@ -36,6 +36,7 @@ internal static class FileImportJobParameters
     public const string RequestedByType = "import.requested_by_type";
     public const string RequestedByName = "import.requested_by_name";
     public const string RequestedBySubject = "import.requested_by_subject";
+    public const string TenantId = "import.tenant_id";
 
     public const string ObjectStoreUri = "import.object_store_uri";
 
@@ -115,6 +116,7 @@ internal static class FileImportJobParameters
         AddIfPresent(parameters, RequestedByType, request.RequestedByType?.ToString());
         AddIfPresent(parameters, RequestedByName, request.RequestedByName);
         AddIfPresent(parameters, RequestedBySubject, request.RequestedBySubject);
+        AddIfPresent(parameters, TenantId, request.TenantId);
         return parameters;
     }
 
@@ -203,6 +205,7 @@ internal static class FileImportJobParameters
                 : null,
             RequestedByName = Get(parameters, RequestedByName),
             RequestedBySubject = Get(parameters, RequestedBySubject),
+            TenantId = Get(parameters, TenantId),
         };
         return true;
     }

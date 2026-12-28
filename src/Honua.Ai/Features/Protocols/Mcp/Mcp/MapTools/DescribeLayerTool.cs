@@ -11,6 +11,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Ai.Protocols.Mcp.Provenance;
 using Honua.Ai.Protocols.Mcp.Tools;
 
 namespace Honua.Ai.Protocols.Mcp.MapTools;
@@ -134,16 +135,22 @@ internal sealed class DescribeLayerTool : IMcpTool
             .HideMaskedFieldsAsync(httpContext, context.Resource, cancellationToken)
             .ConfigureAwait(false);
 
+        var layerIndex = argument.ServiceLayerIndex!.Value;
+        var includeRowCount = argument.IncludeRowCount ?? true;
         long? rowCount = null;
-        if (argument.IncludeRowCount ?? true)
+        if (includeRowCount)
         {
-            await MapToolLayerResolver.EnsureAccessAsync(
-                httpContext, context, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
+            await MapToolLayerResolver.EnsureAccessAsync(httpContext, context, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
             rowCount = await TryCountRowsAsync(httpContext, snapshot, context, cancellationToken).ConfigureAwait(false);
         }
 
-        var output = BuildOutput(context with { Resource = visibleResource }, argument.ServiceLayerIndex!.Value, rowCount);
-        return McpToolHelpers.SuccessResult(output, MapToolJsonContext.Default.McpDescribeLayerOutput);
+        var output = BuildOutput(context with { Resource = visibleResource }, layerIndex, rowCount);
+        var callResult = McpToolHelpers.SuccessResult(output, MapToolJsonContext.Default.McpDescribeLayerOutput);
+        McpToolProvenanceRecorder.RecordDescribeLayer(
+            httpContext,
+            new DescribeProvenanceContext { Snapshot = snapshot, Layer = context, ServiceLayerIndex = layerIndex, IncludeRowCount = includeRowCount },
+            callResult);
+        return callResult;
     }
 
     private async Task<long?> TryCountRowsAsync(

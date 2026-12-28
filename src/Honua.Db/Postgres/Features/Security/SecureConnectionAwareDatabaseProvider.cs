@@ -208,21 +208,29 @@ internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseCon
         }
         catch
         {
-            if (connection is not null)
-            {
-                await connection.DisposeAsync().ConfigureAwait(false);
-            }
-
-            if (gateAcquired)
-            {
-                ReleaseOneSlot(slotAcquiredAt);
-            }
-
+            // The connection never served any work, so release the slot without
+            // feeding a failed-open duration into adaptive concurrency metrics.
+            await CleanupFailedOpenAsync(connection, gateAcquired ? () => ReleaseOneSlot(0) : null).ConfigureAwait(false);
             throw;
         }
         finally
         {
             acquisition?.Dispose();
+        }
+    }
+
+    private static async ValueTask CleanupFailedOpenAsync(NpgsqlConnection? connection, Action? releaseSlot)
+    {
+        try
+        {
+            if (connection is not null)
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            releaseSlot?.Invoke();
         }
     }
 

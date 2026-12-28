@@ -6,7 +6,7 @@ index once at construction (src/Honua.Io/Features/FileStorage/LocalFileStorage.c
 so a file appearing after the server starts is invisible to the tile proxy. It has
 to be published through the running server.
 
-The object key is deterministic - pmtiles/{serviceId}/{layerId}/{tms}.pmtiles -
+The object key is tenant-scoped - pmtiles/t-{tenant}/{serviceId}/{layerId}/{tms}.pmtiles -
 and the job sets no TimeToLive, so one publish serves the whole lane.
 
 Stdlib only, and the admin credential is read from the environment at call time:
@@ -28,6 +28,7 @@ import time
 import urllib.error
 import urllib.request
 
+TENANT_ID = "public"
 SERVICE_ID = "test_service"
 LAYER_ID = 0
 TILE_MATRIX_SET = "WebMercatorQuad"
@@ -43,7 +44,7 @@ POLL_INTERVAL_SECONDS = 2
 def _archive_url(base_url: str) -> str:
     return (
         f"{base_url}/api/v1/tiles/pmtiles/pmtiles/"
-        f"{SERVICE_ID}/{LAYER_ID}/{TILE_MATRIX_SET}.pmtiles"
+        f"t-{TENANT_ID}/{SERVICE_ID}/{LAYER_ID}/{TILE_MATRIX_SET}.pmtiles"
     )
 
 

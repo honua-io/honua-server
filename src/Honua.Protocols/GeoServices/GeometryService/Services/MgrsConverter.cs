@@ -212,7 +212,26 @@ internal static class MgrsConverter
             gridNorthing);
 
         var isNorthern = bandLetter >= 'N';
-        return UnprojectFromUtm(zone, easting, northing, isNorthern);
+        var (longitude, latitude) = UnprojectFromUtm(zone, easting, northing, isNorthern);
+        if (!double.IsFinite(longitude) || !double.IsFinite(latitude)
+            || !IsWithinLatitudeBand(latitude, bandIndex, bandLetter))
+        {
+            throw new FormatException(
+                $"Invalid MGRS/USNG coordinates in '{mgrs}': decoded latitude falls outside band '{bandLetter}'.");
+        }
+
+        return (longitude, latitude);
+    }
+
+    private static bool IsWithinLatitudeBand(double latitude, int bandIndex, char bandLetter)
+    {
+        // Truncating UTM northing to the requested grid precision can nudge a point on an 8-degree
+        // band boundary slightly into the neighboring band (about 1m at 5-digit precision).
+        const double boundaryToleranceDegrees = 1e-4;
+        var bandSouth = -80.0 + (bandIndex * 8.0);
+        var bandNorth = bandLetter == 'X' ? 84.0 : bandSouth + 8.0;
+        return latitude >= bandSouth - boundaryToleranceDegrees
+            && latitude <= bandNorth + boundaryToleranceDegrees;
     }
 
     private static int ComputeUtmZone(double longitude, double latitude)

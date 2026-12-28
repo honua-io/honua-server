@@ -72,6 +72,40 @@ class AvailabilityTests(unittest.TestCase):
         self.assertIn("process.ogc-api-processes", exempt)
         self.assertNotIn("serve.ogc-api-edr", exempt)
 
+    def test_concepts_consume_shared_projection_release_maturity_and_manifest_bindings(self):
+        entry = {
+            "key": "collaboration.map-sessions",
+            "displayName": "Map Collaboration Sessions",
+            "category": "Collaboration",
+            "edition": "Pro",
+            "status": None,
+        }
+        self.assertEqual(MODULE.effective_status(entry, {}), "experimental")
+        note = "\n".join(MODULE.availability_note("collaboration.map-sessions", "experimental"))
+        self.assertIn("enabled by default", note)
+        self.assertIn("`collaboration.feature-locks`: enabled by default.", note)
+        self.assertIn("`collaboration.feature-locks.cross-node`: enabled by default.", note)
+        self.assertNotIn("Capabilities:Experimental:collaboration.feature-locks:Enabled", note)
+
+        scene_note = "\n".join(MODULE.availability_note("scene.catalog", "deferred"))
+        self.assertIn("Capabilities:Experimental:scene.catalog:Enabled", scene_note)
+
+    def test_effective_status_prefers_shared_projection_over_stale_matrix_or_legacy_status(self):
+        self.assertEqual(
+            MODULE.effective_status(
+                {"key": "scene.catalog", "status": "experimental"},
+                {"maturity": {"deferred": 9}},
+            ),
+            "deferred",
+        )
+        self.assertEqual(
+            MODULE.effective_status(
+                {"key": "scene.catalog", "status": "experimental"},
+                {"releaseMaturity": "experimental", "maturity": {"deferred": 9}},
+            ),
+            "deferred",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

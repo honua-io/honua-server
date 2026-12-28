@@ -132,10 +132,12 @@ public sealed partial class RequestSecretReferenceResolver : IRequestSecretRefer
                 return true;
             }
 
-            // Prefixes never reach configuration-binding variables (Section__Key).
+            // Prefixes never reach configuration-binding variables (Section__Key), and invalid entries are inert.
             return !name.Contains("__", StringComparison.Ordinal) &&
-                   _options.AllowedEnvironmentVariablePrefixes.Any(
-                       prefix => name.StartsWith(prefix, StringComparison.Ordinal));
+                   _options.AllowedEnvironmentVariablePrefixes.Any(prefix =>
+                       !string.IsNullOrEmpty(prefix) &&
+                       RequestSecretReferenceOptions.EnvironmentVariableNamePattern().IsMatch(prefix) &&
+                       name.StartsWith(prefix, StringComparison.Ordinal));
         }
 
         if (!_inner.GetSupportedProviders().Contains(reference.Provider, StringComparer.OrdinalIgnoreCase))
@@ -146,7 +148,7 @@ public sealed partial class RequestSecretReferenceResolver : IRequestSecretRefer
         return _options.AllowedSecretReferencePrefixes.Any(prefix =>
             RequestSecretReference.TryParse(prefix, out var allowed) &&
             string.Equals(allowed.Provider, reference.Provider, StringComparison.Ordinal) &&
-            reference.Identifier.StartsWith(allowed.Identifier, StringComparison.Ordinal));
+            RequestSecretReference.MatchesPrefix(reference.Identifier, allowed.Identifier));
     }
 
     [LoggerMessage(EventId = 4449, Level = LogLevel.Error,

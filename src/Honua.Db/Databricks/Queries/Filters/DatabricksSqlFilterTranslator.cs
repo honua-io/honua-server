@@ -93,6 +93,12 @@ internal sealed class DatabricksSqlFilterTranslator : SqlFilterExpressionVisitor
 
     protected override string TranslateSpatial(SpatialPredicate spatial, FilterTranslationContext context)
     {
+        if (spatial.Geodesic)
+        {
+            throw new NotSupportedException(
+                "Geodesic spatial predicates are not supported by the Databricks provider.");
+        }
+
         var left = TranslateGeometryExpression(spatial.Left, context);
         var right = TranslateGeometryExpression(spatial.Right, context);
 

@@ -8,7 +8,6 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Features.Protocols.Tiles;
 
-[Collection("Unit")]
 public sealed class PMTilesPublishKeyRootTests
 {
     [UnitTheory]

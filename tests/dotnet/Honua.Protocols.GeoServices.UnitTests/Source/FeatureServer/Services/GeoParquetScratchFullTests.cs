@@ -1,10 +1,14 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Services;
 using Honua.TestKit.Attributes;
 
@@ -66,6 +70,55 @@ public sealed class GeoParquetScratchFullTests
         GeoParquetFeatureWriter.IsStorageFull(new IOException("Input/output error", 5)).Should().BeFalse();
         GeoParquetFeatureWriter.IsStorageFull(new InvalidOperationException("other", new InvalidDataException("x"))).Should().BeFalse();
         GeoParquetFeatureWriter.IsStorageFull(null).Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void ColumnarWriters_WhenCancelled_ThrowOperationCanceledException()
+    {
+        var (resource, feature) = CreateCancellationFixture();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var detect = () => GeoParquetFeatureWriter.DetectRuntimeFields([feature], resource, cts.Token);
+        var geometry = () => GeoParquetFeatureWriter.BuildGeoArrowGeometryArray(
+            [feature],
+            new GeoParquetFeatureWriter.GeoArrowGeometryOptions(4326, new GeometryLimits()),
+            cts.Token);
+
+        detect.Should().Throw<OperationCanceledException>();
+        geometry.Should().Throw<OperationCanceledException>();
+    }
+
+    [UnitTest]
+    public async Task FormatAsGeoParquetStreamAsync_WhenCancelled_ThrowsOperationCanceledException()
+    {
+        var (resource, feature) = CreateCancellationFixture();
+        var page = new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), resource);
+        var options = new GeoParquetStreamEncodingOptions
+        {
+            ObjectIdFieldName = "objectid",
+            ReturnGeometry = false,
+            GeometryLimits = new GeometryLimits(),
+        };
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var act = () => GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(page, options, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private static (MetadataV2Object Resource, Feature Feature) CreateCancellationFixture()
+    {
+        var resource = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "points" },
+            Type = MetadataV2ObjectType.Table,
+            SchemaFields = [],
+        };
+        var attributes = ImmutableDictionary<string, object?>.Empty.Add("note", "hello");
+        var feature = Feature.Create(1, new byte[9], attributes);
+        return (resource, feature);
     }
 
     // A seekable spool that refuses writes past a fixed capacity the way a full tmpfs does.

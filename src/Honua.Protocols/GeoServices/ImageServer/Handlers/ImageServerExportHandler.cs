@@ -109,7 +109,8 @@ internal sealed partial class ImageServerExportHandler
             var resolved = publicationId is null
                 ? ImageServerV2Lookups.FindByStorageLayerId(snapshot, layerId, context)
                 : ImageServerV2Lookups.FindByPublicationId(snapshot, publicationId, context);
-            if (resolved is not { } resolvedLayer || !snapshot.IsRoutable(resolvedLayer.Publication))
+            if (resolved is not { } resolvedLayer
+                || !snapshot.IsRoutable(resolvedLayer.Publication, ServiceProtocols.ImageServer))
             {
                 ImageServerLog.LayerNotFound(_logger, layerId);
                 return StandardErrorHelpers.CreateNotFound(context, "Layer not found.");
@@ -117,7 +118,7 @@ internal sealed partial class ImageServerExportHandler
 
             if (resolvedLayer.Resource is not { } currentResource
                 || !snapshot.Index.ServicesById.TryGetValue(resolvedLayer.Publication.ServiceId, out var currentService)
-                || !ServiceProtocols.IsProtocolEnabled(currentService, ServiceProtocols.ImageServer))
+                || !ServiceProtocols.IsProtocolEnabled(currentService, resolvedLayer.Publication, ServiceProtocols.ImageServer))
             {
                 ImageServerLog.LayerNotFound(_logger, layerId);
                 return StandardErrorHelpers.CreateNotFound(context, "Layer not found.");

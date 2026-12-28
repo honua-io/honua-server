@@ -11,6 +11,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Tiles;
@@ -121,6 +122,10 @@ internal sealed partial class ZarrTileService : IZarrTileService
             return denied;
         }
 
+        var boundRender = BindRenderParameters(context.Request.Query);
+        if (boundRender.Error is { } bindError) return RasterRenderHttp.CreateBadRequest(context, bindError);
+        var renderSpec = boundRender.Spec!;
+
         var registrations = await _store.ListByLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         var storeResolution = ZarrTilePlanBuilder.SelectStore(registrations, GetQueryValue(context, "storeId"));
         if (storeResolution.Selected is not { Metadata: not null } servable)
@@ -162,32 +167,14 @@ internal sealed partial class ZarrTileService : IZarrTileService
         }
 
         var variable = GetQueryValue(context, "variable");
-        var datetimeRaw = GetQueryValue(context, "datetime");
-        (DateTimeOffset? Start, DateTimeOffset? End)? datetime = null;
-        if (!string.IsNullOrWhiteSpace(datetimeRaw))
+        var filters = ParseAxisFilters(context);
+        if (filters.Error is not null)
         {
-            if (!Iso8601TemporalIntervalParser.TryParseRange(datetimeRaw, out var start, out var end, out var dtError))
-            {
-                return StandardErrorHelpers.CreateBadRequest(context, dtError ?? "Invalid datetime parameter.");
-            }
-
-            datetime = (start, end);
-        }
-
-        int? verticalIndex = null;
-        var elevationRaw = GetQueryValue(context, "elevation");
-        if (!string.IsNullOrWhiteSpace(elevationRaw))
-        {
-            if (!int.TryParse(elevationRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) || parsed < 0)
-            {
-                return StandardErrorHelpers.CreateBadRequest(context, "The elevation parameter must be a non-negative grid index.");
-            }
-
-            verticalIndex = parsed;
+            return StandardErrorHelpers.CreateBadRequest(context, filters.Error);
         }
 
         var tileBounds = new ZarrTileBounds(bounds.XMin, bounds.YMin, bounds.XMax, bounds.YMax);
-        if (!ZarrTileSlicePlanner.TryPlan(metadata, variable, tileBounds, datetime, verticalIndex, MaxTileSliceBytes, out var slice, out var planError))
+        if (!ZarrTileSlicePlanner.TryPlan(metadata, variable, tileBounds, filters.Datetime, filters.VerticalIndex, MaxTileSliceBytes, out var slice, out var planError))
         {
             if (planError is { } message && message.Contains("does not intersect", StringComparison.Ordinal))
             {
@@ -196,6 +183,9 @@ internal sealed partial class ZarrTileService : IZarrTileService
 
             return StandardErrorHelpers.CreateBadRequest(context, planError ?? "The tile could not be resolved against the coverage.");
         }
+
+        if (ValidateSliceRenderSpec(renderSpec, slice!.Plan.Array.DataType) is { } ruleError)
+            return RasterRenderHttp.CreateBadRequest(context, ruleError);
 
         var (admissionLease, admissionError) = TryAdmitSlice(context, slice!);
         if (admissionError is not null)
@@ -248,13 +238,23 @@ internal sealed partial class ZarrTileService : IZarrTileService
             return StandardErrorHelpers.CreateInternalServerError(context, "The Zarr store returned invalid data for this tile.");
         }
 
-        // Preserve the source dtype until nodata comparison; widening int64/uint64
-        // sentinels first can collapse an adjacent real sample onto the same double.
-        var png = ZarrTileRenderer.RenderWithTypedFill(result, slice, ZarrTileRenderer.DefaultTileSize,
-            colormap: null, fillValue: slice.Plan.Array.ServedFillValue);
-        context.Response.Headers[ZarrTilePlanConstants.StoreIdHeader] = ZarrTilePlanBuilder.FormatStoreId(servable.Id);
-        ZarrLog.DatacubeTileRendered(_logger, layerId, result.Variable, z, x, y, png.Length);
-        return Results.Bytes(png, "image/png");
+        return FinalizeTileResponse(
+            context,
+            new ZarrTileResponseMeta
+            {
+                Registration = servable,
+                Slice = slice,
+                LayerId = layerId,
+                TileMatrixSetId = tileMatrixSetId,
+                Z = z,
+                X = x,
+                Y = y,
+                Variable = result.Variable,
+                Datetime = GetQueryValue(context, "datetime"),
+                VerticalIndex = filters.VerticalIndex,
+                RenderSpec = renderSpec,
+            },
+            result);
     }
 
     private Task<IResult?> AuthorizeLayerIndexAsync(HttpContext context, int layerId, CancellationToken cancellationToken)

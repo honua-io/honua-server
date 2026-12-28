@@ -24,6 +24,11 @@ internal static class GeoServicesRestServiceLocator
 
     public static GeoServicesRestServiceLocation Resolve(DataConnection? connection)
     {
+        if (connection is { IsActive: false })
+        {
+            throw new InvalidOperationException("The bound GeoServices REST connection is inactive.");
+        }
+
         var rawUrl = ReadConnectionStringOrProperty(connection);
         if (string.IsNullOrWhiteSpace(rawUrl))
         {

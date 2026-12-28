@@ -156,10 +156,19 @@ public abstract class WmsRegisteredGetMapTestBase : IAsyncLifetime
         return active;
     }
 
-    // A request may load the shared configuration, and the isolated test schema sets its path on each connection.
+    // A request may load the shared configuration, the isolated test schema sets its path on each connection,
+    // and the realtime tail background service reads its log heads through the same data source.
+    private static bool IsNonRequestQuery(string sql)
+        => sql.StartsWith("SET search_path", StringComparison.Ordinal)
+            || sql.Contains("configuration_generation", StringComparison.Ordinal)
+            || sql.Contains("publish_feature_change_prefix", StringComparison.Ordinal)
+            || sql.Contains("feature_change_read_horizon", StringComparison.Ordinal)
+            || sql.Contains("realtime_log_heads", StringComparison.Ordinal)
+            || sql.Contains("realtime_events", StringComparison.Ordinal)
+            || sql.Contains("honua.sync_generation", StringComparison.Ordinal);
+
     protected string[] RequestRoundTrips()
-        => [.. _roundTrips.Where(static sql => !sql.Contains("configuration_generation", StringComparison.Ordinal) &&
-            !sql.StartsWith("SET search_path", StringComparison.Ordinal))];
+        => [.. _roundTrips.Where(static sql => !IsNonRequestQuery(sql))];
 
     protected string[] TripsReading(string table)
         => [.. _roundTrips.Where(sql => sql.Contains(table, StringComparison.Ordinal))];

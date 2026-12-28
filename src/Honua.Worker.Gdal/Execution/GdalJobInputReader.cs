@@ -1,12 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text.Json;
 using Honua.Core.Features.Geoprocessing.Raster;
 
 namespace Honua.Worker.Gdal.Execution;
 
-internal static class GdalJobInputReader
+internal static partial class GdalJobInputReader
 {
     public static bool TryGetRasterInput(
         IReadOnlyDictionary<string, string> parameters,
@@ -42,90 +41,23 @@ internal static class GdalJobInputReader
             return true;
         }
 
-        RasterSourceDescriptor descriptor;
-        try
+        var parsed = ParseTypedRasterDescriptor(new TypedDescriptorRequest(descriptorJson!, name, options));
+        if (parsed.Descriptor is null)
         {
-            descriptor = RasterSourceJson.Deserialize(descriptorJson!);
-        }
-        catch (JsonException)
-        {
-            error = $"typed raster input '{name}' is not a valid descriptor";
+            error = parsed.Error;
             return false;
         }
 
-        var validation = RasterSourceDescriptorValidator.Validate(
-            descriptor,
-            new RasterSourceValidationOptions
-            {
-                MaxInlineBytes = (int)Math.Min(options.MaxArtifactBytes, int.MaxValue),
-            });
-        if (!validation.IsValid)
+        var projected = ProjectTypedRasterInput(new TypedProjectionRequest
         {
-            var failure = validation.Errors[0];
-            error = $"typed raster input '{name}' is invalid ({failure.Code}): {failure.Message}";
-            return false;
-        }
-
-        // Source selections are part of the durable contract, but the native worker does
-        // not yet project them onto every GDAL executor. Reject them instead of silently
-        // opening the full source and producing a result for the wrong pixels or bands.
-        if (descriptor.Selection is not null)
-        {
-            error = $"typed raster input '{name}' uses a source selection that is not supported by the GDAL worker";
-            return false;
-        }
-
-        switch (descriptor)
-        {
-            case InlineRasterSourceDescriptor inline:
-                input = GdalRasterInput.Inline(inline.Payload);
-                return true;
-
-            case ObjectStoreCogRasterSourceDescriptor cog
-                when !string.IsNullOrWhiteSpace(cog.Content.ETag)
-                    && cog.DeclaredDimensions is not null:
-                try
-                {
-                    input = GdalRasterInput.Referenced(
-                        GdalVsiPath.Build(cog.Provider, cog.StoreReference, cog.ObjectKey, options.LocalCoverageRoot),
-                        cog.Content.ETag,
-                        cog.DeclaredDimensions,
-                        cog.DeclaredPixelScale);
-                    return true;
-                }
-                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
-                {
-                    error = $"typed raster input '{name}' specifies an invalid or unsupported storage location";
-                    return false;
-                }
-
-            case ObjectStoreCogRasterSourceDescriptor:
-                error = string.IsNullOrWhiteSpace(descriptor.Content.ETag)
-                    ? $"typed raster input '{name}' requires an ETag for a conditional worker read"
-                    : $"typed raster input '{name}' requires bounded catalog dimensions before native execution";
-                return false;
-
-            case StagedArtifactRasterSourceDescriptor staged
-                when parameters.TryGetValue(
-                    GdalWorkerParameterKeys.HydratedStagedSourcePrefix + name,
-                    out var hydratedPath)
-                    && !string.IsNullOrWhiteSpace(hydratedPath)
-                    && staged.DeclaredDimensions is not null:
-                input = GdalRasterInput.Referenced(
-                    hydratedPath,
-                    staged.Version,
-                    staged.DeclaredDimensions,
-                    staged.DeclaredPixelScale);
-                return true;
-
-            case StagedArtifactRasterSourceDescriptor:
-                error = $"typed raster input '{name}' was not materialized from its staging store";
-                return false;
-
-            default:
-                error = $"typed raster input '{name}' source type is not supported by the GDAL worker";
-                return false;
-        }
+            Parameters = parameters,
+            Name = name,
+            Options = options,
+            Descriptor = parsed.Descriptor,
+        });
+        input = projected.Input;
+        error = projected.Error;
+        return projected.IsValid;
     }
 
     public static string? ResolveProcessId(IReadOnlyDictionary<string, string> parameters)
@@ -314,6 +246,12 @@ internal readonly record struct GdalRasterInput(
             return false;
         }
 
+        if (ValidateLocalReferencedFile(options, dimensions) is { } localError)
+        {
+            error = localError;
+            return false;
+        }
+
         // ObjectStoreCogRasterSourceDescriptor is definitionally TIFF. Apply the same
         // positive format allowlist as inline payloads before GDAL receives the VSI path.
         if (!GdalRasterDimensionGuard.TryAdmitContainerFormat(
@@ -332,6 +270,25 @@ internal readonly record struct GdalRasterInput(
                 dimensions.BitsPerSample),
             options,
             out error);
+    }
+
+    private string? ValidateLocalReferencedFile(GdalWorkerOptions options, RasterSourceDimensions dimensions)
+    {
+        if (string.IsNullOrWhiteSpace(ReferencedPath)
+            || ReferencedPath.StartsWith("/vsi", StringComparison.OrdinalIgnoreCase)
+            || !File.Exists(ReferencedPath))
+        {
+            return null;
+        }
+
+        var admission = GdalRasterFileHeaderGuard.AdmitStagedFile(
+            new StagedHeaderCheckRequest
+            {
+                FilePath = ReferencedPath,
+                DeclaredDimensions = dimensions,
+                Options = options,
+            });
+        return admission.IsAdmitted ? null : admission.Error;
     }
 
     public async Task<string> PreparePathAsync(

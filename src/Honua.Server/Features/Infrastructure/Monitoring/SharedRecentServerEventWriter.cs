@@ -130,7 +130,7 @@ internal sealed partial class SharedRecentServerEventWriter(
         }
     }
 
-    private static List<RecentErrorEntry> MergeErrors(
+    internal static List<RecentErrorEntry> MergeErrors(
         IReadOnlyList<RecentErrorEntry> local,
         IReadOnlyList<RecentServerErrorRecord> persisted,
         int capacity)

@@ -21,11 +21,8 @@ public sealed class Cql2Parser
         if (string.IsNullOrWhiteSpace(cql2Text))
             throw new ArgumentException("CQL2 expression cannot be null or empty", nameof(cql2Text));
 
-        _input = cql2Text;
-        var lexer = new Cql2Lexer(cql2Text);
-        _tokens = lexer.Tokenize();
-        _position = 0;
-        _expressionDepth = 0;
+        FilterParserGuard.EnsureDirectFilterInputLength(cql2Text);
+        ResetParser(cql2Text);
 
         try
         {
@@ -54,6 +51,14 @@ public sealed class Cql2Parser
         {
             throw new ArgumentException("Failed to parse CQL2 expression.", nameof(cql2Text), ex);
         }
+    }
+
+    private void ResetParser(string cql2Text)
+    {
+        _input = cql2Text;
+        _tokens = new Cql2Lexer(cql2Text).Tokenize();
+        _position = 0;
+        _expressionDepth = 0;
     }
 
     private FilterExpression ParseBooleanExpression(bool allowBareScalar = false)

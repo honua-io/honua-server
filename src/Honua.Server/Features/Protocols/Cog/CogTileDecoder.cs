@@ -81,7 +81,9 @@ internal static class CogTileDecoder
         }
 
         return CogRenderedTileEncoder.ToBlock(samples, metadata, spec) is { } block
-            && CogRenderedTileEncoder.Encode(block, metadata, (spec, context.OutputFormat ?? MapOutputFormat(context.Format))) is { } encoded
+            && CogRenderedTileEncoder.Encode(
+                new CogRenderedTileRequest(block, metadata, (spec, context.OutputFormat ?? MapOutputFormat(context.Format))),
+                context.CancellationToken) is { } encoded
             ? new RasterResult { Data = encoded.Data, ContentType = encoded.ContentType, Width = block.Width, Height = block.Height, Srid = metadata.Srid }
             : null;
     }
@@ -253,4 +255,6 @@ internal sealed record CogTileDecodeContext
     public required string MetadataSource { get; init; }
 
     public RasterRenderSpec? RenderSpec { get; init; }
+
+    public CancellationToken CancellationToken { get; init; }
 }

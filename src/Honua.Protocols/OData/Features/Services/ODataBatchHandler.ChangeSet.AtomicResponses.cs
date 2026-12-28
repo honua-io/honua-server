@@ -20,6 +20,7 @@ internal sealed partial class ODataBatchHandler
         public required ODataBatchLayerContext Layer { get; init; }
         public required AxisOrder AxisOrder { get; init; }
         public required string BaseUrl { get; init; }
+        public ODataReadbackMode ReadbackMode { get; init; } = ODataReadbackMode.Full;
     }
 
     private sealed class AtomicUpdateOutcome
@@ -78,9 +79,6 @@ internal sealed partial class ODataBatchHandler
         AtomicCreateOutcome outcome,
         CancellationToken cancellationToken)
     {
-        var reloaded = await CommittedEditReadback.ReadOrFallbackAsync(
-            () => outcome.Layer.Reader.GetAsync(outcome.Layer.StorageLayerId, outcome.ObjectId, cancellationToken),
-            null).ConfigureAwait(false);
         var location = $"{outcome.BaseUrl}/odata/Features(LayerId={outcome.Layer.PublicLayerId},ObjectId={outcome.ObjectId})";
         var headers = new Dictionary<string, string>
         {
@@ -88,6 +86,15 @@ internal sealed partial class ODataBatchHandler
             ["OData-EntityId"] = location,
             ["EntityId"] = location
         };
+
+        if (outcome.ReadbackMode == ODataReadbackMode.AcknowledgementOnly)
+        {
+            return CreateIdentityOnlyAcknowledgement(outcome, headers);
+        }
+
+        var reloaded = await CommittedEditReadback.ReadOrFallbackAsync(
+            () => outcome.Layer.Reader.GetAsync(outcome.Layer.StorageLayerId, outcome.ObjectId, cancellationToken),
+            null).ConfigureAwait(false);
 
         if (reloaded is not { } createdFeature)
         {

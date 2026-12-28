@@ -11,7 +11,11 @@ internal sealed record ODataCreateRequest(
     int LayerId, ParsedFeaturePayload Payload, string BaseUrl, int StorageLayerId,
     MetadataV2Object? Resource, IFeatureReader Reader)
 {
+    public MetadataV2Object? CallerSchema { get; init; }
+
     public bool Ieee754Compatible { get; init; }
+
+    public ODataReadbackMode ReadbackMode { get; init; } = ODataReadbackMode.Full;
 }
 
 internal sealed record ODataMutationTarget(

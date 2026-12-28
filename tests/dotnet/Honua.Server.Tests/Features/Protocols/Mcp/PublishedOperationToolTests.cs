@@ -113,6 +113,24 @@ public sealed partial class PublishedOperationToolTests
     }
 
     [UnitTest]
+    public void PublishResultOutputSchema_AllowsBothHandleAndProposalId()
+    {
+        // McpToolDescriptor.OutputSchema widens the raw oneOf via IncludeErrorEnvelope into
+        // successBranch.anyOf, so the advertised schema accepts responses with both fields.
+        var descriptor = new McpToolDescriptor
+        {
+            Name = PublishResultTool.ToolName,
+            Description = "test",
+            InputSchema = McpToolOutputSchemas.PublishResultOutputSchema,
+            OutputSchema = McpToolOutputSchemas.PublishResultOutputSchema,
+        };
+        var schema = descriptor.OutputSchema!.Value;
+        var successBranch = schema.GetProperty("oneOf")[0];
+        successBranch.TryGetProperty("anyOf", out var branches).Should().BeTrue();
+        branches.GetArrayLength().Should().Be(2);
+    }
+
+    [UnitTest]
     public void ProjectName_SanitizesOperationIdIntoToolName()
     {
         PublishedOperationTool.ProjectName("service.publish").Should().Be("honua_op_service_publish");

@@ -221,10 +221,10 @@ internal static class ManagedSecretStartup
         }
     }
 
-    private static IManagedWrappingKey CreateAwsKey(string arn)
+    private static IManagedWrappingKey CreateAwsKey(string arn, IEnumerable<string>? allowedDecryptKeyArns)
     {
 #if !HONUA_EXCLUDE_AWS
-        return Honua.Aws.Security.AwsKmsWrappingKey.Create(arn);
+        return Honua.Aws.Security.AwsKmsWrappingKey.Create(arn, allowedDecryptKeyArns);
 #else
         throw new InvalidOperationException("This server build does not include AWS KMS support.");
 #endif

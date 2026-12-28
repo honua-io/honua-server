@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -232,38 +233,71 @@ internal sealed class MetadataDocumentByteCache
         => context.User?.Identity?.IsAuthenticated == true
            && context.RequestServices?.GetService<IRowLevelSecurityFilterSource>() is not null;
 
+    private static readonly string[] RoleClaimTypes = [ClaimTypes.Role, "role", "roles"];
+    private static readonly string[] PermissionClaimTypes = ["permission", "scope", "scp"];
+    private static readonly string[] GroupClaimTypes = ["group", "groups"];
+
     private static void AppendCallerIdentityScope(StringBuilder sb, ClaimsPrincipal? principal)
     {
-        if (principal?.Identity?.IsAuthenticated != true)
+        var identity = principal?.Identity;
+        if (principal is null || identity?.IsAuthenticated != true)
         {
-            sb.Append("anon");
+            sb.Append("auth:0:|issuer:0:|principal:0:|apikey:0:|roles:0:|perms:0:|groups:0:");
             return;
         }
 
+        var authType = identity.AuthenticationType ?? string.Empty;
         var issuer = CanonicalSecurityActor.FindStampedValue(principal, OwnerIdentityScope.SubjectIssuerClaim)
             ?? principal.FindFirstValue("iss")
             ?? string.Empty;
         var subject = principal.FindFirstValue(ClaimTypes.NameIdentifier)
             ?? principal.FindFirstValue("sub")
-            ?? principal.Identity.Name
+            ?? identity.Name
             ?? string.Empty;
-        sb.Append(issuer.Length).Append(':').Append(issuer)
-            .Append('|').Append(subject.Length).Append(':').Append(subject);
+        var apiKeyId = principal.FindFirstValue("api_key_id") ?? string.Empty;
 
-        var roles = principal.Claims
-            .Where(static claim =>
-                string.Equals(claim.Type, ClaimTypes.Role, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(claim.Type, "role", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(claim.Type, "roles", StringComparison.OrdinalIgnoreCase))
+        AppendLengthPrefixedSegment(sb, "auth:", authType);
+        AppendLengthPrefixedSegment(sb, "|issuer:", issuer);
+        AppendLengthPrefixedSegment(sb, "|principal:", subject);
+        AppendLengthPrefixedSegment(sb, "|apikey:", apiKeyId);
+        AppendClaimSet(sb, "|roles:", new ClaimSetSelector(principal, RoleClaimTypes, StringComparer.OrdinalIgnoreCase));
+        AppendClaimSet(sb, "|perms:", new ClaimSetSelector(principal, PermissionClaimTypes, StringComparer.Ordinal));
+        AppendClaimSet(sb, "|groups:", new ClaimSetSelector(principal, GroupClaimTypes, StringComparer.OrdinalIgnoreCase));
+    }
+
+    private static void AppendLengthPrefixedSegment(StringBuilder sb, string label, string value)
+        => sb.Append(CultureInfo.InvariantCulture, $"{label}{value.Length}:{value}");
+
+    private static void AppendClaimSet(StringBuilder sb, string label, ClaimSetSelector selector)
+    {
+        var values = selector.Principal.Claims
+            .Where(claim => selector.ClaimTypes.Contains(claim.Type, StringComparer.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(claim.Value))
             .Select(static claim => claim.Value)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(static role => role, StringComparer.OrdinalIgnoreCase);
+            .Distinct(selector.Comparer)
+            .OrderBy(static value => value, selector.Comparer)
+            .ToArray();
 
-        foreach (var role in roles)
+        sb.Append(label);
+        if (values.Length == 0)
         {
-            sb.Append(',').Append(role);
+            sb.Append("0:");
+            return;
+        }
+
+        sb.Append(CultureInfo.InvariantCulture, $"{values.Length}:");
+        for (var i = 0; i < values.Length; i++)
+        {
+            if (i > 0)
+            {
+                sb.Append(',');
+            }
+
+            var value = values[i];
+            sb.Append(CultureInfo.InvariantCulture, $"{value.Length}:{value}");
         }
     }
+
+    private readonly record struct ClaimSetSelector(ClaimsPrincipal Principal, string[] ClaimTypes, StringComparer Comparer);
 
     private static string ResolveTestSchemaHeader(HttpContext context)
     {

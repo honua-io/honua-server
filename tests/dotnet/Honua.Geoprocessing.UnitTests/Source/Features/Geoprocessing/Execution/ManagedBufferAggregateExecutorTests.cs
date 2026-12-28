@@ -441,4 +441,42 @@ public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBas
         status.Should().Be(ExecutionJobStatus.Succeeded);
         ReadFeatures(uri!).Should().HaveCount(4, "neither the field separator nor a literal null sentinel may collapse distinct groups");
     }
+
+    [UnitTheory]
+    [InlineData("EPSG:4326")]
+    [InlineData("EPSG: 4326")]
+    [InlineData("EPSG:04326")]
+    [InlineData("epsg: 04326 ")]
+    public async Task SourceCrs_NormalizedEpsgSpellings_AreAccepted(string sourceCrs)
+    {
+        var (status, uri) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(0, Feature(PointIn(0, 0, 0)))),
+            ("sourceCrs", sourceCrs),
+            ("distance", "500"),
+            ("unit", "feet"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var buffered = ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry;
+        buffered.SRID.Should().Be(4326);
+        buffered.EnvelopeInternal.Width.Should().BeApproximately(2 * 152.4 / MetersPerDegreeAtEquator, 1e-5);
+    }
+
+    [UnitTheory]
+    [InlineData("EPSG:0")]
+    [InlineData("EPSG:-4326")]
+    [InlineData("EPSG:+4326")]
+    public async Task SourceCrs_InvalidEpsgSpellings_AreRejected(string sourceCrs)
+    {
+        var (status, _) = await RunAsync(
+            new ManagedBufferAggregateExecutor(Options()),
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", InCrs(0, Feature(PointIn(0, 0, 0)))),
+            ("sourceCrs", sourceCrs),
+            ("distance", "100"),
+            ("unit", "meters"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+    }
 }

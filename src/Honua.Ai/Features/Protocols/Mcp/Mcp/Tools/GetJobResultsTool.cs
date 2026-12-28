@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Ai.Protocols.Mcp.Provenance;
 using Honua.Ai.Protocols.Mcp.Resources;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
@@ -128,6 +129,8 @@ internal sealed class GetJobResultsTool : IMcpTool
             JobResultFeatureSummary.AttachSummary(artifact, preview, cancellationToken);
             EnforceInlineUriLimit(artifact, argument);
         }
+
+        McpToolProvenanceRecorder.RecordJobResults(httpContext, package, output);
 
         return McpToolHelpers.SuccessResult(
             output,

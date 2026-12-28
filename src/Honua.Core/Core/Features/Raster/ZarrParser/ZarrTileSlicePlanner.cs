@@ -3,10 +3,32 @@
 
 using System.Globalization;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.GeoZarr;
 
 namespace Honua.Core.Features.Raster.ZarrParser;
 
 public readonly record struct ZarrTileBounds(double MinX, double MinY, double MaxX, double MaxY);
+
+public sealed record ZarrTileSliceRequest
+{
+    public required ZarrStoreMetadata Metadata { get; init; }
+
+    public string? Variable { get; init; }
+
+    public required ZarrTileBounds Bounds { get; init; }
+
+    public (DateTimeOffset? Start, DateTimeOffset? End)? Datetime { get; init; }
+
+    public int? VerticalIndex { get; init; }
+
+    public required long MaxOutputBytes { get; init; }
+
+    public int? TargetPixelWidth { get; init; }
+
+    public int? TargetPixelHeight { get; init; }
+}
+
+public sealed record ZarrTileSlicePlanResult(ZarrTileSlicePlan? Plan, string? Error);
 
 public sealed record ZarrTileSlicePlan(
     ZarrCoverageSubsetPlan Plan,
@@ -19,6 +41,8 @@ public sealed record ZarrTileSlicePlan(
     bool YAxisAscending = false)
 {
     public ZarrTileBounds? TileBounds { get; init; }
+
+    public string? MultiscaleAssetPath { get; init; }
 }
 
 public static class ZarrTileSlicePlanner
@@ -33,37 +57,120 @@ public static class ZarrTileSlicePlanner
         out ZarrTileSlicePlan? plan,
         out string? error)
     {
-        ArgumentNullException.ThrowIfNull(metadata);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxOutputBytes);
+        var result = Plan(new ZarrTileSliceRequest
+        {
+            Metadata = metadata,
+            Variable = variable,
+            Bounds = bounds,
+            Datetime = datetime,
+            VerticalIndex = verticalIndex,
+            MaxOutputBytes = maxOutputBytes,
+            TargetPixelWidth = ZarrTileRenderer.DefaultTileSize,
+            TargetPixelHeight = ZarrTileRenderer.DefaultTileSize,
+        });
+        plan = result.Plan;
+        error = result.Error;
+        return plan is not null;
+    }
 
-        plan = null;
-        error = null;
+    public static ZarrTileSlicePlanResult Plan(ZarrTileSliceRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Metadata);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(request.MaxOutputBytes);
 
+        var metadata = request.Metadata;
         if (metadata.Srid <= 0)
         {
-            error = "The coverage is not georeferenced; tile rendering requires a declared CRS and extent.";
-            return false;
+            return new ZarrTileSlicePlanResult(null, "The coverage is not georeferenced; tile rendering requires a declared CRS and extent.");
         }
 
-        var array = ResolveArray(metadata, variable, out error);
+        var selectedLevel = GeoZarrMultiscaleResolver.SelectForTarget(
+            metadata,
+            new GeoZarrResolutionTarget
+            {
+                RequestedVariable = request.Variable,
+                Bounds = request.Bounds,
+                TargetPixelWidth = request.TargetPixelWidth,
+                TargetPixelHeight = request.TargetPixelHeight,
+            });
+
+        var effectiveMetadata = selectedLevel is null
+            ? metadata
+            : metadata with { Extent = selectedLevel.Extent, YAxisAscending = selectedLevel.YAxisAscending };
+        string? resolveError = null;
+        var array = selectedLevel?.Array ?? ResolveArray(effectiveMetadata, request.Variable, out resolveError);
         if (array is null)
         {
-            return false;
+            return new ZarrTileSlicePlanResult(null, resolveError ?? "The coverage variable could not be resolved.");
         }
 
+        return PlanAgainstArray(request, effectiveMetadata, (array, selectedLevel?.AssetPath));
+    }
+
+    private readonly record struct GridWindow
+    {
+        public required ZarrArrayMetadata Array { get; init; }
+
+        public required int XDim { get; init; }
+
+        public required int YDim { get; init; }
+
+        public required int XStart { get; init; }
+
+        public required int XStop { get; init; }
+
+        public required int YStart { get; init; }
+
+        public required int YStop { get; init; }
+
+        public required double CellWidth { get; init; }
+
+        public required double CellHeight { get; init; }
+    }
+
+    private static ZarrTileSlicePlanResult PlanAgainstArray(
+        ZarrTileSliceRequest request,
+        ZarrStoreMetadata metadata,
+        (ZarrArrayMetadata Array, string? AssetPath) target)
+    {
+        var (window, windowError) = ComputeGridWindow(metadata, target.Array, request.Bounds);
+        if (window is not { } resolvedWindow)
+        {
+            return new ZarrTileSlicePlanResult(null, windowError);
+        }
+
+        var (subsets, subsetError) = BuildSubsets(request, metadata, resolvedWindow);
+        if (subsets is null)
+        {
+            return new ZarrTileSlicePlanResult(null, subsetError);
+        }
+
+        if (!ZarrCoverageSubsetPlanner.TryPlan(metadata, target.Array.Name, subsets, request.MaxOutputBytes, out var subsetPlan, out var planError))
+        {
+            return new ZarrTileSlicePlanResult(null, planError);
+        }
+
+        var plan = BuildSlicePlan(metadata, request.Bounds, (subsetPlan!, resolvedWindow, target.AssetPath));
+        return new ZarrTileSlicePlanResult(plan, null);
+    }
+
+    private static (GridWindow? Window, string? Error) ComputeGridWindow(
+        ZarrStoreMetadata metadata,
+        ZarrArrayMetadata array,
+        ZarrTileBounds bounds)
+    {
         var xDim = FindSpatialDimension(metadata, array, isX: true);
         var yDim = FindSpatialDimension(metadata, array, isX: false);
         if (xDim < 0 || yDim < 0)
         {
-            error = "The coverage variable does not declare resolvable X and Y dimensions for tile rendering.";
-            return false;
+            return (null, "The coverage variable does not declare resolvable X and Y dimensions for tile rendering.");
         }
 
         if (!double.IsFinite(bounds.MinX) || !double.IsFinite(bounds.MinY)
             || !double.IsFinite(bounds.MaxX) || !double.IsFinite(bounds.MaxY))
         {
-            error = "The requested tile bounds must be finite.";
-            return false;
+            return (null, "The requested tile bounds must be finite.");
         }
 
         var extent = metadata.Extent;
@@ -74,90 +181,117 @@ public static class ZarrTileSlicePlanner
             || !double.IsFinite(extent.YMin) || !double.IsFinite(extent.YMax)
             || extent.XMax <= extent.XMin || extent.YMax <= extent.YMin)
         {
-            error = "The coverage extent or grid dimensions are degenerate; tile rendering is unavailable.";
-            return false;
+            return (null, "The coverage extent or grid dimensions are degenerate; tile rendering is unavailable.");
+        }
+
+        var (xStart, xStop) = ZarrSpatialAxisCells.AlongX(metadata, width).Overlapping(bounds.MinX, bounds.MaxX);
+        var (yStart, yStop) = ZarrSpatialAxisCells.AlongY(metadata, height).Overlapping(bounds.MinY, bounds.MaxY);
+        if (xStop <= xStart || yStop <= yStart)
+        {
+            return (null, "The requested tile does not intersect the coverage extent.");
         }
 
         var cellWidth = (extent.XMax - extent.XMin) / width;
         var cellHeight = (extent.YMax - extent.YMin) / height;
-
-        // Map the tile bbox to a half-open grid-index window on each spatial axis.
-        var (xStart, xStop) = ZarrSpatialAxisCells.AlongX(metadata, width)
-            .Overlapping(bounds.MinX, bounds.MaxX);
-        var (yStart, yStop) = ZarrSpatialAxisCells.AlongY(metadata, height)
-            .Overlapping(bounds.MinY, bounds.MaxY);
-
-        if (xStop <= xStart || yStop <= yStart)
+        return (new GridWindow
         {
-            error = "The requested tile does not intersect the coverage extent.";
-            return false;
-        }
+            Array = array,
+            XDim = xDim,
+            YDim = yDim,
+            XStart = xStart,
+            XStop = xStop,
+            YStart = yStart,
+            YStop = yStop,
+            CellWidth = cellWidth,
+            CellHeight = cellHeight,
+        }, null);
+    }
 
-        var subsets = new List<ZarrCoverageDimensionSubset>(array.Shape.Length)
-        {
-            new(array.DimensionNames[xDim], xStart, xStop),
-            new(array.DimensionNames[yDim], yStart, yStop),
-        };
-
-        // Resolve every remaining (non-spatial) axis to a single index. The time axis
-        // honours the datetime request via the shared CF indexer; other axes use the
-        // supplied vertical index (default 0).
-        for (var i = 0; i < array.Shape.Length; i++)
-        {
-            if (i == xDim || i == yDim)
-            {
-                continue;
-            }
-
-            var name = array.DimensionNames[i];
-            var isTime = metadata.TemporalDimension is { } t &&
-                string.Equals(t, name, StringComparison.OrdinalIgnoreCase);
-
-            if (isTime)
-            {
-                if (!TryResolveTimeIndex(metadata, array.Shape[i], datetime, out var timeIndex, out error))
-                {
-                    return false;
-                }
-                subsets.Add(new ZarrCoverageDimensionSubset(name, timeIndex, timeIndex + 1));
-                continue;
-            }
-
-            var index = verticalIndex ?? 0;
-            if (index < 0 || index >= array.Shape[i])
-            {
-                error = string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The requested index {index} on dimension '{name}' is outside the axis range [0, {array.Shape[i] - 1}].");
-                return false;
-            }
-            subsets.Add(new ZarrCoverageDimensionSubset(name, index, index + 1));
-        }
-
-        if (!ZarrCoverageSubsetPlanner.TryPlan(metadata, array.Name, subsets, maxOutputBytes, out var subsetPlan, out error))
-        {
-            return false;
-        }
-
-        var request = subsetPlan!.Request;
-        var gridXMin = extent.XMin + (request.Start[xDim] * cellWidth);
+    private static ZarrTileSlicePlan BuildSlicePlan(
+        ZarrStoreMetadata metadata,
+        ZarrTileBounds bounds,
+        (ZarrCoverageSubsetPlan Subset, GridWindow Window, string? AssetPath) details)
+    {
+        var extent = metadata.Extent;
+        var subsetRequest = details.Subset.Request;
+        var gridXMin = extent.XMin + (subsetRequest.Start[details.Window.XDim] * details.Window.CellWidth);
         var gridYMax = metadata.YAxisAscending
-            ? extent.YMin + (request.Stop[yDim] * cellHeight)
-            : extent.YMax - (request.Start[yDim] * cellHeight);
+            ? extent.YMin + (subsetRequest.Stop[details.Window.YDim] * details.Window.CellHeight)
+            : extent.YMax - (subsetRequest.Start[details.Window.YDim] * details.Window.CellHeight);
 
-        plan = new ZarrTileSlicePlan(
-            subsetPlan,
-            YDimensionIndex: yDim,
-            XDimensionIndex: xDim,
+        return new ZarrTileSlicePlan(
+            details.Subset,
+            YDimensionIndex: details.Window.YDim,
+            XDimensionIndex: details.Window.XDim,
             GridXMin: gridXMin,
             GridYMax: gridYMax,
-            CellWidth: cellWidth,
-            CellHeight: cellHeight,
+            CellWidth: details.Window.CellWidth,
+            CellHeight: details.Window.CellHeight,
             YAxisAscending: metadata.YAxisAscending)
         {
             TileBounds = bounds,
+            MultiscaleAssetPath = details.AssetPath,
         };
-        return true;
+    }
+
+    private static (List<ZarrCoverageDimensionSubset>? Subsets, string? Error) BuildSubsets(
+        ZarrTileSliceRequest request,
+        ZarrStoreMetadata metadata,
+        GridWindow window)
+    {
+        var array = window.Array;
+        var subsets = new List<ZarrCoverageDimensionSubset>(array.Shape.Length)
+        {
+            new(array.DimensionNames[window.XDim], window.XStart, window.XStop),
+            new(array.DimensionNames[window.YDim], window.YStart, window.YStop),
+        };
+
+        for (var i = 0; i < array.Shape.Length; i++)
+        {
+            if (i == window.XDim || i == window.YDim)
+            {
+                continue;
+            }
+
+            var (subset, error) = ResolveNonSpatialSubset(request, metadata, (array, i));
+            if (subset is null)
+            {
+                return (null, error);
+            }
+
+            subsets.Add(subset);
+        }
+
+        return (subsets, null);
+    }
+
+    private static (ZarrCoverageDimensionSubset? Subset, string? Error) ResolveNonSpatialSubset(
+        ZarrTileSliceRequest request,
+        ZarrStoreMetadata metadata,
+        (ZarrArrayMetadata Array, int DimIndex) target)
+    {
+        var name = target.Array.DimensionNames[target.DimIndex];
+        var axisLength = target.Array.Shape[target.DimIndex];
+        var isTime = metadata.TemporalDimension is { } t &&
+            string.Equals(t, name, StringComparison.OrdinalIgnoreCase);
+
+        if (isTime)
+        {
+            return TryResolveTimeIndex(metadata, axisLength, request.Datetime, out var timeIndex, out var timeError)
+                ? (new ZarrCoverageDimensionSubset(name, timeIndex, timeIndex + 1), null)
+                : (null, timeError);
+        }
+
+        var index = request.VerticalIndex ?? 0;
+        if (index < 0 || index >= axisLength)
+        {
+            var error = string.Create(
+                CultureInfo.InvariantCulture,
+                $"The requested index {index} on dimension '{name}' is outside the axis range [0, {axisLength - 1}].");
+            return (null, error);
+        }
+
+        return (new ZarrCoverageDimensionSubset(name, index, index + 1), null);
     }
 
     private static ZarrArrayMetadata? ResolveArray(ZarrStoreMetadata metadata, string? variable, out string? error)

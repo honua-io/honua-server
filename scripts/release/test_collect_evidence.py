@@ -4,6 +4,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -141,6 +142,40 @@ class CollectEvidenceTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             criteria = {c["id"]: c for c in json.loads(out.read_text(encoding="utf-8"))["releaseLaneCriteria"]}
             self.assertEqual(criteria["release-candidate-image-compatibility"]["conclusion"], "success")
+
+    def _generate_live_matrix(self, target: Path) -> Path:
+        repo_root = Path(__file__).resolve().parents[2]
+        gen = subprocess.run(
+            [sys.executable, str(repo_root / "scripts/ci/generate-capability-matrix.py"), "--output", str(target)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(gen.returncode, 0, gen.stderr)
+        return target
+
+    def test_capability_matrix_gate_passes_live_and_rejects_missing_or_unknown_ga_cells(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            live_matrix = self._generate_live_matrix(base / "capability-matrix.v1.json")
+            reg = _write_json(base / "reg.json", {"integration": _registry()["integration"][:1], "sdk": [], "repositoryLanes": []})
+            int_ndjson = _write_ndjson(base / "int.ndjson", [{"id": "server-core", "conclusion": "success"}])
+            out = base / "out.json"
+            ok = _run("--registry", str(reg), "--integration", str(int_ndjson), "--capability-matrix", str(live_matrix), "--output", str(out))
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            criteria = {c["id"]: c for c in json.loads(out.read_text(encoding="utf-8"))["releaseLaneCriteria"]}
+            self.assertEqual(criteria["capability-ga-evidence"]["conclusion"], "success")
+
+            broken_data = json.loads(live_matrix.read_text(encoding="utf-8"))
+            wms = next(row for row in broken_data["capabilities"] if row["key"] == "serve.wms")
+            wms["interop"][0]["freshness"] = {"state": "unknown", "ageDays": None, "runDate": None}
+            broken_matrix = _write_json(base / "broken-matrix.json", broken_data)
+            rejected = _run("--registry", str(reg), "--integration", str(int_ndjson), "--capability-matrix", str(broken_matrix), "--output", str(base / "rejected.json"))
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("required interop cell", rejected.stderr)
+
+            missing = _run("--registry", str(reg), "--capability-matrix", str(base / "nonexistent.json"), "--output", str(base / "missing.json"))
+            self.assertNotEqual(missing.returncode, 0)
 
 
 if __name__ == "__main__":

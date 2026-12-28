@@ -140,9 +140,22 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
     def test_missing_results_never_fabricate_pass(self) -> None:
         evidence = mod.build_evidence(self._make_request(None))
         self.assertFalse(evidence["allApplicablePassed"])
+        self.assertEqual(evidence["executionStatus"], "not-run")
+        self.assertIsNotNone(evidence["unwiredReason"])
         for op in evidence["operations"]:
             if op["applicability"] == "applicable":
                 self.assertEqual(op["verdict"], "missing_raw_result")
+
+    def test_unwired_cli_emits_not_run_and_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "evidence.json"
+            rc = mod.main(["--config", str(CONFIG_PATH), "--output", str(out)])
+            self.assertEqual(rc, 1)
+            payload = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(payload["executionStatus"], "not-run")
+            self.assertFalse(payload["allApplicablePassed"])
+            allowed_rc = mod.main(["--config", str(CONFIG_PATH), "--output", str(out), "--allow-unwired"])
+            self.assertEqual(allowed_rc, 0)
 
     def test_fails_closed_on_test_failure_skip_or_canttell(self) -> None:
         cases = (

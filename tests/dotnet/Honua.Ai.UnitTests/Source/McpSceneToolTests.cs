@@ -183,7 +183,7 @@ public sealed class McpSceneToolTests
         act.Should().Throw<GeoprocessingValidationException>().WithMessage("*unknownFlag*");
     }
 
-    private static IGeoprocessingJobService BuildJobService()
+    internal static IGeoprocessingJobService BuildJobService()
     {
         var jobService = Substitute.For<IGeoprocessingJobService>();
         jobService.EnsureCallerAuthorizedAsync(
@@ -195,7 +195,7 @@ public sealed class McpSceneToolTests
         return jobService;
     }
 
-    private static ISceneCatalogReader BuildReader(SceneCatalogEntry[] entries)
+    internal static ISceneCatalogReader BuildReader(SceneCatalogEntry[] entries)
     {
         var reader = Substitute.For<ISceneCatalogReader>();
         reader.ListActiveAsync(Arg.Any<CancellationToken>()).Returns(entries);
@@ -250,12 +250,12 @@ public sealed class McpSceneToolTests
         return reader;
     }
 
-    private sealed record SceneToolContextOptions(
+    internal sealed record SceneToolContextOptions(
         string[]? EnabledCapabilities = null,
         ISceneRegistrationService? Registration = null,
         ILicenseEntitlementService? License = null);
 
-    private static DefaultHttpContext CreateHttpContext(
+    internal static DefaultHttpContext CreateHttpContext(
         ISceneCatalogReader reader,
         string[] roles,
         SceneToolContextOptions? options = null)
@@ -305,7 +305,7 @@ public sealed class McpSceneToolTests
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
     }
 
-    private static ISceneRegistrationService BuildRegistration(string sceneId, string? editionGate)
+    internal static ISceneRegistrationService BuildRegistration(string sceneId, string? editionGate)
     {
         var registration = Substitute.For<ISceneRegistrationService>();
         registration.GetBySceneIdAsync(sceneId, Arg.Any<CancellationToken>())
@@ -320,8 +320,12 @@ public sealed class McpSceneToolTests
         return registration;
     }
 
-    private static ILicenseEntitlementService BuildLicense(HonuaEdition edition, LicenseValidationState state)
+    internal static ILicenseEntitlementService BuildLicense(
+        HonuaEdition edition,
+        LicenseValidationState state,
+        string[]? activeEntitlementKeys = null)
     {
+        var keys = new HashSet<string>(activeEntitlementKeys ?? [], StringComparer.OrdinalIgnoreCase);
         var license = Substitute.For<ILicenseEntitlementService>();
         license.GetSnapshot().Returns(new LicenseSnapshot(
             Edition: edition,
@@ -332,12 +336,25 @@ public sealed class McpSceneToolTests
             LicenseId: "test-id",
             IssuedAt: null,
             Entitlements: [],
-            ActiveEntitlementKeys: new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            ActiveEntitlementKeys: keys,
             SnapshotVersion: 1,
             KeyId: null)
         {
             Mode = LicenseMode.Enabled
         });
+        license.CheckEntitlement(Arg.Any<string>())
+            .Returns(call =>
+            {
+                var key = call.Arg<string>();
+                var isActive = keys.Contains(key);
+                return new LicenseEntitlementDecision(
+                    key,
+                    isActive,
+                    edition,
+                    state,
+                    HonuaEdition.Pro,
+                    isActive ? string.Empty : $"Entitlement '{key}' is required.");
+            });
         return license;
     }
 }

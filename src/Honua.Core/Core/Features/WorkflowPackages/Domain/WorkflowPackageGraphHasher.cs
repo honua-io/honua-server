@@ -20,7 +20,17 @@ public static class WorkflowPackageGraphHasher
         var builder = new StringBuilder();
         AppendField(builder, graph.SchemaVersion);
         AppendField(builder, graph.WorkerProfile);
-        foreach (var node in graph.Nodes.OrderBy(node => node.NodeId, StringComparer.Ordinal))
+        AppendNodes(builder, graph.Nodes);
+        AppendEdges(builder, graph.Edges);
+        AppendExecutionSettingsSection(builder, graph.Nodes);
+        AppendScheduleAndCounts(builder, graph);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private static void AppendNodes(StringBuilder builder, IReadOnlyList<WorkflowNode> nodes)
+    {
+        foreach (var node in nodes.OrderBy(node => node.NodeId, StringComparer.Ordinal))
         {
             AppendField(builder, node.NodeId);
             AppendField(builder, node.NodeTypeId);
@@ -33,11 +43,16 @@ public static class WorkflowPackageGraphHasher
                 AppendField(builder, parameter.Value);
             }
         }
+    }
 
-        foreach (var edge in graph.Edges
+    private static void AppendEdges(StringBuilder builder, IReadOnlyList<WorkflowEdge> edges)
+    {
+        foreach (var edge in edges
                      .OrderBy(edge => edge.SourceNodeId, StringComparer.Ordinal)
                      .ThenBy(edge => edge.TargetNodeId, StringComparer.Ordinal)
-                     .ThenBy(edge => edge.Kind))
+                     .ThenBy(edge => edge.Kind)
+                     .ThenBy(edge => edge.SourcePort, StringComparer.Ordinal)
+                     .ThenBy(edge => edge.TargetPort, StringComparer.Ordinal))
         {
             AppendField(builder, edge.SourceNodeId);
             AppendField(builder, edge.TargetNodeId);
@@ -45,19 +60,33 @@ public static class WorkflowPackageGraphHasher
             AppendField(builder, edge.SourcePort);
             AppendField(builder, edge.TargetPort);
         }
+    }
 
-        if (graph.Nodes.Any(node => node.HasExecutionSettings()))
+    private static void AppendExecutionSettingsSection(StringBuilder builder, IReadOnlyList<WorkflowNode> nodes)
+    {
+        if (!nodes.Any(node => node.HasExecutionSettings()))
         {
-            AppendField(builder, "workflow-execution.v1");
-            foreach (var node in graph.Nodes.OrderBy(node => node.NodeId, StringComparer.Ordinal))
-            {
-                AppendField(builder, node.NodeId);
-                AppendExecutionSettings(builder, node);
-            }
+            return;
         }
 
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
-        return Convert.ToHexString(hash).ToLowerInvariant();
+        AppendField(builder, "workflow-execution.v1");
+        foreach (var node in nodes.OrderBy(node => node.NodeId, StringComparer.Ordinal))
+        {
+            AppendField(builder, node.NodeId);
+            AppendExecutionSettings(builder, node);
+        }
+    }
+
+    private static void AppendScheduleAndCounts(StringBuilder builder, WorkflowGraph graph)
+    {
+        // Schedule is intentionally excluded from the graph hash so schedule-only edits
+        // do not block version creation of an already-validated workflow graph.
+        if (graph.Nodes.Count > 1 || graph.Edges.Count > 0)
+        {
+            AppendField(builder, "workflow-graph-counts.v1");
+            AppendField(builder, graph.Nodes.Count.ToString(CultureInfo.InvariantCulture));
+            AppendField(builder, graph.Edges.Count.ToString(CultureInfo.InvariantCulture));
+        }
     }
 
     private static void AppendExecutionSettings(StringBuilder builder, WorkflowNode node)

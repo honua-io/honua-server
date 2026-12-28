@@ -83,9 +83,10 @@ public sealed class WmsRenderAdmissionTests
         var limiter = services.GetRequiredService<RasterRenderCapacityLimiter>();
         using var busy = await limiter.TryAcquireAsync(64, 64, CancellationToken.None);
 
-        var result = await ExecuteWmsAsync(services, Map);
+        var (response, _) = await ExecuteWmsResponseAsync(services, Map);
 
-        result.Status.Should().Be(503);
+        response.StatusCode.Should().Be(503);
+        response.Headers.RetryAfter.ToString().Should().Be("1");
         _reads.Should().Be(0);
         services.GetRequiredService<HeavyWorkAdmissionGate>().ActiveOperations.Should().Be(0);
     }

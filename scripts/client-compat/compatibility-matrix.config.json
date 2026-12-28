@@ -24,6 +24,7 @@
     {"lane": "py-geopandas", "name": "GeoPandas", "kind": "library", "independent": true},
     {"lane": "py-owslib", "name": "OWSLib", "kind": "library", "independent": true},
     {"lane": "py-pystac", "name": "pystac-client", "kind": "library", "independent": true},
+    {"lane": "java-frost", "name": "FROST-Client", "kind": "library", "independent": true},
     {"lane": "r-sf", "name": "R sf", "kind": "library", "independent": true},
     {"lane": "duckdb", "name": "DuckDB spatial", "kind": "library", "independent": true},
     {"lane": "geoservices-rest-stub", "name": "Honua wire probes", "kind": "first-party probe", "independent": false}
@@ -57,6 +58,7 @@
     {"family": "Tiles and cloud-native", "resource": "Quantized mesh", "protocols": ["quantized-mesh"]},
     {"family": "Tiles and cloud-native", "resource": "Terrain-RGB", "protocols": ["terrain-rgb"]},
     {"family": "Catalog", "resource": "STAC API", "protocols": ["stac"]},
+    {"family": "OGC SensorThings", "resource": "SensorThings API v1.1", "protocols": ["sensorthings"]},
     {"family": "OData", "resource": "OData v4", "protocols": ["odata"]}
   ]
 }

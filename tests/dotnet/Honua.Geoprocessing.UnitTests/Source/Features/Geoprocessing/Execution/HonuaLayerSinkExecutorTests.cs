@@ -777,6 +777,31 @@ public sealed partial class HonuaLayerSinkExecutorTests
         var written2d = reader.Read(capturedRows[1].WellKnownBinary);
         double.IsNaN(written2d.Coordinate.Z).Should().BeTrue();
     }
+
+    [UnitTest]
+    public async Task HonuaLayerSink_OutcomeWarnings_AreReturnedInJobResult()
+    {
+        using var securityScope = BeginAdminSubmitterScope();
+        const string expectedWarning = "Destination geometry column does not store Z ordinates; Z values were dropped.";
+        var sink = Substitute.For<IHonuaLayerSink>();
+        sink.LoadAsync(Arg.Any<HonuaLayerSinkRequest>(), Arg.Any<IReadOnlyList<HonuaLayerSinkRow>>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var req = call.Arg<HonuaLayerSinkRequest>();
+                return new HonuaLayerSinkOutcome(1, req.Schema, req.Table, req.BatchId) { Warnings = [expectedWarning] };
+            });
+        var executor = new HonuaLayerSinkExecutor(Options(), NullLogger<HonuaLayerSinkExecutor>.Instance,
+            sink, EmptyCatalogScopeFactory());
+        var context = Substitute.For<IJobExecutionContext>();
+
+        var result = await executor.ExecuteAsync(
+            CreateRecord(("input", BuildInputUri(Feature(Point(1, 2)))), ("layer", "parcels"), ("targetSrid", "4326")),
+            context, CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        result.Warnings.Should().Contain(expectedWarning);
+    }
+
     private static ExecutionJobRecord CreateRecord(params (string Name, string Value)[] inputs)
     {
         const string processId = HonuaLayerSinkExecutor.HandledProcessId;
