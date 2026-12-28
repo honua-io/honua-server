@@ -34,6 +34,7 @@ on:
       - 'docs/get-started/install-artifacts.json'
       - 'docs/gis/data/capability-keys.v1.json'
       - 'docs/gis/data/capability-matrix.v1.json'
+      - 'docs/reference/agent-notes/**'
       - 'docs/okf/**'
       - 'docs/llms.txt'
       - 'docs/guides/workflows/stage-map.v1.json'
@@ -63,6 +64,7 @@ on:
       - 'scripts/ci/okf-bundle.v1.json'
       - 'scripts/ci/generate-capability-concepts.py'
       - 'scripts/ci/generate-llms-txt.py'
+      - 'scripts/ci/fixtures/generate_agent_notes.py'
       - 'scripts/ci/doc-wire-reference-allowlist.v1.json'
       - 'scripts/docs-validation/test_windows_package_verification.py'
       - 'scripts/docs-validation/install_artifacts.py'
@@ -199,6 +201,11 @@ jobs:
       # llms.txt is derived from SUMMARY.md plus each page's frontmatter, so it
       # cannot drift from the docs on its own -- but it can go stale against
       # them, which is what this catches.
+      - name: Check published operation agent notes have zero drift
+        run: |
+          python3 scripts/ci/fixtures/generate_agent_notes.py --test
+          python3 scripts/ci/fixtures/generate_agent_notes.py --check-published
+
       - name: Check docs/llms.txt is current
         run: python3 scripts/ci/generate-llms-txt.py --check
 
