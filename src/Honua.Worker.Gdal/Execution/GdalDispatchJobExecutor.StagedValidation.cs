@@ -172,19 +172,4 @@ internal sealed partial class GdalDispatchJobExecutor
 
         return null;
     }
-
-    private static void TryDeleteHydratedFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Workspace cleanup in finally removes any leftover scratch files.
-        }
-    }
 }
