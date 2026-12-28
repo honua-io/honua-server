@@ -52,6 +52,42 @@ public sealed partial class GeoservicesImportServiceScanTests
         artifact.Containers.Should().ContainSingle().Which.Title.Should().Be("Parcels");
     }
 
+    [Theory]
+    [InlineData("""{"latestWkid":900913}""", 3857)]
+    [InlineData("""{"wkid":900913,"latestWkid":900913}""", 3857)]
+    [InlineData("""{"wkid":4326}""", 4326)]
+    public async Task ScanSourceAsync_NormalizesLegacyWebMercatorLatestWkid(string spatialReferenceJson, int expectedSrid)
+    {
+        var service = CreateService(new ScanAnswers(_ => $$"""
+            {"id":0,"name":"Parcels","spatialReference":{{spatialReferenceJson}}}
+            """));
+
+        var artifact = await service.ScanSourceAsync(AnswersRequest);
+
+        artifact.Resources.Should().AllSatisfy(resource =>
+            resource.SpatialReferences.Should().ContainSingle().Which.Srid.Should().Be(expectedSrid));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public async Task ImportLayerAsync_NonPositiveTimeout_ThrowsBeforeOpeningConnection(int timeoutSeconds)
+    {
+        var service = CreateService(new ScanAnswers(_ => "{}"));
+        var request = new GeoservicesImportRequest
+        {
+            ServiceUrl = AnswersRequest.ServiceUrl,
+            LayerId = 0,
+            TableName = "parcels_import",
+            RequestTimeoutSeconds = timeoutSeconds
+        };
+
+        var act = () => service.ImportLayerAsync(request, progress: null);
+
+        await act.Should().ThrowAsync<ArgumentException>()
+            .WithMessage("*RequestTimeoutSeconds*");
+    }
+
     private sealed class ScanAnswers(Func<int, string> layer) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

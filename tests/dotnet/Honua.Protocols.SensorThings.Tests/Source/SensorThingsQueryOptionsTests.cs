@@ -227,6 +227,10 @@ public sealed class SensorThingsQueryOptionsTests : IAsyncLifetime
         text.RootElement.GetProperty("@iot.count").GetInt64().Should().Be(0);
         using var boolean = await GetOkAsync($"/sta/v1.1/Observations?$filter={Escape("result eq true")}&$count=true");
         boolean.RootElement.GetProperty("@iot.count").GetInt64().Should().Be(0);
+        using var dateTime = await GetOkAsync($"/sta/v1.1/Observations?$filter={Escape("result eq 2026-01-01T00:00:00Z")}&$count=true");
+        dateTime.RootElement.GetProperty("@iot.count").GetInt64().Should().Be(0);
+        using var date = await GetOkAsync($"/sta/v1.1/Observations?$filter={Escape("result eq 2026-01-01")}&$count=true");
+        date.RootElement.GetProperty("@iot.count").GetInt64().Should().Be(0);
         (await GetStatusAsync($"/sta/v1.1/Observations?$filter={Escape("id eq 'abc'")}"))
             .Should().Be(HttpStatusCode.BadRequest);
         (await GetStatusAsync($"/sta/v1.1/Observations?$filter={Escape("phenomenonTime gt 'not-a-time'")}"))
@@ -428,5 +432,37 @@ public sealed class SensorThingsQueryOptionsTests : IAsyncLifetime
     {
         (await GetStatusAsync($"/sta/v1.1/Observations(1)?$filter={Escape("result gt 20")}"))
             .Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /sta/v1.1/Things")]
+    public async Task Things_FilterJsonMemberAgainstDateAndDateTimeLiterals_MatchesIsoValuesAndIgnoresInvalidOnes()
+    {
+        await CreateThingWithPropertiesAsync("date-match", """{"installedAt":"2026-03-01T12:00:00Z","installedDate":"2026-03-01"}""");
+        await CreateThingWithPropertiesAsync("date-invalid", """{"installedAt":"2026-02-31T00:00:00Z","installedDate":"now"}""");
+        await CreateThingWithPropertiesAsync("date-number", """{"installedAt":42,"installedDate":42}""");
+
+        using var byTimestamp = await GetOkAsync(
+            $"/sta/v1.1/Things?$filter={Escape("properties/installedAt gt 2026-02-01T00:00:00Z")}");
+        byTimestamp.RootElement.GetProperty("value").EnumerateArray()
+            .Select(static item => item.GetProperty("name").GetString())
+            .Should().Equal("date-match");
+
+        using var byDate = await GetOkAsync(
+            $"/sta/v1.1/Things?$filter={Escape("properties/installedDate eq 2026-03-01")}");
+        byDate.RootElement.GetProperty("value").EnumerateArray()
+            .Select(static item => item.GetProperty("name").GetString())
+            .Should().Equal("date-match");
+    }
+
+    private async Task CreateThingWithPropertiesAsync(string name, string propertiesJson)
+    {
+        using var content = new StringContent(
+            $$"""{"name":"{{name}}","description":"json date test","properties":{{propertiesJson}}}""",
+            Encoding.UTF8,
+            "application/json");
+        using var response = await _fixture.Client.PostAsync("/sta/v1.1/Things", content);
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
     }
 }

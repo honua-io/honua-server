@@ -267,6 +267,58 @@ public sealed class BranchVersioningAuditRegressionTests
 
         sql.Should().Contain("AND ve.operation IN (1, 2)");
         sql.Should().NotContain("AND ve.operation = 2");
+        sql.Should().Contain("base_geometry = NULL, base_attributes = NULL");
+    }
+
+    [UnitTest]
+    public void ClassifyOverlap_PromotedInsertWithClearedBaseVsDefaultDelete_IsClean()
+    {
+        var row = new PostgresVersionManager.OverlapRow
+        {
+            LayerId = 7,
+            ObjectId = 42,
+            BranchOp = 1,
+            DefaultOp = 3,
+            DefaultMatchesBase = true,
+            BaseAttrs = null,
+            DefaultAttrs = null,
+            VersionAttrs = """{"name":"branch"}""",
+            BaseGeom = null,
+            DefaultGeom = null,
+            VersionGeom = "POINT(2 2)",
+            VersionGeomEwkb = [2],
+        };
+
+        var (conflict, merge) = PostgresVersionManager.ClassifyOverlap(row, VersionConflictDetection.ByAttribute);
+
+        conflict.Should().BeNull();
+        merge.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void ClassifyOverlap_InsertVsNullDefaultInsert_StillReportsDuplicateInsert()
+    {
+        var row = new PostgresVersionManager.OverlapRow
+        {
+            LayerId = 7,
+            ObjectId = 42,
+            BranchOp = 1,
+            DefaultOp = 1,
+            DefaultMatchesBase = true,
+            BaseAttrs = null,
+            DefaultAttrs = null,
+            VersionAttrs = """{"name":"branch"}""",
+            BaseGeom = null,
+            DefaultGeom = null,
+            VersionGeom = "POINT(2 2)",
+            VersionGeomEwkb = [2],
+        };
+
+        var (conflict, merge) = PostgresVersionManager.ClassifyOverlap(row, VersionConflictDetection.ByAttribute);
+
+        merge.Should().BeNull();
+        conflict.Should().NotBeNull();
+        conflict!.ConflictType.Should().Be(ReplicaConflictType.DuplicateInsert);
     }
 
     [UnitTest]

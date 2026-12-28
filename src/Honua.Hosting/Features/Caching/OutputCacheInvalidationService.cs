@@ -50,7 +50,6 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
 
     public async Task InvalidateStorageLayerAsync(int storageLayerId, CancellationToken cancellationToken)
     {
-        _revisionLagTracker?.RecordInvalidationInitiated();
         _cacheObservability?.RecordAccessChange();
         await EvictStorageLayerAsync(storageLayerId, cancellationToken).ConfigureAwait(false);
         await InvalidateCdnForAdministrativeChangeAsync(cancellationToken).ConfigureAwait(false);

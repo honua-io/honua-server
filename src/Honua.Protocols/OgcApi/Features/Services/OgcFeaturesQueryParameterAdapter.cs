@@ -43,6 +43,8 @@ internal readonly record struct OgcFeaturesQueryParameters
     public string? Crs { get; init; }
 
     public string? F { get; init; }
+
+    public IReadOnlySet<string>? SqlQueryParameterNames { get; init; }
 }
 
 internal sealed class OgcFeaturesQueryInput
@@ -66,6 +68,11 @@ internal sealed class OgcFeaturesQueryInput
     public static OgcFeaturesQueryInput FromRegisteredQuery(
         OgcFeaturesQueryParameters parameters, FeatureProviderQueryRouter.RegisteredQuery query)
         => new(parameters, query.Resource, query.CallerResource);
+
+    public OgcFeaturesQueryInput WithSqlQueryParameterNames(IReadOnlySet<string>? parameterNames)
+        => parameterNames is null
+            ? this
+            : new(Parameters with { SqlQueryParameterNames = parameterNames }, Resource, CallerResource);
 
     public static async ValueTask<OgcFeaturesQueryInput> ResolveAsync(
         OgcFeaturesQueryParameters parameters,
@@ -303,7 +310,8 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
             Bbox = input.Parameters.Bbox,
             Datetime = input.Parameters.Datetime,
             Crs = input.Parameters.Crs,
-            ExposedFields = input.ExposedFields
+            ExposedFields = input.ExposedFields,
+            SqlQueryParameterNames = input.Parameters.SqlQueryParameterNames
         };
 
     private static ParameterParseResult<ImmutableArray<string>?> ParseProperties(

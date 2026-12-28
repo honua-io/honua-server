@@ -16,7 +16,7 @@ internal static class GeoServerCatalogSridResolver
     {
         if (requestedTargetSrid.HasValue)
         {
-            return requestedTargetSrid.Value;
+            return SpatialReferenceExtensions.NormalizeWebMercatorSrid(requestedTargetSrid.Value);
         }
 
         foreach (var layer in layers)
@@ -42,7 +42,7 @@ internal static class GeoServerCatalogSridResolver
     {
         if (requestedTargetSrid.HasValue)
         {
-            return requestedTargetSrid.Value;
+            return SpatialReferenceExtensions.NormalizeWebMercatorSrid(requestedTargetSrid.Value);
         }
 
         if (ResolveSrid(layerGroup.Bounds?.CRS) is { } boundsSrid)

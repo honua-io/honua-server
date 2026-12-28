@@ -127,10 +127,20 @@ internal sealed partial class SceneTilesPublishExecutor
 
     // Small and medium datasets keep the byte-stable single-tile layout. The quadtree LOD layout starts once a
     // dataset crosses the configured threshold, or once its polygons would not fit the one mesh I3S can serve.
-    private static Task<int> WriteTilesAsync(SceneTileOutput output, CancellationToken cancellationToken)
-        => output.Features.Count >= output.ServerOptions.LodFeatureThreshold || ExceedsI3sMesh(output)
-            ? WriteLodTilesetAsync(output, cancellationToken)
-            : WriteSingleTileAsync(output, cancellationToken);
+    private static async Task<int> WriteTilesAsync(SceneTileOutput output, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await output.Job.MeasureTilingAsync(() =>
+                output.Features.Count >= output.ServerOptions.LodFeatureThreshold || ExceedsI3sMesh(output)
+                    ? WriteLodTilesetAsync(output, cancellationToken)
+                    : WriteSingleTileAsync(output, cancellationToken)).ConfigureAwait(false);
+        }
+        finally
+        {
+            output.Job.ObserveScratchDirectory(output.StagingDirectory);
+        }
+    }
 
     private static bool ExceedsI3sMesh(SceneTileOutput output)
         => output.Features[0].Geometry.Kind == SceneGeometryKind.Polygon

@@ -47,18 +47,18 @@ internal sealed partial class FeatureQueryBuilder
                     ? "OVER (ORDER BY source_ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)"
                     : "OVER ()";
 
-            string? dbscanEpsParam = null;
+            DbscanParameters dbscan = default;
             string clusterExpression;
             if (clusterQuery.Algorithm == ClusterAlgorithm.DbScan)
             {
                 var epsValue = _geometryProcessor.ConvertDistanceToMeters(
                     clusterQuery.Eps ?? 0d, clusterQuery.DistanceUnit);
                 var epsParam = $"${paramIndex++}";
-                dbscanEpsParam = epsParam;
                 parameters.Add(epsValue);
 
                 var minPointsParam = $"${paramIndex++}";
                 parameters.Add(clusterQuery.MinPoints ?? 1);
+                dbscan = new DbscanParameters(epsParam, minPointsParam);
 
                 var epsExpression = ScaleMetersToProjectedUnits(epsParam, query.SpatialReferenceSrid);
                 clusterExpression = FormattableString.Invariant(
@@ -96,9 +96,9 @@ internal sealed partial class FeatureQueryBuilder
                 AppendGroundPlaneCtes(sql, "geom");
                 if (dbscanTiles)
                 {
-                    AppendDbscanTileMembership(sql, dbscanEpsParam ?? "$2");
+                    AppendDbscanTileMembership(sql, dbscan);
                     AppendGeographicPlaneProjectionCtes(sql, "tile_membership");
-                    AppendDbscanLabelMerge(sql, clusterExpression);
+                    AppendDbscanLabelMerge(sql, clusterExpression, dbscan);
                 }
                 else
                 {

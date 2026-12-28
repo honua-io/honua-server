@@ -159,7 +159,7 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryH3?resolution=7&kRingDistance=1&f=json");
 
         // kRingDistance=1 is valid; outcome depends on h3-pg availability
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NotImplemented, HttpStatusCode.ServiceUnavailable);
+        await AssertH3SuccessOrCapabilityErrorAsync(response);
     }
 
     [IntegrationTest]
@@ -171,7 +171,7 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryH3?resolution=7&kRingDistance=0&f=json");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NotImplemented, HttpStatusCode.ServiceUnavailable);
+        await AssertH3SuccessOrCapabilityErrorAsync(response);
     }
 
     [IntegrationTest]
@@ -208,7 +208,23 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
             payloadContent);
 
         // Accept OK (h3-pg available), 501 (missing), or 503 (transient) — but NOT 400
+        await AssertH3SuccessOrCapabilityErrorAsync(response);
+    }
+
+    private static async Task AssertH3SuccessOrCapabilityErrorAsync(HttpResponseMessage response)
+    {
         response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NotImplemented, HttpStatusCode.ServiceUnavailable);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = document.RootElement;
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out var error))
+        {
+            // Request validation already ran; the shared Community fixture returns 402 and hosts without h3-pg return 501/503.
+            error.GetProperty("code").GetInt32().Should().BeOneOf(402, 501, 503);
+            return;
+        }
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        root.GetProperty("features").ValueKind.Should().Be(JsonValueKind.Array);
     }
 
     [IntegrationTest]

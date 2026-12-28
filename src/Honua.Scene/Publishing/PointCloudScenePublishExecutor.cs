@@ -71,30 +71,38 @@ internal sealed partial class PointCloudScenePublishExecutor
         PointCloudIngestLog.Started(_logger, intentId, request.Source.Length);
         var stopwatch = Stopwatch.StartNew();
 
-        // 1. Decode + tile before any I/O so a malformed buffer, an unsupported
+        // 1. Decode + validate + tile before any I/O so a malformed buffer, an unsupported
         //    (LAZ/COPC) format, or an unsupported CRS fails fast without ever
         //    creating a staging directory. The reader throws LasFormatException
         //    for compressed/unsupported inputs; the transform throws a
         //    ValidationException for projected/unknown CRS.
-        var header = LasPointCloudReader.ReadHeader(request.Source);
-        job.EnsurePointCount(header.PointCount);
-        var transform = BuildGeoTransform(request.SourceCrs);
-        var points = LasPointCloudReader.ReadPoints(request.Source, header, cancellationToken).ToList();
-        if (points.Count == 0)
+        var (header, transform, points, sceneId, displayName) = job.MeasureValidation(() =>
         {
-            throw new ValidationException(
-                $"{SceneGenerationErrorCodes.OptionsInvalid}: LAS point cloud contains no points to ingest.");
-        }
+            var lasHeader = LasPointCloudReader.ReadHeader(request.Source);
+            job.EnsurePointCount(lasHeader.PointCount);
+            var geoTransform = BuildGeoTransform(request.SourceCrs);
+            var decodedPoints = LasPointCloudReader.ReadPoints(request.Source, lasHeader, cancellationToken).ToList();
+            if (decodedPoints.Count == 0)
+            {
+                throw new ValidationException(
+                    $"{SceneGenerationErrorCodes.OptionsInvalid}: LAS point cloud contains no points to ingest.");
+            }
+
+            var resolvedSceneId = ResolveSceneId(request.SceneId, intentId);
+            var resolvedDisplayName = ResolveDisplayName(request.DisplayName, resolvedSceneId);
+            CityGmlScenePublishExecutor.ValidateOptions(resolvedDisplayName, request.EditionGate, request.CacheMaxAgeSeconds);
+            return (lasHeader, geoTransform, decodedPoints, resolvedSceneId, resolvedDisplayName);
+        });
 
         PointCloudTilesetResult tileset;
         try
         {
-            tileset = PointCloudTilesetBuilder.Build(
+            tileset = job.MeasureTiling(() => PointCloudTilesetBuilder.Build(
                 points,
                 transform,
                 BuildTilingOptions(serverOptions, job),
                 serverOptions.GeneratorTag,
-                cancellationToken);
+                cancellationToken));
         }
         catch (LasFormatException)
         {
@@ -111,11 +119,6 @@ internal sealed partial class PointCloudScenePublishExecutor
         }
 
         EnsureGeographicBounds(tileset.BoundsDegrees);
-
-        // 2. Resolve + validate the registry-bound identifiers and options.
-        var sceneId = ResolveSceneId(request.SceneId, intentId);
-        var displayName = ResolveDisplayName(request.DisplayName, sceneId);
-        CityGmlScenePublishExecutor.ValidateOptions(displayName, request.EditionGate, request.CacheMaxAgeSeconds);
         var cacheMaxAge = request.CacheMaxAgeSeconds ?? ScenePublishHelper.DefaultCacheMaxAgeSeconds;
 
         var outputDirectory = await HostedScenePublishPipeline.StageAndPublishAsync(

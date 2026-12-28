@@ -63,6 +63,46 @@ public sealed class McpApprovedToolCallLimitTests
         await invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
     }
 
+    [UnitTest]
+    public void ProposedArguments_WithQuotesAndNonAsciiAtTheLimit_AreAccepted()
+    {
+        const string prefix = "{\"data\":\"";
+        const string suffix = "\"}";
+        const string chunk = "\"café<'東京'>\""; // 16 UTF-8 bytes unescaped; expands dramatically under default JSON escaping
+        var chunkBytes = System.Text.Encoding.UTF8.GetByteCount(chunk);
+        var budgetForValue = McpApprovedToolCall.MaxProposedArgumentsBytes - prefix.Length - suffix.Length;
+        var repeats = budgetForValue / chunkBytes;
+        var remainder = budgetForValue - (repeats * chunkBytes);
+        var value = string.Concat(Enumerable.Repeat(chunk, repeats)) + new string('a', remainder);
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(new Dictionary<string, string> { ["data"] = value }));
+
+        var canonical = McpApprovedToolCall.CanonicalArguments(document.RootElement);
+        var check = () => McpApprovedToolCall.EnsureWithinProposalLimit(canonical);
+
+        check.Should().NotThrow();
+        canonical.Should().NotContain("\\u00E9").And.NotContain("\\u003C");
+    }
+
+    [UnitTest]
+    public void ProposedArguments_WithQuotesAndNonAsciiOneByteOverTheLimit_AreRefused()
+    {
+        const string prefix = "{\"data\":\"";
+        const string suffix = "\"}";
+        const string chunk = "\"café<'東京'>\"";
+        var chunkBytes = System.Text.Encoding.UTF8.GetByteCount(chunk);
+        var budgetForValue = McpApprovedToolCall.MaxProposedArgumentsBytes - prefix.Length - suffix.Length + 1;
+        var repeats = budgetForValue / chunkBytes;
+        var remainder = budgetForValue - (repeats * chunkBytes);
+        var value = string.Concat(Enumerable.Repeat(chunk, repeats)) + new string('a', remainder);
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(new Dictionary<string, string> { ["data"] = value }));
+
+        var canonical = McpApprovedToolCall.CanonicalArguments(document.RootElement);
+        var check = () => McpApprovedToolCall.EnsureWithinProposalLimit(canonical);
+
+        check.Should().Throw<GeoprocessingValidationException>()
+            .WithMessage("*honua_admin_import_upload_url*");
+    }
+
     private static string ArgumentsOfSize(int byteCount)
     {
         const string prefix = "{\"data\":\"";

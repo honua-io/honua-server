@@ -178,12 +178,19 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await ValidateTenantAccessAsync(null, new HashSet<int> { metadata.LayerId }, new LayerStorageScope(connectionId), cancellationToken).ConfigureAwait(false);
         // Re-introspect the live source table so the rebuilt snapshot picks up any source
         // schema changes and so the projected attributes match what the layer published.
-        var tableInfo = await ResolveTableInfoAsync(
-                connectionString,
-                metadata.Schema,
-                metadata.Table,
-                cancellationToken)
-            .ConfigureAwait(false);
+        var tableInfo = string.IsNullOrWhiteSpace(metadata.GeometryColumn)
+            ? await ResolveTableInfoForValidationAsync(
+                    connectionString,
+                    metadata.Schema,
+                    metadata.Table,
+                    cancellationToken)
+                .ConfigureAwait(false)
+            : await ResolveTableInfoAsync(
+                    connectionString,
+                    metadata.Schema,
+                    metadata.Table,
+                    cancellationToken)
+                .ConfigureAwait(false);
         if (tableInfo == null)
         {
             // Source table is gone; leave the existing snapshot untouched rather than
@@ -284,7 +291,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private static List<SnapshotAttribute> SelectMaterializedAttributes(
         TableInfo tableInfo,
         IReadOnlyList<SnapshotAttribute> publishedAttributes,
-        string geometryColumn)
+        string? geometryColumn)
     {
         // Mirror the publish-time projection: every published, non-geometry source column is
         // folded into the canonical `attributes` JSONB (the primary key is included too, exactly
@@ -295,7 +302,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var published in publishedAttributes)
         {
-            if (string.Equals(published.SourceColumn, geometryColumn, StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(geometryColumn)
+                && string.Equals(published.SourceColumn, geometryColumn, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -466,18 +474,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        if (reader.IsDBNull(4))
-        {
-            // No geometry column recorded â€” not a materializable spatial layer.
-            return null;
-        }
-
         return new MaterializeRefreshMetadata(
             reader.GetInt32(0),
             reader.GetString(1),
             reader.GetString(2),
             reader.GetString(3),
-            reader.GetString(4),
+            reader.IsDBNull(4) ? null : reader.GetString(4),
             reader.GetInt32(5),
             reader.GetBoolean(6),
             [])
@@ -515,7 +517,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         string LayerName,
         string Schema,
         string Table,
-        string GeometryColumn,
+        string? GeometryColumn,
         int Srid,
         bool IsManagedStore,
         IReadOnlyList<string> FieldNames)

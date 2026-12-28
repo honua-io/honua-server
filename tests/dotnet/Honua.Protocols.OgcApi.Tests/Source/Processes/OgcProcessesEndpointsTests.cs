@@ -739,12 +739,8 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
             Encoding.UTF8, "application/json");
 
         var response = await _fixture.Client.SendAsync(request);
-        var responseBody = await response.Content.ReadAsStringAsync();
 
-        response.StatusCode.Should().BeOneOf(
-            new[] { HttpStatusCode.Created, HttpStatusCode.ServiceUnavailable },
-            "the executable plan should reach asynchronous admission; body: {0}",
-            responseBody);
+        await AssertDurableJobStoreUnavailableAsync(response);
         response.Headers.Contains("Preference-Applied").Should().BeFalse(
             "respond-sync is not a registered preference and must not be acknowledged");
     }

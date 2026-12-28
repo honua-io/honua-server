@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Scene;
 using Honua.Protocols.Ogc.Common;
 using Microsoft.AspNetCore.Mvc;
 
@@ -63,6 +64,7 @@ internal static partial class GeoVolumesHandler
         return await RunAsync(context, loggerFactory, async () =>
         {
             var matches = await FindMatchesAsync(context, bbox).ConfigureAwait(false);
+            GeoVolumesEndpoints.RecordGeoVolumesResponse(context, GeoVolumesEndpoints.ResolveAccessTier(context));
             return OgcCommonUtilities.FormatMetadataResponse(
                 BuildCollections(context, matches, new ListView(page, outputFormat)),
                 GeoVolumesJsonContext.Default.GeoVolumeCollections,
@@ -93,9 +95,14 @@ internal static partial class GeoVolumesHandler
             }
 
             var projection = new GeoVolumeCollectionProjection(context.RequestServices, BaseUrlResolver.GetBaseUrl(context));
-            return projection.TryProject(scene!.Value) is { } collection
-                ? DescribeCollection(context, collection, outputFormat)
-                : StandardErrorHelpers.CreateNotFound(context, "The scene is not available as a 3D GeoVolume.");
+            if (projection.TryProject(scene!.Value) is not { } collection)
+            {
+                return StandardErrorHelpers.CreateNotFound(context, "The scene is not available as a 3D GeoVolume.");
+            }
+
+            var tier = scene.Value.AccessPolicy is not null ? SceneAccessTier.Protected : SceneAccessTier.Public;
+            GeoVolumesEndpoints.RecordGeoVolumesResponse(context, tier);
+            return DescribeCollection(context, collection, outputFormat);
         }).ConfigureAwait(false);
     }
 

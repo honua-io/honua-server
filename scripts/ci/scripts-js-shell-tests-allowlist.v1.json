@@ -1,0 +1,7 @@
+{
+  "schema": "honua.scripts-js-shell-tests-allowlist/v1",
+  "non_test_files": {
+    "scripts/scale/scale-test.sh": "Interactive load/scale benchmark CLI harness, not a unit test suite."
+  },
+  "unwired_tests": {}
+}
