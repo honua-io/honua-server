@@ -63,16 +63,15 @@ public sealed class CatalogAndIdentityWave4HardeningTests
     }
 
     [Fact]
-    public void PostgresSecureConnectionRegistry_ReadDataConnection_NullHealthStatus_DefaultsToUnknown()
+    public void PostgresSecureConnectionRegistry_ReadDataConnection_NullHealthStatus_RemainsUnreadableForPolicyDeferral()
     {
         var id = Guid.NewGuid();
         var now = DateTime.UtcNow;
         var reader = CreateConnectionReaderSubstitute(id, now);
 
-        var parsed = PostgresSecureConnectionRegistry.ReadDataConnection(reader);
+        var act = () => PostgresSecureConnectionRegistry.ReadDataConnection(reader);
 
-        parsed.HealthStatus.Should().Be(ConnectionHealthStatus.Unknown);
-        parsed.ConnectionId.Should().Be(id);
+        act.Should().Throw<InvalidCastException>();
     }
 
     [Fact]

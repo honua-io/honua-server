@@ -595,9 +595,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
             CreatedBy = reader.GetString(16),                // created_by
             IsActive = reader.GetBoolean(17),                // is_active
             LastHealthCheck = reader.IsDBNull(18) ? null : reader.GetDateTime(18), // last_health_check
-            HealthStatus = reader.IsDBNull(19)
-                ? ConnectionHealthStatus.Unknown
-                : Enum.Parse<ConnectionHealthStatus>(reader.GetString(19), true) // health_status
+            HealthStatus = Enum.Parse<ConnectionHealthStatus>(reader.GetString(19), true) // health_status
         };
     }
 

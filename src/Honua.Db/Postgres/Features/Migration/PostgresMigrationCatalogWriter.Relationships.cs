@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Abstractions;
 using Npgsql;
@@ -19,70 +18,6 @@ internal sealed partial class PostgresMigrationCatalogWriter
         Absent,
         Matches,
         Conflicts,
-    }
-
-    internal readonly record struct CompositePrecheckContext
-    {
-        public required NpgsqlConnection Connection { get; init; }
-        public required IMetadataV2GraphStore GraphStore { get; init; }
-        public required List<MigrationRelationshipApplyRequest> CompositeRequests { get; init; }
-        public required Dictionary<string, GraphRelationshipOutcome> GraphOutcomes { get; init; }
-        public required List<MigrationRelationshipApplyRequest> V1Requests { get; init; }
-        public required Dictionary<string, MigrationRelationshipApplyOutcome> Decisions { get; init; }
-    }
-
-    private async Task ApplyPrecheckedCompositeRelationshipsAsync(
-        CompositePrecheckContext context,
-        CancellationToken cancellationToken)
-    {
-        var (eligible, conflicting) = await FilterConflictingCompositeRequestsAsync(
-            context.Connection, context.CompositeRequests, cancellationToken).ConfigureAwait(false);
-        foreach (var conflict in conflicting)
-        {
-            context.Decisions[OutcomeKey(conflict)] = DeferredComposite(conflict, CompositeRelationshipConflictMessage);
-        }
-
-        if (eligible.Count == 0)
-        {
-            return;
-        }
-
-        var plan = await ApplyPlannedCompositeRelationshipsAsync(
-            context.GraphStore, eligible, cancellationToken).ConfigureAwait(false);
-        foreach (var decision in plan.Accepted)
-        {
-            var request = MatchCompositeRequest(eligible, decision);
-            context.GraphOutcomes[OutcomeKey(request)] = new GraphRelationshipOutcome(decision.Outcome, decision.Message);
-            context.V1Requests.Add(request);
-        }
-
-        foreach (var decision in plan.Rejected)
-        {
-            var request = MatchCompositeRequest(eligible, decision);
-            context.Decisions[OutcomeKey(request)] = DeferredComposite(request, decision.Message);
-        }
-    }
-
-    private static async Task<(List<MigrationRelationshipApplyRequest> Eligible, List<MigrationRelationshipApplyRequest> Conflicting)> FilterConflictingCompositeRequestsAsync(
-        NpgsqlConnection connection,
-        List<MigrationRelationshipApplyRequest> compositeRequests,
-        CancellationToken cancellationToken)
-    {
-        var eligible = new List<MigrationRelationshipApplyRequest>(compositeRequests.Count);
-        var conflicting = new List<MigrationRelationshipApplyRequest>();
-        foreach (var request in compositeRequests)
-        {
-            var check = await InspectExistingRelationshipAsync(connection, request, cancellationToken).ConfigureAwait(false);
-            if (check == ExistingRelationshipCheck.Conflicts)
-            {
-                conflicting.Add(request);
-                continue;
-            }
-
-            eligible.Add(request);
-        }
-
-        return (eligible, conflicting);
     }
 
     internal static bool ExistingRelationshipRowMatches(

@@ -354,28 +354,22 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             }
         }
 
-        var needsConnection = (graphStore is not null && compositeRequests.Count > 0) || v1Requests.Count > 0;
-        if (!needsConnection)
-        {
-            Log.RelationshipsPersisted(_logger, 0, 0, graphStore is null ? "skipped" : "deferred");
-            return MaterializeRelationshipOutcomes(orderedRequests, decisions);
-        }
-
-        await using var connection = CreateConnection(connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         if (graphStore is not null && compositeRequests.Count > 0)
         {
-            await ApplyPrecheckedCompositeRelationshipsAsync(
-                new CompositePrecheckContext
-                {
-                    Connection = connection,
-                    GraphStore = graphStore,
-                    CompositeRequests = compositeRequests,
-                    GraphOutcomes = graphOutcomes,
-                    V1Requests = v1Requests,
-                    Decisions = decisions
-                },
-                cancellationToken).ConfigureAwait(false);
+            var plan = await ApplyPlannedCompositeRelationshipsAsync(
+                graphStore, compositeRequests, cancellationToken).ConfigureAwait(false);
+            foreach (var decision in plan.Accepted)
+            {
+                var request = MatchCompositeRequest(compositeRequests, decision);
+                graphOutcomes[OutcomeKey(request)] = new GraphRelationshipOutcome(decision.Outcome, decision.Message);
+                v1Requests.Add(request);
+            }
+
+            foreach (var decision in plan.Rejected)
+            {
+                var request = MatchCompositeRequest(compositeRequests, decision);
+                decisions[OutcomeKey(request)] = DeferredComposite(request, decision.Message);
+            }
         }
 
         if (v1Requests.Count == 0)
@@ -383,6 +377,9 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             Log.RelationshipsPersisted(_logger, 0, 0, graphStore is null ? "skipped" : "deferred");
             return MaterializeRelationshipOutcomes(orderedRequests, decisions);
         }
+
+        await using var connection = CreateConnection(connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         var v1Created = 0;
         var v1AlreadyExists = 0;

@@ -772,10 +772,13 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         if (request.DryRun) return "Approved replay cannot execute as a dry run.";
         if (existing.Status != OperationHandleStatus.RequiresApproval) return "Approved replay requires an operation instance awaiting approval.";
         if (!string.Equals(existing.OperationId, request.OperationId, StringComparison.Ordinal)) return "Approved replay operation does not match the original operation instance.";
-        if (!string.Equals(existing.TenantId, context.TenantId, StringComparison.Ordinal)) return "Approved replay tenant does not match the original operation instance.";
+        if (!string.Equals(NormalizeOptional(existing.TenantId), NormalizeOptional(context.TenantId), StringComparison.Ordinal)) return "Approved replay tenant does not match the original operation instance.";
         if (existing.ProposalId is not null && !string.Equals(existing.ProposalId, context.ApprovedProposalId, StringComparison.Ordinal)) return "Approved replay proposal does not match the original operation instance.";
         return null;
     }
+
+    private static string? NormalizeOptional(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value;
 
     private async Task<OperationHandle> PersistApprovalDecisionAsync(OperationHandle approval)
     {
