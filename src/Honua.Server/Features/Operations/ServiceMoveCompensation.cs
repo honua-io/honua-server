@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Policy;
@@ -31,26 +32,24 @@ internal static class ServiceMoveCompensation
         if (store is null || catalog is null) return Unavailable();
         var loaded = await LoadCompletedMoveAsync(context, store, handleId).ConfigureAwait(false);
         if (loaded.Refusal is not null) return loaded.Refusal;
+        var snapshot = await catalog.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        var denied = await FolderMutationService.AuthorizeObservationAsync(
+            RestoreExecution(context, loaded.Evidence), snapshot.Graph, context.RequestAborted).ConfigureAwait(false);
+        if (denied is not null) return MapFailure(context, denied);
         var existing = await RecordedCompensationAsync(store, loaded.Evidence, context.RequestAborted).ConfigureAwait(false);
         if (existing is not null) return Status(existing);
-        return await RestoreAsync(context, catalog, loaded).ConfigureAwait(false);
+        return await RestoreAsync(context, loaded, snapshot).ConfigureAwait(false);
     }
 
-    private static async Task<IResult> RestoreAsync(HttpContext context, IMetadataV2GraphStore catalog, LoadedMove loaded)
+    private static async Task<IResult> RestoreAsync(
+        HttpContext context, LoadedMove loaded, MetadataV2GraphSnapshot snapshot)
     {
-        var snapshot = await catalog.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
         var decision = ServiceMoveEvidence.Decide(snapshot.Graph, loaded.Evidence);
         if (decision == ServiceMoveRecoveryKind.CatalogChanged)
             return Results.Problem(statusCode: StatusCodes.Status412PreconditionFailed, detail: CatalogChangedDetail);
         if (decision == ServiceMoveRecoveryKind.NotRestorable)
             return Results.Problem(statusCode: StatusCodes.Status409Conflict, detail: "The recorded service move cannot be restored.");
-        if (decision == ServiceMoveRecoveryKind.AlreadyRestored)
-        {
-            var denied = await FolderMutationService.AuthorizeObservationAsync(
-                RestoreExecution(context, loaded.Evidence), snapshot.Graph, context.RequestAborted).ConfigureAwait(false);
-            if (denied is not null) return MapFailure(context, denied);
-        }
-        else
+        if (decision != ServiceMoveRecoveryKind.AlreadyRestored)
         {
             var execution = await FolderMutationService.ExecuteAsync(
                 RestoreExecution(context, loaded.Evidence), context.RequestAborted).ConfigureAwait(false);

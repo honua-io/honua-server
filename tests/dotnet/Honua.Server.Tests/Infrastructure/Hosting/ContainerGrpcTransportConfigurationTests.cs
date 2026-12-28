@@ -47,9 +47,22 @@ public sealed class ContainerGrpcTransportConfigurationTests
         Assert.DoesNotContain("honua_storage:/tmp", honuaService, StringComparison.Ordinal);
         Assert.Contains("  honua_storage:", compose, StringComparison.Ordinal);
         Assert.Contains(
+            "name: \"${HONUA_STORAGE_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_honua_storage}\"",
+            compose,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
             "name: \"${HONUA_STORAGE_VOLUME_NAME:-honua_storage}\"",
             compose,
             StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public void DockerEnvExample_DoesNotPinAnUnprefixedStorageVolumeName()
+    {
+        var envExample = ReadRepoFile(".env.docker.example");
+
+        Assert.DoesNotContain("\nHONUA_STORAGE_VOLUME_NAME=honua_storage", envExample, StringComparison.Ordinal);
     }
 
     [Fact]

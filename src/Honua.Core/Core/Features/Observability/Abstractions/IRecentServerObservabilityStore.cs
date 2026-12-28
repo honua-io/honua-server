@@ -19,6 +19,10 @@ public interface IRecentServerObservabilityStore
         IReadOnlyList<SlowDatabaseQueryRecord> queries,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<SlowDatabaseQueryRecord>> ListSlowQueriesAsync(
+        int limit,
+        CancellationToken cancellationToken = default);
+
     Task<int> PruneAsync(
         RecentServerEventRetention retention,
         CancellationToken cancellationToken = default);

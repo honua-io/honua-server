@@ -57,6 +57,7 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
         LoadMode = ImportLoadMode.Replace,
         CorrelationId = "corr-1",
         OperationInstanceId = "opinst-1",
+        TenantId = "tenant-a",
     };
 
     [UnitTest]

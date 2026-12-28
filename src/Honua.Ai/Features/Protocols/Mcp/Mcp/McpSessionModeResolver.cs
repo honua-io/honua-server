@@ -12,8 +12,6 @@ internal static class McpSessionModeResolver
 {
     internal const string DeploymentModeKey = "Deployment:Mode";
 
-    internal const string DefaultConnectionKey = "ConnectionStrings:DefaultConnection";
-
     internal static readonly string[] MultiInstanceEnvironmentMarkers =
     [
         "AWS_LAMBDA_FUNCTION_NAME",
@@ -55,9 +53,7 @@ internal static class McpSessionModeResolver
                 break;
         }
 
-        var secret = !string.IsNullOrWhiteSpace(options.SessionSigningKey)
-            ? options.SessionSigningKey
-            : configuration?[DefaultConnectionKey];
+        var secret = options.SessionSigningKey;
         if (string.IsNullOrWhiteSpace(secret))
         {
             return new McpSessionModeSelection(McpSessionMode.InMemory, reason + "; no-signing-secret", null)

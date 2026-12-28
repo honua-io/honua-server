@@ -83,6 +83,8 @@ public sealed record ZarrStoreMetadata(
     bool YAxisAscending = false)
 {
     public ZarrAxis[] Axes { get; init; } = Axes ?? [];
+
+    public GeoZarrConventionsMetadata? GeoZarr { get; init; }
 }
 
 public sealed record ZarrRegistration

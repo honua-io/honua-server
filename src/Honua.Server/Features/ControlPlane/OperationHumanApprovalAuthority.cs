@@ -33,6 +33,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
     internal const string AllowSelfApprovalKey = "Operations:Approval:AllowSelfApproval";
     private const int MaximumCapabilityLength = 16384;
     private static readonly TimeSpan CapabilityLifetime = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ReplayClockSkewBuffer = TimeSpan.FromMinutes(1);
     private readonly IDataProtector _protector = protection.CreateProtector("Honua.OperationHumanApproval.v1");
 
     public async Task<OperationHumanApprovalReview> OpenReviewAsync(
@@ -57,7 +58,22 @@ internal sealed partial class OperationHumanApprovalAuthority(
         ValidateBoundProposal(proposal);
         var verified = await VerifyCapabilityAsync(
             ProposalTarget(proposal), approval, cancellationToken).ConfigureAwait(false);
-        return new OperationHumanApprovalEvidence
+        return BuildEvidence(proposal, verified);
+    }
+
+    // Checks the same capability as VerifyAsync without spending its nonce, so a caller can refuse early and
+    // still consume the capability exactly once right before it claims the proposal.
+    internal async Task<OperationHumanApprovalEvidence> ValidateWithoutConsumingAsync(
+        OperationProposal proposal, OperationProposalApprovalContext approval, CancellationToken cancellationToken = default)
+    {
+        ValidateBoundProposal(proposal);
+        var verified = await PreviewCapabilityAsync(
+            ProposalTarget(proposal), approval, cancellationToken).ConfigureAwait(false);
+        return BuildEvidence(proposal, verified);
+    }
+
+    private static OperationHumanApprovalEvidence BuildEvidence(
+        OperationProposal proposal, VerifiedHumanDecision verified) => new()
         {
             Version = OperationHumanApprovalEvidence.CurrentVersion,
             ActorId = verified.ActorId,
@@ -72,7 +88,6 @@ internal sealed partial class OperationHumanApprovalAuthority(
             ProposalVersion = proposal.Version,
             ApprovedAt = verified.ApprovedAt,
         };
-    }
 
     // A rejection only closes the proposal, so it needs no review capability, but it needs the same
     // verified person in an interactive browser session as an approval.
@@ -131,6 +146,27 @@ internal sealed partial class OperationHumanApprovalAuthority(
     private async Task<VerifiedHumanDecision> VerifyCapabilityAsync(
         HumanApprovalTarget target, OperationProposalApprovalContext approval, CancellationToken cancellationToken)
     {
+        var checkedCapability = await CheckCapabilityAsync(target, approval, cancellationToken).ConfigureAwait(false);
+        var decision = checkedCapability.Decision;
+        var replayLifetime = checkedCapability.ExpiresAt - decision.ApprovedAt + ReplayClockSkewBuffer;
+        await ConsumeCapabilityNonceAsync(checkedCapability.Context,
+            new TokenReplayRegistrationRequest("human-approval-cap:" + decision.CapabilityReference, target.Id, replayLifetime),
+            cancellationToken).ConfigureAwait(false);
+        return decision;
+    }
+
+    private async Task<VerifiedHumanDecision> PreviewCapabilityAsync(
+        HumanApprovalTarget target, OperationProposalApprovalContext approval, CancellationToken cancellationToken)
+    {
+        var checkedCapability = await CheckCapabilityAsync(target, approval, cancellationToken).ConfigureAwait(false);
+        if (checkedCapability.Context.RequestServices.GetService<ITokenReplayStore>() is null)
+            throw new HumanApprovalRequiredException();
+        return checkedCapability.Decision;
+    }
+
+    private async Task<CheckedCapability> CheckCapabilityAsync(
+        HumanApprovalTarget target, OperationProposalApprovalContext approval, CancellationToken cancellationToken)
+    {
         var context = requestContext.HttpContext ?? throw new HumanApprovalRequiredException();
         if (context.GetEndpoint()?.Metadata.GetMetadata<AdminHumanApprovalEndpointMetadata>() != AdminHumanApprovalEndpointMetadata.Approve
             || !HttpMethods.IsPost(context.Request.Method))
@@ -140,15 +176,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
         if (tokens.Count != 1) throw new HumanApprovalRequiredException();
         var capability = ReadCapability(tokens[0]);
         var now = timeProvider.GetUtcNow();
-        if (capability.Version != OperationHumanApprovalEvidence.CurrentVersion
-            || capability.Decision != "approve" || capability.ExpiresAt <= now || capability.IssuedAt > now
-            || capability.ExpiresAt - capability.IssuedAt > CapabilityLifetime
-            || capability.Audience != ResolveAudience() || capability.TargetKind != target.Kind
-            || capability.TargetId != target.Id || capability.TargetVersion != target.Version
-            || capability.BindingDigest != target.BindingDigest || capability.TenantId != target.TenantId
-            || capability.TenantId != ResolveApprovalTenant(target, context, approval.TenantId)
-            || capability.TenantId != ResolveRequestTenant(target, context))
-            throw new HumanApprovalRequiredException();
+        ValidateCapability(target, capability, new CapabilityValidationContext(context, approval.TenantId, now));
         var human = await LoadHumanAsync(context.Request.Cookies[AdminAuthSessionStore.AuthSessionCookieName],
             target, cancellationToken).ConfigureAwait(false);
         if (capability.ActorId != human.ActorId || capability.ActorId != approval.ApprovedBy
@@ -157,16 +185,59 @@ internal sealed partial class OperationHumanApprovalAuthority(
             || capability.ExpiresAt > human.ExpiresAt
             || (target.ExpiresAt is { } targetExpiry && capability.ExpiresAt > targetExpiry))
             throw new HumanApprovalRequiredException();
-        return new VerifiedHumanDecision
+        var approverIsRequester = ResolveApproverIsRequester(target.RequestedBy, human.ActorId);
+        var capabilityReference = Hash(Encoding.UTF8.GetBytes(capability.Nonce));
+        return new CheckedCapability(context, capability.ExpiresAt, new VerifiedHumanDecision
         {
             ActorId = human.ActorId,
             DisplayName = human.DisplayName,
-            ApproverIsRequester = ResolveApproverIsRequester(target.RequestedBy, human.ActorId),
+            ApproverIsRequester = approverIsRequester,
             SessionReference = human.SessionReference,
             Channel = human.Channel,
-            CapabilityReference = Hash(Encoding.UTF8.GetBytes(capability.Nonce)),
+            CapabilityReference = capabilityReference,
             ApprovedAt = now,
-        };
+        });
+    }
+
+    private readonly record struct CheckedCapability(
+        HttpContext Context, DateTimeOffset ExpiresAt, VerifiedHumanDecision Decision);
+
+    private void ValidateCapability(
+        HumanApprovalTarget target, OperationHumanApprovalCapability capability, CapabilityValidationContext validation)
+    {
+        if (capability.Version != OperationHumanApprovalEvidence.CurrentVersion
+            || capability.Decision != "approve" || string.IsNullOrWhiteSpace(capability.Nonce)
+            || capability.ExpiresAt <= validation.Now || capability.IssuedAt > validation.Now
+            || capability.ExpiresAt - capability.IssuedAt > CapabilityLifetime
+            || capability.Audience != ResolveAudience() || capability.TargetKind != target.Kind
+            || capability.TargetId != target.Id || capability.TargetVersion != target.Version
+            || capability.BindingDigest != target.BindingDigest || capability.TenantId != target.TenantId
+            || capability.TenantId != ResolveApprovalTenant(target, validation.HttpContext, validation.ApprovalTenantId)
+            || capability.TenantId != ResolveRequestTenant(target, validation.HttpContext))
+            throw new HumanApprovalRequiredException();
+    }
+
+    private readonly record struct CapabilityValidationContext(HttpContext HttpContext, string? ApprovalTenantId, DateTimeOffset Now);
+
+    private static async Task ConsumeCapabilityNonceAsync(
+        HttpContext context, TokenReplayRegistrationRequest registration, CancellationToken cancellationToken)
+    {
+        var replayStore = context.RequestServices.GetService<ITokenReplayStore>()
+            ?? throw new HumanApprovalRequiredException();
+        TokenReplayRegistrationOutcome outcome;
+        try
+        {
+            outcome = await replayStore.TryRegisterAsync(registration, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
+        {
+            throw new HumanApprovalRequiredException();
+        }
+
+        if (!outcome.Registered)
+        {
+            throw new HumanApprovalRequiredException();
+        }
     }
 
     // Every refused direct deploy or release approval is audited like a refused proposal approval.

@@ -19,4 +19,32 @@ public static class GeometryColumnDimension
 
     public static string Conform(string geometrySql, string? forceFunction)
         => forceFunction is null ? geometrySql : $"{forceFunction}({geometrySql})";
+
+    public static (bool HasZ, bool HasM)? ReadOrdinateMask(byte[]? wkb)
+    {
+        if (wkb is not { Length: >= 5 })
+        {
+            return null;
+        }
+
+        var typeCode = wkb[0] == 1
+            ? BitConverter.ToUInt32(wkb, 1)
+            : System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(wkb.AsSpan(1, 4));
+        var isoDim = (typeCode & 0x0FFFFFFFu) / 1000u;
+        return (isoDim is 1 or 3 || (typeCode & 0x80000000u) != 0,
+            isoDim is 2 or 3 || (typeCode & 0x40000000u) != 0);
+    }
+
+    public static string? DroppedDimensionsWarning(string? forceFunction, (bool HasZ, bool HasM) input)
+    {
+        var droppedZ = input.HasZ && forceFunction is "ST_Force2D" or "ST_Force3DM";
+        var droppedM = input.HasM && forceFunction is "ST_Force2D" or "ST_Force3DZ";
+        return (droppedZ, droppedM) switch
+        {
+            (true, true) => "Destination geometry column does not store Z or M ordinates; Z and M values were dropped.",
+            (true, false) => "Destination geometry column does not store Z ordinates; Z values were dropped.",
+            (false, true) => "Destination geometry column does not store M ordinates; M values were dropped.",
+            _ => null,
+        };
+    }
 }

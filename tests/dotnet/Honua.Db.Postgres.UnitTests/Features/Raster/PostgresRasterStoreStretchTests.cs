@@ -9,7 +9,6 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
-[Collection("Unit")]
 public sealed class PostgresRasterStoreStretchTests
 {
     [UnitTest]

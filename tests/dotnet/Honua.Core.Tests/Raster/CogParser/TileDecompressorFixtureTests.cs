@@ -248,6 +248,51 @@ public class TileDecompressorFixtureTests
         TileDecompressor.IsSupported("LERC").Should().BeFalse();
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Decompress_DeflateExceedingLimit_ThrowsBeforeInflatingFullBuffer()
+    {
+        var raw = new byte[64 * 1024];
+        using var ms = new MemoryStream();
+        using (var zlib = new ZLibStream(ms, CompressionMode.Compress, leaveOpen: true))
+        {
+            zlib.Write(raw);
+        }
+
+        var act = () => TileDecompressor.Decompress(ms.ToArray(), "DEFLATE", maxDecompressedBytes: 1024);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*decompression bomb*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Decompress_DeflateExactLimit_Succeeds()
+    {
+        var raw = new byte[1024];
+        raw[0] = 42;
+        raw[^1] = 99;
+        using var ms = new MemoryStream();
+        using (var zlib = new ZLibStream(ms, CompressionMode.Compress, leaveOpen: true))
+        {
+            zlib.Write(raw);
+        }
+
+        var (decoded, _) = TileDecompressor.Decompress(ms.ToArray(), "DEFLATE", maxDecompressedBytes: 1024);
+
+        decoded.Should().Equal(raw);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Decompress_LzwWithSmallLimit_RejectsOverflow()
+    {
+        var stream = PackNineBitCodes(Enumerable.Repeat(65, 512).Prepend(256).ToArray());
+
+        var act = () => LzwDecoder.Decode(stream, maxDecompressedBytes: 128, expectedBytes: 0);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*decompression bomb*");
+    }
+
     private static async Task<(CogMetadata Metadata, InMemoryRangeReader Reader)>
         ReadFixtureMetadataAsync(string fixture)
     {

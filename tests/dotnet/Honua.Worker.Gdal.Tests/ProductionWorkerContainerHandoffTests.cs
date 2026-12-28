@@ -63,7 +63,8 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
         try
         {
             await postgres.InitializePrivateDatabaseAsync(nameof(ProductionImage_ExecutesStagesAndReconcilesKilledWorker));
-            var (store, queue, logStore) = await JobSubstrate.CreateEmptyAsync(postgres);
+            var substrate = await JobSubstrate.CreateEmptyAsync(postgres);
+            var (store, queue, _) = substrate;
             var networkName = $"honua-worker-cert-{Guid.NewGuid():N}";
             await using var network = new NetworkBuilder().WithName(networkName).Build();
             await network.CreateAsync();
@@ -127,12 +128,7 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
                 },
             });
 
-            using var reconciler = new JobReconciliationService(
-                store, queue, queue, new ExecutionJobCancellationTokens(), [], logStore,
-                NullLogger<JobReconciliationService>.Instance, new JobReconciliationContext(store, store));
-            await reconciler.SweepActiveJobsAsync(CancellationToken.None);
-
-            var failed = await store.GetAsync(crash.OperationId);
+            var failed = await ReconcileUntilFailedAsync(substrate, crash.OperationId);
             failed.Should().NotBeNull();
             failed!.Status.Should().Be(ExecutionJobStatus.Failed);
             failed.CurrentPhase.Should().Be("Failed (heartbeat expired)");
@@ -360,6 +356,30 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
         }
 
         throw new FileNotFoundException($"Repository fixture not found: {Path.Join(segments)}");
+    }
+
+    private static async Task<ExecutionJobRecord?> ReconcileUntilFailedAsync(JobSubstrate substrate, string operationId)
+    {
+        using var reconciler = new JobReconciliationService(
+            substrate.Store, substrate.Queue, substrate.Queue, new ExecutionJobCancellationTokens(), [], substrate.LogStore,
+            NullLogger<JobReconciliationService>.Instance, new JobReconciliationContext(substrate.Store, substrate.Store));
+        ExecutionJobRecord? failed = null;
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(5);
+        do
+        {
+            await reconciler.SweepActiveJobsAsync(CancellationToken.None);
+            failed = await substrate.Store.GetAsync(operationId);
+            if (failed?.Status == ExecutionJobStatus.Failed)
+            {
+                break;
+            }
+
+            // A read exceeding StoreStallThreshold (1s) pauses expiry for one HeartbeatPolicy.Timeout (50ms).
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
+        }
+        while (DateTimeOffset.UtcNow < deadline);
+
+        return failed;
     }
 
     private sealed record JobSubstrate(

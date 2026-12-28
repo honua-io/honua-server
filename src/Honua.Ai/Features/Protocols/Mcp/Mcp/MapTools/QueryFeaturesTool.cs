@@ -19,6 +19,7 @@ using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Filtering;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Ai.Protocols.Mcp.Provenance;
 using Honua.Ai.Protocols.Mcp.Tools;
 
 namespace Honua.Ai.Protocols.Mcp.MapTools;
@@ -131,38 +132,45 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
 
         using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
 
+        var provenance = new QueryProvenanceContext
+        {
+            Snapshot = snapshot,
+            Layer = layer,
+            Argument = argument,
+            Limit = limit,
+            Offset = offset,
+            OutSrid = outSrid,
+            ReturnGeometry = returnGeometry,
+            ReturnCountOnly = returnCountOnly,
+        };
+
         // returnCountOnly: adapt to the canonical count seam and return {count}
         // with no features (a cheap cardinality check that never buffers geometry).
         if (returnCountOnly)
         {
-            var count = await reader.CountAsync(layer.StorageLayerId, query, cancellationToken).ConfigureAwait(false);
-            var countOutput = new McpQueryFeaturesOutput
-            {
-                ServiceId = layer.Service.Metadata.Id,
-                ServiceLayerIndex = argument.ServiceLayerIndex!.Value,
-                ReturnedCount = 0,
-                Limit = limit,
-                ResultOffset = offset,
-                ExceededTransferLimit = false,
-                Count = count,
-                CountOnly = true,
-                Warnings = bboxWarnings
-            };
-
-            return McpToolHelpers.SuccessSummaryOnlyResult(
-                countOutput,
-                MapToolJsonContext.Default.McpQueryFeaturesOutput,
-                SummarizeQueryResult);
+            return await ExecuteCountQueryAsync(
+                new CountQueryContext
+                {
+                    HttpContext = httpContext,
+                    Reader = reader,
+                    Query = query,
+                    Provenance = provenance,
+                    BboxWarnings = bboxWarnings,
+                },
+                cancellationToken).ConfigureAwait(false);
         }
 
         var result = await reader.QueryAsync(layer.StorageLayerId, query, cancellationToken).ConfigureAwait(false);
+        var effectiveByteBudget = MaxPayloadBytes >= 8192
+            ? MaxPayloadBytes - McpProvenanceEnricher.EnvelopeBudgetReserveBytes
+            : MaxPayloadBytes;
         var projection = new FeatureProjectionOptions
         {
             GeometryService = geometryService,
             ReturnGeometry = returnGeometry,
             GeometryPrecision = geometryPrecision,
             HiddenFields = hiddenFields,
-            MaxPayloadBytes = MaxPayloadBytes,
+            MaxPayloadBytes = effectiveByteBudget,
         };
         var page = ProjectBoundedPage(result.Items, projection);
         var pageContext = new QueryPageContext
@@ -177,14 +185,54 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
         };
         var callResult = BuildPageResult(pageContext, page);
         var resultBytes = McpToolHelpers.SerializedResultBytes(callResult);
-        while (resultBytes > MaxPayloadBytes && page.Features.Count > 0)
+        while (resultBytes > effectiveByteBudget && page.Features.Count > 0)
         {
-            page = page.DropTrailingFeatures(resultBytes - MaxPayloadBytes);
+            page = page.DropTrailingFeatures(resultBytes - effectiveByteBudget);
             callResult = BuildPageResult(pageContext, page);
             resultBytes = McpToolHelpers.SerializedResultBytes(callResult);
         }
 
+        McpToolProvenanceRecorder.RecordQueryFeatures(httpContext, provenance, callResult);
         return callResult;
+    }
+
+    private sealed class CountQueryContext
+    {
+        public required HttpContext HttpContext { get; init; }
+        public required IFeatureReader Reader { get; init; }
+        public required FeatureQuery Query { get; init; }
+        public required QueryProvenanceContext Provenance { get; init; }
+        public required List<string> BboxWarnings { get; init; }
+    }
+
+    [RequiresPublishedLayerScope]
+    private static async Task<McpToolsCallResult> ExecuteCountQueryAsync(
+        CountQueryContext context,
+        CancellationToken cancellationToken)
+    {
+        var provenance = context.Provenance;
+        var count = await context.Reader
+            .CountAsync(provenance.Layer.StorageLayerId, context.Query, cancellationToken)
+            .ConfigureAwait(false);
+        var countOutput = new McpQueryFeaturesOutput
+        {
+            ServiceId = provenance.Layer.Service.Metadata.Id,
+            ServiceLayerIndex = provenance.Argument.ServiceLayerIndex!.Value,
+            ReturnedCount = 0,
+            Limit = provenance.Limit,
+            ResultOffset = provenance.Offset,
+            ExceededTransferLimit = false,
+            Count = count,
+            CountOnly = true,
+            Warnings = context.BboxWarnings
+        };
+
+        var countResult = McpToolHelpers.SuccessSummaryOnlyResult(
+            countOutput,
+            MapToolJsonContext.Default.McpQueryFeaturesOutput,
+            SummarizeQueryResult);
+        McpToolProvenanceRecorder.RecordQueryFeatures(context.HttpContext, provenance, countResult);
+        return countResult;
     }
 
     private sealed class QueryPageContext

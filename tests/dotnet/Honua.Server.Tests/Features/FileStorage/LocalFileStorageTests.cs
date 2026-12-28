@@ -16,7 +16,6 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.FileStorage;
 
-[Collection("Unit")]
 public class LocalFileStorageTests : IAsyncLifetime, IDisposable
 {
     private readonly string _testBasePath;

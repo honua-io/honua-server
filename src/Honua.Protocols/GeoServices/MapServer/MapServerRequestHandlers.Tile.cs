@@ -234,7 +234,7 @@ internal static partial class MapServerEndpoints
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             MapServerLog.TileFailed(logger, serviceId, ex.Message, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "MapServer tile request failed.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "MapServer tile request failed.");
         }
     }
 

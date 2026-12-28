@@ -9,6 +9,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.GeoZarr;
 using Honua.Core.Features.Raster.Multidimensional.Domain;
 
 namespace Honua.Core.Features.Raster.ZarrParser;
@@ -35,75 +36,81 @@ public sealed class ZarrMetadataExtractor
         ArgumentException.ThrowIfNullOrWhiteSpace(bucket);
         ArgumentNullException.ThrowIfNull(rootPath);
 
-        var normalizedRoot = NormalizeRootPath(rootPath);
+        var target = (Reader: reader, Bucket: bucket, NormalizedRoot: NormalizeRootPath(rootPath));
 
         // Zarr v3 stores keep all node metadata in `zarr.json`. Detect it at the
         // root before falling back to the v2 `.zgroup`/`.zarray` layout.
-        var v3RootDoc = await TryReadJsonDocumentAsync(reader, bucket, JoinKey(normalizedRoot, "zarr.json"), cancellationToken)
+        var v3RootDoc = await TryReadJsonDocumentAsync(reader, bucket, JoinKey(target.NormalizedRoot, "zarr.json"), cancellationToken)
             .ConfigureAwait(false);
         if (v3RootDoc is not null)
         {
             using (v3RootDoc)
             {
-                return await ReadV3MetadataAsync(reader, bucket, normalizedRoot, v3RootDoc, cancellationToken)
-                    .ConfigureAwait(false);
+                return await ReadV3MetadataAsync(target, v3RootDoc, cancellationToken).ConfigureAwait(false);
             }
         }
 
-        using var groupDoc = await TryReadJsonDocumentAsync(reader, bucket, JoinKey(normalizedRoot, ".zgroup"), cancellationToken)
+        return await ReadV2MetadataAsync(target, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<ZarrStoreMetadata> ReadV2MetadataAsync(
+        (ICloudRangeReader Reader, string Bucket, string NormalizedRoot) target,
+        CancellationToken cancellationToken)
+    {
+        using var groupDoc = await TryReadJsonDocumentAsync(target.Reader, target.Bucket, JoinKey(target.NormalizedRoot, ".zgroup"), cancellationToken)
             .ConfigureAwait(false);
-        using var attrsDoc = await TryReadJsonDocumentAsync(reader, bucket, JoinKey(normalizedRoot, ".zattrs"), cancellationToken)
+        using var attrsDoc = await TryReadJsonDocumentAsync(target.Reader, target.Bucket, JoinKey(target.NormalizedRoot, ".zattrs"), cancellationToken)
             .ConfigureAwait(false);
         using var consolidatedDoc = await TryReadJsonDocumentAsync(
-                reader, bucket, JoinKey(normalizedRoot, ".zmetadata"), cancellationToken)
+                target.Reader, target.Bucket, JoinKey(target.NormalizedRoot, ".zmetadata"), cancellationToken)
             .ConfigureAwait(false);
         var consolidatedMap = ZarrConsolidatedMetadataReader.TryGetV2ConsolidatedMap(consolidatedDoc);
-
         var groupElement = ZarrConsolidatedMetadataReader.ResolveV2RootElement(groupDoc, consolidatedMap, ".zgroup");
         var attrsElement = ZarrConsolidatedMetadataReader.ResolveV2RootElement(attrsDoc, consolidatedMap, ".zattrs");
-        var variables = ResolveVariables(groupElement, attrsElement, consolidatedDoc);
-
-        var readContext = new ZarrConsolidatedMetadataReader.V2ArrayReadContext
+        if (GeoZarrMetadataParser.HasGeoZarrAttributes(attrsElement))
         {
-            Reader = reader,
-            Bucket = bucket,
-            NormalizedRoot = normalizedRoot,
-            ConsolidatedMap = consolidatedMap,
-        };
-        var arrays = await ZarrConsolidatedMetadataReader.ReadV2ArraysAsync(readContext, variables, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (arrays.Count == 0)
-        {
-            throw new InvalidDataException("Zarr store contains no arrays.");
+            var context = new GeoZarrReadContext { Reader = target.Reader, Bucket = target.Bucket, NormalizedRoot = target.NormalizedRoot, ConsolidatedMap = consolidatedMap, Format = ZarrFormatVersion.V2 };
+            return await GeoZarrStoreAssetReader.LoadV2GeoZarrAsync(
+                    context, (groupElement, attrsElement!.Value, consolidatedDoc), cancellationToken)
+                .ConfigureAwait(false);
         }
 
-        var hasHonuaGeoreferencing = DeclaresHonuaGeoreferencing(attrsElement);
+        return await LoadV2StandardStoreAsync(target, (groupElement, attrsElement, consolidatedDoc, consolidatedMap), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<ZarrStoreMetadata> LoadV2StandardStoreAsync(
+        (ICloudRangeReader Reader, string Bucket, string NormalizedRoot) target,
+        (JsonElement? Group, JsonElement? Attrs, JsonDocument? Consolidated, JsonElement? ConsolidatedMap) docs,
+        CancellationToken cancellationToken)
+    {
+        var variables = ResolveVariables(docs.Group, docs.Attrs, docs.Consolidated);
+        var readContext = new ZarrConsolidatedMetadataReader.V2ArrayReadContext
+        {
+            Reader = target.Reader,
+            Bucket = target.Bucket,
+            NormalizedRoot = target.NormalizedRoot,
+            ConsolidatedMap = docs.ConsolidatedMap,
+        };
+        var arrays = await ZarrConsolidatedMetadataReader.ReadV2ArraysAsync(readContext, variables, cancellationToken).ConfigureAwait(false);
+        if (arrays.Count == 0) throw new InvalidDataException("Zarr store contains no arrays.");
+
+        var hasHonuaGeoreferencing = DeclaresHonuaGeoreferencing(docs.Attrs);
         ValidateV2Contract(hasHonuaGeoreferencing ? arrays : DataArraysRequiringValidation(arrays));
-
-        var (srid, extent, primary, xDim, yDim, tDim, temporal, axes) =
-            ResolveStoreGeoreferencing(attrsElement, arrays);
-
-        var metadata = new ZarrStoreMetadata(
-            ZarrFormat: arrays[0].ZarrFormat,
-            Srid: srid,
-            Extent: extent,
-            Arrays: arrays.ToArray(),
-            PrimaryVariable: primary,
-            SpatialXDimension: xDim,
-            SpatialYDimension: yDim,
-            TemporalDimension: tDim,
-            Temporal: temporal,
-            Axes: axes);
-
-        // Without Honua's root georeferencing attributes, read the store's own CF conventions.
+        var metadata = BuildStandardStoreMetadata(arrays[0].ZarrFormat, docs.Attrs, arrays);
         return hasHonuaGeoreferencing
             ? metadata
             : await ZarrCfGeoreferencing.ApplyAsync(
-                    new ZarrCfScan(reader, bucket, normalizedRoot) { Consolidated = consolidatedDoc },
+                    new ZarrCfScan(target.Reader, target.Bucket, target.NormalizedRoot) { Consolidated = docs.Consolidated },
                     metadata,
                     cancellationToken)
                 .ConfigureAwait(false);
+    }
+
+    private static ZarrStoreMetadata BuildStandardStoreMetadata(ZarrFormatVersion format, JsonElement? attrsElement, List<ZarrArrayMetadata> arrays)
+    {
+        var (srid, extent, primary, xDim, yDim, tDim, temporal, axes) = ResolveStoreGeoreferencing(attrsElement, arrays);
+        return new ZarrStoreMetadata(format, srid, extent, arrays.ToArray(), primary, xDim, yDim, tDim, temporal, axes);
     }
 
     private static bool DeclaresHonuaGeoreferencing(JsonElement? attributes)
@@ -137,7 +144,7 @@ public sealed class ZarrMetadataExtractor
             : "data";
     }
 
-    private static List<string> ResolveVariables(
+    internal static List<string> ResolveVariables(
         JsonElement? groupElement,
         JsonElement? attrsElement,
         JsonDocument? consolidatedDoc)
@@ -215,9 +222,7 @@ public sealed class ZarrMetadataExtractor
     // ---- Zarr v3 (zarr.json) ----------------------------------------------
 
     private static async Task<ZarrStoreMetadata> ReadV3MetadataAsync(
-        ICloudRangeReader reader,
-        string bucket,
-        string normalizedRoot,
+        (ICloudRangeReader Reader, string Bucket, string NormalizedRoot) target,
         JsonDocument rootDoc,
         CancellationToken cancellationToken)
     {
@@ -227,60 +232,61 @@ public sealed class ZarrMetadataExtractor
             throw new InvalidDataException("Zarr v3 zarr.json document is malformed.");
         }
 
-        var nodeType = ValidateV3Node(root, expectedNodeType: null, normalizedRoot);
-
+        var nodeType = ValidateV3Node(root, expectedNodeType: null, target.NormalizedRoot);
         var storeAttrs = root.TryGetProperty("attributes", out var attrsEl) && attrsEl.ValueKind == JsonValueKind.Object
             ? attrsEl
             : default;
+        var consolidatedMap = ZarrConsolidatedMetadataReader.TryGetV3ConsolidatedMap(root);
 
-        List<ZarrArrayMetadata> arrays;
-        if (string.Equals(nodeType, "array", StringComparison.Ordinal))
+        if (storeAttrs.ValueKind == JsonValueKind.Object && GeoZarrMetadataParser.HasGeoZarrAttributes(storeAttrs))
         {
-            arrays = [ReadV3Array(root, ResolveSingleName(normalizedRoot), relativePath: string.Empty)];
-        }
-        else
-        {
-            var consolidatedMap = ZarrConsolidatedMetadataReader.TryGetV3ConsolidatedMap(root);
-            var variables = ResolveV3Variables(storeAttrs, consolidatedMap);
-            if (variables.Count == 0)
-            {
-                throw new InvalidDataException("Zarr v3 group discovery without an attributes.variables manifest is not supported.");
-            }
-
-            var groupContext = new ZarrConsolidatedMetadataReader.V3GroupReadContext
-            {
-                Reader = reader,
-                Bucket = bucket,
-                NormalizedRoot = normalizedRoot,
-                ConsolidatedMap = consolidatedMap,
-                ParseArray = ReadV3Array,
-            };
-            arrays = await ZarrConsolidatedMetadataReader.ReadV3GroupArraysAsync(groupContext, variables, cancellationToken)
+            var context = new GeoZarrReadContext { Reader = target.Reader, Bucket = target.Bucket, NormalizedRoot = target.NormalizedRoot, ConsolidatedMap = consolidatedMap, Format = ZarrFormatVersion.V3 };
+            return await GeoZarrStoreAssetReader.LoadV3GeoZarrAsync(context, (root, nodeType, storeAttrs), cancellationToken)
                 .ConfigureAwait(false);
         }
 
+        var arrays = await ReadV3StandardArraysAsync(target, (root, nodeType, storeAttrs, consolidatedMap), cancellationToken)
+            .ConfigureAwait(false);
         if (arrays.Count == 0)
         {
             throw new InvalidDataException("Zarr v3 store contains no arrays.");
         }
 
-        var (srid, extent, primary, xDim, yDim, tDim, temporal, axes) =
-            ResolveStoreGeoreferencing(storeAttrs.ValueKind == JsonValueKind.Object ? storeAttrs : (JsonElement?)null, arrays);
-
-        return new ZarrStoreMetadata(
-            ZarrFormat: ZarrFormatVersion.V3,
-            Srid: srid,
-            Extent: extent,
-            Arrays: arrays.ToArray(),
-            PrimaryVariable: primary,
-            SpatialXDimension: xDim,
-            SpatialYDimension: yDim,
-            TemporalDimension: tDim,
-            Temporal: temporal,
-            Axes: axes);
+        return BuildStandardStoreMetadata(
+            ZarrFormatVersion.V3,
+            storeAttrs.ValueKind == JsonValueKind.Object ? storeAttrs : null,
+            arrays);
     }
 
-    private static string ValidateV3Node(JsonElement root, string? expectedNodeType, string name)
+    private static async Task<List<ZarrArrayMetadata>> ReadV3StandardArraysAsync(
+        (ICloudRangeReader Reader, string Bucket, string NormalizedRoot) target,
+        (JsonElement Root, string NodeType, JsonElement StoreAttrs, JsonElement? ConsolidatedMap) node,
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(node.NodeType, "array", StringComparison.Ordinal))
+        {
+            return [ReadV3Array(node.Root, ResolveSingleName(target.NormalizedRoot), relativePath: string.Empty)];
+        }
+
+        var variables = ResolveV3Variables(node.StoreAttrs, node.ConsolidatedMap);
+        if (variables.Count == 0)
+        {
+            throw new InvalidDataException("Zarr v3 group discovery without an attributes.variables manifest is not supported.");
+        }
+
+        var groupContext = new ZarrConsolidatedMetadataReader.V3GroupReadContext
+        {
+            Reader = target.Reader,
+            Bucket = target.Bucket,
+            NormalizedRoot = target.NormalizedRoot,
+            ConsolidatedMap = node.ConsolidatedMap,
+            ParseArray = ReadV3Array,
+        };
+        return await ZarrConsolidatedMetadataReader.ReadV3GroupArraysAsync(groupContext, variables, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    internal static string ValidateV3Node(JsonElement root, string? expectedNodeType, string name)
     {
         if (root.ValueKind != JsonValueKind.Object ||
             !root.TryGetProperty("zarr_format", out var version) ||
@@ -372,7 +378,7 @@ public sealed class ZarrMetadataExtractor
         throw new InvalidDataException($"Zarr v3 array '{name}' has malformed extension '{field}'.");
     }
 
-    private static List<string> ResolveV3Variables(JsonElement attributes, JsonElement? consolidatedMap)
+    internal static List<string> ResolveV3Variables(JsonElement attributes, JsonElement? consolidatedMap)
     {
         var variables = new List<string>();
         if (attributes.ValueKind == JsonValueKind.Object &&
@@ -410,7 +416,7 @@ public sealed class ZarrMetadataExtractor
         return variables;
     }
 
-    private static ZarrArrayMetadata ReadV3Array(JsonElement root, string name, string relativePath)
+    internal static ZarrArrayMetadata ReadV3Array(JsonElement root, string name, string relativePath)
     {
         ValidateV3Node(root, "array", name);
         foreach (var field in new[] { "shape", "data_type", "chunk_grid", "chunk_key_encoding", "fill_value", "codecs" })
@@ -678,7 +684,7 @@ public sealed class ZarrMetadataExtractor
             || !ZarrCfGeoreferencing.IsCoordinate(array)
             || !arrays.Any(other => other.Shape.Length >= 2 && other.DimensionNames.Contains(array.Name, StringComparer.Ordinal)));
 
-    private static void ValidateV2Contract(IEnumerable<ZarrArrayMetadata> arrays)
+    internal static void ValidateV2Contract(IEnumerable<ZarrArrayMetadata> arrays)
     {
         foreach (var array in arrays)
         {
@@ -817,6 +823,17 @@ public sealed class ZarrMetadataExtractor
         };
 
         return (srid, extent, primary, xDim, yDim, tDim, temporal, axes);
+    }
+
+    internal static (string? TemporalDimension, TemporalExtent? Temporal, ZarrAxis[] Axes) ResolveTemporalAndAdditionalAxes(
+        JsonElement root,
+        (string? XDim, string? YDim) spatialDims,
+        List<ZarrArrayMetadata> arrays)
+    {
+        var tDim = ReadOptionalString(root, "t_dimension");
+        var temporal = ResolveTemporalExtent(root, tDim, arrays);
+        var axes = ResolveAdditionalAxes(root, spatialDims.XDim, spatialDims.YDim, tDim, arrays);
+        return (tDim, temporal, axes);
     }
 
     private static ZarrAxis[] ResolveAdditionalAxes(

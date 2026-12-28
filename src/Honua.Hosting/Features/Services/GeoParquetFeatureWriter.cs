@@ -80,13 +80,13 @@ public static partial class GeoParquetFeatureWriter
         var encodingLimits = options.EncodingLimits ?? new GeoParquetLimits();
         ValidateEncodingLimits(encodingLimits);
         var encoding = new PageEncoding(page.Resource, options with { EncodingLimits = encodingLimits });
-        var features = encoding.AdmitAndOrder(page.Result.Items);
+        var features = encoding.AdmitAndOrder(page.Result.Items, cancellationToken);
         if (features.Length == 0)
         {
             return await CreateEmptyGeoParquetAsync(page.Resource, encoding.Options, cancellationToken).ConfigureAwait(false);
         }
 
-        var layout = encoding.Layout(features);
+        var layout = encoding.Layout(features, cancellationToken);
         var content = new ResponseParquet(layout.Schema, encodingLimits)
         {
             WriteBatches = writer => encoding.WriteBatchesAsync(writer, layout, cancellationToken),
@@ -444,7 +444,8 @@ public static partial class GeoParquetFeatureWriter
 
     public static List<(string name, IArrowType type)> DetectRuntimeFields(
         ImmutableArray<Feature> features,
-        MetadataV2Object resource)
+        MetadataV2Object resource,
+        CancellationToken cancellationToken = default)
     {
         var result = new List<(string name, IArrowType type)>();
         if (features.Length == 0) return result;
@@ -455,6 +456,7 @@ public static partial class GeoParquetFeatureWriter
 
         foreach (var feature in features)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var attributeNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (key, value) in feature.Attributes)
             {
@@ -770,12 +772,30 @@ public static partial class GeoParquetFeatureWriter
         return feature.Attributes.TryGetValue(fieldName, out var value) ? value : null;
     }
 
+    public readonly record struct GeoArrowGeometryOptions(
+        int OutputSrid,
+        GeometryLimits GeometryLimits)
+    {
+        public bool ReturnZ { get; init; }
+
+        public bool ReturnM { get; init; }
+    }
+
     public static (BinaryArray array, string[] geometryTypes) BuildGeoArrowGeometryArray(
         IReadOnlyList<Feature> features,
         int outputSrid,
         bool returnZ,
         bool returnM,
         GeometryLimits geometryLimits)
+        => BuildGeoArrowGeometryArray(
+            features,
+            new GeoArrowGeometryOptions(outputSrid, geometryLimits) { ReturnZ = returnZ, ReturnM = returnM },
+            CancellationToken.None);
+
+    public static (BinaryArray array, string[] geometryTypes) BuildGeoArrowGeometryArray(
+        IReadOnlyList<Feature> features,
+        GeoArrowGeometryOptions options,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(features);
 
@@ -783,8 +803,9 @@ public static partial class GeoParquetFeatureWriter
         var geometryTypes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var feature in features)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var (wkb, _, _, geometryType) = ProcessGeometryCore(
-                feature.Geometry, outputSrid, geometryLimits, returnZ, returnM, feature.Id);
+                feature.Geometry, options.OutputSrid, options.GeometryLimits, options.ReturnZ, options.ReturnM, feature.Id);
             if (wkb != null && wkb.Length > 0)
             {
                 builder.Append(wkb);

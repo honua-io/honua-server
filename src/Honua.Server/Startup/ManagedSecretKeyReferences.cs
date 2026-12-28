@@ -59,6 +59,7 @@ internal sealed class ManagedSecretKeyReferences(NpgsqlDataSource dataSource)
             FROM {{database.Table(ExecutionJobRow.TableName)}}
             CROSS JOIN LATERAL (VALUES
                 (record #>> '{audit,submitterSecurityContextSeal}'),
+                (record #>> '{audit,customCodeOwnerScopeSeal}'),
                 (record #>> ARRAY['spec', 'parameters', '{{ExecutionJobSecretParameters.JobToken}}']),
                 (record #>> ARRAY['spec', 'parameters', '{{ExecutionJobSecretParameters.RedemptionCode}}'])
             ) AS protected(protected_value)

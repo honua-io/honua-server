@@ -215,7 +215,7 @@ internal sealed partial class PostgresWorkflowOperationStore(
         => JsonSerializer.Deserialize(record, ControlPlaneJsonContext.Default.WorkflowOperationRecord)
             ?? throw new InvalidDataException("A stored workflow operation record is empty.");
 
-    private static bool IsTerminal(WorkflowOperationStatus status)
+    internal static bool IsTerminal(WorkflowOperationStatus status)
         => status is WorkflowOperationStatus.Succeeded
             or WorkflowOperationStatus.Failed
             or WorkflowOperationStatus.RolledBack

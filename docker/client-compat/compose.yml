@@ -603,6 +603,25 @@ services:
       - ../../tests:/workspace/tests:ro
       - ../../artifacts/client-interop/pystac:/output
 
+  frost:
+    profiles: ["matrix", "frost"]
+    build:
+      context: ../..
+      dockerfile: docker/client-compat/frost/Dockerfile
+    environment:
+      HONUA_BASE_URL: http://honua:5000
+      HONUA_FROST_SERVER_COMMIT: "${HONUA_SERVER_COMMIT:-}"
+      HONUA_ADMIN_API_KEY: ClientCompatAdmin123!
+    depends_on:
+      honua:
+        condition: service_healthy
+      seed:
+        condition: service_healthy
+    networks:
+      - compat
+    volumes:
+      - ../../artifacts/client-interop/frost:/output
+
 networks:
   compat:
     driver: bridge

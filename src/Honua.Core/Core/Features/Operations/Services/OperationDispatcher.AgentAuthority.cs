@@ -33,14 +33,20 @@ public sealed partial class OperationDispatcher
             ? AgentApprovalRule.Decision
             : decision;
         return submission.Kind == PolicyDecisionKind.RequireApproval && !request.DryRun
-            && invocationContext.CoveringApproval is { } coverage
-            && _approvalCoverageVerifier is not null
-            && await _approvalCoverageVerifier
-                .CoversAsync(new OperationCoverageClaim(coverage, descriptor.OperationId, invocationContext), cancellationToken)
-                .ConfigureAwait(false)
+            && await HasCoveringApprovalAsync(descriptor, invocationContext, cancellationToken).ConfigureAwait(false)
                 ? PolicyDecision.Allowed
                 : submission;
     }
+
+    private async Task<bool> HasCoveringApprovalAsync(
+        OperationDescriptor descriptor,
+        OperationPolicyContext invocationContext,
+        CancellationToken cancellationToken)
+        => invocationContext.CoveringApproval is { } coverage
+           && _approvalCoverageVerifier is not null
+           && await _approvalCoverageVerifier
+               .CoversAsync(new OperationCoverageClaim(coverage, descriptor.OperationId, invocationContext), cancellationToken)
+               .ConfigureAwait(false);
 
     // Only trusted proposal submission adds an approval floor. A refusal is never promoted,
     // and verified approved replay remains on the ordinary submission path.
@@ -71,7 +77,10 @@ public sealed partial class OperationDispatcher
                 .ConfigureAwait(false);
             if (verdict == AgentAuthorityVerdict.Unrestricted
                 || (verdict == AgentAuthorityVerdict.ApprovalRequired
-                    && (target.Request.DryRun || !string.IsNullOrWhiteSpace(invocationContext.ApprovedProposalId))))
+                    && (target.Request.DryRun
+                        || !string.IsNullOrWhiteSpace(invocationContext.ApprovedProposalId)
+                        || await HasCoveringApprovalAsync(target.Descriptor, invocationContext, cancellationToken)
+                            .ConfigureAwait(false))))
             {
                 return null;
             }

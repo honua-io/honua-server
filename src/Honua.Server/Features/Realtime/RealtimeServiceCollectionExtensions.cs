@@ -6,6 +6,7 @@ using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Infrastructure.Authentication;
 using Honua.Core.Features.Realtime;
 using Honua.Infrastructure.Abstractions;
+using Honua.Infrastructure.Realtime;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -55,6 +56,14 @@ internal static class RealtimeServiceCollectionExtensions
         services.AddRealtimeEventLog(configuration);
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.TryAddSingleton<IRealtimeStreamLifecycle, RealtimeStreamLifecycle>();
+        services.TryAddSingleton(provider =>
+        {
+            var options = provider.GetRequiredService<IOptions<RealtimeOptions>>().Value;
+            return new RealtimeNotificationSessionLimiter(new RealtimeNotificationSessionLimits(
+                options.MaxNotificationSessionsPerPrincipal,
+                options.MaxNotificationSessionsPerTenant,
+                options.MaxNotificationSessionsPerNode));
+        });
         AddSecurityAwareDispatcher(services, configuration);
         services.TryAddSingleton<IRealtimeTransactionWriter, RealtimeTransactionWriter>();
         services.TryAddSingleton<IRealtimeWakeSignal>(provider => provider.GetRequiredService<RealtimeDispatcher>());

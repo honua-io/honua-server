@@ -122,6 +122,12 @@ internal static partial class RealtimeNotificationEndpoints
 
     internal static async Task StreamAsync(HttpContext context, IRealtimeFanoutProvider provider, StreamRequest request)
     {
+        using var admission = RealtimeNotificationSessionLimiter.TryOpen(context);
+        if (admission is null)
+        {
+            return;
+        }
+
         using var realtime = RealtimeStreamAdmission.TryOpen(context, request.Family, RealtimeStreamAdmission.SseTransport);
         if (realtime is null)
         {
@@ -136,54 +142,104 @@ internal static partial class RealtimeNotificationEndpoints
         var channel = Channel.CreateBounded<RealtimeDelivery>(256);
         await using var subscription = provider.Subscribe(new RealtimeSubscriptionRequest(
             request.Family, request.Scopes, after, new ClosingWriter(channel.Writer, lifetime)));
+        await StartSseResponseAsync(context).ConfigureAwait(false);
+        var pump = new StreamPumpContext { Context = context, Request = request, Realtime = realtime, Reader = channel.Reader };
+        await RunStreamPumpAsync(pump, channel.Writer, (lifetime, reading.Token)).ConfigureAwait(false);
+        await WriteServiceRestartAsync(context, realtime).ConfigureAwait(false);
+    }
+
+    private static async Task RunStreamPumpAsync(
+        StreamPumpContext pump,
+        ChannelWriter<RealtimeDelivery> writer,
+        (CancellationTokenSource Lifetime, CancellationToken ReadingToken) tokens)
+    {
+        var heartbeat = HeartbeatAsync(writer, tokens.Lifetime.Token);
+        try
+        {
+            await PumpDeliveriesAsync(pump, tokens.Lifetime.Token, tokens.ReadingToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await tokens.Lifetime.CancelAsync().ConfigureAwait(false);
+            await heartbeat.ConfigureAwait(false);
+        }
+    }
+
+    private sealed record StreamPumpContext
+    {
+        public required HttpContext Context { get; init; }
+
+        public required StreamRequest Request { get; init; }
+
+        public required IRealtimeStreamSession Realtime { get; init; }
+
+        public required ChannelReader<RealtimeDelivery> Reader { get; init; }
+    }
+
+    private static async Task StartSseResponseAsync(HttpContext context)
+    {
         context.Response.ContentType = "text/event-stream";
         context.Response.Headers.CacheControl = "no-store, no-transform";
         context.Response.Headers["X-Accel-Buffering"] = "no";
         await context.Response.StartAsync(context.RequestAborted).ConfigureAwait(false);
-        var heartbeat = HeartbeatAsync(channel.Writer, lifetime.Token);
+    }
+
+    private static async Task PumpDeliveriesAsync(
+        StreamPumpContext pump,
+        CancellationToken lifetimeToken,
+        CancellationToken readingToken)
+    {
         try
         {
-            await foreach (var delivery in channel.Reader.ReadAllAsync(reading.Token).ConfigureAwait(false))
+            await foreach (var delivery in pump.Reader.ReadAllAsync(readingToken).ConfigureAwait(false))
             {
-                switch (delivery)
+                if (!await DeliverItemAsync(pump, delivery, lifetimeToken).ConfigureAwait(false))
                 {
-                    case RealtimeDelivery.Event item:
-                        if (!await request.Deliver(item.Value, lifetime.Token).ConfigureAwait(false))
-                        {
-                            return;
-                        }
-                        realtime.RecordDelivery(item.Value.CreatedAt);
-                        break;
-                    case RealtimeDelivery.Reset reset:
-                        await WriteFrameAsync(context.Response, ResetFrame(request.Family, reset), lifetime.Token).ConfigureAwait(false);
-                        realtime.RecordReset(reset.Reason);
-                        return;
-                    case RealtimeDelivery.Heartbeat:
-                        await context.Response.WriteAsync(": hb\n\n", lifetime.Token).ConfigureAwait(false);
-                        await context.Response.Body.FlushAsync(lifetime.Token).ConfigureAwait(false);
-                        break;
+                    return;
                 }
             }
         }
-        catch (OperationCanceledException) when (reading.IsCancellationRequested)
+        catch (OperationCanceledException) when (readingToken.IsCancellationRequested)
         {
             // Cancellation, disconnect or the drain signal ends the stream normally.
         }
         catch (GeoprocessingAuthorizationException)
         {
             // Authorization changed after admission: close without sending another job frame.
-            realtime.RecordRevocation();
+            pump.Realtime.RecordRevocation();
         }
         catch (GeoprocessingNotFoundException)
         {
             // The job disappeared after admission: close without another frame.
         }
-        finally
+    }
+
+    private static async Task<bool> DeliverItemAsync(
+        StreamPumpContext pump,
+        RealtimeDelivery delivery,
+        CancellationToken lifetimeToken)
+    {
+        switch (delivery)
         {
-            await lifetime.CancelAsync().ConfigureAwait(false);
-            await heartbeat.ConfigureAwait(false);
+            case RealtimeDelivery.Event item:
+                if (!await pump.Request.Deliver(item.Value, lifetimeToken).ConfigureAwait(false))
+                {
+                    return false;
+                }
+                pump.Realtime.RecordDelivery(item.Value.CreatedAt);
+                return true;
+            case RealtimeDelivery.Reset reset:
+                await WriteFrameAsync(pump.Context.Response, ResetFrame(pump.Request.Family, reset), lifetimeToken)
+                    .ConfigureAwait(false);
+                pump.Realtime.RecordReset(reset.Reason);
+                return false;
+            case RealtimeDelivery.Heartbeat:
+                await pump.Context.Response.WriteAsync(": hb\n\n", lifetimeToken).ConfigureAwait(false);
+                await pump.Context.Response.Body.FlushAsync(lifetimeToken).ConfigureAwait(false);
+                return true;
+            default:
+                return true;
         }
-        await WriteServiceRestartAsync(context, realtime).ConfigureAwait(false);
     }
 
     private static StreamFrame ResetFrame(RealtimeFamily family, RealtimeDelivery.Reset reset)

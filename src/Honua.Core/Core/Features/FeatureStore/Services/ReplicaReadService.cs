@@ -25,13 +25,9 @@ internal sealed class ReplicaReadService(IChangeTracker tracker)
             return null;
         }
 
-        if (!position.IsSnapshot && position.Cursor > 0)
+        if (!position.IsSnapshot && await IsCompactedPastAsync(position, cancellationToken).ConfigureAwait(false))
         {
-            var compactedThrough = await tracker.GetCompactedThroughGenerationAsync(cancellationToken).ConfigureAwait(false);
-            if (position.Cursor < compactedThrough)
-            {
-                return null;
-            }
+            return null;
         }
 
         return position.IsSnapshot
@@ -75,26 +71,32 @@ internal sealed class ReplicaReadService(IChangeTracker tracker)
         };
     }
 
-    private async Task<ReplicaReadResult> ReadDeltaPageAsync(ReplicaReadPage page,
+    private async Task<ReplicaReadResult?> ReadDeltaPageAsync(ReplicaReadPage page,
         ReplicaPosition position, CancellationToken cancellationToken)
     {
         var source = page.Source;
+        var afterObjectId = position.AfterObjectId;
         var changes = await tracker.GetChangesInWindowAsync(new FeatureChangeWindow
         {
-            SinceGeneration = position.Cursor,
+            SinceGeneration = position.DeltaSinceGeneration,
             ThroughGeneration = position.ThroughGeneration,
             LayerIds = [source.LayerId],
             Limit = page.PageSize + 1,
-            PreserveIndividualChanges = true
+            PreserveIndividualChanges = true,
+            AfterGeneration = afterObjectId.HasValue ? position.Cursor : null,
+            AfterObjectId = afterObjectId
         }, cancellationToken).ConfigureAwait(false);
-        var lastIndex = Math.Min(changes.Count, page.PageSize) - 1;
+
+        if (await IsCompactedPastAsync(position, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
         var pageChanges = changes.Take(page.PageSize).GroupBy(change => change.ObjectId)
             .Select(group => group.Last()).ToArray();
         var features = await ReadDeltaUpsertsAsync(source, pageChanges, cancellationToken).ConfigureAwait(false);
         var (upserts, deletedIds) = PartitionDeltaChanges(pageChanges, features);
-        var continuation = changes.Count > page.PageSize
-            ? position with { Cursor = changes[lastIndex].Generation }
-            : (ReplicaPosition?)null;
+        var continuation = BuildDeltaContinuation(position, changes, page.PageSize);
         return new ReplicaReadResult
         {
             Upserts = upserts,
@@ -102,6 +104,37 @@ internal sealed class ReplicaReadService(IChangeTracker tracker)
             Continuation = continuation,
             ThroughGeneration = position.ThroughGeneration
         };
+    }
+
+    private static ReplicaPosition? BuildDeltaContinuation(
+        ReplicaPosition position,
+        IReadOnlyList<FeatureChange> changes,
+        int pageSize)
+    {
+        if (changes.Count <= pageSize || pageSize <= 0)
+        {
+            return null;
+        }
+
+        var lastChange = changes[pageSize - 1];
+        var nextChange = changes[pageSize];
+        var sameGeneration = nextChange.Generation == lastChange.Generation;
+        return position with
+        {
+            Cursor = lastChange.Generation,
+            MaximumObjectId = sameGeneration ? ReplicaPosition.EncodeDeltaObjectId(lastChange.ObjectId) : 0
+        };
+    }
+
+    private async Task<bool> IsCompactedPastAsync(ReplicaPosition position, CancellationToken cancellationToken)
+    {
+        if (position.Cursor <= 0)
+        {
+            return false;
+        }
+
+        var compactedThrough = await tracker.GetCompactedThroughGenerationAsync(cancellationToken).ConfigureAwait(false);
+        return position.DeltaSinceGeneration < compactedThrough;
     }
 
     private static (ImmutableArray<Feature> Upserts, ImmutableArray<long> DeletedIds) PartitionDeltaChanges(
@@ -187,5 +220,22 @@ internal readonly record struct ReplicaPosition(ReplicaReadKind Kind, long Throu
 {
     internal long MaximumObjectId { get; init; }
 
+    internal long? AfterObjectId => IsSnapshot ? null : DecodeDeltaObjectId(MaximumObjectId);
+
+    internal long DeltaSinceGeneration => AfterObjectId.HasValue ? Cursor - 1 : Cursor;
+
     internal bool IsSnapshot => Kind == ReplicaReadKind.Snapshot;
+
+    // Reuses MaximumObjectId (unused for Delta) to preserve object-level continuation inside existing
+    // fixed-size page tokens. Zero means unset; non-negative object IDs are shifted by +1.
+    internal static long EncodeDeltaObjectId(long objectId)
+        => objectId >= 0 && objectId < long.MaxValue ? objectId + 1 : objectId;
+
+    private static long? DecodeDeltaObjectId(long encoded)
+        => encoded switch
+        {
+            0 => null,
+            > 0 => encoded - 1,
+            _ => encoded
+        };
 }

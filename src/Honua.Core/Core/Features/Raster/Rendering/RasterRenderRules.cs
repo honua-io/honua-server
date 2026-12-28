@@ -37,7 +37,10 @@ public static class RasterRenderRules
         {
             return new RasterRenderError(
                 RasterRenderErrorCodes.InvalidParameter,
-                $"Band {bands.First(band => band > source.Count)} does not exist; the raster has {source.Count} band(s).");
+                $"Band {bands.First(band => band > source.Count)} does not exist; the raster has {source.Count} band(s).")
+            {
+                Parameters = [spec.Expression is not null ? "expression" : "bands"],
+            };
         }
 
         return Validate(spec)
@@ -64,29 +67,42 @@ public static class RasterRenderRules
     private static RasterRenderError? ValidateOutputBands(RasterRenderSpec spec, int outputs)
     {
         var hasColormap = spec.ColormapName is not null || spec.Colormap is not null || spec.ColormapIntervals is not null;
+        var parameter = spec.Expression is not null ? "expression" : "bands";
         if (hasColormap && outputs != 1)
         {
             return new RasterRenderError(
                 RasterRenderErrorCodes.BandCountUnsupported,
-                $"A colormap draws one output band; this request produces {outputs}. Select one with 'bands' or 'expression'.");
+                $"A colormap draws one output band; this request produces {outputs}. Select one with 'bands' or 'expression'.")
+            {
+                Parameters = [parameter],
+            };
         }
 
         return outputs is 1 or 3 or 4
             ? null
             : new RasterRenderError(
                 RasterRenderErrorCodes.BandCountUnsupported,
-                $"An image tile needs 1, 3 or 4 output bands; this request produces {outputs}. Select them with 'bands' or 'expression'.");
+                $"An image tile needs 1, 3 or 4 output bands; this request produces {outputs}. Select them with 'bands' or 'expression'.")
+            {
+                Parameters = [parameter],
+            };
     }
 
     private static RasterRenderError RescaleRequired(string output)
-        => new(RasterRenderErrorCodes.RescaleRequired, $"{output} is not 8-bit; add 'rescale=min,max' to map it to colours.");
+        => new(RasterRenderErrorCodes.RescaleRequired, $"{output} is not 8-bit; add 'rescale=min,max' to map it to colours.")
+        {
+            Parameters = ["rescale"],
+        };
 
     private static RasterRenderError? FindUnsupportedOption(RasterRenderSpec spec)
     {
         var parameter = spec.Algorithm is not null ? "algorithm" : spec.AlgorithmParams is not null ? "algorithmParams" : null;
         return parameter is null
             ? null
-            : new RasterRenderError(RasterRenderErrorCodes.UnsupportedParameter, $"Parameter '{parameter}' is not supported.");
+            : new RasterRenderError(RasterRenderErrorCodes.UnsupportedParameter, $"Parameter '{parameter}' is not supported.")
+            {
+                Parameters = [parameter],
+            };
     }
 
     private static RasterRenderError? FindUndrawableExpression(RasterRenderSpec spec)
@@ -100,11 +116,17 @@ public static class RasterRenderRules
         {
             return new RasterRenderError(
                 RasterRenderErrorCodes.ExpressionInvalid,
-                $"'{asset.Asset}_b{asset.Band}' names an asset, but this route draws a single raster; use 'b{asset.Band}'.");
+                $"'{asset.Asset}_b{asset.Band}' names an asset, but this route draws a single raster; use 'b{asset.Band}'.")
+            {
+                Parameters = ["expression"],
+            };
         }
 
         return nodes.OfType<RasterBandNode>().Any()
             ? null
-            : new RasterRenderError(RasterRenderErrorCodes.ExpressionInvalid, "The expression names no band; use at least one, such as 'b1'.");
+            : new RasterRenderError(RasterRenderErrorCodes.ExpressionInvalid, "The expression names no band; use at least one, such as 'b1'.")
+            {
+                Parameters = ["expression"],
+            };
     }
 }

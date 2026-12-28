@@ -470,8 +470,7 @@ internal static partial class GrpcConversionHelpers
     {
         objectId = 0;
 
-        if (!TryGetAttributeValue(attributes, "objectid", out var raw) &&
-            !TryGetAttributeValue(attributes, "id", out raw))
+        if (!TryGetAttributeValue(attributes, "objectid", out var raw))
         {
             return false;
         }

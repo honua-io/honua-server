@@ -93,8 +93,7 @@ internal sealed class OracleFeatureDataAccess
         {
             activity?.SetStatus(ActivityStatusCode.Error);
             OracleFeatureLog.QueryFailed(_logger, "select", mapping.LayerId, ex);
-            throw new InvalidOperationException(
-                $"Oracle select query failed for layer {mapping.LayerId}.", ex);
+            throw WrapException(mapping.LayerId, "select", ex);
         }
     }
 
@@ -137,8 +136,7 @@ internal sealed class OracleFeatureDataAccess
         {
             activity?.SetStatus(ActivityStatusCode.Error);
             OracleFeatureLog.QueryFailed(_logger, "count", mapping.LayerId, ex);
-            throw new InvalidOperationException(
-                $"Oracle count query failed for layer {mapping.LayerId}.", ex);
+            throw WrapException(mapping.LayerId, "count", ex);
         }
     }
 
@@ -191,8 +189,7 @@ internal sealed class OracleFeatureDataAccess
         {
             activity?.SetStatus(ActivityStatusCode.Error);
             OracleFeatureLog.QueryFailed(_logger, "extent", mapping.LayerId, ex);
-            throw new InvalidOperationException(
-                $"Oracle extent query failed for layer {mapping.LayerId}.", ex);
+            throw WrapException(mapping.LayerId, "extent", ex);
         }
     }
 
@@ -239,9 +236,28 @@ internal sealed class OracleFeatureDataAccess
         {
             activity?.SetStatus(ActivityStatusCode.Error);
             OracleFeatureLog.QueryFailed(_logger, "objectids", mapping.LayerId, ex);
-            throw new InvalidOperationException(
-                $"Oracle objectids query failed for layer {mapping.LayerId}.", ex);
+            throw WrapException(mapping.LayerId, "objectids", ex);
         }
+    }
+
+    internal static Exception WrapException(int layerId, string operationType, Exception ex)
+        => IsTimeoutException(ex)
+            ? new TimeoutException(
+                $"Oracle {operationType} query timed out for layer {layerId}.", ex)
+            : new InvalidOperationException(
+                $"Oracle {operationType} query failed for layer {layerId}.", ex);
+
+    private static bool IsTimeoutException(Exception ex)
+    {
+        for (Exception? current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is TimeoutException or OracleException { Number: 1013 })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // An unconstrained NUMBER can hold up to 40 significant digits, more than System.Decimal.

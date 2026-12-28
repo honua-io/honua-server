@@ -144,7 +144,7 @@ class DeliveryComposeHardeningTests(unittest.TestCase):
         text = (ROOT / "docker/Dockerfile.lambda.aot").read_text(encoding="utf-8")
         self.assertIn(
             "sh scripts/docker/check-aot-package-trim-warnings.sh /tmp/aot-publish.log "
-            "src/Honua.Server/aot-package-trim-warning-allowlist.txt",
+            "src/Honua.Server/aot-lambda-package-trim-warning-allowlist.txt",
             text,
         )
 

@@ -162,8 +162,8 @@ internal static partial class LayerFeatureCleanupDispatcher
 
         return new LayerFeatureCleanupJobPayload
         {
-            ConnectionId = request.ConnectionId,
-            ConnectionKey = request.ConnectionKey,
+            ConnectionId = ManagedDataConnection.Id,
+            ConnectionKey = ManagedDataConnection.Id.ToString("D"),
             LayerIds = layerIds,
             DeletedServiceName = request.Result.DeletedServiceName,
             ServiceNames = request.Result.ServiceNames.ToArray(),

@@ -26,37 +26,37 @@ internal static class ProximityNearSupport
 
     public static long ResolveId(IFeature feature, string? idField, int ordinal)
     {
-        if (!string.IsNullOrWhiteSpace(idField)
-            && feature.Attributes is not null
-            && feature.Attributes.Exists(idField))
+        if (string.IsNullOrWhiteSpace(idField))
         {
-            var raw = feature.Attributes.GetOptionalValue(idField);
-            switch (raw)
-            {
-                case null:
-                    break;
-                case long l:
-                    return l;
-                case int i:
-                    return i;
-                case short s:
-                    return s;
-                default:
-                    if (long.TryParse(
-                        Convert.ToString(raw, CultureInfo.InvariantCulture),
-                        NumberStyles.Integer,
-                        CultureInfo.InvariantCulture,
-                        out var parsed))
-                    {
-                        return parsed;
-                    }
-
-                    break;
-            }
+            return ordinal;
         }
 
-        return ordinal;
+        if (feature.Attributes is null || !feature.Attributes.Exists(idField))
+        {
+            throw new TransformInputException(
+                $"ID field '{idField}' was not found on feature at row {ordinal}.");
+        }
+
+        var raw = feature.Attributes.GetOptionalValue(idField);
+        return ParseWholeNumberId(raw, idField, ordinal);
     }
+
+    private static long ParseWholeNumberId(object? raw, string idField, int ordinal)
+        => raw switch
+        {
+            null => throw new TransformInputException(
+                $"ID field '{idField}' is null on feature at row {ordinal}."),
+            long l => l,
+            int i => i,
+            short s => s,
+            sbyte sb => sb,
+            byte b => b,
+            ushort us => us,
+            uint ui => ui,
+            string text when long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) => parsed,
+            _ => throw new TransformInputException(
+                $"ID field '{idField}' must hold whole numbers; got '{raw}' on feature at row {ordinal}."),
+        };
 
     internal sealed record NearSearchRequest
     {

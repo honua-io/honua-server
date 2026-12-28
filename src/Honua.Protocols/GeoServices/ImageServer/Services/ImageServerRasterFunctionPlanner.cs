@@ -400,9 +400,17 @@ internal sealed class ImageServerRasterFunctionPlanner
                     $"Unsupported raster function '{current.RasterFunction}'. Supported functions: {SupportedFunctionsText}");
             }
 
-            if (!TryGetNestedFunction(arguments, "Raster", out var nested))
+            RasterFunctionDocument nested;
+            try
             {
-                break;
+                if (!TryGetNestedFunction(arguments, "Raster", out nested))
+                {
+                    break;
+                }
+            }
+            catch (ImageServerRasterFunctionException ex)
+            {
+                return RenderingRuleMapping.Invalid(ex.Message);
             }
 
             current = nested;
@@ -793,6 +801,7 @@ internal sealed class ImageServerRasterFunctionPlanner
             foreach (var point in ring.EnumerateArray())
             {
                 if (point.ValueKind != JsonValueKind.Array || point.GetArrayLength() < 2 ||
+                    point[0].ValueKind != JsonValueKind.Number || point[1].ValueKind != JsonValueKind.Number ||
                     !point[0].TryGetDouble(out var x) || !point[1].TryGetDouble(out var y) ||
                     !double.IsFinite(x) || !double.IsFinite(y))
                 {
@@ -879,7 +888,7 @@ internal sealed class ImageServerRasterFunctionPlanner
                 return RenderingRuleMapping.Invalid("Each Colormap stop must be [value, r, g, b] (alpha optional).");
             }
 
-            if (!stop[0].TryGetDouble(out var value) || !double.IsFinite(value))
+            if (stop[0].ValueKind != JsonValueKind.Number || !stop[0].TryGetDouble(out var value) || !double.IsFinite(value))
             {
                 return RenderingRuleMapping.Invalid("Colormap stop value must be a finite number.");
             }
@@ -1015,7 +1024,8 @@ internal sealed class ImageServerRasterFunctionPlanner
                 return stretch;
             }
 
-            if (!band[0].TryGetDouble(out var min) || !band[1].TryGetDouble(out var max) ||
+            if (band[0].ValueKind != JsonValueKind.Number || band[1].ValueKind != JsonValueKind.Number ||
+                !band[0].TryGetDouble(out var min) || !band[1].TryGetDouble(out var max) ||
                 !double.IsFinite(min) || !double.IsFinite(max))
             {
                 return stretch;

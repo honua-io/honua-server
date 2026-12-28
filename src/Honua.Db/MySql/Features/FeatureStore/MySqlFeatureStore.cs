@@ -122,13 +122,12 @@ internal sealed class MySqlFeatureStore :
         }
 
         var selectQuery = _queryBuilder.BuildSelectQuery(layerId, query);
-        var features = await _dataAccess.ExecuteSelectQueryAsync(selectQuery, query, layerId, cancellationToken).ConfigureAwait(false);
+        var features = query.Limit is <= 0
+            ? ImmutableArray<Feature>.Empty
+            : await _dataAccess.ExecuteSelectQueryAsync(selectQuery, query, layerId, cancellationToken).ConfigureAwait(false);
 
-        var hasMore = false;
-        if (query.Limit.HasValue && query.Limit.Value > 0)
-        {
-            hasMore = FeatureQueryPageTotals.HasMoreAfterPage(totalCount, query.Offset, features.Length);
-        }
+        var hasMore = query.Limit.HasValue
+            && FeatureQueryPageTotals.HasMoreAfterPage(totalCount, query.Offset, features.Length);
 
         return QueryResult<Feature>.Create(totalCount, features, hasMore);
     }

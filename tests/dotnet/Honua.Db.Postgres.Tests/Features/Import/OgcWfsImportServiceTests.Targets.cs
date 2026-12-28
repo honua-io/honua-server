@@ -105,6 +105,31 @@ public sealed partial class OgcWfsImportServiceTests
     }
 
     [Fact]
+    public async Task ImportFeaturesAsync_OverwriteUnrecordedExistingDefaultTable_EmitsWarning()
+    {
+        await using var schema = await CreateTemporarySchemaAsync("wfs_unrecorded");
+        var inventory = WithFeatureTypes("demo:roads");
+        var first = await ImportAsync(inventory, NamedPoint("first"), RequestInto(schema.Name));
+        var table = TableOf(first, "demo:roads");
+        await using (var connection = await fixture.GetConnectionAsync())
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"DELETE FROM {ImportSourceScopes.QualifiedTable(schema.Name)} WHERE table_name = @table";
+            command.Parameters.AddWithValue("table", table);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var replaced = await ImportAsync(
+            inventory,
+            NamedPoint("second"),
+            RequestInto(schema.Name) with { ServiceUrl = "https://other.example/services/wfs", OverwriteExisting = true });
+
+        replaced.Success.Should().BeTrue(replaced.ErrorMessage);
+        replaced.FeatureTypes.Single().Warnings.Should().Contain(
+            warning => warning.Contains("no recorded source service", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ImportFeaturesAsync_ServiceMovedToANewAddress_ContinuesItsTable()
     {
         await using var schema = await CreateTemporarySchemaAsync("wfs_moved");

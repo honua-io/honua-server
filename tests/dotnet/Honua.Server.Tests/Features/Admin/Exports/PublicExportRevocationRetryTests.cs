@@ -8,7 +8,6 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Features.Admin.Exports;
 
-[Collection("Unit")]
 public sealed class PublicExportRevocationRetryTests
 {
     [UnitTest]

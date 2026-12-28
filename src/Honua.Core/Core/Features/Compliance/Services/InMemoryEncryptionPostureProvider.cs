@@ -158,7 +158,7 @@ public sealed partial class InMemoryEncryptionPostureProvider
                 Action = "encryption.key.rotate",
                 Outcome = AuditOutcome.Success,
                 CorrelationId = $"rotate-{next}",
-                Details = $"{{\"previousVersion\":{previous},\"newVersion\":{next}}}",
+                Details = $"{{\"previousVersion\":{previous},\"newVersion\":{next},\"postureOnly\":true,\"cipherMaterialRotated\":false}}",
             }, auditCts.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)

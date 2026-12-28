@@ -267,17 +267,12 @@ internal sealed class FileSystemGeoprocessingOutputObjectStore : IGeoprocessingO
             return false;
         }
 
-        // Refresh atomically: a truncate-then-write (FileMode.Create) leaves a window
-        // where a concurrent sweeper reads an empty/partial sidecar. Writing a sibling
-        // temp file and moving it into place means the sidecar is always either the
-        // old complete lease or the new complete lease.
-        var expiry = DateTimeOffset.UtcNow.Add(duration);
+        // Atomic sibling rename avoids a torn sidecar; monotonic expiry keeps longer concurrent leases intact.
         var leasePath = path + ReadLeaseSuffix;
+        var existing = await GeoprocessingReadLeaseExpiry.TryReadFileTextAsync(leasePath, cancellationToken).ConfigureAwait(false);
+        var expiryText = GeoprocessingReadLeaseExpiry.MonotonicExpiryTicks(existing, DateTimeOffset.UtcNow.Add(duration));
         var tempPath = leasePath + "." + Guid.NewGuid().ToString("N");
-        await File.WriteAllTextAsync(
-            tempPath,
-            expiry.UtcTicks.ToString(CultureInfo.InvariantCulture),
-            cancellationToken).ConfigureAwait(false);
+        await File.WriteAllTextAsync(tempPath, expiryText, cancellationToken).ConfigureAwait(false);
         File.Move(tempPath, leasePath, overwrite: true);
         return true;
     }

@@ -34,11 +34,12 @@ public static class ContingentValueValidator
             return ContingentValueValidationResult.Valid;
         }
 
+        var normalized = AttributeRuleEngine.EnsureCaseInsensitive(attributes);
         var subtypeField = resource.Subtypes?.SubtypeField;
         object? subtypeValue = null;
         if (!string.IsNullOrEmpty(subtypeField))
         {
-            attributes.TryGetValue(subtypeField, out subtypeValue);
+            normalized.TryGetValue(subtypeField, out subtypeValue);
         }
 
         List<ContingentValueViolation>? violations = null;
@@ -63,7 +64,7 @@ public static class ContingentValueValidator
                 }
 
                 hadCandidate = true;
-                if (CombinationMatches(group, combination, attributes))
+                if (CombinationMatches(group, combination, normalized))
                 {
                     matchedAny = true;
                     break;
@@ -140,7 +141,7 @@ public static class ContingentValueValidator
             case JsonValueKind.False:
                 return value is bool b2 && !b2;
             case JsonValueKind.String:
-                return string.Equals(
+                return value is not null && string.Equals(
                     Convert.ToString(value, CultureInfo.InvariantCulture),
                     element.GetString(),
                     StringComparison.Ordinal);

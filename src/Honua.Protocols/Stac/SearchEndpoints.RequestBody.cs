@@ -34,6 +34,13 @@ internal static partial class SearchEndpoints
 
     private static async Task<(StacSearchRequest? Request, IResult? Error)> ReadSearchBodyAsync(HttpContext context)
     {
+        if (!context.Request.HasJsonContentType())
+        {
+            return (null, StandardErrorHelpers.CreateUnsupportedMediaType(
+                context,
+                "STAC search POST requests must use Content-Type 'application/json'."));
+        }
+
         try
         {
             var request = await context.Request.ReadFromJsonAsync(

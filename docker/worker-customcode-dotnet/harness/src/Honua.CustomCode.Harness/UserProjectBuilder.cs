@@ -23,7 +23,10 @@ public sealed record UserBuildResult(string ProjectPath, string OutputDirectory)
 /// </summary>
 public sealed class UserProjectBuilder
 {
+    internal static readonly TimeSpan DefaultBuildTimeout = TimeSpan.FromMinutes(5);
+
     private readonly Func<IReadOnlyList<string>, string?, ProcessResult> _runner;
+    private readonly TimeSpan _buildTimeout;
 
     // The image's warm NuGet package folder, the user build's only package source.
     internal static string WarmPackageSource { get; } =
@@ -35,8 +38,21 @@ public sealed class UserProjectBuilder
     /// <summary>Creates a project builder.</summary>
     /// <param name="dotnetRunner">An injectable <c>dotnet</c> runner (for tests); defaults to invoking the real SDK.</param>
     public UserProjectBuilder(Func<IReadOnlyList<string>, string?, ProcessResult>? dotnetRunner = null)
+        : this(dotnetRunner, DefaultBuildTimeout)
     {
-        _runner = dotnetRunner ?? RunDotnet;
+    }
+
+    internal UserProjectBuilder(
+        Func<IReadOnlyList<string>, string?, ProcessResult>? dotnetRunner,
+        TimeSpan buildTimeout)
+    {
+        if (buildTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(buildTimeout), "buildTimeout must be positive.");
+        }
+
+        _buildTimeout = buildTimeout;
+        _runner = dotnetRunner ?? ((args, cwd) => RunDotnet(args, cwd, _buildTimeout));
     }
 
     /// <summary>
@@ -51,57 +67,9 @@ public sealed class UserProjectBuilder
     /// <exception cref="UserBuildException">On a path-escape, a missing project, or a failed build.</exception>
     public UserBuildResult Build(string sourceRoot, string depsManifest, string outputDirectory)
     {
-        // Reject a rooted/absolute manifest path up front: Path.Combine silently drops
-        // the source root when the second argument is already absolute, which would
-        // otherwise let a job-supplied deps_manifest point anywhere on disk.
-        if (Path.IsPathRooted(depsManifest))
-        {
-            throw new UserBuildException($"deps_manifest '{depsManifest}' must be relative to the source root.");
-        }
-
-        var root = Path.GetFullPath(sourceRoot);
-        // False positive: the IsPathRooted check immediately above rejects any
-        // absolute depsManifest before it reaches this combine.
-        var project = Path.GetFullPath(Path.Join(root, depsManifest));
-
-        // Defense-in-depth: the project must stay within the cloned source root.
-        var rootWithSep = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-        if (!project.StartsWith(rootWithSep, StringComparison.Ordinal))
-        {
-            throw new UserBuildException($"deps_manifest '{depsManifest}' escapes the source root.");
-        }
-
-        if (!File.Exists(project))
-        {
-            throw new UserBuildException($"deps_manifest project not found: {project}");
-        }
-
+        var (root, project) = ResolveAndValidateProject(sourceRoot, depsManifest);
         Directory.CreateDirectory(outputDirectory);
-
-        // Package restore uses only the warm cache baked into the image: --source overrides any
-        // nuget.config in the user's repository, and the empty properties override feeds a user
-        // project adds itself. A tool that needs another package gets it from a wider cache, not
-        // the network. (Build targets can still run commands, so egress policy remains the
-        // network control.)
-        var args = new List<string>
-        {
-            "build",
-            project,
-            "--configuration", "Release",
-            "--nologo",
-            "--source", WarmPackageSource,
-            "-p:RestoreIgnoreFailedSources=false",
-            "-p:RestoreAdditionalProjectSources=",
-            "-p:RestoreAdditionalProjectFallbackFolders=",
-            "--output", outputDirectory,
-            "-p:TreatWarningsAsErrors=false",
-            "-p:NuGetAudit=false",
-        };
-        if (File.Exists(OfflineNuGetConfigPath))
-        {
-            args.Add($"-p:RestoreConfigFile={OfflineNuGetConfigPath}");
-        }
-
+        var args = BuildDotnetArguments(project, outputDirectory);
         var result = _runner(args, root);
         if (result.ExitCode != 0)
         {
@@ -117,7 +85,72 @@ public sealed class UserProjectBuilder
         return new UserBuildResult(project, outputDirectory);
     }
 
-    private static ProcessResult RunDotnet(IReadOnlyList<string> args, string? cwd)
+    private static (string Root, string Project) ResolveAndValidateProject(string sourceRoot, string depsManifest)
+    {
+        if (Path.IsPathRooted(depsManifest))
+        {
+            throw new UserBuildException($"deps_manifest '{depsManifest}' must be relative to the source root.");
+        }
+
+        var root = Path.GetFullPath(sourceRoot);
+        var project = Path.GetFullPath(Path.Join(root, depsManifest));
+        var rootWithSep = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        if (!project.StartsWith(rootWithSep, StringComparison.Ordinal))
+        {
+            throw new UserBuildException($"deps_manifest '{depsManifest}' escapes the source root.");
+        }
+
+        if (!File.Exists(project))
+        {
+            throw new UserBuildException($"deps_manifest project not found: {project}");
+        }
+
+        RejectSymlinkTraversal(root, project, depsManifest);
+        return (root, project);
+    }
+
+    private static void RejectSymlinkTraversal(string root, string project, string depsManifest)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var candidate = project;
+        while (!string.Equals(candidate, root, comparison))
+        {
+            if (LaunchSandbox.IsReparsePoint(candidate))
+            {
+                throw new UserBuildException($"deps_manifest '{depsManifest}' cannot be or traverse a symbolic link.");
+            }
+
+            candidate = Path.GetDirectoryName(candidate)
+                ?? throw new UserBuildException($"deps_manifest '{depsManifest}' escapes the source root.");
+        }
+    }
+
+    private static List<string> BuildDotnetArguments(string project, string outputDirectory)
+    {
+        var args = new List<string>
+        {
+            "build",
+            project,
+            "--configuration", "Release",
+            "--nologo",
+            "--disable-build-servers",
+            "--source", WarmPackageSource,
+            "-p:RestoreIgnoreFailedSources=false",
+            "-p:RestoreAdditionalProjectSources=",
+            "-p:RestoreAdditionalProjectFallbackFolders=",
+            "--output", outputDirectory,
+            "-p:TreatWarningsAsErrors=false",
+            "-p:NuGetAudit=false",
+        };
+        if (File.Exists(OfflineNuGetConfigPath))
+        {
+            args.Add($"-p:RestoreConfigFile={OfflineNuGetConfigPath}");
+        }
+
+        return args;
+    }
+
+    private static ProcessResult RunDotnet(IReadOnlyList<string> args, string? cwd, TimeSpan timeout)
     {
         var psi = new ProcessStartInfo("dotnet")
         {
@@ -135,7 +168,32 @@ public sealed class UserProjectBuilder
         EnsureWritableCliHome(psi, cwd);
         using var process = Process.Start(psi)
             ?? throw new UserBuildException("failed to start dotnet.");
-        return SourceFetch.DrainAndWait(process);
+        return DrainAndWaitForBuild(process, timeout);
+    }
+
+    internal static ProcessResult DrainAndWaitForBuild(Process process, TimeSpan timeout)
+    {
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        var waitMs = (int)Math.Min(int.MaxValue, Math.Max(1, timeout.TotalMilliseconds));
+        if (!process.WaitForExit(waitMs))
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(5000);
+            }
+            catch (InvalidOperationException)
+            {
+                // Process exited concurrently.
+            }
+
+            throw new UserBuildException($"dotnet build timed out after {timeout.TotalSeconds:0.#}s.");
+        }
+
+        process.WaitForExit();
+        Task.WaitAll(stdoutTask, stderrTask);
+        return new ProcessResult(process.ExitCode, stdoutTask.GetAwaiter().GetResult(), stderrTask.GetAwaiter().GetResult());
     }
 
     // The build runs the user's MSBuild targets before the harness scrubs its own environment,

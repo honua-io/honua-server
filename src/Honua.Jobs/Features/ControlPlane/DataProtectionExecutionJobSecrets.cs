@@ -29,6 +29,7 @@ internal sealed class DataProtectionExecutionJobSecrets : IExecutionJobSecretPro
     }
 
     private const string Purpose = "Honua.ExecutionJobs.Secrets";
+    private const string ScopedPurpose = "Honua.ExecutionJobs.Secrets.v2";
     private const string SealPurpose = "Honua.ExecutionJobs.SubmitterSeal.v1";
 
     public string Protect(string value)
@@ -43,6 +44,39 @@ internal sealed class DataProtectionExecutionJobSecrets : IExecutionJobSecretPro
 
         return _protector.Value.Unprotect(stored[Marker.Length..]);
     }
+
+    public string Protect(string operationId, string parameterName, string value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(parameterName);
+        return Marker + CreateScopedProtector(operationId, parameterName).Protect(value);
+    }
+
+    public string Unprotect(string operationId, string parameterName, string stored)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(parameterName);
+        if (!stored.StartsWith(Marker, StringComparison.Ordinal))
+        {
+            throw new CryptographicException("The job credential envelope is invalid.");
+        }
+
+        var payload = stored[Marker.Length..];
+        try
+        {
+            return CreateScopedProtector(operationId, parameterName).Unprotect(payload);
+        }
+        catch (CryptographicException)
+        {
+            // Safe backward-compat read fallback for pre-upgrade rows protected under the static v1 purpose.
+            // Scoped v2 ciphertexts use a distinct derived purpose chain and cannot be unwrapped by the v1
+            // protector or by any mismatched (operationId, parameterName) pair.
+            return _protector.Value.Unprotect(payload);
+        }
+    }
+
+    private IDataProtector CreateScopedProtector(string operationId, string parameterName)
+        => _protector.Value.CreateProtector(ScopedPurpose, operationId, parameterName);
 
     public string Seal(string digest) => Marker + _sealer.Value.Protect(digest);
 

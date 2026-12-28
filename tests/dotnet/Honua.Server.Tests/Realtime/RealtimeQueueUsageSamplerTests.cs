@@ -9,7 +9,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Realtime;
 
-[Collection("Unit")]
 public sealed class RealtimeQueueUsageSamplerTests
 {
     [UnitTest]

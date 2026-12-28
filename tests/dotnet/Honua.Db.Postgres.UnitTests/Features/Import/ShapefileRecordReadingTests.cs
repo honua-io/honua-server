@@ -74,6 +74,35 @@ public sealed class ShapefileRecordReadingTests
         features[3].Should().BeOfType<UnreadableSourceFeature>().Which.Reason.Should().Contain("AREA");
     }
 
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public void FieldsWithCommas_WhenCancelled_ThrowsOperationCanceledException()
+    {
+        var shapefile = ShapefileTestFiles.Points(4);
+        shapefile.Fields.Add(("AREA", 'N', 12, 2));
+        for (var i = 0; i < shapefile.Rows.Count; i++)
+        {
+            shapefile.Rows[i] = [shapefile.Rows[i][0], "1.50"];
+        }
+
+        var shpPath = ShapefileTestFiles.WriteToDirectory(shapefile.Build());
+        try
+        {
+            var dbfPath = Path.ChangeExtension(shpPath, ".dbf");
+            var structure = DbfStructure.Read(dbfPath, System.Text.Encoding.UTF8);
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            var act = () => structure.FieldsWithCommas(dbfPath, cts.Token);
+
+            act.Should().Throw<OperationCanceledException>();
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(shpPath)!, recursive: true);
+        }
+    }
+
     private static ShapefileTestFiles Polygons(params (double X, double Y)[][] polygons)
     {
         var shapefile = new ShapefileTestFiles { ShapeType = 5 };

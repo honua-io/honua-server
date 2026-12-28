@@ -39,6 +39,9 @@ public sealed partial class McpPlatformOpsReaderTests
 
         var first = await reader.ProposeFindingAsync(CreatePrincipal(), argument, CancellationToken.None);
         var firstInvocation = gateway.LastRequest!.OperationInstanceId!;
+        // The recording gateway does not run PersistCanonicalApprovalAsync, so advance past Accepted as OperationGateway does.
+        var pending = await instances.GetAsync(firstInvocation);
+        await instances.SetAsync(pending! with { Status = OperationHandleStatus.RequiresApproval });
         var whilePending = await reader.ProposeFindingAsync(CreatePrincipal(), argument, CancellationToken.None);
         var pendingInvocation = gateway.LastRequest!.OperationInstanceId;
         var finished = await instances.GetAsync(firstInvocation);
@@ -52,6 +55,33 @@ public sealed partial class McpPlatformOpsReaderTests
         gateway.LastRequest!.OperationInstanceId.Should().NotBe(firstInvocation, "a finished invocation is renewed");
         gateway.ProposalCalls.Should().Be(3);
         (await instances.GetAsync(firstInvocation))!.OperationId.Should().Be("control-plane.deploy");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ProposeFinding_RetryWhileAcceptanceInFlight_ReturnsFailureWithoutRenewing()
+    {
+        var source = Substitute.For<IOpsFindingsEvidenceSource>();
+        source.EvaluateWithEvidenceAsync(Arg.Any<CancellationToken>()).Returns(
+            DeploymentFindingFixture("complete", "Apply the declared revision; 3 replicas lag."),
+            DeploymentFindingFixture("complete", "Apply the declared revision; 4 replicas lag."));
+        var auditLog = Substitute.For<IAuditLog>();
+        auditLog.RecordAsync(Arg.Any<AuditEvent>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult<string?>("audit-finding"));
+        var instances = new VolatileOperationInstanceStore();
+        var gateway = FindingGateway();
+        using var services = FindingServices(gateway, source, new OperationEnvelopeFactory(instances, auditLog, TimeProvider.System));
+        var reader = CreateReader(services: services);
+        var argument = new McpProposeFindingArgument { FindingId = "deployment-fixture", CandidateId = "serving-us-west" };
+
+        var first = await reader.ProposeFindingAsync(CreatePrincipal(), argument, CancellationToken.None);
+        var firstInvocation = gateway.LastRequest!.OperationInstanceId!;
+        var concurrent = await reader.ProposeFindingAsync(CreatePrincipal(), argument, CancellationToken.None);
+
+        first.RequiresApproval.Should().BeTrue(first.Message);
+        concurrent.Outcome.Should().Be("Failed");
+        concurrent.RequiresApproval.Should().BeFalse();
+        gateway.ProposalCalls.Should().Be(1);
+        (await instances.GetAsync(firstInvocation))!.Status.Should().Be(OperationHandleStatus.Accepted);
     }
 
     private static ServiceProvider FindingServices(

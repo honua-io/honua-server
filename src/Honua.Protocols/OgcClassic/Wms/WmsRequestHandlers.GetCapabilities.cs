@@ -187,58 +187,6 @@ internal static partial class WmsRequestHandlers
         return dict;
     }
 
-    private static async Task<Dictionary<int, (int Width, int Height)>> PrefetchLegendDimensionsAsync(
-        HttpContext context,
-        IReadOnlyList<WmsLayer> layers,
-        CancellationToken cancellationToken)
-    {
-        var styleCatalog = context.RequestServices.GetService<ILayerStyleCatalog>();
-        if (styleCatalog is null || layers.Count == 0)
-        {
-            return [];
-        }
-
-        // Fan out like the temporal prefetch above: each style lookup opens its own
-        // connection, so the per-layer capabilities loop does not pay a sequential
-        // round-trip per layer.
-        var candidates = layers
-            .Where(static layer => !OgcClassicRasterSupport.IsRasterResource(layer.Resource) && OgcClassicRasterSupport.ResourceHasGeometry(layer.Resource))
-            .ToArray();
-        if (candidates.Length == 0)
-        {
-            return [];
-        }
-
-        var styleSources = new RasterStyleSources(
-            styleCatalog, context.RequestServices.GetService<IGeoServicesStyleConverter>());
-        var plans = await RequestFanOut.SelectAsync(
-            candidates,
-            (layer, layerCancellation) =>
-                GetRasterStylePlanAsync(styleSources, layer.Resource, layer.StorageLayerId, layerCancellation),
-            cancellationToken).ConfigureAwait(false);
-
-        var dimensions = new Dictionary<int, (int Width, int Height)>();
-        for (var i = 0; i < candidates.Length; i++)
-        {
-            if (!SupportsLegend(plans[i]))
-            {
-                continue;
-            }
-
-            var layer = candidates[i];
-            var (entries, _) = BuildLegendEntries(
-                plans[i],
-                GetWmsLayerDisplayName(layer),
-                RenderZoom.NotDerivable("the GetLegendGraphic request supplied no SCALE"));
-            dimensions[layer.StorageLayerId] = LegendImageComposer.Measure(
-                entries,
-                DefaultLegendSwatchWidth,
-                DefaultLegendSwatchHeight);
-        }
-
-        return dimensions;
-    }
-
     private static async Task<MetadataV2TemporalRange?> ResolveTemporalRangeSafeAsync(
         HttpContext context,
         WmsLayer layer,
