@@ -612,6 +612,13 @@ internal static partial class FeatureServerEndpoints
                     inSr, parsedGeometry.SpatialReference, cancellationToken);
                 if (!inputSrid.HasValue)
                 {
+                    if (!string.IsNullOrWhiteSpace(inSr) || parsedGeometry.SpatialReference is not null)
+                    {
+                        return (null, StandardErrorHelpers.CreateBadRequest(context,
+                            "Invalid input spatial reference",
+                            ["Spatial reference must specify a valid wkid or latestWkid."]));
+                    }
+
                     inputSrid = resource.ReadSrid();
                 }
 

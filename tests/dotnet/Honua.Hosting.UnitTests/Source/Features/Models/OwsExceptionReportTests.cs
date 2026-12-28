@@ -75,6 +75,28 @@ public sealed class OwsExceptionReportTests
     }
 
     [UnitTest]
+    public void Build_Wfs11WithSchema_MatchesOws10Version100()
+    {
+        var xml = OwsExceptionReport.Build(
+            OwsExceptionEnvelope.Ows10WithSchema,
+            new OwsExceptionPayload("InvalidParameterValue", "Bad <filter> & \"quote\"")
+            {
+                Locator = "filter"
+            });
+
+        var doc = XDocument.Parse(xml);
+        XNamespace ows = "http://www.opengis.net/ows";
+        doc.Root!.Name.Should().Be(ows + "ExceptionReport");
+        doc.Root.Attribute("version")!.Value.Should().Be("1.0.0");
+        doc.Root.Attribute(Xsi + "schemaLocation")!.Value
+            .Should().Be("http://www.opengis.net/ows http://schemas.opengis.net/ows/1.0.0/owsExceptionReport.xsd");
+        var ex = doc.Root.Element(ows + "Exception")!;
+        ex.Attribute("exceptionCode")!.Value.Should().Be("InvalidParameterValue");
+        ex.Attribute("locator")!.Value.Should().Be("filter");
+        ex.Element(ows + "ExceptionText")!.Value.Should().Be("Bad <filter> & \"quote\"");
+    }
+
+    [UnitTest]
     public async Task CreateXmlResult_SetsApplicationXmlAndStatusCode()
     {
         await using var services = new ServiceCollection().AddLogging().BuildServiceProvider();

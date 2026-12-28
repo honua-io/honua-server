@@ -58,6 +58,7 @@ class Suite(NamedTuple):
     scenarios: dict[str, Any]
     sdks: dict[str, Any]
     gaps: list[dict[str, Any]]
+    gp_matrix: dict[str, Any] | None = None
 
 
 def can_occur(scenario: dict[str, Any], values: dict[str, Any]) -> bool:

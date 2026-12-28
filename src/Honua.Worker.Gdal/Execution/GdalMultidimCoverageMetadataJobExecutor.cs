@@ -1,12 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Raster.Multidimensional.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -56,18 +56,18 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         if (!GdalJobInputReader.TryGetInput(parameters, "provider", out var providerRaw) ||
             !Enum.TryParse<CloudStorageProvider>(providerRaw, ignoreCase: true, out var provider))
         {
-            return JobExecutionResult.InvalidInput(
+            return InvalidCoverageInput(
                 "Invalid coverage inputs: 'provider' must be one of Local, AwsS3, AzureBlob.");
         }
 
         if (!GdalJobInputReader.TryGetInput(parameters, "bucket", out var bucket) || string.IsNullOrWhiteSpace(bucket))
         {
-            return JobExecutionResult.InvalidInput("Invalid coverage inputs: missing required input 'bucket'.");
+            return InvalidCoverageInput("Invalid coverage inputs: missing required input 'bucket'.");
         }
 
         if (!GdalJobInputReader.TryGetInput(parameters, "objectKey", out var objectKey) || string.IsNullOrWhiteSpace(objectKey))
         {
-            return JobExecutionResult.InvalidInput("Invalid coverage inputs: missing required input 'objectKey'.");
+            return InvalidCoverageInput("Invalid coverage inputs: missing required input 'objectKey'.");
         }
 
         var opts = options.CurrentValue;
@@ -76,20 +76,20 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
             || objectKey.Contains('\\')
             || !RasterDescriptorChecks.IsSafeObjectStoreKey(normalizedKey))
         {
-            return JobExecutionResult.InvalidInput("Invalid coverage inputs: 'objectKey' failed safety validation.");
+            return InvalidCoverageInput("Invalid coverage inputs: 'objectKey' failed safety validation.");
         }
 
         if (provider != CloudStorageProvider.Local)
         {
             if (!RasterDescriptorChecks.IsOpaqueReference(bucket))
             {
-                return JobExecutionResult.InvalidInput("Invalid coverage inputs: 'bucket' failed safety validation.");
+                return InvalidCoverageInput("Invalid coverage inputs: 'bucket' failed safety validation.");
             }
 
             if (opts.AllowedCoverageBuckets.Count == 0
                 || !opts.AllowedCoverageBuckets.Contains(bucket, StringComparer.Ordinal))
             {
-                return JobExecutionResult.InvalidInput(opts.AllowedCoverageBuckets.Count == 0
+                return InvalidCoverageInput(opts.AllowedCoverageBuckets.Count == 0
                     ? "Invalid coverage inputs: remote coverage access requires AllowedCoverageBuckets to be configured."
                     : "Invalid coverage inputs: 'bucket' is not in the configured AllowedCoverageBuckets allowlist.");
             }
@@ -107,7 +107,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
         {
             Log.InvalidCoveragePath(logger, job.OperationId, ex.GetType().Name);
-            return JobExecutionResult.InvalidInput(
+            return InvalidCoverageInput(
                 "Invalid coverage inputs: the requested coverage location is invalid or unsupported.");
         }
 
@@ -134,26 +134,38 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 Log.ToolTimedOut(logger, job.OperationId, opts.ToolTimeout);
-                return JobExecutionResult.Failed($"gdalmdiminfo timed out after {opts.ToolTimeout}.");
+                return JobExecutionResult.Failed($"gdalmdiminfo timed out after {opts.ToolTimeout}.") with
+                {
+                    ErrorCode = MultidimensionalCoverageProblemCodes.ScanTimeout,
+                };
             }
 
             if (!result.Succeeded)
             {
                 Log.ToolFailed(logger, job.OperationId, result.ExitCode, GdalErrorSanitizer.TruncateForLog(result.StandardError));
+                var errorCode = ClassifyMdimInfoFailureCode(result.StandardError);
                 return JobExecutionResult.Failed(
-                    $"gdalmdiminfo exited with code {result.ExitCode}: {GdalErrorSanitizer.Sanitize(result.StandardError, workspace)}");
+                    $"gdalmdiminfo exited with code {result.ExitCode}: {GdalErrorSanitizer.Sanitize(result.StandardError, workspace)}") with
+                {
+                    ErrorCode = errorCode,
+                    IsRetryable = errorCode != MultidimensionalCoverageProblemCodes.ScanUnrecognizedFormat,
+                };
             }
 
             if (string.IsNullOrWhiteSpace(result.StandardOutput))
             {
                 return JobExecutionResult.Failed(
-                    "gdalmdiminfo reported success but produced no output; verify the source is a readable multidimensional dataset.");
+                    "gdalmdiminfo reported success but produced no output; verify the source is a readable multidimensional dataset.") with
+                {
+                    ErrorCode = MultidimensionalCoverageProblemCodes.UnsupportedLayout,
+                    IsRetryable = false,
+                };
             }
 
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(70, "Converting to Zarr", cancellationToken).ConfigureAwait(false);
 
-            var (yAxisAscending, zarrRootPath, vsiOut) = await ReadYAxisAndConvertAsync(
+            var conversion = await ReadYAxisAndConvertAsync(
                 new ConvertStageRequest
                 {
                     OperationId = job.OperationId,
@@ -169,25 +181,18 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
                 },
                 linked.Token).ConfigureAwait(false);
 
-            // The conversion's own trust ended when it returned, and the coordinate read below
-            // opens the same derived store.
-            using var derivedStoreScope = GdalRemoteInputScope.Trust(vsiOut);
+            using var derivedStoreScope = GdalRemoteInputScope.Trust(conversion.VsiOut);
 
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(80, "Reading coverage extent", cancellationToken).ConfigureAwait(false);
 
-            // Coordinate enrichment must not open the source with the classic netCDF
-            // driver. Prefer gdalinfo on the derived Zarr, including the multidimensional
-            // array subdataset the classic API exposes for a 3D+ store. If that is
-            // unavailable, copy the bytes to local scratch and read them there — a
-            // local NetCDF does not need userfaultfd.
             var (infoJson, enrichmentWarning) = await ReadCoordinatesAsync(
                 new CoordinateReadRequest
                 {
                     Runner = runner,
                     Context = context,
                     SourcePath = vsiPath,
-                    ZarrPath = zarrRootPath is null ? null : vsiOut,
+                    ZarrPath = conversion.ZarrRootPath is null ? null : conversion.VsiOut,
                     MdimJson = result.StandardOutput,
                     Workspace = workspace,
                     MaxRemoteScratchCopyBytes = opts.MaxRemoteScratchCopyBytes,
@@ -196,37 +201,28 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
                 linked.Token).ConfigureAwait(false);
             if (enrichmentWarning is not null)
             {
-                Log.EnrichmentFailed(logger, job.OperationId, enrichmentWarning);
-                await context.AppendLogAsync(
-                    new ExecutionLogEntry
+                await ReportEnrichmentWarningAsync(context, (job.OperationId, enrichmentWarning), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            return await PublishCombinedArtifactAsync(
+                context,
+                new PublishArtifactRequest
+                {
+                    OperationId = job.OperationId,
+                    Provider = provider,
+                    MaxArtifactBytes = opts.MaxArtifactBytes,
+                    EnrichmentWarning = enrichmentWarning,
+                    Artifact = new CombinedArtifactInput
                     {
-                        Timestamp = DateTimeOffset.UtcNow,
-                        Level = ExecutionLogLevel.Warning,
-                        Message = enrichmentWarning,
-                        Phase = "Reading coverage extent",
+                        MdimJson = result.StandardOutput,
+                        InfoJson = infoJson,
+                        ZarrRootPath = conversion.ZarrRootPath,
+                        YAxisAscending = conversion.YAxisAscending,
+                        ZarrError = conversion.ZarrError,
                     },
-                    cancellationToken).ConfigureAwait(false);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            await context.ReportProgressAsync(85, "Publishing coverage metadata", cancellationToken).ConfigureAwait(false);
-
-            var payload = Encoding.UTF8.GetBytes(BuildCombinedArtifact(result.StandardOutput, infoJson, zarrRootPath, yAxisAscending));
-            if (payload.Length > opts.MaxArtifactBytes)
-            {
-                Log.ArtifactTooLarge(logger, job.OperationId, payload.Length, opts.MaxArtifactBytes);
-                return JobExecutionResult.Failed(
-                    $"Coverage metadata size {payload.Length} bytes exceeds configured MaxArtifactBytes={opts.MaxArtifactBytes}.");
-            }
-
-            var artifactUri = GdalDataUri.Build(MetadataContentType, payload);
-            await context.PublishArtifactAsync(artifactUri, cancellationToken).ConfigureAwait(false);
-            await context.ReportProgressAsync(100, "Coverage metadata completed", cancellationToken).ConfigureAwait(false);
-
-            Log.MetadataCompleted(logger, job.OperationId, provider.ToString(), payload.Length);
-            return enrichmentWarning is null
-                ? JobExecutionResult.Succeeded()
-                : JobExecutionResult.Succeeded([enrichmentWarning]);
+                },
+                cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -715,51 +711,6 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         var lastDot = trimmed.LastIndexOf('.');
         var stem = lastDot > lastSlash ? trimmed[..lastDot] : trimmed;
         return stem + ".zarr";
-    }
-
-    private static string BuildCombinedArtifact(string mdimJson, string? infoJson, string? zarrRootPath, bool? yAxisAscending)
-    {
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream))
-        {
-            writer.WriteStartObject();
-
-            writer.WritePropertyName("mdiminfo");
-            using (var mdim = JsonDocument.Parse(mdimJson))
-            {
-                mdim.RootElement.WriteTo(writer);
-            }
-
-            if (!string.IsNullOrWhiteSpace(infoJson))
-            {
-                try
-                {
-                    using var info = JsonDocument.Parse(infoJson);
-                    writer.WritePropertyName("info");
-                    info.RootElement.WriteTo(writer);
-                }
-                catch (JsonException)
-                {
-                    // gdalinfo emitted non-JSON; skip enrichment payload.
-                }
-            }
-
-            if (yAxisAscending is { } ascending)
-            {
-                writer.WriteBoolean("yAxisAscending", ascending);
-            }
-
-            if (!string.IsNullOrWhiteSpace(zarrRootPath))
-            {
-                writer.WriteStartObject("zarr");
-                writer.WriteString("rootPath", zarrRootPath);
-                writer.WriteEndObject();
-            }
-
-            writer.WriteEndObject();
-        }
-
-        return Encoding.UTF8.GetString(stream.ToArray());
     }
 
     private static partial class Log

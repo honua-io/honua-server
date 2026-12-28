@@ -169,6 +169,7 @@ public sealed class GeocodingEntitlementGateTests
             $"/rest/services/GeocodeServer/geocodeAddresses?records={Uri.EscapeDataString(records)}&f=json");
 
         await response.AssertGeoServicesErrorAsync(402);
+        Assert.Contains("geocoding.batch", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
     [IntegrationTest]
@@ -205,6 +206,9 @@ public sealed class GeocodingEntitlementGateTests
         using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.True(payload.RootElement.TryGetProperty("locations", out var locations));
         Assert.Equal(1, locations.GetArrayLength());
+        Assert.Equal("1600 Pennsylvania Ave NW", locations[0].GetProperty("address").GetString());
+        Assert.Equal(-77.03655, locations[0].GetProperty("location").GetProperty("x").GetDouble(), 5);
+        Assert.Equal(38.89768, locations[0].GetProperty("location").GetProperty("y").GetDouble(), 5);
     }
 
     [IntegrationTest]
@@ -222,7 +226,11 @@ public sealed class GeocodingEntitlementGateTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        Assert.True(payload.RootElement.GetProperty("candidates").GetArrayLength() > 0);
+        var candidates = payload.RootElement.GetProperty("candidates");
+        Assert.Equal(1, candidates.GetArrayLength());
+        Assert.Equal("1600 Pennsylvania Ave NW", candidates[0].GetProperty("address").GetString());
+        Assert.Equal(-77.03655, candidates[0].GetProperty("location").GetProperty("x").GetDouble(), 5);
+        Assert.Equal(38.89768, candidates[0].GetProperty("location").GetProperty("y").GetDouble(), 5);
     }
 
     [IntegrationTest]
@@ -238,7 +246,10 @@ public sealed class GeocodingEntitlementGateTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        Assert.True(payload.RootElement.TryGetProperty("address", out _));
+        Assert.True(payload.RootElement.TryGetProperty("address", out var address));
+        Assert.Equal("1600 Pennsylvania Ave NW", address.GetProperty("Match_addr").GetString());
+        Assert.Equal(-77.03655, payload.RootElement.GetProperty("location").GetProperty("x").GetDouble(), 5);
+        Assert.Equal(38.89768, payload.RootElement.GetProperty("location").GetProperty("y").GetDouble(), 5);
     }
 
     [IntegrationTest]

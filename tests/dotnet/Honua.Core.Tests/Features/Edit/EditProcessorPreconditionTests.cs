@@ -8,6 +8,7 @@ using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Attributes;
+using Honua.Tests.Telemetry;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Core.Tests.Features.Edit;
@@ -157,23 +158,35 @@ public sealed class EditProcessorPreconditionTests
     public void ToFeatureEditBatch_EmitsActivitySpan()
     {
         // Feature-write validation, optimization and conversion emit a telemetry span.
-        var activities = new List<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = static source => source.Name == "Honua.Core.Edit",
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activities.Add,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var capture = new ActivityCapture("Honua.Core.Edit");
 
         var request = UnifiedEditRequest.WithUpdates(
             ImmutableArray.Create(EditFeature.ForUpdate(5, null, ImmutableDictionary<string, object?>.Empty)));
 
         CreateProcessor().ToFeatureEditBatch(request, Resource);
 
-        activities.Should().ContainSingle(activity =>
-            activity.OperationName == "edit.tofeaturebatch" &&
-            activity.TagObjects.Any(tag => tag.Key == "honua.resource.id"));
+        var activity = capture.SingleActivity("edit.tofeaturebatch");
+        activity.TagObjects.Should().Contain(tag => tag.Key == "honua.resource.id");
+    }
+
+    [UnitTest]
+    public void ToFeatureEditBatch_ParallelForeignInvocation_DoesNotContaminateCapturedSpan()
+    {
+        using var capture = new ActivityCapture("Honua.Core.Edit");
+        var request = UnifiedEditRequest.WithUpdates(
+            ImmutableArray.Create(EditFeature.ForUpdate(5, null, ImmutableDictionary<string, object?>.Empty)));
+
+        using (ActivityCapture.StartIndependentParent())
+        {
+            CreateProcessor().ToFeatureEditBatch(request, Resource);
+        }
+
+        capture.Activities.Should().BeEmpty();
+
+        CreateProcessor().ToFeatureEditBatch(request, Resource);
+
+        var activity = capture.SingleActivity("edit.tofeaturebatch");
+        activity.TagObjects.Should().Contain(tag => tag.Key == "honua.resource.id");
     }
 
 
@@ -235,20 +248,12 @@ public sealed class EditProcessorPreconditionTests
     [UnitTest]
     public void ValidateEdit_EmptyRequest_EmitsErrorStatusOnSpan()
     {
-        var activities = new List<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = static source => source.Name == "Honua.Core.Edit",
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activities.Add,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var capture = new ActivityCapture("Honua.Core.Edit");
 
         var result = CreateProcessor().ValidateEdit(new UnifiedEditRequest(), Resource);
 
         result.IsValid.Should().BeFalse();
-        activities.Should().ContainSingle(activity =>
-            activity.OperationName == "edit.validate" &&
-            activity.Status == ActivityStatusCode.Error);
+        var activity = capture.SingleActivity("edit.validate");
+        activity.Status.Should().Be(ActivityStatusCode.Error);
     }
 }

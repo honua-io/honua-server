@@ -176,6 +176,18 @@ public sealed class RealtimeStreamLifecycleTests
     }
 
     [UnitTest]
+    public async Task Session_DisposeDuringBeginDrain_DoesNotThrowObjectDisposed()
+    {
+        var lifecycle = CreateLifecycle();
+        var session = lifecycle.TryOpen(new(RealtimeFamily.Features, "sse", () => { }));
+        session!.Dispose();
+
+        Func<Task> act = () => lifecycle.DrainAsync(CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+    }
+
+    [UnitTest]
     public void Session_FlushedFrame_RecordsLatencyAndResetWithTransportTags()
     {
         var transport = Guid.NewGuid().ToString("N");

@@ -3,7 +3,7 @@
   "sdks": {
     "dotnet": {
       "repository": "honua-io/honua-sdk-dotnet",
-      "requiredCases": {"pr": 194, "nightly": 202, "candidate": 202},
+      "requiredCases": {"pr": 204, "nightly": 212, "candidate": 212},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "table", "read", "live"],
         "ogc-features": ["collect", "stream", "table", "read", "live"],
@@ -15,13 +15,11 @@
         "feature-stream": [],
         "ogc-processes": []
       },
-      "missingRunners": {
-        "W10": "The runner has no code for the scenario"
-      }
+      "geoprocessingMatrix": {"required": true}
     },
     "python": {
       "repository": "honua-io/honua-sdk-python",
-      "requiredCases": {"pr": 199, "nightly": 207, "candidate": 207},
+      "requiredCases": {"pr": 209, "nightly": 217, "candidate": 217},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "table", "data-frame", "read", "live"],
         "ogc-features": ["collect", "stream", "table", "data-frame", "read", "live"],
@@ -33,7 +31,8 @@
         "feature-stream": [],
         "ogc-processes": []
       },
-      "pagesByOffset": ["odata"]
+      "pagesByOffset": ["odata"],
+      "geoprocessingMatrix": {"required": true}
     },
     "js": {
       "repository": "honua-io/honua-sdk-js",
@@ -50,7 +49,8 @@
       },
       "notApplicable": {
         "ogc-processes": "The SDK has no geoprocessing package"
-      }
+      },
+      "geoprocessingMatrix": {"required": false, "reason": "The SDK has no geoprocessing package"}
     },
     "mobile": {
       "repository": "honua-io/honua-mobile",
@@ -65,7 +65,8 @@
       "notApplicable": {
         "odata": "The SDK has no OData client",
         "ogc-processes": "The SDK has no geoprocessing package"
-      }
+      },
+      "geoprocessingMatrix": {"required": false, "reason": "The SDK has no geoprocessing package"}
     }
   }
 }

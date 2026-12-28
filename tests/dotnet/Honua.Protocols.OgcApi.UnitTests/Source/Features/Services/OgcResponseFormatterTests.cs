@@ -342,6 +342,8 @@ public class OgcResponseFormatterTests
 
         var gml = OgcResponseFormatter.BuildGmlSingleFeature(feature);
 
+        gml.Should().Contain("<app:Feature");
+        gml.Should().NotContain("<wfs:FeatureCollection");
         gml.Should().NotContain("<injected/>");
         gml.Should().Contain("&lt;/gml:pos&gt;&lt;injected/&gt;");
     }

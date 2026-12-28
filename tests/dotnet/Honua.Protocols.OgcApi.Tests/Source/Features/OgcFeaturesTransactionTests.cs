@@ -621,6 +621,32 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
         persisted!.Properties["name"]!.ToString().Should().Be("Updated So ETag Changes");
     }
 
+    [IntegrationTheory]
+    [InlineData("POST")]
+    [InlineData("PUT")]
+    [Operation(Operations.Create)]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("PUT /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task WriteFeature_WithNonStringType_ReturnsBadRequest(string method)
+    {
+        var target = $"/ogc/features/collections/{TestLayerId}/items";
+        if (method == "PUT")
+        {
+            target += $"/{await _fixture.InsertFeatureAsync(TestLayerId, "Original")}";
+        }
+
+        using var request = new HttpRequestMessage(new HttpMethod(method), target)
+        {
+            Content = new StringContent("""{"type":5,"geometry":null,"properties":{"name":"x"}}""", Encoding.UTF8, MediaTypes.GeoJson)
+        };
+        using var response = await _fixture.Client.SendAsync(request);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        body.Should().Contain("must be");
+    }
+
     private sealed class ThrowingFeatureChangeEventPublisher : IFeatureChangeEventPublisher
     {
         public Task PublishAsync(FeatureChangeEventRequest request, CancellationToken cancellationToken = default)

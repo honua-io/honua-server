@@ -36,6 +36,8 @@ public interface IFeatureReader
         int layerId,
         CancellationToken cancellationToken = default);
 
+    bool SupportsTopFeatures => this is not IFeatureDataProvider provider || provider.Capabilities.SupportsTopFeatures;
+
     Task<QueryResult<Feature>> QueryTopFeaturesAsync(
         int layerId,
         FeatureQuery query,

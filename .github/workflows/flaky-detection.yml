@@ -35,7 +35,7 @@ on:
       shard_count:
         description: 'Shards in this run window (rotating mode only)'
         required: false
-        default: '6'
+        default: '28'
       shards:
         description: 'Comma-separated shard names to run instead of the rotating window'
         required: false
@@ -114,7 +114,7 @@ jobs:
           iterations="${IN_ITERATIONS}"
           [[ "${iterations}" =~ ^[0-9]+$ && "${iterations}" -ge 2 ]] || iterations=2
           count="${IN_SHARD_COUNT}"
-          [[ "${count}" =~ ^[0-9]+$ && "${count}" -ge 1 ]] || count=6
+          [[ "${count}" =~ ^[0-9]+$ && "${count}" -ge 1 ]] || count=28
           adhoc_timeout="${IN_ADHOC_TIMEOUT}"
           [[ "${adhoc_timeout}" =~ ^[0-9]+$ && "${adhoc_timeout}" -ge 1 ]] || adhoc_timeout=45
 

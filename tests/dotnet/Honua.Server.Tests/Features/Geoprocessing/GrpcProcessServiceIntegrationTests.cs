@@ -90,6 +90,7 @@ public sealed class GrpcProcessServiceIntegrationTests : IAsyncLifetime
 
         var ex = await act.Should().ThrowAsync<RpcException>();
         ex.Which.StatusCode.Should().Be(StatusCode.Unimplemented);
+        ex.Which.Status.Detail.Should().NotBeNullOrWhiteSpace();
     }
 
     [IntegrationTest]
@@ -105,6 +106,7 @@ public sealed class GrpcProcessServiceIntegrationTests : IAsyncLifetime
 
         var ex = await act.Should().ThrowAsync<RpcException>();
         ex.Which.StatusCode.Should().Be(StatusCode.Unimplemented);
+        ex.Which.Status.Detail.Should().NotBeNullOrWhiteSpace();
     }
 
     [IntegrationTest]
@@ -160,6 +162,7 @@ public sealed class GrpcProcessServiceIntegrationTests : IAsyncLifetime
 
         var ex = await act.Should().ThrowAsync<RpcException>();
         ex.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        ex.Which.Status.Detail.Should().ContainEquivalentOf("job");
     }
 
     [IntegrationTest]
@@ -174,6 +177,7 @@ public sealed class GrpcProcessServiceIntegrationTests : IAsyncLifetime
 
         var ex = await act.Should().ThrowAsync<RpcException>();
         ex.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        ex.Which.Status.Detail.Should().ContainEquivalentOf("job");
     }
 
     [IntegrationTest]
@@ -188,6 +192,7 @@ public sealed class GrpcProcessServiceIntegrationTests : IAsyncLifetime
 
         var ex = await act.Should().ThrowAsync<RpcException>();
         ex.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        ex.Which.Status.Detail.Should().ContainEquivalentOf("job");
     }
 
     private static Proto.ExecutionPlan CreateValidPlan()

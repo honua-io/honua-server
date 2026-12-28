@@ -69,19 +69,129 @@ internal static class DatumTransformSql
     internal const double AreaOfUseMarginDegrees = 10;
     internal const double FilterDensifyDegrees = 0.5;
     internal const double PolarLatitudeLimit = 89.5;
+    internal const int ProjectedEnvelopeEdgeSegments = 256;
 
     internal sealed record FilterTransform(int FromSrid, int ToSrid, DatumTransformationSelection? Selection)
     {
         public SpatialRelationship? Relationship { get; init; }
+        public bool IsEnvelope { get; init; }
     }
 
     public static string BuildFilterTransformExpression(string operand, FilterTransform transform)
     {
+        if (NeedsProjectedEnvelopeTransform(transform))
+        {
+            return BuildProjectedEnvelopeTransformExpression(operand, transform);
+        }
+
         var bounded = NeedsAreaOfUseClip(transform)
             ? ClipToAreaOfUse(operand, transform.FromSrid, transform.ToSrid)
             : operand;
         return BuildTransformExpression(bounded, transform.ToSrid, transform.Selection, transform.FromSrid);
     }
+
+    // A projected box transformed by its 4 corners drops curved edges in geographic/Mercator storage
+    // and collapses to a degenerate strip when the box encloses a pole or crosses the antimeridian.
+    private static bool NeedsProjectedEnvelopeTransform(FilterTransform transform)
+        => transform.IsEnvelope
+           && transform.FromSrid != transform.ToSrid
+           && transform.FromSrid > 0
+           && transform.ToSrid > 0
+           && !GeographicSridClassifier.IsGeographicSrid(transform.FromSrid)
+           && !SpatialReferenceExtensions.IsWebMercatorSrid(transform.FromSrid)
+           && (GeographicSridClassifier.IsGeographicSrid(transform.ToSrid)
+               || SpatialReferenceExtensions.IsWebMercatorSrid(transform.ToSrid))
+           && transform.Relationship is not (SpatialRelationship.WithinDistance
+               or SpatialRelationship.BeyondDistance
+               or SpatialRelationship.NearestNeighbor);
+
+    private static string BuildProjectedEnvelopeTransformExpression(string operand, FilterTransform transform)
+    {
+        if (GeographicSridClassifier.IsGeographicSrid(transform.ToSrid))
+        {
+            return BuildProjectedEnvelopeToGeographicSql(operand, transform, transform.ToSrid);
+        }
+
+        // Projected -> Web Mercator: when no custom datum pipeline is requested, route through WGS84
+        // with curved-edge densification and polar/antimeridian handling, then clamp to Web Mercator.
+        if (transform.Selection is null)
+        {
+            var wgs84 = SpatialReference.WGS84.Wkid;
+            var geographicEnvelope = BuildProjectedEnvelopeToGeographicSql(
+                operand,
+                transform with { Selection = null },
+                wgs84);
+            return BuildTransformExpression(geographicEnvelope, transform.ToSrid, selection: null, fromSrid: wgs84);
+        }
+
+        var densified =
+            $"(SELECT CASE WHEN ST_IsEmpty(g.proj) OR GREATEST(ST_XMax(g.proj) - ST_XMin(g.proj), ST_YMax(g.proj) - ST_YMin(g.proj)) <= 0 "
+            + $"THEN g.proj ELSE ST_Segmentize(g.proj, GREATEST(ST_XMax(g.proj) - ST_XMin(g.proj), ST_YMax(g.proj) - ST_YMin(g.proj), 1e-9) / {ProjectedEnvelopeEdgeSegments}) END "
+            + $"FROM (SELECT {operand} AS proj) g)";
+        return BuildTransformExpression(densified, transform.ToSrid, transform.Selection, transform.FromSrid);
+    }
+
+    private static string BuildProjectedEnvelopeToGeographicSql(
+        string operand,
+        FilterTransform transform,
+        int geoSrid)
+    {
+        var geoSridText = geoSrid.ToString(CultureInfo.InvariantCulture);
+        var fromSridText = transform.FromSrid.ToString(CultureInfo.InvariantCulture);
+        var segments = ProjectedEnvelopeEdgeSegments.ToString(CultureInfo.InvariantCulture);
+        var densifiedProj = $"ST_Segmentize(g.proj, GREATEST(ST_XMax(g.proj) - ST_XMin(g.proj), ST_YMax(g.proj) - ST_YMin(g.proj), 1e-9) / {segments})";
+        var directTransform = BuildTransformExpression("g.proj", geoSrid, transform.Selection, transform.FromSrid);
+        var denseTransform = BuildTransformExpression(densifiedProj, geoSrid, transform.Selection, transform.FromSrid);
+
+        return "(SELECT CASE "
+            + $"WHEN ST_IsEmpty(g.proj) OR GREATEST(ST_XMax(g.proj) - ST_XMin(g.proj), ST_YMax(g.proj) - ST_YMin(g.proj)) <= 0 THEN {directTransform} "
+            + $"WHEN ST_GeometryType(g.proj) <> 'ST_Polygon' OR ST_NumInteriorRings(g.proj) <> 0 THEN {denseTransform} "
+            + $"ELSE ({BuildUnwrappedRingCteSql(denseTransform, fromSridText, geoSridText)}{BuildPolarRebuildAndClipSql(geoSridText)}) "
+            + $"END FROM (SELECT {operand} AS proj) g)";
+    }
+
+    private static string BuildUnwrappedRingCteSql(string denseTransform, string fromSridText, string geoSridText)
+        => $"WITH dense AS (SELECT {denseTransform} AS geom), "
+            + "pts AS (SELECT (dp).path[1] AS idx, ST_X((dp).geom) AS x, ST_Y((dp).geom) AS y FROM dense, LATERAL ST_DumpPoints(ST_ExteriorRing(dense.geom)) AS dp), "
+            + "steps AS (SELECT idx, x, y, "
+            + "CASE WHEN idx = 1 THEN 0.0 ELSE abs(x - lag(x) OVER (ORDER BY idx)) END AS raw_abs_dx, "
+            + "CASE WHEN idx = 1 THEN 0.0 "
+            + "WHEN x - lag(x) OVER (ORDER BY idx) > 180.0 THEN (x - lag(x) OVER (ORDER BY idx)) - 360.0 "
+            + "WHEN x - lag(x) OVER (ORDER BY idx) < -180.0 THEN (x - lag(x) OVER (ORDER BY idx)) + 360.0 "
+            + "ELSE x - lag(x) OVER (ORDER BY idx) END AS step_dx FROM pts), "
+            + "unwrapped AS (SELECT idx, y, raw_abs_dx, first_value(x) OVER (ORDER BY idx) + sum(step_dx) OVER (ORDER BY idx) AS ux FROM steps), "
+            + "stats AS (SELECT "
+            + "bool_or(raw_abs_dx > 180.0) AS any_cross, "
+            + "max(CASE WHEN idx = max_idx THEN ux END) - max(CASE WHEN idx = 1 THEN ux END) AS winding, "
+            + "avg(y) AS avg_y, min(ux) AS min_ux, max(max_idx) AS n_pts, "
+            + "max(CASE WHEN idx = 1 THEN ux END) AS first_ux, "
+            + "max(CASE WHEN idx = 1 THEN y END) AS first_y, "
+            + "max(CASE WHEN idx = max_idx THEN ux END) AS last_ux "
+            + "FROM (SELECT *, max(idx) OVER () AS max_idx FROM unwrapped) u), "
+            + "classified AS (SELECT stats.*, "
+            + "CASE WHEN stats.any_cross AND abs(stats.winding) >= 180.0 "
+            + $"THEN ST_Covers(g.proj, ST_Transform(ST_SetSRID(ST_MakePoint(0.0, CASE WHEN stats.avg_y >= 0.0 THEN 90.0 ELSE -90.0 END), {geoSridText}), {fromSridText})) "
+            + "ELSE false END AS covers_pole FROM stats), ";
+
+    private static string BuildPolarRebuildAndClipSql(string geoSridText)
+        => "rebuilt AS (SELECT CASE "
+            + "WHEN NOT c.any_cross AND NOT c.covers_pole THEN dense.geom "
+            + "ELSE (SELECT CASE WHEN ST_IsValid(raw_poly.poly) THEN raw_poly.poly ELSE ST_MakeValid(raw_poly.poly) END FROM ("
+            + "SELECT ST_MakePolygon(ST_MakeLine(ring_pts.pt ORDER BY ring_pts.ord)) AS poly FROM ("
+            + "SELECT u.idx AS ord, ST_SetSRID(ST_MakePoint("
+            + "(CASE WHEN NOT c.covers_pole AND u.idx = c.n_pts THEN c.first_ux ELSE u.ux END) - 360.0 * floor((c.min_ux + 180.0) / 360.0), "
+            + $"CASE WHEN NOT c.covers_pole AND u.idx = c.n_pts THEN c.first_y ELSE u.y END), {geoSridText}) AS pt FROM unwrapped u, classified c "
+            + "UNION ALL "
+            + $"SELECT c.n_pts + 1, ST_SetSRID(ST_MakePoint(c.last_ux - 360.0 * floor((c.min_ux + 180.0) / 360.0), CASE WHEN c.avg_y >= 0.0 THEN 90.0 ELSE -90.0 END), {geoSridText}) FROM classified c WHERE c.covers_pole "
+            + "UNION ALL "
+            + $"SELECT c.n_pts + 2, ST_SetSRID(ST_MakePoint(c.first_ux - 360.0 * floor((c.min_ux + 180.0) / 360.0), CASE WHEN c.avg_y >= 0.0 THEN 90.0 ELSE -90.0 END), {geoSridText}) FROM classified c WHERE c.covers_pole "
+            + "UNION ALL "
+            + $"SELECT c.n_pts + 3, ST_SetSRID(ST_MakePoint(c.first_ux - 360.0 * floor((c.min_ux + 180.0) / 360.0), c.first_y), {geoSridText}) FROM classified c WHERE c.covers_pole"
+            + ") ring_pts) raw_poly) END AS geom, c.any_cross, c.covers_pole FROM dense, classified c) "
+            + "SELECT CASE WHEN NOT rebuilt.any_cross AND NOT rebuilt.covers_pole THEN rebuilt.geom "
+            + "ELSE COALESCE((SELECT ST_CollectionHomogenize(ST_Union(parts.part)) FROM ("
+            + $"SELECT ST_ClipByBox2D(ST_Translate(rebuilt.geom, turn, 0), ST_MakeEnvelope(-180, -90, 180, 90, {geoSridText})) AS part "
+            + "FROM unnest(ARRAY[0, -360, 360]) AS turn) parts WHERE NOT ST_IsEmpty(parts.part)), rebuilt.geom) END FROM rebuilt";
 
     // Distance and nearest-neighbour filters measure from the whole geometry, so a clip would move or
     // empty their anchor; they keep the plain transform.
@@ -98,6 +208,7 @@ internal static class DatumTransformSql
     {
         var densify = FilterDensifyDegrees.ToString(CultureInfo.InvariantCulture);
         string clipped;
+        string fallback = "f.g";
         if (GeographicSridClassifier.IsGeographicSrid(fromSrid))
         {
             clipped = $"ST_Segmentize(ST_ClipByBox2D(f.g, a.box), {densify})";
@@ -108,9 +219,10 @@ internal static class DatumTransformSql
             var source = fromSrid.ToString(CultureInfo.InvariantCulture);
             var sourceEdges = "ST_Segmentize(f.g, GREATEST(ST_XMax(f.g) - ST_XMin(f.g), ST_YMax(f.g) - ST_YMin(f.g), 1e-9) / 512)";
             clipped = $"ST_Transform(ST_Segmentize(ST_ClipByBox2D(ST_Transform({sourceEdges}, {wgs84}), a.box), {densify}), {source})";
+            fallback = SpatialReferenceExtensions.IsWebMercatorSrid(fromSrid) ? "f.g" : sourceEdges;
         }
 
-        return $"(SELECT CASE WHEN a.box IS NULL THEN f.g ELSE {clipped} END "
+        return $"(SELECT CASE WHEN a.box IS NULL THEN {fallback} ELSE {clipped} END "
             + $"FROM (SELECT {operand} AS g) f LEFT JOIN LATERAL ({AreaOfUseBoxSql(toSrid)}) a ON true)";
     }
 

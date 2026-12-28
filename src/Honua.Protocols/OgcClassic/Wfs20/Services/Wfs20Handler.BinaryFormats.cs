@@ -178,14 +178,14 @@ internal sealed partial class Wfs20Handler
         }
     }
 
-    private static string SanitizeBinaryFileName(string name)
+    internal static string SanitizeBinaryFileName(string name)
     {
         var invalid = Path.GetInvalidFileNameChars();
         var cleaned = new char[name.Length];
         for (var i = 0; i < name.Length; i++)
         {
             var ch = name[i];
-            cleaned[i] = Array.IndexOf(invalid, ch) >= 0 || ch is '/' or '\\' ? '_' : ch;
+            cleaned[i] = Array.IndexOf(invalid, ch) >= 0 || char.IsControl(ch) || ch is '/' or '\\' or '"' or ';' ? '_' : ch;
         }
 
         var result = new string(cleaned).Trim();

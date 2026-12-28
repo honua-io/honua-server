@@ -20,6 +20,12 @@ internal sealed record OwsExceptionEnvelope(
     internal static readonly OwsExceptionEnvelope Ows10ForWfs11 =
         new("http://www.opengis.net/ows", "1.1.0");
 
+    internal static readonly OwsExceptionEnvelope Ows10WithSchema =
+        new("http://www.opengis.net/ows", "1.0.0")
+        {
+            SchemaLocation = "http://www.opengis.net/ows http://schemas.opengis.net/ows/1.0.0/owsExceptionReport.xsd"
+        };
+
     internal static readonly OwsExceptionEnvelope Ows11 =
         new("http://www.opengis.net/ows/1.1", "1.0.0")
         {
