@@ -1568,6 +1568,60 @@
       "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
     },
     {
+      "instrument": "raster.batch.attempts",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_batch_attempts_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.batch.estimated.cost",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_batch_estimated_cost_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.batch.requested.gpus",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "raster_batch_requested_gpus_bucket",
+        "raster_batch_requested_gpus_count",
+        "raster_batch_requested_gpus_sum"
+      ],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.batch.requested.memory",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "raster_batch_requested_memory_bucket",
+        "raster_batch_requested_memory_count",
+        "raster_batch_requested_memory_sum"
+      ],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.batch.requested.vcpus",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "raster_batch_requested_vcpus_bucket",
+        "raster_batch_requested_vcpus_count",
+        "raster_batch_requested_vcpus_sum"
+      ],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
+      "instrument": "raster.batch.status.transitions",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["raster_batch_status_transitions_total"],
+      "source": "src/Honua.Core/Core/Features/Geoprocessing/Raster/RasterExecutionMetrics.cs"
+    },
+    {
       "instrument": "raster.execution.actual.bytes",
       "kind": "Counter",
       "unit": null,

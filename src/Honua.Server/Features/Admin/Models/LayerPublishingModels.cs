@@ -29,13 +29,11 @@ public sealed class PublishLayerRequest
 
     public bool CreateEditableCopy { get; init; }
 
-    [Required]
-    [StringLength(63, MinimumLength = 1)]
-    public required string Schema { get; init; }
+    [StringLength(63)]
+    public string Schema { get; init; } = string.Empty;
 
-    [Required]
-    [StringLength(63, MinimumLength = 1)]
-    public required string Table { get; init; }
+    [StringLength(63)]
+    public string Table { get; init; } = string.Empty;
 
     [Required]
     [StringLength(128, MinimumLength = 1)]
@@ -112,6 +110,8 @@ public sealed class PublishLayerRequest
     public string? StorageMode { get; init; }
 
     public IReadOnlyList<string>? Capabilities { get; init; }
+
+    public MetadataV2SqlQueryBinding? SqlQuery { get; init; }
 }
 
 public sealed class LayerPublishAcceptedResponse
