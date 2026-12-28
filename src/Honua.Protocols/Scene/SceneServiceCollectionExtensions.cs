@@ -5,6 +5,7 @@ using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Catalog;
 using Honua.Infrastructure.Scene;
 using Honua.Scene.Assets;
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Protocols.Scene;
@@ -41,6 +42,10 @@ internal static class SceneServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<II3sSceneResourceProvider, HostedI3sSceneResourceProvider>();
         services.TryAddSingleton<SceneAccessEnvelopeService>();
+        services.Configure<OutputCacheOptions>(static options =>
+            options.AddBasePolicy(
+                static policy => policy.AddPolicy<SceneOutputCacheMetricsPolicy>(),
+                excludeDefaultPolicy: true));
 
         return services;
     }

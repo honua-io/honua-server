@@ -1,0 +1,16 @@
+{
+  "schema": "honua.required-env-switches-allowlist/v1",
+  "unwired_switches": {
+    "HONUA_JOB_STORE_EVIDENCE": "Manual ADR-0096 3-minute measurement harness in PostgresJobStoreEvidenceTests (Tier=Slow).",
+    "HONUA_REDSHIFT_TEST_CONNECTION": "Requires a live Redshift warehouse; Honua.Redshift.UnitTests covers the connector in CI.",
+    "HONUA_SNOWFLAKE_TEST_CONNECTION": "Requires a live Snowflake warehouse; Honua.Snowflake.UnitTests covers the connector in CI.",
+    "HONUA_SQLSERVER_TEST_CONNECTION": "Requires a live SQL Server instance; Honua.SqlServer.UnitTests covers the connector in CI.",
+    "HONUA_TEST_DATABRICKS": "Requires a live Databricks warehouse; Honua.Databricks.UnitTests covers the connector in CI.",
+    "HONUA_TEST_DATABRICKS_HOST": "Requires a live Databricks warehouse; Honua.Databricks.UnitTests covers the connector in CI.",
+    "HONUA_TEST_DATABRICKS_TABLE": "Requires a live Databricks warehouse; Honua.Databricks.UnitTests covers the connector in CI.",
+    "HONUA_TEST_DATABRICKS_TOKEN": "Requires a live Databricks warehouse; Honua.Databricks.UnitTests covers the connector in CI.",
+    "HONUA_TEST_DATABRICKS_WAREHOUSE": "Requires a live Databricks warehouse; Honua.Databricks.UnitTests covers the connector in CI.",
+    "HONUA_TEST_MARIADB": "Requires a live MariaDB instance; Honua.MySql.UnitTests covers the connector in CI.",
+    "HONUA_TEST_SNOWFLAKE": "Requires a live Snowflake warehouse; Honua.Snowflake.UnitTests covers the connector in CI."
+  }
+}

@@ -140,8 +140,9 @@ class LiveEnvironmentTests(unittest.TestCase):
         self.assertEqual(layers["points_50k"], POINTS_LAYER)
         for base in ("serverUrl", "proxyUrl", "prefixedUrl"):
             for name, layer in layers.items():
+                service_layer = EXPECTED["layers"][name].get("serviceLayerIndex", layer)
                 with self.subTest(base=base, layer=name):
-                    self.assertEqual(count(layer, base), EXPECTED["layers"][name]["count"])
+                    self.assertEqual(count(service_layer, base), EXPECTED["layers"][name]["count"])
 
     def test_a_replica_receives_the_server_edit_even_when_the_first_reply_is_lost(self):
         replica = operation("createReplica", replicaName="live-check", layers=REPLICA_LAYER, syncModel="perLayer")

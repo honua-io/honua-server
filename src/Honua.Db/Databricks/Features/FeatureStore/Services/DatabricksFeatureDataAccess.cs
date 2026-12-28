@@ -258,7 +258,8 @@ internal sealed class DatabricksFeatureDataAccess : IDatabricksFeatureDataAccess
         {
             JsonValueKind.Number when value.TryGetInt64(out var asLong) => asLong,
             JsonValueKind.String when long.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) => parsed,
-            _ => 0,
+            _ => throw new InvalidOperationException(
+                $"Databricks query returned a NULL or non-integer identifier/count value (kind: {value.ValueKind})."),
         };
 
     private static bool TryReadDouble(JsonElement value, out double result)

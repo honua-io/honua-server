@@ -10,6 +10,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Scene;
 using Honua.Infrastructure.SharedCaching;
 using Honua.Infrastructure.Validation;
 using Honua.Scene;
@@ -736,9 +737,17 @@ internal static partial class I3sSceneServerEndpoints
     private static IResult BinaryResponse(HttpContext context, SceneDataset scene, byte[] bytes, string contentType)
     {
         var cache = context.RequestServices.GetRequiredService<IOptions<OutputCacheTtlOptions>>().Value;
+        var isProtected = scene.AccessPolicy?.AllowAnonymous == false || context.User.Identity?.IsAuthenticated == true;
         SceneEndpoints.SetDynamicSceneCacheHeaders(context, '"' + Convert.ToHexStringLower(SHA256.HashData(bytes)) + '"',
-            cache.SceneTilesetMetadata, scene.AccessPolicy?.AllowAnonymous == false || context.User.Identity?.IsAuthenticated == true,
+            cache.SceneTilesetMetadata, isProtected,
             scene.CachePolicy);
+        SceneDeliveryMetrics.RecordCacheResponse(
+            SceneCacheSurface.I3s,
+            isProtected || scene.CachePolicy?.NoStore == true ? SceneCacheOutcome.Bypass : SceneCacheOutcome.Miss);
+        SceneDeliveryMetrics.RecordEgressBytes(
+            SceneDeliverySurface.I3s,
+            isProtected ? SceneAccessTier.Protected : SceneAccessTier.Public,
+            bytes.Length);
         return Results.Bytes(bytes, contentType);
     }
 

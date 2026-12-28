@@ -50,19 +50,25 @@ internal sealed class OracleSpatialGuard
             connectionTarget.Connection?.IsActive ?? true,
             connectionTarget.RequiredConnectionId);
 
+        // Run the shared metadata probe independent of the first caller's token so one
+        // canceled request cannot fail concurrent callers sharing the cached probe task.
         var resultTask = _cache.GetOrAdd(
             cacheKey,
-            static (_, state) => state.Self.ProbeAsync(state.Mapping, state.ConnectionTarget, state.Token),
-            (Self: this, Mapping: mapping, ConnectionTarget: connectionTarget, Token: cancellationToken));
+            static (_, state) => state.Self.ProbeAsync(state.Mapping, state.ConnectionTarget, CancellationToken.None),
+            (Self: this, Mapping: mapping, ConnectionTarget: connectionTarget));
 
         GuardResult result;
         try
         {
-            result = await resultTask.ConfigureAwait(false);
+            result = await resultTask.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch
         {
-            _cache.TryRemove(cacheKey, out _);
+            if (resultTask.IsFaulted || resultTask.IsCanceled)
+            {
+                _cache.TryRemove(new KeyValuePair<GuardCacheKey, Task<GuardResult>>(cacheKey, resultTask));
+            }
+
             throw;
         }
 

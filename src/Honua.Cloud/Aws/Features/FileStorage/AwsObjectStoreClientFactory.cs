@@ -154,6 +154,11 @@ internal sealed partial class AwsObjectStoreClientFactory : IDisposable
                 Log.AssumeRoleFailed(_logger, request.RoleArn, ex.ErrorCode, (int)ex.StatusCode);
             }
 
+            if (AwsObjectStoreErrors.IsTransient(ex))
+            {
+                throw ImportObjectStoreException.Unavailable("The host identity service is temporarily unavailable. Try again later.");
+            }
+
             throw ImportObjectStoreException.Forbidden(
                 ex.StatusCode == HttpStatusCode.Forbidden || string.Equals(ex.ErrorCode, "AccessDenied", StringComparison.Ordinal)
                     ? "The connection role does not trust this installation with this external id."
@@ -161,7 +166,11 @@ internal sealed partial class AwsObjectStoreClientFactory : IDisposable
         }
         catch (AmazonClientException)
         {
-            throw ImportObjectStoreException.Forbidden("The host identity is unavailable.");
+            throw ImportObjectStoreException.Unavailable("The host identity is unavailable. Try again later.");
+        }
+        catch (Exception ex) when (ex is TimeoutException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            throw ImportObjectStoreException.Unavailable("The host identity timed out. Try again later.");
         }
     }
 
@@ -274,6 +283,19 @@ internal static class AwsObjectStoreErrors
     public static bool IsNotFound(AmazonS3Exception exception)
         => exception.StatusCode == HttpStatusCode.NotFound
            || exception.ErrorCode is "NoSuchKey" or "NoSuchBucket" or "NotFound";
+
+    public static bool IsTransient(AmazonServiceException exception)
+        => (int)exception.StatusCode >= 500
+           || exception.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.RequestTimeout
+           || exception.ErrorCode is "SlowDown"
+               or "RequestTimeout"
+               or "InternalError"
+               or "ServiceUnavailable"
+               or "Throttling"
+               or "ThrottlingException"
+               or "RequestLimitExceeded"
+               or "PriorRequestNotComplete"
+               or "TransactionInProgressException";
 
     public static bool IsRequesterPaysSignal(AmazonS3Exception exception)
         => exception.Message.Contains("RequestPayer", StringComparison.OrdinalIgnoreCase)

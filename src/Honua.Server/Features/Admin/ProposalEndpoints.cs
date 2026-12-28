@@ -97,6 +97,8 @@ internal static class ProposalEndpoints
             CapabilityUnavailableCodes.SystemDatabaseRemediationRef,
             CapabilityUnavailableCodes.ControlPlaneProposalsCapability);
 
+    private const int MaxEndedProposalsLimit = 200;
+
     private static async Task<IResult> HandleListProposals(
         [FromQuery] string? status,
         [FromQuery] string? kind,
@@ -116,36 +118,41 @@ internal static class ProposalEndpoints
             kindFilter = parsedKind;
         }
 
-        var proposals = await proposalStore.ListActiveAsync(kindFilter, context.RequestAborted).ConfigureAwait(false);
-        var filtered = proposals.Where(static proposal => !OperationProposalStatuses.HasEnded(proposal.Status)).Where(proposal =>
-        {
-            if (!OperationTenantAuthorization.CanAccess(context, proposal.TenantId)
-                || (proposal.Evidence is not null
-                    && !string.Equals(proposal.Evidence.TenantId, tenantContext?.TenantId, StringComparison.Ordinal)))
+        var requestedByFilter = string.IsNullOrWhiteSpace(requestedBy) ? null : requestedBy.Trim();
+        var endedStatus = TryParseEndedStatus(status);
+        var proposals = endedStatus is { } ended
+            ? await proposalStore.ListEndedAsync(new EndedProposalQuery(ended, kindFilter, MaxEndedProposalsLimit)
             {
-                return false;
-            }
-
-            if (!string.IsNullOrWhiteSpace(status) &&
-                !string.Equals(proposal.Status.ToString(), status, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            if (!string.IsNullOrWhiteSpace(requestedBy) &&
-                !string.Equals(proposal.RequestedBy, requestedBy, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            return true;
-        });
+                RequestedBy = requestedByFilter,
+                Owner = OperationTenantAuthorization.IsMultiTenantAdmin(context.User, context.RequestServices)
+                    ? null
+                    : new ProposalOwnerScope(tenantContext?.TenantId)
+                    {
+                        IncludesUnowned = OperationTenantAuthorization.CanAccess(context, ownerTenantId: null),
+                    },
+            }, context.RequestAborted).ConfigureAwait(false)
+            : await proposalStore.ListActiveAsync(kindFilter, context.RequestAborted).ConfigureAwait(false);
+        var filtered = (endedStatus.HasValue
+            ? proposals
+            : proposals.Where(static proposal => !OperationProposalStatuses.HasEnded(proposal.Status)))
+            .Where(proposal =>
+                OperationTenantAuthorization.CanAccess(context, proposal.TenantId)
+                && (proposal.Evidence is null
+                    || string.Equals(proposal.Evidence.TenantId, tenantContext?.TenantId, StringComparison.Ordinal))
+                && (endedStatus is { } expected
+                    ? proposal.Status == expected
+                    : string.IsNullOrWhiteSpace(status)
+                        || string.Equals(proposal.Status.ToString(), status, StringComparison.OrdinalIgnoreCase))
+                && (requestedByFilter is null
+                    || string.Equals(proposal.RequestedBy, requestedByFilter, StringComparison.OrdinalIgnoreCase)));
 
         var names = ProposalActorNames.For(context);
         var summaries = new List<ProposalSummaryResponse>();
-        var approvable = await ListedProposalSettlement
-            .KeepApprovableAsync(filtered, context.RequestServices, context.RequestAborted).ConfigureAwait(false);
-        foreach (var proposal in approvable)
+        var visible = endedStatus.HasValue
+            ? filtered
+            : await ListedProposalSettlement
+                .KeepApprovableAsync(filtered, context.RequestServices, context.RequestAborted).ConfigureAwait(false);
+        foreach (var proposal in visible)
         {
             summaries.Add(await names.NameAsync(ToSummary(proposal), proposal).ConfigureAwait(false));
         }
@@ -154,6 +161,14 @@ internal static class ProposalEndpoints
 
         return Results.Json(response, ProposalJsonContext.Default.ProposalListResponse);
     }
+
+    private static OperationProposalStatus? TryParseEndedStatus(string? status)
+        => !string.IsNullOrWhiteSpace(status)
+            && Enum.TryParse<OperationProposalStatus>(status, ignoreCase: true, out var parsed)
+            && Enum.IsDefined(parsed)
+            && OperationProposalStatuses.HasEnded(parsed)
+            ? parsed
+            : null;
 
     private static async Task<IResult> HandleGetProposal(
         string id,
@@ -179,7 +194,7 @@ internal static class ProposalEndpoints
         var staleReason = await ReadStaleReasonAsync(proposal, context).ConfigureAwait(false);
         var executionView = ProposalContentAccess.ForCaller(
             context, proposal, OperationProposalExecutionView.From(proposal, execution));
-        var detail = ToDetail(ProposalContentAccess.ForCaller(context, proposal), executionView, staleReason);
+        var detail = await BuildEnrichedDetailAsync(proposal, context, (staleReason, executionView)).ConfigureAwait(false);
         return Results.Json(await ProposalActorNames.For(context).NameAsync(detail, proposal).ConfigureAwait(false),
             ProposalJsonContext.Default.ProposalDetailResponse);
     }
@@ -363,7 +378,7 @@ internal static class ProposalEndpoints
             proposal = await SettleAsync(proposal, context).ConfigureAwait(false);
             var review = await authority.OpenReviewAsync(proposal, context).ConfigureAwait(false);
             var staleReason = await ReadStaleReasonAsync(proposal, context).ConfigureAwait(false);
-            var shown = ToDetail(ProposalContentAccess.ForCaller(context, proposal), staleReason: staleReason);
+            var shown = await BuildEnrichedDetailAsync(proposal, context, (staleReason, null)).ConfigureAwait(false);
             var detail = await ProposalActorNames.For(context).NameAsync(shown, proposal).ConfigureAwait(false);
             return Results.Json(new ProposalHumanReviewResponse { Proposal = detail, Review = review },
                 ProposalHumanReviewJsonContext.Default.ProposalHumanReviewResponse);
@@ -537,6 +552,17 @@ internal static class ProposalEndpoints
                 .ConfigureAwait(false) == StylePresetPinState.Stale
             ? StylePresetProposalTargetChanged.ProposalReason
             : null;
+    }
+
+    private static async Task<ProposalDetailResponse> BuildEnrichedDetailAsync(
+        OperationProposal proposal,
+        HttpContext context,
+        (string? StaleReason, OperationProposalExecutionView? Execution) view)
+    {
+        var detail = ToDetail(ProposalContentAccess.ForCaller(context, proposal), view.Execution, view.StaleReason);
+        var enrichedDiff = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(proposal, detail.Diff, context)
+            .ConfigureAwait(false);
+        return ReferenceEquals(enrichedDiff, detail.Diff) ? detail : detail with { Diff = enrichedDiff };
     }
 
     private static ProposalDetailResponse ToDetail(

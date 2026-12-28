@@ -32,6 +32,10 @@ internal sealed partial class GeoservicesImportService
         CancellationToken cancellationToken = default)
     {
         ValidateTableName(request.TableName);
+        if (request.RequestTimeoutSeconds <= 0)
+        {
+            throw new ArgumentException("RequestTimeoutSeconds must be greater than zero.", nameof(request));
+        }
 
         var stopwatch = Stopwatch.StartNew();
         var warnings = new List<string>();

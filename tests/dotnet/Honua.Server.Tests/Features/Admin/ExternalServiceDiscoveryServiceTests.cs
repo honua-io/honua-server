@@ -473,6 +473,107 @@ public sealed class ExternalServiceDiscoveryServiceTests
         response.Warnings.Should().ContainSingle(w => w.Contains("Layer 0", StringComparison.Ordinal) && w.Contains("timed out", StringComparison.OrdinalIgnoreCase));
     }
 
+    [UnitTest]
+    public async Task DiscoverAsync_TokenEndpointReturns503ThenToken_RetriesAndSucceeds()
+    {
+        var tokenCalls = 0;
+        using var client = new HttpClient(new SequenceTokenHandler(() =>
+        {
+            tokenCalls++;
+            return tokenCalls == 1
+                ? new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                : new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"token":"ok-tok","expires":4102444800000}""", Encoding.UTF8, "application/json")
+                };
+        }));
+        var service = new ExternalServiceDiscoveryService(
+            new SingleClientFactory(client),
+            new AllowingNetworkGuard(),
+            NullLogger<ExternalServiceDiscoveryService>.Instance);
+
+        var response = await service.DiscoverAsync(GeoServicesTokenRequest());
+
+        tokenCalls.Should().Be(2);
+        response.ServiceName.Should().Be("Secured");
+    }
+
+    [UnitTest]
+    public async Task DiscoverAsync_TokenEndpointReturns503Envelope_ThrowsRemoteExceptionNotCredentialError()
+    {
+        var tokenCalls = 0;
+        using var client = new HttpClient(new SequenceTokenHandler(() =>
+        {
+            tokenCalls++;
+            return new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"error":{"code":503,"message":"Busy"}}""", Encoding.UTF8, "application/json")
+            };
+        }));
+        var service = new ExternalServiceDiscoveryService(
+            new SingleClientFactory(client),
+            new AllowingNetworkGuard(),
+            NullLogger<ExternalServiceDiscoveryService>.Instance);
+
+        var act = () => service.DiscoverAsync(GeoServicesTokenRequest());
+
+        await act.Should().ThrowAsync<ExternalServiceDiscoveryRemoteException>()
+            .WithMessage("*temporarily unavailable*");
+        tokenCalls.Should().Be(3);
+    }
+
+    [UnitTest]
+    public async Task DiscoverAsync_TokenEndpointReturns400Envelope_ReportsRejectedCredentialsWithoutRetry()
+    {
+        var tokenCalls = 0;
+        using var client = new HttpClient(new SequenceTokenHandler(() =>
+        {
+            tokenCalls++;
+            return new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"error":{"code":400,"message":"Bad credentials"}}""", Encoding.UTF8, "application/json")
+            };
+        }));
+        var service = new ExternalServiceDiscoveryService(
+            new SingleClientFactory(client),
+            new AllowingNetworkGuard(),
+            NullLogger<ExternalServiceDiscoveryService>.Instance);
+
+        var act = () => service.DiscoverAsync(GeoServicesTokenRequest());
+
+        await act.Should().ThrowAsync<ExternalServiceDiscoveryRequestException>()
+            .WithMessage("*rejected*");
+        tokenCalls.Should().Be(1);
+    }
+
+    private static ExternalServiceDiscoveryRequest GeoServicesTokenRequest() => new()
+    {
+        Url = "https://services.example.test/server/rest/services/Secured/FeatureServer",
+        TimeoutSeconds = 5,
+        Credentials = new ExternalServiceCredentials
+        {
+            Mode = ExternalServiceDiscoveryService.GeoServicesTokenMode,
+            Username = "gis-editor",
+            Password = "secret"
+        }
+    };
+
+    private sealed class SequenceTokenHandler(Func<HttpResponseMessage> tokenResponse) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/generateToken", StringComparison.Ordinal))
+            {
+                return Task.FromResult(tokenResponse());
+            }
+
+            return Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"serviceDescription":"Secured","layers":[]}""", Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
     private sealed class SingleClientFactory(HttpClient client) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => client;

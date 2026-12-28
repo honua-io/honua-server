@@ -284,11 +284,7 @@ public sealed class SceneJobBudgetTests
     [UnitTest]
     public async Task Metrics_EveryLabelValue_ComesFromAClosedEnum()
     {
-        var allowed = Enum.GetValues<SceneSourceKind>().Select(kind => kind.ToWireValue())
-            .Concat(Enum.GetValues<SceneJobOutcome>().Select(outcome => outcome.ToWireValue()))
-            .Concat(Enum.GetValues<SceneLimit>().Select(limit => limit.ToWireValue()))
-            .Concat(["active", "superseded", "abandoned", "in_flight"])
-            .ToHashSet(StringComparer.Ordinal);
+        var allowed = BuildAllowedMetricLabels();
         using var measurements = new SceneMeasurements();
 
         var budget = CreateBudget(new SceneBudgetOptions { MaxPointCount = 5 });
@@ -349,6 +345,21 @@ public sealed class SceneJobBudgetTests
         listener.RecordObservableInstruments();
         observed.Should().BeEmpty();
     }
+
+    private static HashSet<string> BuildAllowedMetricLabels()
+        => Enum.GetValues<SceneSourceKind>().Select(kind => kind.ToWireValue())
+            .Concat(Enum.GetValues<SceneJobOutcome>().Select(outcome => outcome.ToWireValue()))
+            .Concat(Enum.GetValues<SceneLimit>().Select(limit => limit.ToWireValue()))
+            .Concat(Enum.GetValues<SceneValidationOutcome>().Select(SceneJobMetrics.ToWireValue))
+            .Concat(Enum.GetValues<SceneOriginKind>().Select(SceneDeliveryMetrics.ToWireValue))
+            .Concat(Enum.GetValues<SceneOriginOperation>().Select(SceneDeliveryMetrics.ToWireValue))
+            .Concat(Enum.GetValues<SceneOriginOutcome>().Select(SceneDeliveryMetrics.ToWireValue))
+            .Concat(Enum.GetValues<SceneDeliverySurface>().Select(SceneDeliveryMetrics.ToWireValue))
+            .Concat(Enum.GetValues<SceneAccessTier>().Select(SceneDeliveryMetrics.ToWireValue))
+            .Concat(Enum.GetValues<SceneCacheSurface>().Select(SceneDeliveryMetrics.ToWireValue))
+            .Concat(Enum.GetValues<SceneCacheOutcome>().Select(SceneDeliveryMetrics.ToWireValue))
+            .Concat(["active", "superseded", "abandoned", "in_flight"])
+            .ToHashSet(StringComparer.Ordinal);
 
     private SceneUsageSampler CreateSampler()
         => new(_ledger, TimeProvider.System, NullLogger<SceneUsageSampler>.Instance);

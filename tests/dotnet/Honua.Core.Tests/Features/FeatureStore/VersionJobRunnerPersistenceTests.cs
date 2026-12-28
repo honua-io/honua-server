@@ -46,6 +46,32 @@ public sealed class VersionJobRunnerPersistenceTests
     }
 
     [UnitTest]
+    public async Task StartPostAsync_PostedLayers_InvalidatesEditedLayerCachesForEachPostedLayer()
+    {
+        var manager = Substitute.For<IVersionManager>();
+        manager.PostAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+            .Returns(new VersionPostResult(true, 2, 10, false) { PostedLayerIds = [7, 9, 7] });
+        var editedInvalidator = Substitute.For<IEditedLayerCacheInvalidator>();
+        var queryInvalidator = Substitute.For<IQueryResponseCacheInvalidator>();
+        var store = Substitute.For<IVersionJobStore>();
+        var services = new ServiceCollection();
+        services.AddSingleton(manager);
+        services.AddSingleton(store);
+        services.AddSingleton(editedInvalidator);
+        services.AddSingleton(queryInvalidator);
+        await using var provider = services.BuildServiceProvider();
+        var runner = new VersionJobRunner(provider.GetRequiredService<IServiceScopeFactory>(), store,
+            NullLogger<VersionJobRunner>.Instance);
+
+        await runner.StartPostAsync("svc", Guid.NewGuid());
+        await runner.WaitForInFlightJobsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        await editedInvalidator.Received(1).InvalidateEditedStorageLayerAsync(7, Arg.Any<CancellationToken>());
+        await editedInvalidator.Received(1).InvalidateEditedStorageLayerAsync(9, Arg.Any<CancellationToken>());
+        await queryInvalidator.Received(1).InvalidateQueryResponsesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
     public async Task StartPostAsync_PersistentTerminalSaveFailure_StopsAfterRetryCap()
     {
         var manager = Substitute.For<IVersionManager>();

@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Scene;
 using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Scene.GeoVolumes;
@@ -115,6 +116,7 @@ internal static class GeoVolumesEndpoints
             Links = links.ToImmutable(),
         };
 
+        RecordGeoVolumesResponse(context, ResolveAccessTier(context));
         return OgcCommonUtilities.FormatMetadataResponse(
             landingPage, GeoVolumesJsonContext.Default.LandingPage, outputFormat, landingPage.Title);
     }
@@ -158,8 +160,32 @@ internal static class GeoVolumesEndpoints
             Links = OgcCoreMetadataUtilities.BuildConformanceLinks(context, baseUrl + ConformancePath, outputFormat),
         };
 
+        RecordGeoVolumesResponse(context, ResolveAccessTier(context));
         return OgcCommonUtilities.FormatMetadataResponse(
             conformance, GeoVolumesJsonContext.Default.ConformanceDeclaration, outputFormat, "Conformance");
+    }
+
+    internal static SceneAccessTier ResolveAccessTier(HttpContext context)
+        => context.User.Identity?.IsAuthenticated == true
+            ? SceneAccessTier.Protected
+            : SceneAccessTier.Public;
+
+    internal static void RecordGeoVolumesResponse(HttpContext context, SceneAccessTier accessTier)
+    {
+        var response = context.Response;
+        response.OnStarting(() =>
+        {
+            if (response.StatusCode == StatusCodes.Status200OK)
+            {
+                SceneDeliveryMetrics.RecordCacheResponse(SceneCacheSurface.GeoVolumes, SceneCacheOutcome.Bypass);
+                if (response.ContentLength is > 0 and var bytes)
+                {
+                    SceneDeliveryMetrics.RecordEgressBytes(SceneDeliverySurface.GeoVolumes, accessTier, bytes);
+                }
+            }
+
+            return Task.CompletedTask;
+        });
     }
 
     // Core requires every container to link to an encoding, so it holds only while one can be served.

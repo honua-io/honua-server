@@ -163,6 +163,8 @@ deletes its stored files; to publish it again, generate or
 import it under a new id and name. The sweep does not
 remove the server's own copy under `SceneGeneration__OutputRoot`.
 
+For single-node and horizontally scaled sizing recommendations, scene Prometheus metrics, the Grafana scene operations dashboard, and the seven release SLO scenarios, see [scene limits and usage](../../reference/protocols/3d-tiles-and-scenes.md#scene-limits-and-usage), [release SLO scenarios and evidence](../../reference/protocols/3d-tiles-and-scenes.md#release-slo-scenarios-and-evidence), and [capacity guidance](../../reference/protocols/3d-tiles-and-scenes.md#capacity-guidance).
+
 ## Troubleshoot
 
 - **Bare `404` with an empty body on `/api/v1/admin/scenes`, `/api/v1/admin/scenes/generate` or `/scenes/{sceneId}/tileset.json`** — the experimental scene capabilities are off; set both variables listed above **Steps** and restart the server.
@@ -186,3 +188,4 @@ More help: [troubleshooting](../deploy/troubleshooting.md).
 - [Publish terrain and elevation](publish-terrain-and-elevation.md) — terrain under your scenes.
 - [Publish layers](publish-layers.md) — publish the source feature layer.
 - [Style maps](../style/style-maps.md) — 2D styling for the same layers.
+- [Scale and tune performance](../deploy/scaling-and-performance.md#3d-scene-capacity-and-scaling) — size scene budgets and multi-replica object storage.

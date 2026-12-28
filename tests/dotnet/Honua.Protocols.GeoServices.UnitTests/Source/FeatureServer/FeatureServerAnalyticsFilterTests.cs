@@ -240,4 +240,24 @@ public sealed class FeatureServerAnalyticsFilterTests
                     GeometryType = MetadataV2GeometryType.Point
                 }
         };
+
+    [UnitTheory]
+    [InlineData("objectid")]
+    [InlineData("gid")]
+    public async Task ApplyAnalyticsFilters_ExplicitlyEmptyObjectIds_MatchNoRows(string objectIdField)
+    {
+        var context = new DefaultHttpContext();
+
+        var (query, error) = await FeatureServerEndpoints.ApplyAnalyticsFiltersAsync(
+            context,
+            Layer(objectIdField),
+            new Dictionary<string, StringValues> { ["objectIds"] = string.Empty },
+            new FeatureQuery(),
+            CancellationToken.None);
+
+        error.Should().BeNull();
+        query.ObjectIds.Should().BeNull();
+        query.SqlFilter.Should().NotBeNull();
+        query.SqlFilter!.Sql.Should().Be("1 = 0");
+    }
 }

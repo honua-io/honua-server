@@ -167,6 +167,13 @@ internal static class DatabricksFeatureQueryBuilder
 
         if (query.ObjectIds is { Length: > 0 } objectIds)
         {
+            const int maxObjectIdParameters = 16_000;
+            if (objectIds.Length > maxObjectIdParameters || parameters.Count + objectIds.Length > maxObjectIdParameters)
+            {
+                throw new NotSupportedException(
+                    $"The object id list of {objectIds.Length.ToString(CultureInfo.InvariantCulture)} values exceeds Databricks' parameter limit of {maxObjectIdParameters.ToString(CultureInfo.InvariantCulture)}.");
+            }
+
             var markers = new List<string>(objectIds.Length);
             for (var i = 0; i < objectIds.Length; i++)
             {
@@ -231,11 +238,20 @@ internal static class DatabricksFeatureQueryBuilder
 
         var scope = CreateFieldScope(mapping);
         var clauses = new List<string>(orderBy.Length);
+        var ordersByPrimaryKey = false;
         foreach (var clause in orderBy)
         {
             DatabricksIdentifier.ValidateAttributeName(clause.Field);
             var resolved = RelationalFeatureStoreHelpers.ResolveDeclaredField(scope, clause.Field, "ORDER BY");
+            ordersByPrimaryKey |= string.Equals(resolved, mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase);
             clauses.Add($"{Dialect.QuoteIdentifier(resolved)} {(clause.Ascending ? "ASC" : "DESC")}");
+        }
+
+        if (!query.Distinct
+            && (query.Limit.HasValue || query.Offset is > 0 || query.AfterFeatureId.HasValue)
+            && !ordersByPrimaryKey)
+        {
+            clauses.Add($"{Dialect.QuoteIdentifier(mapping.PrimaryKeyColumn)} ASC");
         }
 
         sql.Append(" ORDER BY ").Append(string.Join(", ", clauses));
@@ -644,7 +660,7 @@ internal static class DatabricksFeatureQueryBuilder
         return sql;
     }
 
-    private static (string? Value, string? Type) RenderParameter(object? value) => value switch
+    internal static (string? Value, string? Type) RenderParameter(object? value) => value switch
     {
         null => (null, null),
         bool b => (b ? "true" : "false", "BOOLEAN"),
@@ -658,6 +674,7 @@ internal static class DatabricksFeatureQueryBuilder
         DateTime dt => (dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), "TIMESTAMP"),
         DateOnly date => (date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "DATE"),
         TimeOnly time => (time.ToString("HH:mm:ss", CultureInfo.InvariantCulture), "STRING"),
+        IFormattable formattable => (formattable.ToString(null, CultureInfo.InvariantCulture), "STRING"),
         _ => (value.ToString(), "STRING"),
     };
 

@@ -30,6 +30,7 @@ internal sealed partial class MetadataReleaseReconciler
                 throw;
             }
 
+            Log.MetadataReleaseDataJobFailed(logger, operation.OperationId, ex);
             return await AbandonCandidateAsync(
                 operation,
                 $"Data-populate job failed before activation ({ex.GetType().Name}).",
@@ -59,6 +60,7 @@ internal sealed partial class MetadataReleaseReconciler
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !ReleaseReconciliationTransientErrors.MayRetry(ex, operation))
         {
+            Log.MetadataReleaseCandidateSmokeFailed(logger, operation.OperationId, ex);
             return await AbandonCandidateAsync(
                 WithEvidence(operation, "smoke-candidate"),
                 $"Candidate smoke check threw {ex.GetType().Name}.",
@@ -98,7 +100,7 @@ internal sealed partial class MetadataReleaseReconciler
         catch (Exception ex) when (ex is not OperationCanceledException && !ReleaseReconciliationTransientErrors.MayRetry(ex, operation))
         {
             var message = $"Smoke check threw {ex.GetType().Name} after activation of revision {live.Revision}.";
-            Log.MetadataReleaseSmokeFailed(logger, operation.OperationId, message);
+            Log.MetadataReleaseSmokeThrew(logger, operation.OperationId, live.Revision, ex);
             return RequestRollback(WithEvidence(operation, "smoke"), message);
         }
 

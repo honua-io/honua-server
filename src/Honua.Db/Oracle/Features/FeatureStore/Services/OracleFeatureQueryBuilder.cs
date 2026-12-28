@@ -56,12 +56,14 @@ internal static partial class OracleFeatureQueryBuilder
         {
             if (IsPaging(query) || query.OrderBy is { IsDefaultOrEmpty: false })
             {
-                AppendDistinctOrderBy(sb, query, projectedAttributes, resolveColumnName);
+                var strictColumnResolver = CreateColumnNameResolver(mapping, attributeColumns, rejectAmbiguousMatch: true);
+                AppendDistinctOrderBy(sb, query, projectedAttributes, strictColumnResolver);
             }
         }
         else
         {
             AppendOrderByClause(sb, query, resolveColumnName);
+            AppendPrimaryKeyTiebreakerIfPaged(sb, mapping, query);
         }
 
         AppendPagination(sb, mapping, query, parameters, suppressPrimaryKeyTiebreaker: query.Distinct);
@@ -139,6 +141,7 @@ internal static partial class OracleFeatureQueryBuilder
         AppendObjectIdsFilter(sb, mapping, query, parameters);
         AppendSpatialFilter(sb, mapping, query, parameters);
         AppendOrderByClause(sb, query, resolveColumnName);
+        AppendPrimaryKeyTiebreakerIfPaged(sb, mapping, query);
         AppendPagination(sb, mapping, query, parameters);
 
         return new ParameterizedQuery(sb.ToString(), parameters);
@@ -625,6 +628,22 @@ internal static partial class OracleFeatureQueryBuilder
         sb.Append(" ORDER BY ").Append(string.Join(", ", clauses));
     }
 
+    private static void AppendPrimaryKeyTiebreakerIfPaged(
+        StringBuilder sb,
+        OracleLayerMapping mapping,
+        FeatureQuery query)
+    {
+        if (!IsPaging(query)
+            || query.Distinct
+            || query.OrderBy is not { IsDefaultOrEmpty: false } orderBy
+            || orderBy.Any(clause => string.Equals(clause.Field, mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        sb.Append(", ").Append(mapping.QuotedPrimaryKeyColumn).Append(" ASC");
+    }
+
     private static bool IsPaging(FeatureQuery query)
         => query.Limit.HasValue || query.Offset is > 0;
 
@@ -676,8 +695,8 @@ internal static partial class OracleFeatureQueryBuilder
         }
 
         // Oracle 12c+ OFFSET / FETCH NEXT requires an ORDER BY. When the caller did not
-        // supply one, fall back to the primary key. A caller ORDER BY is left unchanged:
-        // appending the key would change tie-breaking the caller did not request.
+        // supply one, fall back to the primary key. Caller ORDER BY clauses append the primary
+        // key as a tie-breaker so paged reads stay deterministic.
         // Distinct projections order their selected columns and suppress this fallback
         // because the key is not in that select list.
         if (!suppressPrimaryKeyTiebreaker

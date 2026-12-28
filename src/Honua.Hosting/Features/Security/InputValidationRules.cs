@@ -83,7 +83,8 @@ internal static partial class InputValidationRules
         "datumTransformation",
         "outStatistics",
         "groupByFieldsForStatistics",
-        "having"
+        "having",
+        "havingClause"
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private static readonly FrozenSet<string> _geometryServiceGeometryFields = new[]
@@ -270,6 +271,7 @@ internal static partial class InputValidationRules
         => parameter.ParamType is "form" or "query"
            && (parameter.Name.Equals("where", StringComparison.OrdinalIgnoreCase)
                || parameter.Name.Equals("having", StringComparison.OrdinalIgnoreCase)
+               || parameter.Name.Equals("havingClause", StringComparison.OrdinalIgnoreCase)
                || parameter.Name.Equals("$filter", StringComparison.OrdinalIgnoreCase)
                || parameter.Name.Equals("filter", StringComparison.OrdinalIgnoreCase));
 

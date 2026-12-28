@@ -201,6 +201,8 @@ internal static partial class SnowflakeFeatureQueryBuilder
                 StatisticType.Count or StatisticType.Sum => $"SUM(a.{alias})",
                 StatisticType.Min => $"MIN(a.{alias})",
                 StatisticType.Max => $"MAX(a.{alias})",
+                StatisticType.Stddev or StatisticType.Var => throw new NotSupportedException(
+                    $"Snowflake H3 k-ring re-aggregation does not support '{stat.StatisticType}' statistics."),
                 _ => $"AVG(a.{alias})",
             };
             sb.Append(", ").Append(agg).Append(" AS ").Append(alias);

@@ -947,6 +947,12 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             }
         }
 
+        if (query.SqlFilterSupplementsWhere)
+        {
+            throw new NotSupportedException(
+                "DuckDB provider cannot execute supplemental SqlFilter predicates alongside canonical Where text.");
+        }
+
         if (query.SqlFilter != null)
         {
             var rebased = ConvertNamedParametersToPositional(query.SqlFilter.Sql, paramIndex);
@@ -965,19 +971,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             sb.Append(CultureInfo.InvariantCulture, $" AND ({parameterizedClause})");
         }
 
-        if (query.ObjectIds.HasValue && !query.ObjectIds.Value.IsDefaultOrEmpty)
-        {
-            var objectIds = query.ObjectIds.Value;
-            var placeholders = new string[objectIds.Length];
-            for (var i = 0; i < objectIds.Length; i++)
-            {
-                placeholders[i] = $"${paramIndex++}";
-                parameters.Add(objectIds[i]);
-            }
-
-            sb.Append(CultureInfo.InvariantCulture,
-                $" AND {mapping.QuotedObjectIdColumn} IN ({string.Join(", ", placeholders)})");
-        }
+        paramIndex = AppendObjectIdsFilter(
+            new ObjectIdFilterState { Sql = sb, Mapping = mapping, ParamIndex = paramIndex, Parameters = parameters },
+            query);
 
         if (query.AfterFeatureId is { } afterFeatureId)
         {
@@ -986,6 +982,42 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         }
 
         AppendTemporalFilter(sb, mapping, query, ref paramIndex, parameters);
+    }
+
+    private sealed class ObjectIdFilterState
+    {
+        public required StringBuilder Sql { get; init; }
+        public required DuckDBLayerMapping Mapping { get; init; }
+        public required int ParamIndex { get; init; }
+        public required List<object> Parameters { get; init; }
+    }
+
+    private static int AppendObjectIdsFilter(ObjectIdFilterState state, FeatureQuery query)
+    {
+        if (!query.ObjectIds.HasValue || query.ObjectIds.Value.IsDefaultOrEmpty)
+        {
+            return state.ParamIndex;
+        }
+
+        var objectIds = query.ObjectIds.Value;
+        const int maxObjectIdParameters = 30_000;
+        if (objectIds.Length > maxObjectIdParameters || state.Parameters.Count + objectIds.Length > maxObjectIdParameters)
+        {
+            throw new NotSupportedException(
+                $"The object id list of {objectIds.Length.ToString(CultureInfo.InvariantCulture)} values exceeds DuckDB's parameter limit of {maxObjectIdParameters.ToString(CultureInfo.InvariantCulture)}.");
+        }
+
+        var paramIndex = state.ParamIndex;
+        var placeholders = new string[objectIds.Length];
+        for (var i = 0; i < objectIds.Length; i++)
+        {
+            placeholders[i] = $"${paramIndex++}";
+            state.Parameters.Add(objectIds[i]);
+        }
+
+        state.Sql.Append(CultureInfo.InvariantCulture,
+            $" AND {state.Mapping.QuotedObjectIdColumn} IN ({string.Join(", ", placeholders)})");
+        return paramIndex;
     }
 
     private static void AppendTemporalFilter(
@@ -1171,6 +1203,20 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         }
 
         sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", clauses)}");
+        AppendPrimaryKeyTiebreakerIfPaged(sb, mapping, query);
+    }
+
+    private static void AppendPrimaryKeyTiebreakerIfPaged(StringBuilder sb, DuckDBLayerMapping mapping, FeatureQuery query)
+    {
+        if (query.Distinct
+            || (!query.Limit.HasValue && query.Offset is not > 0 && !query.AfterFeatureId.HasValue)
+            || query.OrderBy is not { IsDefaultOrEmpty: false } orderBy
+            || orderBy.Any(clause => string.Equals(clause.Field, mapping.ObjectIdColumn, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        sb.Append(CultureInfo.InvariantCulture, $", {mapping.QuotedObjectIdColumn} ASC");
     }
 
     private static void AppendPagination(
@@ -1446,7 +1492,14 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         }
 
         // Projected CRS: planar ST_DWithin in the layer's native linear units.
-        var distanceInCrsUnits = distanceInMeters / Honua.Core.Features.Infrastructure.Crs.CrsLinearUnitFactor.LinearUnitToMeters(mapping.Srid);
+        if (Honua.Core.Features.Infrastructure.Crs.CrsLinearUnitFactor.ResolveLinearUnitToMeters(mapping.Srid) is not { } metersPerUnit)
+        {
+            throw new NotSupportedException(
+                $"Distance spatial filters are not supported for layer SRID {mapping.Srid} in the DuckDB provider " +
+                "because its linear unit cannot be established from the EPSG projected CRS catalog.");
+        }
+
+        var distanceInCrsUnits = distanceInMeters / metersPerUnit;
         parameters.Add(distanceInCrsUnits);
         return $"ST_DWithin({geomCol}, {filterGeomParam}, ${paramIndex++})";
     }
@@ -1511,6 +1564,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
                 StatisticType.Count or StatisticType.Sum => $"SUM(a.{alias})",
                 StatisticType.Min => $"MIN(a.{alias})",
                 StatisticType.Max => $"MAX(a.{alias})",
+                StatisticType.Stddev or StatisticType.Var => throw new NotSupportedException(
+                    $"DuckDB H3 k-ring re-aggregation does not support '{stat.StatisticType}' statistics."),
                 _ => $"AVG(a.{alias})",
             };
             sb.Append(CultureInfo.InvariantCulture, $", {agg} AS {alias}");

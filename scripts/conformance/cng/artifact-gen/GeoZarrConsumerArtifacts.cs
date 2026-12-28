@@ -58,8 +58,8 @@ internal static class GeoZarrConsumerArtifacts
         var geoZarr = store.GeoZarr
             ?? throw new InvalidDataException("GeoZarr metadata was not parsed for the positive multiscale fixture.");
 
-        var subset = await ReadBaseSubsetAsync(reader, store).ConfigureAwait(false);
         var tileSelection = await RunTileSelectionsAsync((reader, store, counters)).ConfigureAwait(false);
+        var subset = await ReadBaseSubsetAsync(reader, store).ConfigureAwait(false);
         var discovery = GeoZarrDiscoveryProjection.Project(store)
             ?? throw new InvalidDataException("GeoZarr discovery projection returned null.");
 

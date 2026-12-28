@@ -32,6 +32,9 @@ internal static partial class FeatureServerEndpoints
         "appendUploadId",
         "appendItemId",
         "skipUpdates",
+        "updateGeometry",
+        "appendFields",
+        "truncateExisting",
         "useGlobalIds"
     ];
 
@@ -84,7 +87,7 @@ internal static partial class FeatureServerEndpoints
                 continue;
             }
 
-            if (canonical is "skipUpdates" or "useGlobalIds" && IsExplicitAppendFalse(text))
+            if (IsAppendControlDefaultNoOp(canonical, text))
             {
                 continue;
             }
@@ -94,6 +97,11 @@ internal static partial class FeatureServerEndpoints
 
         return null;
     }
+
+    private static bool IsAppendControlDefaultNoOp(string canonical, string text)
+        => (canonical is "skipUpdates" or "useGlobalIds" or "truncateExisting"
+            && IsExplicitAppendFalse(text))
+           || (canonical == "updateGeometry" && IsExplicitAppendTrue(text));
 
     internal static bool IsAppendMatchField(MetadataV2Object resource, string fieldName)
         => resource.SchemaFields.Any(field => !field.Hidden && field.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
@@ -721,5 +729,15 @@ internal static partial class FeatureServerEndpoints
         }
 
         return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numeric) && numeric == 0;
+    }
+
+    private static bool IsExplicitAppendTrue(string text)
+    {
+        if (bool.TryParse(text, out var flag))
+        {
+            return flag;
+        }
+
+        return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numeric) && numeric == 1;
     }
 }

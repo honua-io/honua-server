@@ -4,10 +4,12 @@
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Metadata.Services;
@@ -59,9 +61,11 @@ internal static partial class FeatureServerEndpoints
         var supportedFormats = ReadServiceSupportedFormatsV2(service);
         var supportsEditing = ServiceSupportsEditingV2(service, publications);
         var srid = service.SpatialReference?.ResolveSrid();
+        var resolvedSrid = srid ?? SpatialReference.WGS84.Wkid;
         var spatialReference = srid.HasValue
             ? SpatialReference.Create(srid.Value).ToSpatialReferenceInfo()
             : SpatialReference.WGS84.ToSpatialReferenceInfo();
+        var units = ResolveGeoServicesSpatialReferenceUnits(resolvedSrid);
         var relationships = ResolveServiceRelationships(publications, snapshot);
         var hasUnambiguousRelationshipIds = relationships.Clashes.Count == 0;
         var described = PublishedMetadataProjection.ForServiceResource(snapshot.Graph, service);
@@ -81,6 +85,7 @@ internal static partial class FeatureServerEndpoints
             Tables = [.. publications.Where(pair => pair.Resource.Type == MetadataV2ObjectType.Table)
                 .Select(pair => MapLayerInfoV2(pair.Resource, pair.Publication, snapshot))],
             SpatialReference = spatialReference,
+            Units = units,
             MaxRecordCount = queryLimits.MaxRecordCount,
             SupportedQueryFormats = NormalizeSupportedQueryFormats(supportedFormats, supportsGeobufOutput),
             Capabilities = BuildServiceCapabilitiesV2(service, publications, supportsAttachmentUploads, offlineSyncEnabled),
@@ -195,7 +200,7 @@ internal static partial class FeatureServerEndpoints
             Extent = resource.Type == MetadataV2ObjectType.Table ? null : extent,
             TimeInfo = timeInfo,
             ExtrusionInfo = extrusionInfo,
-            Fields = [.. ResolveVisibleFieldsV2(resource).Select(field => MapFieldInfoV2(field, objectIdField, globalIdField))],
+            Fields = MapVisibleFieldsV2(resource, objectIdField, globalIdField),
             MaxRecordCount = queryLimits.MaxRecordCount,
             ObjectIdField = objectIdField,
             DisplayField = displayField,
@@ -323,7 +328,7 @@ internal static partial class FeatureServerEndpoints
                 ? GeoServicesFieldConventions.ResolveStringFieldLength(field.Length)
                 : field.Length,
             Nullable = field.Nullable && !isObjectId,
-            Editable = !isGeometry && !isObjectId && !isGlobalId,
+            Editable = field.Editable && !isGeometry && !isObjectId && !isGlobalId,
             DefaultValue = GeoServicesFieldConventions.NormalizeFieldDefault(field),
             Domain = GeoServicesFieldDomainMapper.Map(field.Domain),
             Visible = !field.Hidden

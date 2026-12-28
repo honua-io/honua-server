@@ -1311,21 +1311,24 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
-    public async Task Query_WithHavingAggregateNotInOutStatistics_ReturnsBadRequest()
+    public async Task Query_WithHavingAggregateNotInOutStatistics_FiltersGroups()
     {
         var outStats = Uri.EscapeDataString(
             """[{"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":"cnt"}]""");
-        // SUM(objectid) is not declared in outStatistics, so the HAVING term is rejected.
-        var having = Uri.EscapeDataString("SUM(objectid) > 2");
+        // "test" sums to 9 (1+3+5) and "sample" sums to 6 (2+4); SUM(objectid) > 6 keeps only "test".
+        var having = Uri.EscapeDataString("SUM(objectid) > 6");
 
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query" +
             $"?f=json&groupByFieldsForStatistics=category&outStatistics={outStats}&having={having}");
 
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var content = await response.Content.ReadAsStringAsync();
-        content.Should().Contain("having");
+        var queryResponse = JsonSerializer.Deserialize(content, FeatureServerJsonContext.Default.QueryResponse);
+        queryResponse.Should().NotBeNull();
+        queryResponse!.Features.Should().ContainSingle();
+        GetStringAttribute(queryResponse.Features![0].Attributes, "category").Should().Be("test");
+        GetInt64Attribute(queryResponse.Features[0].Attributes, "cnt").Should().Be(3L);
     }
 
     // When outStatistics is present the result columns ARE the statistic aliases plus

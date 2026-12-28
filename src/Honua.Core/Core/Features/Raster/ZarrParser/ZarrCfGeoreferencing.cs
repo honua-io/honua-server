@@ -69,7 +69,10 @@ internal static partial class ZarrCfGeoreferencing
         var xValues = await ReadValuesAsync(scan, x.Array, cancellationToken).ConfigureAwait(false);
         var yValues = await ReadValuesAsync(scan, y.Array, cancellationToken).ConfigureAwait(false);
         var srid = ResolveSrid(await ReadAttributesAsync(scan, primary.Name, cancellationToken).ConfigureAwait(false), x, y);
-        if (srid == 0 || CellEdges(xValues) is not { } xEdges || CellEdges(yValues) is not { } yEdges || !xEdges.Ascending)
+        if (srid == 0
+            || CellEdges(xValues, ResolveRegularStep(xValues, x.Array.ServedDataType)) is not { } xEdges
+            || CellEdges(yValues, ResolveRegularStep(yValues, y.Array.ServedDataType)) is not { } yEdges
+            || !xEdges.Ascending)
         {
             return described;
         }
@@ -117,7 +120,7 @@ internal static partial class ZarrCfGeoreferencing
     {
         var values = await ReadValuesAsync(scan, time.Array, cancellationToken).ConfigureAwait(false);
         if (values.Length == 0 || time.Units is not { } units || !time.HasGregorianCalendar
-            || (values.Length > 1 && RegularStep(values) is not > 0)
+            || (values.Length > 1 && ResolveRegularStep(values, time.Array.ServedDataType) is not > 0)
             || !GdalInfoCoverageEnricher.TryDecodeCfTime(units, values.Min(), values.Max(), out var start, out var end))
         {
             return null;
@@ -142,19 +145,22 @@ internal static partial class ZarrCfGeoreferencing
     // Coordinates are cell centres; the extent is their outer cell edges. A single cell has no
     // spacing to derive its size from, and every reader assumes uniform cells, so an irregular
     // axis (a Gaussian latitude grid, a gap) is not georeferenced.
-    private static CfEdges? CellEdges(double[] centres)
+    private static CfEdges? CellEdges(double[] centres, double? step)
     {
-        if (RegularStep(centres) is not { } step)
+        if (step is not { } resolved)
         {
             return null;
         }
 
-        var low = Math.Min(centres[0], centres[^1]) - (Math.Abs(step) / 2);
-        var high = Math.Max(centres[0], centres[^1]) + (Math.Abs(step) / 2);
-        return new CfEdges(low, high, step);
+        var low = Math.Min(centres[0], centres[^1]) - (Math.Abs(resolved) / 2);
+        var high = Math.Max(centres[0], centres[^1]) + (Math.Abs(resolved) / 2);
+        return new CfEdges(low, high, resolved);
     }
 
-    private static double? RegularStep(double[] values)
+    private static double? ResolveRegularStep(double[] values, string dataType)
+        => IsFloat32(dataType) ? Float32RegularStep(values) : RegularStep(values);
+
+    internal static double? RegularStep(double[] values)
     {
         if (values.Length < 2)
         {
@@ -162,10 +168,31 @@ internal static partial class ZarrCfGeoreferencing
         }
 
         var step = (values[^1] - values[0]) / (values.Length - 1);
+        return RegularStepWithinTolerance(values, step, Math.Abs(step) * RegularGridTolerance);
+    }
+
+    internal static double? Float32RegularStep(double[] values)
+    {
+        if (values.Length < 2)
+        {
+            return null;
+        }
+
+        var step = (values[^1] - values[0]) / (values.Length - 1);
+        var maxAbs = values.Max(static value => (float)Math.Abs(value));
+        var ulpTolerance = (double)(MathF.BitIncrement(maxAbs) - maxAbs) * 4d;
+        return RegularStepWithinTolerance(values, step, Math.Max(Math.Abs(step) * RegularGridTolerance, ulpTolerance));
+    }
+
+    private static double? RegularStepWithinTolerance(double[] values, double step, double tolerance)
+    {
         var regular = values.Zip(values.Skip(1), (previous, next) => next - previous)
-            .All(delta => Math.Abs(delta - step) <= Math.Abs(step) * RegularGridTolerance);
+            .All(delta => Math.Abs(delta - step) <= tolerance);
         return Math.Abs(step) > 0 && regular && double.IsFinite(step) ? step : null;
     }
+
+    private static bool IsFloat32(string dataType)
+        => dataType.TrimStart('<', '>', '|') is "f4" or "float32";
 
     private static async Task<double[]> ReadValuesAsync(
         ZarrCfScan scan, ZarrArrayMetadata array, CancellationToken cancellationToken)

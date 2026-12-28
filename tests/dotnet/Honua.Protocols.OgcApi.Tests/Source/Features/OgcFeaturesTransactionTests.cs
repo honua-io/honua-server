@@ -395,6 +395,8 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
             $"/ogc/features/collections/{TestLayerId}/items/{existingId}");
 
         response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await _fixture.Client.GetAsync($"/ogc/features/collections/{TestLayerId}/items/{existingId}"))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [IntegrationTest]
@@ -427,6 +429,15 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
             content);
 
         response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var created = JsonSerializer.Deserialize(await response.Content.ReadAsStringAsync(), OgcJsonContext.Default.GeoJsonFeature);
+        created.Should().NotBeNull();
+        created!.Id.Should().NotBeNull();
+        created.Properties["name"]!.ToString().Should().Be("Created Despite Publish Failure");
+
+        var readBack = await fixture.Client.GetAsync($"/ogc/features/collections/{TestLayerId}/items/{created.Id}");
+        readBack.StatusCode.Should().Be(HttpStatusCode.OK);
+        var persisted = JsonSerializer.Deserialize(await readBack.Content.ReadAsStringAsync(), OgcJsonContext.Default.GeoJsonFeature);
+        persisted!.Properties["name"]!.ToString().Should().Be("Created Despite Publish Failure");
     }
 
     [IntegrationTest]
@@ -444,6 +455,8 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
             $"/ogc/features/collections/{TestLayerId}/items/{existingId}");
 
         response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await fixture.Client.GetAsync($"/ogc/features/collections/{TestLayerId}/items/{existingId}"))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [IntegrationTest]
@@ -478,6 +491,13 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
             content);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var updated = JsonSerializer.Deserialize(await response.Content.ReadAsStringAsync(), OgcJsonContext.Default.GeoJsonFeature);
+        updated!.Properties["name"]!.ToString().Should().Be("Updated Despite Publish Failure");
+
+        var readBack = await fixture.Client.GetAsync($"/ogc/features/collections/{TestLayerId}/items/{existingId}");
+        readBack.StatusCode.Should().Be(HttpStatusCode.OK);
+        var persisted = JsonSerializer.Deserialize(await readBack.Content.ReadAsStringAsync(), OgcJsonContext.Default.GeoJsonFeature);
+        persisted!.Properties["name"]!.ToString().Should().Be("Updated Despite Publish Failure");
     }
 
     [IntegrationTest]
@@ -510,6 +530,13 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
         var response = await fixture.Client.SendAsync(patchRequest);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var patched = JsonSerializer.Deserialize(await response.Content.ReadAsStringAsync(), OgcJsonContext.Default.GeoJsonFeature);
+        patched!.Properties["name"]!.ToString().Should().Be("Patched Despite Publish Failure");
+
+        var readBack = await fixture.Client.GetAsync($"/ogc/features/collections/{TestLayerId}/items/{existingId}");
+        readBack.StatusCode.Should().Be(HttpStatusCode.OK);
+        var persisted = JsonSerializer.Deserialize(await readBack.Content.ReadAsStringAsync(), OgcJsonContext.Default.GeoJsonFeature);
+        persisted!.Properties["name"]!.ToString().Should().Be("Patched Despite Publish Failure");
     }
 
     // DELETE with a stale If-Match ETag must return 412 Precondition Failed
@@ -536,6 +563,8 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
 
         var response = await _fixture.Client.SendAsync(deleteRequest);
         response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await _fixture.Client.GetAsync($"/ogc/features/collections/{TestLayerId}/items/{existingId}"))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [IntegrationTest]
@@ -585,6 +614,37 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
 
         var response = await _fixture.Client.SendAsync(deleteRequest);
         response.StatusCode.Should().Be(HttpStatusCode.PreconditionFailed);
+
+        var stillPresent = await _fixture.Client.GetAsync($"/ogc/features/collections/{TestLayerId}/items/{existingId}");
+        stillPresent.StatusCode.Should().Be(HttpStatusCode.OK);
+        var persisted = JsonSerializer.Deserialize(await stillPresent.Content.ReadAsStringAsync(), OgcJsonContext.Default.GeoJsonFeature);
+        persisted!.Properties["name"]!.ToString().Should().Be("Updated So ETag Changes");
+    }
+
+    [IntegrationTheory]
+    [InlineData("POST")]
+    [InlineData("PUT")]
+    [Operation(Operations.Create)]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("PUT /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task WriteFeature_WithNonStringType_ReturnsBadRequest(string method)
+    {
+        var target = $"/ogc/features/collections/{TestLayerId}/items";
+        if (method == "PUT")
+        {
+            target += $"/{await _fixture.InsertFeatureAsync(TestLayerId, "Original")}";
+        }
+
+        using var request = new HttpRequestMessage(new HttpMethod(method), target)
+        {
+            Content = new StringContent("""{"type":5,"geometry":null,"properties":{"name":"x"}}""", Encoding.UTF8, MediaTypes.GeoJson)
+        };
+        using var response = await _fixture.Client.SendAsync(request);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        body.Should().Contain("must be");
     }
 
     private sealed class ThrowingFeatureChangeEventPublisher : IFeatureChangeEventPublisher

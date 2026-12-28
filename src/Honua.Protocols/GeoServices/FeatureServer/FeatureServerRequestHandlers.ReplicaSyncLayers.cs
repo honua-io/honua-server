@@ -156,6 +156,63 @@ internal static partial class FeatureServerEndpoints
             : new SyncLayerEntry(layerId, generation, direction);
     }
 
+    private static (SyncLayersParseResult? Parsed, Dictionary<int, long>? LayerServerGens, (string Title, string Message)? Error)
+        ReadSyncLayerOptions(IReadOnlyDictionary<string, StringValues> values, int[] publicLayerIds)
+    {
+        var parsed = ParseSyncLayers(values, publicLayerIds);
+        if (parsed.Error is not null)
+        {
+            return (null, null, ("Invalid syncLayers parameter", parsed.Error));
+        }
+
+        if (!TryParseLayerServerGens(values, out var requestedLayerServerGens, out var layerServerGensError))
+        {
+            return (null, null, ("Invalid layerServerGens parameter", layerServerGensError!));
+        }
+
+        var (merged, mergeError) = MergeSyncLayerGenerations(parsed.LayerServerGens, requestedLayerServerGens, publicLayerIds);
+        return mergeError is not null
+            ? (null, null, ("Invalid layerServerGens parameter", mergeError))
+            : (parsed, merged, null);
+    }
+
+    private static (Dictionary<int, long>? Merged, string? Error) MergeSyncLayerGenerations(
+        Dictionary<int, long>? syncLayerGens,
+        Dictionary<int, long>? requestedLayerServerGens,
+        IReadOnlyCollection<int> layerIds)
+    {
+        if (requestedLayerServerGens is null)
+        {
+            return (syncLayerGens, null);
+        }
+
+        foreach (var layerId in requestedLayerServerGens.Keys)
+        {
+            if (!layerIds.Contains(layerId))
+            {
+                return (null, $"layerServerGens references layer {layerId}, which is not part of this replica.");
+            }
+        }
+
+        if (syncLayerGens is null)
+        {
+            return (requestedLayerServerGens, null);
+        }
+
+        var merged = new Dictionary<int, long>(syncLayerGens);
+        foreach (var (layerId, generation) in requestedLayerServerGens)
+        {
+            if (merged.TryGetValue(layerId, out var existing) && existing != generation)
+            {
+                return (null, $"layerServerGens disagrees with syncLayers for layer {layerId}.");
+            }
+
+            merged[layerId] = generation;
+        }
+
+        return (merged, null);
+    }
+
     private static Dictionary<int, long> ResolveHeldGenerations(
         int[] layerIds,
         Dictionary<int, long>? syncLayerGens,
