@@ -57,8 +57,7 @@ internal sealed class WorkTaskCompletionService(
     {
         var task = await tasks.GetAsync(taskId, context.RequestAborted).ConfigureAwait(false);
         if (task is null
-            || (await WorkTaskAccess.RequireAsync(context, task.ServiceId, task.ProfileId).ConfigureAwait(false)).Denied is not null
-            || !await WorkTaskAccess.IsAssetVisibleAsync(context, task).ConfigureAwait(false))
+            || (await WorkTaskAccess.RequireAsync(context, task.ServiceId, task.ProfileId).ConfigureAwait(false)).Denied is not null)
         {
             return null;
         }

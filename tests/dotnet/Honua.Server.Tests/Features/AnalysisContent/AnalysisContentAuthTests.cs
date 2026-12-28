@@ -154,6 +154,30 @@ public sealed class AnalysisContentAuthTests(AnalysisContentAuthFixture fixture)
     public async Task AnalysisContentArtifactAndPackage_ReadOnlyKey_RedactsInlineDataAndRefusesSaveBack()
     {
         var store = fixture.App.Services.GetRequiredService<Honua.Core.Features.AnalysisContent.Abstractions.IAnalysisContentStore>();
+        await store.CreateItemAsync(
+            new Honua.Core.Features.AnalysisContent.Domain.AnalysisContentItem
+            {
+                ItemId = "item-1",
+                Kind = Honua.Core.Features.AnalysisContent.Domain.AnalysisContentKind.SavedQuery,
+                Name = "item-1",
+                Title = "item-1",
+                CurrentVersion = 1,
+                CurrentVersionId = "ver-1",
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow,
+                TenantId = "public",
+            },
+            new Honua.Core.Features.AnalysisContent.Domain.AnalysisContentVersion
+            {
+                VersionId = "ver-1",
+                ItemId = "item-1",
+                Version = 1,
+                Kind = Honua.Core.Features.AnalysisContent.Domain.AnalysisContentKind.SavedQuery,
+                SavedQuery = new Honua.Core.Features.AnalysisContent.Domain.SavedQueryContent { LayerId = 1 },
+                ContentHash = "item-1-hash",
+                CreatedAt = DateTimeOffset.UtcNow,
+            },
+            CancellationToken.None);
         var artifact = CreateInlineDataArtifact("art-readonly-test");
         await store.UpsertArtifactAsync(artifact, CancellationToken.None);
         using var readOnly = await CreateApiKeyClientAsync("analysis-redact-ro", ["admin:read"]);

@@ -2,7 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Assets;
-using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Forms.Packages;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
@@ -126,11 +126,12 @@ internal static class WorkTaskAccess
         }
 
         var reader = context.RequestServices.GetRequiredService<WorkTaskAssetReader>();
-        var asset = await reader.ResolveAsync(
-            (target, profile, task.AssetId!, AuthorizationOperation.Query),
-            context.User,
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(target.Publication);
+        var lookup = await reader.FindUniqueAsync(
+            (target.Snapshot!, target),
+            (profile, task.AssetId!, null),
             context.RequestAborted).ConfigureAwait(false);
-        return asset.Error is null;
+        return lookup.ErrorMessage is null;
     }
 
     private static AssetServiceGrant Missing(HttpContext context)
