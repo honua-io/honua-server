@@ -365,6 +365,11 @@ internal static partial class WmtsRequestHandlers
                 AccessPolicyHelpers.AccessForbiddenMessage,
                 StatusCodes.Status403Forbidden);
         }
+        catch (ServiceUnavailableException ex)
+        {
+            OgcClassicLog.WmtsFailed(logger, serviceId, ex.Message, ex);
+            return CreateWmtsServiceUnavailableReport(context, ex);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException && !ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             // Intentional catch-all: outermost WMTS request-dispatch boundary. Already
@@ -1270,6 +1275,21 @@ internal static partial class WmtsRequestHandlers
         }
 
         return true;
+    }
+
+    private static IResult CreateWmtsServiceUnavailableReport(HttpContext context, ServiceUnavailableException exception)
+    {
+        if (exception.RetryAfterSeconds is > 0 and var retryAfterSeconds)
+        {
+            context.Response.Headers.RetryAfter = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return CreateWmtsExceptionReport(
+            context,
+            "NoApplicableCode",
+            "request",
+            "The service is temporarily unavailable. Please try again later.",
+            StatusCodes.Status503ServiceUnavailable);
     }
 
     private static IResult CreateWmtsExceptionReport(

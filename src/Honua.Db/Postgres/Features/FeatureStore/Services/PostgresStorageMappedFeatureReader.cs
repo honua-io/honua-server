@@ -1016,7 +1016,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         if (query.EnforcedSqlFilter != null)
         {
-            conditions.Add(ConvertSqlFilter(query.EnforcedSqlFilter, sql));
+            conditions.Add(ConvertSqlFilter(query.EnforcedSqlFilter, sql, ColumnLookupOrder.DeclarationOrder));
         }
 
         if (query.SqlFilter != null)
@@ -1411,7 +1411,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", expressions)}");
     }
 
-    private string ConvertSqlFilter(SqlFragment sqlFilter, SqlBuilder sql)
+    private enum ColumnLookupOrder
+    {
+        PublishedFirst,
+        DeclarationOrder
+    }
+
+    private string ConvertSqlFilter(
+        SqlFragment sqlFilter,
+        SqlBuilder sql,
+        ColumnLookupOrder lookupOrder = ColumnLookupOrder.PublishedFirst)
     {
         // Join filters bind their key values as strings. Cast only operands of
         // declared JSON numeric fields, leaving text predicates and values intact.
@@ -1436,12 +1445,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 return sql.AddParameter(sqlFilter.Parameters[index]);
             });
 
-        return ResolveFieldReferences(converted, sql);
+        return ResolveFieldReferences(converted, sql, lookupOrder);
     }
 
     // Accessors and quoted identifiers both name fields. A column the accessor pass emits waits
     // behind a placeholder, so the identifier pass never reads it again as a field name.
-    private string ResolveFieldReferences(string filterSql, SqlBuilder sql)
+    private string ResolveFieldReferences(
+        string filterSql,
+        SqlBuilder sql,
+        ColumnLookupOrder lookupOrder = ColumnLookupOrder.PublishedFirst)
     {
         if (filterSql.AsSpan().IndexOfAny('\u0001', '\u0002') >= 0)
         {
@@ -1453,26 +1465,29 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             filterSql,
             fieldName =>
             {
-                resolvedColumns.Add(ResolveColumnExpression(fieldName, sql));
+                resolvedColumns.Add(ResolveColumnExpression(fieldName, sql, lookupOrder));
                 return string.Create(CultureInfo.InvariantCulture, $"\u0001{resolvedColumns.Count - 1}\u0002");
             },
             TryResolveFieldType,
             usePhysicalNumericColumns: string.IsNullOrWhiteSpace(_mapping.AttributesColumn));
         var resolved = QuotedIdentifierRegex().Replace(
-            withPlaceholders, match => ResolveQuotedIdentifier(withPlaceholders, match, sql));
+            withPlaceholders, match => ResolveQuotedIdentifier(withPlaceholders, match, (sql, lookupOrder)));
         return ResolvedColumnPlaceholderRegex().Replace(
             resolved, match => resolvedColumns[int.Parse(match.Groups["index"].Value, CultureInfo.InvariantCulture)]);
     }
 
     // A JSON operator after the document column reads the document itself, not a field named like it.
-    private string ResolveQuotedIdentifier(string filterSql, Match match, SqlBuilder sql)
+    private string ResolveQuotedIdentifier(
+        string filterSql,
+        Match match,
+        (SqlBuilder Sql, ColumnLookupOrder LookupOrder) target)
     {
         var identifier = match.Groups["identifier"].Value.Replace("\"\"", "\"", StringComparison.Ordinal);
         var following = filterSql.AsSpan(match.Index + match.Length).TrimStart();
         return identifier.Equals(_mapping.AttributesColumn, StringComparison.OrdinalIgnoreCase)
             && (following.StartsWith("->", StringComparison.Ordinal) || following.StartsWith("#>", StringComparison.Ordinal))
             ? ValidateAndQuoteIdentifier(identifier)
-            : ResolveWhereColumnExpression(identifier, sql);
+            : ResolveWhereColumnExpression(identifier, target.Sql, target.LookupOrder);
     }
 
     internal static string RewriteAttributeTextAccessExpressions(
@@ -1835,9 +1850,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
            && TryResolveFieldType(fieldName) is { } type
            && IsNumericFieldType(type);
 
-    private string ResolveWhereColumnExpression(string fieldName, SqlBuilder sql)
+    private string ResolveWhereColumnExpression(
+        string fieldName,
+        SqlBuilder sql,
+        ColumnLookupOrder lookupOrder = ColumnLookupOrder.PublishedFirst)
     {
-        var column = ResolveColumnExpression(fieldName, sql);
+        var column = ResolveColumnExpression(fieldName, sql, lookupOrder);
         // Raw Where callers do not pass through the canonical typed SQL translator.
         // JSONB ->> is text, so numeric comparisons otherwise raise PostgreSQL 42883.
         // Reuse the aggregate path's empty-string/null handling and numeric precision.
@@ -1852,7 +1870,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return !forceText && IsJsonNumericField(fieldName) ? $"{parameter}::numeric" : parameter;
     }
 
-    private string ResolveColumnExpression(string fieldName, SqlBuilder sql)
+    private string ResolveColumnExpression(
+        string fieldName,
+        SqlBuilder sql,
+        ColumnLookupOrder lookupOrder = ColumnLookupOrder.PublishedFirst)
     {
         // OGC API Features uses the synthetic property name "geometry" in CQL2 filters
         // to refer to the primary geometry field regardless of the resource's actual
@@ -1868,10 +1889,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return _geometryColumn;
         }
 
-        // A mapped source column resolves to its own field. A document store keys values by field name only.
-        var field = _resource.SchemaFields.FirstOrDefault(candidate =>
-            candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase)
-            || (!_mapping.StoresAttributesAsDocument && string.Equals(candidate.SourceColumn, fieldName, StringComparison.Ordinal)));
+        var field = FindSchemaField(fieldName, lookupOrder);
         if (field == null)
         {
             if (IsObjectIdField(fieldName))
@@ -1883,6 +1901,25 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
 
         return ResolveFieldColumnExpression(field, sql);
+    }
+
+    // Caller-supplied filters and projections prefer published field names so another field's
+    // physical SourceColumn cannot shadow them; server-enforced filters keep declaration order.
+    private MetadataV2Field? FindSchemaField(string fieldName, ColumnLookupOrder lookupOrder)
+    {
+        if (lookupOrder == ColumnLookupOrder.DeclarationOrder)
+        {
+            return _resource.SchemaFields.FirstOrDefault(candidate =>
+                candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase)
+                || (!_mapping.StoresAttributesAsDocument && string.Equals(candidate.SourceColumn, fieldName, StringComparison.Ordinal)));
+        }
+
+        return _resource.SchemaFields.FirstOrDefault(candidate =>
+                candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase))
+            ?? (_mapping.StoresAttributesAsDocument
+                ? null
+                : _resource.SchemaFields.FirstOrDefault(candidate =>
+                    string.Equals(candidate.SourceColumn, fieldName, StringComparison.Ordinal)));
     }
 
     private string ResolveFieldColumnExpression(MetadataV2Field field, SqlBuilder sql)

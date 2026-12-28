@@ -242,11 +242,9 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
     public Task<QueryResult<Feature>> QueryAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
         => query.IncludeReadStateToken
             ? QueryWithReadStateTokensAsync(layerId, query, cancellationToken)
-            : ExecuteFormatQueryAsync(
-                layerId, query,
-                _queryBuilder.BuildSelectQuery,
-                _dataAccess.ExecuteSelectQueryAsync,
-                QueryOptimizedAsync,
+            : ExecuteFormatQueryAsync<Feature>(
+                new(layerId, query),
+                new(_queryBuilder.BuildSelectQuery, _dataAccess.ExecuteSelectQueryAsync, QueryOptimizedAsync),
                 cancellationToken);
 
     public async Task<ImmutableArray<long>> QueryObjectIdsAsync(
@@ -370,11 +368,9 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         int layerId,
         FeatureQuery query,
         CancellationToken cancellationToken = default)
-        => ExecuteFormatQueryAsync(
-            layerId, query,
-            _queryBuilder.BuildSelectGeoJsonQuery,
-            _dataAccess.ExecuteSelectGeoJsonQueryAsync,
-            QueryOptimizedGeoJsonAsync,
+        => ExecuteFormatQueryAsync<EncodedGeoJsonFeature>(
+            new(layerId, query),
+            new(_queryBuilder.BuildSelectGeoJsonQuery, _dataAccess.ExecuteSelectGeoJsonQueryAsync, QueryOptimizedGeoJsonAsync),
             cancellationToken);
 
     public async Task<PagedQueryResult<EncodedGeoJsonFeature>> QueryGeoJsonPageAsync(
@@ -509,19 +505,15 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
     }
 
     public Task<QueryResult<GmlFeature>> QueryGmlAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-        => ExecuteFormatQueryAsync(
-            layerId, query,
-            _queryBuilder.BuildSelectGmlQuery,
-            _dataAccess.ExecuteSelectGmlQueryAsync,
-            QueryOptimizedGmlAsync,
+        => ExecuteFormatQueryAsync<GmlFeature>(
+            new(layerId, query),
+            new(_queryBuilder.BuildSelectGmlQuery, _dataAccess.ExecuteSelectGmlQueryAsync, QueryOptimizedGmlAsync),
             cancellationToken);
 
     public Task<QueryResult<KmlFeature>> QueryKmlAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-        => ExecuteFormatQueryAsync(
-            layerId, query,
-            _queryBuilder.BuildSelectKmlQuery,
-            _dataAccess.ExecuteSelectKmlQueryAsync,
-            QueryOptimizedKmlAsync,
+        => ExecuteFormatQueryAsync<KmlFeature>(
+            new(layerId, query),
+            new(_queryBuilder.BuildSelectKmlQuery, _dataAccess.ExecuteSelectKmlQueryAsync, QueryOptimizedKmlAsync),
             cancellationToken);
 
     public async Task<long> CountAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
@@ -986,15 +978,32 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
 
     #region Private Helper Methods
 
+    private readonly record struct FormatQueryTarget(int LayerId, FeatureQuery Query);
+
+    private readonly record struct FormatQueryHandlers<T>(
+        Func<int, FeatureQuery, CoreGeometryStorageType, ParameterizedQuery> BuildSelect,
+        Func<ParameterizedQuery, FeatureQuery, int, CancellationToken, Task<ImmutableArray<T>>> ExecuteSelect,
+        Func<int, FeatureQuery, CoreGeometryStorageType, CancellationToken, Task<QueryResult<T>>> ExecuteOptimized);
+
     private async Task<QueryResult<T>> ExecuteFormatQueryAsync<T>(
-        int layerId,
-        FeatureQuery query,
-        Func<int, FeatureQuery, CoreGeometryStorageType, ParameterizedQuery> buildSelect,
-        Func<ParameterizedQuery, FeatureQuery, int, CancellationToken, Task<ImmutableArray<T>>> executeSelect,
-        Func<int, FeatureQuery, CoreGeometryStorageType, CancellationToken, Task<QueryResult<T>>> executeOptimized,
+        FormatQueryTarget target,
+        FormatQueryHandlers<T> handlers,
         CancellationToken cancellationToken)
     {
-        query = await ApplyPermanentFilterAsync(layerId, query, cancellationToken).ConfigureAwait(false);
+        var query = await ApplyPermanentFilterAsync(target.LayerId, target.Query, cancellationToken).ConfigureAwait(false);
+        return await ExecuteSecuredFormatQueryAsync(
+            new(target.LayerId, query), handlers, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Callers that already ran ApplyPermanentFilterAsync (notably QueryWithReadStateTokensAsync,
+    // which temporarily clears EnforcedMaskedFields to hash the complete row before masking it)
+    // must use this entry point so hidden schema fields are not re-applied in SQL.
+    private async Task<QueryResult<T>> ExecuteSecuredFormatQueryAsync<T>(
+        FormatQueryTarget target,
+        FormatQueryHandlers<T> handlers,
+        CancellationToken cancellationToken)
+    {
+        var (layerId, query) = target;
         var isKnnQuery = query.SpatialFilter.HasValue &&
                          query.SpatialFilter.Value.SpatialRelationship == SpatialRelationship.NearestNeighbor;
         var geometryStorageType = await _cacheManager.GetGeometryStorageTypeAsync(cancellationToken).ConfigureAwait(false);
@@ -1004,8 +1013,8 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             // A page cut short of the nearest count reads one probe row so the more-results flag is exact.
             var probe = query.NearestNeighborCountExceedsLimit();
             var knnQuery = probe ? query with { Limit = query.Limit + 1 } : query;
-            var knnSelectQuery = buildSelect(layerId, knnQuery, geometryStorageType);
-            var knnFeatures = await executeSelect(knnSelectQuery, knnQuery, layerId, cancellationToken);
+            var knnSelectQuery = handlers.BuildSelect(layerId, knnQuery, geometryStorageType);
+            var knnFeatures = await handlers.ExecuteSelect(knnSelectQuery, knnQuery, layerId, cancellationToken);
             var hasMoreNearest = probe && knnFeatures.Length > query.Limit;
             if (hasMoreNearest)
             {
@@ -1027,7 +1036,7 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             !query.Distinct &&
             !FeatureQueryBuilder.ShouldComputeDistance(query.SpatialFilter))
         {
-            return await executeOptimized(layerId, query, geometryStorageType, cancellationToken);
+            return await handlers.ExecuteOptimized(layerId, query, geometryStorageType, cancellationToken);
         }
 
         // Distinct and distance projections also use this fallback, even with a page limit.
@@ -1042,8 +1051,8 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         var requestedLimit = query.Limit.GetValueOrDefault();
         var probePage = query.Limit.HasValue && requestedLimit >= 0 && requestedLimit < int.MaxValue;
         var pageQuery = probePage ? query with { Limit = requestedLimit + 1 } : query;
-        var selectQuery = buildSelect(layerId, pageQuery, geometryStorageType);
-        var features = await executeSelect(selectQuery, pageQuery, layerId, cancellationToken);
+        var selectQuery = handlers.BuildSelect(layerId, pageQuery, geometryStorageType);
+        var features = await handlers.ExecuteSelect(selectQuery, pageQuery, layerId, cancellationToken);
 
         // A source-row count cannot establish whether another DISTINCT projection exists.
         // Probe one projected row, as QueryPageAsync does, and keep the existing total-count

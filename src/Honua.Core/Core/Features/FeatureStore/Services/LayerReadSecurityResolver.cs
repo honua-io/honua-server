@@ -343,21 +343,31 @@ public sealed class LayerReadSecurityResolver
         return combined.Count == 0 ? ImmutableArray<string>.Empty : combined.ToImmutableArray();
     }
 
-    // Storage-mapped relational readers also resolve fields by physical SourceColumn, so any
-    // masked or hidden logical field and its mapped column alias must both be withheld.
+    // Storage-mapped relational readers also resolve fields by physical SourceColumn when no
+    // published field owns that name, so any masked or hidden logical field withholds its
+    // unshadowed physical column alias without blocking a visible published field of the same
+    // name, and a policy targeting an unshadowed physical column withholds its logical field.
     private static void AddSchemaColumnAliases(
         MetadataV2Object resource,
         HashSet<string> maskedFields,
         string? publicIdAttributeName)
     {
+        var publishedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var field in resource.SchemaFields)
         {
-            if (string.IsNullOrWhiteSpace(field.SourceColumn))
+            publishedNames.Add(field.Name);
+        }
+
+        foreach (var field in resource.SchemaFields)
+        {
+            if (string.IsNullOrWhiteSpace(field.SourceColumn)
+                || publishedNames.Contains(field.SourceColumn))
             {
                 continue;
             }
 
-            if (maskedFields.Contains(field.Name))
+            if (maskedFields.Contains(field.Name)
+                && !string.Equals(field.SourceColumn, publicIdAttributeName, StringComparison.OrdinalIgnoreCase))
             {
                 maskedFields.Add(field.SourceColumn);
             }

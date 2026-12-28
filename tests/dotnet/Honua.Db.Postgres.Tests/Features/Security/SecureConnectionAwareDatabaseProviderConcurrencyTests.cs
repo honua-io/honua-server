@@ -9,6 +9,7 @@ using Honua.Db.Postgres.Features.Security;
 using Honua.TestKit;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Security;
 
@@ -146,6 +147,38 @@ public sealed class SecureConnectionAwareDatabaseProviderConcurrencyTests
         gate.AvailableSlots.Should().Be(2);
     }
 
+    [Fact]
+    public async Task OpenConnectionAsync_ConnectionOpenFailure_ReleasesGateSlotWithoutRecordingAdaptiveSample()
+    {
+        var gate = new QueryConcurrencyGate(new ConnectionLimits
+        {
+            MaxConcurrentQueries = 2,
+            AdaptiveConcurrencyEnabled = true,
+            AdaptiveConcurrencyInitialQueries = 1,
+            AdaptiveConcurrencyMinQueries = 1,
+            AdaptiveConcurrencyMaxQueries = 2,
+            ConnectionAcquisitionTimeoutSeconds = 2
+        });
+        using var primaryProvider = new CachingDatabaseConnectionProvider(
+            _fixture.DataSource, NullLogger<CachingDatabaseConnectionProvider>.Instance, concurrencyGate: gate);
+        var brokenConnection = new NpgsqlConnectionStringBuilder(_fixture.ConnectionString) { Database = "honua_missing_db_11242" }.ConnectionString;
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Database:SecureConnection:Name"] = "broken-11242" })
+            .Build();
+        using var dataSourceCache = new SecureConnectionDataSourceCache(configuration);
+        using var secureProvider = new SecureConnectionAwareDatabaseProvider(
+            primaryProvider, new FixedConnectionStringResolver(brokenConnection), dataSourceCache, configuration,
+            NullLogger<SecureConnectionAwareDatabaseProvider>.Instance, schemaContext: null, activeDbConnectionTracker: null, concurrencyGate: gate);
+
+        var act = () => secureProvider.OpenConnectionAsync(CancellationToken.None);
+        await act.Should().ThrowAsync<PostgresException>();
+
+        gate.AvailableSlots.Should().Be(1);
+        var snapshot = gate.GetSnapshot();
+        snapshot.InFlight.Should().Be(0);
+        snapshot.DurationEwmaMs.Should().Be(0);
+    }
+
     private sealed class RegistryLookupSimulatingResolver : ISecureConnectionResolver
     {
         private readonly IPrimaryDatabaseConnectionProvider _primaryProvider;
@@ -179,6 +212,21 @@ public sealed class SecureConnectionAwareDatabaseProviderConcurrencyTests
 
             return _connectionString;
         }
+
+        public Task<string> ResolveConnectionStringAsync(Guid connectionId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<bool> TestConnectionHealthAsync(string connectionName, CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
+
+        public Task<IReadOnlyList<string>> GetAvailableConnectionsAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+    }
+
+    private sealed class FixedConnectionStringResolver(string connectionString) : ISecureConnectionResolver
+    {
+        public Task<string> ResolveConnectionStringAsync(string connectionName, CancellationToken cancellationToken = default)
+            => Task.FromResult(connectionString);
 
         public Task<string> ResolveConnectionStringAsync(Guid connectionId, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
