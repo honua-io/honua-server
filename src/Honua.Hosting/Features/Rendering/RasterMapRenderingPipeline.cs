@@ -225,7 +225,10 @@ internal static partial class RasterMapRenderingPipeline
         }
 
         var styleCatalog = services.GetRequiredService<ILayerStyleCatalog>();
-        var styleSources = new RasterStyleSources(styleCatalog, services.GetService<IGeoServicesStyleConverter>());
+        var styleSources = new RasterStyleSources(styleCatalog, services.GetService<IGeoServicesStyleConverter>())
+        {
+            Logger = services.GetService<ILoggerFactory>()?.CreateLogger(typeof(RasterMapRenderingPipeline)),
+        };
 
         // The tile envelope is expressed in the gridset CRS (3857 for WebMercatorQuad, 4326 for
         // WorldCRS84Quad). Build the spatial filter in that CRS and let the canonical query
@@ -637,9 +640,9 @@ internal static partial class RasterMapRenderingPipeline
     private static RasterStylePlan BuildRasterStylePlan(LayerStyleDefinition? style)
         => BuildRasterStylePlanFromJson(style?.MapLibreStyleJson);
 
-    internal static RasterStylePlan BuildRasterStylePlanFromJson(string? mapLibreStyleJson)
+    internal static RasterStylePlan BuildRasterStylePlanFromJson(string? mapLibreStyleJson, ILogger? logger = null)
     {
-        var styleLayers = StyleTranslator.ParseStyleLayers(mapLibreStyleJson);
+        var styleLayers = StyleTranslator.ParseStyleLayers(mapLibreStyleJson, logger);
         var referencedFields = StyleTranslator.CollectReferencedFields(styleLayers);
 
         return new RasterStylePlan
