@@ -159,6 +159,24 @@ public sealed partial class ODataParquetFormatTests : IAsyncLifetime
         AssertGeoMetadata(decoded.GeoMetadata);
     }
 
+    [IntegrationTheory]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /odata/Features({layerId})?$format=parquet")]
+    [InlineData("$expand=Landmarks")]
+    [InlineData("$compute=population%20add%201%20as%20next_pop")]
+    public async Task Features_FormatParquetWithUnsupportedOption_ReturnsBadRequest(string extraOption)
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/odata/Features({TestLayerId})?$format=parquet&{extraOption}");
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        using var document = JsonDocument.Parse(body);
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("code").GetString().Should().Be("InvalidQueryOption");
+        error.GetProperty("message").GetString().Should().Contain("$format=parquet");
+    }
+
     private static void AssertParquetFraming(byte[] payload)
     {
         payload.Should().NotBeEmpty();
