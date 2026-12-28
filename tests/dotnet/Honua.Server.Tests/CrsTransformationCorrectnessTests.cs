@@ -462,10 +462,9 @@ public sealed class CrsTransformationCorrectnessTests(WebAppFixture fixture) : I
         ((int)response.StatusCode).Should().BeLessThan(500);
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData("")]
     [InlineData("   ")]
-    [Trait("Category", "Integration")]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task Query_BlankInSrid_TreatsParameterAsAbsent(string blankSrid)
