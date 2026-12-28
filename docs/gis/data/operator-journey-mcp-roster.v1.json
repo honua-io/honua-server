@@ -147,6 +147,7 @@
         "serviceLayerIndex",
         "serviceName",
         "sourceUrl",
+        "sqlQuery",
         "srid",
         "storageMode",
         "subtypes",

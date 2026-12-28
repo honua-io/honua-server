@@ -101,6 +101,33 @@ public sealed partial class LayerPublishingIntegrationTests
         (await PublishedFieldTypesAsync())["score"].Should().Be("esriFieldTypeString");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers/{storageLayerId}/features/refresh")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task Refresh_AfterIntegerColumnWidenedToBigInt_UpdatesPublishedTypeAndFiltersBigInt()
+    {
+        TrackPublishedLayer(await PublishLayerAsync(SourceTablePublishRequest("BigInt widening")));
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+            $"ALTER TABLE public.{_tableName} ALTER COLUMN population TYPE bigint;");
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+            $"UPDATE public.{_tableName} SET population = 5000000000 WHERE name = 'Test Feature';");
+
+        using var refresh = await _client.PostAsync(FeatureRefreshPath, content: null);
+        refresh.StatusCode.Should().Be(HttpStatusCode.OK, await refresh.Content.ReadAsStringAsync());
+
+        (await PublishedFieldTypesAsync())["population"].Should().Be("esriFieldTypeBigInteger");
+        using var query = await _client.GetAsync(
+            $"/rest/services/{_serviceName}/FeatureServer/0/query?where=population%20%3E%203000000000&outFields=name,population&f=json");
+        var queryBody = await query.Content.ReadAsStringAsync();
+        query.StatusCode.Should().Be(HttpStatusCode.OK, queryBody);
+        using var doc = JsonDocument.Parse(queryBody);
+        doc.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
+        doc.RootElement.GetProperty("features")[0].GetProperty("attributes").GetProperty("population").GetInt64()
+            .Should().Be(5000000000L);
+    }
+
     private async Task<string> PublishNonSpatialTableAsync()
     {
         var tableName = $"non_spatial_{Guid.NewGuid():N}"[..24];

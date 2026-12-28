@@ -28,7 +28,10 @@ internal sealed partial class FeatureDataAccess
     private const string VersionEditsTableName = "honua.version_edits";
     private const string VersionedRowSavepoint = "honua_version_edit_row";
 
-    private const int MaxVersionedEditAttempts = 3;
+    // A single PostAsync updates honua.gdb_versions up to four times across separate transactions
+    // (Posting, replay guard, common_ancestor_gen, Active), and Reconcile + Post updates it up to seven times.
+    // Allow enough fresh-snapshot retries so one concurrent lifecycle cannot exhaust attempts.
+    private const int MaxVersionedEditAttempts = 8;
 
     // A repeatable-read edit that waited for a post to finish replaying still holds a snapshot from before
     // the post, so it starts again with a fresh one.

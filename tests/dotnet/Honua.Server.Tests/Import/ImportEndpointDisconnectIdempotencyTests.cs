@@ -8,6 +8,8 @@ using FluentAssertions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Edit.Receipts;
+using Honua.Core.Features.Import.Abstractions;
+using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.ObjectStorage;
 using Honua.Core.Features.Raster.Abstractions;
@@ -165,6 +167,49 @@ public sealed class ImportEndpointDisconnectIdempotencyTests
             using var newKey = await new ImportClient(fixture.Client, key + "-next").PostAsync(Upload, second);
             newKey.StatusCode.Should().Be(HttpStatusCode.OK);
             (await DurableImportTestData.CountImportedRowsAsync(fixture, table)).Should().Be(6);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload-object")]
+    public async Task UploadObject_WhenSnapshotRefreshFails_UpdatesSavedImportReportWithFailureCode()
+    {
+        var publishing = Substitute.For<ILayerPublishingService>();
+        publishing.RefreshMaterializedFeaturesForSourceTableAsync(
+                Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<Task<IReadOnlyList<MaterializedFeatureRefreshResult>>>(
+                _ => Task.FromException<IReadOnlyList<MaterializedFeatureRefreshResult>>(
+                    new InvalidOperationException("snapshot refresh failed")));
+        var fixture = await StartAsync(services =>
+        {
+            services.RemoveAll<ILayerPublishingService>();
+            services.AddSingleton(publishing);
+            services.RemoveAll<IObjectStorageConnectionResolver>();
+            services.AddSingleton(StoredObjectResolver());
+            services.RemoveAll<IImportObjectStoreReader>();
+            services.AddSingleton<IImportObjectStoreReader>(new GeoJsonObject(GeoJson(2)));
+        });
+        try
+        {
+            var key = Guid.NewGuid().ToString("N");
+            var table = $"rpt_obj_{key[..12]}";
+
+            using var response = await PostObjectAsync(fixture.Client, (key, table), CancellationToken.None);
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, body);
+            body.Should().Contain(ImportFailureCodes.PublishedLayerNotRefreshed);
+
+            var reports = fixture.Services.GetRequiredService<IImportReportStore>();
+            var listed = await reports.ListForDatasetAsync(
+                new ImportReportDatasetQuery { Scope = new ImportReportScope { AllTenants = true }, Table = table },
+                CancellationToken.None);
+            var saved = listed.Should().ContainSingle().Subject;
+            saved.Outcome.Should().Be(ImportReportOutcomes.SucceededWithIssues);
+            saved.ErrorCode.Should().Be(ImportFailureCodes.PublishedLayerNotRefreshed);
         }
         finally
         {

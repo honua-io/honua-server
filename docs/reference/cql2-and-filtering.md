@@ -137,5 +137,6 @@ GET /odata/Layers(12)/Features?$filter=status eq 'active' and geo.intersects(geo
 
 ## Related pages
 
+- [Per-layer permanent filters](layer-permanent-filters.md)
 - [OGC APIs reference](protocols/ogc-apis.md)
 - [Query features guide](../guides/query-analyze/query-features.md)

@@ -217,7 +217,7 @@ effective filter = dataset permanent filter AND published-layer permanent filter
 
 Send `{"permanentFilter": {"expression": "status = 'active'", "language": "geoservices-sql"}}` to set a filter (`geoservices-sql`, `cql2-text`, and `cql2-json` are supported) or `{"permanentFilter": null}` to clear it. Filters are parsed and validated against the dataset's declared fields before persistence; invalid expressions or unknown fields return `400` without modifying metadata.
 
-Layers with an active dataset or per-layer permanent filter bypass shared MVT tile caching and are ineligible for unauthenticated public CDN export promotion. Direct agent writes to permanent filter endpoints are refused so a human operator controls row-visibility changes.
+Layers with an active dataset or per-layer permanent filter bypass shared MVT tile caching and are ineligible for unauthenticated public CDN export promotion. Direct agent writes to permanent filter endpoints are refused so a human operator controls row-visibility changes. See [Per-layer permanent filters](../layer-permanent-filters.md) for the full composition, caching, and approval contract.
 
 ### Repair imported editing metadata
 

@@ -2,8 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Text;
-using System.Text.Json;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Authorization;
@@ -179,20 +177,35 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             return JobExecutionResult.Failed($"{HandledProcessId} failed: the target connection could not be resolved.");
         }
 
-        var importService = services.GetService<IFileImportService>();
-        var publishingService = services.GetService<ILayerPublishingService>();
-        if (importService is null || publishingService is null)
-        {
-            return JobExecutionResult.Failed(
-                $"{HandledProcessId} failed: import/publishing services are not configured for the active provider.");
-        }
-
         var destinationDenial = await ImportDestinationAccess
             .FindDenialAsync(DestinationOf(services, submitterContext, request), cancellationToken).ConfigureAwait(false);
         if (destinationDenial is not null)
         {
             Log.DestinationDenied(_logger, job.OperationId);
             return JobExecutionResult.Failed($"{HandledProcessId} destination denied: {destinationDenial}");
+        }
+
+        if (TryResolveRasterOnlyImport(services, request) is { } rasterTarget)
+        {
+            return await ExecuteRasterOnlyImportAsync(
+                new RasterOnlyImportContext
+                {
+                    Job = job,
+                    Context = context,
+                    Request = request,
+                    SourcePath = resolvedSourcePath,
+                    Target = rasterTarget,
+                    StartedAt = startedAt
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        var importService = services.GetService<IFileImportService>();
+        var publishingService = services.GetService<ILayerPublishingService>();
+        if (importService is null || publishingService is null)
+        {
+            return JobExecutionResult.Failed(
+                $"{HandledProcessId} failed: import/publishing services are not configured for the active provider.");
         }
 
         var target = new PublicationTarget(request, services);
@@ -255,64 +268,26 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         }
 
         warnings.AddRange(importResult.Warnings);
-        await context.ReportProgressAsync(45, "Imported source rows", cancellationToken).ConfigureAwait(false);
 
-        // Step 4 — publish. PublishLayerAsync introspects the imported table and publishes
-        // it as a layer. Typed columns promoted from source attributes are included with
-        // id and properties. The same call rebuilds the MVT materialization.
-        cancellationToken.ThrowIfCancellationRequested();
-        await context.ReportProgressAsync(55, "Publishing imported layer", cancellationToken).ConfigureAwait(false);
-        // Fence again immediately before publish; a lost claim must not overwrite the layer.
-        await context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
-
-        // The streaming importer is the single source of truth for the physical staging
-        // table it actually created (provider-prefixed, e.g. imported_<table>) and the
-        // operational-data schema that owns it (default honua_data). Publish exactly those
-        // rather than reconstructing the provider's naming/schema convention here, which
-        // would drift from the importer. Fall back to the logical name/resolved schema only
-        // when an older provider does not surface the physical identifiers.
-        var physicalTable = string.IsNullOrWhiteSpace(importResult.PhysicalTableName)
-            ? importResult.TableName
-            : importResult.PhysicalTableName!;
-        var resolvedSchema = importResult.Schema is { Length: > 0 } importedSchema
-            ? importedSchema
-            : target.OperationalSchema;
-
-        PublishedLayerSummary publishedLayer;
-        try
-        {
-            // Pass the physical primary key and each promoted attribute. An empty field
-            // list would also publish created_at and the properties document.
-            var publishRequest = target.RequestFor(resolvedSchema, physicalTable, importResult);
-            var publication = new ImportedPublication
+        var publishOutcome = await PublishAfterImportAsync(
+            new PublishAfterImportContext
             {
-                Refresh = new(services, ex => Log.SnapshotRefreshFailed(_logger, job.OperationId, ex)),
+                Job = job,
+                Context = context,
+                Services = services,
                 ConnectionString = connectionString,
-                Request = publishRequest,
-                Imported = importResult with { Schema = resolvedSchema, PhysicalTableName = physicalTable }
-            };
-
-            publishedLayer = await RefreshPublishedLayerAsync(publication, cancellationToken).ConfigureAwait(false)
-                ?? await publishingService
-                    .PublishLayerAsync(connectionString, publishRequest, cancellationToken)
-                    .ConfigureAwait(false);
-        }
-        catch (LayerPublishingException ex)
+                Target = target,
+                ImportResult = importResult,
+                PublishingService = publishingService
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (publishOutcome.Failure is { } publishFailure)
         {
-            // LayerPublishingException carries a client-safe, sanitized message
-            // (no SQL/provider internals), so it is safe to surface to the caller.
-            Log.FlattenFailed(_logger, job.OperationId, ex);
-            return JobExecutionResult.Failed($"{PublishFailedAfterImport}: {ex.Message}");
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // Do not surface raw provider/SQL exception text to callers; the full
-            // exception is captured in the structured log for diagnosis.
-            Log.FlattenFailed(_logger, job.OperationId, ex);
-            return JobExecutionResult.Failed($"{PublishFailedAfterImport}: {ex.GetType().Name}.");
+            return publishFailure;
         }
 
-        await context.ReportProgressAsync(70, "Published typed layer", cancellationToken).ConfigureAwait(false);
+        var physicalTable = publishOutcome.PhysicalTable!;
+        var publishedLayer = publishOutcome.Layer!;
 
         // Step 5 — raster tiling/overviews (optional). Only runs when the source
         // is a raster and a raster import service is configured.
@@ -399,16 +374,21 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         await context.ReportProgressAsync(96, "Recording provenance", cancellationToken).ConfigureAwait(false);
 
         var completedAt = DateTimeOffset.UtcNow;
-        var provenance = BuildProvenance(
-            job.OperationId,
-            request,
-            importResult,
-            physicalTable,
-            publishedLayer,
-            tilesGenerated,
-            startedAt,
-            completedAt,
-            warnings);
+        var provenance = BuildProvenance(new ProvenanceRecord
+        {
+            OperationId = job.OperationId,
+            Request = request,
+            Format = importResult.Format.ToString(),
+            ImportedTable = physicalTable,
+            FeatureCount = importResult.FeatureCount,
+            DetectedSrid = importResult.DetectedSrid,
+            LayerId = publishedLayer.StorageLayerId,
+            LayerName = publishedLayer.LayerName,
+            TilesGenerated = tilesGenerated,
+            StartedAt = startedAt,
+            CompletedAt = completedAt,
+            Warnings = warnings,
+        });
 
         await context.AppendLogAsync(
             new ExecutionLogEntry
@@ -434,53 +414,6 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         await context.ReportProgressAsync(100, "Import completed", cancellationToken).ConfigureAwait(false);
 
         return JobExecutionResult.Succeeded(warnings.Count > 0 ? warnings : null);
-    }
-
-    // A re-run finds the table already published by the earlier run: that layer is refreshed and kept. Null leaves
-    // the publish to decide, which also refuses a table that another service already publishes.
-    private static async Task<PublishedLayerSummary?> RefreshPublishedLayerAsync(
-        ImportedPublication publication, CancellationToken cancellationToken)
-    {
-        var (refresh, connectionString, request, imported) =
-            (publication.Refresh, publication.ConnectionString, publication.Request, publication.Imported);
-        var publishing = refresh.Services.GetRequiredService<ILayerPublishingService>();
-        var existingLayerId = await publishing
-            .FindPublishedSourceLayerAsync(connectionString, request, cancellationToken)
-            .ConfigureAwait(false);
-        if (existingLayerId is null)
-        {
-            return null;
-        }
-
-        // The import has already required a connection to the server's database, which any registered connection may name.
-        var layers = await publishing
-            .ListPublishedLayersAsync(connectionString, request.ServiceName!, cancellationToken)
-            .ConfigureAwait(false);
-        var existingLayer = layers.FirstOrDefault(layer => layer.StorageLayerId == existingLayerId);
-        if (existingLayer is null)
-        {
-            // Another service publishes this source table; do not refresh it under a different service request.
-            return null;
-        }
-
-        var refreshed = await ImportedSnapshotRefresher.RefreshAsync(refresh, imported, cancellationToken).ConfigureAwait(false);
-        if (!refreshed.Success)
-        {
-            throw new LayerPublishingException(LayerPublishingErrorKind.Unknown, refreshed.ErrorMessage!, existingLayerId);
-        }
-
-        return existingLayer;
-    }
-
-    private sealed record ImportedPublication
-    {
-        public required ImportedSnapshotRefresher.Refresh Refresh { get; init; }
-
-        public required string ConnectionString { get; init; }
-
-        public required LayerPublishRequest Request { get; init; }
-
-        public required ImportResult Imported { get; init; }
     }
 
     private static bool TryReadInputs(StepInputReader inputs, out ImportDatasetInputs request, out string error)
@@ -653,62 +586,6 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         {
             throw new UnauthorizedAccessException("Connection is not accessible in the active tenant scope.");
         }
-    }
-
-    private static string BuildProvenance(
-        string operationId,
-        ImportDatasetInputs request,
-        ImportResult importResult,
-        string physicalTable,
-        PublishedLayerSummary publishedLayer,
-        int tilesGenerated,
-        DateTimeOffset startedAt,
-        DateTimeOffset completedAt,
-        IReadOnlyList<string> warnings)
-    {
-        using var buffer = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(buffer))
-        {
-            writer.WriteStartObject();
-            writer.WriteString("type", "ImportProvenance");
-            writer.WriteString("processId", HandledProcessId);
-            writer.WriteString("operationId", operationId);
-            writer.WriteString("sourceFile", request.FileName);
-            if (request.SourceUrl is not null)
-            {
-                writer.WriteString("sourceUrl", request.SourceUrl);
-            }
-
-            writer.WriteString("importedTable", physicalTable);
-            writer.WriteString("format", importResult.Format.ToString());
-            writer.WriteNumber("featureCount", importResult.FeatureCount);
-            if (importResult.DetectedSrid is { } detectedSrid)
-            {
-                writer.WriteNumber("detectedSrid", detectedSrid);
-            }
-
-            writer.WriteNumber("layerId", publishedLayer.StorageLayerId);
-            writer.WriteString("layerName", publishedLayer.LayerName);
-            writer.WriteString("serviceName", string.IsNullOrWhiteSpace(request.ServiceName) ? "default" : request.ServiceName!);
-            writer.WriteNumber("tilesGenerated", tilesGenerated);
-            writer.WriteString("startedAt", startedAt.ToString("O", CultureInfo.InvariantCulture));
-            writer.WriteString("completedAt", completedAt.ToString("O", CultureInfo.InvariantCulture));
-            writer.WriteNumber("durationSeconds", (completedAt - startedAt).TotalSeconds);
-
-            writer.WriteStartArray("warnings");
-            foreach (var warning in warnings)
-            {
-                writer.WriteStringValue(warning);
-            }
-
-            writer.WriteEndArray();
-            writer.WriteEndObject();
-        }
-
-        var sb = new StringBuilder(ProvenanceDataUriPrefix.Length + ((int)buffer.Length * 2));
-        sb.Append(ProvenanceDataUriPrefix);
-        sb.Append(Convert.ToBase64String(buffer.ToArray()));
-        return sb.ToString();
     }
 
     private sealed record ImportDatasetInputs
