@@ -116,11 +116,17 @@ internal static class MetadataV2DescriptiveValidation
         RequireStatement(errors, $"{ownerLabel} metadata.accessConstraints", metadata.AccessConstraints);
         RequireStatement(errors, $"{ownerLabel} metadata.fees", metadata.Fees);
         RequireStatement(errors, $"{ownerLabel} metadata.lineage", metadata.Lineage);
+        ValidateResolution(errors, ownerLabel, metadata);
+    }
+
+    private static void ValidateResolution(List<string> errors, string ownerLabel, MetadataV2ObjectMetadata metadata)
+    {
         if (metadata.TemporalResolution is { } duration && !IsIsoDuration(duration))
         {
             errors.Add($"{ownerLabel} metadata.temporalResolution must be an ISO 8601 duration such as 'P1D' or 'PT1H'.");
         }
-        if (metadata.SpatialResolution is { DistanceMeters: <= 0 } or { ScaleDenominator: <= 0 })
+        if (metadata.SpatialResolution is { DistanceMeters: { } d } && (!double.IsFinite(d) || d <= 0)
+            || metadata.SpatialResolution is { ScaleDenominator: <= 0 })
         {
             errors.Add($"{ownerLabel} metadata.spatialResolution values must be positive.");
         }
@@ -149,14 +155,44 @@ internal static class MetadataV2DescriptiveValidation
 
     private static bool IsIsoDuration(string value)
     {
+        if (string.IsNullOrEmpty(value)
+            || !value.StartsWith('P')
+            || value.Any(static c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            return false;
+        }
+
+        if (IsIsoWeekDuration(value))
+        {
+            return true;
+        }
+
         try
         {
             _ = System.Xml.XmlConvert.ToTimeSpan(value);
-            return value.StartsWith('P');
+            return true;
         }
         catch (Exception exception) when (exception is FormatException or OverflowException)
         {
             return false;
         }
+    }
+
+    private static bool IsIsoWeekDuration(string value)
+    {
+        if (value.Length < 3 || value[0] != 'P' || value[^1] != 'W')
+        {
+            return false;
+        }
+
+        for (var i = 1; i < value.Length - 1; i++)
+        {
+            if (!char.IsAsciiDigit(value[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

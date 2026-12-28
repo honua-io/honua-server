@@ -10,6 +10,7 @@ namespace Honua.Server.Features.Admin.Services;
 internal sealed class InMemoryRlsPolicyStore : IRlsPolicyStore
 {
     private readonly ConcurrentDictionary<Guid, RlsPolicy> _policies = new();
+    private readonly Lock _writeGate = new();
 
     public Task<IReadOnlyList<RlsPolicy>> ListPoliciesAsync(CancellationToken cancellationToken = default)
     {
@@ -26,24 +27,37 @@ internal sealed class InMemoryRlsPolicyStore : IRlsPolicyStore
     {
         ArgumentNullException.ThrowIfNull(policy);
 
-        var duplicate = _policies.Values.Any(existing =>
-            string.Equals(existing.Role, policy.Role, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(existing.Service, policy.Service, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(existing.Layer, policy.Layer, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(existing.Attribute, policy.Attribute, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(existing.ClaimType, policy.ClaimType, StringComparison.OrdinalIgnoreCase));
-        if (duplicate)
+        lock (_writeGate)
         {
-            throw new DuplicateReadPolicyException(
-                $"An RLS policy for role '{policy.Role}', service '{policy.Service}', layer '{policy.Layer}', attribute '{policy.Attribute}', claim '{policy.ClaimType}' already exists.");
+            var duplicate = _policies.Values.Any(existing =>
+                string.Equals(existing.Role, policy.Role, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(existing.Service, policy.Service, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(existing.Layer, policy.Layer, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(existing.Attribute, policy.Attribute, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(existing.ClaimType, policy.ClaimType, StringComparison.OrdinalIgnoreCase));
+            if (duplicate)
+            {
+                throw new DuplicateReadPolicyException(
+                    $"An RLS policy for role '{policy.Role}', service '{policy.Service}', layer '{policy.Layer}', attribute '{policy.Attribute}', claim '{policy.ClaimType}' already exists.");
+            }
+
+            if (!_policies.TryAdd(policy.PolicyId, policy))
+            {
+                throw new DuplicateReadPolicyException(
+                    $"An RLS policy with id '{policy.PolicyId}' already exists.");
+            }
         }
 
-        _policies[policy.PolicyId] = policy;
         return Task.FromResult(policy);
     }
 
     public Task<bool> DeletePolicyAsync(Guid policyId, CancellationToken cancellationToken = default)
-        => Task.FromResult(_policies.TryRemove(policyId, out _));
+    {
+        lock (_writeGate)
+        {
+            return Task.FromResult(_policies.TryRemove(policyId, out _));
+        }
+    }
 
     public Task<IReadOnlyList<RlsPolicy>> GetEffectivePoliciesAsync(
         IReadOnlyList<string> roles,

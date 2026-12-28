@@ -30,6 +30,31 @@ internal sealed partial class FeatureQueryBuilder
         return expression;
     }
 
+    private static void GuardDistinctWithDistance(FeatureQuery query, SpatialFilter? spatialFilter)
+    {
+        if (query.Distinct && ShouldComputeDistance(spatialFilter))
+        {
+            throw new NotSupportedException("Distinct queries cannot be combined with returnDistance.");
+        }
+    }
+
+    private int AppendDistinctSelectClause(
+        StringBuilder sql,
+        FeatureQuery query,
+        (int ParamIndex, List<object> Parameters) binding)
+    {
+        var paramIndex = binding.ParamIndex;
+        var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, binding.Parameters);
+        var featureSource = BuildVersionedFeatureSource(query, "features", ref paramIndex, binding.Parameters);
+        // Distinct values are attribute rows, not features: including objectid or
+        // geometry in the DISTINCT projection would make every row unique. Keep the
+        // reader's stable three-column shape while returning a null synthetic id and
+        // geometry for the protocol formatter to suppress.
+        sql.Append(CultureInfo.InvariantCulture,
+            $"SELECT DISTINCT 0::bigint AS {DatabaseSchema.ObjectIdColumn}, NULL AS {DatabaseSchema.GeometryColumn}, {attributesSelect} AS {DatabaseSchema.AttributesColumn} FROM {featureSource} WHERE {DatabaseSchema.LayerIdColumn} = $1");
+        return paramIndex;
+    }
+
     private void BuildSelectClause(
         StringBuilder sql,
         FeatureQuery query,
@@ -39,6 +64,7 @@ internal sealed partial class FeatureQueryBuilder
         ref int paramIndex,
         List<object> parameters)
     {
+        GuardDistinctWithDistance(query, spatialFilter);
         var geometrySelect = _geometryProcessor.GetGeometrySelectExpression(geometryStorageType, query);
 
         if (ShouldComputeDistance(spatialFilter))
@@ -52,24 +78,16 @@ internal sealed partial class FeatureQueryBuilder
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect}, {attributesSelect} AS {DatabaseSchema.AttributesColumn}, ST_Distance({geographyOperand}, {distanceParamExpression}) as {FeatureQueryEncoding.InternalDistanceColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
         }
+        else if (query.Distinct)
+        {
+            paramIndex = AppendDistinctSelectClause(sql, query, (paramIndex, parameters));
+        }
         else
         {
             var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
             var featureSource = BuildVersionedFeatureSource(query, "features", ref paramIndex, parameters);
-            if (query.Distinct)
-            {
-                // Distinct values are attribute rows, not features: including objectid or
-                // geometry in the DISTINCT projection would make every row unique. Keep the
-                // reader's stable three-column shape while returning a null synthetic id and
-                // geometry for the protocol formatter to suppress.
-                sql.Append(CultureInfo.InvariantCulture,
-                    $"SELECT DISTINCT 0::bigint AS {DatabaseSchema.ObjectIdColumn}, NULL AS {DatabaseSchema.GeometryColumn}, {attributesSelect} AS {DatabaseSchema.AttributesColumn} FROM {featureSource} WHERE {DatabaseSchema.LayerIdColumn} = $1");
-            }
-            else
-            {
-                sql.Append(CultureInfo.InvariantCulture,
-                    $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect}, {attributesSelect} AS {DatabaseSchema.AttributesColumn} FROM {featureSource} WHERE {DatabaseSchema.LayerIdColumn} = $1");
-            }
+            sql.Append(CultureInfo.InvariantCulture,
+                $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect}, {attributesSelect} AS {DatabaseSchema.AttributesColumn} FROM {featureSource} WHERE {DatabaseSchema.LayerIdColumn} = $1");
         }
     }
 
@@ -82,6 +100,7 @@ internal sealed partial class FeatureQueryBuilder
         ref int paramIndex,
         List<object> parameters)
     {
+        GuardDistinctWithDistance(query, spatialFilter);
         var geometrySelect = _geometryProcessor.GetGeometryGmlExpression(geometryStorageType, query);
 
         if (ShouldComputeDistance(spatialFilter))
@@ -92,6 +111,10 @@ internal sealed partial class FeatureQueryBuilder
             var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect} AS {FeatureQueryEncoding.GeometryColumn}, {attributesSelect} AS {DatabaseSchema.AttributesColumn}, ST_Distance({geographyOperand}, {distanceParamExpression}) as {FeatureQueryEncoding.InternalDistanceColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
+        }
+        else if (query.Distinct)
+        {
+            paramIndex = AppendDistinctSelectClause(sql, query, (paramIndex, parameters));
         }
         else
         {
@@ -111,6 +134,7 @@ internal sealed partial class FeatureQueryBuilder
         ref int paramIndex,
         List<object> parameters)
     {
+        GuardDistinctWithDistance(query, spatialFilter);
         var geometrySelect = _geometryProcessor.GetGeometryGeoJsonExpression(geometryStorageType, query);
 
         if (ShouldComputeDistance(spatialFilter))
@@ -121,6 +145,10 @@ internal sealed partial class FeatureQueryBuilder
             var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect} AS {FeatureQueryEncoding.GeometryColumn}, {attributesSelect} AS {DatabaseSchema.AttributesColumn}, ST_Distance({geographyOperand}, {distanceParamExpression}) as {FeatureQueryEncoding.InternalDistanceColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
+        }
+        else if (query.Distinct)
+        {
+            paramIndex = AppendDistinctSelectClause(sql, query, (paramIndex, parameters));
         }
         else
         {
@@ -140,6 +168,7 @@ internal sealed partial class FeatureQueryBuilder
         ref int paramIndex,
         List<object> parameters)
     {
+        GuardDistinctWithDistance(query, spatialFilter);
         var geometrySelect = _geometryProcessor.GetGeometryGeoJsonExpression(geometryStorageType, query);
 
         if (ShouldComputeDistance(spatialFilter))
@@ -150,6 +179,15 @@ internal sealed partial class FeatureQueryBuilder
             var (publicIdSelect, attributesSelect) = BuildRawAttributeSelectExpressions(query, ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect} AS {FeatureQueryEncoding.GeometryColumn}, {publicIdSelect} AS public_id, {attributesSelect} AS {DatabaseSchema.AttributesColumn}, ST_Distance({geographyOperand}, {distanceParamExpression}) as {FeatureQueryEncoding.InternalDistanceColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
+        }
+        else if (query.Distinct)
+        {
+            var rawAttributes = query.ExcludeAttributes
+                ? "NULL"
+                : $"{ApplyMaskRemoval(DatabaseSchema.AttributesColumn, ResolveMaskedFields(query), ref paramIndex, parameters)}::text";
+            var featureSource = BuildVersionedFeatureSource(query, "features", ref paramIndex, parameters);
+            sql.Append(CultureInfo.InvariantCulture,
+                $"SELECT DISTINCT 0::bigint AS {DatabaseSchema.ObjectIdColumn}, NULL AS {DatabaseSchema.GeometryColumn}, NULL AS public_id, {rawAttributes} AS {DatabaseSchema.AttributesColumn} FROM {featureSource} WHERE {DatabaseSchema.LayerIdColumn} = $1");
         }
         else
         {
@@ -169,6 +207,7 @@ internal sealed partial class FeatureQueryBuilder
         ref int paramIndex,
         List<object> parameters)
     {
+        GuardDistinctWithDistance(query, spatialFilter);
         var geometrySelect = _geometryProcessor.GetGeometryKmlExpression(geometryStorageType, query);
 
         if (ShouldComputeDistance(spatialFilter))
@@ -179,6 +218,10 @@ internal sealed partial class FeatureQueryBuilder
             var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect} AS {FeatureQueryEncoding.GeometryColumn}, {attributesSelect} AS {DatabaseSchema.AttributesColumn}, ST_Distance({geographyOperand}, {distanceParamExpression}) as {FeatureQueryEncoding.InternalDistanceColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
+        }
+        else if (query.Distinct)
+        {
+            paramIndex = AppendDistinctSelectClause(sql, query, (paramIndex, parameters));
         }
         else
         {
@@ -334,7 +377,8 @@ internal sealed partial class FeatureQueryBuilder
         // jsonb key, not an identifier — gating it on IsValidFieldName silently
         // un-promoted a prefixed public-id field instead of projecting it.
         if (!string.IsNullOrWhiteSpace(query.PublicIdAttributeName) &&
-            IsValidJsonAttributeKey(query.PublicIdAttributeName))
+            IsValidJsonAttributeKey(query.PublicIdAttributeName) &&
+            !maskedFields.Contains(query.PublicIdAttributeName))
         {
             var fieldParamIndex = paramIndex++;
             parameters.Add(query.PublicIdAttributeName);

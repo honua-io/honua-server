@@ -4,6 +4,7 @@
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Monitoring;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Infrastructure.Abstractions;
 using Honua.Infrastructure.Caching;
 using Microsoft.Extensions.Configuration;
@@ -42,7 +43,13 @@ internal static class SharedCacheExtensions
                 client.Timeout = TimeSpan.FromSeconds(10);
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Honua-Cache-Warmer/1.0");
             })
-            .ConfigurePrimaryHttpMessageHandler(static () => new HttpClientHandler { AllowAutoRedirect = false });
+            .ConfigurePrimaryHttpMessageHandler(static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                new PinnedDnsHandlerOptions
+                {
+                    Messages = new PinnedDnsFailureMessages(
+                        "Cache warming target resolves to a disallowed network address.",
+                        "Cache warming request failed to connect to the target host."),
+                }));
         services.TryAddSingleton<ITileCacheWarmRequester, HttpTileCacheWarmRequester>();
         services.TryAddSingleton(static provider => new PostPurgeTileWarmingService(
             provider.GetRequiredService<HotTileTracker>(),

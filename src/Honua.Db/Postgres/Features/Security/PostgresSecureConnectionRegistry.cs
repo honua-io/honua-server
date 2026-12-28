@@ -40,7 +40,9 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
         ConnectionHealthStatus.Unknown => "unknown",
         ConnectionHealthStatus.Healthy => "healthy",
         ConnectionHealthStatus.Unhealthy => "unhealthy",
-        _ => status.ToString().ToLowerInvariant()
+        // The schema check constraint permits only healthy, unhealthy, or unknown.
+        ConnectionHealthStatus.Warning => "unhealthy",
+        _ => "unknown"
     };
 
     private static string ToLowerString(CoreSslMode mode) => mode switch
@@ -294,6 +296,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
                 health_status = @health_status,
                 updated_at = NOW()
             WHERE connection_id = @connection_id
+            RETURNING name
             """;
 
         try
@@ -306,14 +309,15 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
             command.Parameters.Add(new NpgsqlParameter("@last_health_check", connection.LastHealthCheck is { } checkedAt ? checkedAt : DBNull.Value));
             command.Parameters.Add(new NpgsqlParameter("@health_status", ToLowerString(connection.HealthStatus)));
 
-            var rowsAffected = await command.ExecuteNonQueryAsync(cancellationToken);
+            var updatedName = await command.ExecuteScalarAsync(cancellationToken);
 
-            if (rowsAffected == 0)
+            if (updatedName is not string connectionName)
             {
                 // Deleted after the caller read it; the admin PUT answers 404, not 500.
                 throw new ResourceNotFoundException($"Connection with ID {connection.ConnectionId} not found for update");
             }
 
+            _dataSources.RetireConnection(connection.ConnectionId, connectionName);
             connection.Id = connection.ConnectionId.ToString("D");
             _logConnectionUpdated(_logger, connection.Name, connection.ConnectionId, null);
 
@@ -400,7 +404,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
             return new SecureConnectionDeleteResult(SecureConnectionDeleteStatus.NotFound);
         }
 
-        var boundLayers = await CountBoundLayersUnderLockAsync(context, cancellationToken).ConfigureAwait(false);
+        var boundLayers = await CountBoundLayersUnderLockAsync(context, connectionName, cancellationToken).ConfigureAwait(false);
         if (boundLayers > 0)
         {
             await context.Transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
@@ -418,10 +422,11 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
 
     private async Task<int> CountBoundLayersUnderLockAsync(
         GuardedDeleteContext context,
+        string connectionName,
         CancellationToken cancellationToken)
     {
         var persistedCount = await CountPersistedBoundLayersAsync(
-            context.Transaction, context.ConnectionId, cancellationToken).ConfigureAwait(false);
+            context.Transaction, (context.ConnectionId, connectionName), cancellationToken).ConfigureAwait(false);
         if (persistedCount > 0 || context.CountBoundLayersAsync is null)
         {
             return persistedCount;
@@ -447,7 +452,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
 
     private async Task<int> CountPersistedBoundLayersAsync(
         DbTransaction transaction,
-        Guid connectionId,
+        (Guid Id, string Name) connectionKey,
         CancellationToken cancellationToken)
     {
         var connection = transaction.Connection!;
@@ -473,12 +478,15 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
             JOIN {StorageBindingsIdxTable} b
               ON b.environment = c.environment
              AND b.revision = c.revision
-            WHERE lower(b.connection_id) = lower(@connection_key)
+            WHERE lower(b.connection_id) IN (lower(@connection_id), lower(@connection_name))
             """;
         await using var countCommand = connection.CreateCommand();
         countCommand.Transaction = transaction;
+#pragma warning disable S2077 // Table names are validated catalog identifiers from SchemaSearchPath.QualifyTable; values are parameterized.
         countCommand.CommandText = countSql;
-        countCommand.Parameters.Add(new NpgsqlParameter("@connection_key", connectionId.ToString("D")));
+#pragma warning restore S2077
+        countCommand.Parameters.Add(new NpgsqlParameter("@connection_id", connectionKey.Id.ToString("D")));
+        countCommand.Parameters.Add(new NpgsqlParameter("@connection_name", connectionKey.Name));
         var result = await countCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return Convert.ToInt32(result, CultureInfo.InvariantCulture);
     }
@@ -587,7 +595,9 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
             CreatedBy = reader.GetString(16),                // created_by
             IsActive = reader.GetBoolean(17),                // is_active
             LastHealthCheck = reader.IsDBNull(18) ? null : reader.GetDateTime(18), // last_health_check
-            HealthStatus = Enum.Parse<ConnectionHealthStatus>(reader.GetString(19), true) // health_status
+            HealthStatus = reader.IsDBNull(19)
+                ? ConnectionHealthStatus.Unknown
+                : Enum.Parse<ConnectionHealthStatus>(reader.GetString(19), true) // health_status
         };
     }
 

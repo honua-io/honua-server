@@ -17,6 +17,11 @@ internal sealed partial class FeatureQueryBuilder
         }
 
         var filter = query.TemporalFilter.Value;
+        if (!filter.Start.HasValue && !filter.End.HasValue)
+        {
+            return;
+        }
+
         var startFieldName = filter.PropertyName;
         if (!IsValidFieldName(startFieldName))
         {

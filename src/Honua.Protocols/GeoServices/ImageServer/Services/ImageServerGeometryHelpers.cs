@@ -438,11 +438,15 @@ internal static class ImageServerGeometryHelpers
     internal static bool TryReadNumber(JsonElement element, string property, out double value)
     {
         value = 0;
-        if (element.TryGetProperty(property, out var prop) && prop.ValueKind == JsonValueKind.Number)
+        if (element.TryGetProperty(property, out var prop) &&
+            prop.ValueKind == JsonValueKind.Number &&
+            prop.TryGetDouble(out value) &&
+            double.IsFinite(value))
         {
-            return prop.TryGetDouble(out value);
+            return true;
         }
 
+        value = 0;
         return false;
     }
 

@@ -39,7 +39,7 @@ public sealed class ConfigurableOperationPolicyDecisionPoint : IOperationPolicyD
         var requiresAgentApproval = !request.DryRun && AgentApprovalRule.Applies(descriptor, context.Roles);
 
         Task<PolicyDecision> Complete(PolicyDecision decision) => Task.FromResult(
-            requiresAgentApproval && decision.Kind is not (PolicyDecisionKind.Deny or PolicyDecisionKind.DryRunFirst)
+            requiresAgentApproval && decision.Kind == PolicyDecisionKind.Allow
                 ? AgentApprovalRule.Decision
                 : decision);
 

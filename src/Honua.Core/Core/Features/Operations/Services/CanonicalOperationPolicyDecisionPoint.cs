@@ -16,16 +16,15 @@ public sealed class CanonicalOperationPolicyDecisionPoint : IOperationPolicyDeci
 {
     private readonly ConfigurableOperationPolicyDecisionPoint _typedPolicy;
     private readonly IGuardrailLadder _legacyGuardrails;
-    private readonly Func<CancellationToken, Task<(OperationInitiationKind Kind, OperationInitiationChannel Channel)>>? _resolveInitiation;
 
     public CanonicalOperationPolicyDecisionPoint(
         CanonicalOperationPolicyConfiguration configuration,
         IGuardrailLadder legacyGuardrails,
         Func<CancellationToken, Task<(OperationInitiationKind Kind, OperationInitiationChannel Channel)>>? resolveInitiation = null)
     {
+        _ = resolveInitiation;
         _typedPolicy = new ConfigurableOperationPolicyDecisionPoint(configuration.Options, configuration.ProductionEnvironment);
         _legacyGuardrails = legacyGuardrails;
-        _resolveInitiation = resolveInitiation;
     }
 
     public OperationPolicyComposition TypedPolicy => _typedPolicy.Composition;
@@ -47,16 +46,14 @@ public sealed class CanonicalOperationPolicyDecisionPoint : IOperationPolicyDeci
         }
 
         var guardrail = ResolveGuardrail(gatewayRequest);
+        if (guardrail.Tier == GuardrailTier.Blocked)
+        {
+            return EvaluateGuardrail(guardrail);
+        }
 
         if (AgentApprovalRule.Applies(descriptor, context.Roles))
         {
-            return guardrail.Tier == GuardrailTier.Blocked
-                ? new PolicyDecision
-                {
-                    Kind = PolicyDecisionKind.Deny,
-                    Reason = guardrail.Source,
-                }
-                : AgentApprovalRule.Decision;
+            return AgentApprovalRule.Decision;
         }
 
         // Autonomous actions have already passed the registered autonomy evaluator.

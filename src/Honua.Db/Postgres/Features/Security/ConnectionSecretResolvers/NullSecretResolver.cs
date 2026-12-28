@@ -28,7 +28,7 @@ internal sealed class NullSecretResolver : IConnectionSecretResolver
     public Task<string> ResolveConnectionStringAsync(string connectionStringTemplate, CancellationToken cancellationToken = default)
     {
         throw new NotSupportedException(
-            $"External secret resolution is not configured. Connection string template '{connectionStringTemplate}' cannot be resolved. " +
+            "External secret resolution is not configured. Connection string template cannot be resolved. " +
             "Either configure a secret management provider or use encrypted credential storage.");
     }
 }

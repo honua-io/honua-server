@@ -21,42 +21,65 @@ public sealed record MetadataV2SpatialReference : ExtensibleJsonRecord
 
     public int? ResolveSrid()
     {
-        if (Srid is int srid)
+        if (Srid is int srid && srid > 0)
         {
             return srid;
         }
 
         if (string.IsNullOrWhiteSpace(Crs))
         {
-            return null;
+            return Srid == 0 ? 0 : null;
         }
 
         var trimmed = Crs.Trim();
+        var schemeNormalized = trimmed.StartsWith("https://www.opengis.net/", StringComparison.OrdinalIgnoreCase)
+            ? "http://" + trimmed["https://".Length..]
+            : trimmed;
 
-        // Handle OGC CRS84 / WGS84 URIs that have no numeric SRID.
-        if (trimmed.Equals("http://www.opengis.net/def/crs/OGC/1.3/CRS84", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("urn:ogc:def:crs:OGC:1.3:CRS84", StringComparison.OrdinalIgnoreCase))
+        // Handle OGC CRS84 / CRS84h URIs that have no numeric SRID.
+        if (IsOgcCrs84(schemeNormalized))
         {
             return 4326;
         }
 
-        // Handles all three documented CRS string forms:
-        //   • "EPSG:4326"                                     — colon separator
-        //   • "urn:ogc:def:crs:EPSG::4326"                   — colon separator, last token is the code
-        //   • "http://www.opengis.net/def/crs/EPSG/0/4326"   — slash-separated URI (no trailing colon)
-        var separatorIndex = trimmed.LastIndexOfAny([':', '/']);
-        var suffix = separatorIndex < 0 ? trimmed : trimmed[(separatorIndex + 1)..];
-        if (string.IsNullOrEmpty(suffix) && separatorIndex > 0)
+        var code = ExtractEpsgCode(schemeNormalized);
+        return code is not null
+            && int.TryParse(code, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+            && parsed > 0
+            ? parsed
+            : Srid == 0 ? 0 : null;
+    }
+
+    private static bool IsOgcCrs84(string value)
+        => value.Equals("http://www.opengis.net/def/crs/OGC/1.3/CRS84", StringComparison.OrdinalIgnoreCase)
+           || value.Equals("http://www.opengis.net/def/crs/OGC/1.3/CRS84h", StringComparison.OrdinalIgnoreCase)
+           || value.Equals("urn:ogc:def:crs:OGC:1.3:CRS84", StringComparison.OrdinalIgnoreCase)
+           || value.Equals("urn:ogc:def:crs:OGC:1.3:CRS84h", StringComparison.OrdinalIgnoreCase);
+
+    private static string? ExtractEpsgCode(string value)
+    {
+        if (value.StartsWith("EPSG:", StringComparison.OrdinalIgnoreCase))
         {
-            // Trailing separator edge-case: skip back one more token.
-            var inner = trimmed[..separatorIndex];
-            var innerSep = inner.LastIndexOfAny([':', '/']);
-            suffix = innerSep < 0 ? inner : inner[(innerSep + 1)..];
+            return value["EPSG:".Length..];
         }
 
-        return int.TryParse(suffix, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
-            ? parsed
-            : null;
+        const string urnPrefix = "urn:ogc:def:crs:EPSG:";
+        if (value.StartsWith(urnPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var rest = value[urnPrefix.Length..];
+            var sep = rest.LastIndexOf(':');
+            return sep >= 0 ? rest[(sep + 1)..] : null;
+        }
+
+        const string httpPrefix = "http://www.opengis.net/def/crs/EPSG/";
+        if (value.StartsWith(httpPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var rest = value[httpPrefix.Length..].TrimEnd('/');
+            var sep = rest.LastIndexOf('/');
+            return sep >= 0 ? rest[(sep + 1)..] : null;
+        }
+
+        return null;
     }
 
     public static MetadataV2SpatialReference Wgs84 { get; } = new()

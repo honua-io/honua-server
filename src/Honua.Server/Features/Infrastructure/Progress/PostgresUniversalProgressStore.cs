@@ -85,12 +85,16 @@ internal sealed class PostgresUniversalProgressStore(JobStoreDatabase database) 
 
         var updated = await WriteAsync(
             $"UPDATE {_progress} SET {SnapshotAssignments} WHERE {LiveOperation} AND payload = @guard",
-            new SnapshotWrite(write.OperationId, write.Progress, write.Ttl ?? _defaultLifetime) { ExecutionFence = write.ExecutionFence },
+            new SnapshotWrite(write.OperationId, write.Progress, write.Ttl ?? _defaultLifetime)
+            {
+                ExecutionFence = write.ExecutionFence,
+                LeaseFence = write.LeaseFence,
+            },
             storedPayload,
             cancellationToken).ConfigureAwait(false);
         return updated
             ? ProgressCompareAndSetResult.Updated
-            : await DescribeRefusalAsync(write.OperationId, cancellationToken).ConfigureAwait(false);
+            : await DescribeFencedRefusalAsync(write, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<ProgressCompareAndSetResult> TryCreateProgressAsync(
@@ -103,12 +107,16 @@ internal sealed class PostgresUniversalProgressStore(JobStoreDatabase database) 
             ON CONFLICT (operation_id) DO UPDATE SET {SnapshotAssignments}
             WHERE snapshot.expires_at <= now()
             """,
-            new SnapshotWrite(write.OperationId, write.Progress, write.Ttl ?? _defaultLifetime) { ExecutionFence = write.ExecutionFence },
+            new SnapshotWrite(write.OperationId, write.Progress, write.Ttl ?? _defaultLifetime)
+            {
+                ExecutionFence = write.ExecutionFence,
+                LeaseFence = write.LeaseFence,
+            },
             guard: null,
             cancellationToken).ConfigureAwait(false);
         return created
             ? ProgressCompareAndSetResult.Updated
-            : await DescribeRefusalAsync(write.OperationId, cancellationToken).ConfigureAwait(false);
+            : await DescribeFencedRefusalAsync(write, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<TProgress?> GetProgressAsync<TProgress>(string operationId, CancellationToken cancellationToken = default)

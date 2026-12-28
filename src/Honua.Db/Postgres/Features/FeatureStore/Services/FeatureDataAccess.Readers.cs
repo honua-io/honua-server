@@ -142,19 +142,18 @@ internal sealed partial class FeatureDataAccess
 
     private static Feature FilterFeatureFields(Feature feature, ImmutableArray<string> outFields)
     {
-        if (outFields.IsDefaultOrEmpty)
+        if (outFields.IsDefaultOrEmpty || outFields.Contains("*"))
         {
             return feature;
         }
 
-        // Build the immutable result directly; a temporary Dictionary copied into it would be a
-        // second per-row allocation. TryGetValue checks and fetches in one lookup.
+        var requestedFields = new HashSet<string>(outFields, StringComparer.OrdinalIgnoreCase);
         var filteredAttributes = ImmutableDictionary.CreateBuilder<string, object?>();
-        foreach (var field in outFields)
+        foreach (var (key, value) in feature.Attributes)
         {
-            if (feature.Attributes.TryGetValue(field, out var value))
+            if (requestedFields.Contains(key))
             {
-                filteredAttributes[field] = value;
+                filteredAttributes[key] = value;
             }
         }
 

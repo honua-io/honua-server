@@ -120,7 +120,7 @@ internal static partial class LegacyWhereClauseParser
     };
 
     internal static string NormalizeOperator(string value, LegacyWhereGrammar grammar, string? unsupportedMessage = null)
-        => value.Trim().ToUpperInvariant() switch
+        => WhitespaceRegex().Replace(value.Trim(), " ").ToUpperInvariant() switch
         {
             "NOT LIKE" => "NOT LIKE",
             "LIKE" => "LIKE",
@@ -135,7 +135,7 @@ internal static partial class LegacyWhereClauseParser
 
     internal static object ParseValueToken(string value, LegacyWhereValuePolicy policy = LegacyWhereValuePolicy.NumericOrText)
     {
-        if (value.StartsWith('\'') && value.EndsWith('\''))
+        if (value.Length >= 2 && value.StartsWith('\'') && value.EndsWith('\''))
         {
             return value[1..^1].Replace("''", "'", StringComparison.Ordinal);
         }
@@ -247,6 +247,9 @@ internal static partial class LegacyWhereClauseParser
         @"^" + StorageMappedField + @"\s+IN\s*\((?<values>(?:'(?:''|[^'])*'|-?\d+(?:\.\d+)?)(?:\s*,\s*(?:'(?:''|[^'])*'|-?\d+(?:\.\d+)?))*)\)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StorageMappedInRegex();
+
+    [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
+    private static partial Regex WhitespaceRegex();
 
     [GeneratedRegex(
         @"^(?:1\s*=\s*1|TRUE)$",

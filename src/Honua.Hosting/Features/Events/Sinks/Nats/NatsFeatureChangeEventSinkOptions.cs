@@ -59,6 +59,8 @@ internal sealed class NatsFeatureChangeEventSinkOptionsValidator
             failures.Add("NATS sink PublishTimeoutMs must be at least 1 millisecond.");
         }
 
+        failures.AddRange(SecurityFailures(options));
+
         if (!string.IsNullOrWhiteSpace(options.DeadLetterSubject) &&
             string.Equals(options.DeadLetterSubject, options.Subject, StringComparison.Ordinal))
         {
@@ -68,5 +70,51 @@ internal sealed class NatsFeatureChangeEventSinkOptionsValidator
         return failures.Count == 0
             ? ValidateOptionsResult.Success
             : ValidateOptionsResult.Fail(failures);
+    }
+
+    internal static IReadOnlyList<string> SecurityFailures(NatsFeatureChangeEventSinkOptions options)
+    {
+        if (!UsesCredentials(options) || string.IsNullOrWhiteSpace(options.Url))
+        {
+            return [];
+        }
+
+        if (!AllEndpointsUseTls(options.Url))
+        {
+            return ["NATS sink authentication settings require a tls:// or wss:// URL so credentials are never sent in clear text."];
+        }
+
+        return [];
+    }
+
+    internal static bool UsesCredentials(NatsFeatureChangeEventSinkOptions options)
+        => !string.IsNullOrWhiteSpace(options.CredsFile)
+            || !string.IsNullOrWhiteSpace(options.Token)
+            || !string.IsNullOrWhiteSpace(options.Username)
+            || !string.IsNullOrWhiteSpace(options.Password);
+
+    internal static bool AllEndpointsUseTls(string rawUrl)
+    {
+        var entries = rawUrl.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (entries.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var entry in entries)
+        {
+            if (!Uri.TryCreate(entry, UriKind.Absolute, out var uri))
+            {
+                return false;
+            }
+
+            if (!string.Equals(uri.Scheme, "tls", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(uri.Scheme, "wss", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

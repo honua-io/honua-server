@@ -44,9 +44,10 @@ public static class TileMath
 
     public static TileBounds GetTileBoundsGeographic(int x, int y, int z)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(z);
         // WorldCRS84Quad: at zoom 0, 2 cols x 1 row covering the full globe
-        var numCols = (int)(2 * Math.Pow(2, z));
-        var numRows = (int)Math.Pow(2, z);
+        var numRows = Math.ScaleB(1.0, z);
+        var numCols = 2.0 * numRows;
         var tileWidth = 360.0 / numCols;
         var tileHeight = 180.0 / numRows;
 

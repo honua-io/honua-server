@@ -14,8 +14,8 @@ public static class CogSampleReader
     {
         ArgumentNullException.ThrowIfNull(buffer);
         ArgumentNullException.ThrowIfNull(metadata);
-        var size = Math.Max(1, metadata.BitsPerSample / 8);
-        if (offset < 0 || offset + size > buffer.Length)
+        var size = metadata.BitsPerSample / 8;
+        if (size <= 0 || offset < 0 || offset > buffer.Length - size)
         {
             return double.NaN;
         }
@@ -23,14 +23,14 @@ public static class CogSampleReader
         var span = buffer.AsSpan(offset, size);
         return (metadata.PixelType, metadata.BitsPerSample) switch
         {
-            ("int8", _) => (sbyte)span[0],
-            (_, 8) => span[0],
-            ("int16", _) => metadata.IsLittleEndian ? BinaryPrimitives.ReadInt16LittleEndian(span) : BinaryPrimitives.ReadInt16BigEndian(span),
-            (_, 16) => metadata.IsLittleEndian ? BinaryPrimitives.ReadUInt16LittleEndian(span) : BinaryPrimitives.ReadUInt16BigEndian(span),
-            ("int32", _) => metadata.IsLittleEndian ? BinaryPrimitives.ReadInt32LittleEndian(span) : BinaryPrimitives.ReadInt32BigEndian(span),
-            ("uint32", _) => metadata.IsLittleEndian ? BinaryPrimitives.ReadUInt32LittleEndian(span) : BinaryPrimitives.ReadUInt32BigEndian(span),
-            (_, 32) => metadata.IsLittleEndian ? BinaryPrimitives.ReadSingleLittleEndian(span) : BinaryPrimitives.ReadSingleBigEndian(span),
-            (_, 64) => metadata.IsLittleEndian ? BinaryPrimitives.ReadDoubleLittleEndian(span) : BinaryPrimitives.ReadDoubleBigEndian(span),
+            ("int8", 8) => (sbyte)span[0],
+            ("uint8", 8) => span[0],
+            ("int16", 16) => metadata.IsLittleEndian ? BinaryPrimitives.ReadInt16LittleEndian(span) : BinaryPrimitives.ReadInt16BigEndian(span),
+            ("uint16", 16) => metadata.IsLittleEndian ? BinaryPrimitives.ReadUInt16LittleEndian(span) : BinaryPrimitives.ReadUInt16BigEndian(span),
+            ("int32", 32) => metadata.IsLittleEndian ? BinaryPrimitives.ReadInt32LittleEndian(span) : BinaryPrimitives.ReadInt32BigEndian(span),
+            ("uint32", 32) => metadata.IsLittleEndian ? BinaryPrimitives.ReadUInt32LittleEndian(span) : BinaryPrimitives.ReadUInt32BigEndian(span),
+            ("float32", 32) => metadata.IsLittleEndian ? BinaryPrimitives.ReadSingleLittleEndian(span) : BinaryPrimitives.ReadSingleBigEndian(span),
+            ("float64", 64) => metadata.IsLittleEndian ? BinaryPrimitives.ReadDoubleLittleEndian(span) : BinaryPrimitives.ReadDoubleBigEndian(span),
             _ => double.NaN,
         };
     }

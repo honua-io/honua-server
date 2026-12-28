@@ -185,7 +185,8 @@ internal static class McpEndpointExtensions
                 && context.Request.Headers.TryGetValue(McpSessionManager.SessionHeaderName, out var presented)
                 && !string.IsNullOrEmpty(presented.ToString()))
             {
-                switch (await sessions.ValidateAccessAsync(presented.ToString(), principalKey, cancellationToken).ConfigureAwait(false))
+                var validation = await sessions.ValidateAccessAsync(presented.ToString(), principalKey, cancellationToken).ConfigureAwait(false);
+                switch (validation)
                 {
                     case McpSessionValidation.Unknown:
                         {
@@ -222,9 +223,10 @@ internal static class McpEndpointExtensions
                         return;
                 }
 
-                // The session accepted this principal (or serves it statelessly), so a
-                // freshly admitted — e.g. refreshed — bearer token may continue it.
-                await BindTokenReplayContinuationAsync(context, presented.ToString()).ConfigureAwait(false);
+                if (validation == McpSessionValidation.Valid)
+                {
+                    await BindTokenReplayContinuationAsync(context, presented.ToString()).ConfigureAwait(false);
+                }
             }
 
             // Rehydrate the session-negotiated workflow view onto

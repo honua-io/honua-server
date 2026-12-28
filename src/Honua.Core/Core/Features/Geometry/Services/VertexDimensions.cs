@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.IO;
 using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Validation;
 using NetTopologySuite.Geometries;
@@ -31,7 +32,23 @@ public static class VertexDimensions
             BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, "WKB geometry");
             return MixesZ(new WKBReader().Read(wkb));
         }
-        catch (Exception exception) when (exception is ParseException or ArgumentException)
+        catch (Exception exception) when (exception is ParseException or ArgumentException or EndOfStreamException)
+        {
+            return false;
+        }
+    }
+
+    public static bool HasMissingOrNonFiniteZ(byte[] wkb)
+    {
+        ArgumentNullException.ThrowIfNull(wkb);
+        try
+        {
+            BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, "WKB geometry");
+            var filter = new MissingOrNonFiniteZFilter();
+            new WKBReader().Read(wkb).Apply(filter);
+            return filter.FoundMissing;
+        }
+        catch (Exception exception) when (exception is ParseException or ArgumentException or EndOfStreamException)
         {
             return false;
         }
@@ -84,6 +101,23 @@ public static class VertexDimensions
             else
             {
                 WithoutZ++;
+            }
+        }
+    }
+
+    private sealed class MissingOrNonFiniteZFilter : ICoordinateSequenceFilter
+    {
+        public bool FoundMissing { get; private set; }
+
+        public bool Done => FoundMissing;
+
+        public bool GeometryChanged => false;
+
+        public void Filter(CoordinateSequence seq, int i)
+        {
+            if (!seq.HasZ || !double.IsFinite(seq.GetZ(i)))
+            {
+                FoundMissing = true;
             }
         }
     }

@@ -149,7 +149,7 @@ internal static class ConsoleContentSelection
         => item.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
             || (item.Title is { } title && title.Contains(term, StringComparison.OrdinalIgnoreCase))
             || (item.Description is { } description && description.Contains(term, StringComparison.OrdinalIgnoreCase))
-            || item.Tags.Any(tag => tag.Contains(term, StringComparison.OrdinalIgnoreCase));
+            || item.Tags.Any(tag => tag is not null && tag.Contains(term, StringComparison.OrdinalIgnoreCase));
 
     private static int ResolveCursorIndex(string? cursor, ConsoleContentSort sort, int totalCount)
         => DecodeCursor(cursor) is { } parsed && parsed.Sort == sort

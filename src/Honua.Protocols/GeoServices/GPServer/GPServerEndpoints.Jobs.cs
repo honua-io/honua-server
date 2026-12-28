@@ -70,10 +70,16 @@ internal static partial class GPServerEndpoints
             };
 
             var page = await jobService.ListJobsAsync(filter, context.User, ct);
+            var requiredProtocol = ResolveRequiredProtocol(context);
 
             var jobs = new List<GPJobListItem>(page.Items.Count);
             foreach (var job in page.Items)
             {
+                if (!IsJobProtocolMatch(job, requiredProtocol))
+                {
+                    continue;
+                }
+
                 jobs.Add(new GPJobListItem
                 {
                     JobId = job.OperationId,
@@ -331,7 +337,7 @@ internal static partial class GPServerEndpoints
         }
     }
 
-    private static IResult? ValidateJobBinding(
+    internal static IResult? ValidateJobBinding(
         HttpContext context, ILogger logger, ExecutionJobRecord job,
         string serviceId, string taskName)
     {
@@ -350,7 +356,8 @@ internal static partial class GPServerEndpoints
         }
 
         if (string.Equals(storedService, serviceId, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(storedTask, taskName, StringComparison.OrdinalIgnoreCase))
+            string.Equals(storedTask, taskName, StringComparison.OrdinalIgnoreCase) &&
+            IsJobProtocolMatch(job, ResolveRequiredProtocol(context)))
         {
             return null;
         }
@@ -360,5 +367,12 @@ internal static partial class GPServerEndpoints
             StandardErrorHelpers.CreateNotFound(context,
                 $"Job '{job.OperationId}' does not belong to task '{taskName}' on this service."),
             "Job binding mismatch");
+    }
+
+    private static bool IsJobProtocolMatch(ExecutionJobRecord job, string requiredProtocol)
+    {
+        var storedProtocol = job.Spec.Parameters.GetValueOrDefault("submittedVia");
+        var effectiveProtocol = string.IsNullOrWhiteSpace(storedProtocol) ? ProtocolName : storedProtocol;
+        return string.Equals(effectiveProtocol, requiredProtocol, StringComparison.OrdinalIgnoreCase);
     }
 }

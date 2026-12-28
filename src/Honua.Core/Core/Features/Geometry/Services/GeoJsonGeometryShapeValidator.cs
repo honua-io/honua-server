@@ -7,7 +7,14 @@ namespace Honua.Core.Features.Geometry.Services;
 
 public static class GeoJsonGeometryShapeValidator
 {
+    private const int MaxOrdinates = 16;
+
+    private const int MaxNestingDepth = 32;
+
     public static GeometryShapeValidationResult GetValidationResult(JsonElement geometryElement, string type)
+        => GetValidationResult(geometryElement, type, depth: 0);
+
+    private static GeometryShapeValidationResult GetValidationResult(JsonElement geometryElement, string type, int depth)
     {
         return type switch
         {
@@ -17,7 +24,7 @@ public static class GeoJsonGeometryShapeValidator
             "MultiLineString" => IsLineStringArray(GetCoordinates(geometryElement), minLineStrings: 1) ? GeometryShapeValidationResult.Valid : GeometryShapeValidationResult.Invalid,
             "Polygon" => IsPolygonCoordinates(GetCoordinates(geometryElement)) ? GeometryShapeValidationResult.Valid : GeometryShapeValidationResult.Invalid,
             "MultiPolygon" => IsMultiPolygonCoordinates(GetCoordinates(geometryElement)) ? GeometryShapeValidationResult.Valid : GeometryShapeValidationResult.Invalid,
-            "GeometryCollection" => IsGeometryCollectionShape(geometryElement) ? GeometryShapeValidationResult.Valid : GeometryShapeValidationResult.Invalid,
+            "GeometryCollection" => IsGeometryCollectionShape(geometryElement, depth) ? GeometryShapeValidationResult.Valid : GeometryShapeValidationResult.Invalid,
             _ => GeometryShapeValidationResult.UnknownType
         };
     }
@@ -148,9 +155,10 @@ public static class GeoJsonGeometryShapeValidator
         return PositionsEqual(first, last);
     }
 
-    private static bool IsGeometryCollectionShape(JsonElement geometryElement)
+    private static bool IsGeometryCollectionShape(JsonElement geometryElement, int depth)
     {
-        if (!geometryElement.TryGetProperty("geometries", out var geometries) ||
+        if (depth >= MaxNestingDepth ||
+            !geometryElement.TryGetProperty("geometries", out var geometries) ||
             geometries.ValueKind != JsonValueKind.Array)
         {
             return false;
@@ -167,7 +175,7 @@ public static class GeoJsonGeometryShapeValidator
 
             var type = typeElement.GetString();
             if (string.IsNullOrWhiteSpace(type) ||
-                GetValidationResult(childGeometry, type) != GeometryShapeValidationResult.Valid)
+                GetValidationResult(childGeometry, type, depth + 1) != GeometryShapeValidationResult.Valid)
             {
                 return false;
             }
@@ -186,12 +194,18 @@ public static class GeoJsonGeometryShapeValidator
         var ordinalCount = 0;
         foreach (var ordinate in element.EnumerateArray())
         {
-            if (ordinate.ValueKind != JsonValueKind.Number)
+            if (ordinate.ValueKind != JsonValueKind.Number
+                || !ordinate.TryGetDouble(out var value)
+                || !double.IsFinite(value))
             {
                 return false;
             }
 
             ordinalCount++;
+            if (ordinalCount > MaxOrdinates)
+            {
+                return false;
+            }
         }
 
         return ordinalCount >= 2;

@@ -458,6 +458,7 @@ internal static class OgcFeatureIdentifierResolver
                     : null,
             PublicIdFieldType.Double or PublicIdFieldType.Float =>
                 double.TryParse(formatted, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleValue)
+                && double.IsFinite(doubleValue)
                     ? doubleValue.ToString("R", CultureInfo.InvariantCulture)
                     : null,
             _ => formatted
@@ -594,7 +595,8 @@ internal static class OgcFeatureIdentifierResolver
                     new Literal(longValue, LiteralType.Number),
             PublicIdFieldType.Integer or PublicIdFieldType.BigInteger => null,
             PublicIdFieldType.Double or PublicIdFieldType.Float
-                when double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleValue) =>
+                when double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleValue)
+                     && double.IsFinite(doubleValue) =>
                     new Literal(doubleValue, LiteralType.Number),
             PublicIdFieldType.Double or PublicIdFieldType.Float => null,
             _ => new Literal(token, LiteralType.Text)

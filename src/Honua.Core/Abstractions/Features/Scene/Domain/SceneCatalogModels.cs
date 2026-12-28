@@ -27,7 +27,7 @@ public sealed record SceneCatalogEntry
 
     public DateTimeOffset? UpdatedAt { get; init; }
 
-    public bool RequiresAuthentication => AccessPolicy is not null;
+    public bool RequiresAuthentication => AccessPolicy is { AllowAnonymous: false };
 }
 
 public sealed record SceneCatalogAccessSessionAffordance(

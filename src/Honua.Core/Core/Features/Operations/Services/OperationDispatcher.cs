@@ -205,6 +205,11 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
                 };
             }
 
+            if (BuildReplayRejection(existing, request, context) is { } rejection)
+            {
+                return rejection;
+            }
+
             try
             {
                 RootProvisioningOperationIds.RejectRelabel(
@@ -404,7 +409,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
                     _ => projected,
                 };
                 return projected.Status == OperationHandleStatus.RequiresApproval
-                    ? await PersistApprovalDecisionAsync(projected, cancellationToken).ConfigureAwait(false)
+                    ? await PersistApprovalDecisionAsync(projected).ConfigureAwait(false)
                     : await PersistAsync(projected, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -746,23 +751,48 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
             ?? throw new InvalidOperationException("The persisted operation instance could not be reloaded.");
     }
 
-    private async Task<OperationHandle> PersistApprovalDecisionAsync(
-        OperationHandle approval,
-        CancellationToken cancellationToken)
+    private OperationHandle? BuildReplayRejection(
+        OperationHandle existing,
+        OperationRequest request,
+        OperationPolicyContext context)
+        => ValidateReplayHandle(existing, request, context) is { } replayError
+            ? existing with
+            {
+                Status = OperationHandleStatus.Failed,
+                UpdatedAt = _clock.GetUtcNow(),
+                Reason = replayError,
+            }
+            : null;
+
+    private static string? ValidateReplayHandle(
+        OperationHandle existing,
+        OperationRequest request,
+        OperationPolicyContext context)
     {
-        var current = await _instanceStore.GetAsync(approval.OperationInstanceId, cancellationToken).ConfigureAwait(false)
+        if (request.DryRun) return "Approved replay cannot execute as a dry run.";
+        if (existing.Status != OperationHandleStatus.RequiresApproval) return "Approved replay requires an operation instance awaiting approval.";
+        if (!string.Equals(existing.OperationId, request.OperationId, StringComparison.Ordinal)) return "Approved replay operation does not match the original operation instance.";
+        if (!string.Equals(existing.TenantId, context.TenantId, StringComparison.Ordinal)) return "Approved replay tenant does not match the original operation instance.";
+        if (existing.ProposalId is not null && !string.Equals(existing.ProposalId, context.ApprovedProposalId, StringComparison.Ordinal)) return "Approved replay proposal does not match the original operation instance.";
+        return null;
+    }
+
+    private async Task<OperationHandle> PersistApprovalDecisionAsync(OperationHandle approval)
+    {
+        using var persistenceTimeout = new CancellationTokenSource(PostActuationPersistenceTimeout);
+        var current = await _instanceStore.GetAsync(approval.OperationInstanceId, persistenceTimeout.Token).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The accepted operation instance disappeared before approval persistence.");
         if (IsTerminal(current.Status))
         {
             return current;
         }
 
-        if (await _instanceStore.TrySetAsync(approval, current.Version, cancellationToken).ConfigureAwait(false))
+        if (await _instanceStore.TrySetAsync(approval, current.Version, persistenceTimeout.Token).ConfigureAwait(false))
         {
             return approval with { Version = current.Version + 1 };
         }
 
-        var winner = await _instanceStore.GetAsync(approval.OperationInstanceId, cancellationToken).ConfigureAwait(false);
+        var winner = await _instanceStore.GetAsync(approval.OperationInstanceId, persistenceTimeout.Token).ConfigureAwait(false);
         if (winner is not null && IsTerminal(winner.Status))
         {
             return winner;

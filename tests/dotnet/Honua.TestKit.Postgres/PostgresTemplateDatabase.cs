@@ -15,7 +15,8 @@ internal static class PostgresTemplateDatabase
 {
     internal const string ProvisionedExtensionsSql =
         "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS postgis_raster; " +
-        "CREATE EXTENSION IF NOT EXISTS unaccent; CREATE EXTENSION IF NOT EXISTS pgcrypto;";
+        "CREATE EXTENSION IF NOT EXISTS unaccent; CREATE EXTENSION IF NOT EXISTS pgcrypto; " +
+        "CREATE EXTENSION IF NOT EXISTS pg_trgm;";
 
     private const string TemplatePrefix = "honua_template_";
     private const string RunDatabasePrefix = "honua_run_";

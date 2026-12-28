@@ -122,9 +122,11 @@ internal static class StacFilterHelpers
         Geometry geometry;
         if (west > east)
         {
-            var eastHemisphere = CreateBboxPolygon(west, south, 180.0, north);
-            var westHemisphere = CreateBboxPolygon(-180.0, south, east, north);
-            geometry = Wgs84Factory.CreateMultiPolygon([eastHemisphere, westHemisphere]);
+            var eastHemisphere = Wgs84Factory.ToGeometry(new Envelope(west, 180.0, south, north));
+            var westHemisphere = Wgs84Factory.ToGeometry(new Envelope(-180.0, east, south, north));
+            geometry = eastHemisphere is Polygon eastPolygon && westHemisphere is Polygon westPolygon
+                ? Wgs84Factory.CreateMultiPolygon([eastPolygon, westPolygon])
+                : Wgs84Factory.CreateGeometryCollection([eastHemisphere, westHemisphere]);
         }
         else
         {
@@ -148,16 +150,6 @@ internal static class StacFilterHelpers
             AntimeridianSplit = !isSimpleEnvelope
         };
     }
-
-    private static Polygon CreateBboxPolygon(double minX, double minY, double maxX, double maxY)
-        => Wgs84Factory.CreatePolygon(
-            [
-                new Coordinate(minX, minY),
-                new Coordinate(maxX, minY),
-                new Coordinate(maxX, maxY),
-                new Coordinate(minX, maxY),
-                new Coordinate(minX, minY)
-            ]);
 
     public static bool TryCreateIntersectsSpatialFilter(
         string? intersectsGeoJson,

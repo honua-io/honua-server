@@ -157,7 +157,7 @@ internal sealed partial class TeamsAlertDeliverySink : IAlertDeliverySink
         var facts = new List<TeamsAlertFact>
         {
             new() { Name = "Severity", Value = alertEvent.Severity.ToString() },
-            new() { Name = "Source", Value = ops.Source }
+            new() { Name = "Source", Value = EscapeMarkdown(ops.Source) }
         };
 
         AppendOpsFacts(facts, ops);
@@ -165,17 +165,18 @@ internal sealed partial class TeamsAlertDeliverySink : IAlertDeliverySink
         {
             foreach (var pair in ops.Attributes.OrderBy(static p => p.Key, StringComparer.Ordinal))
             {
-                facts.Add(new TeamsAlertFact { Name = pair.Key, Value = pair.Value });
+                facts.Add(new TeamsAlertFact { Name = EscapeMarkdown(pair.Key), Value = EscapeMarkdown(pair.Value) });
             }
         }
 
         facts.Add(new TeamsAlertFact { Name = "Occurred At", Value = alertEvent.OccurredAt.ToString("O") });
 
-        var title = string.IsNullOrWhiteSpace(ops.InstallName) ? ops.Title : $"{ops.InstallName} - {ops.Title}";
+        var escapedTitle = EscapeMarkdown(ops.Title);
+        var title = string.IsNullOrWhiteSpace(ops.InstallName) ? escapedTitle : $"{EscapeMarkdown(ops.InstallName)} - {escapedTitle}";
         return new TeamsAlertSection
         {
             ActivityTitle = title,
-            ActivitySubtitle = string.IsNullOrWhiteSpace(ops.Body) ? ops.Source : ops.Body,
+            ActivitySubtitle = EscapeMarkdown(string.IsNullOrWhiteSpace(ops.Body) ? ops.Source : ops.Body),
             Facts = [.. facts],
             Markdown = true
         };
@@ -185,7 +186,7 @@ internal sealed partial class TeamsAlertDeliverySink : IAlertDeliverySink
     {
         if (!string.IsNullOrWhiteSpace(ops.InstallName))
         {
-            facts.Add(new TeamsAlertFact { Name = "Instance", Value = ops.InstallName });
+            facts.Add(new TeamsAlertFact { Name = "Instance", Value = EscapeMarkdown(ops.InstallName) });
         }
 
         if (ops.OpenSince is { } openSince)
@@ -195,23 +196,34 @@ internal sealed partial class TeamsAlertDeliverySink : IAlertDeliverySink
 
         if (!string.IsNullOrWhiteSpace(ops.WhatToDo))
         {
-            facts.Add(new TeamsAlertFact { Name = "What to Do", Value = ops.WhatToDo });
+            facts.Add(new TeamsAlertFact { Name = "What to Do", Value = EscapeMarkdown(ops.WhatToDo) });
         }
 
         if (!string.IsNullOrWhiteSpace(ops.ConsoleUrl))
         {
-            facts.Add(new TeamsAlertFact { Name = "Console", Value = $"[{ops.ConsolePage ?? "Open Honua Console"}]({ops.ConsoleUrl})" });
+            facts.Add(new TeamsAlertFact { Name = "Console", Value = $"[{EscapeMarkdown(ops.ConsolePage ?? "Open Honua Console")}]({ops.ConsoleUrl})" });
         }
         else if (!string.IsNullOrWhiteSpace(ops.ConsolePage))
         {
-            facts.Add(new TeamsAlertFact { Name = "Where to Look", Value = $"Sign in to the Honua Console and open {ops.ConsolePage}." });
+            facts.Add(new TeamsAlertFact { Name = "Where to Look", Value = $"Sign in to the Honua Console and open {EscapeMarkdown(ops.ConsolePage)}." });
         }
 
         if (!string.IsNullOrWhiteSpace(ops.ReminderGuidance))
         {
-            facts.Add(new TeamsAlertFact { Name = "Reminders", Value = ops.ReminderGuidance });
+            facts.Add(new TeamsAlertFact { Name = "Reminders", Value = EscapeMarkdown(ops.ReminderGuidance) });
         }
     }
+
+    private static string EscapeMarkdown(string value)
+        => value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("[", "\\[", StringComparison.Ordinal)
+            .Replace("]", "\\]", StringComparison.Ordinal)
+            .Replace("(", "\\(", StringComparison.Ordinal)
+            .Replace(")", "\\)", StringComparison.Ordinal)
+            .Replace("*", "\\*", StringComparison.Ordinal)
+            .Replace("_", "\\_", StringComparison.Ordinal)
+            .Replace("`", "\\`", StringComparison.Ordinal);
 
     [LoggerMessage(EventId = 9443, Level = LogLevel.Warning, Message = "Microsoft Teams alert delivery failed for event {DedupeKey}.")]
     private static partial void LogDeliveryFailed(ILogger logger, string dedupeKey, Exception exception);

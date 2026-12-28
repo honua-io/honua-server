@@ -119,16 +119,28 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
         var tagged = Tag(input.Feature, input.Options.BatchId, input.Options.ReasonField);
         try
         {
-            geoJsonWriter.Write(tagged, jsonWriter);
+            var rawJson = SerializeFeatureToString(geoJsonWriter, tagged);
+            jsonWriter.WriteRawValue(rawJson);
             return tagged;
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
         {
-            // Even the dead-letter write must not abort the job — record a placeholder.
+            // Serialize to an isolated buffer first so a mid-feature failure never corrupts the outer JSON array.
             var placeholder = Placeholder(input.Options.BatchId, input.Options.ReasonField, "Feature could not be serialized.");
             geoJsonWriter.Write(placeholder, jsonWriter);
             return placeholder;
         }
+    }
+
+    private static string SerializeFeatureToString(
+        NetTopologySuite.IO.GeoJsonWriter geoJsonWriter,
+        Feature feature)
+    {
+        using var buffer = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+        using var featureWriter = new JsonTextWriter(buffer);
+        geoJsonWriter.Write(feature, featureWriter);
+        featureWriter.Flush();
+        return buffer.ToString();
     }
 
     private static async Task RecordQuarantineEffectsAsync(
@@ -174,11 +186,16 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
 
     private static Feature Placeholder(string batchId, string reasonField, string detail)
     {
-        var attributes = new AttributesTable
+        var attributes = new AttributesTable { { "_batch_id", batchId } };
+        var value = $"serialization-failed: {detail}";
+        if (attributes.Exists(reasonField))
         {
-            { "_batch_id", batchId },
-            { reasonField, $"serialization-failed: {detail}" }
-        };
+            attributes[reasonField] = value;
+        }
+        else
+        {
+            attributes.Add(reasonField, value);
+        }
         return new Feature(null, attributes);
     }
 

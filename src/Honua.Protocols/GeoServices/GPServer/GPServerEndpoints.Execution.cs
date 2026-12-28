@@ -123,6 +123,7 @@ internal static partial class GPServerEndpoints
                 : ResolveWorkingSrid(parameters, planResult.InputSpatialReference);
             var protocolMetadata = BuildProtocolMetadata(
                 serviceId, taskName, definition, parameters, envControls, workingSrid, planResult.FeatureSchema);
+            protocolMetadata["submittedVia"] = ResolveRequiredProtocol(context);
             var job = await jobService.SubmitGPServerJobAsync(
                 plan,
                 ResolveIdempotencyKey(parameters),
@@ -274,6 +275,7 @@ internal static partial class GPServerEndpoints
             var workingSrid = ResolveWorkingSrid(parameters, planResult.InputSpatialReference);
             var protocolMetadata = BuildProtocolMetadata(
                 serviceId, taskName, definition, parameters, envControls, workingSrid, planResult.FeatureSchema);
+            protocolMetadata["submittedVia"] = ResolveRequiredProtocol(context);
             var job = await jobService.SubmitGPServerJobAsync(
                 planResult.Plan!,
                 ResolveIdempotencyKey(parameters),

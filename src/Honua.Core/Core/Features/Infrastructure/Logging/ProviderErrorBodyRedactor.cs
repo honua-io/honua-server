@@ -23,8 +23,9 @@ public static partial class ProviderErrorBodyRedactor
 
         // Bound the regex input first: scanning a multi-megabyte HTML error page costs time for nothing
         // that is logged. The slack keeps a value cut at the limit redactable.
-        var truncated = body.Length > maxLength * 4;
-        var bounded = truncated ? body[..(maxLength * 4)] : body;
+        var scanLimit = (long)maxLength * 4L;
+        var truncated = body.Length > scanLimit;
+        var bounded = truncated ? body[..(int)scanLimit] : body;
 
         var redacted = AuthorizationRegex().Replace(bounded, CredentialPathRedaction.Redacted);
         redacted = JwtRegex().Replace(redacted, CredentialPathRedaction.Redacted);
@@ -63,7 +64,7 @@ public static partial class ProviderErrorBodyRedactor
     // Linear-time patterns: a regex timeout here could only be met by redacting the whole body, and a
     // stalled thread, not the input, would decide when that happens.
     [GeneratedRegex(
-        @"\b(?:Bearer|Basic|SharedKey)\s+[^\s""'<>,]+",
+        @"\b(?:Bearer|Basic|SharedKey(?:Lite)?)\s+[^\s""'<>,]+",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex AuthorizationRegex();
 
@@ -78,7 +79,7 @@ public static partial class ProviderErrorBodyRedactor
     private static partial Regex JwtRegex();
 
     [GeneratedRegex(
-        @"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s:@]+:[^/\s@]+@",
+        @"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s@]+@",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex UriUserInfoRegex();
 }

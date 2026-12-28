@@ -8,6 +8,7 @@ public abstract class SqlFilterExpressionVisitorBase
 {
     // The depth cap is duplicated because this assembly cannot reference Core, and it stops a deep filter from overflowing the stack.
     public const int MaxExpressionDepth = 50;
+    public const int MaxParameterCount = 2000;
 
     private readonly List<object?> _parameters = [];
     private int _paramIndex;
@@ -79,6 +80,12 @@ public abstract class SqlFilterExpressionVisitorBase
 
     protected string AddParameter(object? value)
     {
+        if (_parameters.Count >= MaxParameterCount)
+        {
+            throw new ArgumentException(
+                $"Filter expression exceeds the maximum parameter count of {MaxParameterCount}.");
+        }
+
         _parameters.Add(value);
         var prefix = Dialect.ParameterPrefix;
         var placeholder = prefix == "$"
@@ -99,6 +106,11 @@ public abstract class SqlFilterExpressionVisitorBase
     protected virtual string TranslateValueList(ValueList valueList, FilterTranslationContext context)
     {
         ArgumentNullException.ThrowIfNull(valueList);
+        if (valueList.Values.Count == 0)
+        {
+            throw new ArgumentException("Value list must contain at least one value.");
+        }
+
         var values = valueList.Values.Select(v => TranslateExpression(v, context));
         return $"({string.Join(", ", values)})";
     }

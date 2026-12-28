@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Infrastructure.Internal;
 
 namespace Honua.FileStorage;
 
@@ -35,14 +36,31 @@ internal abstract partial class CloudFileStorageBase : ICloudFileStorage
 
     protected bool RefusesDelete(string fileId)
     {
-        var key = fileId.TrimStart('/');
-        if (!DeleteProtectedFolders.Any(folder => key.StartsWith(folder + "/", StringComparison.Ordinal)))
+        if (MatchesProtectedFolder(fileId))
         {
-            return false;
+            FileStorageLog.DeleteRefused(Logger, fileId);
+            return true;
         }
 
-        FileStorageLog.DeleteRefused(Logger, fileId);
-        return true;
+        var prefix = ObjectKeyPrefix;
+        if (!string.IsNullOrEmpty(prefix))
+        {
+            var trimmed = fileId.TrimStart('/');
+            if (trimmed.StartsWith(prefix, StringComparison.Ordinal)
+                && MatchesProtectedFolder(trimmed[prefix.Length..]))
+            {
+                FileStorageLog.DeleteRefused(Logger, fileId);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool MatchesProtectedFolder(string fileId)
+    {
+        var key = fileId.TrimStart('/');
+        return DeleteProtectedFolders.Any(folder => key.StartsWith(folder + "/", StringComparison.Ordinal));
     }
 
     protected static void ValidateUploadRequest(FileUploadRequest request, bool conditional, string? expectedETag)
@@ -59,8 +77,7 @@ internal abstract partial class CloudFileStorageBase : ICloudFileStorage
     {
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var totalBytes = request.SizeBytes ?? (request.Content.CanSeek ? request.Content.Length : 0);
-        UploadCancellationTokens[request.UploadId] = cancellation;
-        _ = CancelWhenRequestedElsewhereAsync(request.UploadId, cancellation);
+        RegisterUploadCancellation(request.UploadId, cancellation);
         var progress = await InitializeUploadProgressAsync(request, totalBytes, cancellationToken);
         return (cancellation, totalBytes, progress);
     }
@@ -551,10 +568,13 @@ internal abstract partial class CloudFileStorageBase : ICloudFileStorage
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(uploadId);
 
-        if (UploadCancellationTokens.TryRemove(uploadId, out var cancellationSource))
+        if (UploadCancellationTokens.TryGetValue(uploadId, out var cancellationSource))
         {
-            await cancellationSource.CancelAsync();
-            cancellationSource.Dispose();
+            var signalled = await TryCancelSourceAsync(cancellationSource).ConfigureAwait(false);
+            if (!signalled)
+            {
+                return await CancelElsewhereAsync(uploadId, cancellationToken).ConfigureAwait(false);
+            }
 
             var currentProgress = await ProgressStore.GetProgressAsync(uploadId, cancellationToken);
             if (currentProgress != null && currentProgress.Status == OperationStatus.Processing)
@@ -575,6 +595,24 @@ internal abstract partial class CloudFileStorageBase : ICloudFileStorage
         }
 
         return await CancelElsewhereAsync(uploadId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> TryCancelSourceAsync(CancellationTokenSource cancellationSource)
+    {
+        try
+        {
+            if (cancellationSource.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            await cancellationSource.CancelAsync().ConfigureAwait(false);
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
     }
 
     protected virtual async Task CleanupCancelledUploadResourcesAsync(string uploadId, CancellationToken cancellationToken)

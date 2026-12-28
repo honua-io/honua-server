@@ -10,6 +10,11 @@ namespace Honua.Ai.AnalysisContent;
 
 internal sealed class InMemoryAnalysisContentStore : IAnalysisContentStore
 {
+    private const int MaxItems = 10_000;
+    private const int MaxVersionsPerItem = 500;
+    private const int MaxArtifacts = 10_000;
+    private const int ArtifactSweepThreshold = 256;
+
     private readonly ConcurrentDictionary<string, AnalysisContentItem> _items = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SortedDictionary<int, AnalysisContentVersion>> _versions =
         new(StringComparer.Ordinal);
@@ -36,6 +41,11 @@ internal sealed class InMemoryAnalysisContentStore : IAnalysisContentStore
             if (_items.ContainsKey(item.ItemId))
             {
                 throw new AnalysisContentStoreConflictException("Analysis content item already exists.");
+            }
+
+            if (_items.Count >= MaxItems)
+            {
+                throw new InvalidOperationException("In-memory analysis content store item capacity reached.");
             }
 
             _items[item.ItemId] = item;
@@ -77,11 +87,7 @@ internal sealed class InMemoryAnalysisContentStore : IAnalysisContentStore
                 _versions[itemId] = versions;
             }
 
-            if (versions.ContainsKey(version.Version))
-            {
-                throw new AnalysisContentStoreConflictException("Analysis content version already exists.");
-            }
-
+            EnsureVersionCapacity(versions, version.Version);
             versions[version.Version] = version;
             _items[itemId] = item with
             {
@@ -92,6 +98,19 @@ internal sealed class InMemoryAnalysisContentStore : IAnalysisContentStore
         }
 
         return Task.FromResult(version);
+    }
+
+    private static void EnsureVersionCapacity(SortedDictionary<int, AnalysisContentVersion> versions, int versionNumber)
+    {
+        if (versions.ContainsKey(versionNumber))
+        {
+            throw new AnalysisContentStoreConflictException("Analysis content version already exists.");
+        }
+
+        if (versions.Count >= MaxVersionsPerItem)
+        {
+            throw new InvalidOperationException("In-memory analysis content store version capacity reached.");
+        }
     }
 
     public Task<AnalysisContentVersion?> GetVersionAsync(
@@ -202,25 +221,34 @@ internal sealed class InMemoryAnalysisContentStore : IAnalysisContentStore
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(artifact);
-        _artifacts[artifact.ArtifactId] = artifact;
-
-        // Opportunistic sweep: remove entries whose ExpiresAt has passed so the
-        // dictionary does not grow without bound across preview calls.
         var now = _timeProvider.GetUtcNow();
-        foreach (var entry in _artifacts)
+        if (_artifacts.Count >= ArtifactSweepThreshold)
         {
-            switch (entry.Value.ExpiresAt)
+            SweepExpiredArtifacts(now);
+        }
+
+        if (!_artifacts.ContainsKey(artifact.ArtifactId) && _artifacts.Count >= MaxArtifacts)
+        {
+            SweepExpiredArtifacts(now);
+            if (_artifacts.Count >= MaxArtifacts)
             {
-                case { } expiresAt when expiresAt <= now:
-                    // Value-conditional remove: only drop the exact stale entry we just
-                    // inspected, so a concurrent refresh between the check and the remove
-                    // is not lost.
-                    _artifacts.TryRemove(entry);
-                    break;
+                throw new InvalidOperationException("In-memory analysis content store artifact capacity reached.");
             }
         }
 
+        _artifacts[artifact.ArtifactId] = artifact;
         return Task.FromResult(artifact);
+    }
+
+    private void SweepExpiredArtifacts(DateTimeOffset now)
+    {
+        foreach (var entry in _artifacts)
+        {
+            if (entry.Value.ExpiresAt is { } expiresAt && expiresAt <= now)
+            {
+                _artifacts.TryRemove(entry);
+            }
+        }
     }
 
     public Task<ResultArtifactRecord?> GetArtifactAsync(
@@ -232,10 +260,9 @@ internal sealed class InMemoryAnalysisContentStore : IAnalysisContentStore
             return Task.FromResult<ResultArtifactRecord?>(null);
         }
 
-        // Honor the expiry: treat an expired artifact as not-found.
         if (artifact.ExpiresAt.HasValue && artifact.ExpiresAt.Value <= _timeProvider.GetUtcNow())
         {
-            _artifacts.TryRemove(artifactId, out _);
+            _artifacts.TryRemove(new KeyValuePair<string, ResultArtifactRecord>(artifactId, artifact));
             return Task.FromResult<ResultArtifactRecord?>(null);
         }
 

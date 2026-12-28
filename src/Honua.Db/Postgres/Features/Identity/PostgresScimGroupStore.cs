@@ -446,7 +446,7 @@ internal sealed class PostgresScimGroupStore : IScimGroupStore
         var sql = $"""
             WITH granted AS (
                 INSERT INTO {_rolesTable} (user_id, role)
-                SELECT u.user_id, @role FROM {_usersTable} u WHERE LOWER(u.user_id) = LOWER(@user_id)
+                SELECT u.user_id, @role FROM {_usersTable} u WHERE LOWER(u.user_id) = LOWER(@user_id) AND u.is_active = TRUE
                 ON CONFLICT (user_id, LOWER(role)) DO NOTHING
                 RETURNING user_id
             )

@@ -150,6 +150,11 @@ public static class TileStyleSpecWriter
             propertyName = mapped;
         }
 
+        if (!IsSafePropertyIdentifier(propertyName))
+        {
+            return "false";
+        }
+
         var lhs = "${" + propertyName + "}";
         var op = rule.Comparison switch
         {
@@ -193,20 +198,70 @@ public static class TileStyleSpecWriter
             ")");
     }
 
+    private static bool IsSafePropertyIdentifier(string name)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            return false;
+        }
+
+        var first = name[0];
+        if (!char.IsAsciiLetter(first) && first != '_')
+        {
+            return false;
+        }
+
+        for (var i = 1; i < name.Length; i++)
+        {
+            var c = name[i];
+            if (!char.IsAsciiLetterOrDigit(c) && c != '_')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static string QuoteStringLiteral(string value)
     {
         var builder = new StringBuilder(value.Length + 2);
         builder.Append('\'');
-        foreach (var c in value)
+        for (var i = 0; i < value.Length; i++)
         {
-            if (c is '\'' or '\\')
-            {
-                builder.Append('\\');
-            }
-            builder.Append(c);
+            AppendEscapedChar(builder, value, i);
         }
         builder.Append('\'');
         return builder.ToString();
+    }
+
+    private static void AppendEscapedChar(StringBuilder builder, string value, int index)
+    {
+        var c = value[index];
+        var escaped = c switch
+        {
+            '\'' => "\\'",
+            '\\' => "\\\\",
+            '\r' => "\\r",
+            '\n' => "\\n",
+            '\t' => "\\t",
+            '\u2028' => "\\u2028",
+            '\u2029' => "\\u2029",
+            '$' when index + 1 < value.Length && value[index + 1] == '{' => "\\$",
+            _ => null
+        };
+        if (escaped is not null)
+        {
+            builder.Append(escaped);
+        }
+        else if (c < 0x20 || c == 0x7f)
+        {
+            builder.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+        }
+        else
+        {
+            builder.Append(c);
+        }
     }
 
     private static double ClampOpacity(double value)

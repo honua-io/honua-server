@@ -28,7 +28,7 @@ public static partial class WorkspacePathSanitizer
     // Linear-time (NonBacktracking) patterns so long non-matching tokens (e.g. 10 KiB log lines)
     // never trigger quadratic backtracking and trip the regex timeout into a false full redaction.
     private static readonly Regex _authorizationRegex = new(
-        @"\b(?:Bearer|Basic)\s+[^\s""'<>]+",
+        @"\b(?:Bearer|Basic|SharedKey(?:Lite)?|Digest|AWS4-HMAC-SHA256)\s+[^\s""'<>]+",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly Regex _credentialValueRegex = new(

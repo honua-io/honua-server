@@ -9,17 +9,19 @@ using Honua.Infrastructure.Events;
 
 namespace Honua.Server.Features.Temporal;
 
-internal sealed class TemporalRollbackAnnouncer(FeatureMutationEventService events) : ITemporalRollbackAnnouncer
+internal sealed class TemporalRollbackAnnouncer(
+    FeatureMutationEventService events,
+    IHttpContextAccessor? httpContextAccessor = null) : ITemporalRollbackAnnouncer
 {
     private const string EventProtocol = "temporal";
 
-    // The rollback runs after its request ended, so a fresh context supplies the events' trace id.
+    // Preserve the active request context when available so tenant/actor attribution survives.
     public Task<FeatureMutationOutboxScopeData?> CreateOutboxScopeAsync(
         TemporalRollbackSubmission submission,
         IReadOnlyList<TemporalRollbackFeature> features,
         CancellationToken cancellationToken = default)
         => events.ResolveOutboxScopeAsync(
-            new DefaultHttpContext(),
+            httpContextAccessor?.HttpContext ?? new DefaultHttpContext(),
             submission.StorageLayerId,
             EventProtocol,
             serviceId: submission.ServiceId,

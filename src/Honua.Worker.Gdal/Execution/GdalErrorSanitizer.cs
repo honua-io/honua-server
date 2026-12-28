@@ -12,11 +12,14 @@ internal static partial class GdalErrorSanitizer
     private const string EndpointPlaceholder = "<endpoint>";
     private static string[] _configuredHosts = [];
 
-    [GeneratedRegex(@"https?://[^\s""'<>]+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:https?|s3|gs|az|abfs)://[^\s""'<>]+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex UrlRegex();
 
-    [GeneratedRegex(@"(?i)(?<![>\w])/vsi[a-z0-9]+/[^\s""'<>|]+", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?i)(?<![>\w])/vsi[a-z0-9_]+/[^\s""'<>|]+", RegexOptions.CultureInvariant)]
     private static partial Regex VsiRegex();
+
+    [GeneratedRegex(@"(?i)\b(?:AccountKey|SharedAccessSignature)=[^;\s]+", RegexOptions.CultureInvariant)]
+    private static partial Regex StorageSecretRegex();
 
     [GeneratedRegex(
         @"(?i)\b(?:[a-z0-9-]+\.)+(?:internal|local|amazonaws\.com|blob\.core\.windows\.net)\b",
@@ -51,6 +54,7 @@ internal static partial class GdalErrorSanitizer
 
         redacted = VsiRegex().Replace(redacted, WorkspacePathSanitizer.PathPlaceholder);
         redacted = UrlRegex().Replace(redacted, EndpointPlaceholder);
+        redacted = StorageSecretRegex().Replace(redacted, "<redacted>");
         redacted = EndpointHostRegex().Replace(redacted, EndpointPlaceholder);
         redacted = RedactHosts(redacted, _configuredHosts);
         redacted = RedactHosts(redacted, endpointHosts);

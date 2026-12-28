@@ -81,24 +81,76 @@ internal sealed class EnvironmentSecretResolver : IConnectionSecretResolver
                 break;
             }
 
-            builder.Append(connectionStringTemplate, cursor, envIndex - cursor);
-
-            var endIndex = envIndex + ShortPrefix.Length;
-            while (endIndex < connectionStringTemplate.Length &&
-                   connectionStringTemplate[endIndex] != ';' &&
-                   connectionStringTemplate[endIndex] != ' ' &&
-                   connectionStringTemplate[endIndex] != '\t')
+            if (!HasTokenBoundary(connectionStringTemplate, envIndex))
             {
-                endIndex++;
+                var literalEnd = envIndex + ShortPrefix.Length;
+                builder.Append(connectionStringTemplate, cursor, literalEnd - cursor);
+                cursor = literalEnd;
+                continue;
             }
 
-            var secretKey = connectionStringTemplate[envIndex..endIndex];
-            var resolvedValue = await ResolveSecretAsync(secretKey, cancellationToken).ConfigureAwait(false);
-            builder.Append(string.IsNullOrEmpty(resolvedValue) ? secretKey : resolvedValue);
-            cursor = endIndex;
+            var nextCursor = await AppendExpandedReferenceAsync(builder, new ReferenceScan(connectionStringTemplate, cursor, envIndex), cancellationToken).ConfigureAwait(false);
+            if (nextCursor < 0)
+            {
+                break;
+            }
+
+            cursor = nextCursor;
         }
 
         return builder.ToString();
+    }
+
+    private readonly record struct ReferenceScan(string Template, int Cursor, int EnvIndex);
+
+    private async Task<int> AppendExpandedReferenceAsync(
+        StringBuilder builder,
+        ReferenceScan scan,
+        CancellationToken cancellationToken)
+    {
+        var (template, cursor, envIndex) = scan;
+        var isDollarBraced = envIndex >= cursor + 2 && template[envIndex - 2] == '$' && template[envIndex - 1] == '{';
+        var isBraced = !isDollarBraced && envIndex >= cursor + 1 && template[envIndex - 1] == '{';
+        var spanStart = isDollarBraced ? envIndex - 2 : isBraced ? envIndex - 1 : envIndex;
+        var valueStart = envIndex + ShortPrefix.Length;
+        var endIndex = isBraced || isDollarBraced
+            ? template.IndexOf('}', valueStart)
+            : FindBareReferenceEnd(template, valueStart);
+        if (endIndex < 0)
+        {
+            builder.Append(template, cursor, template.Length - cursor);
+            return -1;
+        }
+
+        builder.Append(template, cursor, spanStart - cursor);
+        var resolvedValue = await ResolveSecretAsync(template[envIndex..endIndex], cancellationToken).ConfigureAwait(false);
+        var spanEnd = isBraced || isDollarBraced ? endIndex + 1 : endIndex;
+        builder.Append(string.IsNullOrEmpty(resolvedValue)
+            ? template[spanStart..spanEnd]
+            : ConnectionStringSecretTemplateExpander.QuoteConnectionStringValue(resolvedValue));
+        return spanEnd;
+    }
+
+    private static bool HasTokenBoundary(string value, int envIndex)
+    {
+        if (envIndex == 0)
+        {
+            return true;
+        }
+
+        var prev = value[envIndex - 1];
+        return prev is ';' or '=' or ' ' or '\t' or '{';
+    }
+
+    private static int FindBareReferenceEnd(string value, int start)
+    {
+        var end = start;
+        while (end < value.Length && value[end] is not (';' or ' ' or '\t'))
+        {
+            end++;
+        }
+
+        return end;
     }
 
     internal static bool TryGetVariableName(

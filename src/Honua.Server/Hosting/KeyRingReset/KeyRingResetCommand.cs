@@ -157,21 +157,49 @@ internal static class KeyRingResetCommand
         }
 
         var schema = run.Summary.MetadataSchema;
+        var stateDiscarded = false;
         try
         {
             await using var dataSource = NpgsqlDataSource.Create(connectionString);
             await DiscardProtectedStateAsync(run, dataSource, cancellationToken).ConfigureAwait(false);
+            stateDiscarded = true;
             run.Summary.AuditId = await RecordAuditEventAsync(run, new AuditTarget(dataSource, connectionString), chainKey, cancellationToken).ConfigureAwait(false);
-            run.Summary.Finish(KeyRingResetOutcome.Completed,
-                "Operation key ring and its protected state were discarded. Re-enter every item in reentryChecklist before serving production traffic.");
-            KeyRingResetLog.Completed(run.Logger, schema, run.Summary.Actor, run.Summary.AuditId ?? "unavailable");
+            FinishAfterDiscard(run, schema);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
             KeyRingResetLog.Failed(run.Logger, schema, ex);
-            run.Summary.Finish(KeyRingResetOutcome.Failed, "Key-ring reset failed (" + ex.GetType().Name + ").");
+            if (stateDiscarded)
+            {
+                FinishAuditFailedAfterDiscard(run, ex);
+            }
+            else
+            {
+                run.Summary.Finish(KeyRingResetOutcome.Failed, "Key-ring reset failed (" + ex.GetType().Name + ").");
+            }
         }
     }
+
+    private static void FinishAfterDiscard(ResetRun run, string schema)
+    {
+        if (string.IsNullOrWhiteSpace(run.Summary.AuditId))
+        {
+            run.Summary.Finish(
+                KeyRingResetOutcome.CompletedWithoutAudit,
+                "Operation key ring and its protected state were discarded, but recording the audit event failed. Re-enter every item in reentryChecklist before serving production traffic.");
+            KeyRingResetLog.Completed(run.Logger, schema, run.Summary.Actor, "unavailable");
+            return;
+        }
+
+        run.Summary.Finish(KeyRingResetOutcome.Completed,
+            "Operation key ring and its protected state were discarded. Re-enter every item in reentryChecklist before serving production traffic.");
+        KeyRingResetLog.Completed(run.Logger, schema, run.Summary.Actor, run.Summary.AuditId);
+    }
+
+    private static void FinishAuditFailedAfterDiscard(ResetRun run, Exception ex)
+        => run.Summary.Finish(
+            KeyRingResetOutcome.CompletedWithoutAudit,
+            "Operation key ring and its protected state were discarded, but recording the audit event failed (" + ex.GetType().Name + "). Re-enter every item in reentryChecklist before serving production traffic.");
 
     private static bool ValidateRequest(ResetRun run)
     {

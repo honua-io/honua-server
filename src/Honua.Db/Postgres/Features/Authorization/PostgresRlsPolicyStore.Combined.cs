@@ -91,12 +91,11 @@ internal sealed partial class PostgresRlsPolicyStore
             }
         }
 
-        var hasMatchedNamedRowRole = ReadPolicyScopeRules.HasNamedRoleMatch(rows.Values);
         var hasAnyRowPolicies = rows.Values.Any(static policy => ReadPolicyScopeRules.IsScopedLayerPolicy(policy.Role, policy.Service, policy.Layer))
             || await HasPoliciesForLayerAsync(query.Scopes, query.Layer, cancellationToken).ConfigureAwait(false);
-        var hasScopedNamedRoleRowPolicies = hasMatchedNamedRowRole
-            ? rows.Values.Any(static policy => ReadPolicyScopeRules.IsScopedNamedRolePolicy(policy.Role, policy.Service, policy.Layer))
-            : await HasScopedNamedRolePoliciesForLayerAsync(query.Scopes, query.Layer, cancellationToken).ConfigureAwait(false);
+        var hasScopedNamedRoleMatch = rows.Values.Any(static policy => ReadPolicyScopeRules.IsScopedNamedRolePolicy(policy.Role, policy.Service, policy.Layer));
+        var hasScopedNamedRoleRowPolicies = hasScopedNamedRoleMatch
+            || await HasScopedNamedRolePoliciesForLayerAsync(query.Scopes, query.Layer, cancellationToken).ConfigureAwait(false);
         var hasMatchedNamedFieldRole = ReadPolicyScopeRules.HasNamedRoleMatch(fields.Values);
         var allLayerFields = hasMatchedNamedFieldRole
             ? fields.Values.ToArray()

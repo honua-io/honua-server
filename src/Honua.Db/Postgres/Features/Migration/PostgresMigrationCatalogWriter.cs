@@ -354,22 +354,28 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             }
         }
 
+        var needsConnection = (graphStore is not null && compositeRequests.Count > 0) || v1Requests.Count > 0;
+        if (!needsConnection)
+        {
+            Log.RelationshipsPersisted(_logger, 0, 0, graphStore is null ? "skipped" : "deferred");
+            return MaterializeRelationshipOutcomes(orderedRequests, decisions);
+        }
+
+        await using var connection = CreateConnection(connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         if (graphStore is not null && compositeRequests.Count > 0)
         {
-            var plan = await ApplyPlannedCompositeRelationshipsAsync(
-                graphStore, compositeRequests, cancellationToken).ConfigureAwait(false);
-            foreach (var decision in plan.Accepted)
-            {
-                var request = MatchCompositeRequest(compositeRequests, decision);
-                graphOutcomes[OutcomeKey(request)] = new GraphRelationshipOutcome(decision.Outcome, decision.Message);
-                v1Requests.Add(request);
-            }
-
-            foreach (var decision in plan.Rejected)
-            {
-                var request = MatchCompositeRequest(compositeRequests, decision);
-                decisions[OutcomeKey(request)] = DeferredComposite(request, decision.Message);
-            }
+            await ApplyPrecheckedCompositeRelationshipsAsync(
+                new CompositePrecheckContext
+                {
+                    Connection = connection,
+                    GraphStore = graphStore,
+                    CompositeRequests = compositeRequests,
+                    GraphOutcomes = graphOutcomes,
+                    V1Requests = v1Requests,
+                    Decisions = decisions
+                },
+                cancellationToken).ConfigureAwait(false);
         }
 
         if (v1Requests.Count == 0)
@@ -378,40 +384,21 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             return MaterializeRelationshipOutcomes(orderedRequests, decisions);
         }
 
-        await using var connection = CreateConnection(connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-
         var v1Created = 0;
         var v1AlreadyExists = 0;
-
         foreach (var request in v1Requests)
         {
             cancellationToken.ThrowIfCancellationRequested();
-
-            // V1 honua.relationships row: required for the FeatureServer
-            // queryRelatedRecords path that reads from honua.relationships via the
-            // shared IRelationshipStore. The unique key (layer_id, relationship_id)
-            // keeps re-apply idempotent. Composite requests reach this insert only
-            // after the Metadata v2 candidate kept their ownership flag.
             var v1Outcome = await InsertRelationshipRowAsync(connection, request, cancellationToken).ConfigureAwait(false);
             if (request.Composite && v1Outcome == MigrationCatalogWriteOutcome.AlreadyExists &&
                 !await ExistingRelationshipMatchesAsync(connection, request, cancellationToken).ConfigureAwait(false))
             {
-                decisions[OutcomeKey(request)] = DeferredComposite(request,
-                    "The existing SQL relationship does not match the reviewed composite mapping. " +
-                    "Related layer, role, name, and join fields must agree before this mapping can be accepted.");
+                decisions[OutcomeKey(request)] = DeferredComposite(request, CompositeRelationshipConflictMessage);
                 continue;
             }
 
-            if (v1Outcome == MigrationCatalogWriteOutcome.Created)
-            {
-                v1Created++;
-            }
-            else
-            {
-                v1AlreadyExists++;
-            }
-
+            if (v1Outcome == MigrationCatalogWriteOutcome.Created) v1Created++;
+            else v1AlreadyExists++;
             graphOutcomes.TryGetValue(OutcomeKey(request), out var graphOutcome);
             var combined = CombineRelationshipOutcomes(graphOutcome, v1Outcome, graphStore != null);
             decisions[OutcomeKey(request)] = new MigrationRelationshipApplyOutcome
@@ -623,28 +610,8 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         NpgsqlConnection connection,
         MigrationRelationshipApplyRequest request,
         CancellationToken cancellationToken)
-    {
-        const string sql = """
-            SELECT related_layer_id, relationship_type, origin_foreign_key, destination_foreign_key, name
-            FROM honua.relationships
-            WHERE layer_id = @layerId AND relationship_id = @relationshipId;
-            """;
-        var relationshipId = ResolveRelationshipId(request);
-        var expectedName = string.IsNullOrWhiteSpace(request.Name)
-            ? $"rel-{relationshipId.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
-            : request.Name!;
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("@layerId", request.OriginLayerId);
-        command.Parameters.AddWithValue("@relationshipId", relationshipId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
-            && reader.GetInt32(0) == request.RelatedLayerId
-            && string.Equals(NormalizeRelationshipRole(reader.GetString(1)),
-                NormalizeRelationshipRole(request.Role), StringComparison.Ordinal)
-            && string.Equals(reader.GetString(2), request.OriginKeyField, StringComparison.Ordinal)
-            && string.Equals(reader.GetString(3), request.DestinationKeyField, StringComparison.Ordinal)
-            && string.Equals(reader.GetString(4), expectedName, StringComparison.Ordinal);
-    }
+        => await InspectExistingRelationshipAsync(connection, request, cancellationToken).ConfigureAwait(false)
+            == ExistingRelationshipCheck.Matches;
 
     private static (MigrationCatalogWriteOutcome Outcome, string Message) CombineRelationshipOutcomes(
         GraphRelationshipOutcome? graphOutcome,

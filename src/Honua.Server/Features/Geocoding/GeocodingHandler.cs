@@ -35,29 +35,35 @@ internal sealed class GeocodingHandler(
     private readonly GeocodingOptions _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
     private readonly ILogger<GeocodingLogCategory> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
-    public Task<IResult> HandleMetadataAsync(HttpContext context, string? locatorName, CancellationToken cancellationToken)
+    public async Task<IResult> HandleMetadataAsync(HttpContext context, string? locatorName, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
 
         var locatorValidation = ValidateLocatorName(context, locatorName);
         if (locatorValidation != null)
         {
-            return Task.FromResult(locatorValidation);
+            return locatorValidation;
         }
 
-        if (!IsSupportedFormat(context.Request.Query["f"].ToString()))
+        var (values, readError) = await TryReadGeocodeRequestValuesAsync(context, cancellationToken).ConfigureAwait(false);
+        if (values is null)
         {
-            return Task.FromResult(StandardErrorHelpers.CreateBadRequest(context, "Output format must be json or pjson."));
+            return StandardErrorHelpers.CreateBadRequest(context, readError ?? "Invalid request body.");
+        }
+
+        if (!IsSupportedFormat(GetValue(values, "f")))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "Output format must be json or pjson.");
         }
 
         try
         {
-            var requestedProviderName = context.Request.Query["provider"].ToString();
+            var requestedProviderName = GetValue(values, "provider");
             var providerName = ResolveProviderName(requestedProviderName);
             var provider = TryGetProvider(providerName);
             if (provider == null)
             {
-                return Task.FromResult(StandardErrorHelpers.CreateBadRequest(context, "Geocoding provider not found or not configured."));
+                return StandardErrorHelpers.CreateBadRequest(context, "Geocoding provider not found or not configured.");
             }
 
             var capabilities = GeocodeServerCapabilities.ApplyLicense(
@@ -75,14 +81,14 @@ internal sealed class GeocodingHandler(
                 LocatorProperties = BuildLocatorProperties(provider.Name, capabilities)
             };
 
-            return Task.FromResult<IResult>(Results.Json(response, GeocodingJsonContext.Default.GeocodeServerInfoResponse, contentType: JsonContentType));
+            return Results.Json(response, GeocodingJsonContext.Default.GeocodeServerInfoResponse, contentType: JsonContentType);
         }
         // Intentional broad catch: this is the request-handling boundary for the GeocodeServer
         // metadata endpoint; the failure is logged and mapped to a generic error response below.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
             GeocodingLog.OperationFailed(_logger, "metadata", "unknown", ex.Message, ex);
-            return Task.FromResult(StandardErrorHelpers.CreateInternalServerError(context, "Unable to resolve geocoding provider configuration."));
+            return StandardErrorHelpers.CreateInternalServerError(context, "Unable to resolve geocoding provider configuration.");
         }
     }
 
@@ -189,7 +195,7 @@ internal sealed class GeocodingHandler(
             // candidates higher on providers that support proximity weighting and is gracefully
             // ignored on providers that do not (SupportsBiasing=false). location/distance are
             // validated up front so malformed values are rejected with a clear error.
-            var (biasValid, biasLocation, biasDistanceMeters, biasError) = await TryParseBiasAsync(context, values).ConfigureAwait(false);
+            var (biasValid, biasLocation, biasDistanceMeters, biasError) = await TryParseBiasAsync(context, values, cancellationToken).ConfigureAwait(false);
             if (!biasValid)
             {
                 return StandardErrorHelpers.CreateBadRequest(context, biasError ?? "Invalid location/distance parameter.");
@@ -284,7 +290,7 @@ internal sealed class GeocodingHandler(
         }
         // Intentional broad catch: this is the request-handling boundary for findAddressCandidates;
         // the failure is logged and mapped to a generic error response below.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
             var providerName = ResolveProviderName(GetValue(values, "provider"));
             GeocodingLog.OperationFailed(_logger, "findAddressCandidates", providerName, ex.Message, ex);
@@ -433,7 +439,7 @@ internal sealed class GeocodingHandler(
         }
         // Intentional broad catch: this is the request-handling boundary for reverseGeocode;
         // the failure is logged and mapped to a generic error response below.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
             var providerName = ResolveProviderName(GetValue(values, "provider"));
             GeocodingLog.OperationFailed(_logger, "reverseGeocode", providerName, ex.Message, ex);
@@ -521,7 +527,7 @@ internal sealed class GeocodingHandler(
 
             // Forward proximity bias: location/distance bias suggestions towards a point on
             // providers that support proximity weighting, gracefully ignored elsewhere.
-            var (biasValid, biasLocation, biasDistanceMeters, biasError) = await TryParseBiasAsync(context, values).ConfigureAwait(false);
+            var (biasValid, biasLocation, biasDistanceMeters, biasError) = await TryParseBiasAsync(context, values, cancellationToken).ConfigureAwait(false);
             if (!biasValid)
             {
                 return StandardErrorHelpers.CreateBadRequest(context, biasError ?? "Invalid location/distance parameter.");
@@ -584,7 +590,7 @@ internal sealed class GeocodingHandler(
         }
         // Intentional broad catch: this is the request-handling boundary for suggest;
         // the failure is logged and mapped to a generic error response below.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
             var providerName = ResolveProviderName(GetValue(values, "provider"));
             GeocodingLog.OperationFailed(_logger, "suggest", providerName, ex.Message, ex);
@@ -771,7 +777,7 @@ internal sealed class GeocodingHandler(
         }
         // Intentional broad catch: this is the request-handling boundary for geocodeAddresses;
         // the failure is logged and mapped to a generic error response below.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
             GeocodingLog.OperationFailed(_logger, "geocodeAddresses", resolvedProviderName, ex.Message, ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "Batch geocoding request failed.");
@@ -1266,7 +1272,10 @@ internal sealed class GeocodingHandler(
             return (values, null);
         }
 
-        if (!context.Request.HasFormContentType && (context.Request.ContentLength is null or 0))
+        if (context.Request.ContentLength is 0
+            || (!context.Request.HasFormContentType
+                && string.IsNullOrWhiteSpace(context.Request.ContentType)
+                && context.Request.ContentLength is null))
         {
             return (values, null);
         }
@@ -1337,7 +1346,8 @@ internal sealed class GeocodingHandler(
     // is present, since a radius without a centre cannot bias results. Invalid values are rejected.
     private async ValueTask<(bool IsValid, Honua.Geocoding.Features.Geocoding.Domain.GeocodePoint? BiasLocation, double? BiasDistanceMeters, string? Error)> TryParseBiasAsync(
         HttpContext context,
-        IReadOnlyDictionary<string, StringValues> values)
+        IReadOnlyDictionary<string, StringValues> values,
+        CancellationToken cancellationToken)
     {
         var rawLocation = GetValue(values, "location");
         if (string.IsNullOrWhiteSpace(rawLocation))
@@ -1367,7 +1377,7 @@ internal sealed class GeocodingHandler(
             {
                 var transformService = context.RequestServices.GetService<ICoordinateTransformService>();
                 var transformed = transformService is not null
-                    ? await transformService.TransformPointAsync(biasX, biasY, biasWkid.Value, 4326, context.RequestAborted).ConfigureAwait(false)
+                    ? await transformService.TransformPointAsync(biasX, biasY, biasWkid.Value, 4326, cancellationToken).ConfigureAwait(false)
                     : null;
                 if (transformed is null)
                 {

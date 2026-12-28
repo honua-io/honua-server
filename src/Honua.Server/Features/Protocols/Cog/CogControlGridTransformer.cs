@@ -278,17 +278,46 @@ internal sealed class CogControlGridTransformer : ICogFootprintTransformer
         var exactY = midpoints.Ys.Span;
         for (var index = 0; index < MidpointCellCount; index++)
         {
-            var i00 = ((index / (GridDimension - 1)) * GridDimension) + (index % (GridDimension - 1));
-            var i01 = i00 + GridDimension;
-            var interpolatedX = 0.25 * (cell.GridX[i00] + cell.GridX[i00 + 1] + cell.GridX[i01] + cell.GridX[i01 + 1]);
-            var interpolatedY = 0.25 * (cell.GridY[i00] + cell.GridY[i00 + 1] + cell.GridY[i01] + cell.GridY[i01 + 1]);
-            if (Math.Abs(interpolatedX - exactX[index]) > tolerance.X || Math.Abs(interpolatedY - exactY[index]) > tolerance.Y)
+            if (SubcellExceedsTolerance(cell, (index, exactX[index], exactY[index]), tolerance))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private static bool SubcellExceedsTolerance(
+        CogControlGridCell cell,
+        (int Index, double ExactX, double ExactY) sample,
+        (double X, double Y) tolerance)
+    {
+        var i00 = ((sample.Index / (GridDimension - 1)) * GridDimension) + (sample.Index % (GridDimension - 1));
+        var i01 = i00 + GridDimension;
+        var (anyCornerFinite, allCornersFinite) = InspectCornerFiniteness(cell, (i00, i01));
+        var midpointFinite = double.IsFinite(sample.ExactX) && double.IsFinite(sample.ExactY);
+        if (anyCornerFinite != allCornersFinite || allCornersFinite != midpointFinite)
+        {
+            return true;
+        }
+
+        if (!allCornersFinite)
+        {
+            return false;
+        }
+
+        var interpolatedX = 0.25 * (cell.GridX[i00] + cell.GridX[i00 + 1] + cell.GridX[i01] + cell.GridX[i01 + 1]);
+        var interpolatedY = 0.25 * (cell.GridY[i00] + cell.GridY[i00 + 1] + cell.GridY[i01] + cell.GridY[i01 + 1]);
+        return Math.Abs(interpolatedX - sample.ExactX) > tolerance.X || Math.Abs(interpolatedY - sample.ExactY) > tolerance.Y;
+    }
+
+    private static (bool AnyFinite, bool AllFinite) InspectCornerFiniteness(CogControlGridCell cell, (int I00, int I01) indices)
+    {
+        var f00 = double.IsFinite(cell.GridX[indices.I00]) && double.IsFinite(cell.GridY[indices.I00]);
+        var f10 = double.IsFinite(cell.GridX[indices.I00 + 1]) && double.IsFinite(cell.GridY[indices.I00 + 1]);
+        var f01 = double.IsFinite(cell.GridX[indices.I01]) && double.IsFinite(cell.GridY[indices.I01]);
+        var f11 = double.IsFinite(cell.GridX[indices.I01 + 1]) && double.IsFinite(cell.GridY[indices.I01 + 1]);
+        return (f00 || f10 || f01 || f11, f00 && f10 && f01 && f11);
     }
 
     private static CogControlBounds[] Subdivide(CogControlBounds bounds)

@@ -35,16 +35,16 @@ internal static class TilePredictor
         }
 
         var bytesPerSample = layout.BitsPerSample / 8;
-        var samplesPerRow = layout.TileWidth * layout.SamplesPerPixel;
-        var rowStride = samplesPerRow * bytesPerSample;
+        var rowStrideLong = (long)layout.TileWidth * layout.SamplesPerPixel * bytesPerSample;
 
-        if (rowStride <= 0 || layout.SamplesPerPixel <= 0)
+        if (layout.TileWidth <= 0 || layout.SamplesPerPixel <= 0 || rowStrideLong <= 0 || rowStrideLong > int.MaxValue)
         {
             throw new InvalidDataException(
                 $"Cannot reverse the horizontal predictor: tile geometry is invalid (tileWidth={layout.TileWidth}, samplesPerPixel={layout.SamplesPerPixel}, bitsPerSample={layout.BitsPerSample}).");
         }
 
-        if (pixels.Length % rowStride != 0)
+        var rowStride = (int)rowStrideLong;
+        if (rowStride > pixels.Length || pixels.Length % rowStride != 0)
         {
             throw new InvalidDataException(
                 $"Cannot reverse the horizontal predictor: decompressed tile is {pixels.Length} bytes, which is not a whole number of {rowStride}-byte rows.");

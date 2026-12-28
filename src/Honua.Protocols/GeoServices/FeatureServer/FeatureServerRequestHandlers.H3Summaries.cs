@@ -165,13 +165,8 @@ internal static partial class FeatureServerEndpoints
         var groups = plan.GroupBy.IsDefaultOrEmpty
             ? null
             : await BuildGroupedSummariesAsync(
-                featureReader,
-                storageLayerId,
-                featureQuery,
-                summaryDefinitions,
-                plan.GroupBy,
-                degraded,
-                plan.SourceId,
+                (featureReader, resource, storageLayerId, featureQuery),
+                (summaryDefinitions, plan.GroupBy, degraded, plan.SourceId),
                 cancellationToken);
 
         var response = new SpatialAggregationResultResponse
@@ -403,8 +398,8 @@ internal static partial class FeatureServerEndpoints
                     return false;
                 }
 
-                // Grouping by a publisher-hidden field would list its distinct values.
-                if (resource.IsHiddenSchemaField(field))
+                // Grouping by an unknown or publisher-hidden field must be rejected.
+                if (!IsSchemaField(resource, field) || resource.IsHiddenSchemaField(field))
                 {
                     error = StandardErrorHelpers.CreateBadRequest(
                         context,
@@ -443,6 +438,7 @@ internal static partial class FeatureServerEndpoints
     {
         var totals = new Dictionary<string, SpatialAggregationSummaryValueResponse>(StringComparer.Ordinal);
 
+        var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
         var metricStats = summaries
             .Where(summary => summary.Kind is SpatialAggregationSummaryKind.Count
                 or SpatialAggregationSummaryKind.Sum
@@ -452,7 +448,7 @@ internal static partial class FeatureServerEndpoints
             .Select(summary => new StatisticDefinition
             {
                 StatisticType = ToStatisticType(summary.Kind),
-                OnStatisticField = string.IsNullOrWhiteSpace(summary.Field) ? FieldNames.ObjectId : summary.Field!,
+                OnStatisticField = string.IsNullOrWhiteSpace(summary.Field) ? objectIdField : summary.Field!,
                 OutStatisticFieldName = summary.Id,
                 FieldType = summary.FieldType
             })
@@ -480,7 +476,8 @@ internal static partial class FeatureServerEndpoints
                     totals[summary.Id] = CreateMetricSummaryValue(summary, metricRow?.GetValueOrDefault(summary.Id));
                     break;
                 case SpatialAggregationSummaryKind.Category:
-                    totals[summary.Id] = await BuildCategoryTotalAsync(featureReader, storageLayerId, featureQuery, summary, cancellationToken);
+                    totals[summary.Id] = await BuildCategoryTotalAsync(
+                        (featureReader, resource, storageLayerId, featureQuery), summary, cancellationToken);
                     break;
                 case SpatialAggregationSummaryKind.Histogram:
                     totals[summary.Id] = await BuildHistogramTotalAsync(
@@ -507,23 +504,22 @@ internal static partial class FeatureServerEndpoints
 
     [RequiresPublishedLayerScope]
     private static async Task<SpatialAggregationSummaryValueResponse> BuildCategoryTotalAsync(
-        IFeatureReader featureReader,
-        int storageLayerId,
-        FeatureQuery featureQuery,
+        (IFeatureReader Reader, MetadataV2Object Resource, int LayerId, FeatureQuery Query) source,
         SpatialAggregationSummaryDefinition summary,
         CancellationToken cancellationToken)
     {
         var countAlias = $"{summary.Id}_count";
         var isCountAsc = string.Equals(summary.CategoryOrderBy, "count-asc", StringComparison.OrdinalIgnoreCase);
-        var rows = await featureReader.QueryStatisticsAsync(
-            storageLayerId,
-            featureQuery with
+        var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(source.Resource);
+        var rows = await source.Reader.QueryStatisticsAsync(
+            source.LayerId,
+            source.Query with
             {
                 GroupByFields = ImmutableArray.Create(summary.Field!),
                 OutStatistics = ImmutableArray.Create(new StatisticDefinition
                 {
                     StatisticType = StatisticType.Count,
-                    OnStatisticField = FieldNames.ObjectId,
+                    OnStatisticField = objectIdField,
                     OutStatisticFieldName = countAlias
                 }),
                 OrderBy = ImmutableArray.Create(
@@ -541,9 +537,9 @@ internal static partial class FeatureServerEndpoints
         var otherCount = await ResolveCategoryOtherCountAsync(
             new CategoryOtherCountInput
             {
-                FeatureReader = featureReader,
-                StorageLayerId = storageLayerId,
-                FeatureQuery = featureQuery,
+                FeatureReader = source.Reader,
+                StorageLayerId = source.LayerId,
+                FeatureQuery = source.Query,
                 Rows = rows,
                 Buckets = buckets,
                 ValueField = valueField,
@@ -585,28 +581,20 @@ internal static partial class FeatureServerEndpoints
             };
         }
 
-        var minValue = min.GetValueOrDefault();
-        var maxValue = max.GetValueOrDefault();
         var bins = summary.HistogramBins.GetValueOrDefault(DefaultHistogramBins);
-        var width = (maxValue - minValue) / bins;
-
-        // Build all bin definitions upfront and fan the COUNT queries out concurrently,
-        // a bounded number at a time (one DB round-trip per bin), rather than sequentially.
-        var binRanges = new SpatialAggregationRangeBucketDefinition[bins];
-        for (var i = 0; i < bins; i++)
+        var binRanges = BuildHistogramBinRanges(min.GetValueOrDefault(), max.GetValueOrDefault(), bins);
+        if (binRanges is null)
         {
-            var lower = minValue + (width * i);
-            var upper = i == bins - 1 ? maxValue : minValue + (width * (i + 1));
-            binRanges[i] = new SpatialAggregationRangeBucketDefinition
+            degraded.Add(CreateDegraded(sourceId, $"Histogram summary '{summary.Id}' has a non-finite numeric span for the current filter."));
+            return new SpatialAggregationSummaryValueResponse
             {
-                Id = i.ToString(CultureInfo.InvariantCulture),
-                Min = lower,
-                Max = upper,
-                IncludeMin = true,
-                IncludeMax = i == bins - 1
+                Kind = "histogram",
+                Buckets = []
             };
         }
 
+        // Build all bin definitions upfront and fan the COUNT queries out concurrently,
+        // a bounded number at a time (one DB round-trip per bin), rather than sequentially.
         var counts = await RequestFanOut.SelectAsync(
             binRanges,
             (r, rangeCancellation) => CountRangeAsync(
@@ -640,6 +628,45 @@ internal static partial class FeatureServerEndpoints
             Kind = "histogram",
             Buckets = buckets
         };
+    }
+
+    private static SpatialAggregationRangeBucketDefinition[]? BuildHistogramBinRanges(
+        double minValue,
+        double maxValue,
+        int bins)
+    {
+        var width = (maxValue - minValue) / bins;
+        if (!double.IsFinite(width))
+        {
+            width = (maxValue / bins) - (minValue / bins);
+        }
+
+        if (!double.IsFinite(width) || width < 0)
+        {
+            return null;
+        }
+
+        var binRanges = new SpatialAggregationRangeBucketDefinition[bins];
+        for (var i = 0; i < bins; i++)
+        {
+            var lower = minValue + (width * i);
+            var upper = i == bins - 1 ? maxValue : minValue + (width * (i + 1));
+            if (!double.IsFinite(lower) || !double.IsFinite(upper))
+            {
+                return null;
+            }
+
+            binRanges[i] = new SpatialAggregationRangeBucketDefinition
+            {
+                Id = i.ToString(CultureInfo.InvariantCulture),
+                Min = lower,
+                Max = upper,
+                IncludeMin = true,
+                IncludeMax = i == bins - 1
+            };
+        }
+
+        return binRanges;
     }
 
     [RequiresPublishedLayerScope]
@@ -1071,16 +1098,11 @@ internal static partial class FeatureServerEndpoints
 
     [RequiresPublishedLayerScope]
     private static async Task<SpatialAggregationGroupedSummaryResponse[]?> BuildGroupedSummariesAsync(
-        IFeatureReader featureReader,
-        int storageLayerId,
-        FeatureQuery featureQuery,
-        ImmutableArray<SpatialAggregationSummaryDefinition> summaries,
-        ImmutableArray<ParsedGroupBy> groupBy,
-        List<SpatialAggregationDegradedReasonResponse> degraded,
-        string sourceId,
+        (IFeatureReader Reader, MetadataV2Object Resource, int LayerId, FeatureQuery Query) source,
+        (ImmutableArray<SpatialAggregationSummaryDefinition> Summaries, ImmutableArray<ParsedGroupBy> GroupBy, List<SpatialAggregationDegradedReasonResponse> Degraded, string SourceId) input,
         CancellationToken cancellationToken)
     {
-        var metricSummaries = summaries
+        var metricSummaries = input.Summaries
             .Where(summary => summary.Kind is SpatialAggregationSummaryKind.Count
                 or SpatialAggregationSummaryKind.Sum
                 or SpatialAggregationSummaryKind.Avg
@@ -1088,10 +1110,10 @@ internal static partial class FeatureServerEndpoints
                 or SpatialAggregationSummaryKind.Max)
             .ToImmutableArray();
 
-        if (metricSummaries.Length != summaries.Length)
+        if (metricSummaries.Length != input.Summaries.Length)
         {
-            degraded.Add(CreateDegraded(
-                sourceId,
+            input.Degraded.Add(CreateDegraded(
+                input.SourceId,
                 "Grouped category, histogram, and range summaries are not supported by the current FeatureServer queryH3 slice. Grouped results include metric summaries only."));
         }
 
@@ -1100,25 +1122,26 @@ internal static partial class FeatureServerEndpoints
             return [];
         }
 
+        var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(source.Resource);
         var stats = metricSummaries
             .Select(summary => new StatisticDefinition
             {
                 StatisticType = ToStatisticType(summary.Kind),
-                OnStatisticField = string.IsNullOrWhiteSpace(summary.Field) ? FieldNames.ObjectId : summary.Field!,
+                OnStatisticField = string.IsNullOrWhiteSpace(summary.Field) ? objectIdField : summary.Field!,
                 OutStatisticFieldName = summary.Id,
                 FieldType = summary.FieldType
             })
             .ToImmutableArray();
 
         var limit = Math.Clamp(
-            groupBy.Select(group => group.Limit).Where(limit => limit.HasValue).Min() ?? 100,
+            input.GroupBy.Select(group => group.Limit).Where(limit => limit.HasValue).Min() ?? 100,
             1,
             MaxGroupedSummaryRows);
-        var rows = await featureReader.QueryStatisticsAsync(
-            storageLayerId,
-            featureQuery with
+        var rows = await source.Reader.QueryStatisticsAsync(
+            source.LayerId,
+            source.Query with
             {
-                GroupByFields = groupBy.Select(group => group.Field).ToImmutableArray(),
+                GroupByFields = input.GroupBy.Select(group => group.Field).ToImmutableArray(),
                 OutStatistics = stats,
                 Limit = limit
             },
@@ -1129,7 +1152,7 @@ internal static partial class FeatureServerEndpoints
             .Select(row =>
             {
                 var key = new Dictionary<string, object?>(StringComparer.Ordinal);
-                foreach (var group in groupBy)
+                foreach (var group in input.GroupBy)
                 {
                     key[group.Alias ?? group.Field] = row.GetValueOrDefault(group.Field);
                 }
