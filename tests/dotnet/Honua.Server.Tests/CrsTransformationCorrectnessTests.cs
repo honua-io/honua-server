@@ -438,7 +438,6 @@ public sealed class CrsTransformationCorrectnessTests(WebAppFixture fixture) : I
     [Theory]
     [InlineData("EPSG:99999")]    // Non-existent EPSG code
     [InlineData("INVALID:123")]   // Invalid CRS format
-    [InlineData("")]              // Empty SRID
     [InlineData("NaN")]           // Non-numeric SRID
     [Trait("Category", "Integration")]
     [Operation(Operations.Query)]
@@ -461,6 +460,33 @@ public sealed class CrsTransformationCorrectnessTests(WebAppFixture fixture) : I
 
         // Should not be a server error (500)
         ((int)response.StatusCode).Should().BeLessThan(500);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [Trait("Category", "Integration")]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task Query_BlankInSrid_TreatsParameterAsAbsent(string blankSrid)
+    {
+        var (lon, lat, _) = TestLocations["NYC"];
+        var geometry = $"{lon},{lat}";
+
+        var requestUri = $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query" +
+                         $"?geometry={Uri.EscapeDataString(geometry)}" +
+                         "&geometryType=esriGeometryPoint" +
+                         $"&inSR={Uri.EscapeDataString(blankSrid)}" +
+                         "&outSR=4326&f=json";
+
+        var response = await _fixture.Client.GetAsync(requestUri);
+
+        response.Be200Ok();
+        var content = await response.Content.ReadAsStringAsync();
+        var result = JsonSerializer.Deserialize(content, FeatureServerJsonContext.Default.QueryResponse);
+        result.Should().NotBeNull("blank inSR counts as absent per GeoServices REST parity");
+        result!.Features.Should().NotBeNull();
+        result.SpatialReference?.Wkid.Should().Be(4326);
     }
 
     [Theory]

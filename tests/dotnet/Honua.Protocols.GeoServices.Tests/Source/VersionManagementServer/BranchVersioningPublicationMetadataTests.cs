@@ -201,6 +201,10 @@ public sealed class BranchVersioningPublicationMetadataTests(BranchVersioningPub
             }]
         });
         await AssertLayerAsync(0, false);
+        using var layerMetadata = await ReadAsync($"/rest/services/{fixture.Service.Metadata.Name}/FeatureServer/0?f=json");
+        layerMetadata.RootElement.GetProperty("advancedQueryCapabilities")
+            .GetProperty("supportsTopFeaturesQuery").GetBoolean().Should().BeFalse();
+
         await AssertServiceAndAdminAsync(false);
         _ = fixture.UnversionedProvider.Received().Reader;
         fixture.UnversionedReader.ReceivedCalls().Should().BeEmpty("metadata must never execute feature reads");
