@@ -216,12 +216,14 @@ public sealed class HttpResiliencePoliciesTests
     {
         var logger = Substitute.For<ILogger<HttpResilienceHandler>>();
         logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+#pragma warning disable CA1873 // NSubstitute matcher expressions do not evaluate logging arguments at runtime.
         logger.When(x => x.Log(
                 Arg.Any<LogLevel>(),
                 Arg.Any<EventId>(),
                 Arg.Any<Arg.AnyType>(),
                 Arg.Any<Exception?>(),
                 Arg.Any<Func<Arg.AnyType, Exception?, string>>()))
+#pragma warning restore CA1873
             .Do(call =>
             {
                 var formatter = (Delegate)call.Args()[4];
