@@ -143,10 +143,13 @@ internal sealed class PortalJwtAccessTokenService(
     }
 }
 
-// A value prefixed with env: is read from that environment variable; any other value is the secret itself.
+// A value prefixed with env: is read from that environment variable; unresolved external secret references
+// return null so they can never be used as literal signing key material.
 internal static class SecretResolver
 {
     private const string EnvPrefix = "env:";
+    private const string AwsSecretsManagerPrefix = "aws:secretsmanager:";
+    private const string AzureKeyVaultPrefix = "azure:keyvault:";
 
     public static string? Resolve(string? value)
     {
@@ -161,6 +164,21 @@ internal static class SecretResolver
             return Environment.GetEnvironmentVariable(name);
         }
 
+        if (IsExternalSecretReference(value))
+        {
+            return null;
+        }
+
         return value;
     }
+
+    internal static bool IsExternalSecretReference(string? value)
+        => !string.IsNullOrWhiteSpace(value)
+           && (value.StartsWith(AwsSecretsManagerPrefix, StringComparison.OrdinalIgnoreCase)
+               || value.StartsWith(AzureKeyVaultPrefix, StringComparison.OrdinalIgnoreCase));
+
+    internal static bool IsAnySecretReference(string? value)
+        => !string.IsNullOrWhiteSpace(value)
+           && (value.StartsWith(EnvPrefix, StringComparison.OrdinalIgnoreCase)
+               || IsExternalSecretReference(value));
 }

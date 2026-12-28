@@ -68,6 +68,26 @@ public sealed class PortalJwtAccessTokenRequestTests
         exchange!.PrincipalId.Should().Be("field-user");
     }
 
+    [UnitTheory]
+    [InlineData("aws:secretsmanager:prod/honua/portal-jwt-key")]
+    [InlineData("azure:keyvault:https://vault.example/secrets/portal-jwt")]
+    public void JwtEnabled_WhenSigningKeyIsUnresolvedExternalSecretReference_IsFalse(string reference)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<ISecurityTokenStore, InMemorySecurityTokenStore>();
+        services.AddSingleton<IPortalTokenIssuer, PortalTokenIssuer>();
+        services.AddSingleton<PortalJwtAccessTokenService>();
+        services.Configure<PortalTokenAuthenticationOptions>(options =>
+        {
+            options.OAuth2.Jwt.EnableJwtAccessTokens = true;
+            options.OAuth2.Jwt.SigningKey = reference;
+        });
+        using var provider = services.BuildServiceProvider();
+
+        provider.GetRequiredService<PortalJwtAccessTokenService>().JwtEnabled.Should().BeFalse();
+    }
+
     private static ServiceProvider CreateServices()
     {
         var services = new ServiceCollection();

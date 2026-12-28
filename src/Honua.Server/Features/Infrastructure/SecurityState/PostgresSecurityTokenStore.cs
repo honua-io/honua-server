@@ -38,10 +38,10 @@ internal sealed class PostgresSecurityTokenStore(
                 await using var command = new NpgsqlCommand(
                     $"UPDATE {_tokens} SET payload = @payload, expires_at = now() + @lifetime WHERE {LiveToken}",
                     connection);
-                AddKeyParameters(command, key);
+                var tokenHash = AddKeyParameters(command, key);
                 command.Parameters.Add(new NpgsqlParameter("payload", NpgsqlDbType.Bytea)
                 {
-                    Value = _payloadProtector.Protect(payload.ToArray())
+                    Value = RowProtector(key, tokenHash).Protect(payload.ToArray())
                 });
                 command.Parameters.Add(new NpgsqlParameter("lifetime", NpgsqlDbType.Interval) { Value = lifetime });
                 return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
@@ -135,10 +135,10 @@ internal sealed class PostgresSecurityTokenStore(
                     ON CONFLICT (kind, token_hash) DO UPDATE SET payload = EXCLUDED.payload, expires_at = EXCLUDED.expires_at
                     """,
                     connection);
-                AddKeyParameters(command, key);
+                var tokenHash = AddKeyParameters(command, key);
                 command.Parameters.Add(new NpgsqlParameter("payload", NpgsqlDbType.Bytea)
                 {
-                    Value = _payloadProtector.Protect(write.Payload.ToArray())
+                    Value = RowProtector(key, tokenHash).Protect(write.Payload.ToArray())
                 });
                 command.Parameters.Add(write.ExpiryParameter.Clone());
                 await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
@@ -151,7 +151,7 @@ internal sealed class PostgresSecurityTokenStore(
         SecurityTokenKey key,
         CancellationToken cancellationToken)
     {
-        AddKeyParameters(command, key);
+        var tokenHash = AddKeyParameters(command, key);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -160,8 +160,20 @@ internal sealed class PostgresSecurityTokenStore(
 
         try
         {
-            return new StoredSecurityToken(
-                _payloadProtector.Unprotect(reader.GetFieldValue<byte[]>(0)), reader.GetFieldValue<DateTimeOffset>(1));
+            var protectedPayload = reader.GetFieldValue<byte[]>(0);
+            byte[] payload;
+            try
+            {
+                payload = RowProtector(key, tokenHash).Unprotect(protectedPayload);
+            }
+            catch (CryptographicException)
+            {
+                // Preserve reads of legacy rows (including 91-day revocation markers) during upgrade;
+                // writes always re-protect with the row-bound sub-protector.
+                payload = _payloadProtector.Unprotect(protectedPayload);
+            }
+
+            return new StoredSecurityToken(payload, reader.GetFieldValue<DateTimeOffset>(1));
         }
         catch (CryptographicException) when (key.Kind != SecurityTokenKind.PortalPrincipalRevocation)
         {
@@ -170,13 +182,23 @@ internal sealed class PostgresSecurityTokenStore(
         }
     }
 
-    private static void AddKeyParameters(NpgsqlCommand command, SecurityTokenKey key)
+    private IDataProtector RowProtector(SecurityTokenKey key, byte[] tokenHash)
     {
+        var kind = key.Kind.ToString();
+        return _payloadProtector.CreateProtector(
+            $"kind:{kind.Length}:{kind}",
+            $"hash:{Convert.ToHexStringLower(tokenHash)}");
+    }
+
+    private static byte[] AddKeyParameters(NpgsqlCommand command, SecurityTokenKey key)
+    {
+        var tokenHash = SHA256.HashData(Encoding.UTF8.GetBytes(key.Value));
         command.Parameters.Add(new NpgsqlParameter("kind", NpgsqlDbType.Text) { Value = key.Kind.ToString() });
         command.Parameters.Add(new NpgsqlParameter("token_hash", NpgsqlDbType.Bytea)
         {
-            Value = SHA256.HashData(Encoding.UTF8.GetBytes(key.Value))
+            Value = tokenHash
         });
+        return tokenHash;
     }
 
     private sealed record TokenWrite(ReadOnlyMemory<byte> Payload, string ExpiresAtExpression, NpgsqlParameter ExpiryParameter);
