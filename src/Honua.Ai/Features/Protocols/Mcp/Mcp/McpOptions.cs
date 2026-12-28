@@ -22,6 +22,12 @@ internal sealed class McpOptions
     // public, because a client reads it to learn where to sign in.
     public bool RequireAuthForDiscovery { get; set; }
 
+    // When true, authenticated /mcp callers must present a credential issued for an agent (an API
+    // key created with kind "agent", a token carrying an MCP/agent binding or agent role, or a
+    // configured OIDC agent audience/client id). A person's own credential is refused with HTTP 403.
+    // Anonymous discovery remains governed by RequireAuthForDiscovery.
+    public bool RequireAgentCredential { get; set; }
+
     internal static bool IsEnabled(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
