@@ -1113,6 +1113,54 @@
         }
       }
     },
+    "/collections/{collectionId}/agents": {
+      "get": {
+        "summary": "Get catalog-derived agent note for a collection",
+        "description": "Get live honua.agent-note/v1 document for a published collection, honoring caller access policies, disabled protocols, and field masks",
+        "operationId": "CollectionAgentNote",
+        "tags": [
+          "OGC API Features"
+        ],
+        "parameters": [
+          {
+            "name": "collectionId",
+            "in": "path",
+            "required": true,
+            "description": "Collection identifier",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Catalog-derived agent note (honua.agent-note/v1)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown query parameter or invalid collection identifier"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Collection not found"
+          },
+          "406": {
+            "description": "Unsupported Accept media type"
+          }
+        }
+      }
+    },
     "/collections/{collectionId}/queryables": {
       "get": {
         "summary": "Get queryable properties for a collection",

@@ -263,6 +263,52 @@ public sealed class WebhookAlertDeliverySinkTests
         Assert.DoesNotContain(secret, handler.SignatureHeader, StringComparison.Ordinal);
     }
 
+    [UnitTheory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    [InlineData(HttpStatusCode.Gone)]
+    public async Task DeliverAsync_MarksEndpointRefusalsAsRetryable(HttpStatusCode statusCode)
+    {
+        var result = await DeliverWithStatusAsync(statusCode);
+
+        Assert.False(result.Succeeded);
+        Assert.True(result.Retryable);
+    }
+
+    [UnitTheory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.UnprocessableEntity)]
+    public async Task DeliverAsync_MarksClientRejectionsAsNonRetryable(HttpStatusCode statusCode)
+    {
+        var result = await DeliverWithStatusAsync(statusCode);
+
+        Assert.False(result.Succeeded);
+        Assert.False(result.Retryable);
+    }
+
+    private static async Task<AlertDeliveryResult> DeliverWithStatusAsync(HttpStatusCode statusCode)
+    {
+        var httpClientFactory = Substitute.For<IHttpClientFactory>();
+        var handler = new FixedStatusHandler(statusCode);
+        using var httpClient = new HttpClient(handler);
+        httpClientFactory.CreateClient("alerts-webhook").Returns(httpClient);
+
+        var sink = new WebhookAlertDeliverySink(httpClientFactory, Options.Create(CreateOptions()));
+        return await sink.DeliverAsync(
+            AlertTestFixtures.CreateDispatchItem(
+                AlertChannelType.Webhook,
+                destination: AlertTestFixtures.RoutableWebhookBaseUrl + "/webhook"),
+            AlertTestFixtures.CreateAlertEvent());
+    }
+
+    private sealed class FixedStatusHandler(HttpStatusCode statusCode) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(statusCode));
+    }
+
     private static AlertOptions CreateOptions() =>
         new()
         {

@@ -8,6 +8,7 @@ using Honua.Alerts.Ops;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Configuration;
+using Honua.Infrastructure.Events;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Alerts;
@@ -106,12 +107,13 @@ internal sealed partial class TeamsAlertDeliverySink : IAlertDeliverySink
                 return new AlertDeliveryResult { Succeeded = true, Retryable = false };
             }
 
-            var retryable = (int)response.StatusCode >= 500 || (int)response.StatusCode == 429;
+            var status = (int)response.StatusCode;
+            var retryable = status >= 500 || status is 408 or 429 || WebhookDeliveryHelper.IsEndpointRefusal(status);
             return new AlertDeliveryResult
             {
                 Succeeded = false,
                 Retryable = retryable,
-                Error = $"Teams webhook responded with {(int)response.StatusCode}."
+                Error = $"Teams webhook responded with {status}."
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

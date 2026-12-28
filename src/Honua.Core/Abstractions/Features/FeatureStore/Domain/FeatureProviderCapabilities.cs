@@ -13,6 +13,8 @@ public sealed record FeatureProviderCapabilities
 
     public bool SupportsStatistics { get; init; } = true;
 
+    public bool SupportsTopFeatures { get; init; }
+
     public FeatureProviderEditCapabilities Edits { get; init; } = FeatureProviderEditCapabilities.ReadOnly;
 
     public FeatureProviderOutputCapabilities Outputs { get; init; } = FeatureProviderOutputCapabilities.FormattedFallback;
@@ -23,6 +25,7 @@ public sealed record FeatureProviderCapabilities
     public static FeatureProviderCapabilities ReadWritePostgis { get; } = new()
     {
         SupportsReadPolicyEnforcement = true,
+        SupportsTopFeatures = true,
         Edits = FeatureProviderEditCapabilities.ReadWrite,
         Outputs = new FeatureProviderOutputCapabilities
         {

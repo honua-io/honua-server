@@ -55,7 +55,8 @@ internal static partial class FieldMaskPolicyEndpoints
         var create = AdminHttpOperationRouteBinding.ForAccess("admin.field-mask-policy.create", "/field-mask-policies");
         group.MapMethods(create.RoutePattern, create.Methods, HandleCreatePolicy)
             .WithAdminOperation(create.Definition).WithDisplayName("Create Field-Mask Policy")
-            .AddAgentApprovalFilter(AgentApprovalFilter.AccessGrants);
+            .AddAgentApprovalFilter(AgentApprovalFilter.AccessGrants)
+            .RequireCredentialManagementAuthority();
 
         var get = AdminHttpOperationRouteBinding.ForAccess("admin.field-mask-policy.get", "/field-mask-policies", "/{id:guid}");
         group.MapMethods(get.RoutePattern, get.Methods, HandleGetPolicy)
@@ -64,7 +65,8 @@ internal static partial class FieldMaskPolicyEndpoints
         var delete = AdminHttpOperationRouteBinding.ForAccess("admin.field-mask-policy.delete", "/field-mask-policies", "/{id:guid}");
         group.MapMethods(delete.RoutePattern, delete.Methods, HandleDeletePolicy)
             .WithAdminOperation(delete.Definition).WithDisplayName("Delete Field-Mask Policy")
-            .AddAgentApprovalFilter(AgentApprovalFilter.AccessGrants);
+            .AddAgentApprovalFilter(AgentApprovalFilter.AccessGrants)
+            .RequireCredentialManagementAuthority();
     }
 
     private static FieldMaskPolicyResponse ToResponse(FieldMaskPolicy p) => new()

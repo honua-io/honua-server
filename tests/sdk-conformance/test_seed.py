@@ -27,12 +27,15 @@ import seed  # noqa: E402
 SCENARIOS = load_json(seed.SCENARIOS_PATH.read_text(encoding="utf-8"))
 DSN = os.environ.get("SDK_CONFORMANCE_DSN")
 AUXILIARY_TABLES = ("attachments", "replicas", "replica_conflicts")
-CATALOG_LAYER = re.compile(r"^    \((\d+), '(\w+)', +'[^']+', +'\w+', \d+, (?:NULL|'\w+')\),?$", re.MULTILINE)
+CATALOG_LAYER = re.compile(r"^    \((\d+), '(\w+)', +'[^']+', +'\w+', +\d+(?:, (?:NULL|'\w+'))?\),?$", re.MULTILINE)
 
 
 def seeded_layers():
-    catalog = (SUITE_DIR / "seed/catalog.sql").read_text(encoding="utf-8")
-    return {name: int(layer_id) for layer_id, name in CATALOG_LAYER.findall(catalog)}
+    layers = {}
+    for relative in ("seed/catalog.sql", "seed/gp_matrix.sql"):
+        sql = (SUITE_DIR / relative).read_text(encoding="utf-8")
+        layers.update({name: int(layer_id) for layer_id, name in CATALOG_LAYER.findall(sql)})
+    return layers
 
 
 class SeedDefinitionTests(unittest.TestCase):
@@ -278,10 +281,11 @@ class SeededDatabaseTests(unittest.TestCase):
         self.assertEqual(dict.fromkeys(AUXILIARY_TABLES, 0), self.auxiliary_row_counts())
 
     def test_reset_restores_rows_after_a_server_edit(self):
-        before = {layer_id: self.layer_fingerprint(layer_id) for layer_id in (72006, 72007)}
-        self.connection.execute("DELETE FROM honua.features WHERE objectid = 726000001")
+        before = {layer_id: self.layer_fingerprint(layer_id) for layer_id in (72006, 72007, 72104)}
+        self.connection.execute("DELETE FROM honua.features WHERE objectid IN (726000001, 721400001)")
         seed.server_edit(self.connection)
         self.assertNotEqual(before[72007], self.layer_fingerprint(72007))
+        self.assertNotEqual(before[72104], self.layer_fingerprint(72104))
         after_edit = self.answer_key["layers"]["replica"]["afterServerEdit"]
         for name, status in (("addedIds", "server-added"), ("updatedIds", "server-edited")):
             self.assertEqual(10, len(after_edit[name]))

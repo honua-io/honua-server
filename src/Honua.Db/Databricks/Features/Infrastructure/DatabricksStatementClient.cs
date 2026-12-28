@@ -62,15 +62,22 @@ internal sealed class DatabricksStatementClient
 
         var target = await ResolveExecutionTargetAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
 
+        // Compute the overall deadline before submission so the initial server-side wait counts
+        // toward CommandTimeoutSeconds rather than extending it by up to 50s.
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(_options.CommandTimeoutSeconds);
+        var waitTimeoutSeconds = _options.CommandTimeoutSeconds >= 50
+            ? 50
+            : _options.CommandTimeoutSeconds >= 5
+                ? _options.CommandTimeoutSeconds
+                : 0;
+
         var request = new DatabricksStatementRequest
         {
             Statement = statement.Sql,
             WarehouseId = target.WarehouseId,
             Catalog = _options.Catalog,
             Schema = _options.Schema,
-            // Cap the server-side wait at the API maximum (50s); the client poll loop
-            // covers the remainder of the configured CommandTimeout budget.
-            WaitTimeout = "50s",
+            WaitTimeout = $"{waitTimeoutSeconds.ToString(CultureInfo.InvariantCulture)}s",
             // When the whole command budget fits in that first wait, ask Databricks to
             // cancel the statement instead of leaving it running.
             OnWaitTimeout = _options.CommandTimeoutSeconds <= 50 ? "CANCEL" : null,
@@ -85,7 +92,7 @@ internal sealed class DatabricksStatementClient
         var statementId = response.StatementId;
         try
         {
-            response = await AwaitCompletionAsync(response, target, cancellationToken).ConfigureAwait(false);
+            response = await AwaitCompletionAsync(response, new CompletionWait(target, deadline), cancellationToken).ConfigureAwait(false);
             statementId = response.StatementId ?? statementId;
 
             var columns = ResolveColumns(response);
@@ -227,12 +234,13 @@ internal sealed class DatabricksStatementClient
         return await ReadResponseAsync(httpResponse, cancellationToken).ConfigureAwait(false);
     }
 
+    private readonly record struct CompletionWait(ExecutionTarget Target, DateTimeOffset Deadline);
+
     private async Task<DatabricksStatementResponse> AwaitCompletionAsync(
         DatabricksStatementResponse response,
-        ExecutionTarget target,
+        CompletionWait wait,
         CancellationToken cancellationToken)
     {
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(_options.CommandTimeoutSeconds);
         var current = response;
 
         while (true)
@@ -254,7 +262,7 @@ internal sealed class DatabricksStatementClient
                     throw new InvalidOperationException($"Databricks statement returned unexpected state '{state}'.");
             }
 
-            if (DateTimeOffset.UtcNow >= deadline)
+            if (DateTimeOffset.UtcNow >= wait.Deadline)
             {
                 throw new TimeoutException(
                     $"Databricks statement did not complete within {_options.CommandTimeoutSeconds}s.");
@@ -264,7 +272,7 @@ internal sealed class DatabricksStatementClient
 
             var statementId = current.StatementId
                 ?? throw new InvalidOperationException("Databricks statement response did not include a statement id to poll.");
-            current = await GetStatusAsync(statementId, target, cancellationToken).ConfigureAwait(false);
+            current = await GetStatusAsync(statementId, wait.Target, cancellationToken).ConfigureAwait(false);
         }
     }
 

@@ -7,6 +7,10 @@ using Honua.Core.Features.Validation.Abstractions;
 
 namespace Honua.Infrastructure.Validation;
 
+internal readonly record struct LayerDefEntry(string? Where, string? OutFields);
+
+internal readonly record struct LayerDefsParseResult(Dictionary<int, LayerDefEntry> Definitions, string? Error);
+
 internal static class LayerDefsParser
 {
     private const string InvalidLayerDefsJsonMessage = "layerDefs contains invalid JSON.";
@@ -18,31 +22,46 @@ internal static class LayerDefsParser
         out string? error)
     {
         layerDefs = new Dictionary<int, string?>();
-        error = null;
+        var parsed = ParseDefinitions(layerDefsValue, queryValidator);
+        error = parsed.Error;
+        if (error is not null)
+        {
+            return false;
+        }
 
+        foreach (var pair in parsed.Definitions)
+        {
+            layerDefs[pair.Key] = pair.Value.Where;
+        }
+
+        return true;
+    }
+
+    public static LayerDefsParseResult ParseDefinitions(
+        string? layerDefsValue,
+        ICommonQueryValidator queryValidator)
+    {
+        var layerDefs = new Dictionary<int, LayerDefEntry>();
         if (string.IsNullOrWhiteSpace(layerDefsValue))
         {
-            return true;
+            return new LayerDefsParseResult(layerDefs, null);
         }
 
         var trimmed = layerDefsValue.Trim();
-        if (trimmed.StartsWith('{'))
-        {
-            return TryParseJson(trimmed, queryValidator, layerDefs, out error);
-        }
-
-        if (trimmed.StartsWith('['))
-        {
-            return TryParseJsonArray(trimmed, queryValidator, layerDefs, out error);
-        }
-
-        return TryParsePairs(trimmed, queryValidator, layerDefs, out error);
+        var ok = trimmed.StartsWith('{')
+            ? TryParseJson(trimmed, queryValidator, layerDefs, out var error)
+            : trimmed.StartsWith('[')
+                ? TryParseJsonArray(trimmed, queryValidator, layerDefs, out error)
+                : TryParsePairs(trimmed, queryValidator, layerDefs, out error);
+        return ok
+            ? new LayerDefsParseResult(layerDefs, null)
+            : new LayerDefsParseResult(layerDefs, error);
     }
 
     private static bool TryParseJsonArray(
         string layerDefsValue,
         ICommonQueryValidator queryValidator,
-        Dictionary<int, string?> layerDefs,
+        Dictionary<int, LayerDefEntry> layerDefs,
         out string? error)
     {
         error = null;
@@ -109,7 +128,16 @@ internal static class LayerDefsParser
                     return false;
                 }
 
-                layerDefs[layerId] = string.IsNullOrWhiteSpace(where) ? null : where;
+                var (outFields, outFieldsError) = ReadOutFields(element, layerId);
+                if (outFieldsError is not null)
+                {
+                    error = outFieldsError;
+                    return false;
+                }
+
+                layerDefs[layerId] = new LayerDefEntry(
+                    string.IsNullOrWhiteSpace(where) ? null : where,
+                    string.IsNullOrWhiteSpace(outFields) ? null : outFields);
             }
 
             return true;
@@ -121,10 +149,46 @@ internal static class LayerDefsParser
         }
     }
 
+    private static (string? OutFields, string? Error) ReadOutFields(JsonElement element, int layerId)
+    {
+        if (!element.TryGetProperty("outFields", out var outFieldsElement) ||
+            outFieldsElement.ValueKind == JsonValueKind.Null)
+        {
+            return (null, null);
+        }
+
+        if (outFieldsElement.ValueKind == JsonValueKind.String)
+        {
+            return (outFieldsElement.GetString(), null);
+        }
+
+        if (outFieldsElement.ValueKind != JsonValueKind.Array)
+        {
+            return (null, $"Invalid layerDefs outFields value for layer '{layerId}'. Expected a string or string array.");
+        }
+
+        var names = new List<string>();
+        foreach (var item in outFieldsElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String)
+            {
+                return (null, $"Invalid layerDefs outFields value for layer '{layerId}'. Expected a string or string array.");
+            }
+
+            var name = item.GetString();
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                names.Add(name.Trim());
+            }
+        }
+
+        return (names.Count == 0 ? null : string.Join(',', names), null);
+    }
+
     private static bool TryParseJson(
         string layerDefsValue,
         ICommonQueryValidator queryValidator,
-        Dictionary<int, string?> layerDefs,
+        Dictionary<int, LayerDefEntry> layerDefs,
         out string? error)
     {
         error = null;
@@ -166,7 +230,7 @@ internal static class LayerDefsParser
                     return false;
                 }
 
-                layerDefs[layerId] = string.IsNullOrWhiteSpace(where) ? null : where;
+                layerDefs[layerId] = new LayerDefEntry(string.IsNullOrWhiteSpace(where) ? null : where, null);
             }
 
             return true;
@@ -181,7 +245,7 @@ internal static class LayerDefsParser
     private static bool TryParsePairs(
         string layerDefsValue,
         ICommonQueryValidator queryValidator,
-        Dictionary<int, string?> layerDefs,
+        Dictionary<int, LayerDefEntry> layerDefs,
         out string? error)
     {
         error = null;
@@ -212,7 +276,7 @@ internal static class LayerDefsParser
                 return false;
             }
 
-            layerDefs[layerId] = string.IsNullOrWhiteSpace(where) ? null : where;
+            layerDefs[layerId] = new LayerDefEntry(string.IsNullOrWhiteSpace(where) ? null : where, null);
         }
 
         return true;

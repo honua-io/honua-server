@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Buffers;
 using System.IO.Pipelines;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Caching;
@@ -772,12 +773,18 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var responseFeatureId = await QuerySingleItemGmlIfNativeAsync(new SingleItemGmlInput
             {
                 Store = !exposedFields.HasAliasesOrComputed &&
+                        crsDefinition.Srid != resourceSrid &&
                         string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase)
                     ? featureReader as IGmlFeatureStore
                     : null,
+                Context = context,
+                ETagService = _etagService,
                 LayerId = layerId,
                 ObjectId = objectId,
-                Resource = resource,
+                Resource = callerResource,
+                EntityETag = resolvedFeature.Value.IsStorageSnapshot
+                    ? OgcFeatureEntityTag.Compute(resolvedFeature.Value.Feature, _etagService, callerResource)
+                    : null,
                 HiddenIdAttribute = hiddenIdAttribute,
                 ResourceSrid = resourceSrid,
                 CrsDefinition = crsDefinition
@@ -816,57 +823,27 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     : StandardErrorHelpers.CreateInternalServerError(context, "Feature response could not be projected.");
             }
 
-            var responseFeature = loadedFeatures.Response;
-            var entityFeature = loadedFeatures.Entity;
-
             stopwatch.Stop();
             OgcFeaturesLog.ItemQueryCompleted(_logger, collectionId, featureId, stopwatch.Elapsed.TotalMilliseconds);
-            var entityETag = OgcFeatureEntityTag.Compute(entityFeature, _etagService, resource);
-
-            var ogcFeature = BuildSingleItemOgcFeature(new SingleItemOgcFeatureInput
+            var itemResult = await FormatSingleItemResponseAsync(new SingleItemResponseContext
             {
-                ResponseFeature = responseFeature,
-                LinkTemplate = _ogcFeaturesOptions.IncludeFeatureLinks
-                    ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat), cacheBaseUrl)
-                    : null,
+                Context = context,
+                CollectionId = collectionId,
+                FeatureId = featureId,
+                OutputFormat = outputFormat,
+                CacheBaseUrl = cacheBaseUrl,
+                CrsDefinition = crsDefinition,
                 Resource = resource,
-                AxisOrder = crsDefinition.AxisOrder,
-                ExposedFields = exposedFields
-            });
-
-            if (string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(outputFormat, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase))
-            {
-                AppendLinkHeaders(context, OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat), cacheBaseUrl).Build(featureId));
-                return FormatSingleItemTextResult(new SingleItemTextFormat
-                {
-                    Feature = ogcFeature,
-                    OutputFormat = outputFormat,
-                    CrsDefinition = crsDefinition,
-                    CallerResource = callerResource,
-                    Resource = resource,
-                    ExposedFields = exposedFields
-                });
-            }
-
-            if (cacheableFormat)
-            {
-                var cachedResult = await CreateCachedSingleItemResultAsync(new SingleItemCacheInput
-                {
-                    Context = context,
-                    OgcFeature = ogcFeature,
-                    OutputFormat = outputFormat,
-                    EntityETag = entityETag,
-                    CanCache = canCache,
-                    CacheKey = cacheKey,
-                    CacheTtl = cacheTtl
-                }, cancellationToken).ConfigureAwait(false);
-                HonuaTelemetry.SetSuccess(featureActivity, 1);
-                return cachedResult;
-            }
-
+                CallerResource = callerResource,
+                ExposedFields = exposedFields,
+                LoadedFeatures = loadedFeatures,
+                CacheableFormat = cacheableFormat,
+                CanCache = canCache,
+                CacheKey = cacheKey,
+                CacheTtl = cacheTtl
+            }, cancellationToken).ConfigureAwait(false);
             HonuaTelemetry.SetSuccess(featureActivity, 1);
-            return OgcResponseFormatter.FormatFeatureResponse(ogcFeature, OgcJsonContext.Default.GeoJsonFeature, outputFormat, "Feature");
+            return itemResult;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1197,10 +1174,44 @@ internal sealed partial class OgcFeaturesQueryHandler(
         }
     }
 
-    private readonly record struct SchemaPropertyWriter(
-        string[] PropertyFields,
-        JsonEncodedText[] EncodedPropertyFields,
-        Dictionary<string, JsonElement>? Lookup);
+    private readonly struct SchemaPropertyWriter(string[] propertyFields, int featureCount)
+    {
+        private const int MaxCachedNameBytes = 256;
+
+        // On short pages the copies cost more than the repeated name allocations.
+        private readonly (string? Name, byte[]? RawName)[] _firstNamesByOrdinal =
+            featureCount > 2 && propertyFields.Length > 0 ? new (string?, byte[]?)[propertyFields.Length] : [];
+
+        public string[] PropertyFields { get; } = propertyFields;
+        public JsonEncodedText[] EncodedPropertyFields { get; } = EncodePropertyNames(propertyFields);
+        public Dictionary<string, JsonElement>? Lookup { get; } = propertyFields.Length == 0
+            ? null
+            : new(propertyFields.Length, StringComparer.OrdinalIgnoreCase);
+
+        public string GetPropertyName(JsonProperty property, int ordinal)
+        {
+            if (ordinal >= _firstNamesByOrdinal.Length)
+            {
+                return property.Name;
+            }
+
+            var rawName = JsonMarshal.GetRawUtf8PropertyName(property);
+            var (name, firstRawName) = _firstNamesByOrdinal[ordinal];
+            if (name is not null)
+            {
+                return rawName.SequenceEqual(firstRawName) ? name : property.Name;
+            }
+
+            name = property.Name;
+            if (rawName.Length <= MaxCachedNameBytes)
+            {
+                // Each row owns its JsonDocument. Keep a copy that survives disposal.
+                _firstNamesByOrdinal[ordinal] = (name, rawName.ToArray());
+            }
+
+            return name;
+        }
+    }
 
     private static void WriteSchemaProperties(
         Utf8JsonWriter writer,
@@ -1218,9 +1229,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
         // TryAdd keeps the first occurrence of a duplicate-case property name,
         // matching the original scan's "first match wins" semantics.
         schema.Lookup.Clear();
+        var ordinal = 0;
         foreach (var candidate in propertiesElement.Value.EnumerateObject())
         {
-            schema.Lookup.TryAdd(candidate.Name, candidate.Value);
+            schema.Lookup.TryAdd(schema.GetPropertyName(candidate, ordinal++), candidate.Value);
         }
 
         for (var fieldIndex = 0; fieldIndex < schema.PropertyFields.Length; fieldIndex++)

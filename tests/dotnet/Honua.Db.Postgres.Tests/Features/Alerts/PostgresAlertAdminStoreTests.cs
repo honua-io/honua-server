@@ -107,6 +107,34 @@ public sealed class PostgresAlertAdminStoreTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTest]
+    public async Task UpdateRuleAsync_ResetsStateWhenZoneOrTriggerChanges_AndPreservesOtherwise()
+    {
+        await ClearAlertTablesAsync();
+
+        try
+        {
+            await InsertRuleAsync(ruleId: 301, triggerType: 1, conditionsJson: "{}");
+            await InsertStateAsync(ruleId: 301, objectId: 1, inside: true, thresholdStateJson: "{}");
+            var store = new PostgresAlertAdminStore(new TestConnectionProvider(fixture.DataSource));
+            var existing = await store.GetRuleAsync(301);
+            existing.Should().NotBeNull();
+
+            _ = await store.UpdateRuleAsync(existing! with { RuleName = "renamed", CooldownSeconds = 30 });
+            var preserved = await store.GetRuleHealthAsync(301, recentTriggerLimit: 10);
+            preserved!.ActiveIncidentCount.Should().Be(1);
+
+            _ = await store.UpdateRuleAsync(existing with { TriggerType = AlertTriggerType.Dwell });
+            var reset = await store.GetRuleHealthAsync(301, recentTriggerLimit: 10);
+            reset!.ActiveIncidentCount.Should().Be(0);
+            reset.LastEvaluatedAt.Should().BeNull();
+        }
+        finally
+        {
+            await ClearAlertTablesAsync();
+        }
+    }
+
     // Every literal honua.* mutation (TRUNCATE teardown + INSERT helpers) routes
     // through the shared schema-mutation advisory lock so this parallelized collection
     // serializes its global-schema writes with sibling collections instead of racing the

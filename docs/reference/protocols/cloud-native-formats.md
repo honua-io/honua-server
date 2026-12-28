@@ -203,6 +203,36 @@ object and the Zarr catalog holds only the derived Zarr root, so
 object (`zarr.json`, else `.zmetadata`, else `.zgroup`); when it changes, the cached metadata is
 dropped before the rescan, so a rewritten root is never served from the previous scan.
 
+### Public multidimensional scan document and derived serving links
+
+Read-authorized (non-admin) clients can retrieve the versioned multidimensional scan document
+(`honua.multidim-scan/v1`) for a layer via `GET /api/v1/datacubes/{layerId}/scan` (optional
+`?coverageId={id}`). The route enforces layer/tenant query authorization (`LayerIndexPublicationAuthorizer`)
+before touching the catalog and intentionally omits all storage locations (`provider`, `bucket`,
+`objectKey`, `rootPath`, signed URLs, or credentials).
+
+The document exposes:
+
+- **Groups and variables:** nested group hierarchy (`groups`) with paths, dimensions, and child groups,
+  plus data variables (`variables`) with group path, full name, data type, dimensions/axis roles,
+  chunk layout, compression, units, CF names, and fill value.
+- **Conventions:** declared `Conventions` / CF version, CRS authority/code/name/grid-mapping/WKT summary,
+  temporal units/calendar, and vertical units/positive direction.
+- **Typed omissions:** explicit `omissions` entries (`code`, `category`, `target`, `reason`) whenever
+  CRS, extent, Y-axis orientation, conventions, chunk layout, calendar compatibility, auxiliary non-scalar
+  variables, or derived Zarr serving links are unavailable.
+- **Derived Zarr version and serving links:** `derivedLinks` identifies the derived Zarr store by its
+  recorded `zarrStoreId` (rather than matching descriptions) alongside a deterministic content-based
+  `zarrVersion` that stays stable across refreshes when content is unchanged and advances cleanly when
+  content changes, plus explicit URLs/templates for Zarr tiles, Zarr window planning, OGC API Coverages,
+  WCS, and ImageServer.
+- **Stable problem codes:** unsupported conventions (`HONUA-COV-MULTIDIM-UNSUPPORTED-CONVENTION`),
+  unsupported structures (`HONUA-COV-MULTIDIM-UNSUPPORTED-STRUCTURE`), unsupported data types
+  (`HONUA-COV-MULTIDIM-UNSUPPORTED-DATATYPE`), unrecognized formats (`HONUA-COV-MULTIDIM-UNRECOGNIZED-FORMAT`),
+  timeouts (`HONUA-COV-MULTIDIM-SCAN-TIMEOUT`), and derived Zarr matrix rejections (`zarr.*.unsupported`
+  reason codes) surface as machine-readable RFC 7807 `ProblemDetails` `code` values without leaking
+  internal paths or raw exceptions.
+
 The Zarr reader (`ZarrMetadataExtractor`/`ZarrSubsetReader`) reads both **Zarr v2** (`.zgroup`/`.zarray`/`.zattrs`) and **Zarr v3** (`zarr.json`, `node_type` group/array). For v3 it normalizes the `data_type` name (e.g. `float32` → numpy `<f4`), reads the `c/`-prefixed default chunk-key encoding (or the `v2` dotted encoding), and gates the codec pipeline — uncompressed and `gzip`-coded little-endian chunks are supported; `blosc`, `zstd`, sharding, `crc32c`, and big-endian are rejected cleanly.
 
 CF packing is applied on read: an array with `scale_factor` and/or `add_offset` is served as `float64` physical values (`stored * scale_factor + add_offset`) by every read path, its stored fill value becomes NaN, and its schema, pixel type and statistics describe the physical values. A factor that is not a finite number, or a zero `scale_factor`, rejects the store.

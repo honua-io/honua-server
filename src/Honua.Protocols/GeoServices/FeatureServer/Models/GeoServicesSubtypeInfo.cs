@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace Honua.Protocols.GeoServices.FeatureServer.Models;
 
-public sealed class GeoServicesSubtypeInfo
+public sealed record GeoServicesSubtypeInfo
 {
     [JsonPropertyName("code")]
     public required JsonElement Code { get; init; }

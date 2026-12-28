@@ -384,6 +384,67 @@ public sealed class OgcApiFeaturesMigrationInventoryScannerTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ScanSourceAsync_ResolvesSharedCrsPointerAndSkipsPlainValueDescribedByProperties()
+    {
+        using var httpClient = new HttpClient(new SharedCrsAndPlainDescribedByHandler())
+        {
+            BaseAddress = new Uri("https://demo.example")
+        };
+        var scanner = new OgcApiFeaturesMigrationScanner(
+            httpClient,
+            NullLogger<OgcApiFeaturesMigrationScanner>.Instance,
+            static (_, _) => Task.FromResult<IPAddress[]>([IPAddress.Parse("8.8.8.8")]));
+
+        var artifact = await scanner.ScanSourceAsync(new OgcApiFeaturesScanRequest
+        {
+            ServiceUrl = "https://demo.example/ogcapi/",
+            TimeoutSeconds = 5
+        });
+
+        artifact.ScanCompleteness.Status.Should().Be("complete");
+        var resource = artifact.Resources.Should().ContainSingle().Subject;
+        resource.Fields.Should().ContainSingle(field => field.Name == "name" && field.FieldType == "string");
+        resource.SpatialReferences.Should().NotContain(sr => sr.SourceValue == "#/crs");
+        resource.SpatialReferences.Should().Contain(sr =>
+            sr.SourceValue != null && sr.SourceValue.Contains("CRS84", StringComparison.Ordinal));
+        resource.SpatialReferences.Should().Contain(sr =>
+            sr.SourceValue != null && sr.SourceValue.Contains("4326", StringComparison.Ordinal));
+    }
+
+    private sealed class SharedCrsAndPlainDescribedByHandler : HttpMessageHandler
+    {
+        private static readonly Dictionary<string, string> Responses = new(StringComparer.Ordinal)
+        {
+            ["/ogcapi/"] = """
+                {"title":"Shared CRS API","links":[{"rel":"data","href":"https://demo.example/ogcapi/collections"},{"rel":"conformance","href":"https://demo.example/ogcapi/conformance"}]}
+                """,
+            ["/ogcapi/conformance"] = """{"conformsTo":["http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/core"]}""",
+            ["/ogcapi/collections"] = """
+                {"crs":["http://www.opengis.net/def/crs/OGC/1.3/CRS84","http://www.opengis.net/def/crs/EPSG/0/4326"],"collections":[{"id":"parcels","title":"Parcels","crs":["#/crs"],"links":[{"rel":"queryables","href":"https://demo.example/ogcapi/collections/parcels/queryables"},{"rel":"describedby","href":"https://demo.example/ogcapi/collections/parcels/described"},{"rel":"items","href":"https://demo.example/ogcapi/collections/parcels/items","type":"application/geo+json"}]}]}
+                """,
+            ["/ogcapi/collections/parcels/queryables"] = """{"type":"object","properties":{"name":{"type":"string"}}}""",
+            ["/ogcapi/collections/parcels/described"] = """
+                {"type":"object","properties":{"version":"1.0","count":42,"name":{"type":"string","title":"Parcel Name"}}}
+                """,
+            ["/ogcapi/collections/parcels/items?limit=1"] = """
+                {"type":"FeatureCollection","numberMatched":1,"links":[{"rel":"next","href":"https://demo.example/ogcapi/collections/parcels/items?offset=1&limit=1","type":"application/geo+json"}],"features":[{"type":"Feature","id":"p.1","geometry":{"type":"Point","coordinates":[-157.8583,21.3069]},"properties":{"name":"Parcel 1"}}]}
+                """,
+        };
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var found = request.RequestUri?.PathAndQuery is { } path && Responses.TryGetValue(path, out var json) ? json : null;
+            return Task.FromResult<HttpResponseMessage>(found is null
+                ? new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.NotFound)
+                : new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(found, System.Text.Encoding.UTF8, "application/json")
+                });
+        }
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void Translate_WithOgcApiFeaturesInventory_EmitsFeatureImportTarget()
     {
         var inventory = OgcApiFeaturesMigrationInventoryScanner.BuildInventory(new OgcApiFeaturesMigrationSourceSnapshot

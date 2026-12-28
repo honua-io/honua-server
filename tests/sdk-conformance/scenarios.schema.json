@@ -31,6 +31,14 @@
           "rowCount": {
             "type": "integer",
             "minimum": 1
+          },
+          "service": {
+            "type": "string",
+            "minLength": 1
+          },
+          "serviceOrder": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -166,6 +174,10 @@
           "pattern": "^[RUW][0-9]{2}$"
         },
         "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "processId": {
           "type": "string",
           "minLength": 1
         },

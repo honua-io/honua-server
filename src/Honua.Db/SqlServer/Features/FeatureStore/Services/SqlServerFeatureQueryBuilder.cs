@@ -224,7 +224,15 @@ internal static partial class SqlServerFeatureQueryBuilder
 
     private static void GuardUnsupportedOutputSrid(SqlServerLayerMapping mapping, FeatureQuery query)
     {
-        if (query.OutputSrid is not > 0 || string.IsNullOrWhiteSpace(mapping.GeometryColumn))
+        if (string.IsNullOrWhiteSpace(mapping.GeometryColumn))
+        {
+            return;
+        }
+
+        var requested = query.OutputSrid is > 0
+            ? query.OutputSrid
+            : mapping.AdvertisedSrid ?? query.SpatialReferenceSrid;
+        if (requested is not > 0)
         {
             return;
         }
@@ -233,15 +241,15 @@ internal static partial class SqlServerFeatureQueryBuilder
         {
             throw new NotSupportedException(
                 $"Output SRID transforms are not supported by the SQL Server provider " +
-                $"(layer {mapping.LayerId} has no configured storage SRID, requested {query.OutputSrid.Value}). " +
+                $"(layer {mapping.LayerId} has no configured storage SRID, requested {requested.Value}). " +
                 "Configure the layer's storage SRID or use a PostGIS-backed layer.");
         }
 
-        if (query.OutputSrid.Value != mapping.Srid.Value)
+        if (!mapping.MatchesStorageSrid(requested.Value))
         {
             throw new NotSupportedException(
                 $"Output SRID transforms are not supported by the SQL Server provider " +
-                $"(layer SRID is {mapping.Srid.Value}, requested {query.OutputSrid.Value}). " +
+                $"(layer SRID is {mapping.Srid.Value}, requested {requested.Value}). " +
                 "Request features in the layer's storage SRID or use a PostGIS-backed layer.");
         }
     }
@@ -467,6 +475,10 @@ internal static partial class SqlServerFeatureQueryBuilder
         {
             SpatialRelationship.Intersects =>
                 $"{geomCol}.STIntersects({filterExpr}) = 1",
+            // A single envelope around both halves would also cover the gap across Greenwich.
+            SpatialRelationship.EnvelopeIntersects when filter.AntimeridianSplit =>
+                $"({geomCol}.STEnvelope().STIntersects({filterExpr}.STGeometryN(1).STEnvelope()) = 1 OR " +
+                $"{geomCol}.STEnvelope().STIntersects({filterExpr}.STGeometryN(2).STEnvelope()) = 1)",
             SpatialRelationship.EnvelopeIntersects =>
                 $"{geomCol}.STEnvelope().STIntersects({filterExpr}.STEnvelope()) = 1",
             // Keep the indexed table column as the method receiver so SQL Server utilizes its
@@ -493,8 +505,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         // query to silently return zero rows. The MySQL provider throws NotSupportedException for
         // cross-SRID filters. Mirror that contract here so callers receive a clear error instead
         // of an empty result set.
-        if ((filter.Srid is > 0 && mapping.Srid.HasValue && filter.Srid.Value != mapping.Srid.Value)
-            || (filter.Srid is > 0 && !mapping.Srid.HasValue))
+        if (filter.Srid is > 0 && !mapping.MatchesStorageSrid(filter.Srid.Value))
         {
             var layerSridDescription = mapping.Srid.HasValue
                 ? mapping.Srid.Value.ToString(CultureInfo.InvariantCulture)
@@ -541,7 +552,8 @@ internal static partial class SqlServerFeatureQueryBuilder
         var wkbParam = "@p" + parameters.Count.ToString(CultureInfo.InvariantCulture);
         parameters.Add(wkb);
 
-        var srid = filter.Srid is > 0 ? filter.Srid.Value : mapping.Srid ?? 0;
+        // SQL Server requires the exact stored SRID even for equivalent Web Mercator aliases.
+        var srid = mapping.Srid ?? filter.Srid ?? 0;
         var sridLiteral = srid.ToString(CultureInfo.InvariantCulture);
 
         return isGeography

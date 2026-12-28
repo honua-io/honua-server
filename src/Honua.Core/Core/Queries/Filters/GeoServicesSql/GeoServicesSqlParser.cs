@@ -59,6 +59,7 @@ public sealed partial class GeoServicesSqlParser
     {
         // String functions
         "UPPER", "LOWER", "TRIM", "LTRIM", "RTRIM", "LENGTH", "LEN",
+        "CHAR_LENGTH", "CHARACTER_LENGTH",
         "CONCAT", "REPLACE", "LEFT", "RIGHT",
         "CONTAINS", "STARTSWITH", "ENDSWITH",
         // SUBSTRING and POSITION are handled via dedicated SQL-standard keyword forms above,

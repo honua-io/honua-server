@@ -74,6 +74,13 @@ namespace Honua.Core.Features.AnalysisContent;
 [JsonSerializable(typeof(ImmutableDictionary<string, object?>))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(DateOnly))]
+[JsonSerializable(typeof(TimeOnly))]
+[JsonSerializable(typeof(DateTime))]
+[JsonSerializable(typeof(TimeSpan))]
+[JsonSerializable(typeof(decimal))]
+[JsonSerializable(typeof(Guid))]
+[JsonSerializable(typeof(byte[]))]
 public sealed partial class AnalysisContentJsonContext : JsonSerializerContext
 {
 }

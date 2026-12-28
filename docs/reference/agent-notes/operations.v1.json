@@ -1,0 +1,4293 @@
+[
+  {
+    "caveats": [
+      "2 experimental catalog entry/entries; check runtime capability discovery."
+    ],
+    "declared_capabilities": [
+      "admin.control-plane",
+      "protocol:admin-api"
+    ],
+    "id": "admin.control-plane",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "admin.control-plane",
+      "category": "ControlPlane",
+      "edition": "Community",
+      "entry_count": 439,
+      "maturity_experimental": 2,
+      "maturity_implemented": 437,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/admin/control-plane/agents",
+      "metadata": "/api/v1/capabilities/admin/control-plane/agents"
+    },
+    "title": "Admin Control Plane"
+  },
+  {
+    "caveats": [
+      "Capability status: internal."
+    ],
+    "declared_capabilities": [
+      "admin.multi-tenancy"
+    ],
+    "id": "admin.multi-tenancy",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "admin.multi-tenancy",
+      "category": "Internal",
+      "edition": "Enterprise",
+      "entry_count": 7,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "internal"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/admin/multi-tenancy/agents",
+      "metadata": "/api/v1/capabilities/admin/multi-tenancy/agents"
+    },
+    "title": "Multi-Tenant Operation"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "ai.agent-operations"
+    ],
+    "id": "ai.agent-operations",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "ai.agent-operations",
+      "category": "AI",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/ai/agent-operations/agents",
+      "metadata": "/api/v1/capabilities/ai/agent-operations/agents"
+    },
+    "title": "Agent Operations (Validation Layer)"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "ai.approval-workflows"
+    ],
+    "id": "ai.approval-workflows",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "ai.approval-workflows",
+      "category": "AI",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/ai/approval-workflows/agents",
+      "metadata": "/api/v1/capabilities/ai/approval-workflows/agents"
+    },
+    "title": "Agent Approval Workflows"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "ai.mcp-discovery"
+    ],
+    "id": "ai.mcp-discovery",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "ai.mcp-discovery",
+      "category": "AI",
+      "edition": "Community",
+      "entry_count": 4,
+      "maturity_experimental": 0,
+      "maturity_implemented": 4,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/ai/mcp-discovery/agents",
+      "metadata": "/api/v1/capabilities/ai/mcp-discovery/agents"
+    },
+    "title": "MCP Discovery & Query"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "ai.spec-apply"
+    ],
+    "id": "ai.spec-apply",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "ai.spec-apply",
+      "category": "AI",
+      "edition": "Pro",
+      "entry_count": 1,
+      "maturity_experimental": 0,
+      "maturity_implemented": 1,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/ai/spec-apply/agents",
+      "metadata": "/api/v1/capabilities/ai/spec-apply/agents"
+    },
+    "title": "Spec Apply Execution"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "ai.spec-artifacts"
+    ],
+    "id": "ai.spec-artifacts",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "ai.spec-artifacts",
+      "category": "AI",
+      "edition": "Community",
+      "entry_count": 4,
+      "maturity_experimental": 0,
+      "maturity_implemented": 4,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/ai/spec-artifacts/agents",
+      "metadata": "/api/v1/capabilities/ai/spec-artifacts/agents"
+    },
+    "title": "Spec Artifact Retrieval"
+  },
+  {
+    "caveats": [
+      "Capability status: preview.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "alerts.dwell"
+    ],
+    "id": "alerts.dwell",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "alerts.dwell",
+      "category": "Alerts",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/alerts/dwell/agents",
+      "metadata": "/api/v1/capabilities/alerts/dwell/agents"
+    },
+    "title": "Dwell Trigger"
+  },
+  {
+    "caveats": [
+      "Capability status: preview.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "alerts.enter-exit"
+    ],
+    "id": "alerts.enter-exit",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "alerts.enter-exit",
+      "category": "Alerts",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/alerts/enter-exit/agents",
+      "metadata": "/api/v1/capabilities/alerts/enter-exit/agents"
+    },
+    "title": "Enter/Exit Geofence Triggers"
+  },
+  {
+    "caveats": [
+      "Capability status: preview."
+    ],
+    "declared_capabilities": [
+      "alerts.evaluation"
+    ],
+    "id": "alerts.evaluation",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "alerts.evaluation",
+      "category": "Alerts",
+      "edition": "Pro",
+      "entry_count": 18,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/alerts/evaluation/agents",
+      "metadata": "/api/v1/capabilities/alerts/evaluation/agents"
+    },
+    "title": "Alert Evaluation Engine"
+  },
+  {
+    "caveats": [
+      "Capability status: preview.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "alerts.threshold"
+    ],
+    "id": "alerts.threshold",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "alerts.threshold",
+      "category": "Alerts",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/alerts/threshold/agents",
+      "metadata": "/api/v1/capabilities/alerts/threshold/agents"
+    },
+    "title": "Threshold Trigger"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "analytics.buffer-aggregate"
+    ],
+    "id": "analytics.buffer-aggregate",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "analytics.buffer-aggregate",
+      "category": "Analytics",
+      "edition": "Pro",
+      "entry_count": 1,
+      "maturity_experimental": 0,
+      "maturity_implemented": 1,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/analytics/buffer-aggregate/agents",
+      "metadata": "/api/v1/capabilities/analytics/buffer-aggregate/agents"
+    },
+    "title": "Buffer Aggregate"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "analytics.clustering"
+    ],
+    "id": "analytics.clustering",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "analytics.clustering",
+      "category": "Analytics",
+      "edition": "Pro",
+      "entry_count": 1,
+      "maturity_experimental": 0,
+      "maturity_implemented": 1,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/analytics/clustering/agents",
+      "metadata": "/api/v1/capabilities/analytics/clustering/agents"
+    },
+    "title": "Spatial Clustering"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "analytics.content"
+    ],
+    "id": "analytics.content",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "analytics.content",
+      "category": "Analytics",
+      "edition": "Community",
+      "entry_count": 13,
+      "maturity_experimental": 0,
+      "maturity_implemented": 13,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/analytics/content/agents",
+      "metadata": "/api/v1/capabilities/analytics/content/agents"
+    },
+    "title": "Analysis Artifact Content"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "analytics.density"
+    ],
+    "id": "analytics.density",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "analytics.density",
+      "category": "Analytics",
+      "edition": "Pro",
+      "entry_count": 1,
+      "maturity_experimental": 0,
+      "maturity_implemented": 1,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/analytics/density/agents",
+      "metadata": "/api/v1/capabilities/analytics/density/agents"
+    },
+    "title": "Density Binning"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "analytics.h3"
+    ],
+    "id": "analytics.h3",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "analytics.h3",
+      "category": "Analytics",
+      "edition": "Pro",
+      "entry_count": 4,
+      "maturity_experimental": 0,
+      "maturity_implemented": 4,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/analytics/h3/agents",
+      "metadata": "/api/v1/capabilities/analytics/h3/agents"
+    },
+    "title": "H3 Aggregation"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "analytics.line-of-sight"
+    ],
+    "id": "analytics.line-of-sight",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "analytics.line-of-sight",
+      "category": "Analytics",
+      "edition": "Pro",
+      "entry_count": 1,
+      "maturity_experimental": 0,
+      "maturity_implemented": 1,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/analytics/line-of-sight/agents",
+      "metadata": "/api/v1/capabilities/analytics/line-of-sight/agents"
+    },
+    "title": "Line of Sight"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "analytics.reporting"
+    ],
+    "id": "analytics.reporting",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "analytics.reporting",
+      "category": "Analytics",
+      "edition": "Community",
+      "entry_count": 2,
+      "maturity_experimental": 0,
+      "maturity_implemented": 2,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/analytics/reporting/agents",
+      "metadata": "/api/v1/capabilities/analytics/reporting/agents"
+    },
+    "title": "Analysis Reporting"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "analytics.slice"
+    ],
+    "id": "analytics.slice",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "analytics.slice",
+      "category": "Analytics",
+      "edition": "Pro",
+      "entry_count": 1,
+      "maturity_experimental": 0,
+      "maturity_implemented": 1,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/analytics/slice/agents",
+      "metadata": "/api/v1/capabilities/analytics/slice/agents"
+    },
+    "title": "Slice / Cross-Section Analysis"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "analytics.spatial-join"
+    ],
+    "id": "analytics.spatial-join",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "analytics.spatial-join",
+      "category": "Analytics",
+      "edition": "Pro",
+      "entry_count": 1,
+      "maturity_experimental": 0,
+      "maturity_implemented": 1,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/analytics/spatial-join/agents",
+      "metadata": "/api/v1/capabilities/analytics/spatial-join/agents"
+    },
+    "title": "Spatial Join"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "analytics.sun-shadow"
+    ],
+    "id": "analytics.sun-shadow",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "analytics.sun-shadow",
+      "category": "Analytics",
+      "edition": "Pro",
+      "entry_count": 1,
+      "maturity_experimental": 0,
+      "maturity_implemented": 1,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/analytics/sun-shadow/agents",
+      "metadata": "/api/v1/capabilities/analytics/sun-shadow/agents"
+    },
+    "title": "Sun/Shadow Analysis"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "analytics.viewshed"
+    ],
+    "id": "analytics.viewshed",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "analytics.viewshed",
+      "category": "Analytics",
+      "edition": "Pro",
+      "entry_count": 1,
+      "maturity_experimental": 0,
+      "maturity_implemented": 1,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/analytics/viewshed/agents",
+      "metadata": "/api/v1/capabilities/analytics/viewshed/agents"
+    },
+    "title": "Viewshed"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "caching.output-cache"
+    ],
+    "id": "caching.output-cache",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "caching.output-cache",
+      "category": "Caching",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/caching/output-cache/agents",
+      "metadata": "/api/v1/capabilities/caching/output-cache/agents"
+    },
+    "title": "Output Caching"
+  },
+  {
+    "caveats": [
+      "Capability status: preview.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "channels.aws-sns"
+    ],
+    "id": "channels.aws-sns",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "channels.aws-sns",
+      "category": "Channels",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/channels/aws-sns/agents",
+      "metadata": "/api/v1/capabilities/channels/aws-sns/agents"
+    },
+    "title": "AWS SNS Delivery"
+  },
+  {
+    "caveats": [
+      "Capability status: preview.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "channels.azure-eventgrid"
+    ],
+    "id": "channels.azure-eventgrid",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "channels.azure-eventgrid",
+      "category": "Channels",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/channels/azure-eventgrid/agents",
+      "metadata": "/api/v1/capabilities/channels/azure-eventgrid/agents"
+    },
+    "title": "Azure Event Grid Delivery"
+  },
+  {
+    "caveats": [
+      "Capability status: preview.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "channels.digest"
+    ],
+    "id": "channels.digest",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "channels.digest",
+      "category": "Channels",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/channels/digest/agents",
+      "metadata": "/api/v1/capabilities/channels/digest/agents"
+    },
+    "title": "Digest Delivery"
+  },
+  {
+    "caveats": [
+      "Capability status: preview.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "channels.email"
+    ],
+    "id": "channels.email",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "channels.email",
+      "category": "Channels",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/channels/email/agents",
+      "metadata": "/api/v1/capabilities/channels/email/agents"
+    },
+    "title": "Email Delivery"
+  },
+  {
+    "caveats": [
+      "Capability status: preview.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "channels.slack"
+    ],
+    "id": "channels.slack",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "channels.slack",
+      "category": "Channels",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/channels/slack/agents",
+      "metadata": "/api/v1/capabilities/channels/slack/agents"
+    },
+    "title": "Slack Delivery"
+  },
+  {
+    "caveats": [
+      "Capability status: preview.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "channels.teams"
+    ],
+    "id": "channels.teams",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "channels.teams",
+      "category": "Channels",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/channels/teams/agents",
+      "metadata": "/api/v1/capabilities/channels/teams/agents"
+    },
+    "title": "Microsoft Teams Delivery"
+  },
+  {
+    "caveats": [
+      "Capability status: preview.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "channels.webhook"
+    ],
+    "id": "channels.webhook",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "channels.webhook",
+      "category": "Channels",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/channels/webhook/agents",
+      "metadata": "/api/v1/capabilities/channels/webhook/agents"
+    },
+    "title": "Webhook Delivery"
+  },
+  {
+    "caveats": [
+      "3 experimental catalog entry/entries; check runtime capability discovery.",
+      "Capability status: experimental."
+    ],
+    "declared_capabilities": [
+      "collaboration.map-sessions"
+    ],
+    "id": "collaboration.map-sessions",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "collaboration.map-sessions",
+      "category": "Collaboration",
+      "edition": "Community",
+      "entry_count": 3,
+      "maturity_experimental": 3,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/collaboration/map-sessions/agents",
+      "metadata": "/api/v1/capabilities/collaboration/map-sessions/agents"
+    },
+    "title": "Map Collaboration Sessions"
+  },
+  {
+    "caveats": [
+      "2 experimental catalog entry/entries; check runtime capability discovery."
+    ],
+    "declared_capabilities": [
+      "demo.showcase"
+    ],
+    "id": "demo.showcase",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "demo.showcase",
+      "category": "Demo",
+      "edition": "Community",
+      "entry_count": 2,
+      "maturity_experimental": 2,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/demo/showcase/agents",
+      "metadata": "/api/v1/capabilities/demo/showcase/agents"
+    },
+    "title": "Demo Showcase Surfaces"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "discovery.capability-manifest"
+    ],
+    "id": "discovery.capability-manifest",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "discovery.capability-manifest",
+      "category": "Discovery",
+      "edition": "Community",
+      "entry_count": 2,
+      "maturity_experimental": 0,
+      "maturity_implemented": 2,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/discovery/capability-manifest/agents",
+      "metadata": "/api/v1/capabilities/discovery/capability-manifest/agents"
+    },
+    "title": "Capability Manifest"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "dr.backup-automation"
+    ],
+    "id": "dr.backup-automation",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "dr.backup-automation",
+      "category": "DisasterRecovery",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/dr/backup-automation/agents",
+      "metadata": "/api/v1/capabilities/dr/backup-automation/agents"
+    },
+    "title": "Backup Automation"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "dr.cache-backup"
+    ],
+    "id": "dr.cache-backup",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "dr.cache-backup",
+      "category": "DisasterRecovery",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/dr/cache-backup/agents",
+      "metadata": "/api/v1/capabilities/dr/cache-backup/agents"
+    },
+    "title": "Cache State Backup"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "dr.failover"
+    ],
+    "id": "dr.failover",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "dr.failover",
+      "category": "DisasterRecovery",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/dr/failover/agents",
+      "metadata": "/api/v1/capabilities/dr/failover/agents"
+    },
+    "title": "Failover Playbooks"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "dr.rto-rpo-reporting"
+    ],
+    "id": "dr.rto-rpo-reporting",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "dr.rto-rpo-reporting",
+      "category": "DisasterRecovery",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/dr/rto-rpo-reporting/agents",
+      "metadata": "/api/v1/capabilities/dr/rto-rpo-reporting/agents"
+    },
+    "title": "RTO/RPO Reporting"
+  },
+  {
+    "caveats": [
+      "23 experimental catalog entry/entries; check runtime capability discovery.",
+      "Capability status: experimental."
+    ],
+    "declared_capabilities": [
+      "editing.branch-versioning"
+    ],
+    "id": "editing.branch-versioning",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "editing.branch-versioning",
+      "category": "Editing",
+      "edition": "Pro",
+      "entry_count": 23,
+      "maturity_experimental": 23,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/editing/branch-versioning/agents",
+      "metadata": "/api/v1/capabilities/editing/branch-versioning/agents"
+    },
+    "title": "Branch Versioning"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "editing.featureserver-edits"
+    ],
+    "id": "editing.featureserver-edits",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "editing.featureserver-edits",
+      "category": "Editing",
+      "edition": "Pro",
+      "entry_count": 6,
+      "maturity_experimental": 0,
+      "maturity_implemented": 6,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/editing/featureserver-edits/agents",
+      "metadata": "/api/v1/capabilities/editing/featureserver-edits/agents"
+    },
+    "title": "FeatureServer Editing"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "enrichment.datasets"
+    ],
+    "id": "enrichment.datasets",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "enrichment.datasets",
+      "category": "Enrichment",
+      "edition": "Pro",
+      "entry_count": 7,
+      "maturity_experimental": 0,
+      "maturity_implemented": 7,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/enrichment/datasets/agents",
+      "metadata": "/api/v1/capabilities/enrichment/datasets/agents"
+    },
+    "title": "Data Enrichment Datasets"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "fieldops.forms"
+    ],
+    "id": "fieldops.forms",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "fieldops.forms",
+      "category": "FieldOps",
+      "edition": "Community",
+      "entry_count": 39,
+      "maturity_experimental": 0,
+      "maturity_implemented": 39,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/fieldops/forms/agents",
+      "metadata": "/api/v1/capabilities/fieldops/forms/agents"
+    },
+    "title": "Field Collection Forms"
+  },
+  {
+    "caveats": [
+      "Capability status: preview."
+    ],
+    "declared_capabilities": [
+      "fieldops.offline-sync"
+    ],
+    "id": "fieldops.offline-sync",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "fieldops.offline-sync",
+      "category": "FieldOps",
+      "edition": "Pro",
+      "entry_count": 20,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/fieldops/offline-sync/agents",
+      "metadata": "/api/v1/capabilities/fieldops/offline-sync/agents"
+    },
+    "title": "Offline/Field Sync"
+  },
+  {
+    "caveats": [
+      "Capability status: live.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "format.geoarrow"
+    ],
+    "id": "format.geoarrow",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "format.geoarrow",
+      "category": "Format",
+      "edition": "Community",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "live"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/format/geoarrow/agents",
+      "metadata": "/api/v1/capabilities/format/geoarrow/agents"
+    },
+    "title": "GeoArrow Response Format"
+  },
+  {
+    "caveats": [
+      "Capability status: live.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "format.geoparquet"
+    ],
+    "id": "format.geoparquet",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "format.geoparquet",
+      "category": "Format",
+      "edition": "Community",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "live"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/format/geoparquet/agents",
+      "metadata": "/api/v1/capabilities/format/geoparquet/agents"
+    },
+    "title": "GeoParquet Format"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "geocoding.batch"
+    ],
+    "id": "geocoding.batch",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "geocoding.batch",
+      "category": "Geocoding",
+      "edition": "Enterprise",
+      "entry_count": 4,
+      "maturity_experimental": 0,
+      "maturity_implemented": 4,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/geocoding/batch/agents",
+      "metadata": "/api/v1/capabilities/geocoding/batch/agents"
+    },
+    "title": "Batch Geocoding"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "geocoding.failover"
+    ],
+    "id": "geocoding.failover",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "geocoding.failover",
+      "category": "Geocoding",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/geocoding/failover/agents",
+      "metadata": "/api/v1/capabilities/geocoding/failover/agents"
+    },
+    "title": "Provider Failover"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "geocoding.forward"
+    ],
+    "id": "geocoding.forward",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "geocoding.forward",
+      "category": "Geocoding",
+      "edition": "Community",
+      "entry_count": 12,
+      "maturity_experimental": 0,
+      "maturity_implemented": 12,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/geocoding/forward/agents",
+      "metadata": "/api/v1/capabilities/geocoding/forward/agents"
+    },
+    "title": "Forward Geocoding"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "geocoding.reverse"
+    ],
+    "id": "geocoding.reverse",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "geocoding.reverse",
+      "category": "Geocoding",
+      "edition": "Community",
+      "entry_count": 4,
+      "maturity_experimental": 0,
+      "maturity_implemented": 4,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/geocoding/reverse/agents",
+      "metadata": "/api/v1/capabilities/geocoding/reverse/agents"
+    },
+    "title": "Reverse Geocoding"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "gp.gpu-packs"
+    ],
+    "id": "gp.gpu-packs",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "gp.gpu-packs",
+      "category": "Analytics",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/gp/gpu-packs/agents",
+      "metadata": "/api/v1/capabilities/gp/gpu-packs/agents"
+    },
+    "title": "Managed GPU Geoprocessing Packs"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "identity.claims-mapping"
+    ],
+    "id": "identity.claims-mapping",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "identity.claims-mapping",
+      "category": "Identity",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/identity/claims-mapping/agents",
+      "metadata": "/api/v1/capabilities/identity/claims-mapping/agents"
+    },
+    "title": "Claims Mapping"
+  },
+  {
+    "caveats": [
+      "13 experimental catalog entry/entries; check runtime capability discovery.",
+      "Capability status: experimental."
+    ],
+    "declared_capabilities": [
+      "identity.mtls-client-certificate"
+    ],
+    "id": "identity.mtls-client-certificate",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "identity.mtls-client-certificate",
+      "category": "Identity",
+      "edition": "Enterprise",
+      "entry_count": 13,
+      "maturity_experimental": 13,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/identity/mtls-client-certificate/agents",
+      "metadata": "/api/v1/capabilities/identity/mtls-client-certificate/agents"
+    },
+    "title": "mTLS Client-Certificate Authentication"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "identity.oidc"
+    ],
+    "id": "identity.oidc",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "identity.oidc",
+      "category": "Identity",
+      "edition": "Pro",
+      "entry_count": 9,
+      "maturity_experimental": 0,
+      "maturity_implemented": 9,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/identity/oidc/agents",
+      "metadata": "/api/v1/capabilities/identity/oidc/agents"
+    },
+    "title": "OIDC Authentication"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "identity.oidc-multi-provider"
+    ],
+    "id": "identity.oidc-multi-provider",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "identity.oidc-multi-provider",
+      "category": "Identity",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/identity/oidc-multi-provider/agents",
+      "metadata": "/api/v1/capabilities/identity/oidc-multi-provider/agents"
+    },
+    "title": "OIDC Multi-Provider SSO"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "identity.portal-sharing"
+    ],
+    "id": "identity.portal-sharing",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "identity.portal-sharing",
+      "category": "Identity",
+      "edition": "Community",
+      "entry_count": 25,
+      "maturity_experimental": 0,
+      "maturity_implemented": 25,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/identity/portal-sharing/agents",
+      "metadata": "/api/v1/capabilities/identity/portal-sharing/agents"
+    },
+    "title": "Portal Sharing Read Surface"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "identity.portal-token"
+    ],
+    "id": "identity.portal-token",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "identity.portal-token",
+      "category": "Identity",
+      "edition": "Community",
+      "entry_count": 2,
+      "maturity_experimental": 0,
+      "maturity_implemented": 2,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/identity/portal-token/agents",
+      "metadata": "/api/v1/capabilities/identity/portal-token/agents"
+    },
+    "title": "Portal Token Issuance"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "identity.saml"
+    ],
+    "id": "identity.saml",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "identity.saml",
+      "category": "Identity",
+      "edition": "Enterprise",
+      "entry_count": 4,
+      "maturity_experimental": 0,
+      "maturity_implemented": 4,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/identity/saml/agents",
+      "metadata": "/api/v1/capabilities/identity/saml/agents"
+    },
+    "title": "SAML 2.0 Authentication"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "identity.scim"
+    ],
+    "id": "identity.scim",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "identity.scim",
+      "category": "Identity",
+      "edition": "Enterprise",
+      "entry_count": 17,
+      "maturity_experimental": 0,
+      "maturity_implemented": 17,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/identity/scim/agents",
+      "metadata": "/api/v1/capabilities/identity/scim/agents"
+    },
+    "title": "SCIM 2.0 Provisioning"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "import.file"
+    ],
+    "id": "import.file",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "import.file",
+      "category": "Import",
+      "edition": "Community",
+      "entry_count": 90,
+      "maturity_experimental": 0,
+      "maturity_implemented": 90,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/import/file/agents",
+      "metadata": "/api/v1/capabilities/import/file/agents"
+    },
+    "title": "File Import"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "import.geoserver"
+    ],
+    "id": "import.geoserver",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "import.geoserver",
+      "category": "Import",
+      "edition": "Enterprise",
+      "entry_count": 5,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/import/geoserver/agents",
+      "metadata": "/api/v1/capabilities/import/geoserver/agents"
+    },
+    "title": "GeoServer Import"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "import.geoservices"
+    ],
+    "id": "import.geoservices",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "import.geoservices",
+      "category": "Import",
+      "edition": "Enterprise",
+      "entry_count": 10,
+      "maturity_experimental": 0,
+      "maturity_implemented": 10,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/import/geoservices/agents",
+      "metadata": "/api/v1/capabilities/import/geoservices/agents"
+    },
+    "title": "GeoServices Import"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "jobs.durable-runtime"
+    ],
+    "id": "jobs.durable-runtime",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "jobs.durable-runtime",
+      "category": "Jobs",
+      "edition": "Community",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/jobs/durable-runtime/agents",
+      "metadata": "/api/v1/capabilities/jobs/durable-runtime/agents"
+    },
+    "title": "Durable Job Runtime"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "operations.proposals"
+    ],
+    "id": "operations.proposals",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "operations.proposals",
+      "category": "ControlPlane",
+      "edition": "Community",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/operations/proposals/agents",
+      "metadata": "/api/v1/capabilities/operations/proposals/agents"
+    },
+    "title": "Governed Operation Proposals"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "ops.health"
+    ],
+    "id": "ops.health",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "ops.health",
+      "category": "Ops",
+      "edition": "Community",
+      "entry_count": 22,
+      "maturity_experimental": 0,
+      "maturity_implemented": 22,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/ops/health/agents",
+      "metadata": "/api/v1/capabilities/ops/health/agents"
+    },
+    "title": "Health Checks"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "ops.observability"
+    ],
+    "id": "ops.observability",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "ops.observability",
+      "category": "Ops",
+      "edition": "Community",
+      "entry_count": 16,
+      "maturity_experimental": 0,
+      "maturity_implemented": 16,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/ops/observability/agents",
+      "metadata": "/api/v1/capabilities/ops/observability/agents"
+    },
+    "title": "Observability"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "plugin.sdk"
+    ],
+    "id": "plugin.sdk",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "plugin.sdk",
+      "category": "Extensibility",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/plugin/sdk/agents",
+      "metadata": "/api/v1/capabilities/plugin/sdk/agents"
+    },
+    "title": "Plugin/Extension SDK"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "printing.layout-templates"
+    ],
+    "id": "printing.layout-templates",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "printing.layout-templates",
+      "category": "Printing",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/printing/layout-templates/agents",
+      "metadata": "/api/v1/capabilities/printing/layout-templates/agents"
+    },
+    "title": "Print Layout Templates"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "printing.pdf-output"
+    ],
+    "id": "printing.pdf-output",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "printing.pdf-output",
+      "category": "Printing",
+      "edition": "Pro",
+      "entry_count": 13,
+      "maturity_experimental": 0,
+      "maturity_implemented": 13,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/printing/pdf-output/agents",
+      "metadata": "/api/v1/capabilities/printing/pdf-output/agents"
+    },
+    "title": "PDF Print Output"
+  },
+  {
+    "caveats": [
+      "Capability status: preview."
+    ],
+    "declared_capabilities": [
+      "process.geoprocessing"
+    ],
+    "id": "process.geoprocessing",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "process.geoprocessing",
+      "category": "Process",
+      "edition": "Community",
+      "entry_count": 21,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/process/geoprocessing/agents",
+      "metadata": "/api/v1/capabilities/process/geoprocessing/agents"
+    },
+    "title": "Geoprocessing Task Execution"
+  },
+  {
+    "caveats": [
+      "Capability status: preview."
+    ],
+    "declared_capabilities": [
+      "process.ogc-api-processes"
+    ],
+    "id": "process.ogc-api-processes",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "process.ogc-api-processes",
+      "category": "Process",
+      "edition": "Community",
+      "entry_count": 10,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/process/ogc-api-processes/agents",
+      "metadata": "/api/v1/capabilities/process/ogc-api-processes/agents"
+    },
+    "title": "OGC API Processes"
+  },
+  {
+    "caveats": [
+      "Capability status: experimental.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "provider.databricks"
+    ],
+    "id": "provider.databricks",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "provider.databricks",
+      "category": "DataProviders",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/provider/databricks/agents",
+      "metadata": "/api/v1/capabilities/provider/databricks/agents"
+    },
+    "title": "Databricks SQL Provider"
+  },
+  {
+    "caveats": [
+      "Capability status: experimental.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "provider.redshift"
+    ],
+    "id": "provider.redshift",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "provider.redshift",
+      "category": "DataProviders",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/provider/redshift/agents",
+      "metadata": "/api/v1/capabilities/provider/redshift/agents"
+    },
+    "title": "Amazon Redshift Provider"
+  },
+  {
+    "caveats": [
+      "Capability status: experimental.",
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "provider.snowflake"
+    ],
+    "id": "provider.snowflake",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "provider.snowflake",
+      "category": "DataProviders",
+      "edition": "Enterprise",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/provider/snowflake/agents",
+      "metadata": "/api/v1/capabilities/provider/snowflake/agents"
+    },
+    "title": "Snowflake Provider"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "raster.cloud-cog-serving"
+    ],
+    "id": "raster.cloud-cog-serving",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "raster.cloud-cog-serving",
+      "category": "Raster",
+      "edition": "Pro",
+      "entry_count": 11,
+      "maturity_experimental": 0,
+      "maturity_implemented": 11,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/raster/cloud-cog-serving/agents",
+      "metadata": "/api/v1/capabilities/raster/cloud-cog-serving/agents"
+    },
+    "title": "COG Serving"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "raster.cloud-storage-config"
+    ],
+    "id": "raster.cloud-storage-config",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "raster.cloud-storage-config",
+      "category": "Raster",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/raster/cloud-storage-config/agents",
+      "metadata": "/api/v1/capabilities/raster/cloud-storage-config/agents"
+    },
+    "title": "Cloud Storage Configuration"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "raster.multidim-coverage"
+    ],
+    "id": "raster.multidim-coverage",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "raster.multidim-coverage",
+      "category": "Raster",
+      "edition": "Pro",
+      "entry_count": 14,
+      "maturity_experimental": 0,
+      "maturity_implemented": 14,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/raster/multidim-coverage/agents",
+      "metadata": "/api/v1/capabilities/raster/multidim-coverage/agents"
+    },
+    "title": "Multidimensional Coverage (NetCDF/HDF5/Zarr)"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "raster.temporal-mosaic"
+    ],
+    "id": "raster.temporal-mosaic",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "raster.temporal-mosaic",
+      "category": "Raster",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/raster/temporal-mosaic/agents",
+      "metadata": "/api/v1/capabilities/raster/temporal-mosaic/agents"
+    },
+    "title": "Temporal Raster Mosaic"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:terrain-rgb",
+      "raster.terrain-rgb"
+    ],
+    "id": "raster.terrain-rgb",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "raster.terrain-rgb",
+      "category": "Raster",
+      "edition": "Community",
+      "entry_count": 2,
+      "maturity_experimental": 0,
+      "maturity_implemented": 2,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/raster/terrain-rgb/agents",
+      "metadata": "/api/v1/capabilities/raster/terrain-rgb/agents"
+    },
+    "title": "Terrain-RGB Tiles"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "routing.solve"
+    ],
+    "id": "routing.solve",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "routing.solve",
+      "category": "Routing",
+      "edition": "Pro",
+      "entry_count": 34,
+      "maturity_experimental": 0,
+      "maturity_implemented": 34,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/routing/solve/agents",
+      "metadata": "/api/v1/capabilities/routing/solve/agents"
+    },
+    "title": "Network Routing"
+  },
+  {
+    "caveats": [
+      "1 experimental catalog entry/entries; check runtime capability discovery.",
+      "Capability status: experimental."
+    ],
+    "declared_capabilities": [
+      "scene.bim-ingest"
+    ],
+    "id": "scene.bim-ingest",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "scene.bim-ingest",
+      "category": "Scene",
+      "edition": "Enterprise",
+      "entry_count": 1,
+      "maturity_experimental": 1,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/scene/bim-ingest/agents",
+      "metadata": "/api/v1/capabilities/scene/bim-ingest/agents"
+    },
+    "title": "CityGML/BIM Scene Ingest"
+  },
+  {
+    "caveats": [
+      "Capability status: experimental."
+    ],
+    "declared_capabilities": [
+      "scene.catalog"
+    ],
+    "id": "scene.catalog",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "scene.catalog",
+      "category": "Scene",
+      "edition": "Community",
+      "entry_count": 9,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/scene/catalog/agents",
+      "metadata": "/api/v1/capabilities/scene/catalog/agents"
+    },
+    "title": "Scene Catalog"
+  },
+  {
+    "caveats": [
+      "1 experimental catalog entry/entries; check runtime capability discovery.",
+      "Capability status: experimental."
+    ],
+    "declared_capabilities": [
+      "scene.pointcloud-ingest"
+    ],
+    "id": "scene.pointcloud-ingest",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "scene.pointcloud-ingest",
+      "category": "Scene",
+      "edition": "Enterprise",
+      "entry_count": 1,
+      "maturity_experimental": 1,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/scene/pointcloud-ingest/agents",
+      "metadata": "/api/v1/capabilities/scene/pointcloud-ingest/agents"
+    },
+    "title": "Point Cloud Scene Ingest"
+  },
+  {
+    "caveats": [
+      "5 experimental catalog entry/entries; check runtime capability discovery.",
+      "Capability status: experimental."
+    ],
+    "declared_capabilities": [
+      "serve.3d-geovolumes"
+    ],
+    "id": "serve.3d-geovolumes",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.3d-geovolumes",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 5,
+      "maturity_experimental": 5,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/3d-geovolumes/agents",
+      "metadata": "/api/v1/capabilities/serve/3d-geovolumes/agents"
+    },
+    "title": "OGC API - 3D GeoVolumes"
+  },
+  {
+    "caveats": [
+      "17 experimental catalog entry/entries; check runtime capability discovery.",
+      "Capability status: experimental."
+    ],
+    "declared_capabilities": [
+      "serve.3d-tiles-scene"
+    ],
+    "id": "serve.3d-tiles-scene",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.3d-tiles-scene",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 17,
+      "maturity_experimental": 17,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/3d-tiles-scene/agents",
+      "metadata": "/api/v1/capabilities/serve/3d-tiles-scene/agents"
+    },
+    "title": "3D Tiles Scene Serving"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:elevation",
+      "serve.elevation"
+    ],
+    "id": "serve.elevation",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.elevation",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 2,
+      "maturity_experimental": 0,
+      "maturity_implemented": 2,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/elevation/agents",
+      "metadata": "/api/v1/capabilities/serve/elevation/agents"
+    },
+    "title": "Elevation Query"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:featureserver",
+      "serve.geoservices-featureserver"
+    ],
+    "id": "serve.geoservices-featureserver",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.geoservices-featureserver",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 50,
+      "maturity_experimental": 0,
+      "maturity_implemented": 50,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/geoservices-featureserver/agents",
+      "metadata": "/api/v1/capabilities/serve/geoservices-featureserver/agents"
+    },
+    "title": "FeatureServer Query"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:geocode-server",
+      "serve.geoservices-geocodeserver"
+    ],
+    "id": "serve.geoservices-geocodeserver",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.geoservices-geocodeserver",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 4,
+      "maturity_experimental": 0,
+      "maturity_implemented": 4,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/geoservices-geocodeserver/agents",
+      "metadata": "/api/v1/capabilities/serve/geoservices-geocodeserver/agents"
+    },
+    "title": "GeocodeServer Discovery"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:geometry-service",
+      "serve.geoservices-geometry-service"
+    ],
+    "id": "serve.geoservices-geometry-service",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.geoservices-geometry-service",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 48,
+      "maturity_experimental": 0,
+      "maturity_implemented": 48,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/geoservices-geometry-service/agents",
+      "metadata": "/api/v1/capabilities/serve/geoservices-geometry-service/agents"
+    },
+    "title": "Geometry Service"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:image-server",
+      "serve.geoservices-imageserver"
+    ],
+    "id": "serve.geoservices-imageserver",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.geoservices-imageserver",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 143,
+      "maturity_experimental": 0,
+      "maturity_implemented": 139,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/geoservices-imageserver/agents",
+      "metadata": "/api/v1/capabilities/serve/geoservices-imageserver/agents"
+    },
+    "title": "ImageServer"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:mapserver",
+      "serve.geoservices-mapserver"
+    ],
+    "id": "serve.geoservices-mapserver",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.geoservices-mapserver",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 47,
+      "maturity_experimental": 0,
+      "maturity_implemented": 45,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/geoservices-mapserver/agents",
+      "metadata": "/api/v1/capabilities/serve/geoservices-mapserver/agents"
+    },
+    "title": "MapServer"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:geoservices-root",
+      "serve.geoservices-root"
+    ],
+    "id": "serve.geoservices-root",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.geoservices-root",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 21,
+      "maturity_experimental": 0,
+      "maturity_implemented": 21,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/geoservices-root/agents",
+      "metadata": "/api/v1/capabilities/serve/geoservices-root/agents"
+    },
+    "title": "GeoServices REST Root"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:vector-tile-server",
+      "serve.geoservices-vectortileserver"
+    ],
+    "id": "serve.geoservices-vectortileserver",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.geoservices-vectortileserver",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 8,
+      "maturity_experimental": 0,
+      "maturity_implemented": 8,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/geoservices-vectortileserver/agents",
+      "metadata": "/api/v1/capabilities/serve/geoservices-vectortileserver/agents"
+    },
+    "title": "VectorTileServer"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "serve.grpc"
+    ],
+    "id": "serve.grpc",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.grpc",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/grpc/agents",
+      "metadata": "/api/v1/capabilities/serve/grpc/agents"
+    },
+    "title": "gRPC (geospatial.v1)"
+  },
+  {
+    "caveats": [
+      "16 experimental catalog entry/entries; check runtime capability discovery.",
+      "Capability status: experimental."
+    ],
+    "declared_capabilities": [
+      "protocol:i3s",
+      "serve.i3s-scene"
+    ],
+    "id": "serve.i3s-scene",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.i3s-scene",
+      "category": "Serve",
+      "edition": "Enterprise",
+      "entry_count": 16,
+      "maturity_experimental": 16,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/i3s-scene/agents",
+      "metadata": "/api/v1/capabilities/serve/i3s-scene/agents"
+    },
+    "title": "I3S Scene Serving"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:odata",
+      "serve.odata"
+    ],
+    "id": "serve.odata",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.odata",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 30,
+      "maturity_experimental": 0,
+      "maturity_implemented": 30,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/odata/agents",
+      "metadata": "/api/v1/capabilities/serve/odata/agents"
+    },
+    "title": "OData v4"
+  },
+  {
+    "caveats": [
+      "Capability status: preview."
+    ],
+    "declared_capabilities": [
+      "serve.ogc-api-coverages"
+    ],
+    "id": "serve.ogc-api-coverages",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.ogc-api-coverages",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 8,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/ogc-api-coverages/agents",
+      "metadata": "/api/v1/capabilities/serve/ogc-api-coverages/agents"
+    },
+    "title": "OGC API Coverages"
+  },
+  {
+    "caveats": [
+      "Capability status: preview."
+    ],
+    "declared_capabilities": [
+      "serve.ogc-api-edr"
+    ],
+    "id": "serve.ogc-api-edr",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.ogc-api-edr",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 7,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/ogc-api-edr/agents",
+      "metadata": "/api/v1/capabilities/serve/ogc-api-edr/agents"
+    },
+    "title": "OGC API - EDR"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "cite:OGC API Features 1.0",
+      "protocol:ogc-features",
+      "serve.ogc-api-features"
+    ],
+    "id": "serve.ogc-api-features",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.ogc-api-features",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 21,
+      "maturity_experimental": 0,
+      "maturity_implemented": 21,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/ogc-api-features/agents",
+      "metadata": "/api/v1/capabilities/serve/ogc-api-features/agents"
+    },
+    "title": "OGC API Features"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:ogc-maps",
+      "serve.ogc-api-maps"
+    ],
+    "id": "serve.ogc-api-maps",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.ogc-api-maps",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 12,
+      "maturity_experimental": 0,
+      "maturity_implemented": 12,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/ogc-api-maps/agents",
+      "metadata": "/api/v1/capabilities/serve/ogc-api-maps/agents"
+    },
+    "title": "OGC API Maps"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:ogc-api-records",
+      "serve.ogc-api-records"
+    ],
+    "id": "serve.ogc-api-records",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.ogc-api-records",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 7,
+      "maturity_experimental": 0,
+      "maturity_implemented": 7,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/ogc-api-records/agents",
+      "metadata": "/api/v1/capabilities/serve/ogc-api-records/agents"
+    },
+    "title": "OGC API Records"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "cite:OGC API Tiles 1.0",
+      "protocol:ogc-tiles",
+      "serve.ogc-api-tiles"
+    ],
+    "id": "serve.ogc-api-tiles",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.ogc-api-tiles",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 13,
+      "maturity_experimental": 0,
+      "maturity_implemented": 13,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/ogc-api-tiles/agents",
+      "metadata": "/api/v1/capabilities/serve/ogc-api-tiles/agents"
+    },
+    "title": "OGC API Tiles"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "cite:SensorThings API 1.0",
+      "serve.sensorthings"
+    ],
+    "id": "serve.sensorthings",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.sensorthings",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 64,
+      "maturity_experimental": 0,
+      "maturity_implemented": 64,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/sensorthings/agents",
+      "metadata": "/api/v1/capabilities/serve/sensorthings/agents"
+    },
+    "title": "OGC SensorThings API"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:stac",
+      "serve.stac"
+    ],
+    "id": "serve.stac",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.stac",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 11,
+      "maturity_experimental": 0,
+      "maturity_implemented": 11,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/stac/agents",
+      "metadata": "/api/v1/capabilities/serve/stac/agents"
+    },
+    "title": "STAC API"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:quantized-mesh",
+      "serve.terrain-quantized-mesh"
+    ],
+    "id": "serve.terrain-quantized-mesh",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.terrain-quantized-mesh",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 2,
+      "maturity_experimental": 0,
+      "maturity_implemented": 2,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/terrain-quantized-mesh/agents",
+      "metadata": "/api/v1/capabilities/serve/terrain-quantized-mesh/agents"
+    },
+    "title": "Quantized-Mesh Terrain"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "protocol:mvt",
+      "serve.vector-tiles"
+    ],
+    "id": "serve.vector-tiles",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.vector-tiles",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 12,
+      "maturity_experimental": 0,
+      "maturity_implemented": 12,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/vector-tiles/agents",
+      "metadata": "/api/v1/capabilities/serve/vector-tiles/agents"
+    },
+    "title": "Vector Tiles (MVT/TileJSON/PMTiles)"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "cite:WCS 2.0",
+      "protocol:wcs",
+      "serve.wcs"
+    ],
+    "id": "serve.wcs",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.wcs",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 2,
+      "maturity_experimental": 0,
+      "maturity_implemented": 2,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/wcs/agents",
+      "metadata": "/api/v1/capabilities/serve/wcs/agents"
+    },
+    "title": "WCS 2.0.1"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "cite:WFS 1.0",
+      "cite:WFS 1.1",
+      "cite:WFS 2.0",
+      "protocol:wfs",
+      "serve.wfs"
+    ],
+    "id": "serve.wfs",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.wfs",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 2,
+      "maturity_experimental": 0,
+      "maturity_implemented": 2,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/wfs/agents",
+      "metadata": "/api/v1/capabilities/serve/wfs/agents"
+    },
+    "title": "WFS 2.0"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "cite:WMS 1.3",
+      "protocol:wms",
+      "serve.wms"
+    ],
+    "id": "serve.wms",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.wms",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 2,
+      "maturity_experimental": 0,
+      "maturity_implemented": 2,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/wms/agents",
+      "metadata": "/api/v1/capabilities/serve/wms/agents"
+    },
+    "title": "WMS 1.3"
+  },
+  {
+    "caveats": [
+      "Capability status: preview."
+    ],
+    "declared_capabilities": [
+      "cite:WMTS 1.0",
+      "protocol:wmts",
+      "serve.wmts"
+    ],
+    "id": "serve.wmts",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.wmts",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 2,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/wmts/agents",
+      "metadata": "/api/v1/capabilities/serve/wmts/agents"
+    },
+    "title": "WMTS 1.0"
+  },
+  {
+    "caveats": [
+      "Capability status: preview."
+    ],
+    "declared_capabilities": [
+      "cite:WPS 2.0",
+      "serve.wps"
+    ],
+    "id": "serve.wps",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "serve.wps",
+      "category": "Serve",
+      "edition": "Community",
+      "entry_count": 3,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": "preview"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/serve/wps/agents",
+      "metadata": "/api/v1/capabilities/serve/wps/agents"
+    },
+    "title": "WPS 2.0"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "staticmap.high-dpi"
+    ],
+    "id": "staticmap.high-dpi",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "staticmap.high-dpi",
+      "category": "StaticMap",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/staticmap/high-dpi/agents",
+      "metadata": "/api/v1/capabilities/staticmap/high-dpi/agents"
+    },
+    "title": "High-DPI Static Maps"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "staticmap.large-dimensions"
+    ],
+    "id": "staticmap.large-dimensions",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "staticmap.large-dimensions",
+      "category": "StaticMap",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/staticmap/large-dimensions/agents",
+      "metadata": "/api/v1/capabilities/staticmap/large-dimensions/agents"
+    },
+    "title": "Large Static Maps"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "staticmap.rich-overlays"
+    ],
+    "id": "staticmap.rich-overlays",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "staticmap.rich-overlays",
+      "category": "StaticMap",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/staticmap/rich-overlays/agents",
+      "metadata": "/api/v1/capabilities/staticmap/rich-overlays/agents"
+    },
+    "title": "Rich Static Map Overlays"
+  },
+  {
+    "caveats": [
+      "7 experimental catalog entry/entries; check runtime capability discovery.",
+      "Capability status: experimental."
+    ],
+    "declared_capabilities": [
+      "streaming.feature-subscriptions"
+    ],
+    "id": "streaming.feature-subscriptions",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "streaming.feature-subscriptions",
+      "category": "Streaming",
+      "edition": "Pro",
+      "entry_count": 7,
+      "maturity_experimental": 7,
+      "maturity_implemented": 0,
+      "status": "experimental"
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/streaming/feature-subscriptions/agents",
+      "metadata": "/api/v1/capabilities/streaming/feature-subscriptions/agents"
+    },
+    "title": "Real-Time Feature Streams"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "styling.auto-suggest"
+    ],
+    "id": "styling.auto-suggest",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "styling.auto-suggest",
+      "category": "Styling",
+      "edition": "Pro",
+      "entry_count": 2,
+      "maturity_experimental": 0,
+      "maturity_implemented": 2,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/styling/auto-suggest/agents",
+      "metadata": "/api/v1/capabilities/styling/auto-suggest/agents"
+    },
+    "title": "Auto-Cartographic Styling"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "styling.defaults"
+    ],
+    "id": "styling.defaults",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "styling.defaults",
+      "category": "Styling",
+      "edition": "Community",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/styling/defaults/agents",
+      "metadata": "/api/v1/capabilities/styling/defaults/agents"
+    },
+    "title": "Smart Style Defaults"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "styling.ogc-api-styles"
+    ],
+    "id": "styling.ogc-api-styles",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "styling.ogc-api-styles",
+      "category": "Styling",
+      "edition": "Community",
+      "entry_count": 9,
+      "maturity_experimental": 0,
+      "maturity_implemented": 9,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/styling/ogc-api-styles/agents",
+      "metadata": "/api/v1/capabilities/styling/ogc-api-styles/agents"
+    },
+    "title": "OGC API Styles"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "temporal.animation-api"
+    ],
+    "id": "temporal.animation-api",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "temporal.animation-api",
+      "category": "Temporal",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/temporal/animation-api/agents",
+      "metadata": "/api/v1/capabilities/temporal/animation-api/agents"
+    },
+    "title": "Animation API Contract"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "temporal.extent-discovery"
+    ],
+    "id": "temporal.extent-discovery",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "temporal.extent-discovery",
+      "category": "Temporal",
+      "edition": "Community",
+      "entry_count": 1,
+      "maturity_experimental": 0,
+      "maturity_implemented": 1,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/temporal/extent-discovery/agents",
+      "metadata": "/api/v1/capabilities/temporal/extent-discovery/agents"
+    },
+    "title": "Temporal Extent Discovery"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "temporal.filtering"
+    ],
+    "id": "temporal.filtering",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "temporal.filtering",
+      "category": "Temporal",
+      "edition": "Community",
+      "entry_count": 6,
+      "maturity_experimental": 0,
+      "maturity_implemented": 6,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/temporal/filtering/agents",
+      "metadata": "/api/v1/capabilities/temporal/filtering/agents"
+    },
+    "title": "Temporal Query Filtering"
+  },
+  {
+    "caveats": [],
+    "declared_capabilities": [
+      "temporal.histogram"
+    ],
+    "id": "temporal.histogram",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "temporal.histogram",
+      "category": "Temporal",
+      "edition": "Pro",
+      "entry_count": 2,
+      "maturity_experimental": 0,
+      "maturity_implemented": 2,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/temporal/histogram/agents",
+      "metadata": "/api/v1/capabilities/temporal/histogram/agents"
+    },
+    "title": "Temporal Histogram (Date Bins)"
+  },
+  {
+    "caveats": [
+      "No direct external surface declared in capability matrix."
+    ],
+    "declared_capabilities": [
+      "temporal.time-series-tiles"
+    ],
+    "id": "temporal.time-series-tiles",
+    "kind": "operation",
+    "operation_details": {
+      "capability_key": "temporal.time-series-tiles",
+      "category": "Temporal",
+      "edition": "Pro",
+      "entry_count": 0,
+      "maturity_experimental": 0,
+      "maturity_implemented": 0,
+      "status": null
+    },
+    "query_patterns": [
+      {
+        "command": "honua_list_capabilities",
+        "description": "Inspect live availability before calling the operation.",
+        "protocol": "mcp"
+      }
+    ],
+    "schema": "honua.agent-note/v1",
+    "source_catalog": {
+      "path": "docs/gis/data/capability-matrix.v1.json",
+      "sha256": "sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861"
+    },
+    "stable_urls": {
+      "mcp_resource": "honua://operations/temporal/time-series-tiles/agents",
+      "metadata": "/api/v1/capabilities/temporal/time-series-tiles/agents"
+    },
+    "title": "Time-Series Tile Filtering"
+  }
+]

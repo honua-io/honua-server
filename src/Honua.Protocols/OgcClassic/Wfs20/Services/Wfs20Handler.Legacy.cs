@@ -714,7 +714,10 @@ internal sealed partial class Wfs20Handler
 
         foreach (var (field, localName) in projection.Attributes)
         {
-            var hasValue = feature.Attributes.TryGetValue(field.Name, out var value) && value is not null;
+            var value = OgcExposedFieldMapping.IsComputed(field)
+                ? projection.ExposedFields.EvaluateComputed(field, feature.Attributes)
+                : feature.Attributes.TryGetValue(field.Name, out var rawValue) ? rawValue : null;
+            var hasValue = !IsNullValue(value);
             if (!hasValue && field.Nullable && declared.OmitNullProperties)
             {
                 continue;
@@ -733,7 +736,7 @@ internal sealed partial class Wfs20Handler
             }
             else
             {
-                writer.WriteString(ConvertToInvariantString(value));
+                writer.WriteString(ConvertToInvariantString(value!));
             }
 
             writer.WriteEndElement();
@@ -1652,22 +1655,9 @@ internal sealed partial class Wfs20Handler
         => string.Equals(version, Wfs11Version, StringComparison.OrdinalIgnoreCase);
 
     private static string BuildWfs11Exception(string code, string message, string? locator)
-    {
-        var locatorAttribute = string.IsNullOrWhiteSpace(locator)
-            ? string.Empty
-            : $" locator=\"{XmlEscape(locator!)}\"";
-        return $$"""
-<?xml version="1.0" encoding="UTF-8"?>
-<ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     version="1.0.0"
-                     xsi:schemaLocation="http://www.opengis.net/ows http://schemas.opengis.net/ows/1.0.0/owsExceptionReport.xsd">
-  <ows:Exception exceptionCode="{{XmlEscape(code)}}"{{locatorAttribute}}>
-    <ows:ExceptionText>{{XmlEscape(message)}}</ows:ExceptionText>
-  </ows:Exception>
-</ows:ExceptionReport>
-""";
-    }
+        => OwsExceptionReport.Build(
+            OwsExceptionEnvelope.Ows10WithSchema,
+            new OwsExceptionPayload(code, message) { Locator = locator });
 
     private static string BuildWfs10Exception(string code, string message, string? locator)
     {

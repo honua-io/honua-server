@@ -10,6 +10,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Middleware;
 using Microsoft.Extensions.Caching.Memory;
@@ -17,7 +18,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
-internal sealed partial class CogTileResolver : ICogTileResolver
+internal sealed partial class CogTileResolver : ICogTileResolver, IRenderedCogTileResolver
 {
     private static readonly TimeSpan MetadataCacheDuration = TimeSpan.FromMinutes(30);
     internal const int MaxCompressedTileBytes = 128 * 1024 * 1024;
@@ -104,6 +105,26 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             IsForComposition = true,
         };
         var outcome = await ResolveWithWarmCacheAsync(reader, request, cancellationToken).ConfigureAwait(false);
+        return new CogTileLookup(outcome.Tile, false) { Failure = DescribeRefusal(outcome), AdmissionDenial = outcome.AdmissionDenial, ReadFailed = outcome.ReadFailed }
+            .GetResultOrThrow();
+    }
+
+    public async Task<RasterResult?> GetRenderedTileAsync(
+        RenderedCogTileRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var reader = RequireRangeReader(request.Registration);
+        var tileRequest = new TileRequest
+        {
+            Registration = request.Registration,
+            Tile = new TileIndex(request.Level, request.Col, request.Row),
+            Format = request.Format,
+            OutputFormat = CogTileDecoder.MapOutputFormat(request.Format),
+            IsForComposition = true,
+            RenderSpec = request.RenderSpec,
+        };
+        var outcome = await ResolveWithWarmCacheAsync(reader, tileRequest, cancellationToken).ConfigureAwait(false);
         return new CogTileLookup(outcome.Tile, false) { Failure = DescribeRefusal(outcome), AdmissionDenial = outcome.AdmissionDenial, ReadFailed = outcome.ReadFailed }
             .GetResultOrThrow();
     }

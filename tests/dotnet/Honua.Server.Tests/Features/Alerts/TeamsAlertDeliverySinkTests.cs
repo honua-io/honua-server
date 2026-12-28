@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Text.Json;
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Alerts;
 using Honua.TestKit.Attributes;
@@ -160,6 +161,20 @@ public sealed class TeamsAlertDeliverySinkTests
         Assert.Contains("Critical", handler.LastRequestBody, StringComparison.Ordinal);
         Assert.DoesNotContain("Rule ID", handler.LastRequestBody, StringComparison.Ordinal);
     }
+
+    [UnitTheory]
+    [MemberData(nameof(AlertTestFixtures.EndpointRefusalStatusCodes), MemberType = typeof(AlertTestFixtures))]
+    public Task DeliverAsync_MarksEndpointRefusalsAsRetryable(HttpStatusCode statusCode)
+        => AlertTestFixtures.AssertRetryableFailureAsync("alerts-teams", statusCode, SendTeamsAsync);
+
+    [UnitTheory]
+    [MemberData(nameof(AlertTestFixtures.ClientRejectionStatusCodes), MemberType = typeof(AlertTestFixtures))]
+    public Task DeliverAsync_MarksClientRejectionsAsNonRetryable(HttpStatusCode statusCode)
+        => AlertTestFixtures.AssertNonRetryableFailureAsync("alerts-teams", statusCode, SendTeamsAsync);
+
+    private static Task<AlertDeliveryResult> SendTeamsAsync(IHttpClientFactory factory)
+        => new TeamsAlertDeliverySink(factory, Options.Create(CreateOptionsWithTeams()))
+            .DeliverAsync(AlertTestFixtures.CreateDispatchItem(AlertChannelType.MicrosoftTeams), AlertTestFixtures.CreateAlertEvent());
 
     [UnitTest]
     public void ChannelType_ReturnsMicrosoftTeams()

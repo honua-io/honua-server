@@ -159,6 +159,38 @@
         }
       }
     },
+    "/ogc/processes/processes/{processId}/agents": {
+      "get": {
+        "summary": "Get catalog-derived agent note for a process",
+        "operationId": "OgcProcessAgentNote",
+        "parameters": [
+          {
+            "name": "processId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Catalog-derived agent note (honua.agent-note/v1)",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object" }
+              }
+            }
+          },
+          "404": {
+            "description": "No such process",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Exception" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ogc/processes/processes/{processId}/execution": {
       "post": {
         "summary": "Execute a process",
