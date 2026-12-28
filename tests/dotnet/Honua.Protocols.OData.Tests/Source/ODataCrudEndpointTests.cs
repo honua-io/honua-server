@@ -266,6 +266,10 @@ public sealed class ODataCrudEndpointTests : IAsyncLifetime
             $"/odata/Features(LayerId={TestLayerId},ObjectId={existingId})");
 
         response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        using var readBack = await _fixture.Client.GetAsync(
+            $"/odata/Features(LayerId={TestLayerId},ObjectId={existingId})");
+        readBack.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
 }

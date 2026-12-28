@@ -86,8 +86,22 @@ internal sealed class ShellContainmentLookup
     public LinearRing? FindSmallestShellCovering(Polygon ring)
         => FindSmallestShell(ring.EnvelopeInternal, shell => _coverage.Covers(shell.Coverage, ring));
 
-    public LinearRing? FindSmallestShellCovering(Coordinate point)
-        => FindSmallestShell(new Envelope(point), shell => _coverage.Covers(shell.Coverage, point));
+    public bool CoversAnySmallerRing(IReadOnlyList<LinearRing> candidates)
+    {
+        foreach (var candidate in candidates)
+        {
+            var polygon = _factory.CreatePolygon(candidate);
+            var area = polygon.Area;
+            if (FindSmallestShell(
+                    polygon.EnvelopeInternal,
+                    shell => shell.Area > area && _coverage.Covers(shell.Coverage, polygon)) is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     public LinearRing? FindSmallestShellOverlapping(Polygon ring)
     {
@@ -100,12 +114,13 @@ internal sealed class ShellContainmentLookup
     public LinearRing? FindSmallestLargerShellCovering(LinearRing ring)
     {
         var polygon = _factory.CreatePolygon(ring);
-        var area = polygon.Area;
-        var interiorPoint = polygon.InteriorPoint.Coordinate;
-        return FindSmallestShell(
-            new Envelope(interiorPoint),
-            shell => shell.Area > area && _coverage.Covers(shell.Coverage, interiorPoint));
+        return FindSmallestLargerShellCovering(polygon.InteriorPoint.Coordinate, polygon.Area);
     }
+
+    private LinearRing? FindSmallestLargerShellCovering(Coordinate point, double minArea)
+        => FindSmallestShell(
+            new Envelope(point),
+            shell => shell.Area > minArea && _coverage.Covers(shell.Coverage, point));
 
     private void AssignHole(LinearRing hole)
     {
@@ -114,9 +129,10 @@ internal sealed class ShellContainmentLookup
         // nested island shell that is smaller than the hole itself.
         var holePolygon = _factory.CreatePolygon(hole);
         // Slightly malformed input (a hole that crosses its shell boundary) is not covered by any
-        // shell; fall back to the smallest shell that covers the hole's interior point.
+        // shell; fall back to the smallest strictly larger shell that covers the hole's interior
+        // point so a smaller shell can never absorb an enclosing outer ring as its hole.
         var assignedShell = FindSmallestShellCovering(holePolygon)
-            ?? FindSmallestShellCovering(holePolygon.InteriorPoint.Coordinate);
+            ?? FindSmallestLargerShellCovering(holePolygon.InteriorPoint.Coordinate, holePolygon.Area);
         if (assignedShell == null)
         {
             PromoteHoleToShell(hole, holePolygon);

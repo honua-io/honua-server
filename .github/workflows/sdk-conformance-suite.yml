@@ -65,6 +65,9 @@ jobs:
       - name: Test the result checker and the gap list
         run: python3 -m unittest discover -s tests/sdk-conformance -p test_check_results.py -v
 
+      - name: Test the geoprocessing conformance matrix against BuiltInProcessCatalog
+        run: python3 -m unittest discover -s tests/sdk-conformance -p test_gp_matrix.py -v
+
       - name: Test the environment script
         run: python3 -m unittest discover -s tests/sdk-conformance -p test_environment.py -v
 
@@ -130,7 +133,7 @@ jobs:
 
       - name: Test the seed against the database without skips
         run: |
-          python3 -m pytest tests/sdk-conformance/test_seed.py -v -rs | tee "${RUNNER_TEMP}/seed-tests.log"
+          python3 -m pytest tests/sdk-conformance/test_seed.py tests/sdk-conformance/test_gp_matrix.py -v -rs | tee "${RUNNER_TEMP}/seed-tests.log"
           if grep -q SKIPPED "${RUNNER_TEMP}/seed-tests.log"; then
             echo '::error::A seed test was skipped'
             exit 1

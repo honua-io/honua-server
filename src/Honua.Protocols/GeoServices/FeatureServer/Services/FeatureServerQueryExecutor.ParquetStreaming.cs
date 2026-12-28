@@ -4,6 +4,7 @@
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 
@@ -70,11 +71,14 @@ internal sealed partial class FeatureServerQueryExecutor
             outFields = null;
         }
 
-        var effectiveLimits = GeometryOutputProcessor.CreateEffectiveLimits(
+        var effectiveLimits = GeometryOutputProcessor.CreateGeoServicesEffectiveLimits(
             _streamingFormatter.GeometryLimits,
-            queryParams.GeometryPrecision,
-            queryParams.MaxAllowableOffset,
-            forceSimplify: queryParams.MaxAllowableOffset is > 0);
+            new GeometryOutputProcessor.GeoServicesGeometryLimitOptions
+            {
+                PrecisionOverride = queryParams.GeometryPrecision,
+                MaxAllowableOffset = queryParams.MaxAllowableOffset,
+                GeometrySrid = request.OutputSrid ?? request.Resource.ReadSrid() ?? SpatialReference.WGS84.Wkid
+            });
 
         return new GeoParquetStreamEncodingOptions
         {

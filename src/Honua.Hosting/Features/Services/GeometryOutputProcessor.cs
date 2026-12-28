@@ -27,15 +27,20 @@ internal static class GeometryOutputProcessor
         => precision < 0 ? value : Math.Round(value, precision, MidpointRounding.AwayFromZero);
 
     public static Geometry? ApplyLimits(Geometry? geometry, GeometryLimits limits)
-        => ApplyLimits(geometry, limits, (static shared => (Geometry)shared.Copy(), PrecisionFilters));
+        => ApplyLimits(geometry, limits, (static shared => (Geometry)shared.Copy(), GetPrecisionFilters(limits)));
 
     // For a geometry the caller decoded itself and shares with no one: coordinates are rounded in place.
     public static Geometry? ApplyLimitsInPlace(Geometry? owned, GeometryLimits limits)
-        => ApplyLimits(owned, limits, (static geometry => geometry, PrecisionFilters));
+        => ApplyLimits(owned, limits, (static geometry => geometry, GetPrecisionFilters(limits)));
 
     // GeoServices REST: geometryPrecision "applies to x- and y-values only (not m- or z-values)".
     public static Geometry? ApplyGeoServicesLimitsInPlace(Geometry? owned, GeometryLimits limits)
         => ApplyLimits(owned, limits, (static geometry => geometry, PlanarPrecisionFilters));
+
+    private static PlanarPrecisionFilter[] GetPrecisionFilters(GeometryLimits limits)
+        => limits is RequestGeometryLimits { RoundPlanarOnly: true }
+            ? PlanarPrecisionFilters
+            : PrecisionFilters;
 
     private static Geometry? ApplyLimits(
         Geometry? geometry,
@@ -103,10 +108,49 @@ internal static class GeometryOutputProcessor
         };
     }
 
+    internal readonly record struct GeoServicesGeometryLimitOptions
+    {
+        public int? PrecisionOverride { get; init; }
+        public double? MaxAllowableOffset { get; init; }
+        public int? GeometrySrid { get; init; }
+    }
+
+    // GeoServices REST: geometryPrecision rounds X and Y only, and maxAllowableOffset is expressed
+    // in the units of the output spatial reference rather than meters.
+    public static GeometryLimits CreateGeoServicesEffectiveLimits(
+        GeometryLimits baseLimits,
+        GeoServicesGeometryLimitOptions options)
+    {
+        baseLimits ??= new GeometryLimits();
+
+        var maxPrecision = baseLimits.MaxCoordinatePrecision;
+        if (options.PrecisionOverride.HasValue)
+        {
+            maxPrecision = Math.Clamp(options.PrecisionOverride.Value, 0, baseLimits.MaxCoordinatePrecision);
+        }
+
+        var hasOutputUnitOffset = options.MaxAllowableOffset is > 0 && double.IsFinite(options.MaxAllowableOffset.Value);
+        var simplifyTolerance = options.MaxAllowableOffset ?? baseLimits.SimplifyTolerance;
+        var maxVertices = hasOutputUnitOffset ? 0 : baseLimits.MaxVerticesPerGeometry;
+
+        return new RequestGeometryLimits
+        {
+            GeometrySrid = options.GeometrySrid,
+            MaxVerticesPerGeometry = maxVertices,
+            MaxGeometrySize = baseLimits.MaxGeometrySize,
+            MaxCoordinatePrecision = maxPrecision,
+            MaxOverlayCandidatePairs = baseLimits.MaxOverlayCandidatePairs,
+            SimplifyTolerance = simplifyTolerance,
+            RoundPlanarOnly = true,
+            SimplifyToleranceInOutputUnits = hasOutputUnitOffset
+        };
+    }
+
     // The same limits for geometries in geometrySrid, used when a geometry was decoded without one.
     public static GeometryLimits ForGeometrySrid(GeometryLimits limits, int? geometrySrid)
     {
         ArgumentNullException.ThrowIfNull(limits);
+        var requestLimits = limits as RequestGeometryLimits;
         return new RequestGeometryLimits
         {
             GeometrySrid = geometrySrid,
@@ -115,6 +159,8 @@ internal static class GeometryOutputProcessor
             MaxCoordinatePrecision = limits.MaxCoordinatePrecision,
             MaxOverlayCandidatePairs = limits.MaxOverlayCandidatePairs,
             SimplifyTolerance = limits.SimplifyTolerance,
+            RoundPlanarOnly = requestLimits?.RoundPlanarOnly ?? false,
+            SimplifyToleranceInOutputUnits = requestLimits?.SimplifyToleranceInOutputUnits ?? false,
         };
     }
 
@@ -211,22 +257,27 @@ internal static class GeometryOutputProcessor
 
     private static double? ResolveSimplifyTolerance(Geometry geometry, GeometryLimits limits)
     {
-        if (limits.SimplifyTolerance is not { } simplifyToleranceMeters
-            || !double.IsFinite(simplifyToleranceMeters)
-            || simplifyToleranceMeters <= 0)
+        if (limits.SimplifyTolerance is not { } simplifyTolerance
+            || !double.IsFinite(simplifyTolerance)
+            || simplifyTolerance <= 0)
         {
             return null;
+        }
+
+        if (limits is RequestGeometryLimits { SimplifyToleranceInOutputUnits: true })
+        {
+            return simplifyTolerance;
         }
 
         // OGC WKB carries no SRID, so a geometry decoded from it takes the SRID the request resolved.
         var srid = geometry.SRID > 0 ? geometry.SRID : (limits as RequestGeometryLimits)?.GeometrySrid ?? 0;
         return srid switch
         {
-            4326 => ConvertMetersToDegrees(simplifyToleranceMeters, geometry.EnvelopeInternal),
+            4326 => ConvertMetersToDegrees(simplifyTolerance, geometry.EnvelopeInternal),
             // Web Mercator (3857) and its aliases already carry metre units; route the alias set
             // through the canonical classifier instead of a local literal list.
             _ when Honua.Core.Features.Shared.Models.SpatialReferenceExtensions.IsWebMercatorSrid(srid)
-                => simplifyToleranceMeters,
+                => simplifyTolerance,
             _ => null
         };
     }
@@ -324,5 +375,7 @@ internal static class GeometryOutputProcessor
     private sealed class RequestGeometryLimits : GeometryLimits
     {
         public int? GeometrySrid { get; init; }
+        public bool RoundPlanarOnly { get; init; }
+        public bool SimplifyToleranceInOutputUnits { get; init; }
     }
 }

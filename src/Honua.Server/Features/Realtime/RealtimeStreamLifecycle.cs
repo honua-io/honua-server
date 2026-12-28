@@ -194,7 +194,13 @@ internal sealed class RealtimeStreamLifecycle(TimeProvider clock, IOptions<Realt
             => RealtimeMetrics.StreamsRevoked.Add(1,
                 new("family", registration.Family.Name), new("transport", registration.Transport));
 
-        public Task SignalCloseAsync() => Volatile.Read(ref _released) == 0 ? _closing.CancelAsync() : Task.CompletedTask;
+        public Task SignalCloseAsync()
+        {
+            lock (_transportGate)
+            {
+                return _released == 0 ? _closing.CancelAsync() : Task.CompletedTask;
+            }
+        }
 
         public void Abort()
         {
@@ -210,12 +216,19 @@ internal sealed class RealtimeStreamLifecycle(TimeProvider clock, IOptions<Realt
 
         public void Dispose()
         {
+            var released = false;
             lock (_transportGate)
             {
                 if (Interlocked.Exchange(ref _released, 1) == 0)
                 {
-                    owner.Release(this, registration);
+                    released = true;
+                    _closing.Dispose();
                 }
+            }
+
+            if (released)
+            {
+                owner.Release(this, registration);
             }
         }
     }

@@ -15,6 +15,7 @@ public static class OperationAgentNoteGenerator
 
         var processId = AgentNoteUntrustedTextSanitizer.SanitizeIdentifier(process.ProcessId, 180);
         var safePath = AgentNoteUntrustedTextSanitizer.SanitizeUriPathSegment(processId.Replace('.', '/'), 160);
+        var safeProcessSegment = AgentNoteUntrustedTextSanitizer.SanitizeUriPathSegment(processId, 160);
         var title = AgentNoteUntrustedTextSanitizer.SanitizeSingleLine(process.Title, 256);
         if (title.Length == 0)
         {
@@ -32,7 +33,7 @@ public static class OperationAgentNoteGenerator
             DeclaredCapabilities = BuildDeclaredCapabilities(process, capabilityKey),
             StableUrls = new AgentNoteStableUrls
             {
-                Metadata = $"/api/v1/capabilities/process/{safePath}/agents",
+                Metadata = $"/ogc/processes/processes/{safeProcessSegment}/agents",
                 McpResource = $"honua://operations/{safePath}/agents",
             },
             QueryPatterns = BuildQueryPatterns(process, processId),

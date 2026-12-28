@@ -221,14 +221,17 @@ internal sealed class PostgresAlertAdminStore : IAlertAdminStore
         return AlertStoreConversions.MapRule(reader);
     }
 
-    public async Task<AlertRuleDefinition?> UpdateRuleAsync(
-        AlertRuleDefinition rule,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(rule);
-
-        const string sql = """
-            UPDATE honua.alert_rules
+    // Single atomic CTE so UpdateRuleAsync participates cleanly in any ambient
+    // request transaction (e.g. durable audit rollback) without nesting BeginTransactionAsync.
+    private const string UpdateRuleSql = """
+        WITH previous AS (
+            SELECT zone_id, trigger_type
+            FROM honua.alert_rules
+            WHERE rule_id = @rule_id
+            FOR UPDATE
+        ),
+        updated AS (
+            UPDATE honua.alert_rules AS r
             SET service_id = @service_id,
                 layer_id = @layer_id,
                 zone_id = @zone_id,
@@ -241,22 +244,38 @@ internal sealed class PostgresAlertAdminStore : IAlertAdminStore
                 channels = @channels,
                 is_active = @is_active,
                 updated_at = now()
-            WHERE rule_id = @rule_id
-            RETURNING rule_id, service_id, layer_id, zone_id, rule_name, trigger_type,
-                      conditions, cooldown_seconds, severity, edition_required, channels, is_active
-            """;
+            FROM previous
+            WHERE r.rule_id = @rule_id
+            RETURNING r.rule_id, r.service_id, r.layer_id, r.zone_id, r.rule_name, r.trigger_type,
+                      r.conditions, r.cooldown_seconds, r.severity, r.edition_required, r.channels, r.is_active,
+                      (previous.zone_id IS DISTINCT FROM r.zone_id
+                       OR previous.trigger_type IS DISTINCT FROM r.trigger_type) AS identity_changed
+        ),
+        cleared AS (
+            DELETE FROM honua.alert_state AS s
+            USING updated AS u
+            WHERE s.rule_id = u.rule_id
+              AND u.identity_changed
+        )
+        SELECT rule_id, service_id, layer_id, zone_id, rule_name, trigger_type,
+               conditions, cooldown_seconds, severity, edition_required, channels, is_active
+        FROM updated
+        """;
+
+    public async Task<AlertRuleDefinition?> UpdateRuleAsync(
+        AlertRuleDefinition rule,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = BuildRuleWriteCommand(sql, connection, rule);
+        await using var command = BuildRuleWriteCommand(UpdateRuleSql, connection, rule);
         command.Parameters.AddWithValue("rule_id", NpgsqlDbType.Bigint, rule.RuleId);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        return AlertStoreConversions.MapRule(reader);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? AlertStoreConversions.MapRule(reader)
+            : null;
     }
 
     public async Task<bool> DeleteRuleAsync(long ruleId, CancellationToken cancellationToken = default)

@@ -27,47 +27,80 @@ internal sealed record QuantizationTransform(
             : (long)Math.Round((TranslateY - y) / ScaleY, MidpointRounding.AwayFromZero);
 }
 
+internal readonly record struct QuantizationParseResult(QuantizationTransform? Transform, string? Error);
+
 internal static class FeatureQuantizer
 {
-    public static bool TryParse(string? raw, out QuantizationTransform? transform, out string? error)
-    {
-        transform = null;
-        error = null;
+    private const double DefaultQuantizationGridResolution = 10_000d;
 
+    public static QuantizationParseResult Parse(string? raw, double? maxAllowableOffset = null)
+    {
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return true;
+            return new QuantizationParseResult(null, null);
         }
 
-        JsonElement root;
+        JsonDocument document;
         try
         {
-            using var document = JsonDocument.Parse(raw);
-            root = document.RootElement.Clone();
+            document = JsonDocument.Parse(raw);
         }
         catch (JsonException)
         {
-            error = "quantizationParameters must be a valid JSON object.";
-            return false;
+            return new QuantizationParseResult(null, "quantizationParameters must be a valid JSON object.");
         }
 
+        using (document)
+        {
+            return ParseDocumentRoot(document.RootElement, maxAllowableOffset);
+        }
+    }
+
+    private static QuantizationParseResult ParseDocumentRoot(JsonElement root, double? maxAllowableOffset)
+    {
         if (root.ValueKind != JsonValueKind.Object)
         {
-            // Desktop and browser GSR clients send compatibility-oriented scalar
-            // quantizationParameters values that the backing service does not honor
-            // (e.g. "quantizationParameters=1"). These parse as valid JSON but are not
-            // quantization documents; rejecting them would break out-of-the-box client
-            // connections, so a non-object scalar is accepted as a no-op (no transform).
-            return true;
+            // Desktop and browser GSR clients send compatibility-oriented scalar values
+            // (e.g. "quantizationParameters=1"); accept non-object scalars as a no-op.
+            return new QuantizationParseResult(null, null);
         }
 
-        // Only the default "view" mode is supported; "edit" mode has different semantics.
+        var (originPosition, headerError) = ReadModeAndOrigin(root);
+        if (headerError is not null)
+        {
+            return new QuantizationParseResult(null, headerError);
+        }
+
+        var extent = ReadExtent(root);
+        if (extent is null)
+        {
+            return new QuantizationParseResult(null, "quantizationParameters requires an extent with numeric xmin/ymin/xmax/ymax.");
+        }
+
+        var (xmin, ymin, xmax, ymax) = extent.Value;
+        var (scaleX, scaleY, scaleError) = ResolveQuantizationScales(root, (xmax - xmin, ymax - ymin), maxAllowableOffset);
+        if (scaleError is not null)
+        {
+            return new QuantizationParseResult(null, scaleError);
+        }
+
+        if (!double.IsFinite((xmax - xmin) / scaleX) || !double.IsFinite((ymax - ymin) / scaleY))
+        {
+            return new QuantizationParseResult(null, "quantizationParameters extent exceeds the representable range for the requested tolerance.");
+        }
+
+        // upperLeft anchors at (xmin, ymax); lowerLeft anchors at (xmin, ymin).
+        var translateY = string.Equals(originPosition, QuantizationTransform.LowerLeft, StringComparison.Ordinal) ? ymin : ymax;
+        return new QuantizationParseResult(new QuantizationTransform(originPosition, scaleX, scaleY, xmin, translateY), null);
+    }
+
+    private static (string OriginPosition, string? Error) ReadModeAndOrigin(JsonElement root)
+    {
         if (root.TryGetProperty("mode", out var modeElement) &&
             modeElement.ValueKind == JsonValueKind.String &&
             !string.Equals(modeElement.GetString(), "view", StringComparison.OrdinalIgnoreCase))
         {
-            error = "quantizationParameters mode must be 'view'.";
-            return false;
+            return (string.Empty, "quantizationParameters mode must be 'view'.");
         }
 
         var originPosition = QuantizationTransform.UpperLeft;
@@ -81,17 +114,15 @@ internal static class FeatureQuantizer
             }
             else if (!string.Equals(origin, QuantizationTransform.UpperLeft, StringComparison.OrdinalIgnoreCase))
             {
-                error = "quantizationParameters originPosition must be 'upperLeft' or 'lowerLeft'.";
-                return false;
+                return (string.Empty, "quantizationParameters originPosition must be 'upperLeft' or 'lowerLeft'.");
             }
         }
 
-        if (!TryGetPositiveDouble(root, "tolerance", out var tolerance))
-        {
-            error = "quantizationParameters requires a positive numeric tolerance.";
-            return false;
-        }
+        return (originPosition, null);
+    }
 
+    private static (double MinX, double MinY, double MaxX, double MaxY)? ReadExtent(JsonElement root)
+    {
         if (!root.TryGetProperty("extent", out var extentElement) ||
             extentElement.ValueKind != JsonValueKind.Object ||
             !TryGetDouble(extentElement, "xmin", out var xmin) ||
@@ -99,20 +130,42 @@ internal static class FeatureQuantizer
             !TryGetDouble(extentElement, "xmax", out var xmax) ||
             !TryGetDouble(extentElement, "ymax", out var ymax))
         {
-            error = "quantizationParameters requires an extent with numeric xmin/ymin/xmax/ymax.";
-            return false;
+            return null;
         }
 
-        if (!double.IsFinite((xmax - xmin) / tolerance) || !double.IsFinite((ymax - ymin) / tolerance))
+        return (xmin, ymin, xmax, ymax);
+    }
+
+    private static (double ScaleX, double ScaleY, string? Error) ResolveQuantizationScales(
+        JsonElement root,
+        (double SpanX, double SpanY) extentSpan,
+        double? maxAllowableOffset)
+    {
+        if (root.TryGetProperty("tolerance", out var toleranceElement) &&
+            toleranceElement.ValueKind != JsonValueKind.Null)
         {
-            error = "quantizationParameters extent exceeds the representable range for the requested tolerance.";
-            return false;
+            if (!TryGetPositiveDouble(root, "tolerance", out var tolerance))
+            {
+                return (0, 0, "quantizationParameters requires a positive numeric tolerance.");
+            }
+
+            return (tolerance, tolerance, null);
         }
 
-        // upperLeft anchors at (xmin, ymax); lowerLeft anchors at (xmin, ymin).
-        var translateY = string.Equals(originPosition, QuantizationTransform.LowerLeft, StringComparison.Ordinal) ? ymin : ymax;
-        transform = new QuantizationTransform(originPosition, tolerance, tolerance, xmin, translateY);
-        return true;
+        if (maxAllowableOffset is > 0 && double.IsFinite(maxAllowableOffset.Value))
+        {
+            return (maxAllowableOffset.Value, maxAllowableOffset.Value, null);
+        }
+
+        var (spanX, spanY) = extentSpan;
+        if (!double.IsFinite(spanX) || !double.IsFinite(spanY) || spanX < 0 || spanY < 0 || (spanX <= 0 && spanY <= 0))
+        {
+            return (0, 0, "quantizationParameters requires a positive extent span when tolerance is omitted.");
+        }
+
+        var scaleX = spanX > 0 ? spanX / DefaultQuantizationGridResolution : spanY / DefaultQuantizationGridResolution;
+        var scaleY = spanY > 0 ? spanY / DefaultQuantizationGridResolution : spanX / DefaultQuantizationGridResolution;
+        return (scaleX, scaleY, null);
     }
 
     public static QueryResponse Apply(QueryResponse response, QuantizationTransform transform)

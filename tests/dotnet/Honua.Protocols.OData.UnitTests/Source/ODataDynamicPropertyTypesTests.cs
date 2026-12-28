@@ -120,6 +120,33 @@ public sealed class ODataDynamicPropertyTypesTests
     }
 
     [Fact]
+    public void BuildFeaturePayload_WithPropertyTypes_EmitsODataTypeAnnotations()
+    {
+        var feature = new Honua.Core.Features.FeatureStore.Domain.Feature
+        {
+            Id = 7,
+            Geometry = null,
+            Attributes = System.Collections.Immutable.ImmutableDictionary<string, object?>.Empty
+                .Add("opened", "2026-01-31")
+                .Add("assessed", 12345.67m)
+                .Add("parcel_number", 9007199254740993L)
+        };
+        var payload = Honua.Protocols.OData.Services.ODataUtilityService.BuildFeaturePayload(
+            new Honua.Protocols.OData.Services.ODataUtilityService.ODataFeaturePayloadRequest
+            {
+                LayerId = 0,
+                Feature = feature,
+                Geometry = null,
+                HiddenFields = new HashSet<string>(),
+                PropertyTypes = Types
+            });
+
+        payload["opened@odata.type"].Should().Be("#Date");
+        payload["assessed@odata.type"].Should().Be("#Decimal");
+        payload["parcel_number@odata.type"].Should().Be("#Int64");
+    }
+
+    [Fact]
     public void FeaturePayloadParser_TryParse_IgnoresPropertyLevelODataAnnotations()
     {
         var raw = new Dictionary<string, object?>

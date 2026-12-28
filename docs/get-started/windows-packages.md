@@ -32,8 +32,8 @@ Docker Desktop runs Linux containers matching the host architecture (`linux/arm6
 resolves the tag, and the support step records the digest that ran. The control-plane package is
 [honua-admin 0.3.3](https://pypi.org/project/honua-admin/0.3.3/); the data-plane
 package is [honua-sdk 0.3.3](https://pypi.org/project/honua-sdk/0.3.3/).
-The import step invokes Honua's `honua_ingest_dataset` MCP tool using the
-published [MCP transport client 2.1.1](https://pypi.org/project/mcp/2.1.1/).
+The import step uploads the GeoJSON fixture directly through the admin import
+endpoint (`POST /api/v1/admin/import/upload`).
 
 Docker handles the public registry's anonymous authentication; a GitHub account
 is not required.
@@ -163,7 +163,7 @@ needed. Do not substitute `git+https` installs or local source packages.
 python -m venv .venv
 if ($LASTEXITCODE -ne 0) { throw 'Python virtual environment creation failed' }
 $Python = Join-Path $Install '.venv\Scripts\python.exe'
-& $Python -m pip install --index-url https://pypi.org/simple --only-binary=:all: 'honua-admin==0.3.3' 'honua-sdk==0.3.3' 'mcp==2.1.1'
+& $Python -m pip install --index-url https://pypi.org/simple --only-binary=:all: 'honua-admin==0.3.3' 'honua-sdk==0.3.3'
 if ($LASTEXITCODE -ne 0) { throw 'Registry package installation failed' }
 & $Python -m pip freeze | Set-Content -LiteralPath installed-packages.txt -Encoding Ascii
 $values = @{}
@@ -219,25 +219,22 @@ if ($LASTEXITCODE -ne 0) { throw 'Startup/authentication verification failed' }
 
 ## 3. Import, publish, and query a real fixture
 
-Save this small customer script. Honua's MCP ingest tool loads the small GeoJSON
-file through the shared import pipeline. The installed admin client registers
+Save this small customer script. Direct admin file upload (`POST /api/v1/admin/import/upload`)
+loads the small GeoJSON file through the shared import pipeline. The installed admin client registers
 and publishes the connection; the installed data client queries the layer.
-Import returns the physical table and column names, with GeoJSON attributes
+Import returns the physical table name and schema, with GeoJSON attributes
 in its `properties` JSON column. Publish that returned table and declare the
 fixture's Point geometry. The expected names, values, longitude/latitude, and CRS are explicit;
 verification fails on lost rows, swapped axes, changed values, or missing geometry.
 
 ```powershell
 @'
-import asyncio
 import json
 import math
 import os
 import sys
 from pathlib import Path
-import httpx2
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+import httpx
 from honua_admin import HonuaAdminClient, CreateSecureConnectionRequest, PublishLayerRequest
 from honua_sdk import HonuaClient
 
@@ -250,19 +247,17 @@ def require(condition, message):
     if not condition:
         raise RuntimeError(message)
 
-async def ingest_fixture():
-    async with httpx2.AsyncClient(headers={'X-API-Key': key}, timeout=120) as transport:
-        async with streamable_http_client(base + '/mcp', http_client=transport) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                call = await session.call_tool('honua_ingest_dataset', {
-                    'format': 'geojson', 'datasetName': 'windows_points',
-                    'data': Path('points.geojson').read_text(encoding='utf-8'), 'sourceSrid': 4326})
-                require(not call.is_error, 'Honua MCP ingest failed')
-                result = call.structured_content
-                require(isinstance(result, dict) and result.get('success'), 'Import did not succeed')
-                require(result['rowCount'] == 2 and not result.get('rowErrors'), 'Expected two imported rows without errors')
-                return result
+def ingest_fixture():
+    with httpx.Client(headers={'X-API-Key': key}, timeout=120) as client:
+        response = client.post(
+            base + '/api/v1/admin/import/upload',
+            files={'file': ('points.geojson', Path('points.geojson').read_bytes(), 'application/geo+json')},
+            data={'tableName': 'windows_points', 'sourceSrid': '4326', 'targetSrid': '4326', 'loadMode': 'Replace'})
+        require(response.status_code == 200, f'Honua import upload failed: HTTP {response.status_code} {response.text}')
+        result = response.json()
+        require(isinstance(result, dict) and result.get('success'), 'Import did not succeed')
+        require(result.get('featureCount') == 2 and not result.get('validationErrors'), 'Expected two imported rows without errors')
+        return result
 
 if '--verify-only' not in sys.argv:
     if state_path.exists():
@@ -279,11 +274,13 @@ if '--verify-only' not in sys.argv:
                 name='windows-local', host='postgres', port=5432, database_name='honua',
                 username='honua', password=os.environ['POSTGRES_PASSWORD'],
                 ssl_mode='Disable', ssl_required=False))
-        result = asyncio.run(ingest_fixture())
+        result = ingest_fixture()
         layer = admin.publish_layer(connection.connection_id, PublishLayerRequest(
-            schema=result['schema'], table=result['table'], layer_name='windows-points',
-            service_name='windows', srid=4326, geometry_column=result['geometryColumn'],
-            geometry_type='Point', primary_key=result['primaryKey'], fields_list=['id', 'properties']))
+            schema=result.get('schema') or 'honua_data',
+            table=result.get('physicalTableName') or result['tableName'],
+            layer_name='windows-points',
+            service_name='windows', srid=4326, geometry_column='geometry',
+            geometry_type='Point', primary_key='id', fields_list=['id', 'properties']))
         state_path.write_text(json.dumps({'service': 'windows', 'layer': layer.storage_layer_id}), encoding='utf-8')
 
 state = json.loads(state_path.read_text(encoding='utf-8'))
@@ -351,7 +348,7 @@ do not send `.env`, full Compose rendering, credentials, or customer records.
   registry; see [registry clients](registry-clients.md) only if you need .NET.
 - **Import partially completed:** inspect the import result and discovered table
   before retrying `journey.py` in the same installation. The script reuses the
-  registered `windows-local` connection by name. MCP ingest replaces its named staging dataset; use a new
+  registered `windows-local` connection by name. The import upload (`loadMode=Replace`) replaces its named staging dataset; use a new
   isolated project for a new clean-room rehearsal. After successful publication,
   the saved state makes this recipe refuse another import; use `--verify-only`.
 

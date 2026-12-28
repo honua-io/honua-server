@@ -3,7 +3,9 @@
 
 using System.Globalization;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Geometries;
 using NetTopologySuite.IO;
+using NetTopologySuite.Utilities;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Core.Features.FileImport.Services;
@@ -122,9 +124,12 @@ internal static class GeometryValueParser
         {
             var bytes = Convert.FromHexString(hex);
             BoundedGeometryNestingGuard.EnsureWkbNestingDepth(bytes, "WKB geometry");
-            return wkbReader.Read(bytes);
+            var geometry = wkbReader.Read(bytes);
+            return geometry is not null && FiniteCoordinateValidator.HasOnlyFiniteCoordinates(geometry)
+                ? geometry
+                : null;
         }
-        catch (Exception ex) when (ex is FormatException or NetTopologySuite.IO.ParseException or ArgumentException)
+        catch (Exception ex) when (ex is FormatException or NetTopologySuite.IO.ParseException or ArgumentException or OverflowException or AssertionFailedException)
         {
             return null;
         }
@@ -140,9 +145,12 @@ internal static class GeometryValueParser
         try
         {
             BoundedGeometryNestingGuard.EnsureWktNestingDepth(wkt, "WKT geometry");
-            return wktReader.Read(wkt);
+            var geometry = wktReader.Read(wkt);
+            return geometry is not null && FiniteCoordinateValidator.HasOnlyFiniteCoordinates(geometry)
+                ? geometry
+                : null;
         }
-        catch (Exception ex) when (ex is NetTopologySuite.IO.ParseException or ArgumentException or FormatException)
+        catch (Exception ex) when (ex is NetTopologySuite.IO.ParseException or ArgumentException or FormatException or OverflowException or AssertionFailedException)
         {
             return null;
         }

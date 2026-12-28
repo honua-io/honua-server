@@ -57,7 +57,7 @@ internal sealed class DuckDBFeatureDataAccess : IFeatureDataAccess
                 sw.Stop();
 
                 RecordQueryMetrics("count", layerId, sw.Elapsed, 1);
-                return Convert.ToInt64(result, CultureInfo.InvariantCulture);
+                return result is null or DBNull ? 0L : Convert.ToInt64(result, CultureInfo.InvariantCulture);
             },
             cancellationToken).ConfigureAwait(false);
     }
@@ -331,8 +331,8 @@ internal sealed class DuckDBFeatureDataAccess : IFeatureDataAccess
 
                 if (await reader.ReadAsync(ct).ConfigureAwait(false))
                 {
-                    var minValue = reader.IsDBNull(0) ? (DateTimeOffset?)null : new DateTimeOffset(reader.GetDateTime(0), TimeSpan.Zero);
-                    var maxValue = reader.IsDBNull(1) ? (DateTimeOffset?)null : new DateTimeOffset(reader.GetDateTime(1), TimeSpan.Zero);
+                    var minValue = reader.IsDBNull(0) ? (DateTimeOffset?)null : NormalizeUtcOffset(reader.GetDateTime(0));
+                    var maxValue = reader.IsDBNull(1) ? (DateTimeOffset?)null : NormalizeUtcOffset(reader.GetDateTime(1));
                     return TemporalExtentResult.Create(minValue, maxValue);
                 }
 
@@ -439,12 +439,20 @@ internal sealed class DuckDBFeatureDataAccess : IFeatureDataAccess
         for (var i = 0; i < query.WhereParameters.Count; i++)
         {
             var param = cmd.CreateParameter();
-            param.Value = query.WhereParameters[i];
+            param.Value = query.WhereParameters[i] ?? DBNull.Value;
             cmd.Parameters.Add(param);
         }
 
         return cmd;
     }
+
+    internal static DateTimeOffset NormalizeUtcOffset(DateTime value)
+        => value.Kind switch
+        {
+            DateTimeKind.Local => new DateTimeOffset(value.ToUniversalTime(), TimeSpan.Zero),
+            DateTimeKind.Utc => new DateTimeOffset(value, TimeSpan.Zero),
+            _ => new DateTimeOffset(DateTime.SpecifyKind(value, DateTimeKind.Utc), TimeSpan.Zero),
+        };
 
     private static Feature ReadFeature(DbDataReader reader, DuckDBLayerMapping mapping)
     {
