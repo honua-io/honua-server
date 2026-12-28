@@ -191,6 +191,8 @@ POST /api/v{version:apiVersion}/admin/import/ogc/coverages/import
 POST /api/v{version:apiVersion}/admin/import/preview
 POST /api/v{version:apiVersion}/admin/import/preview-url
 POST /api/v{version:apiVersion}/admin/import/raster/
+POST /api/v{version:apiVersion}/admin/import/raster/jobs/{jobId}/cancel
+POST /api/v{version:apiVersion}/admin/import/raster/staged
 POST /api/v{version:apiVersion}/admin/import/reports/{reportId}/acknowledge
 POST /api/v{version:apiVersion}/admin/import/scan
 POST /api/v{version:apiVersion}/admin/import/tile-package/

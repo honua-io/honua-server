@@ -67,6 +67,8 @@ internal static partial class RasterImportEndpoints
             .WithName("UpdateRasterV1")
             .WithSummary("Update an imported raster's name, description, or acquisition date")
             .DisableAntiforgery();
+
+        MapStagedRasterImportEndpoints(v1Group);
     }
 
     private static async Task<IResult> HandleDeleteRaster(long rasterId, HttpContext context)

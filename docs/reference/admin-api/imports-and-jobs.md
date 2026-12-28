@@ -180,7 +180,10 @@ a new mapping. Unrelated concurrent catalog changes survive compensation.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/v1/admin/import/raster` | Import a raster file (GeoTIFF, PNG/JPEG world-file) into PostGIS |
+| POST | `/api/v1/admin/import/raster` | Import a small raster file (<= 50 MiB GeoTIFF, PNG/JPEG world-file) synchronously into PostGIS |
+| POST | `/api/v1/admin/import/raster/staged` | Start a durable staged raster import job from a completed resumable upload (`stagedReference`) or registered cloud raster source |
+| GET | `/api/v1/admin/import/raster/jobs/{jobId}` | Get durable staged raster import job status and published catalog identity |
+| POST | `/api/v1/admin/import/raster/jobs/{jobId}/cancel` | Cancel an in-flight durable staged raster import job and release its upload lease |
 | GET | `/api/v1/admin/import/raster/formats` | List supported raster formats and extensions |
 | POST | `/api/v1/admin/cloud-rasters` | Register a cloud-optimized GeoTIFF (COG) by URL; `layerId` is the storage layer ID |
 | GET | `/api/v1/admin/cloud-rasters?layerId={layerId}` | List registered cloud rasters for a storage layer (`layerId` required) |
