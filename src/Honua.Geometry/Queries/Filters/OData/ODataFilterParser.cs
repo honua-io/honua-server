@@ -13,6 +13,7 @@ public sealed class ODataFilterParser
     private IReadOnlyList<ODataFilterToken> _tokens = [];
     private int _position;
     private int _expressionDepth;
+    private readonly HashSet<BinaryExpression> _stringPredicates = new(ReferenceEqualityComparer.Instance);
 
     public FilterExpression Parse(string filter) => ParseCore(filter, requireBooleanPredicate: true);
 
@@ -30,6 +31,7 @@ public sealed class ODataFilterParser
         _tokens = lexer.Tokenize();
         _position = 0;
         _expressionDepth = 0;
+        _stringPredicates.Clear();
 
         var expression = ParseExpression();
         if (!IsAtEnd())
@@ -475,7 +477,7 @@ public sealed class ODataFilterParser
         EnsureArgumentCount(identifier, args, 2);
         EnsureStringPredicateArguments(args, identifier);
         var position = new FunctionCall("POSITION", new[] { args[1], args[0] });
-        return new BinaryExpression(position, BinaryOperator.GreaterThan, new Literal(0, LiteralType.Number));
+        return TrackStringPredicate(new BinaryExpression(position, BinaryOperator.GreaterThan, new Literal(0, LiteralType.Number)));
     }
 
     private BinaryExpression BuildStartsWithExpression(IReadOnlyList<FilterExpression> args, string identifier)
@@ -483,7 +485,7 @@ public sealed class ODataFilterParser
         EnsureArgumentCount(identifier, args, 2);
         EnsureStringPredicateArguments(args, identifier);
         var position = new FunctionCall("POSITION", new[] { args[1], args[0] });
-        return new BinaryExpression(position, BinaryOperator.Equal, new Literal(1, LiteralType.Number));
+        return TrackStringPredicate(new BinaryExpression(position, BinaryOperator.Equal, new Literal(1, LiteralType.Number)));
     }
 
     private BinaryExpression BuildEndsWithExpression(IReadOnlyList<FilterExpression> args, string identifier)
@@ -497,7 +499,13 @@ public sealed class ODataFilterParser
             BinaryOperator.Add,
             new Literal(1, LiteralType.Number));
         var substring = new FunctionCall("SUBSTRING", new[] { args[0], start });
-        return new BinaryExpression(substring, BinaryOperator.Equal, args[1]);
+        return TrackStringPredicate(new BinaryExpression(substring, BinaryOperator.Equal, args[1]));
+    }
+
+    private BinaryExpression TrackStringPredicate(BinaryExpression predicate)
+    {
+        _stringPredicates.Add(predicate);
+        return predicate;
     }
 
     private void EnsureStringPredicateArguments(IReadOnlyList<FilterExpression> args, string identifier)
@@ -859,11 +867,17 @@ public sealed class ODataFilterParser
     // Relational comparisons are false with one null operand, so their negation
     // keeps those rows. Inclusive comparisons are true when both operands are null.
     // `in` uses the same equality as eq.
-    private static FilterExpression RewriteNegatedComparison(FilterExpression operand)
+    private FilterExpression RewriteNegatedComparison(FilterExpression operand)
     {
         if (operand is not BinaryExpression binary)
         {
             return new UnaryExpression(UnaryOperator.Not, operand);
+        }
+
+        // String predicates return false/null on null inputs; keep negation as NOT so null rows stay excluded.
+        if (_stringPredicates.Contains(binary))
+        {
+            return new UnaryExpression(UnaryOperator.Not, binary);
         }
 
         switch (binary.Operator)
@@ -959,25 +973,7 @@ public sealed class ODataFilterParser
     }
 
     private static FilterExpression RewriteNegatedIn(BinaryExpression membership)
-    {
-        if (membership.Right is not ValueList values || values.Values.Count == 0)
-        {
-            return new UnaryExpression(UnaryOperator.Not, membership);
-        }
-
-        FilterExpression? combined = null;
-        foreach (var value in values.Values)
-        {
-            FilterExpression term = value is Literal { Type: LiteralType.Null }
-                ? new UnaryExpression(UnaryOperator.IsNotNull, membership.Left)
-                : BuildNullSafeNotEqual(membership.Left, value);
-            combined = combined is null
-                ? term
-                : new BinaryExpression(combined, BinaryOperator.And, term);
-        }
-
-        return combined!;
-    }
+        => ODataNegatedInRewriter.Rewrite(membership, new ODataNegatedInRules(IsNonNullValue, BuildNullSafeNotEqual));
 
     private static FilterExpression NormalizeComparison(FilterExpression left, BinaryOperator op, FilterExpression right, int position)
     {
