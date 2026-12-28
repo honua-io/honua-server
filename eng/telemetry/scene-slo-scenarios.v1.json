@@ -1,0 +1,532 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "schema": "honua.scene-slo-scenarios/v1",
+  "version": 1,
+  "_comment": "Canonical release SLO target contract for Honua 3D scene publishing, delivery, and quantized-mesh terrain (honua-server#3448). These budgets are release qualification TARGETS, not observed performance claims. Live-cluster execution receipts are archived in honua-io/honua-release#1801; the independent Azure storage cell is tracked in honua-server#3456.",
+  "evidencePolicy": {
+    "receiptRepository": "honua-io/honua-release",
+    "trackingIssue": "honua-io/honua-release#1801",
+    "deferredProfiles": {
+      "azure": {
+        "trackingIssue": "honua-io/honua-server#3456",
+        "reason": "Independent Azure Blob storage evidence cell is scheduled separately."
+      }
+    },
+    "requiredProfiles": [
+      "local",
+      "s3"
+    ],
+    "allowedTopologies": [
+      "single_node",
+      "multi_replica"
+    ],
+    "requiredProvenanceFields": [
+      "serverRevision",
+      "serverImageDigest",
+      "clientRevision",
+      "corpusDigest",
+      "profile",
+      "topology",
+      "startedAt",
+      "endedAt"
+    ],
+    "requiredMeasurementFields": [
+      "p50LatencyMs",
+      "p95LatencyMs",
+      "p99LatencyMs",
+      "firstByteMs",
+      "firstRenderMs",
+      "throughput",
+      "peakMemoryBytes",
+      "peakScratchBytes",
+      "readAmplificationRatio",
+      "cacheHitRatio",
+      "errorRate",
+      "teardownSeconds"
+    ]
+  },
+  "profiles": {
+    "local": {
+      "description": "Single-node or local-volume storage profile with PostgreSQL ledger and local filesystem assetRoot.",
+      "objectStore": "none",
+      "recommendedTopologies": [
+        "single_node"
+      ]
+    },
+    "s3": {
+      "description": "Object-store authoritative delivery profile backed by S3-compatible storage and shared PostgreSQL ledger.",
+      "objectStore": "s3",
+      "recommendedTopologies": [
+        "single_node",
+        "multi_replica"
+      ]
+    }
+  },
+  "scenarios": [
+    {
+      "id": "existing_tileset_import",
+      "name": "Existing 3D Tiles archive import",
+      "category": "publish",
+      "sourceKind": "archive",
+      "routes": [
+        "POST /api/v1/admin/scenes/ingest/archive",
+        "GET /scenes/{sceneId}/tileset.json",
+        "GET /api/v1/admin/scenes/usage"
+      ],
+      "description": "Import a deterministic pre-tiled 3D Tiles ZIP/3TZ archive, validate all internal content URIs, upload objects, register, serve root tileset, and reclaim on teardown.",
+      "corpus": {
+        "id": "scene-corpus-archive-v1",
+        "deterministic": true,
+        "fixtures": [
+          "tests/fixtures/scenes/fixture-tileset/tileset.json",
+          "tests/fixtures/scenes/fixture-tileset/nested/sub-tileset.json",
+          "tests/fixtures/scenes/fixture-tileset/tiles/0.b3dm",
+          "src/Honua.Server/fixtures/scenes/downtown-honolulu/tileset.json",
+          "src/Honua.Server/fixtures/scenes/downtown-honolulu/tiles/0.b3dm"
+        ],
+        "generator": "Pack fixture-tileset and downtown-honolulu assets into a deterministic stored/deflated 3TZ archive (fixed mtime 2026-01-01T00:00:00Z, sorted entry order).",
+        "expectedMinimums": {
+          "files": 4,
+          "bytes": 1024
+        }
+      },
+      "throughputUnit": "bytes_per_second",
+      "metrics": [
+        "honua_scene_jobs_finished_total",
+        "honua_scene_job_duration_ms_bucket",
+        "honua_scene_job_staged_bytes_bucket",
+        "honua_scene_job_peak_scratch_bytes_bucket",
+        "honua_scene_validation_total",
+        "honua_scene_validation_duration_ms_bucket",
+        "honua_scene_source_bytes_total",
+        "honua_scene_published_bytes_total",
+        "honua_scene_published_objects_total",
+        "honua_scene_origin_requests_total",
+        "honua_scene_origin_bytes_total",
+        "honua_scene_stored_bytes"
+      ],
+      "budgets": {
+        "local": {
+          "maxP50LatencyMs": 1500,
+          "maxP95LatencyMs": 4000,
+          "maxP99LatencyMs": 6000,
+          "maxFirstByteMs": 250,
+          "maxFirstRenderMs": 500,
+          "minThroughput": 10485760,
+          "maxMemoryBytes": 1073741824,
+          "maxScratchBytes": 536870912,
+          "maxReadAmplificationRatio": 1.25,
+          "minCacheHitRatio": 0.8,
+          "maxErrorRate": 0.0,
+          "maxTeardownSeconds": 30
+        },
+        "s3": {
+          "maxP50LatencyMs": 3000,
+          "maxP95LatencyMs": 8000,
+          "maxP99LatencyMs": 12000,
+          "maxFirstByteMs": 400,
+          "maxFirstRenderMs": 900,
+          "minThroughput": 5242880,
+          "maxMemoryBytes": 1073741824,
+          "maxScratchBytes": 536870912,
+          "maxReadAmplificationRatio": 1.25,
+          "minCacheHitRatio": 0.8,
+          "maxErrorRate": 0.0,
+          "maxTeardownSeconds": 60
+        }
+      }
+    },
+    {
+      "id": "feature_to_3d_tiles",
+      "name": "Feature layer to 3D Tiles generation",
+      "category": "publish",
+      "sourceKind": "feature_layer",
+      "routes": [
+        "POST /api/v1/admin/scenes/generate",
+        "GET /scenes/{sceneId}/tileset.json",
+        "GET /api/v1/admin/scenes/usage"
+      ],
+      "description": "Generate an extruded 3D Tiles 1.1 GLB quadtree from a seeded PostGIS feature layer with attribute metadata and verify immediate tileset serving.",
+      "corpus": {
+        "id": "scene-corpus-feature-layer-v1",
+        "deterministic": true,
+        "fixtures": [
+          "tests/seed/server.yaml"
+        ],
+        "generator": "Seed deterministic WGS-84 extruded polygon footprint grid in PostGIS (seed=3448, 2500 footprints with height and category attributes).",
+        "expectedMinimums": {
+          "features": 100,
+          "tiles": 1
+        }
+      },
+      "throughputUnit": "features_per_second",
+      "metrics": [
+        "honua_scene_jobs_finished_total",
+        "honua_scene_job_duration_ms_bucket",
+        "honua_scene_job_staged_bytes_bucket",
+        "honua_scene_job_peak_scratch_bytes_bucket",
+        "honua_scene_validation_total",
+        "honua_scene_validation_duration_ms_bucket",
+        "honua_scene_tiling_cpu_ms_bucket",
+        "honua_scene_published_bytes_total",
+        "honua_scene_published_objects_total",
+        "honua_scene_stored_bytes"
+      ],
+      "budgets": {
+        "local": {
+          "maxP50LatencyMs": 2500,
+          "maxP95LatencyMs": 6000,
+          "maxP99LatencyMs": 9000,
+          "maxFirstByteMs": 300,
+          "maxFirstRenderMs": 600,
+          "minThroughput": 500,
+          "maxMemoryBytes": 1610612736,
+          "maxScratchBytes": 536870912,
+          "maxReadAmplificationRatio": 1.25,
+          "minCacheHitRatio": 0.8,
+          "maxErrorRate": 0.0,
+          "maxTeardownSeconds": 30
+        },
+        "s3": {
+          "maxP50LatencyMs": 4500,
+          "maxP95LatencyMs": 10000,
+          "maxP99LatencyMs": 15000,
+          "maxFirstByteMs": 450,
+          "maxFirstRenderMs": 1000,
+          "minThroughput": 250,
+          "maxMemoryBytes": 1610612736,
+          "maxScratchBytes": 536870912,
+          "maxReadAmplificationRatio": 1.25,
+          "minCacheHitRatio": 0.8,
+          "maxErrorRate": 0.0,
+          "maxTeardownSeconds": 60
+        }
+      }
+    },
+    {
+      "id": "point_cloud_publish",
+      "name": "Point-cloud publish (3D Tiles PNTS and COPC)",
+      "category": "publish",
+      "sourceKind": "pointcloud",
+      "routes": [
+        "POST /api/v1/admin/scenes/ingest/pointcloud",
+        "GET /scenes/{sceneId}/tileset.json",
+        "GET /scenes/{sceneId}/copc"
+      ],
+      "description": "Publish deterministic geographic LAS into a .pnts quadtree and ingest a COPC file for bounded HTTP Range serving without full-object reads.",
+      "corpus": {
+        "id": "scene-corpus-pointcloud-v1",
+        "deterministic": true,
+        "fixtures": [
+          "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
+          "tests/dotnet/Honua.Worker.Gdal.Tests/Fixtures/PointCloudProof/genuine-7.copc.laz"
+        ],
+        "generator": "Generate deterministic geographic LAS 1.2 RGB/classification grid via PointCloudSceneFixtures pattern plus genuine-7.copc.laz for COPC range probes.",
+        "expectedMinimums": {
+          "points": 1000,
+          "tiles": 1
+        }
+      },
+      "throughputUnit": "points_per_second",
+      "metrics": [
+        "honua_scene_jobs_finished_total",
+        "honua_scene_job_duration_ms_bucket",
+        "honua_scene_job_staged_bytes_bucket",
+        "honua_scene_job_peak_scratch_bytes_bucket",
+        "honua_scene_validation_total",
+        "honua_scene_validation_duration_ms_bucket",
+        "honua_scene_tiling_cpu_ms_bucket",
+        "honua_scene_source_bytes_total",
+        "honua_scene_published_bytes_total",
+        "honua_scene_origin_requests_total",
+        "honua_scene_origin_bytes_total",
+        "honua_scene_egress_bytes_total"
+      ],
+      "budgets": {
+        "local": {
+          "maxP50LatencyMs": 3000,
+          "maxP95LatencyMs": 7500,
+          "maxP99LatencyMs": 12000,
+          "maxFirstByteMs": 200,
+          "maxFirstRenderMs": 600,
+          "minThroughput": 50000,
+          "maxMemoryBytes": 2147483648,
+          "maxScratchBytes": 536870912,
+          "maxReadAmplificationRatio": 1.15,
+          "minCacheHitRatio": 0.5,
+          "maxErrorRate": 0.0,
+          "maxTeardownSeconds": 30
+        },
+        "s3": {
+          "maxP50LatencyMs": 5000,
+          "maxP95LatencyMs": 12000,
+          "maxP99LatencyMs": 18000,
+          "maxFirstByteMs": 400,
+          "maxFirstRenderMs": 1000,
+          "minThroughput": 25000,
+          "maxMemoryBytes": 2147483648,
+          "maxScratchBytes": 536870912,
+          "maxReadAmplificationRatio": 1.15,
+          "minCacheHitRatio": 0.5,
+          "maxErrorRate": 0.0,
+          "maxTeardownSeconds": 60
+        }
+      }
+    },
+    {
+      "id": "model_tiling",
+      "name": "Georeferenced 3D model tiling (GLB/glTF/OBJ)",
+      "category": "publish",
+      "sourceKind": "model",
+      "routes": [
+        "POST /api/v1/admin/scenes/ingest/model",
+        "GET /scenes/{sceneId}/tileset.json",
+        "GET /scenes/{sceneId}/{*assetPath}"
+      ],
+      "description": "Normalize a deterministic georeferenced OBJ/GLB model into a self-contained 3D Tiles 1.1 tileset with placement transform and serve its root + GLB asset.",
+      "corpus": {
+        "id": "scene-corpus-model-v1",
+        "deterministic": true,
+        "fixtures": [
+          "tests/fixtures/scenes/i3s-production/tiles/1.glb",
+          "tests/fixtures/scenes/i3s-production/tiles/multi.glb"
+        ],
+        "generator": "Use checked-in deterministic GLB meshes placed at (-157.8581, 21.3069, 0.0) with uniform scale 1.0.",
+        "expectedMinimums": {
+          "files": 2,
+          "bytes": 512
+        }
+      },
+      "throughputUnit": "bytes_per_second",
+      "metrics": [
+        "honua_scene_jobs_finished_total",
+        "honua_scene_job_duration_ms_bucket",
+        "honua_scene_job_staged_bytes_bucket",
+        "honua_scene_job_peak_scratch_bytes_bucket",
+        "honua_scene_validation_total",
+        "honua_scene_validation_duration_ms_bucket",
+        "honua_scene_tiling_cpu_ms_bucket",
+        "honua_scene_source_bytes_total",
+        "honua_scene_published_bytes_total"
+      ],
+      "budgets": {
+        "local": {
+          "maxP50LatencyMs": 800,
+          "maxP95LatencyMs": 2000,
+          "maxP99LatencyMs": 3500,
+          "maxFirstByteMs": 150,
+          "maxFirstRenderMs": 400,
+          "minThroughput": 5242880,
+          "maxMemoryBytes": 1073741824,
+          "maxScratchBytes": 268435456,
+          "maxReadAmplificationRatio": 1.2,
+          "minCacheHitRatio": 0.8,
+          "maxErrorRate": 0.0,
+          "maxTeardownSeconds": 30
+        },
+        "s3": {
+          "maxP50LatencyMs": 1800,
+          "maxP95LatencyMs": 4500,
+          "maxP99LatencyMs": 7000,
+          "maxFirstByteMs": 350,
+          "maxFirstRenderMs": 800,
+          "minThroughput": 2621440,
+          "maxMemoryBytes": 1073741824,
+          "maxScratchBytes": 268435456,
+          "maxReadAmplificationRatio": 1.2,
+          "minCacheHitRatio": 0.8,
+          "maxErrorRate": 0.0,
+          "maxTeardownSeconds": 60
+        }
+      }
+    },
+    {
+      "id": "public_protected_first_render",
+      "name": "Public and protected scene first render",
+      "category": "serving",
+      "surface": "tileset",
+      "routes": [
+        "GET /api/scenes/{sceneId}/resolve",
+        "POST /scenes/{sceneId}/access-envelope",
+        "GET /scenes/{sceneId}/tileset.json",
+        "GET /scenes/{sceneId}/{*assetPath}"
+      ],
+      "description": "Measure cold and warm time-to-first-byte and time-to-first-render across both anonymous public scenes and access-envelope protected scenes, including 304 revalidation and cache bypass enforcement.",
+      "corpus": {
+        "id": "scene-corpus-first-render-v1",
+        "deterministic": true,
+        "fixtures": [
+          "src/Honua.Server/fixtures/scenes/downtown-honolulu/tileset.json",
+          "src/Honua.Server/fixtures/scenes/downtown-honolulu/tiles/0.b3dm",
+          "tests/fixtures/scenes/contracts/scene-resolve-public.v1.json",
+          "tests/fixtures/scenes/contracts/scene-resolve-protected.v1.json",
+          "tests/fixtures/scenes/contracts/scene-access-envelope.v1.json"
+        ],
+        "generator": "Publish downtown-honolulu twice: once public (cacheMaxAgeSeconds=3600) and once protected (requiresAuth=true) with signed access envelope.",
+        "expectedMinimums": {
+          "files": 2,
+          "bytes": 968
+        }
+      },
+      "throughputUnit": "requests_per_second",
+      "metrics": [
+        "honua_scene_origin_requests_total",
+        "honua_scene_origin_bytes_total",
+        "honua_scene_egress_bytes_total",
+        "honua_scene_cache_responses_total"
+      ],
+      "budgets": {
+        "local": {
+          "maxP50LatencyMs": 35,
+          "maxP95LatencyMs": 120,
+          "maxP99LatencyMs": 250,
+          "maxFirstByteMs": 80,
+          "maxFirstRenderMs": 350,
+          "minThroughput": 100,
+          "maxMemoryBytes": 1073741824,
+          "maxScratchBytes": 67108864,
+          "maxReadAmplificationRatio": 1.1,
+          "minCacheHitRatio": 0.75,
+          "maxErrorRate": 0.001,
+          "maxTeardownSeconds": 15
+        },
+        "s3": {
+          "maxP50LatencyMs": 90,
+          "maxP95LatencyMs": 280,
+          "maxP99LatencyMs": 550,
+          "maxFirstByteMs": 200,
+          "maxFirstRenderMs": 750,
+          "minThroughput": 50,
+          "maxMemoryBytes": 1073741824,
+          "maxScratchBytes": 67108864,
+          "maxReadAmplificationRatio": 1.1,
+          "minCacheHitRatio": 0.75,
+          "maxErrorRate": 0.001,
+          "maxTeardownSeconds": 30
+        }
+      }
+    },
+    {
+      "id": "deep_nested_traversal",
+      "name": "Deep nested tileset traversal",
+      "category": "serving",
+      "surface": "asset",
+      "routes": [
+        "GET /scenes/{sceneId}/tileset.json",
+        "GET /scenes/{sceneId}/{*assetPath}"
+      ],
+      "description": "Traverse root tileset -> nested external sub-tilesets -> deep leaf tiles and textures on a fresh replica, verifying direct object-origin streaming keeps read amplification bounded near 1.0 without hydrating the full tree.",
+      "corpus": {
+        "id": "scene-corpus-deep-traversal-v1",
+        "deterministic": true,
+        "fixtures": [
+          "tests/fixtures/scenes/fixture-tileset/tileset.json",
+          "tests/fixtures/scenes/fixture-tileset/nested/sub-tileset.json",
+          "tests/fixtures/scenes/fixture-tileset/tiles/0.b3dm",
+          "tests/fixtures/scenes/fixture-tileset/tiles/texture.png"
+        ],
+        "generator": "Use fixture-tileset hierarchy expanded to depth 6 with deterministic sibling branches so only requested branch objects are fetched.",
+        "expectedMinimums": {
+          "files": 4,
+          "tiles": 2
+        }
+      },
+      "throughputUnit": "requests_per_second",
+      "metrics": [
+        "honua_scene_origin_requests_total",
+        "honua_scene_origin_bytes_total",
+        "honua_scene_egress_bytes_total",
+        "honua_scene_cache_responses_total"
+      ],
+      "budgets": {
+        "local": {
+          "maxP50LatencyMs": 40,
+          "maxP95LatencyMs": 140,
+          "maxP99LatencyMs": 300,
+          "maxFirstByteMs": 90,
+          "maxFirstRenderMs": 450,
+          "minThroughput": 80,
+          "maxMemoryBytes": 1073741824,
+          "maxScratchBytes": 67108864,
+          "maxReadAmplificationRatio": 1.1,
+          "minCacheHitRatio": 0.8,
+          "maxErrorRate": 0.001,
+          "maxTeardownSeconds": 15
+        },
+        "s3": {
+          "maxP50LatencyMs": 110,
+          "maxP95LatencyMs": 320,
+          "maxP99LatencyMs": 650,
+          "maxFirstByteMs": 220,
+          "maxFirstRenderMs": 900,
+          "minThroughput": 40,
+          "maxMemoryBytes": 1073741824,
+          "maxScratchBytes": 67108864,
+          "maxReadAmplificationRatio": 1.1,
+          "minCacheHitRatio": 0.8,
+          "maxErrorRate": 0.001,
+          "maxTeardownSeconds": 30
+        }
+      }
+    },
+    {
+      "id": "quantized_mesh_terrain",
+      "name": "Quantized-mesh terrain delivery",
+      "category": "serving",
+      "surface": "terrain",
+      "routes": [
+        "GET /terrain/{datasetId}/layer.json",
+        "GET /terrain/{datasetId}/{z}/{x}/{y}.terrain"
+      ],
+      "description": "Serve quantized-mesh-1.0 layer.json metadata and gzipped elevation tiles (with and without octvertexnormals) across zoom levels 0..12.",
+      "corpus": {
+        "id": "scene-corpus-quantized-mesh-v1",
+        "deterministic": true,
+        "fixtures": [
+          "tests/dotnet/Honua.Server.Tests/Features/Protocols/Terrain/TerrainTestRasters.cs",
+          "tests/js-browser/cesium/quantized-mesh.spec.ts"
+        ],
+        "generator": "Generate deterministic WGS-84 elevation GeoTIFF pyramid from TerrainTestRasters elevation ramp and query TMS tiles z=0..6 with octvertexnormals.",
+        "expectedMinimums": {
+          "tiles": 4,
+          "bytes": 256
+        }
+      },
+      "throughputUnit": "requests_per_second",
+      "metrics": [
+        "honua_scene_egress_bytes_total",
+        "honua_scene_cache_responses_total"
+      ],
+      "budgets": {
+        "local": {
+          "maxP50LatencyMs": 60,
+          "maxP95LatencyMs": 200,
+          "maxP99LatencyMs": 450,
+          "maxFirstByteMs": 120,
+          "maxFirstRenderMs": 500,
+          "minThroughput": 60,
+          "maxMemoryBytes": 1073741824,
+          "maxScratchBytes": 67108864,
+          "maxReadAmplificationRatio": 1.25,
+          "minCacheHitRatio": 0.85,
+          "maxErrorRate": 0.001,
+          "maxTeardownSeconds": 15
+        },
+        "s3": {
+          "maxP50LatencyMs": 130,
+          "maxP95LatencyMs": 400,
+          "maxP99LatencyMs": 800,
+          "maxFirstByteMs": 250,
+          "maxFirstRenderMs": 950,
+          "minThroughput": 35,
+          "maxMemoryBytes": 1073741824,
+          "maxScratchBytes": 67108864,
+          "maxReadAmplificationRatio": 1.25,
+          "minCacheHitRatio": 0.85,
+          "maxErrorRate": 0.001,
+          "maxTeardownSeconds": 30
+        }
+      }
+    }
+  ]
+}

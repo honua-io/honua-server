@@ -106,6 +106,11 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
         }
 
         var layerFields = SchemaFieldsByName(resource);
+        if (AuthorizeVisibilityChanges(context, layerFields, request.Fields) is { } visibilityDenial)
+        {
+            return visibilityDenial;
+        }
+
         var updates = request.Fields
             .Select(field => ToFieldUpdate(field, layerFields[field.Name.Trim()]))
             .ToArray();
@@ -138,11 +143,37 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
             layerField.Name,
             field.AliasSpecified ? NormalizeAlias(field.Alias) : null,
             field.DomainSpecified ? LayerFieldDomainRules.Normalize(layerField, field.Domain) : null,
-            field.Hidden)
+            field.Hidden.HasValue && field.Hidden.Value != layerField.Hidden ? field.Hidden : null)
         {
             KeepsAlias = !field.AliasSpecified,
             KeepsDomain = !field.DomainSpecified,
         };
+
+    private static IResult? AuthorizeVisibilityChanges(
+        HttpContext context,
+        Dictionary<string, MetadataV2Field> layerFields,
+        IReadOnlyList<LayerFieldConfigurationUpdateItem> requestedFields)
+    {
+        var changesVisibility = requestedFields.Any(field =>
+            field.Hidden.HasValue
+            && field.Hidden.Value != layerFields[field.Name.Trim()].Hidden);
+        if (!changesVisibility)
+        {
+            return null;
+        }
+
+        if (PlatformDeployAuthority.Deny(context) is { } platformDenial)
+        {
+            return platformDenial;
+        }
+
+        return AdminApiKeyPermission.HasCredentialManagementAuthority(context)
+            ? null
+            : ProblemDetailsHelpers.CreateAdminProblem(
+                context,
+                StatusCodes.Status403Forbidden,
+                CredentialManagementAuthorityFilter.Refusal);
+    }
 
     private static Dictionary<string, MetadataV2Field> SchemaFieldsByName(MetadataV2Object resource)
         => resource.SchemaFields.ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);

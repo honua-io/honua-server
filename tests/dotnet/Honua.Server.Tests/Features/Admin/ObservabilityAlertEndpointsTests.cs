@@ -159,6 +159,16 @@ public sealed class ObservabilityAlertEndpointsTests : IAsyncLifetime
 
         var response = await _client.GetAsync("/api/v1/admin/observability/alerts/13");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = document.RootElement;
+        root.GetProperty("eventId").GetInt64().Should().Be(13);
+        root.GetProperty("ruleId").GetInt64().Should().Be(1);
+        root.GetProperty("serviceId").GetString().Should().Be("svc");
+        root.GetProperty("layerId").GetInt32().Should().Be(1);
+        root.GetProperty("objectId").GetInt64().Should().Be(1);
+        root.GetProperty("severity").GetString().Should().Be("warning");
+        root.GetProperty("lifecycleStatus").GetString().Should().Be("open");
     }
 
     private static AlertEventSummary NewSummary(long eventId, AlertSeverity severity, AlertLifecycleStatus lifecycle)

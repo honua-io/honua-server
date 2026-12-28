@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
@@ -80,14 +82,30 @@ internal static class McpApprovedToolCall
         => httpContext.Items.TryGetValue(ProposingItemKey, out var proposing)
             && string.Equals(proposing as string, toolName, StringComparison.Ordinal);
 
+    private static readonly JsonWriterOptions CanonicalWriterOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
     public static string CanonicalArguments(JsonElement? arguments)
-        => arguments is { ValueKind: JsonValueKind.Object } value
-            ? JsonSerializer.Serialize(value, McpJsonContext.Default.JsonElement)
-            : "{}";
+    {
+        if (arguments is not { ValueKind: JsonValueKind.Object } value)
+        {
+            return "{}";
+        }
+
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer, CanonicalWriterOptions))
+        {
+            value.WriteTo(writer);
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
 
     public static void EnsureWithinProposalLimit(string canonicalArguments)
     {
-        var byteCount = Encoding.UTF8.GetByteCount(canonicalArguments);
+        var byteCount = MeasureArgumentBytes(canonicalArguments);
         if (byteCount > MaxProposedArgumentsBytes)
         {
             throw new GeoprocessingValidationException(
@@ -95,6 +113,63 @@ internal static class McpApprovedToolCall
                 + "for a call filed for approval. Put the data at a URL and import it with honua_admin_import_upload_url, "
                 + "then publish the table with honua_publish_service.");
         }
+    }
+
+    // Measure string values by their unescaped UTF-8 payload so quotes and non-ASCII text do not count multiple times.
+    internal static int MeasureArgumentBytes(string canonicalArguments)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(canonicalArguments);
+            return MeasureJsonElementBytes(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return Encoding.UTF8.GetByteCount(canonicalArguments);
+        }
+    }
+
+    private static int MeasureJsonElementBytes(JsonElement element)
+        => element.ValueKind switch
+        {
+            JsonValueKind.String => 2 + Encoding.UTF8.GetByteCount(element.GetString() ?? string.Empty),
+            JsonValueKind.Object => MeasureObjectBytes(element),
+            JsonValueKind.Array => MeasureArrayBytes(element),
+            _ => Encoding.UTF8.GetByteCount(element.GetRawText()),
+        };
+
+    private static int MeasureObjectBytes(JsonElement element)
+    {
+        var total = 2;
+        var count = 0;
+        foreach (var property in element.EnumerateObject())
+        {
+            if (count++ > 0)
+            {
+                total++;
+            }
+
+            total += 2 + Encoding.UTF8.GetByteCount(property.Name) + 1 + MeasureJsonElementBytes(property.Value);
+        }
+
+        return total;
+    }
+
+    private static int MeasureArrayBytes(JsonElement element)
+    {
+        var total = 2;
+        var count = 0;
+        foreach (var item in element.EnumerateArray())
+        {
+            if (count++ > 0)
+            {
+                total++;
+            }
+
+            total += MeasureJsonElementBytes(item);
+        }
+
+        return total;
     }
 
     public static async Task<McpToolsCallResult> ProposeAsync(

@@ -76,7 +76,9 @@ public sealed partial class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTe
                 {
                     // GeoServices answers in its own error envelope: an authentication code, never the catalog.
                     using var document = System.Text.Json.JsonDocument.Parse(body);
-                    document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().BeOneOf(401, 498, 499);
+                    var error = document.RootElement.GetProperty("error");
+                    error.GetProperty("code").GetInt32().Should().BeOneOf(401, 498, 499);
+                    error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
                     document.RootElement.TryGetProperty("services", out _).Should().BeFalse();
                 }
                 else

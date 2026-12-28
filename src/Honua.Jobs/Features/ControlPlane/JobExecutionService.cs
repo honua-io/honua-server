@@ -1848,7 +1848,6 @@ internal sealed partial class JobExecutionContext(
         RasterExecutionTelemetrySummary summary,
         CancellationToken cancellationToken = default)
     {
-        var rasterExecutionJson = RasterExecutionTelemetryJson.Serialize(summary);
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -1860,11 +1859,14 @@ internal sealed partial class JobExecutionContext(
                     return;
                 }
 
+                var now = DateTimeOffset.UtcNow;
+                var rasterExecutionJson = RasterBatchSummaryMerger.PreserveBatchOnWorkerSummary(
+                    job.RasterExecutionJson, summary);
                 var updated = job with
                 {
                     RasterExecutionJson = rasterExecutionJson,
-                    UpdatedAt = DateTimeOffset.UtcNow,
-                    LastHeartbeatAt = DateTimeOffset.UtcNow
+                    UpdatedAt = now,
+                    LastHeartbeatAt = now
                 };
                 if (await jobStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false))
                 {
