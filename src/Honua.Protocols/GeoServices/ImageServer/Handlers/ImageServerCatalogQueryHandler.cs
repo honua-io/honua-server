@@ -785,6 +785,11 @@ internal sealed class ImageServerCatalogQueryHandler
                 return (null, "objectIds must be a JSON array or comma-separated list of integer ids.");
             }
 
+            if (doc.RootElement.GetArrayLength() > ImageServerRequestLimits.MaxRasterIds)
+            {
+                return (null, $"objectIds may list at most {ImageServerRequestLimits.MaxRasterIds} catalog object IDs.");
+            }
+
             var ids = new List<long>(doc.RootElement.GetArrayLength());
             foreach (var element in doc.RootElement.EnumerateArray())
             {
@@ -824,6 +829,11 @@ internal sealed class ImageServerCatalogQueryHandler
 
     private static (List<long>? Ids, string? Error) ParseObjectIdsCsv(string trimmed)
     {
+        if (ImageServerRequestLimits.ExceedsListLimit(trimmed, ImageServerRequestLimits.MaxRasterIds))
+        {
+            return (null, $"objectIds may list at most {ImageServerRequestLimits.MaxRasterIds} catalog object IDs.");
+        }
+
         var parts = trimmed.Split(',', StringSplitOptions.TrimEntries);
         var parsed = new List<long>(parts.Length);
         foreach (var part in parts)

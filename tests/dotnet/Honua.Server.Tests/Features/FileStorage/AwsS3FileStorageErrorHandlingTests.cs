@@ -10,7 +10,6 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.FileStorage;
 
-[Collection("Unit")]
 public sealed class AwsS3FileStorageErrorHandlingTests
 {
     [UnitTest]

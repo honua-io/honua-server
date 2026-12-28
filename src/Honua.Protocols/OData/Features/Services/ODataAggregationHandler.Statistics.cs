@@ -29,16 +29,26 @@ internal sealed partial class ODataAggregationHandler
         StatisticsPushdownRequest request,
         CancellationToken cancellationToken)
     {
-        if (BuildStatisticsQuery(request) is not { } plan)
+        if (BuildStatisticsQuery(request, _maxInputRows) is not { } plan)
         {
             return null;
         }
 
         var rows = await _featureReader.QueryStatisticsAsync(request.LayerId, plan.Query, cancellationToken).ConfigureAwait(false);
-        return rows.IsDefault ? null : MapStatisticsRows(rows, plan);
+        if (rows.IsDefault)
+        {
+            return null;
+        }
+
+        if (rows.Length > _maxInputRows)
+        {
+            throw InputLimitExceeded();
+        }
+
+        return MapStatisticsRows(rows, plan);
     }
 
-    private static StatisticsQueryPlan? BuildStatisticsQuery(StatisticsPushdownRequest request)
+    private static StatisticsQueryPlan? BuildStatisticsQuery(StatisticsPushdownRequest request, int maxResultGroups)
     {
         var terminal = request.Terminal;
         if (terminal.Type is not (AggregationType.Aggregate or AggregationType.GroupBy))
@@ -54,7 +64,7 @@ internal sealed partial class ODataAggregationHandler
 
         var query = request.BaseQuery with
         {
-            Limit = null,
+            Limit = terminal.Type == AggregationType.GroupBy ? checked(maxResultGroups + 1) : null,
             Offset = null,
             OutStatistics = statistics,
             GroupByFields = groupFields.IsEmpty ? null : groupFields

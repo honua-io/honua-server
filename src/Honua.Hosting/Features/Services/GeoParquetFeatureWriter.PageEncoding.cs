@@ -37,8 +37,9 @@ public static partial class GeoParquetFeatureWriter
         // Resolves (and thereby validates) the output-CRS PROJJSON up-front so a non-resolvable SRID fails
         // fast, then admits the page before Hilbert decoding so an over-budget result is refused as a limit,
         // including when its WKB would not decode. Windows are planned again after the sort.
-        public ImmutableArray<Feature> AdmitAndOrder(ImmutableArray<Feature> features)
+        public ImmutableArray<Feature> AdmitAndOrder(ImmutableArray<Feature> features, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _ = ResolveCoordinateEpoch(resource, _includeGeometry, _srid);
             _ = ResolveGeoParquetCrsProjJson(_includeGeometry, _srid);
             EnsureSupportedCloudNativeGeometryMeasures(_includeGeometry, options.ReturnM, "GeoParquet");
@@ -55,14 +56,15 @@ public static partial class GeoParquetFeatureWriter
                 ReturnZ = options.ReturnZ,
                 ReturnM = options.ReturnM,
                 Logger = options.Logger,
-            });
+            }, cancellationToken);
         }
 
-        public PageLayout Layout(ImmutableArray<Feature> features)
+        public PageLayout Layout(ImmutableArray<Feature> features, CancellationToken cancellationToken = default)
         {
-            var runtimeFields = DetectRuntimeFields(features, resource);
+            cancellationToken.ThrowIfCancellationRequested();
+            var runtimeFields = DetectRuntimeFields(features, resource, cancellationToken);
             var batches = PlanBatches(features, _limits, resource.SchemaFields.Count + runtimeFields.Count + 6);
-            var (geometryTypes, includeCovering) = ScanGeometry(features);
+            var (geometryTypes, includeCovering) = ScanGeometry(features, cancellationToken);
             var (schema, fieldsToInclude, objectIdFieldName, geometryColumnName, bboxColumnName) = BuildSchema(
                 resource, options.ObjectIdFieldName, options.ReturnGeometry, options.OutFields, options.OutputSrid, options.Version,
                 runtimeFields, geometryTypes, includeCovering: includeCovering);
@@ -94,6 +96,7 @@ public static partial class GeoParquetFeatureWriter
         {
             foreach (var (offset, count) in layout.Batches)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var batchFeatures = layout.Features.Slice(offset, count);
                 var (geometryArray, bboxArray) = BuildGeometryColumns(batchFeatures, layout.IncludeCovering);
                 var arrays = BuildArrays(batchFeatures, layout.Schema, options.ReturnGeometry, geometryArray,
@@ -107,7 +110,9 @@ public static partial class GeoParquetFeatureWriter
         // A small type set is all the metadata pass retains. A non-null empty geometry has no finite
         // bounding box, and GeoParquet requires covering values iff geometry values exist, so one such
         // geometry omits this optional representation for the whole file instead of writing null.
-        private (HashSet<string> GeometryTypes, bool IncludeCovering) ScanGeometry(ImmutableArray<Feature> features)
+        private (HashSet<string> GeometryTypes, bool IncludeCovering) ScanGeometry(
+            ImmutableArray<Feature> features,
+            CancellationToken cancellationToken)
         {
             var geometryTypes = new HashSet<string>(StringComparer.Ordinal);
             var includeCovering = !HasSphericalEdges(resource, _srid);
@@ -118,6 +123,7 @@ public static partial class GeoParquetFeatureWriter
 
             foreach (var feature in features)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var (_, envelope, _, geometryType) = ProcessGeometryCore(feature.Geometry, _srid,
                     options.GeometryLimits, options.ReturnZ, options.ReturnM, feature.Id, options.Logger, encodeWkb: false);
                 if (geometryType is not null)

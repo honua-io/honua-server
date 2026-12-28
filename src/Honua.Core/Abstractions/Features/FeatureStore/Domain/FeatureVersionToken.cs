@@ -5,19 +5,16 @@ using System.Buffers;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Honua.Core.Features.Edit;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.FeatureStore.Domain;
 
-public static class FeatureVersionToken
+public static partial class FeatureVersionToken
 {
     private const int HashSize = 32;
     private const int Base64HashSize = 44;
-
-    // A number written out in this many digits is exact in a decimal; a longer or much smaller one would be
-    // rounded, which hides a change, so it is hashed as the reader returned it.
-    private const int ExactDecimalDigits = 28;
 
     // Some readers repeat the feature id under the published key's name and others do not, so a key that only
     // repeats it stays out of the token. A source table's own public id can differ from the row key and still counts.
@@ -27,58 +24,19 @@ public static class FeatureVersionToken
         return Compute(WithExactDecimals(WithoutRepeatedId(feature, resource), resource), resource.HiddenSchemaFieldNames());
     }
 
-    // One reader returns a decimal field as text and another as a number.
+    // One reader returns a decimal field as text and another as a number, including values beyond decimal range.
     private static Feature WithExactDecimals(Feature feature, MetadataV2Object resource)
     {
         var attributes = feature.Attributes;
         foreach (var field in resource.SchemaFields.Where(static field => field.Type == MetadataV2FieldType.Decimal))
         {
-            if (attributes.TryGetValue(field.Name, out var value) && ReadExactDecimal(value) is { } number)
+            if (attributes.TryGetValue(field.Name, out var value) && CanonicalizeDecimal(value) is { } canonical)
             {
-                attributes = attributes.SetItem(field.Name, number.ToString("G29", CultureInfo.InvariantCulture));
+                attributes = attributes.SetItem(field.Name, canonical);
             }
         }
 
         return feature with { Attributes = attributes };
-    }
-
-    private static decimal? ReadExactDecimal(object? value)
-    {
-        var text = value switch
-        {
-            string stored => stored,
-            JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
-            JsonElement { ValueKind: JsonValueKind.Number } element => element.GetRawText(),
-            double or float or decimal or long or int => Convert.ToString(value, CultureInfo.InvariantCulture),
-            _ => null
-        };
-        return text is not null
-            && text.Count(char.IsAsciiDigit) <= ExactDecimalDigits
-            && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
-            && CountDecimalPlaces(text) <= ExactDecimalDigits
-            ? number
-            : null;
-    }
-
-    // Null for an exponent that decimal parsing accepts and an integer cannot hold.
-    private static long? CountDecimalPlaces(string number)
-    {
-        var exponentAt = number.IndexOfAny(['e', 'E']);
-        var mantissa = exponentAt < 0 ? number : number[..exponentAt];
-        var pointAt = mantissa.IndexOf('.', StringComparison.Ordinal);
-        var writtenPlaces = pointAt < 0 ? 0L : mantissa.Length - pointAt - 1;
-        if (exponentAt < 0)
-        {
-            return writtenPlaces;
-        }
-
-        return int.TryParse(
-            number.AsSpan(exponentAt + 1),
-            NumberStyles.AllowLeadingSign | NumberStyles.AllowTrailingWhite,
-            CultureInfo.InvariantCulture,
-            out var exponent)
-            ? writtenPlaces - exponent
-            : null;
     }
 
     private static Feature WithoutRepeatedId(Feature feature, MetadataV2Object resource)
@@ -116,10 +74,12 @@ public static class FeatureVersionToken
             }
 
             writer.WritePropertyName("attributes");
-            // Provider projections materialize absent declared fields as null while edit
-            // snapshots keep sparse attributes. Normalize only top-level absence and
-            // preserve nested JSON null distinctions.
+            // Some readers project only declared schema fields while the managed table reader returns
+            // raw JSONB; omitting reserved transport-only attributes keeps one ETag across protocols.
+            // Provider projections materialize absent declared fields as null while edit snapshots keep
+            // sparse attributes. Normalize only top-level absence and preserve nested JSON null distinctions.
             var visibleAttributes = feature.Attributes.Where(entry =>
+                !FeatureMutationAttributes.IsReserved(entry.Key) &&
                 !IsHiddenField(hiddenFields, entry.Key) &&
                 entry.Value is not null &&
                 entry.Value is not JsonElement { ValueKind: JsonValueKind.Null });

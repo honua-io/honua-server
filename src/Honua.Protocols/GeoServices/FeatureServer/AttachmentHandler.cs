@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net.Http.Headers;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Attachments.Abstractions;
@@ -184,31 +185,22 @@ internal static partial class AttachmentHandler
                 return KeywordsTooLong(context);
             }
 
-            // Security Layer 2: Validate file size against configured limits
-            if (file.Length > limits.MaxAttachmentSize)
-            {
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    $"File size ({file.Length:N0} bytes) exceeds maximum allowed size ({limits.MaxAttachmentSize:N0} bytes)");
-            }
-
-            // Security Layer 3: Validate MIME type against allowed types
-            if (!IsAllowedMimeType(file.ContentType, limits.AllowedMimeTypes))
-            {
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    $"File type '{file.ContentType}' is not allowed");
-            }
-
-            // Security Layer 4: Validate file content for malicious signatures
-            var contentValidation = await FileUploadSecurity.ValidateFileContentAsync(
-                file,
-                securityOptions.MaxSecurityScanSizeBytes,
+            // Security Layer 2-4: Validate file size, MIME type, and file content
+            var (normalizedContentType, validationError) = await ValidateAttachmentFileAsync(
+                context,
+                new AttachmentFileValidationRequest
+                {
+                    File = file,
+                    Limits = limits,
+                    SecurityOptions = securityOptions,
+                    Logger = logger,
+                    LayerId = layerId,
+                    FeatureId = featureId,
+                },
                 cancellationToken);
-            if (!contentValidation.IsValid)
+            if (validationError is not null)
             {
-                LogSecurityValidationFailed(logger, layerId, featureId, "content", contentValidation.ErrorMessage);
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    "Invalid file content",
-                    [contentValidation.ErrorMessage ?? "File content validation failed"]);
+                return validationError;
             }
 
             // Check if feature already has maximum number of attachments
@@ -233,7 +225,7 @@ internal static partial class AttachmentHandler
                 layerId,
                 storageId,
                 safeFileName,
-                file.ContentType,
+                normalizedContentType,
                 stream,
                 keywords,
                 cancellationToken);
@@ -316,28 +308,21 @@ internal static partial class AttachmentHandler
                         [fileNameValidation.ErrorMessage ?? "File name validation failed"]);
                 }
 
-                if (file.Length > limits.MaxAttachmentSize)
-                {
-                    return StandardErrorHelpers.CreateBadRequest(context,
-                        $"File size ({file.Length:N0} bytes) exceeds maximum allowed size ({limits.MaxAttachmentSize:N0} bytes)");
-                }
-
-                if (!IsAllowedMimeType(file.ContentType, limits.AllowedMimeTypes))
-                {
-                    return StandardErrorHelpers.CreateBadRequest(context,
-                        $"File type '{file.ContentType}' is not allowed");
-                }
-
-                var contentValidation = await FileUploadSecurity.ValidateFileContentAsync(
-                    file,
-                    securityOptions.MaxSecurityScanSizeBytes,
+                var (normalizedContentType, validationError) = await ValidateAttachmentFileAsync(
+                    context,
+                    new AttachmentFileValidationRequest
+                    {
+                        File = file,
+                        Limits = limits,
+                        SecurityOptions = securityOptions,
+                        Logger = logger,
+                        LayerId = layerId,
+                        FeatureId = featureId,
+                    },
                     cancellationToken);
-                if (!contentValidation.IsValid)
+                if (validationError is not null)
                 {
-                    LogSecurityValidationFailed(logger, layerId, featureId, "content", contentValidation.ErrorMessage);
-                    return StandardErrorHelpers.CreateBadRequest(context,
-                        "Invalid file content",
-                        [contentValidation.ErrorMessage ?? "File content validation failed"]);
+                    return validationError;
                 }
 
                 var existingAttachments = await attachmentStore.ListAsync(layerId, storageId, cancellationToken);
@@ -356,7 +341,7 @@ internal static partial class AttachmentHandler
                     storageId,
                     attachmentId,
                     FileUploadSecurity.SanitizeFileName(file.FileName),
-                    file.ContentType,
+                    normalizedContentType,
                     stream,
                     keywords,
                     cancellationToken);
@@ -526,9 +511,13 @@ internal static partial class AttachmentHandler
             // MIME so intermediaries cannot override it.
             context.Response.Headers["X-Content-Type-Options"] = "nosniff";
 
+            var responseContentType = MediaTypeHeaderValue.TryParse(attachment.ContentType, out var parsedDownloadType)
+                ? parsedDownloadType.ToString()
+                : "application/octet-stream";
+
             return Results.File(
                 content,
-                attachment.ContentType,
+                responseContentType,
                 attachment.Filename,
                 enableRangeProcessing: true);
         }
@@ -551,44 +540,102 @@ internal static partial class AttachmentHandler
         => StandardErrorHelpers.CreateBadRequest(context,
             $"Attachment keywords exceed the maximum length of {MaxKeywordsLength:N0} characters");
 
-    private static bool IsAllowedMimeType(string? contentType, string allowedMimeTypes)
+    private readonly record struct AttachmentFileValidationRequest()
     {
-        if (string.IsNullOrEmpty(contentType) || string.IsNullOrEmpty(allowedMimeTypes))
-            return false;
+        public required IFormFile File { get; init; }
+        public required AttachmentLimits Limits { get; init; }
+        public required FileUploadSecurityOptions SecurityOptions { get; init; }
+        public required ILogger<AttachmentOperations> Logger { get; init; }
+        public required int LayerId { get; init; }
+        public required long FeatureId { get; init; }
+    }
 
+    private static async Task<(string NormalizedContentType, IResult? Error)> ValidateAttachmentFileAsync(
+        HttpContext context,
+        AttachmentFileValidationRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.File.Length > request.Limits.MaxAttachmentSize)
+        {
+            return (string.Empty, StandardErrorHelpers.CreateBadRequest(context,
+                $"File size ({request.File.Length:N0} bytes) exceeds maximum allowed size ({request.Limits.MaxAttachmentSize:N0} bytes)"));
+        }
+
+        var (normalizedContentType, mimeError) = ValidateAttachmentMimeType(
+            context, request.File.ContentType, request.Limits.AllowedMimeTypes);
+        if (mimeError is not null)
+        {
+            return (string.Empty, mimeError);
+        }
+
+        var contentValidation = await FileUploadSecurity.ValidateFileContentAsync(
+            request.File, request.SecurityOptions.MaxSecurityScanSizeBytes, cancellationToken);
+        if (!contentValidation.IsValid)
+        {
+            LogSecurityValidationFailed(
+                request.Logger, request.LayerId, request.FeatureId, "content", contentValidation.ErrorMessage);
+            return (string.Empty, StandardErrorHelpers.CreateBadRequest(
+                context, "Invalid file content", [contentValidation.ErrorMessage ?? "File content validation failed"]));
+        }
+
+        return (normalizedContentType, null);
+    }
+
+    private static (string NormalizedContentType, IResult? Error) ValidateAttachmentMimeType(
+        HttpContext context,
+        string? contentType,
+        string allowedMimeTypes)
+    {
+        var normalized = NormalizeAllowedMimeType(contentType, allowedMimeTypes);
+        return normalized is not null
+            ? (normalized, null)
+            : (string.Empty, StandardErrorHelpers.CreateBadRequest(context, $"File type '{contentType}' is not allowed"));
+    }
+
+    internal static string? NormalizeAllowedMimeType(
+        string? contentType,
+        string allowedMimeTypes)
+    {
+        if (string.IsNullOrWhiteSpace(contentType) || string.IsNullOrEmpty(allowedMimeTypes))
+        {
+            return null;
+        }
+
+        if (!MediaTypeHeaderValue.TryParse(contentType, out var parsed) ||
+            string.IsNullOrWhiteSpace(parsed.MediaType))
+        {
+            return null;
+        }
+
+        var bareMediaType = parsed.MediaType.Trim().ToLowerInvariant();
+        if (bareMediaType.Length == 0 || bareMediaType.Contains('*'))
+        {
+            return null;
+        }
+
+        return IsMediaTypeInAllowList(bareMediaType, allowedMimeTypes)
+            ? parsed.ToString()
+            : null;
+    }
+
+    private static bool IsMediaTypeInAllowList(string bareMediaType, string allowedMimeTypes)
+    {
         var allowedTypes = allowedMimeTypes.Split(',', StringSplitOptions.RemoveEmptyEntries)
             .Select(t => t.Trim().ToLowerInvariant())
             .ToArray();
-
-        // Uploaded Content-Type values may carry parameters (e.g. "text/csv; charset=utf-8").
-        // Strip everything from the first ';' so the bare media type is what gets matched
-        // against the allowlist.
-        var normalizedContentType = contentType;
-        var parameterSeparator = normalizedContentType.IndexOf(';');
-        if (parameterSeparator >= 0)
-        {
-            normalizedContentType = normalizedContentType[..parameterSeparator];
-        }
-
-        normalizedContentType = normalizedContentType.Trim().ToLowerInvariant();
-        // A wildcard names a range of types, not the type of an uploaded part.
-        if (normalizedContentType.Length == 0 || normalizedContentType.Contains('*'))
-        {
-            return false;
-        }
 
         foreach (var allowedType in allowedTypes)
         {
             if (allowedType.EndsWith("/*"))
             {
-                // Wildcard type (e.g., "image/*")
-                var prefix = allowedType[..^1]; // Remove the '*'
-                if (normalizedContentType.StartsWith(prefix))
+                var prefix = allowedType[..^1];
+                if (bareMediaType.StartsWith(prefix, StringComparison.Ordinal))
+                {
                     return true;
+                }
             }
-            else if (allowedType == normalizedContentType)
+            else if (allowedType == bareMediaType)
             {
-                // Exact match
                 return true;
             }
         }

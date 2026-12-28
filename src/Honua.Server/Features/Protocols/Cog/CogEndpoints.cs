@@ -9,6 +9,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Server.Features.Operations;
 using Honua.Server.Features.Protocols.Cog.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
@@ -54,7 +55,9 @@ internal static class CogEndpoints
             .RequireAdminAuthorization()
             .RequirePlatformAdminAuthorization();
 
-        group.MapPost("/", HandleRegister)
+        var register = AdminHttpOperationRouteBinding.ForOperate("admin.cloud-rasters.register", "/cloud-rasters");
+        group.MapMethods(register.RoutePattern, register.Methods, HandleRegister)
+            .WithAdminOperation(register.Definition)
             .WithDisplayName("Register COG")
             .WithSummary("Register a cloud-hosted COG for direct serving");
 
@@ -66,11 +69,15 @@ internal static class CogEndpoints
             .WithDisplayName("Get COG")
             .WithSummary("Get registration details for a COG");
 
-        group.MapDelete("/{id:long}", HandleDelete)
+        var unregister = AdminHttpOperationRouteBinding.ForOperate("admin.cloud-rasters.unregister", "/cloud-rasters", "/{id:long}");
+        group.MapMethods(unregister.RoutePattern, unregister.Methods, HandleDelete)
+            .WithAdminOperation(unregister.Definition)
             .WithDisplayName("Unregister COG")
             .WithSummary("Unregister a COG");
 
-        group.MapPost("/{id:long}/refresh", HandleRefresh)
+        var refresh = AdminHttpOperationRouteBinding.ForOperate("admin.cloud-rasters.refresh", "/cloud-rasters", "/{id:long}/refresh");
+        group.MapMethods(refresh.RoutePattern, refresh.Methods, HandleRefresh)
+            .WithAdminOperation(refresh.Definition)
             .WithDisplayName("Refresh COG Metadata")
             .WithSummary("Re-scan COG metadata from cloud storage");
     }

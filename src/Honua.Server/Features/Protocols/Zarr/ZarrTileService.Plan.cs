@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Infrastructure.Rendering;
 using Honua.Server.Features.Protocols.Zarr.Models;
@@ -61,7 +62,7 @@ internal sealed partial class ZarrTileService
             return AxisRefusal(planInput.Request, planInput.Store.Selection, filters.Error);
         }
 
-        return ZarrTilePlanBuilder.BuildPlan(new ZarrPlanSliceInput
+        var sliceInput = new ZarrPlanSliceInput
         {
             Request = planInput.Request,
             StoreResolution = planInput.Store,
@@ -71,7 +72,35 @@ internal sealed partial class ZarrTileService
             RequestedSrid = geometry.Srid,
             MaxOutputBytes = MaxTileSliceBytes,
             SubsetLimits = TileSubsetLimits,
-        });
+        };
+        return BuildPlannedTileWithRenderSpec(context, planInput, sliceInput);
+    }
+
+    private static ZarrTilePlanResponse BuildPlannedTileWithRenderSpec(
+        HttpContext context,
+        (ZarrPlanRequestDescriptor Request, ZarrStoreResolution Store) planInput,
+        ZarrPlanSliceInput sliceInput)
+    {
+        var boundRender = BindRenderParameters(context.Request.Query);
+        if (boundRender.Error is { } renderError)
+        {
+            return RenderRefusal(planInput.Request, planInput.Store.Selection, renderError);
+        }
+
+        var renderSpec = boundRender.Spec!;
+        var requestWithRender = renderSpec.IsDefault
+            ? planInput.Request
+            : planInput.Request with { RenderSpecHash = renderSpec.CanonicalHash };
+
+        var plan = ZarrTilePlanBuilder.BuildPlan(sliceInput with { Request = requestWithRender });
+        if (plan.Decision.Outcome == "allow"
+            && plan.Reads.Length > 0
+            && ValidateSliceRenderSpec(renderSpec, plan.Reads[0].Dtype) is { } ruleError)
+        {
+            return RenderRefusal(requestWithRender, planInput.Store.Selection, ruleError);
+        }
+
+        return plan;
     }
 
     public async Task<IResult> HandleWindowPlanAsync(
@@ -138,6 +167,18 @@ internal sealed partial class ZarrTileService
             StoreSelection = selection,
             Code = "axis_out_of_range",
             Message = message,
+        });
+
+    private static ZarrTilePlanResponse RenderRefusal(
+        ZarrPlanRequestDescriptor request,
+        ZarrPlanStoreSelection selection,
+        RasterRenderError error)
+        => ZarrTilePlanBuilder.BuildRefusal(new ZarrPlanRefusalInput
+        {
+            Request = request,
+            StoreSelection = selection,
+            Code = error.Code,
+            Message = error.Message,
         });
 
     private static IResult JsonPlan(ZarrTilePlanResponse plan)

@@ -100,6 +100,11 @@ internal static class ImageServerMensurationMath
         budget.TakeGeodesicSteps(steps);
         for (var step = 0; step < steps; step++)
         {
+            if ((step & 0x3F) == 0)
+            {
+                budget.CheckCancellation();
+            }
+
             var point = step == 0
                 ? edge.Start
                 : Wgs84Vincenty.Direct(edge.Start.Lon, edge.Start.Lat, bearing, length * step / steps);

@@ -73,14 +73,35 @@ internal static partial class GPServerEndpoints
                 string.Equals(GPServerTaskNames.Encode(process.ProcessId, encodingPrefix), taskName, StringComparison.Ordinal));
         }
 
-        if (ResolveAliasProcessId(taskName) is not { } processId)
+        if (ResolveAliasProcessId(taskName) is { } processId)
+        {
+            if (IsAliasShadowedByCatalogProcess(processCatalog, taskName))
+            {
+                return null;
+            }
+
+            if (processCatalog.GetProcess(processId) is { } aliasedProcess)
+            {
+                return aliasedProcess;
+            }
+        }
+
+        return ResolveByTaskName(processes, taskName);
+    }
+
+    private static ProcessDefinition? ResolveByTaskName(
+        IReadOnlyList<ProcessDefinition> processes,
+        string taskName)
+    {
+        if (processes.Any(process => string.Equals(process.ProcessId, taskName, StringComparison.OrdinalIgnoreCase)))
         {
             return null;
         }
 
-        return IsAliasShadowedByCatalogProcess(processCatalog, taskName)
-            ? null
-            : processCatalog.GetProcess(processId);
+        return processes.FirstOrDefault(process =>
+            GPServerExecutionPolicy.IsJobCallable(process)
+            && !string.IsNullOrWhiteSpace(process.GPServerTaskName)
+            && string.Equals(process.GPServerTaskName, taskName, StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IsAliasShadowedByCatalogProcess(IProcessCatalog processCatalog, string taskName)

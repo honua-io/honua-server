@@ -19,7 +19,6 @@ using Microsoft.AspNetCore.Routing.Patterns;
 
 namespace Honua.Server.Tests.Features.Admin.Exports;
 
-[Collection("Unit")]
 public sealed partial class PublicExportPromotionTests
 {
     [UnitTest]

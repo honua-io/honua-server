@@ -477,10 +477,13 @@ jobs:
           fi
           mkdir -p artifacts/release
           observed="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          python3 scripts/ci/generate-capability-matrix.py \
+            --output artifacts/release/capability-matrix.v1.json
           ./scripts/release/collect-evidence.sh \
             --registry eng/release/bundle-suites.v1.json \
             --integration artifacts/release/downloads/integration-evidence.ndjson \
             --sdk artifacts/release/downloads/sdk-evidence.ndjson \
+            --capability-matrix artifacts/release/capability-matrix.v1.json \
             --output artifacts/release/evidence.json
           ./scripts/release/build-release-manifest.sh \
             --evidence artifacts/release/evidence.json \

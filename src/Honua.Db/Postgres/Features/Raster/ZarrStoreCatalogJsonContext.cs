@@ -54,6 +54,7 @@ internal sealed class ZarrStoreMetadataRecord
     public TemporalExtent? Temporal { get; init; }
     public required ZarrAxis[] Axes { get; init; }
     public bool YAxisAscending { get; init; }
+    public GeoZarrConventionsMetadata? GeoZarr { get; init; }
 }
 
 [JsonSourceGenerationOptions(
@@ -78,6 +79,7 @@ internal sealed partial class ZarrStoreCatalogJsonContext : JsonSerializerContex
             Temporal = metadata.Temporal,
             Axes = metadata.Axes,
             YAxisAscending = metadata.YAxisAscending,
+            GeoZarr = metadata.GeoZarr,
         };
         return JsonSerializer.Serialize(record, Default.ZarrStoreMetadataRecord);
     }
@@ -97,7 +99,10 @@ internal sealed partial class ZarrStoreCatalogJsonContext : JsonSerializerContex
             record.TemporalDimension,
             record.Temporal,
             record.Axes,
-            record.YAxisAscending);
+            record.YAxisAscending)
+        {
+            GeoZarr = record.GeoZarr,
+        };
     }
 
     private static ZarrArrayMetadataRecord ToArrayRecord(ZarrArrayMetadata array) => new()

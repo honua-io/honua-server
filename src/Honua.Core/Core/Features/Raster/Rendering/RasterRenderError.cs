@@ -8,6 +8,8 @@ public sealed record RasterRenderError(string Code, string Message)
     public int? Position { get; init; }
 
     public string? JsonPointer { get; init; }
+
+    public IReadOnlyList<string>? Parameters { get; init; }
 }
 
 public static class RasterRenderErrorCodes

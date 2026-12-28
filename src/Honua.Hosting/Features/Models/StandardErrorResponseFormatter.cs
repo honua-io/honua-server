@@ -347,6 +347,7 @@ internal static class StandardErrorResponseFormatter
                 Code = options.MachineCode,
                 Position = options.Position,
                 JsonPointer = options.JsonPointer,
+                Parameters = options.Parameters,
                 Retryable = options.Retryable,
                 RetryAfterSeconds = options.RetryAfterSeconds,
             });
@@ -355,29 +356,12 @@ internal static class StandardErrorResponseFormatter
     private static string[]? BuildGeoServicesDetails(HttpContext context, StandardErrorResponse errorResponse, ErrorResponseFormatterOptions options)
     {
         var detailsList = new List<string>();
-
-        // Always include the main detail
         if (!string.IsNullOrWhiteSpace(errorResponse.Detail))
         {
             detailsList.Add(errorResponse.Detail);
         }
 
-        if (!string.IsNullOrWhiteSpace(options.MachineCode))
-        {
-            detailsList.Add($"Code: {options.MachineCode}");
-        }
-
-        // Include additional details if requested
-        if (options.IncludeAdditionalDetails && errorResponse.AdditionalDetails is { Count: > 0 })
-        {
-            detailsList.AddRange(errorResponse.AdditionalDetails);
-        }
-
-        // Include debug info if requested
-        if (options.IncludeDebugInfo && !string.IsNullOrWhiteSpace(errorResponse.DebugInfo))
-        {
-            detailsList.Add($"Debug: {errorResponse.DebugInfo}");
-        }
+        AppendGeoServicesOptionDetails(detailsList, errorResponse, options);
 
         var metadata = BuildErrorMetadata(context);
         if (!string.IsNullOrWhiteSpace(metadata.CorrelationId))
@@ -388,6 +372,32 @@ internal static class StandardErrorResponseFormatter
         detailsList.Add($"Timestamp: {metadata.Timestamp}");
 
         return detailsList.Count > 0 ? [.. detailsList] : null;
+    }
+
+    private static void AppendGeoServicesOptionDetails(
+        List<string> detailsList,
+        StandardErrorResponse errorResponse,
+        ErrorResponseFormatterOptions options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.MachineCode))
+        {
+            detailsList.Add($"Code: {options.MachineCode}");
+        }
+
+        if (options.Parameters is { Count: > 0 })
+        {
+            detailsList.Add($"Parameters: {string.Join(", ", options.Parameters)}");
+        }
+
+        if (options.IncludeAdditionalDetails && errorResponse.AdditionalDetails is { Count: > 0 })
+        {
+            detailsList.AddRange(errorResponse.AdditionalDetails);
+        }
+
+        if (options.IncludeDebugInfo && !string.IsNullOrWhiteSpace(errorResponse.DebugInfo))
+        {
+            detailsList.Add($"Debug: {errorResponse.DebugInfo}");
+        }
     }
 
     private static string BuildDetailWithExtras(StandardErrorResponse errorResponse, ErrorResponseFormatterOptions options)

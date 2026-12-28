@@ -133,14 +133,9 @@ internal sealed class StreamSubscriberSecurity
             return false;
         }
 
-        if (policy.RequiredFields.Any(field => attributes?.ContainsKey(field) != true))
+        foreach (var group in policy.CompiledPredicateGroups)
         {
-            return false;
-        }
-
-        foreach (var predicate in policy.Predicates)
-        {
-            if (attributes is null || !InMemoryFilterEvaluator.Evaluate(predicate, attributes))
+            if (attributes is null || !group.Any(branch => BranchMatches(branch, attributes)))
             {
                 return false;
             }
@@ -148,6 +143,10 @@ internal sealed class StreamSubscriberSecurity
 
         return true;
     }
+
+    private static bool BranchMatches(StreamPredicateBranch branch, IReadOnlyDictionary<string, JsonElement> attributes)
+        => branch.RequiredFields.All(attributes.ContainsKey)
+            && InMemoryFilterEvaluator.Evaluate(branch.Expression, attributes);
 
     // A client predicate may only read fields the subscriber can read on the event's route. A
     // route with no current policy is not readable at all, so it counts as masked.
@@ -292,7 +291,7 @@ internal sealed class StreamSubscriberSecurity
             new Dictionary<(string Service, int Layer), StreamLayerReadPolicy>(),
             new HashSet<(string Service, int Layer)>());
 
-        public bool HasRowPredicates { get; } = exactRoutes.Values.Any(policy => policy.Predicates.Count > 0);
+        public bool HasRowPredicates { get; } = exactRoutes.Values.Any(policy => policy.HasPredicates);
 
         public IReadOnlyDictionary<(string Service, int Layer), StreamLayerReadPolicy> ExactRoutes => exactRoutes;
 
@@ -323,7 +322,8 @@ internal sealed class StreamSubscriberSecurity
                     layer => layer.Key,
                     layer => new StreamLayerReadPolicy(
                         layer.SelectMany(route => route.Value.Predicates).ToArray(),
-                        layer.SelectMany(route => route.Value.MaskedFields).ToHashSet(StringComparer.OrdinalIgnoreCase)));
+                        layer.SelectMany(route => route.Value.MaskedFields).ToHashSet(StringComparer.OrdinalIgnoreCase),
+                        layer.SelectMany(route => route.Value.AnyOfGroups).ToArray()));
     }
 }
 
@@ -339,11 +339,72 @@ internal enum StreamSubscriberSecurityRefreshOutcome
 
 internal sealed record StreamLayerReadPolicy(
     IReadOnlyList<FilterExpression> Predicates,
-    HashSet<string> MaskedFields)
+    HashSet<string> MaskedFields,
+    IReadOnlyList<IReadOnlyList<FilterExpression>>? AnyOfPredicateGroups = null)
 {
-    public IReadOnlyList<string> RequiredFields { get; } = Predicates
-        .SelectMany(FeatureQuerySecurity.CollectFieldReferences).Distinct(StringComparer.Ordinal).ToArray();
+    public IReadOnlyList<IReadOnlyList<FilterExpression>> AnyOfGroups { get; } = AnyOfPredicateGroups ?? [];
 
-    public bool SupportsStreaming { get; } = Predicates.All(static predicate =>
-        InMemoryFilterEvaluator.TryValidateStreamingExpression(predicate, out _));
+    public bool HasPredicates => Predicates.Count > 0 || AnyOfGroups.Count > 0;
+
+    public IReadOnlyList<string> RequiredFields { get; } = Predicates
+        .Concat((AnyOfPredicateGroups ?? []).SelectMany(static group => group))
+        .SelectMany(FeatureQuerySecurity.CollectFieldReferences)
+        .Distinct(StringComparer.Ordinal)
+        .ToArray();
+
+    // Each top-level OR branch carries its own required fields so a missing field in one
+    // layer's filter does not suppress a row that matches another layer's filter.
+    internal IReadOnlyList<IReadOnlyList<StreamPredicateBranch>> CompiledPredicateGroups { get; } =
+        CompileGroups(Predicates, AnyOfPredicateGroups);
+
+    public bool SupportsStreaming { get; } =
+        Predicates.All(static predicate => InMemoryFilterEvaluator.TryValidateStreamingExpression(predicate, out _))
+        && (AnyOfPredicateGroups is null || AnyOfPredicateGroups.All(static group =>
+            group.Count > 0 && group.All(static predicate => InMemoryFilterEvaluator.TryValidateStreamingExpression(predicate, out _))));
+
+    private static List<IReadOnlyList<StreamPredicateBranch>> CompileGroups(
+        IReadOnlyList<FilterExpression> predicates,
+        IReadOnlyList<IReadOnlyList<FilterExpression>>? anyOfGroups)
+    {
+        var groups = new List<IReadOnlyList<StreamPredicateBranch>>(predicates.Count + (anyOfGroups?.Count ?? 0));
+        foreach (var predicate in predicates)
+        {
+            var branches = new List<FilterExpression>();
+            CollectOrBranches(predicate, branches);
+            groups.Add(branches.Select(CompileBranch).ToArray());
+        }
+
+        if (anyOfGroups is not null)
+        {
+            foreach (var group in anyOfGroups)
+            {
+                var branches = new List<FilterExpression>(group.Count);
+                foreach (var expression in group)
+                {
+                    CollectOrBranches(expression, branches);
+                }
+
+                groups.Add(branches.Select(CompileBranch).ToArray());
+            }
+        }
+
+        return groups;
+    }
+
+    private static void CollectOrBranches(FilterExpression expression, List<FilterExpression> branches)
+    {
+        if (expression is BinaryExpression { Operator: BinaryOperator.Or } orExpression)
+        {
+            CollectOrBranches(orExpression.Left, branches);
+            CollectOrBranches(orExpression.Right, branches);
+            return;
+        }
+
+        branches.Add(expression);
+    }
+
+    private static StreamPredicateBranch CompileBranch(FilterExpression expression)
+        => new(expression, FeatureQuerySecurity.CollectFieldReferences(expression).Distinct(StringComparer.Ordinal).ToArray());
 }
+
+internal readonly record struct StreamPredicateBranch(FilterExpression Expression, IReadOnlyList<string> RequiredFields);

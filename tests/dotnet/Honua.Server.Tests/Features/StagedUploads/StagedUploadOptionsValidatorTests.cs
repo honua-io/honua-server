@@ -11,7 +11,6 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 
-[Collection("Unit")]
 public sealed class StagedUploadOptionsValidatorTests
 {
     [UnitTest]

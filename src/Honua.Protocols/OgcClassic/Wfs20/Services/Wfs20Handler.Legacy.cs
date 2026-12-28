@@ -246,9 +246,20 @@ internal sealed partial class Wfs20Handler
         }
     }
 
-    // A layer source refusal keeps its mapped status and message; any other failure is a generic 500.
+    // A retryable outage or layer source refusal keeps its mapped status and message; any other failure is a generic 500.
     internal static IResult CreateLegacyWfsFailure(string version, Exception exception, string internalErrorDetail)
     {
+        if (exception is ServiceUnavailableException serviceUnavailable)
+        {
+            var xml = IsWfs10(version)
+                ? BuildWfs10Exception("NoApplicableCode", "The service is temporarily unavailable. Please try again later.", null)
+                : BuildWfs11Exception("NoApplicableCode", "The service is temporarily unavailable. Please try again later.", null);
+            return new LegacyXmlResult(xml, "application/xml", StatusCodes.Status503ServiceUnavailable)
+            {
+                RetryAfterSeconds = serviceUnavailable.RetryAfterSeconds
+            };
+        }
+
         if (!ExceptionMapper.IsLayerSourceRefusal(exception))
         {
             return CreateLegacyWfsException(version, "NoApplicableCode", internalErrorDetail, statusCode: StatusCodes.Status500InternalServerError);
@@ -1673,10 +1684,17 @@ internal sealed partial class Wfs20Handler
 
     private sealed class LegacyXmlResult(string xml, string contentType, int statusCode = StatusCodes.Status200OK) : IResult
     {
+        public int? RetryAfterSeconds { get; init; }
+
         public async Task ExecuteAsync(HttpContext httpContext)
         {
             httpContext.Response.StatusCode = statusCode;
             httpContext.Response.Headers.ContentType = contentType;
+            if (RetryAfterSeconds is > 0 and var retryAfter)
+            {
+                httpContext.Response.Headers.RetryAfter = retryAfter.ToString(CultureInfo.InvariantCulture);
+            }
+
             await httpContext.Response.WriteAsync(xml, Encoding.UTF8, httpContext.RequestAborted).ConfigureAwait(false);
         }
     }

@@ -7,7 +7,6 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Features.FileStorage;
 
-[Collection("Unit")]
 public sealed class ResponseDisposingStreamTests
 {
     [UnitTest]

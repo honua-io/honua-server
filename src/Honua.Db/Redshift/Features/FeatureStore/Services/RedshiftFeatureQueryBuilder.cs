@@ -37,6 +37,7 @@ internal static partial class RedshiftFeatureQueryBuilder
         ArgumentNullException.ThrowIfNull(mapping);
         ArgumentNullException.ThrowIfNull(attributeColumns);
         GuardUnsupportedFilters(query);
+        GuardUnsupportedOutputSrid(mapping, query);
 
         var context = CreateQueryContext(mapping, attributeColumns, query);
         var sb = context.Sql;
@@ -120,6 +121,7 @@ internal static partial class RedshiftFeatureQueryBuilder
 
         var effective = query ?? new FeatureQuery();
         GuardUnsupportedFilters(effective);
+        GuardUnsupportedOutputSrid(mapping, effective);
 
         var context = CreateQueryContext(mapping, attributeColumns, effective);
         var sb = context.Sql;
@@ -568,6 +570,13 @@ internal static partial class RedshiftFeatureQueryBuilder
 
     private static void GuardUnsupportedFilters(FeatureQuery query)
     {
+        if (query.EnforcedMaskedFields is { IsDefaultOrEmpty: false })
+        {
+            throw new NotSupportedException(
+                "Field masks (EnforcedMaskedFields) are not supported by the Redshift provider. " +
+                "Configure field-mask policies only on Postgres layers, or remove the field masks targeting this layer.");
+        }
+
         if (query.TemporalFilter.HasValue)
         {
             throw new NotSupportedException(
@@ -590,12 +599,29 @@ internal static partial class RedshiftFeatureQueryBuilder
                 "Distinct queries are not supported by the Redshift provider in this slice. " +
                 "Apply distinct deduplication in the calling layer or use a PostGIS-backed layer.");
         }
+    }
 
-        if (query.OutputSrid.HasValue)
+    private static void GuardUnsupportedOutputSrid(RedshiftLayerMapping mapping, FeatureQuery query)
+    {
+        if (query.OutputSrid is not > 0 || string.IsNullOrWhiteSpace(mapping.GeometryColumn))
+        {
+            return;
+        }
+
+        if (mapping.Srid is not > 0)
         {
             throw new NotSupportedException(
-                "Output SRID reprojection is not supported by the Redshift provider in this slice; " +
-                "request features in the layer's storage SRID.");
+                $"Output SRID transforms are not supported by the Redshift provider " +
+                $"(layer {mapping.LayerId} has no configured storage SRID, requested {query.OutputSrid.Value}). " +
+                "Configure the layer's storage SRID or use a PostGIS-backed layer.");
+        }
+
+        if (query.OutputSrid.Value != mapping.Srid.Value)
+        {
+            throw new NotSupportedException(
+                $"Output SRID transforms are not supported by the Redshift provider " +
+                $"(layer SRID is {mapping.Srid.Value}, requested {query.OutputSrid.Value}). " +
+                "Request features in the layer's storage SRID or use a PostGIS-backed layer.");
         }
     }
 

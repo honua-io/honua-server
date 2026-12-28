@@ -79,12 +79,16 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         // Publish through the spillable publisher: small results stay inline (back-compat),
         // large results spill to an NDJSON stream so the 50 MiB inline cap does not apply.
         var published = await FeatureStreamPublisher.PublishAsync(
-            FeatureStreamArtifact.ToAsync(parsed.Features, cancellationToken),
-            HandledProcessId,
-            inputCount: parsed.Features.Count,
-            _options.CurrentValue.OutputRootDirectory,
-            job.OperationId,
-            cancellationToken, executionContext: context).ConfigureAwait(false);
+            new FeatureStreamPublishRequest
+            {
+                Features = FeatureStreamArtifact.ToAsync(parsed.Features, cancellationToken),
+                ProcessId = HandledProcessId,
+                InputCount = parsed.Features.Count,
+                OutputRootDirectory = _options.CurrentValue.OutputRootDirectory,
+                OperationId = job.OperationId,
+                ExecutionContext = context,
+            },
+            cancellationToken).ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
         await context.PublishArtifactAsync(published.ArtifactReference, cancellationToken).ConfigureAwait(false);

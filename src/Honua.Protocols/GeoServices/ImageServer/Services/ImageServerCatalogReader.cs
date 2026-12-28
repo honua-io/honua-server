@@ -628,7 +628,7 @@ internal sealed class ImageServerCatalogReader : IImageServerCatalogReader
             ShapeArea = shapeArea,
             BandCount = raster.BandCount,
             PixelType = raster.PixelType,
-            AcquisitionDate = raster.AcquisitionDate ?? raster.CreatedAt,
+            AcquisitionDate = raster.AcquisitionDate,
             CreatedAt = raster.CreatedAt,
             FootprintRings = rings,
             FootprintSrid = extent?.Srid,

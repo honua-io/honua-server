@@ -1874,20 +1874,35 @@ public sealed partial class GrpcFeatureServiceTests
 
     [UnitTest]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/QueryFeatures")]
-    public async Task QueryFeatures_LimitAboveConfiguredMaximum_ThrowsInvalidArgument()
+    public async Task QueryFeatures_LimitAboveConfiguredMaximum_ClampsToMaximumAndReportsAppliedLimit()
     {
+        var maxRecordCount = new LimitsOptions().Query.MaxRecordCount;
+        FeatureQuery? captured = null;
+        _featureReader.QueryAsync(0, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                captured = call.Arg<FeatureQuery>();
+                return QueryResult<Feature>.Create(
+                    maxRecordCount + 1,
+                    ImmutableArray.Create(Feature.Create(1, null)),
+                    hasMoreResults: true);
+            });
+
         var request = new Proto.QueryFeaturesRequest
         {
             ServiceId = "test",
             LayerId = 0,
-            ResultRecordCountLong = new LimitsOptions().Query.MaxRecordCount + 1
+            ResultRecordCountLong = maxRecordCount + 1
         };
 
-        var act = async () => await _sut.QueryFeatures(request, CreateCallContext());
+        using var context = CreateCallContext();
+        var response = await _sut.QueryFeatures(request, context);
 
-        var ex = await act.Should().ThrowAsync<RpcException>();
-        ex.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
-        ex.Which.Status.Detail.Should().Contain("resultRecordCount");
+        captured.Should().NotBeNull();
+        captured!.Value.Limit.Should().Be(maxRecordCount);
+        response.ExceededTransferLimit.Should().BeTrue();
+        context.ResponseTrailers.GetValue(HonuaFeatureService.AppliedLimitTrailer)
+            .Should().Be(maxRecordCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [UnitTest]
@@ -2464,6 +2479,7 @@ public sealed partial class GrpcFeatureServiceTests
     internal sealed class TestServerCallContext : ServerCallContext, IDisposable
     {
         private readonly CancellationTokenSource _cts = new();
+        private readonly Metadata _responseTrailers = new();
         public void Dispose() => _cts.Dispose();
         protected override string MethodCore => "/geospatial.v1.FeatureService/QueryFeatures";
         protected override string HostCore => "localhost";
@@ -2471,7 +2487,7 @@ public sealed partial class GrpcFeatureServiceTests
         protected override DateTime DeadlineCore => DateTime.UtcNow.AddMinutes(5);
         protected override Metadata RequestHeadersCore => new();
         protected override CancellationToken CancellationTokenCore => _cts.Token;
-        protected override Metadata ResponseTrailersCore => new();
+        protected override Metadata ResponseTrailersCore => _responseTrailers;
         protected override Status StatusCore { get; set; }
         protected override WriteOptions? WriteOptionsCore { get; set; }
         protected override AuthContext AuthContextCore => new(null, new Dictionary<string, List<AuthProperty>>());

@@ -185,16 +185,39 @@ Other protocols and exports keep working on such a layer: GeoServices, PBF, GeoA
 | GET | `/api/v1/admin/services` | List one page of services (`page`, `pageSize` up to 100, `q`). The page includes `total` and `layerTotal`. |
 | GET | `/api/v1/admin/services/{serviceName}/settings` | Get protocol and MapServer settings for a service |
 | PUT | `/api/v1/admin/services/{serviceName}/protocols` | Update enabled protocols |
+| GET, PUT | `/api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/protocols` | Read or set protocols disabled for one published layer without changing service defaults |
 | PUT | `/api/v1/admin/services/{serviceName}/mapserver` | Update MapServer defaults and limits |
 | PUT | `/api/v1/admin/services/{serviceName}/access-policy` | Update service access policy (read/write roles, anonymous access) |
 | PUT | `/api/v1/admin/services/{serviceName}/timeinfo` | Not supported; always returns `501`. Set `timeInfo` with the per-layer `metadata` route |
 | PUT | `/api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata` | Patch layer-level governance, editing bindings, access policy, and time info |
+| GET, PUT | `/api/v1/admin/metadata/layers/{storageLayerId}/filter` | Read or set a dataset-wide permanent filter |
+| GET, PUT | `/api/v1/admin/metadata/published-layers/{layerId}/filter` | Read or set a per-layer permanent filter (definition query) |
 
 Sending a non-null `rasterMosaic` payload on `PUT /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata` currently returns `501 Not Implemented` (`Raster mosaic settings have no Metadata v2 representation yet.`), refusing the entire request so no unpersisted merge strategy is echoed; omit `rasterMosaic` (or pass `null`) when patching other fields.
 
 The layer metadata update accepts the same `license`, `attribution`, `publisher`, `licenseUrl`, and `sourceUrl` fields and limits as publish. It is a patch: an omitted or `null` governance field preserves its current value, while an empty string clears that field (or removes the corresponding link). A license-only patch derives or refreshes the canonical link for a standalone SPDX identifier unless an explicit custom license URL already exists. Malformed SPDX expressions, over-limit text, non-HTTP(S)/relative URLs, embedded URL credentials, and control characters return `400`; rejected values are not copied into canonical metadata.
 
 Run `PUT /api/v1/admin/services/city/access-policy` with `{"allowAnonymous":true,"allowAnonymousWrite":false,"allowedWriteRoles":["editor"]}`. Omitted fields keep their current value.
+
+### Disable a protocol for one layer
+
+`GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/protocols` returns the service default `serviceProtocols`, the layer's `disabledProtocols` overrides, and the resulting `effectiveProtocols`. `PUT` replaces `disabledProtocols` for that layer index without changing the service default or other layers in the same service.
+
+Disabling a protocol on a layer removes that layer from capabilities, collection listings, and cross-protocol links for the disabled protocol and refuses direct data requests for that protocol while keeping other enabled protocols serving normally. Unknown protocol names return `400`; unknown services or layers return `404`.
+
+### Dataset and per-layer permanent filters
+
+A dataset-wide permanent filter (`PUT /api/v1/admin/metadata/layers/{storageLayerId}/filter`) applies to every published layer backed by that dataset. A per-layer permanent filter (`PUT /api/v1/admin/metadata/published-layers/{layerId}/filter`) narrows only that published layer, allowing two published layers over the same dataset to expose different row subsets.
+
+When both filters or row-level security policies apply, every read path combines them with `AND`:
+
+```text
+effective filter = dataset permanent filter AND published-layer permanent filter AND row-level security
+```
+
+Send `{"permanentFilter": {"expression": "status = 'active'", "language": "geoservices-sql"}}` to set a filter (`geoservices-sql`, `cql2-text`, and `cql2-json` are supported) or `{"permanentFilter": null}` to clear it. Filters are parsed and validated against the dataset's declared fields before persistence; invalid expressions or unknown fields return `400` without modifying metadata.
+
+Layers with an active dataset or per-layer permanent filter bypass shared MVT tile caching and are ineligible for unauthenticated public CDN export promotion. Direct agent writes to permanent filter endpoints are refused so a human operator controls row-visibility changes.
 
 ### Repair imported editing metadata
 

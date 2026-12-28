@@ -23,6 +23,7 @@ using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Events;
+using Honua.Infrastructure.Geometries;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -480,18 +481,59 @@ internal sealed partial class Wfs20Handler
         var reader = await ResolveQueryReaderAsync(descriptor, cancellationToken).ConfigureAwait(false);
         var limitedQuery = query with { Limit = 1 };
         var plan = new LayerQueryPlan(descriptor, limitedQuery, 1, Reader: reader);
-        var items = await QueryGmlFeaturesAsync(plan, cancellationToken).ConfigureAwait(false);
+        var target = new StoredQueryFeatureTarget(context, featureId, plan);
+        return NeedsStoredRowForETag(descriptor.Resource, limitedQuery)
+            ? await ExecuteGetFeatureByIdWithETagAsync(target, cancellationToken).ConfigureAwait(false)
+            : await ExecuteGetFeatureByIdGmlAsync(target, cancellationToken).ConfigureAwait(false);
+    }
+
+    private readonly record struct StoredQueryFeatureTarget(HttpContext Context, string FeatureId, LayerQueryPlan Plan);
+
+    private async Task<IResult> ExecuteGetFeatureByIdWithETagAsync(
+        StoredQueryFeatureTarget target,
+        CancellationToken cancellationToken)
+    {
+        var renderPlan = target.Plan with { WritesLinesAsCurves = ReaderFor(target.Plan) is IGmlFeatureStore };
+        var sourceRows = await QuerySourceRowsAsync(renderPlan, renderPlan.GmlQuery, cancellationToken).ConfigureAwait(false);
+        if (sourceRows.IsDefaultOrEmpty)
+        {
+            return CreateStoredQueryFeatureNotFoundResult(target.Context, target.FeatureId);
+        }
+
+        var row = sourceRows[0];
+        TrySetSingleFeatureETag(
+            target.Context,
+            new SingleFeatureETagSource(renderPlan.Descriptor.Resource, renderPlan.Query, row));
+        var xml = WriteXmlDocument(writer =>
+        {
+            var projection = new GmlProjection(renderPlan) { Standalone = true };
+            var reader = new BoundedWkbReader();
+            var geometry = projection.GeometryName is not null && row.Geometry is { Length: > 0 } bytes
+                ? RingWindingNormalizer.NormalizeToRightHandRule(reader.Read(bytes))
+                : null;
+            writer.WriteStartDocument();
+            WriteFeature(writer, projection, projection.CreateMember(GmlFeature.Create(row.Id, null, row.Attributes), geometry));
+            writer.WriteEndDocument();
+        });
+        return Results.Content(xml, MediaTypes.Gml, Encoding.UTF8);
+    }
+
+    private async Task<IResult> ExecuteGetFeatureByIdGmlAsync(
+        StoredQueryFeatureTarget target,
+        CancellationToken cancellationToken)
+    {
+        var items = await QueryGmlFeaturesAsync(target.Plan, cancellationToken).ConfigureAwait(false);
         if (items.IsDefaultOrEmpty)
         {
-            return CreateStoredQueryFeatureNotFoundResult(context, featureId);
+            return CreateStoredQueryFeatureNotFoundResult(target.Context, target.FeatureId);
         }
+
         var xml = WriteXmlDocument(writer =>
         {
             writer.WriteStartDocument();
-            WriteFeature(writer, new GmlProjection(plan) { Standalone = true }, items[0]);
+            WriteFeature(writer, new GmlProjection(target.Plan) { Standalone = true }, items[0]);
             writer.WriteEndDocument();
         });
-
         return Results.Content(xml, MediaTypes.Gml, Encoding.UTF8);
     }
 

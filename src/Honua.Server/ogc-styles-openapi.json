@@ -116,6 +116,9 @@
       ],
       "get": {
         "summary": "Get a stylesheet",
+        "parameters": [
+          { "$ref": "#/components/parameters/stored" }
+        ],
         "responses": {
           "200": {
             "description": "Stylesheet",
@@ -280,6 +283,13 @@
           "type": "string",
           "enum": ["true", "yes", "strict"]
         }
+      },
+      "stored": {
+        "name": "stored",
+        "in": "query",
+        "required": false,
+        "description": "When true, return the stored MapLibre style document without rewriting addresses, adding glyphs, or narrowing source zoom ranges",
+        "schema": { "type": "boolean" }
       },
       "prefer": {
         "name": "Prefer",

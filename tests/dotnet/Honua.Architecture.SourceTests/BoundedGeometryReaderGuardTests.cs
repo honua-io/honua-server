@@ -24,7 +24,7 @@ public sealed partial class BoundedGeometryReaderGuardTests
 
     private static readonly HashSet<string> LegacyBaseline = new(StringComparer.Ordinal)
     {
-        "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.Edits.cs",
+        "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.Edits.CreateBatch.cs",
         "src/Honua.Db/Postgres/Features/GeometryService/PostgresGeometryOperationService.cs",
         "src/Honua.Db/Postgres/Features/Geoprocessing/HonuaLayerDagSource.cs",
         "src/Honua.Db/SqlServer/Features/FeatureStore/Services/SqlServerGeographyWinding.cs",
