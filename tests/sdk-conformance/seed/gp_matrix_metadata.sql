@@ -60,6 +60,33 @@ SET document = snapshot.document || jsonb_build_object(
                          WHERE prev.environment = snapshot.environment
                            AND prev.service_id = publication ->> 'serviceId'
                            AND prev.storage_binding_id = publication ->> 'storageBindingId'), '{}'::jsonb)
+            || CASE
+                WHEN publication ->> 'storageBindingId' ~ '^storage-(image-)?layer-72101$'
+                    THEN jsonb_build_object(
+                        'metadata', (publication -> 'metadata') || '{"name": "2"}'::jsonb,
+                        'path', '2',
+                        'layerIndex', 2,
+                        'serviceLocalId', '2')
+                WHEN publication ->> 'storageBindingId' ~ '^storage-(image-)?layer-72102$'
+                    THEN jsonb_build_object(
+                        'metadata', (publication -> 'metadata') || '{"name": "0"}'::jsonb,
+                        'path', '0',
+                        'layerIndex', 0,
+                        'serviceLocalId', '0')
+                WHEN publication ->> 'storageBindingId' ~ '^storage-(image-)?layer-72103$'
+                    THEN jsonb_build_object(
+                        'metadata', (publication -> 'metadata') || '{"name": "1"}'::jsonb,
+                        'path', '1',
+                        'layerIndex', 1,
+                        'serviceLocalId', '1')
+                WHEN publication ->> 'storageBindingId' ~ '^storage-(image-)?layer-72104$'
+                    THEN jsonb_build_object(
+                        'metadata', (publication -> 'metadata') || '{"name": "5"}'::jsonb,
+                        'path', '5',
+                        'layerIndex', 5,
+                        'serviceLocalId', '5')
+                ELSE '{}'::jsonb
+            END
             ORDER BY position)
         FROM jsonb_array_elements(snapshot.document -> 'publications') WITH ORDINALITY AS item(publication, position)))
 FROM honua.metadata_v2_current AS active

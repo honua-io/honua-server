@@ -148,6 +148,7 @@ class LiveEnvironmentTests(unittest.TestCase):
             with self.subTest(service="sdk_conformance_gp", layer=layer["name"]):
                 reply = json.loads(fetch(
                     f"{ENVIRONMENT['proxyUrl']}{gp_service}/{layer['order']}/query?where=1%3D1&returnCountOnly=true&f=json"))
+                self.assertIn("count", reply, f"{layer['name']} query reply: {reply}")
                 self.assertEqual(reply["count"], EXPECTED["gpMatrix"]["layers"][layer["name"]]["count"])
 
     def test_a_replica_receives_the_server_edit_even_when_the_first_reply_is_lost(self):
