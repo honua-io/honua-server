@@ -42,10 +42,10 @@ internal sealed partial class FeatureQueryBuilder
                     SELECT t.own_column AS plane_x WHERE r.plane_y = t.plane_y
                     UNION
                     SELECT generate_series(
-                        GREATEST(floor((t.east_deg + turn - t.halo_deg) / r.column_deg), 0)::integer,
-                        LEAST(floor((t.east_deg + turn + t.halo_deg) / r.column_deg), r.tile_columns - 1)::integer)
+                        LEAST(GREATEST(floor((t.east_deg + turn - t.halo_deg) / r.column_deg), 0), r.tile_columns)::integer,
+                        GREATEST(LEAST(floor((t.east_deg + turn + t.halo_deg) / r.column_deg), r.tile_columns - 1), -1)::integer)
                     FROM unnest(ARRAY[-360.0, 0.0, 360.0]) turn
-                    WHERE turn = 0 OR t.halo_deg < 180
+                    WHERE t.split IS TRUE AND (turn = 0 OR t.halo_deg < 180)
                 ) v
             )
             """);
@@ -55,7 +55,7 @@ internal sealed partial class FeatureQueryBuilder
         => sql.Append(CultureInfo.InvariantCulture, $$"""
             , tile_source AS (
                 SELECT g.*, g.ulon - g.origin_lon AS east_deg,
-                    COALESCE(LEAST(floor((g.ulon - g.origin_lon) / own.column_deg), own.tile_columns - 1), 0)::integer AS own_column,
+                    COALESCE(LEAST(GREATEST(floor((g.ulon - g.origin_lon) / own.column_deg), 0), own.tile_columns - 1), 0)::integer AS own_column,
                     (g.plane_lat - g.min_y) * g.metres_per_degree_lat AS north_m,
                     {{HaloLongitudeDegreesSql("g.plane_lat", haloDegrees)}} AS halo_deg,
                     {{haloDegrees}} * g.metres_per_degree_lat AS halo_north_m

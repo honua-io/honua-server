@@ -15,7 +15,7 @@ This page lists the known limitations clients meet on the proven surfaces.
 |---|---|
 | QGIS | [Connect QGIS](../../guides/connect/qgis.md) |
 | MapLibre GL JS | [Publish tiles](../../guides/publish/publish-tiles.md) |
-| CesiumJS | [Publish 3D scenes](../../guides/publish/publish-3d-scenes.md) |
+| CesiumJS | [3D in Honua](../../guides/3d-in-honua.md) · [Publish 3D scenes](../../guides/publish/publish-3d-scenes.md) |
 | GeoPandas and Python | [Integration patterns](../integration-patterns.md) |
 | GDAL/OGR | [Migrating from GeoServer](../../guides/migrate/from-geoserver.md) |
 | gRPC SDKs | [gRPC reference](../protocols/grpc.md) |
@@ -297,9 +297,11 @@ Current gaps, stated as fact. Protocol-level GeoServices REST parity detail live
   Tiles hosting and generation are also served; generation uses tiled LOD for
   larger inputs and the server-side feature limit, rather than the obsolete
   single-tile/50,000-feature description.
-- **Terrain/elevation v1 limits**: one numeric elevation band and one usable CRS
-  per dataset; no quantized mesh or hydrology; point and profile queries
-  (`GET /elevation/{datasetId}/value`, `profile`) and Pro surface-analysis
+- **Terrain/elevation limits**: Terrain-RGB PNG tiles and quantized-mesh terrain
+  (`layer.json` + `.terrain`, proven by CesiumJS in the
+  [client compatibility matrix](client-matrix.md)) require one numeric elevation
+  band and one usable CRS per dataset (no hydrology modeling). Point and profile
+  queries (`GET /elevation/{datasetId}/value`, `profile`) and Pro surface-analysis
   endpoints (`POST /elevation/{datasetId}/{line-of-sight,viewshed,sun-shadow,slice}`)
   operate on band 1 with no vertical datum transformation — see
   [Terrain and elevation](../protocols/terrain-and-elevation.md).

@@ -405,8 +405,9 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         var admittedLength = stream.Length;
         if (admittedLength > FileSizeConstants.MaxDirectRasterImportSize)
         {
-            throw new NotSupportedException(
-                "Raster exceeds the synchronous PostGIS import limit and requires durable staged import.");
+            throw new RasterImportRequestException(new RasterImportRefusal(
+                "Raster exceeds the 50 MiB synchronous PostGIS import limit and requires durable staged import.",
+                RasterImportFailureKind.TooLarge));
         }
 
         var fileBytes = new byte[checked((int)admittedLength)];
@@ -416,8 +417,9 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         var trailingByte = new byte[1];
         if (await stream.ReadAsync(trailingByte, cancellationToken).ConfigureAwait(false) != 0)
         {
-            throw new NotSupportedException(
-                "Raster changed while being admitted and requires durable staged import.");
+            throw new RasterImportRequestException(new RasterImportRefusal(
+                "Raster changed while being admitted and requires durable staged import.",
+                RasterImportFailureKind.TooLarge));
         }
 
         return fileBytes;
