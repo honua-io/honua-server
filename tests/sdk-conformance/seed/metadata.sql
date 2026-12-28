@@ -18,6 +18,10 @@ LANGUAGE sql IMMUTABLE AS $$
                     '{"editing": {"globalIdField": "globalid", "supportsAttachments": true}}'::jsonb
                 WHEN 'res-layer-72007' THEN
                     '{"editing": {"globalIdField": "globalid"}}'::jsonb
+                WHEN 'res-layer-72101' THEN
+                    '{"permanentFilter": {"language": "geoservices-sql", "expression": "visibility = ''public''"}}'::jsonb
+                WHEN 'res-layer-72104' THEN
+                    '{"editing": {"supportsAttachments": false}}'::jsonb
                 ELSE '{}'::jsonb
             END ORDER BY position)
             FROM jsonb_array_elements(graph -> 'resources') WITH ORDINALITY AS item(resource, position)),
@@ -36,6 +40,30 @@ LANGUAGE sql IMMUTABLE AS $$
                             'path', '72010',
                             'layerIndex', 72010,
                             'serviceLocalId', '72010')
+                    WHEN publication ->> 'storageBindingId' ~ '^storage-(image-)?layer-72101$'
+                        THEN jsonb_build_object(
+                            'metadata', (publication -> 'metadata') || '{"name": "2"}'::jsonb,
+                            'path', '2',
+                            'layerIndex', 2,
+                            'serviceLocalId', '2')
+                    WHEN publication ->> 'storageBindingId' ~ '^storage-(image-)?layer-72102$'
+                        THEN jsonb_build_object(
+                            'metadata', (publication -> 'metadata') || '{"name": "0"}'::jsonb,
+                            'path', '0',
+                            'layerIndex', 0,
+                            'serviceLocalId', '0')
+                    WHEN publication ->> 'storageBindingId' ~ '^storage-(image-)?layer-72103$'
+                        THEN jsonb_build_object(
+                            'metadata', (publication -> 'metadata') || '{"name": "1"}'::jsonb,
+                            'path', '1',
+                            'layerIndex', 1,
+                            'serviceLocalId', '1')
+                    WHEN publication ->> 'storageBindingId' ~ '^storage-(image-)?layer-72104$'
+                        THEN jsonb_build_object(
+                            'metadata', (publication -> 'metadata') || '{"name": "5"}'::jsonb,
+                            'path', '5',
+                            'layerIndex', 5,
+                            'serviceLocalId', '5')
                     ELSE '{}'::jsonb
                 END) || CASE
                     WHEN publication ->> 'storageBindingId' ~ '^storage-layer-(7200[1-589]|7201[01])$'

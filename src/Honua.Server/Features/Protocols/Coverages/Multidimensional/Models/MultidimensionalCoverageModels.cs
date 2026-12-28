@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json.Serialization;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Multidimensional.Domain;
 
@@ -56,9 +57,15 @@ internal sealed record MultidimensionalCoverageRegistrationResponse
 
     public DateTimeOffset CreatedAt { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ScanDocumentUrl { get; init; }
+
     public MultidimensionalScanDocument? ScanDocument { get; init; }
 
     public MultidimensionalCoverageDerivedLinks? DerivedLinks { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MultidimensionalScanProblem? LastProblem { get; init; }
 }
 
 internal sealed record MultidimensionalCoverageScanJobResponse
@@ -70,6 +77,12 @@ internal sealed record MultidimensionalCoverageScanJobResponse
     public string StatusUrl { get; init; } = string.Empty;
 
     public string? Error { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProblemCode { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MultidimensionalScanProblem? Problem { get; init; }
 
     public IReadOnlyList<string> Warnings { get; init; } = [];
 

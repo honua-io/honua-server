@@ -1,6 +1,6 @@
 {
   "$schema": "./scenarios.schema.json",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "service": "sdk_conformance",
   "layers": [
     {"id": 72001, "name": "points_50k", "rowCount": 50250},
@@ -13,7 +13,11 @@
     {"id": 72008, "name": "points_900", "rowCount": 900},
     {"id": 72009, "name": "zones_north_first", "rowCount": 3},
     {"id": 72010, "name": "swap_alpha", "rowCount": 12},
-    {"id": 72011, "name": "swap_beta", "rowCount": 7}
+    {"id": 72011, "name": "swap_beta", "rowCount": 7},
+    {"id": 72101, "name": "gp_points", "rowCount": 36, "service": "sdk_conformance_gp", "serviceOrder": 2},
+    {"id": 72102, "name": "gp_zones_utm", "rowCount": 6, "service": "sdk_conformance_gp", "serviceOrder": 0},
+    {"id": 72103, "name": "gp_zones_north_first", "rowCount": 4, "service": "sdk_conformance_gp", "serviceOrder": 1},
+    {"id": 72104, "name": "gp_editable", "rowCount": 20, "service": "sdk_conformance_gp", "serviceOrder": 5}
   ],
   "scenarios": [
     {
@@ -926,6 +930,319 @@
       ]
     },
     {
+      "id": "R22",
+      "title": "Geoprocessing matrix: analytics.buffer-aggregate",
+      "processId": "analytics.buffer-aggregate",
+      "tier": "pr",
+      "layers": ["gp_points", "gp_zones_utm"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "On service sdk_conformance_gp, run analytics.buffer-aggregate on gp_points (service order 2, stored id 72101) with distance 25 meters, dissolve false and where amount >= 40. Collect the result row count and id hash.",
+        "Run analytics.buffer-aggregate on gp_zones_utm (order 0, stored id 72102, EPSG:26904) with distance 50 meters, dissolve true and groupByFields [\"active\"]. Collect the group count and groups ordered by active.",
+        "Run analytics.buffer-aggregate on gp_points with distance 25 meters, dissolve false and where amount > 999999. Confirm a prompt typed empty result."
+      ],
+      "observations": {
+        "filteredCount": {"type": "integer", "description": "Rows returned for the filtered gp_points run"},
+        "filteredIdsSha256": {"type": "string", "description": "Id hash of the filtered gp_points run"},
+        "projectedCount": {"type": "integer", "description": "Distinct active groups returned for the projected gp_zones_utm run"},
+        "projectedGroups": {"type": "object-list", "description": "Groups {active, rowCount} ordered by active ascending"},
+        "emptyTypedResult": {"type": "boolean", "description": "True when the empty run completed promptly with a typed empty result"},
+        "emptyRowCount": {"type": "integer", "description": "Rows returned for the empty run"},
+        "emptyIdsSha256": {"type": "string", "description": "Id hash of the empty run"}
+      },
+      "assertions": [
+        {"actual": "filteredCount", "operator": "equals", "expected": {"key": "gpMatrix.tools.bufferAggregate.filtered.count"}},
+        {"actual": "filteredIdsSha256", "operator": "equals", "expected": {"key": "gpMatrix.tools.bufferAggregate.filtered.idsSha256"}},
+        {"actual": "projectedCount", "operator": "equals", "expected": {"key": "gpMatrix.tools.bufferAggregate.projected.count"}},
+        {"actual": "projectedGroups", "operator": "equals", "expected": {"key": "gpMatrix.tools.bufferAggregate.projected.groups"}},
+        {"actual": "emptyTypedResult", "operator": "equals", "expected": {"value": true}},
+        {"actual": "emptyRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "emptyIdsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+      ]
+    },
+    {
+      "id": "R23",
+      "title": "Geoprocessing matrix: analytics.spatial-join",
+      "processId": "analytics.spatial-join",
+      "tier": "pr",
+      "layers": ["gp_points", "gp_zones_utm"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "On service sdk_conformance_gp, run analytics.spatial-join joining gp_points (order 2, id 72101) to gp_zones_utm (order 0, id 72102, EPSG:26904) with predicate intersects, joinWhere active = true and carryFields [\"zone_code\", \"zone_label\"]. Collect count, id hash and carried rows ordered by objectid.",
+        "Repeat with joinWhere weight > 999999 and confirm a prompt typed empty result."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Joined rows returned"},
+        "idsSha256": {"type": "string", "description": "Id hash of the joined rows"},
+        "carried": {"type": "object-list", "description": "Joined entries {objectid, zone_code, zone_label} ordered by objectid ascending"},
+        "emptyTypedResult": {"type": "boolean", "description": "True when the empty run completed promptly with a typed empty result"},
+        "emptyRowCount": {"type": "integer", "description": "Rows returned for the empty run"},
+        "emptyIdsSha256": {"type": "string", "description": "Id hash of the empty run"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "gpMatrix.tools.spatialJoin.activeCarried.count"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "gpMatrix.tools.spatialJoin.activeCarried.idsSha256"}},
+        {"actual": "carried", "operator": "equals", "expected": {"key": "gpMatrix.tools.spatialJoin.activeCarried.carried"}},
+        {"actual": "emptyTypedResult", "operator": "equals", "expected": {"value": true}},
+        {"actual": "emptyRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "emptyIdsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+      ]
+    },
+    {
+      "id": "R24",
+      "title": "Geoprocessing matrix: conversion.feature-project",
+      "processId": "conversion.feature-project",
+      "tier": "pr",
+      "layers": ["gp_zones_north_first", "gp_points"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "On service sdk_conformance_gp, run conversion.feature-project on gp_zones_north_first (order 1, id 72103, EPSG:3851) with targetSrid 4326. Collect row count, reported target SRID and id hash.",
+        "Run conversion.feature-project on gp_points with targetSrid 26904 and where amount > 999999. Confirm a prompt typed empty result."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Projected rows returned"},
+        "targetSrid": {"type": "integer", "description": "SRID of the projected output layer"},
+        "idsSha256": {"type": "string", "description": "Id hash of the projected rows"},
+        "emptyTypedResult": {"type": "boolean", "description": "True when the empty run completed promptly with a typed empty result"},
+        "emptyRowCount": {"type": "integer", "description": "Rows returned for the empty run"},
+        "emptyIdsSha256": {"type": "string", "description": "Id hash of the empty run"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "gpMatrix.tools.featureProject.northFirstTo4326.count"}},
+        {"actual": "targetSrid", "operator": "equals", "expected": {"key": "gpMatrix.tools.featureProject.northFirstTo4326.targetSrid"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "gpMatrix.tools.featureProject.northFirstTo4326.idsSha256"}},
+        {"actual": "emptyTypedResult", "operator": "equals", "expected": {"value": true}},
+        {"actual": "emptyRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "emptyIdsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+      ]
+    },
+    {
+      "id": "R25",
+      "title": "Geoprocessing matrix: data-management.copy-features",
+      "processId": "data-management.copy-features",
+      "tier": "pr",
+      "layers": ["gp_points"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "On service sdk_conformance_gp, run data-management.copy-features on gp_points (order 2, id 72101) with where amount >= 40 and objectIds 721100001 to 721100010. Collect row count and id hash.",
+        "Repeat with where amount > 999999 and confirm a prompt typed empty result."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Copied rows matching both filters and the selection"},
+        "idsSha256": {"type": "string", "description": "Id hash of the copied rows"},
+        "emptyTypedResult": {"type": "boolean", "description": "True when the empty run completed promptly with a typed empty result"},
+        "emptyRowCount": {"type": "integer", "description": "Rows returned for the empty run"},
+        "emptyIdsSha256": {"type": "string", "description": "Id hash of the empty run"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "gpMatrix.tools.copyFeatures.filteredSelection.count"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "gpMatrix.tools.copyFeatures.filteredSelection.idsSha256"}},
+        {"actual": "emptyTypedResult", "operator": "equals", "expected": {"value": true}},
+        {"actual": "emptyRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "emptyIdsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+      ]
+    },
+    {
+      "id": "R26",
+      "title": "Geoprocessing matrix: enrichment.enrich",
+      "processId": "enrichment.enrich",
+      "tier": "pr",
+      "layers": ["gp_points", "gp_zones_utm"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "On service sdk_conformance_gp, run enrichment.enrich on gp_points (order 2, id 72101) against gp_zones_utm (order 0, id 72102, EPSG:26904) with predicate intersects, where amount >= 40 and outputFields [\"zone_code\", \"weight\"]. Collect count, id hash and sum of carried weight.",
+        "Repeat with where amount > 999999 and confirm a prompt typed empty result."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Enriched rows returned"},
+        "idsSha256": {"type": "string", "description": "Id hash of the enriched rows"},
+        "weightSum": {"type": "integer", "description": "Sum of carried weight across enriched rows"},
+        "emptyTypedResult": {"type": "boolean", "description": "True when the empty run completed promptly with a typed empty result"},
+        "emptyRowCount": {"type": "integer", "description": "Rows returned for the empty run"},
+        "emptyIdsSha256": {"type": "string", "description": "Id hash of the empty run"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "gpMatrix.tools.enrich.filteredZones.count"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "gpMatrix.tools.enrich.filteredZones.idsSha256"}},
+        {"actual": "weightSum", "operator": "equals", "expected": {"key": "gpMatrix.tools.enrich.filteredZones.weightSum"}},
+        {"actual": "emptyTypedResult", "operator": "equals", "expected": {"value": true}},
+        {"actual": "emptyRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "emptyIdsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+      ]
+    },
+    {
+      "id": "R27",
+      "title": "Geoprocessing matrix: generalization.dissolve",
+      "processId": "generalization.dissolve",
+      "tier": "pr",
+      "layers": ["gp_zones_utm"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "On service sdk_conformance_gp, run generalization.dissolve on gp_zones_utm (order 0, id 72102, EPSG:26904) with groupByFields [\"active\"] and dissolve true. Collect dissolved feature count and sorted active values.",
+        "Repeat with where weight > 999999 and confirm a prompt typed empty result."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Dissolved groups returned"},
+        "activeValues": {"type": "json", "description": "Distinct active boolean values ordered ascending"},
+        "emptyTypedResult": {"type": "boolean", "description": "True when the empty run completed promptly with a typed empty result"},
+        "emptyRowCount": {"type": "integer", "description": "Rows returned for the empty run"},
+        "emptyIdsSha256": {"type": "string", "description": "Id hash of the empty run"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "gpMatrix.tools.dissolve.byActive.count"}},
+        {"actual": "activeValues", "operator": "equals", "expected": {"key": "gpMatrix.tools.dissolve.byActive.activeValues"}},
+        {"actual": "emptyTypedResult", "operator": "equals", "expected": {"value": true}},
+        {"actual": "emptyRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "emptyIdsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+      ]
+    },
+    {
+      "id": "R28",
+      "title": "Geoprocessing matrix: generalization.simplify-layer",
+      "processId": "generalization.simplify-layer",
+      "tier": "pr",
+      "layers": ["gp_zones_utm"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "On service sdk_conformance_gp, run generalization.simplify-layer on gp_zones_utm (order 0, id 72102, EPSG:26904) with tolerance 5.0 and preserveTopology true. Collect count and id hash.",
+        "Repeat with where weight > 999999 and confirm a prompt typed empty result."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Simplified rows returned"},
+        "idsSha256": {"type": "string", "description": "Id hash of the simplified rows"},
+        "emptyTypedResult": {"type": "boolean", "description": "True when the empty run completed promptly with a typed empty result"},
+        "emptyRowCount": {"type": "integer", "description": "Rows returned for the empty run"},
+        "emptyIdsSha256": {"type": "string", "description": "Id hash of the empty run"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "gpMatrix.tools.simplifyLayer.projected.count"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "gpMatrix.tools.simplifyLayer.projected.idsSha256"}},
+        {"actual": "emptyTypedResult", "operator": "equals", "expected": {"value": true}},
+        {"actual": "emptyRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "emptyIdsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+      ]
+    },
+    {
+      "id": "R29",
+      "title": "Geoprocessing matrix: analytics.cluster",
+      "processId": "analytics.cluster",
+      "tier": "pr",
+      "layers": ["gp_points"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "On service sdk_conformance_gp, run analytics.cluster on gp_points (order 2, id 72101) with algorithm kmeans and k 3. Collect count and id hash of clustered visible rows.",
+        "Repeat with where amount > 999999 and confirm a prompt typed empty result."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Visible rows assigned to clusters"},
+        "idsSha256": {"type": "string", "description": "Id hash of the clustered rows"},
+        "emptyTypedResult": {"type": "boolean", "description": "True when the empty run completed promptly with a typed empty result"},
+        "emptyRowCount": {"type": "integer", "description": "Rows returned for the empty run"},
+        "emptyIdsSha256": {"type": "string", "description": "Id hash of the empty run"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "gpMatrix.tools.cluster.visible.count"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "gpMatrix.tools.cluster.visible.idsSha256"}},
+        {"actual": "emptyTypedResult", "operator": "equals", "expected": {"value": true}},
+        {"actual": "emptyRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "emptyIdsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+      ]
+    },
+    {
+      "id": "R30",
+      "title": "Geoprocessing matrix: data-management.delete-features",
+      "processId": "data-management.delete-features",
+      "tier": "pr",
+      "layers": ["gp_editable"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "Reset editable layers before the run. On service sdk_conformance_gp, run data-management.delete-features on gp_editable (order 5, id 72104) with where status = 'closed' and objectIds 721400001 to 721400005. Collect deleted row count and id hash.",
+        "Run data-management.delete-features on gp_editable with where status = 'nonexistent' and confirm a prompt typed empty result."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Deleted rows matching both the filter and selection"},
+        "idsSha256": {"type": "string", "description": "Id hash of the deleted rows"},
+        "emptyTypedResult": {"type": "boolean", "description": "True when the empty run completed promptly with a typed empty result"},
+        "emptyRowCount": {"type": "integer", "description": "Rows deleted in the empty run"},
+        "emptyIdsSha256": {"type": "string", "description": "Id hash of the empty run"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "gpMatrix.tools.deleteFeatures.closedSelected.count"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "gpMatrix.tools.deleteFeatures.closedSelected.idsSha256"}},
+        {"actual": "emptyTypedResult", "operator": "equals", "expected": {"value": true}},
+        {"actual": "emptyRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "emptyIdsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+      ]
+    },
+    {
+      "id": "R31",
+      "title": "Geoprocessing matrix: data-management.calculate-field",
+      "processId": "data-management.calculate-field",
+      "tier": "pr",
+      "layers": ["gp_editable"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "Reset editable layers before the run. On service sdk_conformance_gp, run data-management.calculate-field on gp_editable (order 5, id 72104) with fieldName amount, expression amount + 5, where status = 'open' and objectIds 721400001 to 721400005. Collect updated row count, id hash and updated amount sum.",
+        "Repeat with where status = 'nonexistent' and confirm a prompt typed empty result."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Updated rows matching both the filter and selection"},
+        "idsSha256": {"type": "string", "description": "Id hash of the updated rows"},
+        "updatedAmountSum": {"type": "integer", "description": "Sum of amount across the updated rows after adding 5"},
+        "emptyTypedResult": {"type": "boolean", "description": "True when the empty run completed promptly with a typed empty result"},
+        "emptyRowCount": {"type": "integer", "description": "Rows updated in the empty run"},
+        "emptyIdsSha256": {"type": "string", "description": "Id hash of the empty run"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "gpMatrix.tools.calculateField.openSelected.count"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "gpMatrix.tools.calculateField.openSelected.idsSha256"}},
+        {"actual": "updatedAmountSum", "operator": "equals", "expected": {"key": "gpMatrix.tools.calculateField.openSelected.updatedAmountSum"}},
+        {"actual": "emptyTypedResult", "operator": "equals", "expected": {"value": true}},
+        {"actual": "emptyRowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "emptyIdsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+      ]
+    },
+    {
       "id": "U01",
       "title": "Dashboard tells the truth",
       "tier": "pr",
@@ -1460,7 +1777,7 @@
       },
       "requires": ["feature-streams", "fault-proxy"],
       "steps": [
-        "Subscribe to changes of the layer.",
+        "Subscribe to changes of the layer, passing a reconnect-attempt count setting of at least 6 to the client (at least 7 where the setting counts reconnects across both cuts rather than per disconnect).",
         "Apply updates 1 to 90, one row each, while the proxy cuts the stream after it has forwarded the 30th and the 60th.",
         "After the second cut, refuse five connection attempts in a row and then accept the next.",
         "When the stream is connected again, apply updates 91 to 100."

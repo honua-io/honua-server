@@ -31,6 +31,7 @@ from json_schema import is_number, load_json
 SUITE_DIR = Path(__file__).resolve().parent
 REPOSITORY_ROOT = SUITE_DIR.parents[1]
 SCENARIOS_PATH = SUITE_DIR / "scenarios.v1.json"
+GP_MATRIX_PATH = SUITE_DIR / "gp_matrix.v1.json"
 METADATA_FUNCTION_SOURCE = REPOSITORY_ROOT / "tests/seed/base-schema.sql"
 DEFAULT_EXPECTED_PATH = REPOSITORY_ROOT / "artifacts/sdk-conformance/expected.json"
 
@@ -86,7 +87,7 @@ def run_script(cursor, relative_path: str) -> None:
 def seed(connection, scenarios: dict[str, Any]) -> dict[str, Any]:
     """Seed in one transaction that a mismatch with the scenario list rolls back."""
     with connection.transaction(), connection.cursor() as cursor:
-        for script in ("seed/catalog.sql", "seed/editable.sql", "seed/replica.sql", "seed/bulk.sql"):
+        for script in ("seed/catalog.sql", "seed/gp_matrix.sql", "seed/editable.sql", "seed/replica.sql", "seed/bulk.sql"):
             run_script(cursor, script)
         cursor.execute(metadata_function_sql())
         run_script(cursor, "seed/metadata.sql")
@@ -98,13 +99,16 @@ def seed(connection, scenarios: dict[str, Any]) -> dict[str, Any]:
 
 
 def compute_answer_key(connection, cursor) -> dict[str, Any]:
-    """Read the answer key, including the rows after a server edit, and undo that edit."""
+    """Read the answer key, including the geoprocessing matrix and the rows after a server edit, and undo that edit."""
     import psycopg
 
     with connection.transaction():
         run_script(cursor, "seed/expected.sql")
         cursor.execute("SELECT document FROM answer_key")
         answer_key = cursor.fetchone()[0]
+        run_script(cursor, "seed/gp_expected.sql")
+        cursor.execute("SELECT document FROM gp_answer_key")
+        answer_key["gpMatrix"] = cursor.fetchone()[0]
         cursor.execute(in_feature_schema(
             cursor,
             "CREATE TEMPORARY TABLE seeded_replica_ids AS SELECT objectid FROM honua.features WHERE layer_id = 72007"))
@@ -119,6 +123,7 @@ def reset(connection) -> None:
     with connection.transaction(), connection.cursor() as cursor:
         run_script(cursor, "seed/editable.sql")
         run_script(cursor, "seed/replica.sql")
+        run_script(cursor, "seed/gp_editable.sql")
 
 
 def server_edit(connection) -> None:
@@ -143,15 +148,44 @@ def is_empty(value: Any) -> bool:
 
 def _layer_problems(answer_key: dict[str, Any], scenarios: dict[str, Any]) -> list[str]:
     problems = []
-    declared = {layer["name"]: layer for layer in scenarios["layers"]}
+    primary_service = scenarios["service"]
+    primary_declared = {
+        layer["name"]: layer for layer in scenarios["layers"]
+        if layer.get("service", primary_service) == primary_service}
     created = {layer["name"]: layer["id"] for layer in answer_key["service"]["layers"]}
-    if created != {name: layer["id"] for name, layer in declared.items()}:
+    if created != {name: layer["id"] for name, layer in primary_declared.items()}:
         problems.append(f"created layers {created} differ from the declared layers")
-    for name, layer in declared.items():
+    for name, layer in primary_declared.items():
         actual = answer_key["layers"].get(name, {}).get("count")
         if actual != layer["rowCount"]:
             problems.append(f"{name} has {actual} rows, expected {layer['rowCount']}")
+
+    gp_declared = {
+        layer["name"]: layer for layer in scenarios["layers"]
+        if layer.get("service", primary_service) != primary_service}
+    if gp_declared:
+        gp_key = answer_key.get("gpMatrix") or {}
+        gp_created = {layer["name"]: layer["id"] for layer in gp_key.get("service", {}).get("layers", [])}
+        if gp_created != {name: layer["id"] for name, layer in gp_declared.items()}:
+            problems.append(f"created gp layers {gp_created} differ from the declared gp layers")
+        gp_layers = gp_key.get("layers", {})
+        for name, layer in gp_declared.items():
+            actual = gp_layers.get(name, {}).get("count")
+            if actual != layer["rowCount"]:
+                problems.append(f"{name} has {actual} rows, expected {layer['rowCount']}")
     return problems
+
+
+def _gp_matrix_problems(answer_key: dict[str, Any], scenarios: dict[str, Any]) -> list[str]:
+    if not any("processId" in scenario for scenario in scenarios["scenarios"]):
+        return []
+    gp_key = answer_key.get("gpMatrix")
+    if not isinstance(gp_key, dict):
+        return ["the answer key does not hold gpMatrix"]
+    import gp_matrix
+
+    matrix = load_json(GP_MATRIX_PATH.read_text(encoding="utf-8"))
+    return gp_matrix.validate_answer_key(matrix, gp_key)
 
 
 def _key_problems(answer_key: dict[str, Any], scenarios: dict[str, Any]) -> list[str]:
@@ -181,7 +215,8 @@ def verify_against_scenarios(answer_key: dict[str, Any], scenarios: dict[str, An
     problems = (
         _layer_problems(answer_key, scenarios)
         + _key_problems(answer_key, scenarios)
-        + _server_edit_problems(answer_key))
+        + _server_edit_problems(answer_key)
+        + _gp_matrix_problems(answer_key, scenarios))
     if problems:
         raise SeedError("; ".join(problems))
 

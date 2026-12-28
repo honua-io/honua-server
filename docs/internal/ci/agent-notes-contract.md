@@ -39,14 +39,17 @@ note and the catalog fails closed.
 
 ```bash
 python3 scripts/ci/fixtures/generate_agent_notes.py --test
-python3 scripts/ci/fixtures/generate_agent_notes.py
+python3 scripts/ci/fixtures/generate_agent_notes.py --check-published
+python3 scripts/ci/generate-llms-txt.py --check
 ```
 
-## Remaining work for `#4715`
+## Shipped endpoints, resources, and published notes
 
-1. Serve generated per-layer notes at stable URLs alongside OGC/GeoServices
-   metadata links and expose both layer and GP operation notes as MCP
-   resources.
-2. Link every generated note from the OKF bundle `llms.txt`.
-3. Wire `generate_agent_notes.py` into the docs gate once generated note
-   snapshots are published.
+- Live per-layer HTTP endpoint: `GET /ogc/features/collections/{collectionId}/agents`
+  (honors tenant visibility, access policies, disabled protocols, and caller field masks with `Cache-Control: no-store`).
+- Live per-process HTTP endpoint: `GET /ogc/processes/processes/{processId}/agents`
+  (linked via `rel="describedby"` from `GET /ogc/processes/processes/{processId}`).
+- Live MCP resources: `honua://layers/{layerId}/agents` and `honua://operations/{operationId}/agents`.
+- Published operation notes: `docs/reference/agent-notes/operations.v1.json` and
+  `docs/reference/agent-notes/operations.md`, linked from `docs/llms.txt` and drift-gated in
+  `.github/workflows/docs-link-gate.yml`.

@@ -4,11 +4,13 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Geometry.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
@@ -21,6 +23,7 @@ using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
@@ -574,6 +577,55 @@ public sealed class FeatureServerEditGateParityTests
             IsEnabled = true
         };
 
+    [UnitTheory]
+    [InlineData("GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563]]]", null)]
+    [InlineData(null, "GEOGCRS[\"WGS 84\",DATUM[\"World Geodetic System 1984\"]]")]
+    public async Task ProcessEditOperations_AddWithWktOnlySpatialReference_RefusesEditInsteadOfUsingLayerSrid(
+        string? wkt,
+        string? wkt2)
+    {
+        var resource = GovernedResource() with
+        {
+            Spatial = new MetadataV2ObjectSpatial
+            {
+                SpatialReference = MetadataV2SpatialReference.Wgs84,
+                GeometryType = MetadataV2GeometryType.Point,
+                PrimaryGeometryField = "geom"
+            }
+        };
+        var handler = CreateHandler(Substitute.For<IFeatureReader>(), Substitute.For<IFilterExpressionService>());
+
+        var context = await handler.ProcessEditOperationsAsync(
+            CreateWktOnlyPointAddRequest(wkt, wkt2),
+            new FeatureServerEditsHandler.EditTarget { Resource = resource, StorageLayerId = 7 },
+            CancellationToken.None);
+
+        context.HasValidationErrors.Should().BeTrue();
+        context.CreateFeatures.Should().BeEmpty();
+        var addResult = context.AddResults.Should().ContainSingle().Subject!;
+        addResult.Success.Should().BeFalse();
+        addResult.Error!.Code.Should().Be(GeoServicesEditErrorCodes.ValidationFailed);
+        addResult.Error.Description.Should().ContainEquivalentOf("wkid");
+    }
+
+    private static ApplyEditsRequest CreateWktOnlyPointAddRequest(string? wkt, string? wkt2)
+        => new()
+        {
+            Adds =
+            [
+                new GeoServicesFeature
+                {
+                    Geometry = new GeoServicesGeometry
+                    {
+                        X = 1.0,
+                        Y = 2.0,
+                        SpatialReference = new GeoServicesSpatialReference { Wkt = wkt, Wkt2 = wkt2 }
+                    },
+                    Attributes = new Dictionary<string, object?> { ["name"] = "wkt-only" }
+                }
+            ]
+        };
+
     private static IFeatureReader StoredRowReader(Feature stored)
     {
         var reader = Substitute.For<IFeatureReader>();
@@ -630,15 +682,21 @@ public sealed class FeatureServerEditGateParityTests
         };
 
     private static FeatureServerEditsHandler CreateHandler(IFeatureReader reader, IFilterExpressionService filters)
-        => new(
+    {
+        var geometryValidator = new GeometryValidator(
+            Options.Create(new LimitsOptions()),
+            Substitute.For<IGeometryTopologyValidator>(),
+            NullLogger<GeometryValidator>.Instance);
+        var geometryServices = new FeatureServerGeometryServices(geometryValidator);
+        return new FeatureServerEditsHandler(
             new FeatureServerEditsDependencies(
                 Substitute.For<IResourceValidator>(),
                 Substitute.For<IFeatureWriter>(),
                 reader,
-                Substitute.For<IFeatureServerGeometryServices>(),
+                geometryServices,
                 Substitute.For<IEditParameterAdapter<GeoServicesEditRequest>>(),
                 Substitute.For<IEditProcessor>(),
-                new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
+                new FeatureMutationValidator(geometryValidator),
                 filters,
                 Substitute.For<IHttpContextAccessor>(),
                 new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>()),
@@ -647,4 +705,5 @@ public sealed class FeatureServerEditGateParityTests
                 Substitute.For<IFeatureEditGuard>(),
                 Substitute.For<IFeatureLockService>()),
             NullLogger<FeatureServerEditsHandler>.Instance);
+    }
 }

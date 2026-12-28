@@ -187,34 +187,24 @@ internal sealed partial class ODataSearchService
             cancellationToken).ConfigureAwait(false);
 
         var hiddenFields = resource.HiddenSchemaFieldNames();
+        var propertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, format: null)
+            ? ODataDynamicPropertyTypes.From(resource)
+            : ODataDynamicPropertyTypes.None;
 
         // Convert features to OData format
-        var featuresData = result.Items.Select(feature =>
-        {
-            var dict = new Dictionary<string, object?>
+        var featuresData = result.Items.Select(feature => ODataUtilityService.BuildFeaturePayload(
+            new ODataUtilityService.ODataFeaturePayloadRequest
             {
-                ["ObjectId"] = feature.Id,
-                ["LayerId"] = resolvedLayer.PublicLayerId,
-                ["Geometry"] = ODataGeometryConverter.ConvertWkbToGeometry(
+                LayerId = resolvedLayer.PublicLayerId,
+                Feature = feature,
+                Geometry = ODataGeometryConverter.ConvertWkbToGeometry(
                     _geometryService,
                     feature.Geometry,
                     srid,
-                    axisOrder)
-            };
-
-            var attributes = ODataAttributeSerializer.Serialize(feature.Attributes);
-            foreach (var (key, value) in attributes)
-            {
-                if (ODataUtilityService.IsReservedFeatureProperty(key) || hiddenFields.Contains(key))
-                {
-                    continue;
-                }
-
-                dict[key] = value;
-            }
-
-            return dict;
-        }).ToArray();
+                    axisOrder),
+                HiddenFields = hiddenFields,
+                PropertyTypes = propertyTypes
+            })).ToArray();
 
         if (!string.IsNullOrWhiteSpace(expand))
         {
@@ -753,7 +743,10 @@ internal sealed partial class ODataSearchService
                     ExpandOptions = expandOptions,
                     RequestedIds = requestedIds,
                     AxisOrder = relatedAxisOrder,
-                    HiddenFields = relatedHiddenFields
+                    HiddenFields = relatedHiddenFields,
+                    PropertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, format: null)
+                        ? ODataDynamicPropertyTypes.From(related.Resource)
+                        : ODataDynamicPropertyTypes.None
                 },
                 cancellationToken);
 

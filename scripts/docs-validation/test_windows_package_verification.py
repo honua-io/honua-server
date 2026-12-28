@@ -14,7 +14,7 @@ class WindowsPackageVerificationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source = re.search(
-            r"@'\n(import asyncio.*?)\n'@ \| Set-Content -LiteralPath journey.py",
+            r"@'\n(import json.*?)\n'@ \| Set-Content -LiteralPath journey.py",
             DOCUMENT.read_text(encoding="utf-8"), re.S,
         ).group(1)
         tree = ast.parse(source)

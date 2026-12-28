@@ -139,6 +139,8 @@ public sealed class QueryProcessor : IQueryProcessor
         builder.Append('|');
         builder.Append(value.ReturnDistance);
         builder.Append('|');
+        builder.Append(value.RelationPattern ?? "<null>");
+        builder.Append('|');
         builder.Append(value.Geometry == null ? "<null>" : Convert.ToHexString(value.Geometry));
         builder.Append(';');
     }
@@ -561,9 +563,10 @@ public sealed class QueryProcessor : IQueryProcessor
             return QueryValidationResult.Failure("Limit cannot be negative.");
         }
 
-        if (query.Offset.HasValue && query.Offset.Value > MaxReasonableOffset)
+        var maxOffset = query.Hints?.MaxOffset ?? MaxReasonableOffset;
+        if (query.Offset.HasValue && query.Offset.Value > maxOffset)
         {
-            return QueryValidationResult.Failure($"Offset too large (maximum: {MaxReasonableOffset}).");
+            return QueryValidationResult.Failure($"Offset too large (maximum: {maxOffset}).");
         }
 
         if (query.Limit.HasValue && query.Limit.Value > MaxReasonableLimit)

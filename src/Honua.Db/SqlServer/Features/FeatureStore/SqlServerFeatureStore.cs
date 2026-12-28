@@ -111,6 +111,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
     public async Task<QueryResult<Feature>> QueryAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
         await EnsureReadPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
+        ValidatePagination(query.Offset, query.Limit);
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = await PrepareQueryAsync(query, mapping, cancellationToken).ConfigureAwait(false);
 
@@ -144,6 +145,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
     public async Task<ImmutableArray<long>> QueryObjectIdsAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
         await EnsureReadPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
+        ValidatePagination(query.Offset, query.Limit);
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = await PrepareQueryAsync(query, mapping, cancellationToken).ConfigureAwait(false);
         if (query.Limit is <= 0)
@@ -270,7 +272,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
                 $"SQL Server provider binding targets storage layer {binding.StorageLayerId}, not requested layer {layerId}.");
         }
 
-        var mapping = SqlServerLayerMapping.FromStorage(layerId, binding.StorageMapping);
+        var mapping = SqlServerLayerMapping.FromStorage(layerId, binding.StorageMapping, binding.Resource.ReadSrid());
         var attributeColumns = binding.Resource.SchemaFields
             .Where(f => f.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
                 && !f.Name.Equals(mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase))
@@ -278,6 +280,12 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
             .ToArray();
 
         return Task.FromResult<(SqlServerLayerMapping, IReadOnlyList<string>)>((mapping, attributeColumns));
+    }
+
+    internal static void ValidatePagination(int? offset, int? limit)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(offset.GetValueOrDefault(), nameof(offset));
+        ArgumentOutOfRangeException.ThrowIfNegative(limit.GetValueOrDefault(), nameof(limit));
     }
 
     private async Task<FeatureQuery> PrepareQueryAsync(

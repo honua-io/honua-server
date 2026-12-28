@@ -38,6 +38,10 @@ DOCS = REPO_ROOT / "docs"
 SUMMARY = DOCS / "SUMMARY.md"
 OUTPUT = DOCS / "llms.txt"
 ANCHORS = REPO_ROOT / "scripts" / "ci" / "code-referenced-anchors.v1.json"
+OPERATION_AGENT_NOTES_JSON = DOCS / "reference" / "agent-notes" / "operations.v1.json"
+OPERATION_AGENT_NOTES_REL_MD = "reference/agent-notes/operations.md"
+OPERATION_AGENT_NOTES_REL_JSON = "reference/agent-notes/operations.v1.json"
+SLUG_STRIP_RE = re.compile(r"[^\w\s-]")
 
 SECTION_RE = re.compile(r"^##\s+(.+?)\s*$")
 LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+?\.md)(?:#[^)]*)?\)")
@@ -78,6 +82,33 @@ def published_url(base: str, rel: str) -> str:
 def frontmatter(path: Path) -> dict:
     fields, _ = split_document(path.read_text(encoding="utf-8"))
     return fields or {}
+
+
+def _github_anchor(heading: str) -> str:
+    cleaned = SLUG_STRIP_RE.sub("", heading.strip().lower())
+    return re.sub(r"\s", "-", cleaned)
+
+
+def _operation_agent_note_lines(base: str) -> list[str]:
+    if not OPERATION_AGENT_NOTES_JSON.is_file():
+        return []
+    notes = json.loads(OPERATION_AGENT_NOTES_JSON.read_text(encoding="utf-8"))
+    if not isinstance(notes, list) or not notes:
+        return []
+    out = [
+        "## Operation agent notes",
+        "",
+        f"- [Operation agent notes JSON bundle]({published_url(base, OPERATION_AGENT_NOTES_REL_JSON)}): "
+        "Machine-readable honua.agent-note/v1 catalog bundle derived from docs/gis/data/capability-matrix.v1.json.",
+    ]
+    md_url = published_url(base, OPERATION_AGENT_NOTES_REL_MD)
+    for note in notes:
+        note_id = note["id"]
+        anchor = _github_anchor(note_id)
+        mcp_uri = note["stable_urls"]["mcp_resource"]
+        out.append(f"- [{note['title']} (`{note_id}`)]({md_url}#{anchor}): Agent note (`{mcp_uri}`).")
+    out.append("")
+    return out
 
 
 def build() -> str:
@@ -147,6 +178,8 @@ def build() -> str:
         lines.append("")
         lines.extend(body[name])
         lines.append("")
+
+    lines.extend(_operation_agent_note_lines(base))
 
     return "\n".join(lines).rstrip("\n") + "\n"
 
