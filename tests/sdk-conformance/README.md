@@ -6,7 +6,7 @@ Honua API.
 
 | File | Purpose |
 |---|---|
-| `scenarios.v1.json` | The scenarios: reads R01 to R20, UI U01 to U04, writes W01 to W10 |
+| `scenarios.v1.json` | The scenarios: reads R01 to R21, UI U01 to U04, writes W01 to W10 |
 | `scenarios.schema.json` | The shape of that file |
 | `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
@@ -161,9 +161,14 @@ does, so use a database that holds test data only. Every command refuses a datab
 | `replica` | 72007 | 2,500 | Edits and offline sync, with `globalid` as the stable client id |
 | `points_900` | 72008 | 900 | Few enough rows for one exported file. Categories, times and amounts that rows share |
 | `zones_north_first` | 72009 | 3 | Squares stored in EPSG:3851, whose definition puts northing before easting |
+| `swap_alpha` | 72010 | 12 | Points published at service layer number `72011` (stored id of `swap_beta`) |
+| `swap_beta` | 72011 | 7 | Points published at service layer number `72010` (stored id of `swap_alpha`) |
 
-All layers except `editable` and `replica` refuse edits. Decimal columns are 64-bit floating point, because layer fields have no decimal
-type; every seeded decimal has at most 11 significant digits and survives that type.
+All layers except `editable` and `replica` refuse edits. Every row in the conformance seed uses a numeric integer
+`objectid` because core storage, GeoServices REST, OData, and gRPC never serve text feature ids (only OGC API Features
+can expose a string `id.primary` attribute, covered in `OgcFeaturesStringIdentifierEndpointTests`). Decimal columns are
+64-bit floating point, because layer fields have no decimal type; every seeded decimal has at most 11 significant
+digits and survives that type.
 
 `reset` restores the `editable` and `replica` rows, deletes attachment records and removes every replica registered on
 the service. Run it before each scenario that writes. It does not clear stored idempotency keys, so use new keys on

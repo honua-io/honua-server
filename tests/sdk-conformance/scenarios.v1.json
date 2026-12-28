@@ -1,6 +1,6 @@
 {
   "$schema": "./scenarios.schema.json",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "service": "sdk_conformance",
   "layers": [
     {"id": 72001, "name": "points_50k", "rowCount": 50250},
@@ -11,7 +11,9 @@
     {"id": 72006, "name": "editable", "rowCount": 100},
     {"id": 72007, "name": "replica", "rowCount": 2500},
     {"id": 72008, "name": "points_900", "rowCount": 900},
-    {"id": 72009, "name": "zones_north_first", "rowCount": 3}
+    {"id": 72009, "name": "zones_north_first", "rowCount": 3},
+    {"id": 72010, "name": "swap_alpha", "rowCount": 12},
+    {"id": 72011, "name": "swap_beta", "rowCount": 7}
   ],
   "scenarios": [
     {
@@ -864,6 +866,63 @@
         },
         {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
         {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}}
+      ]
+    },
+    {
+      "id": "R21",
+      "title": "A process runs on the named layer when service numbers and stored ids cross",
+      "tier": "pr",
+      "layers": ["swap_alpha", "swap_beta"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "parameters": {"target": ["swap_alpha", "swap_beta"]},
+      "steps": [
+        "Find the layer named by target through the feature service metadata, noting its service layer number (72011 for swap_alpha, 72010 for swap_beta).",
+        "Run the buffer process (10 metres, without dissolving) naming that layer through the geoprocessing package.",
+        "Collect the object id of every row in the result, or record a typed refusal when the SDK or server refuses the request."
+      ],
+      "observations": {
+        "refusal": {"type": "string", "description": "none when the process returned rows, or typed-error when the request ended with a typed refusal"},
+        "rowCount": {"type": "integer", "description": "Rows in the result, or 0 after a typed refusal"},
+        "idsSha256": {
+          "type": "string",
+          "description": "SHA-256 of the returned object ids in the id hash format, or the hash of empty text after a typed refusal"
+        }
+      },
+      "assertions": [
+        {
+          "when": {"target": "swap_alpha"},
+          "anyOf": [
+            [
+              {"actual": "refusal", "operator": "equals", "expected": {"value": "none"}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.swap_alpha.count"}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.swap_alpha.idsSha256"}}
+            ],
+            [
+              {"actual": "refusal", "operator": "equals", "expected": {"value": "typed-error"}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+            ]
+          ]
+        },
+        {
+          "when": {"target": "swap_beta"},
+          "anyOf": [
+            [
+              {"actual": "refusal", "operator": "equals", "expected": {"value": "none"}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.swap_beta.count"}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.swap_beta.idsSha256"}}
+            ],
+            [
+              {"actual": "refusal", "operator": "equals", "expected": {"value": "typed-error"}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+            ]
+          ]
+        }
       ]
     },
     {
