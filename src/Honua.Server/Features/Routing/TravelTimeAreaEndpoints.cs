@@ -42,17 +42,7 @@ internal static class TravelTimeAreaEndpoints
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Get]))
             .Produces<RoutingDescriptionResponse>(StatusCodes.Status200OK, "application/json");
 
-        group.MapPost("/route", HandleSolveRoute)
-            .WithDisplayName("Solve Route")
-            .WithName("RoutingRoute")
-            .WithSummary("Solves a point-to-point or multi-stop route through ordered WGS84 stops over the road network.")
-            .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
-            .Accepts<RouteRequestBody>("application/json")
-            .Produces<RouteResponse>(StatusCodes.Status200OK, "application/json")
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status402PaymentRequired)
-            .ProducesProblem(StatusCodes.Status501NotImplemented)
-            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+        MapRouteEndpoint(group);
 
         group.MapPost("/travel-time-areas", HandleSolve)
             .WithDisplayName("Solve Travel-Time Areas")
@@ -68,6 +58,19 @@ internal static class TravelTimeAreaEndpoints
 
         return endpoints;
     }
+
+    private static void MapRouteEndpoint(IEndpointRouteBuilder group)
+        => group.MapPost("/route", HandleSolveRoute)
+            .WithDisplayName("Solve Route")
+            .WithName("RoutingRoute")
+            .WithSummary("Solves a point-to-point or multi-stop route through ordered WGS84 stops over the road network.")
+            .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
+            .Accepts<RouteRequestBody>("application/json")
+            .Produces<RouteResponse>(StatusCodes.Status200OK, "application/json")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status402PaymentRequired)
+            .ProducesProblem(StatusCodes.Status501NotImplemented)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
     private static async Task<IResult> HandleDescribe(
         HttpContext context,
@@ -140,11 +143,18 @@ internal static class TravelTimeAreaEndpoints
             return validationError;
         }
 
+        return await ExecuteRouteSolveAsync(context, (provider, request!)).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> ExecuteRouteSolveAsync(
+        HttpContext context,
+        (IRoutingProvider Provider, RouteSolveRequest Request) solve)
+    {
         try
         {
             var timeout = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-            var result = await provider.SolveRouteAsync(request!, timeout).ConfigureAwait(false);
-            return Results.Json(ToRouteResponse(request!.TravelMode, result), TravelTimeAreaJsonContext.Default.RouteResponse);
+            var result = await solve.Provider.SolveRouteAsync(solve.Request, timeout).ConfigureAwait(false);
+            return Results.Json(ToRouteResponse(solve.Request.TravelMode, result), TravelTimeAreaJsonContext.Default.RouteResponse);
         }
         catch (RoutingSolveCapacityExceededException capacity)
         {
