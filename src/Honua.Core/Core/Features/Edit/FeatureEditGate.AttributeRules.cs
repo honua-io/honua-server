@@ -30,10 +30,9 @@ public static partial class FeatureEditGate
         var rejected = new List<FeatureEditHookRejection>();
         foreach (var row in rows)
         {
-            if (row.ObjectId is { } id && conflicts.Contains(id))
+            if (row.ObjectId is { } id && conflicts.TryGetValue(id, out var conflictMessage))
             {
-                rejected.Add(new(row.Kind, row.Index,
-                    "An edit batch cannot update and delete the same feature while attribute rules are enabled."));
+                rejected.Add(new(row.Kind, row.Index, conflictMessage));
                 continue;
             }
 
@@ -68,8 +67,7 @@ public static partial class FeatureEditGate
     private static IEnumerable<string> FieldsLosingTheirSubtypeDomain(
         FeatureEditCheck check, FeatureEditRow row, IReadOnlySet<string> subtypeDomainFields)
         => SubtypeDomainValidator.FieldsWithSubtypeDomain(check.Resource, AttributesBeforeRules(check, row), MutationOperation(row))
-            .Where(field => !subtypeDomainFields.Contains(field) &&
-                row.Feature!.Value.Attributes.Keys.Contains(field, StringComparer.OrdinalIgnoreCase));
+            .Where(field => !subtypeDomainFields.Contains(field));
 
     private static AttributeMutationOperation MutationOperation(FeatureEditRow row)
         => row.Kind == FeatureEditOperationKind.Create
@@ -96,26 +94,55 @@ public static partial class FeatureEditGate
         var trackingFields = resource.Editing is null
             ? null
             : EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var effectiveSubtypeDomainFields = subtypeIsReplaced || IsStoredSubtypeHidden(resource, row, result)
+            ? FrozenSet<string>.Empty
+            : subtypeDomainFields;
+        var options = new AttributeValidationOptions { SubtypeDomainFields = effectiveSubtypeDomainFields };
         var calculated = result.CalculatedFields
-            .Concat(subtypeIsReplaced ? [] : FieldsLosingTheirSubtypeDomain(check, row, subtypeDomainFields))
             .Where(field => trackingFields is null || !trackingFields.Contains(field))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToDictionary(field => field, field => result.Attributes[field], StringComparer.OrdinalIgnoreCase);
         // Server-derived writes may target non-editable fields, but still obey their schema.
-        return FeatureAttributeValidator.Validate(resource, calculated, new AttributeValidationOptions
+        var calculatedValidation = FeatureAttributeValidator.Validate(resource, calculated, options);
+        if (!calculatedValidation.IsValid || subtypeIsReplaced)
         {
-            SubtypeDomainFields = subtypeIsReplaced || IsStoredSubtypeHidden(resource, row, result) ? FrozenSet<string>.Empty : subtypeDomainFields,
-        });
+            return calculatedValidation;
+        }
+
+        var retainedValidation = ValidateFieldsLosingSubtypeDomain(new FallbackDomainCheck(check, row, result), subtypeDomainFields, options);
+        return retainedValidation.IsValid ? calculatedValidation : retainedValidation;
+    }
+
+    private readonly record struct FallbackDomainCheck(
+        FeatureEditCheck Check,
+        FeatureEditRow Row,
+        AttributeRuleApplicationResult Result);
+
+    private static ValidationResult<ImmutableDictionary<string, object?>> ValidateFieldsLosingSubtypeDomain(
+        FallbackDomainCheck context,
+        IReadOnlySet<string> subtypeDomainFields,
+        AttributeValidationOptions options)
+    {
+        var fallbackFields = FieldsLosingTheirSubtypeDomain(context.Check, context.Row, subtypeDomainFields)
+            .Where(field => !context.Result.CalculatedFields.Contains(field, StringComparer.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(field => context.Result.Attributes.ContainsKey(field))
+            .ToDictionary(field => field, field => context.Result.Attributes[field], StringComparer.OrdinalIgnoreCase);
+        return fallbackFields.Count == 0
+            ? ValidationResult<ImmutableDictionary<string, object?>>.Success(ImmutableDictionary<string, object?>.Empty)
+            : FeatureAttributeValidator.Validate(context.Check.Resource, fallbackFields, options);
     }
 
     // Rules read one guarded snapshot per target, so an earlier operation must not change the
-    // state a later delete was checked against. Reject both rows rather than validating stale state.
-    private static HashSet<long> ConflictingRuleTargets(IReadOnlyList<FeatureEditRow> rows)
+    // state a later delete was checked against. Reject colliding update/delete rows while
+    // leaving cumulative changeset updates to ProtocolEditGate (UpdatesAreCumulative).
+    private static Dictionary<long, string> ConflictingRuleTargets(IReadOnlyList<FeatureEditRow> rows)
         => rows.Where(static row => row.Kind != FeatureEditOperationKind.Create && row.ObjectId.HasValue)
             .GroupBy(static row => row.ObjectId!.Value)
             .Where(static group => group.Select(static row => row.Kind).Distinct().Count() > 1)
-            .Select(static group => group.Key)
-            .ToHashSet();
+            .ToDictionary(
+                static group => group.Key,
+                static _ => "An edit batch cannot update and delete the same feature while attribute rules are enabled.");
 
     private static Feature WithCalculatedFields(Feature feature, ImmutableDictionary<string, object?> values)
     {

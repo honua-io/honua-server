@@ -1,0 +1,78 @@
+services:
+  honua-server:
+    image: honua-server:latest
+    ports:
+      - "${HONUA_BIND_ADDRESS:-127.0.0.1}:${HONUA_CITE_MAPS_SERVER_PORT:-8103}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Test
+      Experimental__Features__RedshiftProvider: "false"
+      Experimental__Features__SnowflakeProvider: "false"
+      Experimental__Features__DatabricksProvider: "false"
+      ASPNETCORE_URLS: http://+:8080
+      PUBLIC_BASE_URL: http://honua-server:8080
+      HONUA_DEV_AUTH: "true"
+      HONUA_DEV_AUTH_ALLOW_BYPASS: "true"
+      HONUA_REGISTER_TEST_INFRASTRUCTURE: "true"
+      HONUA_GEOPROCESSING_SEED_DEFAULT_SERVICE: "false"
+      Licensing__DevGrantEdition: Pro
+      Cache__Enabled: "false"
+      DataSource__Provider: postgres
+      HostValidation__Enabled: "false"
+      HostValidation__AllowedHosts__0: honua-server
+      HostValidation__AllowedHosts__1: localhost
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=honua_cite_maps;User Id=postgres;Password=cite_password;
+      ConnectionStrings__honua: Server=postgres;Port=5432;Database=honua_cite_maps;User Id=postgres;Password=cite_password;
+    volumes:
+      - ../../../src/Honua.Server/appsettings.Test.json:/app/appsettings.Test.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - cite-maps-network
+    healthcheck:
+      test: ["CMD", "/app/honua-healthcheck", "--ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+
+  postgres:
+    image: postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+    environment:
+      POSTGRES_DB: honua_cite_maps
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: cite_password
+    networks:
+      - cite-maps-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  cite-maps-runner:
+    image: honua-cite-ogcapi-maps10-ets:1.10-pinned
+    build:
+      context: .
+      dockerfile: Dockerfile.ets
+      args:
+        ETS_COMMIT: 83d256077c8dc620c0945d84f44306cd6b7783a2
+    user: "${HONUA_CITE_HOST_UID:-10001}:${HONUA_CITE_HOST_GID:-10001}"
+    environment:
+      HOME: /tmp/cite-home
+      JAVA_TOOL_OPTIONS: -Duser.home=/tmp/cite-home -Xms256m -Xmx1536m
+    command: ["-o", "/results/raw", "/config/test-run-props.xml"]
+    volumes:
+      - ./config/test-run-props.xml:/config/test-run-props.xml:ro
+      - "${HONUA_CITE_MAPS_RESULTS_PATH:-../../../cite-maps-results}:/results"
+    depends_on:
+      honua-server:
+        condition: service_healthy
+    networks:
+      - cite-maps-network
+    profiles:
+      - test
+
+networks:
+  cite-maps-network:
+    driver: bridge

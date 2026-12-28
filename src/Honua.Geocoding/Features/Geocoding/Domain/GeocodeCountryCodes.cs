@@ -68,6 +68,22 @@ public static class GeocodeCountryCodes
             .ToArray();
     }
 
+    public static string? ToIsoAlpha3(string? alpha2)
+    {
+        if (string.IsNullOrWhiteSpace(alpha2))
+        {
+            return null;
+        }
+
+        var normalized = alpha2.Trim().ToUpperInvariant();
+        if (normalized.Length == 3 && normalized.All(char.IsAsciiLetter))
+        {
+            return normalized;
+        }
+
+        return Aliases.Value.Alpha3ByAlpha2.TryGetValue(normalized, out var alpha3) ? alpha3 : null;
+    }
+
     public static bool Matches(string? value, IEnumerable<string> codes)
         => value is not null && StoredRepresentations(codes)
             .Contains(value.Trim().ToUpperInvariant(), StringComparer.Ordinal);
@@ -81,8 +97,15 @@ public static class GeocodeCountryCodes
     private static CountryAliases CreateAliases()
     {
         var byAlias = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var alpha3ByAlpha2 = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (code, names) in ReadAliasTable())
         {
+            var alpha3 = names.FirstOrDefault(static n => n.Length == 3 && n.All(char.IsAsciiLetter));
+            if (alpha3 is not null)
+            {
+                alpha3ByAlpha2[code] = alpha3;
+            }
+
             foreach (var alias in names.Prepend(code))
             {
                 AddAlias(byAlias, alias, code);
@@ -96,7 +119,7 @@ public static class GeocodeCountryCodes
                 static group => group.Key,
                 static group => group.Select(static pair => pair.Key).ToArray(),
                 StringComparer.Ordinal);
-        return new CountryAliases(unique, byCode);
+        return new CountryAliases(unique, byCode, alpha3ByAlpha2);
     }
 
     private static void AddAlias(Dictionary<string, HashSet<string>> byAlias, string alias, string code)
@@ -130,5 +153,6 @@ public static class GeocodeCountryCodes
 
     private sealed record CountryAliases(
         IReadOnlyDictionary<string, string> UniqueCodeByAlias,
-        IReadOnlyDictionary<string, string[]> AliasesByCode);
+        IReadOnlyDictionary<string, string[]> AliasesByCode,
+        IReadOnlyDictionary<string, string> Alpha3ByAlpha2);
 }

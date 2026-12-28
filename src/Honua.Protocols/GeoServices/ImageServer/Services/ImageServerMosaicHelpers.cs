@@ -132,7 +132,10 @@ internal static class ImageServerMosaicHelpers
 
     internal static long?[]? CreateTimeExtent(IEnumerable<RasterInfo> rasters)
     {
-        var timestamps = rasters.Select(raster => raster.AcquisitionDate ?? raster.CreatedAt).ToArray();
+        var timestamps = rasters
+            .Where(static raster => raster.AcquisitionDate.HasValue)
+            .Select(static raster => raster.AcquisitionDate!.Value)
+            .ToArray();
         if (timestamps.Length == 0)
         {
             return null;

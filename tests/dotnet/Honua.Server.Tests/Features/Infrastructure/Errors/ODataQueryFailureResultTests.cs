@@ -11,7 +11,6 @@ using Npgsql;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Errors;
 
-[Collection("Unit")]
 public sealed class ODataQueryFailureResultTests
 {
     private const string GenericMessage = "An error occurred processing the OData request";

@@ -50,7 +50,8 @@ public readonly record struct RequestSecretReference
         }
 
         var identifier = value[(colonIndex + 1)..];
-        if (identifier.Any(static c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '{' or '}' or '$' or ';'))
+        if (identifier.Any(static c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '{' or '}' or '$' or ';') ||
+            HasTraversalSegment(identifier))
         {
             return false;
         }
@@ -64,5 +65,42 @@ public readonly record struct RequestSecretReference
 
         reference = new RequestSecretReference(normalizedProvider, identifier);
         return true;
+    }
+
+    internal static bool MatchesPrefix(string identifier, string prefix)
+    {
+        if (string.IsNullOrEmpty(prefix) ||
+            identifier.Length < prefix.Length ||
+            !identifier.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (identifier.Length == prefix.Length)
+        {
+            return true;
+        }
+
+        return prefix[^1] is '/' or ':' or '_' || identifier[prefix.Length] is '/' or ':' or '_';
+    }
+
+    private static bool HasTraversalSegment(string identifier)
+    {
+        if (identifier.Contains("%2e", StringComparison.OrdinalIgnoreCase) ||
+            identifier.Contains("%2f", StringComparison.OrdinalIgnoreCase) ||
+            identifier.Contains("%5c", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        foreach (var segment in identifier.Split('/', '\\', ':'))
+        {
+            if (string.Equals(segment, "..", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -19,7 +19,6 @@ using NSubstitute;
 namespace Honua.Server.Tests.Features.Admin.Scene;
 
 // However a queued job ends, the staged upload it held is released.
-[Collection("Unit")]
 public sealed class SceneJobStagedSourceTests : IDisposable
 {
     private static readonly SceneJobSubmission _submission = new()

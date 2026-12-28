@@ -3,6 +3,7 @@
 
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -113,7 +114,40 @@ internal sealed partial class PostgresHonuaLayerSink(
             .ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 
-        return new HonuaLayerSinkOutcome(written, request.Schema, request.Table, request.BatchId);
+        return new HonuaLayerSinkOutcome(written, request.Schema, request.Table, request.BatchId)
+        {
+            Warnings = BuildDimensionWarnings(table, load.Rows),
+        };
+    }
+
+    private static string[] BuildDimensionWarnings(LayerSinkTable table, IReadOnlyList<HonuaLayerSinkRow> rows)
+    {
+        var forceFunction = table.Columns.Single(column => column.Name == table.GeometryColumn).ForceDimensionFunction;
+        if (forceFunction is null)
+        {
+            return [];
+        }
+
+        var hasZ = false;
+        var hasM = false;
+        foreach (var row in rows)
+        {
+            if (GeometryColumnDimension.ReadOrdinateMask(row.WellKnownBinary) is not { } mask)
+            {
+                continue;
+            }
+
+            hasZ |= mask.HasZ;
+            hasM |= mask.HasM;
+            if (hasZ && hasM)
+            {
+                break;
+            }
+        }
+
+        return GeometryColumnDimension.DroppedDimensionsWarning(forceFunction, (hasZ, hasM)) is { } warning
+            ? [warning]
+            : [];
     }
 
     // A repeat of a batch must see the first one's receipt, whatever its load mode. Replace and upsert also

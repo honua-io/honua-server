@@ -114,36 +114,11 @@ internal static partial class FeatureServerEndpoints
                 [formatError ?? "Output format is not supported."]);
         }
 
-        // Parse bin JSON parameter
-        var binJson = GetValueString(values, "bin");
-        if (string.IsNullOrWhiteSpace(binJson))
+        var (binDefinition, binInputError) = ParseAndGateBinDefinition(context, resource, values);
+        if (binInputError is not null)
         {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "bin parameter is required");
+            return binInputError;
         }
-
-        if (!TryParseBinDefinition(binJson, out var binDefinition, out var binParseError))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid bin parameter",
-                [binParseError ?? "bin must be valid JSON."]);
-        }
-
-        if (!IsSchemaField(resource, binDefinition.Field))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid bin parameter",
-                [$"Field '{binDefinition.Field}' does not exist on the layer."]);
-        }
-
-        var canonicalBinField = ResolveSchemaFieldName(resource, binDefinition.Field);
-        binDefinition = binDefinition with
-        {
-            Field = canonicalBinField,
-            DateBin = binDefinition.DateBin is { } parsedDateBin
-                ? parsedDateBin with { BinField = canonicalBinField }
-                : null
-        };
 
         // Parse optional outStatistics
         var outStatsJson = GetValueString(values, "outStatistics");
@@ -186,10 +161,85 @@ internal static partial class FeatureServerEndpoints
 
         var featureReader = await ResolveAnalyticsFeatureReaderAsync(
             context, snapshot, service, resource, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
-        ImmutableArray<IReadOnlyDictionary<string, object?>> rows;
+        return await ExecuteQueryBinsAsync(
+            context,
+            new QueryBinsExecution
+            {
+                FeatureReader = featureReader,
+                StorageLayerId = storageLayerId.Value,
+                Query = query,
+                Resource = resource,
+                BinDefinition = binDefinition,
+                MaxBins = maxBins,
+            },
+            cancellationToken);
+    }
+
+    private static (BinDefinition Definition, IResult? Error) ParseAndGateBinDefinition(
+        HttpContext context,
+        MetadataV2Object resource,
+        IReadOnlyDictionary<string, StringValues> values)
+    {
+        var binJson = GetValueString(values, "bin");
+        if (string.IsNullOrWhiteSpace(binJson))
+        {
+            return (default, StandardErrorHelpers.CreateBadRequest(context, "bin parameter is required"));
+        }
+
+        if (!TryParseBinDefinition(binJson, out var binDefinition, out var binParseError))
+        {
+            return (default, StandardErrorHelpers.CreateBadRequest(
+                context, "Invalid bin parameter", [binParseError ?? "bin must be valid JSON."]));
+        }
+
+        if (binDefinition.Type == BinType.Date &&
+            RequireProEditionForDateBins(context) is { } editionError)
+        {
+            return (default, editionError);
+        }
+
+        if (!IsSchemaField(resource, binDefinition.Field))
+        {
+            return (default, StandardErrorHelpers.CreateBadRequest(
+                context, "Invalid bin parameter", [$"Field '{binDefinition.Field}' does not exist on the layer."]));
+        }
+
+        var canonicalBinField = ResolveSchemaFieldName(resource, binDefinition.Field);
+        var bound = binDefinition with
+        {
+            Field = canonicalBinField,
+            DateBin = binDefinition.DateBin is { } parsedDateBin
+                ? parsedDateBin with { BinField = canonicalBinField }
+                : null
+        };
+        return (bound, null);
+    }
+
+    private readonly record struct QueryBinsExecution()
+    {
+        public required IFeatureReader FeatureReader { get; init; }
+        public required int StorageLayerId { get; init; }
+        public required FeatureQuery Query { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required BinDefinition BinDefinition { get; init; }
+        public required int MaxBins { get; init; }
+    }
+
+    [RequiresPublishedLayerScope]
+    private static async Task<IResult> ExecuteQueryBinsAsync(
+        HttpContext context,
+        QueryBinsExecution execution,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            rows = await featureReader.QueryBinsAsync(storageLayerId.Value, query, binDefinition, cancellationToken);
+            var rows = await execution.FeatureReader.QueryBinsAsync(
+                execution.StorageLayerId, execution.Query, execution.BinDefinition, cancellationToken);
+            return CreateBinsResponse(BuildBinFields(execution.Resource, execution.BinDefinition), rows, execution.MaxBins);
+        }
+        catch (ArgumentException ex)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "Invalid bin parameter", [ex.Message]);
         }
         catch (NotSupportedException)
         {
@@ -197,8 +247,6 @@ internal static partial class FeatureServerEndpoints
                 context,
                 "queryBins is not supported by the configured feature provider for this layer.");
         }
-
-        return CreateBinsResponse(BuildBinFields(resource, binDefinition), rows, maxBins);
     }
 
     internal static GeoServicesFieldInfo[] BuildBinFields(MetadataV2Object resource, BinDefinition binDefinition)
@@ -425,7 +473,7 @@ internal static partial class FeatureServerEndpoints
                 cancellationToken).ConfigureAwait(false);
     }
 
-    private static bool TryParseBinDefinition(string json, out BinDefinition binDefinition, out string? error)
+    internal static bool TryParseBinDefinition(string json, out BinDefinition binDefinition, out string? error)
     {
         binDefinition = default;
         error = null;
@@ -489,8 +537,6 @@ internal static partial class FeatureServerEndpoints
     private static bool TryParseFixedIntervalBin(JsonElement element, out BinDefinition binDef, out string? error)
     {
         binDef = default;
-        error = null;
-
         var field = FeatureServerJsonMembers.ReadString(element, "field");
         if (string.IsNullOrWhiteSpace(field))
         {
@@ -498,16 +544,17 @@ internal static partial class FeatureServerEndpoints
             return false;
         }
 
-        if (FeatureServerJsonMembers.ReadNumber(element, "intervalSize") is not { } intervalSize)
+        if (FeatureServerJsonMembers.ReadNumber(element, "intervalSize") is not { } intervalSize || intervalSize <= 0)
         {
-            error = "fixedIntervalBin.intervalSize is required.";
+            error = "fixedIntervalBin.intervalSize must be a finite positive number.";
             return false;
         }
 
-        if (FeatureServerJsonMembers.HasMemberOfOtherKind(element, "start", JsonValueKind.Number) ||
-            FeatureServerJsonMembers.HasMemberOfOtherKind(element, "end", JsonValueKind.Number))
+        var start = ReadOptionalFiniteNumber(element, "start");
+        var end = ReadOptionalFiniteNumber(element, "end");
+        error = start.Error ?? end.Error ?? ValidateFixedIntervalBounds(intervalSize, start.Value, end.Value);
+        if (error is not null)
         {
-            error = "fixedIntervalBin.start and fixedIntervalBin.end must be numbers when present.";
             return false;
         }
 
@@ -516,10 +563,42 @@ internal static partial class FeatureServerEndpoints
             Type = BinType.FixedInterval,
             Field = field,
             IntervalSize = intervalSize,
-            IntervalStart = FeatureServerJsonMembers.ReadNumber(element, "start"),
-            IntervalEnd = FeatureServerJsonMembers.ReadNumber(element, "end")
+            IntervalStart = start.Value,
+            IntervalEnd = end.Value
         };
         return true;
+    }
+
+    private static string? ValidateFixedIntervalBounds(double intervalSize, double? start, double? end)
+    {
+        if (end is not { } endValue)
+        {
+            return null;
+        }
+
+        var effectiveStart = start ?? 0d;
+        if (endValue <= effectiveStart)
+        {
+            return "fixedIntervalBin.end must be greater than fixedIntervalBin.start.";
+        }
+
+        var rawBuckets = Math.Ceiling((endValue - effectiveStart) / intervalSize);
+        return !double.IsFinite(rawBuckets) || rawBuckets > int.MaxValue
+            ? "fixedIntervalBin range produces too many buckets."
+            : null;
+    }
+
+    private static (double? Value, string? Error) ReadOptionalFiniteNumber(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var prop) || prop.ValueKind == JsonValueKind.Null)
+        {
+            return (null, null);
+        }
+
+        var number = FeatureServerJsonMembers.ReadNumber(prop);
+        return number is null
+            ? (null, $"fixedIntervalBin.{name} must be a finite number when present.")
+            : (number, null);
     }
 
     private static bool TryParseAutoIntervalBin(JsonElement element, out BinDefinition binDef, out string? error)

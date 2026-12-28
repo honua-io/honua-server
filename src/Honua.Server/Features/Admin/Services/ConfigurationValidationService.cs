@@ -230,8 +230,7 @@ internal static class ConfigurationValidationService
             return;
         }
 
-        var basePath = configuration.GetValue<string>("FileStorage:LocalStorage:BasePath");
-        basePath = string.IsNullOrWhiteSpace(basePath) ? Directory.GetCurrentDirectory() : basePath;
+        var basePath = LocalStorageDurability.ResolveEffectiveBasePath(configuration);
         if (LocalStorageDurability.IsTemporary(basePath))
         {
             errors.Add(LocalStorageDurability.TemporaryPathRefusal(basePath));

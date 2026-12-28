@@ -14,8 +14,9 @@ name: Cloud Post-Apply Validation
 #   * the run is followed by a counts tripwire, so a run in which every cell skipped fails instead
 #     of reporting green.
 # `local_target` proves the post-apply CONTRACT against a real server; it is NOT a cloud substrate.
-# Validating a real cloud deployment still means passing `base_url` (honua-iac's terraform-manual-
-# validation lane is the intended caller for that, once its stale script path is repaired).
+# Validating a real cloud deployment still means passing `base_url` via `workflow_dispatch` or
+# `workflow_call` from the release live failure/upgrade gates (the former `honua-iac`
+# terraform-manual-validation reference is retired).
 
 on:
   workflow_call:

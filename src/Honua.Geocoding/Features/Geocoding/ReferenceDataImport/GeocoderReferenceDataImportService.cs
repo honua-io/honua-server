@@ -551,7 +551,7 @@ internal sealed partial class GeocoderReferenceDataImportService(
                 address_type   text,
                 geom           geometry(Point, 4326) NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS {SqlIdentifier.QuoteIdentifier(indexBase + "_geom")} ON {qualifiedTable} USING gist (geom);
+            CREATE INDEX IF NOT EXISTS {SqlIdentifier.QuoteIdentifier(indexBase + "_geom")} ON {qualifiedTable} USING gist ((geom::geography));
             CREATE INDEX IF NOT EXISTS {SqlIdentifier.QuoteIdentifier(indexBase + "_search_text")} ON {qualifiedTable} (search_text text_pattern_ops);
             {legacySelfHeal}
             """;

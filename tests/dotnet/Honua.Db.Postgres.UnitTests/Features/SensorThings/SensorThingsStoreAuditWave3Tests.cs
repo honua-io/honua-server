@@ -169,6 +169,84 @@ public sealed class SensorThingsStoreAuditWave3Tests
         await connectionProvider.DidNotReceiveWithAnyArgs().OpenConnectionAsync(default);
     }
 
+    [Fact]
+    public void BuildExpandedPages_OuterLimitTruncatesLastParentMidPage_MarksLastParentUnread()
+    {
+        long[] parents = [10, 20, 30];
+        var query = new SensorThingsExpandedEntityQuery
+        {
+            ParentSet = "Things",
+            Navigation = "Datastreams",
+            ParentIds = parents,
+            WhereSql = null,
+            Parameters = [],
+            OrderBySql = "d.id ASC",
+            Skip = 0,
+            Top = 10,
+            Count = false,
+            MaxTotalEntities = 6
+        };
+        var grouped = new Dictionary<long, List<JsonElement>>
+        {
+            [10] = CreateJsonElements(6),
+            [20] = CreateJsonElements(4),
+            [30] = []
+        };
+
+        var pages = PostgresObservationStore.BuildExpandedPages(
+            new PostgresObservationStore.ExpandedPageRequest(query, parents),
+            grouped,
+            new Dictionary<long, long>());
+
+        pages[10].IsRead.Should().BeTrue();
+        pages[20].IsRead.Should().BeFalse("outer LIMIT cut parent 20 mid-page before reaching Top");
+        pages[30].IsRead.Should().BeFalse();
+    }
+
+    [Fact]
+    public void BuildExpandedPages_OuterLimitAtFullLastPageOrCountedExhaustion_MarksLastParentRead()
+    {
+        long[] parents = [10, 20];
+        var query = new SensorThingsExpandedEntityQuery
+        {
+            ParentSet = "Things",
+            Navigation = "Datastreams",
+            ParentIds = parents,
+            WhereSql = null,
+            Parameters = [],
+            OrderBySql = "d.id ASC",
+            Skip = 2,
+            Top = 10,
+            Count = true,
+            MaxTotalEntities = 7
+        };
+        var grouped = new Dictionary<long, List<JsonElement>>
+        {
+            [10] = CreateJsonElements(6),
+            [20] = CreateJsonElements(4)
+        };
+        var counts = new Dictionary<long, long> { [10] = 6, [20] = 6 };
+
+        var pages = PostgresObservationStore.BuildExpandedPages(
+            new PostgresObservationStore.ExpandedPageRequest(query, parents),
+            grouped,
+            counts);
+
+        pages[10].IsRead.Should().BeTrue();
+        pages[20].IsRead.Should().BeTrue("skip (2) + returned (4) == total count (6), so parent 20 is exhausted");
+    }
+
+    private static List<JsonElement> CreateJsonElements(int count)
+    {
+        var list = new List<JsonElement>(count);
+        for (var i = 0; i < count; i++)
+        {
+            list.Add(JsonSerializer.SerializeToElement(new { id = i + 1 }));
+        }
+
+        return list;
+    }
+
     private static JsonElement BuildThingWithDatastreamsAndObservations(int datastreamCount, int observationsPerDatastream)
     {
         var datastreams = new JsonArray();

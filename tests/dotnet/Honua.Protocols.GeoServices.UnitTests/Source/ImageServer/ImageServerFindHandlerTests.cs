@@ -73,11 +73,7 @@ public sealed class ImageServerFindHandlerTests
                 ExceededTransferLimit = false,
                 AggregateExtent = null,
             });
-        var transform = Substitute.For<ICoordinateTransformService>();
-#pragma warning disable CA2012 // NSubstitute setup for a ValueTask-returning member.
-        transform.TransformPointAsync(-122.0, 38.0, 4326, 3857, Arg.Any<CancellationToken>())
-            .Returns(((double X, double Y)?)(1.0, 0.0));
-#pragma warning restore CA2012
+        var transform = CreatePointBatchTransform(1.0, 0.0);
         var handler = new ImageServerFindHandler(
             _graphProvider, reader, NullLogger<ImageServerFindHandler>.Instance);
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
@@ -90,7 +86,28 @@ public sealed class ImageServerFindHandlerTests
 
         var json = result.Should().BeOfType<JsonHttpResult<ImageServerFindResponse>>().Which;
         json.Value!.Images.Should().ContainSingle().Which.Id.Should().Be(1);
-        await transform.Received(1).TransformPointAsync(-122.0, 38.0, 4326, 3857, Arg.Any<CancellationToken>());
+        await transform.Received(1).TransformPointsAsync(
+            Arg.Is<double[]>(xs => xs.Length == 1 && Math.Abs(xs[0] - 1.0) < 1e-9),
+            Arg.Is<double[]>(ys => ys.Length == 1 && Math.Abs(ys[0]) < 1e-9),
+            4326,
+            3857,
+            Arg.Any<CancellationToken>());
+    }
+
+    private static ICoordinateTransformService CreatePointBatchTransform(double targetX, double targetY)
+    {
+        var transform = Substitute.For<ICoordinateTransformService>();
+#pragma warning disable CA2012 // NSubstitute setup for a ValueTask-returning member.
+        transform.TransformPointsAsync(
+                Arg.Any<double[]>(), Arg.Any<double[]>(), 4326, 3857, Arg.Any<CancellationToken>())
+            .Returns(callInfo =>
+            {
+                callInfo.ArgAt<double[]>(0)[0] = targetX;
+                callInfo.ArgAt<double[]>(1)[0] = targetY;
+                return new ValueTask<bool>(true);
+            });
+#pragma warning restore CA2012
+        return transform;
     }
 
     [UnitTest]

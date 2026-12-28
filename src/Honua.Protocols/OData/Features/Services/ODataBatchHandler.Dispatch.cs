@@ -482,15 +482,20 @@ internal sealed partial class ODataBatchHandler
         var reader = await context.RequestServices.GetRequiredService<ODataFeatureProviderResolver>().ResolveReaderAsync(
             validation.Snapshot!, validation.Service, validation.Resource, validation.Publication,
             storageLayerId.Value, FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false);
+        var callerSchema = await CallerVisibleSchema.HideMaskedFieldsAsync(
+            context, validation.Resource, cancellationToken).ConfigureAwait(false);
         var srid = validation.Resource.ReadSrid() ?? 4326;
-        return (new ODataBatchLayerContext(
-            layerId,
-            storageLayerId.Value,
-            srid,
-            validation.Publication,
-            validation.Resource,
-            validation.Service,
-            reader), null);
+        return (new ODataBatchLayerContext
+        {
+            PublicLayerId = layerId,
+            StorageLayerId = storageLayerId.Value,
+            Srid = srid,
+            Publication = validation.Publication,
+            Resource = validation.Resource,
+            Service = validation.Service,
+            Reader = reader,
+            CallerSchema = callerSchema
+        }, null);
     }
 
     private static async Task<IResult?> RequireBatchWriteAccessAsync(

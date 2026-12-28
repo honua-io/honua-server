@@ -73,6 +73,8 @@ public sealed class EncryptionPostureProviderTests
         evt.Actor.Should().Be("alice");
         evt.ResourceType.Should().Be("encryption-key");
         evt.Outcome.Should().Be(AuditOutcome.Success);
+        evt.Details.Should().Contain("\"postureOnly\":true");
+        evt.Details.Should().Contain("\"cipherMaterialRotated\":false");
     }
 
     [Trait("Tier", "Fast")]

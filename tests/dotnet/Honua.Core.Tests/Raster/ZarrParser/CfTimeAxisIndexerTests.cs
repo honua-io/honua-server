@@ -212,4 +212,44 @@ public class CfTimeAxisIndexerTests
         ok.Should().BeFalse();
         error.Should().NotBeNull();
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Interval_StartFarBeforeHighFrequencyAxis_ClampsWithoutWrappingPositive()
+    {
+        // Step = 1 second; query starts 100 years before AxisStart so raw index < int.MinValue.
+        var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var end = start.AddSeconds(10);
+        var reqStart = start.AddYears(-100);
+        var reqEnd = start.AddSeconds(5);
+
+        var ok = CfTimeAxisIndexer.TryResolveTimeIndexRange(
+            start, end, stepCount: 11, reqStart, reqEnd, out var low, out var high, out var error);
+
+        ok.Should().BeTrue(error);
+        low.Should().Be(0);
+        high.Should().Be(5);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Instant_NearDateTimeOffsetBoundaries_DoesNotThrow()
+    {
+        var minStart = DateTimeOffset.MinValue;
+        var minEnd = minStart.AddDays(4);
+        var maxEnd = DateTimeOffset.MaxValue;
+        var maxStart = maxEnd.AddDays(-4);
+
+        var minOk = CfTimeAxisIndexer.TryResolveTimeIndexRange(
+            minStart, minEnd, stepCount: 5, minStart, minStart, out var minLow, out var minHigh, out _);
+        var maxOk = CfTimeAxisIndexer.TryResolveTimeIndexRange(
+            maxStart, maxEnd, stepCount: 5, maxEnd, maxEnd, out var maxLow, out var maxHigh, out _);
+
+        minOk.Should().BeTrue();
+        minLow.Should().Be(0);
+        minHigh.Should().Be(0);
+        maxOk.Should().BeTrue();
+        maxLow.Should().Be(4);
+        maxHigh.Should().Be(4);
+    }
 }

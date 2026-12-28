@@ -148,11 +148,17 @@ public static class GeoServicesSubtypeParser
                 continue;
             }
 
+            var (fieldOverrides, domainTruncated) = ParseFieldOverrides(entry);
+            if (domainTruncated)
+            {
+                return GeoServicesSubtypeParseResult.OverCap;
+            }
+
             subtypes.Add(new MetadataV2Subtype
             {
                 Code = codeElement.Clone(),
                 Name = name!,
-                FieldOverrides = ParseFieldOverrides(entry)
+                FieldOverrides = fieldOverrides
             });
         }
 
@@ -182,64 +188,88 @@ public static class GeoServicesSubtypeParser
 
     // GSR encodes per-subtype overrides as parallel 'domains' and 'defaultValues'
     // objects keyed by field name. Merge both into the canonical per-field override map.
-    private static IReadOnlyDictionary<string, MetadataV2SubtypeFieldOverride> ParseFieldOverrides(
+    private static (IReadOnlyDictionary<string, MetadataV2SubtypeFieldOverride> Overrides, bool DomainTruncated) ParseFieldOverrides(
         JsonElement subtypeElement)
     {
         var domains = ReadObject(subtypeElement, "domains");
         var defaults = ReadObject(subtypeElement, "defaultValues");
         if (domains is null && defaults is null)
         {
-            return EmptyOverrides;
+            return (EmptyOverrides, false);
         }
 
         var overrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>(StringComparer.OrdinalIgnoreCase);
 
         if (domains is { } domainsObject)
         {
-            foreach (var property in domainsObject.EnumerateObject())
+            if (!TryMergeDomainOverrides(domainsObject, overrides))
             {
-                if (string.IsNullOrWhiteSpace(property.Name))
-                {
-                    continue;
-                }
-
-                // Inheritance is the absence of a subtype override, not a new
-                // domain kind. Keep the published field's own domain in force.
-                if (property.Value.ValueKind == JsonValueKind.Object &&
-                    string.Equals(GetString(property.Value, "type"), "inherited", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                // Reuse the shared domain parser so the same cap/consistency rules apply.
-                // An over-cap per-subtype domain is dropped rather than persisted partial.
-                var domain = GeoServicesFieldDomainParser.ParseDomain(property.Value).Domain;
-                if (domain is null)
-                {
-                    continue;
-                }
-
-                overrides[property.Name] = MergeOverride(overrides, property.Name, domain: domain);
+                return (EmptyOverrides, true);
             }
         }
 
         if (defaults is { } defaultsObject)
         {
-            foreach (var property in defaultsObject.EnumerateObject())
-            {
-                if (string.IsNullOrWhiteSpace(property.Name))
-                {
-                    continue;
-                }
-
-                overrides[property.Name] = MergeOverride(
-                    overrides,
-                    property.Name,
-                    defaultValue: property.Value.Clone());
-            }
+            MergeDefaultOverrides(defaultsObject, overrides);
         }
 
-        return overrides.Count == 0 ? EmptyOverrides : overrides;
+        return (overrides.Count == 0 ? EmptyOverrides : overrides, false);
+    }
+
+    private static bool TryMergeDomainOverrides(
+        JsonElement domainsObject,
+        Dictionary<string, MetadataV2SubtypeFieldOverride> overrides)
+    {
+        foreach (var property in domainsObject.EnumerateObject())
+        {
+            if (string.IsNullOrWhiteSpace(property.Name))
+            {
+                continue;
+            }
+
+            // Inheritance is the absence of a subtype override, not a new
+            // domain kind. Keep the published field's own domain in force.
+            if (property.Value.ValueKind == JsonValueKind.Object &&
+                string.Equals(GetString(property.Value, "type"), "inherited", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            // Reuse the shared domain parser so the same cap/consistency rules apply.
+            // An over-cap per-subtype domain aborts subtype capture rather than persisting partial metadata.
+            var parsedDomain = GeoServicesFieldDomainParser.ParseDomain(property.Value);
+            if (parsedDomain.Truncated)
+            {
+                return false;
+            }
+
+            if (parsedDomain.Domain is null)
+            {
+                continue;
+            }
+
+            overrides[property.Name] = MergeOverride(overrides, property.Name, domain: parsedDomain.Domain);
+        }
+
+        return true;
+    }
+
+    private static void MergeDefaultOverrides(
+        JsonElement defaultsObject,
+        Dictionary<string, MetadataV2SubtypeFieldOverride> overrides)
+    {
+        foreach (var property in defaultsObject.EnumerateObject())
+        {
+            if (string.IsNullOrWhiteSpace(property.Name))
+            {
+                continue;
+            }
+
+            overrides[property.Name] = MergeOverride(
+                overrides,
+                property.Name,
+                defaultValue: property.Value.Clone());
+        }
     }
 
     private static MetadataV2SubtypeFieldOverride MergeOverride(

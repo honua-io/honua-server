@@ -12,7 +12,6 @@ namespace Honua.Server.Tests.Features.FeatureStore;
 
 public sealed partial class BranchVersioningAuditIntegrationTests
 {
-    private const long ReplayGateKey = 91099;
     private static readonly TimeSpan BlockedSessionTimeout = TimeSpan.FromSeconds(30);
 
     [IntegrationTest]
@@ -90,36 +89,48 @@ public sealed partial class BranchVersioningAuditIntegrationTests
     // edit there. The edit then either commits at once or waits for the post.
     private async Task<FeatureEditResult> ApplyEditDuringReplayAsync(GdbVersion version, FeatureEditBatch edit)
     {
+        var lockKey = Random.Shared.NextInt64(1, long.MaxValue);
         await using var gate = await OpenSchemaConnectionAsync();
+        var gatePid = gate.ProcessID;
         await ExecuteAsync(gate, $"""
             CREATE FUNCTION {_schema}.wait_for_replay_gate() RETURNS TRIGGER AS $$
             BEGIN
-                PERFORM pg_advisory_xact_lock({ReplayGateKey});
+                PERFORM pg_advisory_xact_lock({lockKey});
                 RETURN NEW;
             END;
             $$ LANGUAGE plpgsql;
             CREATE TRIGGER wait_for_replay_gate BEFORE INSERT ON {_schema}.features
                 FOR EACH ROW EXECUTE FUNCTION {_schema}.wait_for_replay_gate();
-            SELECT pg_advisory_lock({ReplayGateKey});
+            SELECT pg_advisory_lock({lockKey});
             """);
 
         var post = CreateVersionManager().PostAsync(version.VersionId, CancellationToken.None);
-        await WaitForBlockedSessionsAsync(1, post);
+        await WaitForBlockedSessionsAsync(gatePid, 1, post);
         var pendingEdit = CreateFeatureStore().ApplyEditsAsync(PointsLayerId, edit, CancellationToken.None);
-        await WaitForBlockedSessionsAsync(2, pendingEdit);
-        await ExecuteAsync(gate, $"SELECT pg_advisory_unlock({ReplayGateKey})");
+        await WaitForBlockedSessionsAsync(gatePid, 2, pendingEdit);
+        await ExecuteAsync(gate, $"SELECT pg_advisory_unlock({lockKey})");
 
         (await post).Posted.Should().BeTrue();
         return await pendingEdit;
     }
 
-    private async Task WaitForBlockedSessionsAsync(int expected, Task unlessCompleted)
+    // Count only sessions blocked directly or transitively on this test's gate connection so
+    // unrelated concurrent tests cannot satisfy the barrier and release the lock early.
+    private async Task WaitForBlockedSessionsAsync(int gatePid, int expected, Task unlessCompleted)
     {
         await using var connection = await OpenSchemaConnectionAsync();
         await using var command = new NpgsqlCommand("""
-            SELECT count(*) FROM pg_stat_activity
-            WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0
+            WITH RECURSIVE blocked(pid) AS (
+                SELECT pid FROM pg_stat_activity
+                WHERE datname = current_database() AND @gatePid = ANY(pg_blocking_pids(pid))
+                UNION
+                SELECT a.pid FROM pg_stat_activity a
+                JOIN blocked b ON b.pid = ANY(pg_blocking_pids(a.pid))
+                WHERE a.datname = current_database()
+            )
+            SELECT count(*) FROM blocked
             """, connection);
+        command.Parameters.AddWithValue("gatePid", gatePid);
         using var timeout = new CancellationTokenSource(BlockedSessionTimeout);
         while (!unlessCompleted.IsCompleted && (long)(await command.ExecuteScalarAsync(timeout.Token))! < expected)
         {

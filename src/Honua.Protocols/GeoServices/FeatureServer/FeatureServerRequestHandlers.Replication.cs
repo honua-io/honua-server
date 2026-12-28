@@ -1771,7 +1771,7 @@ internal static partial class FeatureServerEndpoints
         return $"{{\"attributes\":{attributesJson},\"geometry\":{geometryJson}}}";
     }
 
-    private static bool TryParseSynchronizeReplicaEdits(
+    internal static bool TryParseSynchronizeReplicaEdits(
         string editsJson,
         ReplicaLayerV2[] replicaLayers,
         out ImmutableArray<ReplicaUploadLayerEdits> layerEdits,
@@ -1868,40 +1868,16 @@ internal static partial class FeatureServerEndpoints
                     return false;
                 }
 
-                var edits = ImmutableArray.CreateBuilder<ReplicaUploadEdit>();
-                if (entry.Adds is not null)
+                var (edits, editsError) = BuildPerLayerUploadEdits(entry, resourceByPublicId[entry.Id]);
+                if (editsError is not null)
                 {
-                    foreach (var add in entry.Adds)
-                    {
-                        edits.Add(new ReplicaUploadEdit(FeatureEditOperationKind.Create, ObjectId: null, Payload: add));
-                    }
+                    error = editsError;
+                    return false;
                 }
 
-                if (entry.Updates is not null)
+                if (edits.Length > 0)
                 {
-                    // BH5-014: resolve the OID field name from the layer's schema so updates on
-                    // layers with a custom ObjectId field name are correctly keyed for conflict detection.
-                    var layerResource = resourceByPublicId[entry.Id];
-                    foreach (var update in entry.Updates)
-                    {
-                        edits.Add(new ReplicaUploadEdit(
-                            FeatureEditOperationKind.Update,
-                            ObjectId: TryReadObjectId(update, layerResource),
-                            Payload: update));
-                    }
-                }
-
-                if (entry.Deletes is not null)
-                {
-                    foreach (var deleteId in entry.Deletes)
-                    {
-                        edits.Add(new ReplicaUploadEdit(FeatureEditOperationKind.Delete, ObjectId: deleteId, Payload: null));
-                    }
-                }
-
-                if (edits.Count > 0)
-                {
-                    builder.Add(new ReplicaUploadLayerEdits(entry.Id, storageLayerId, edits.ToImmutable()));
+                    builder.Add(new ReplicaUploadLayerEdits(entry.Id, storageLayerId, edits));
                 }
             }
 
@@ -1933,6 +1909,12 @@ internal static partial class FeatureServerEndpoints
             var edits = ImmutableArray.CreateBuilder<ReplicaUploadEdit>(features.Length);
             foreach (var feature in features)
             {
+                if (feature is null)
+                {
+                    error = "edits array entries must be feature objects.";
+                    return false;
+                }
+
                 edits.Add(new ReplicaUploadEdit(FeatureEditOperationKind.Create, ObjectId: null, Payload: feature));
             }
 
@@ -1941,6 +1923,51 @@ internal static partial class FeatureServerEndpoints
 
         layerEdits = builder.ToImmutable();
         return true;
+    }
+
+    private static (ImmutableArray<ReplicaUploadEdit> Edits, string? Error) BuildPerLayerUploadEdits(
+        SynchronizeReplicaLayerEdits entry,
+        MetadataV2Object layerResource)
+    {
+        var edits = ImmutableArray.CreateBuilder<ReplicaUploadEdit>();
+        if (entry.Adds is not null)
+        {
+            foreach (var add in entry.Adds)
+            {
+                if (add is null)
+                {
+                    return (ImmutableArray<ReplicaUploadEdit>.Empty, "edits adds entries must be feature objects.");
+                }
+
+                edits.Add(new ReplicaUploadEdit(FeatureEditOperationKind.Create, ObjectId: null, Payload: add));
+            }
+        }
+
+        if (entry.Updates is not null)
+        {
+            foreach (var update in entry.Updates)
+            {
+                if (update is null)
+                {
+                    return (ImmutableArray<ReplicaUploadEdit>.Empty, "edits updates entries must be feature objects.");
+                }
+
+                edits.Add(new ReplicaUploadEdit(
+                    FeatureEditOperationKind.Update,
+                    ObjectId: TryReadObjectId(update, layerResource),
+                    Payload: update));
+            }
+        }
+
+        if (entry.Deletes is not null)
+        {
+            foreach (var deleteId in entry.Deletes)
+            {
+                edits.Add(new ReplicaUploadEdit(FeatureEditOperationKind.Delete, ObjectId: deleteId, Payload: null));
+            }
+        }
+
+        return (edits.ToImmutable(), null);
     }
 
     private enum SynchronizeReplicaEditsShape
@@ -2204,7 +2231,7 @@ internal static partial class FeatureServerEndpoints
     private static IResult ReplicaNotFound(HttpContext context, string replicaId)
         => StandardErrorHelpers.CreateNotFound(context, $"Replica '{replicaId}' was not found for this service.");
 
-    private sealed record ReplicaLayerV2(
+    internal sealed record ReplicaLayerV2(
         int PublicLayerId,
         int StorageLayerId,
         MetadataV2Layer Publication,

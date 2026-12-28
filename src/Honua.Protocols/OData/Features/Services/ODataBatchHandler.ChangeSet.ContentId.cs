@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Protocols.OData.Models;
 
@@ -10,12 +11,12 @@ internal sealed partial class ODataBatchHandler
 {
     private sealed class AtomicContentIdState
     {
-        public Dictionary<string, (int LayerId, int CreateIndex)> CreatedByContentId { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, (int StorageLayerId, int PublicLayerId, int CreateIndex)> CreatedByContentId { get; } = new(StringComparer.Ordinal);
         public HashSet<string> DeletedCreateIds { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, List<(string RequestId, string Method)>> FollowUpsByCreateId { get; } = new(StringComparer.Ordinal);
 
-        public void RecordCreate(string requestId, int layerId, int createIndex)
-            => CreatedByContentId[requestId] = (layerId, createIndex);
+        public void RecordCreate(string requestId, (int StorageLayerId, int PublicLayerId, int CreateIndex) target)
+            => CreatedByContentId[requestId] = target;
 
         public void AddFollowUp(string createId, string requestId, string method)
         {
@@ -56,7 +57,7 @@ internal sealed partial class ODataBatchHandler
                 request.Id, 405, "MethodNotAllowed", $"Method '{request.Method}' is not supported for Content-ID references in atomicity groups.");
         }
 
-        var (layer, authError) = await ResolveAtomicContentIdLayerAsync(ctx, (target.LayerId, request.Id, method), cancellationToken).ConfigureAwait(false);
+        var (layer, authError) = await ResolveAtomicContentIdLayerAsync(ctx, (target.PublicLayerId, request.Id, method), cancellationToken).ConfigureAwait(false);
         if (authError is not null || layer is null)
         {
             return authError;
@@ -72,7 +73,7 @@ internal sealed partial class ODataBatchHandler
         return await ApplyAtomicContentIdUpdateAsync(ctx, (target, refToken, request, layer), cancellationToken).ConfigureAwait(false);
     }
 
-    private static ((int LayerId, int CreateIndex) Target, string RefToken, ODataBatchResponseItem? Error) ResolveAtomicContentIdTarget(
+    private static ((int StorageLayerId, int PublicLayerId, int CreateIndex) Target, string RefToken, ODataBatchResponseItem? Error) ResolveAtomicContentIdTarget(
         AtomicContentIdState state,
         ODataBatchRequestItem request)
     {
@@ -100,28 +101,28 @@ internal sealed partial class ODataBatchHandler
 
     private async Task<(ODataBatchLayerContext? Layer, ODataBatchResponseItem? Error)> ResolveAtomicContentIdLayerAsync(
         AtomicContentIdContext ctx,
-        (int LayerId, string RequestId, string Method) op,
+        (int PublicLayerId, string RequestId, string Method) op,
         CancellationToken cancellationToken)
     {
-        if (ctx.LayerCache.TryGetValue((op.LayerId, op.Method), out var cached))
+        if (ctx.LayerCache.TryGetValue((op.PublicLayerId, op.Method), out var cached))
         {
             return (cached, null);
         }
 
-        var resolved = await ResolveBatchLayerContextAsync(ctx.HttpContext, op.RequestId, op.LayerId, op.Method, cancellationToken).ConfigureAwait(false);
+        var resolved = await ResolveBatchLayerContextAsync(ctx.HttpContext, op.RequestId, op.PublicLayerId, op.Method, cancellationToken).ConfigureAwait(false);
         if (resolved.Error is not null || resolved.Layer is null)
         {
             return (null, resolved.Error);
         }
 
-        ctx.LayerCache[(op.LayerId, op.Method)] = resolved.Layer;
-        ctx.LayerMetaCache[op.LayerId] = resolved.Layer;
+        ctx.LayerCache[(op.PublicLayerId, op.Method)] = resolved.Layer;
+        ctx.LayerMetaCache.TryAdd(resolved.Layer.StorageLayerId, resolved.Layer);
         return (resolved.Layer, null);
     }
 
     private async Task<ODataBatchResponseItem?> ApplyAtomicContentIdUpdateAsync(
         AtomicContentIdContext ctx,
-        ((int LayerId, int CreateIndex) Target, string RefToken, ODataBatchRequestItem Request, ODataBatchLayerContext Layer) item,
+        ((int StorageLayerId, int PublicLayerId, int CreateIndex) Target, string RefToken, ODataBatchRequestItem Request, ODataBatchLayerContext Layer) item,
         CancellationToken cancellationToken)
     {
         if (item.Request.Body is null)
@@ -129,18 +130,63 @@ internal sealed partial class ODataBatchHandler
             return CreateErrorResponse(item.Request.Id, 400, "InvalidRequest", "Request body is required for update operations.");
         }
 
-        var createList = ctx.CreateRequests[item.Target.LayerId];
-        var (createId, currentFeature, currentGeomChanged) = createList[item.Target.CreateIndex];
         var isPatch = item.Request.Method.Equals("PATCH", StringComparison.OrdinalIgnoreCase);
-        var updated = await CreateFeatureFromBodyAsync(
-            item.Request.Body,
-            item.Layer,
-            existing: isPatch ? currentFeature : null,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-        var geomChanged = currentGeomChanged || TryGetGeometrySpecified(item.Request.Body);
-        createList[item.Target.CreateIndex] = (createId, updated, geomChanged);
+        if (!isPatch && await DescribeMissingReplaceFieldsAsync(ctx.HttpContext, item.Layer.Resource, item.Request.Body)
+                .ConfigureAwait(false) is { } missingFields)
+        {
+            return CreateErrorResponse(item.Request.Id, 400, "InvalidRequest", missingFields);
+        }
+
+        var createList = ctx.CreateRequests[item.Target.StorageLayerId];
+        var (createId, currentFeature, currentGeomChanged) = createList[item.Target.CreateIndex];
+        var (validatedFeature, validationError) = await BuildValidatedContentIdFeatureAsync(
+            item, (currentFeature, isPatch), cancellationToken).ConfigureAwait(false);
+        if (validationError is not null || validatedFeature is null)
+        {
+            return validationError;
+        }
+
+        var geomChanged = currentGeomChanged
+            || TryGetGeometrySpecified(item.Request.Body)
+            || (!isPatch && currentFeature.Geometry is { Length: > 0 });
+        createList[item.Target.CreateIndex] = (createId, validatedFeature.Value, geomChanged);
         ctx.State.AddFollowUp(item.RefToken, item.Request.Id, item.Request.Method.ToUpperInvariant());
         return null;
+    }
+
+    private async Task<(Feature? Feature, ODataBatchResponseItem? Error)> BuildValidatedContentIdFeatureAsync(
+        ((int StorageLayerId, int PublicLayerId, int CreateIndex) Target, string RefToken, ODataBatchRequestItem Request, ODataBatchLayerContext Layer) item,
+        (Feature Current, bool IsPatch) edit,
+        CancellationToken cancellationToken)
+    {
+        Feature updated;
+        try
+        {
+            updated = await CreateFeatureFromBodyAsync(
+                item.Request.Body!,
+                item.Layer,
+                existing: edit.IsPatch ? edit.Current : null,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (ArgumentException)
+        {
+            return (null, CreateErrorResponse(item.Request.Id, 400, "InvalidRequest", "Invalid request data."));
+        }
+
+        var createValidation = await BuildValidatedEditBatchAsync(
+            item.Layer.Resource,
+            CreateEditRequestFromFeature(ODataOperation.Create, updated),
+            rollbackOnFailure: true,
+            cancellationToken).ConfigureAwait(false);
+        if (createValidation.ErrorMessage != null ||
+            createValidation.Batch == null ||
+            createValidation.Batch.Value.Creates.IsDefaultOrEmpty)
+        {
+            return (null, CreateErrorResponse(
+                item.Request.Id, 400, "InvalidRequest", createValidation.ErrorMessage ?? "Invalid request data."));
+        }
+
+        return (createValidation.Batch.Value.Creates[0], null);
     }
 
     private async Task<(bool Handled, ODataBatchResponseItem? Error)> TryHandleAtomicRequestPrefixAsync(
@@ -206,5 +252,86 @@ internal sealed partial class ODataBatchHandler
         {
             responses.Add(CreateSuccessResponse(requestId, StatusCodes.Status204NoContent, null, headers));
         }
+    }
+
+    private static List<string> CollectAffectedRequestIds(
+        List<(string requestId, Feature feature, bool geometryChanged)>? creates,
+        List<(string requestId, long objectId, Feature feature, bool geometryChanged)>? updates,
+        List<(string requestId, long objectId, Feature existingFeature)>? deletes)
+    {
+        var ids = new List<string>();
+        if (creates is not null)
+        {
+            ids.AddRange(creates.Select(static item => item.requestId));
+        }
+
+        if (updates is not null)
+        {
+            ids.AddRange(updates.Select(static item => item.requestId));
+        }
+
+        if (deletes is not null)
+        {
+            ids.AddRange(deletes.Select(static item => item.requestId));
+        }
+
+        return ids;
+    }
+
+    private sealed class GateFailureBatch
+    {
+        public required List<ODataBatchResponseItem> Responses { get; init; }
+        public required ImmutableArray<ODataBatchRequestItem> Requests { get; init; }
+        public required ODataFeatureEditGate.PreparedEdit Gate { get; init; }
+        public required List<string> AffectedIds { get; init; }
+    }
+
+    private static void AppendGateFailureResponses(GateFailureBatch failure)
+    {
+        var statusCode = failure.Gate.ErrorStatusCode;
+        var errorCode = statusCode == StatusCodes.Status403Forbidden ? "Forbidden" : "BadRequest";
+        var reason = failure.Gate.ErrorMessage;
+        foreach (var requestId in failure.AffectedIds)
+        {
+            failure.Responses.Add(CreateErrorResponse(requestId, statusCode, errorCode, reason));
+        }
+
+        foreach (var request in failure.Requests)
+        {
+            if (failure.Responses.Any(response => response.Id == request.Id))
+            {
+                continue;
+            }
+
+            failure.Responses.Add(CreateErrorResponse(
+                request.Id,
+                StatusCodes.Status424FailedDependency,
+                "DependencyFailed",
+                "Request depends on a failed request in the atomic group."));
+        }
+    }
+
+    private static (FeatureEditBatch Batch, ODataFeatureEditGate.PreparedEdit Gate) ElideDeletedPreparedCreates(
+        ODataFeatureEditGate.PreparedEdit gate,
+        List<(string requestId, Feature feature, bool geometryChanged)>? rawLayerCreates,
+        HashSet<string> deletedCreateIds)
+    {
+        var batch = gate.Batch;
+        if (rawLayerCreates is not { Count: > 0 } || deletedCreateIds.Count == 0)
+        {
+            return (batch, gate);
+        }
+
+        var preparedCreates = ImmutableArray.CreateBuilder<Feature>();
+        for (var i = 0; i < rawLayerCreates.Count && i < batch.Creates.Length; i++)
+        {
+            if (!deletedCreateIds.Contains(rawLayerCreates[i].requestId))
+            {
+                preparedCreates.Add(batch.Creates[i]);
+            }
+        }
+
+        batch = batch with { Creates = preparedCreates.ToImmutable() };
+        return (batch, gate with { Batch = batch });
     }
 }

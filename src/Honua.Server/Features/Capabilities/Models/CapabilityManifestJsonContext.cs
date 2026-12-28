@@ -10,6 +10,8 @@ namespace Honua.Server.Features.Capabilities.Models;
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = false)]
 [JsonSerializable(typeof(CapabilityManifestDocument))]
+[JsonSerializable(typeof(CapabilityManifestProjectionInfo))]
+[JsonSerializable(typeof(CapabilityManifestCertification))]
 [JsonSerializable(typeof(CapabilityManifestDataStores))]
 [JsonSerializable(typeof(CapabilityManifestScope))]
 [JsonSerializable(typeof(CapabilityManifestServerInfo))]

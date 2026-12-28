@@ -16,6 +16,7 @@ using Honua.Geoprocessing;
 using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Services;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Ai.Protocols.Mcp.Provenance;
 using Honua.Ai.Protocols.Mcp.Tools;
 
 namespace Honua.Ai.Protocols.Mcp.MapTools;
@@ -128,6 +129,8 @@ internal sealed class RenderMapTool : IMcpTool
             throw new GeoprocessingStoreUnavailableException(
                 "Map rendering produced no output: the requested layer(s) have no raster coverage or renderable features within the requested bounding box.");
         }
+
+        RecordRenderProvenance(httpContext, (snapshot, renderedLayers, request, bboxSrid), result.Data);
 
         var isBlank = PopulateLayerCountsAndBlankState(
             renderedLayers,
@@ -260,6 +263,26 @@ internal sealed class RenderMapTool : IMcpTool
                 }
             ]
         };
+    }
+
+    private static void RecordRenderProvenance(
+        HttpContext httpContext,
+        (MetadataV2GraphSnapshot Snapshot, McpRenderedLayer[] RenderedLayers, MapRenderRequest Request, int BboxSrid) render,
+        byte[] imageData)
+    {
+        McpToolProvenanceRecorder.RecordRenderMap(
+            httpContext,
+            new RenderProvenanceContext
+            {
+                Snapshot = render.Snapshot,
+                RenderedLayers = render.RenderedLayers,
+                Bbox = render.Request.BoundingBox,
+                BboxSrid = render.BboxSrid,
+                Width = render.Request.Width,
+                Height = render.Request.Height,
+                Transparent = render.Request.Transparent,
+            },
+            imageData);
     }
 
     private sealed class LayerResolveRequest

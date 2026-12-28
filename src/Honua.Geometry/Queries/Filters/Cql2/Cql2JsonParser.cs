@@ -44,6 +44,8 @@ public sealed class Cql2JsonParser
             throw new ArgumentException("CQL2-JSON expression cannot be null or empty", nameof(cql2Json));
         }
 
+        FilterParserGuard.EnsureDirectFilterInputLength(cql2Json);
+
         try
         {
             _expressionDepth = 0;

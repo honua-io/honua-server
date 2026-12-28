@@ -1865,6 +1865,8 @@ public sealed class OperationsToolsetTests
         };
 
         var first = await factory.CreateAcceptedAsync("control-plane.geoprocess", context);
+        // Move past Accepted because concurrent retries against an in-flight acceptance return 409.
+        await store.SetAsync(first with { Status = OperationHandleStatus.Queued });
         var retry = await factory.CreateAcceptedAsync("control-plane.geoprocess", context);
 
         retry.OperationInstanceId.Should().Be(first.OperationInstanceId);

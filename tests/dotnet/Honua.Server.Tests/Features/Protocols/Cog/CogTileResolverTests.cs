@@ -195,6 +195,54 @@ public class CogTileResolverTests
 
     [UnitTest]
     [Operation(Operations.GetTile)]
+    public async Task GetTileForLayerAsync_MissingObject_DoesNotMarkReadFailed()
+    {
+        var lookup = await ResolveLayerTileWhenMetadataThrowsAsync(new FileNotFoundException("missing"));
+
+        lookup.Result.Should().BeNull();
+        lookup.ReadFailed.Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetTile)]
+    public async Task GetTileForLayerAsync_StorageIoError_MarksReadFailed()
+    {
+        var lookup = await ResolveLayerTileWhenMetadataThrowsAsync(new IOException("storage offline"));
+
+        lookup.Result.Should().BeNull();
+        lookup.ReadFailed.Should().BeTrue();
+    }
+
+    private static async Task<CogTileLookup> ResolveLayerTileWhenMetadataThrowsAsync(Exception exception)
+    {
+        var registration = CreateRegistration(CreateJpegMetadata(16));
+        var rangeReader = Substitute.For<ICloudRangeReader>();
+        rangeReader.Provider.Returns(CloudStorageProvider.AwsS3);
+        rangeReader.GetObjectMetadataAsync("bucket", "cog.tif", Arg.Any<CancellationToken>())
+            .Returns<Task<CloudObjectMetadata>>(_ => throw exception);
+        var cogStore = Substitute.For<ICogStore>();
+        cogStore.ListByLayerAsync(registration.LayerId, Arg.Any<CancellationToken>())
+            .Returns([registration]);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var resolver = new CogTileResolver(
+            [rangeReader],
+            Substitute.For<ICogMetadataReader>(),
+            cogStore,
+            cache,
+            NullLogger<CogTileResolver>.Instance);
+
+        return await resolver.GetTileForLayerAsync(new CogLayerTileRequest
+        {
+            LayerId = registration.LayerId,
+            Level = 0,
+            Row = 0,
+            Col = 0,
+            Format = RasterFormat.PNG,
+        });
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetTile)]
     public async Task GetTileAsync_WithMisalignedExtent_ReturnsNull()
     {
         var tileData = new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 };

@@ -43,10 +43,6 @@ internal static class PermanentFilterResolver
     {
         ArgumentNullException.ThrowIfNull(target.Resource);
         target.ValidateOwnership();
-        if (filterExpressionService == null)
-        {
-            return null;
-        }
 
         SqlFragment? combined = null;
         foreach (var filter in target.PermanentFilters())
@@ -86,7 +82,7 @@ internal static class PermanentFilterResolver
     private static SqlFragment? TranslateFilter(
         MetadataV2PermanentFilter? filter,
         MetadataV2Object resource,
-        IFilterExpressionService filterExpressionService)
+        IFilterExpressionService? filterExpressionService)
     {
         var expression = ParseSavedExpression(filter, resource, filterExpressionService);
         if (expression is null)
@@ -94,7 +90,7 @@ internal static class PermanentFilterResolver
             return null;
         }
 
-        var translation = filterExpressionService.Translate(expression, resource);
+        var translation = filterExpressionService!.Translate(expression, resource);
         if (!translation.IsSuccess)
         {
             throw new InvalidOperationException(

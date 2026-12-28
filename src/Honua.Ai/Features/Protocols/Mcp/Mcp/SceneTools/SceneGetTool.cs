@@ -58,18 +58,19 @@ internal sealed class SceneGetTool : IMcpTool
             throw new GeoprocessingValidationException("'sceneId' is required.");
         }
 
-        var catalogReader = httpContext.RequestServices.GetRequiredService<ISceneCatalogReader>();
-        var entry = await catalogReader.FindActiveAsync(arg.SceneId.Trim(), cancellationToken).ConfigureAwait(false);
-        if (entry is null)
-        {
-            throw new GeoprocessingNotFoundException($"Scene '{arg.SceneId}' was not found.");
-        }
-
-        SceneToolProjection.EnsureReadable(httpContext, entry);
+        var (catalogReader, entry) = await SceneToolProjection
+            .LoadReadableSceneAsync(httpContext, arg.SceneId, cancellationToken)
+            .ConfigureAwait(false);
 
         var baseUrl = SceneToolProjection.ResolveBaseUrl(httpContext);
-        var resolution = catalogReader.ResolveEndpoints(entry, baseUrl);
-        var links = catalogReader.BuildLinks(entry, baseUrl);
+        var resolution = await SceneToolDeliveryPolicy.ApplyAsync(new SceneDeliveryRequest
+        {
+            Services = httpContext.RequestServices,
+            SceneId = entry.Id,
+            Resolution = catalogReader.ResolveEndpoints(entry, baseUrl),
+            CancellationToken = cancellationToken
+        }).ConfigureAwait(false);
+        var links = SceneToolDeliveryPolicy.FilterLinks(catalogReader.BuildLinks(entry, baseUrl), resolution);
         var output = SceneToolProjection.ToMetadata(entry, resolution, links);
 
         return McpToolHelpers.SuccessResult(output, SceneToolJsonContext.Default.McpSceneMetadataOutput);

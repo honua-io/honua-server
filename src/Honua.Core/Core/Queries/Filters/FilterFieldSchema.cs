@@ -29,6 +29,13 @@ public readonly struct FilterFieldSchema
     {
         ArgumentNullException.ThrowIfNull(fieldName);
 
+        if (_resource is not null &&
+            CompiledResourceFieldIndex.For(_resource).FieldsByName.TryGetValue(fieldName, out var schemaField))
+        {
+            fieldType = NormalizeFieldType(schemaField.Type);
+            return true;
+        }
+
         if (fieldName.Equals("layerid", StringComparison.OrdinalIgnoreCase) ||
             fieldName.Equals("layer_id", StringComparison.OrdinalIgnoreCase))
         {
@@ -53,13 +60,6 @@ public readonly struct FilterFieldSchema
             fieldName.Equals("updated", StringComparison.OrdinalIgnoreCase))
         {
             fieldType = MetadataV2FieldType.DateTime;
-            return true;
-        }
-
-        if (_resource is not null &&
-            CompiledResourceFieldIndex.For(_resource).FieldsByName.TryGetValue(fieldName, out var schemaField))
-        {
-            fieldType = NormalizeFieldType(schemaField.Type);
             return true;
         }
 

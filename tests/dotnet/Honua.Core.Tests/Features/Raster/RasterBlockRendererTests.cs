@@ -190,6 +190,19 @@ public sealed class RasterBlockRendererTests
     public void Validate_RequestWithAPicture_IsAccepted(RasterSampleType type, int bands, params string[] parameters)
         => RasterRenderRules.Validate(Bind(parameters), new RasterSourceBands(bands, type)).Should().BeNull();
 
+    [UnitTest]
+    public void RenderRgba_WhenCancelled_ThrowsOperationCanceledException()
+    {
+        var block = Block(RasterSampleType.Unsigned8, Enumerable.Repeat(42d, 256).ToArray());
+        var spec = Bind("rescale", "0,255");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var act = () => RasterBlockRenderer.RenderRgba(new RasterRenderInput(block, spec, default), cts.Token);
+
+        act.Should().Throw<OperationCanceledException>();
+    }
+
     private static byte[] Render(RasterBlock block, params string[] parameters)
         => RasterBlockRenderer.RenderRgba(block, Bind(parameters), default);
 

@@ -35,7 +35,8 @@ internal static class CapabilityManifestServiceCollectionExtensions
         services.AddSingleton<DeploymentIdentity>();
         services.AddSingleton<DeploymentCapabilityRouteCatalog>();
         // Owned by CapabilityManifestRuntimeInventory so the manifest service stays within
-        // the collaborator limit. The index is still a singleton: the crosswalk does not change.
+        // the collaborator limit. Both singletons read the shared canonical capability projection.
+        services.AddSingleton<CapabilityProjectionCatalog>();
         services.AddSingleton<ManifestRoutedCapabilityIndex>();
         // Test and custom hosts can intentionally bypass the infrastructure composition root.
         // Keep the manifest resolvable there while preserving the canonical instance that

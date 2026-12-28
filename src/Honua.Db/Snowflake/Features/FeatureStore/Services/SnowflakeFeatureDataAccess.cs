@@ -9,6 +9,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Snowflake.Data.Client;
 
 namespace Honua.Db.Snowflake.Features.FeatureStore.Services;
 
@@ -132,14 +133,32 @@ internal sealed class SnowflakeFeatureDataAccess
         };
     }
 
-    private static Exception WrapException(int layerId, string operationType, Exception ex)
-        => ex switch
+    internal static Exception WrapException(int layerId, string operationType, Exception ex)
+        => IsTimeoutException(ex)
+            ? new TimeoutException(
+                $"Snowflake {operationType} query timed out for layer {layerId}.", ex)
+            : new InvalidOperationException(
+                $"Snowflake {operationType} query failed for layer {layerId}.", ex);
+
+    private static bool IsTimeoutException(Exception ex)
+    {
+        for (Exception? current = ex; current is not null; current = current.InnerException)
         {
-            TimeoutException => new TimeoutException(
-                $"Snowflake {operationType} query timed out for layer {layerId}.", ex),
-            _ => new InvalidOperationException(
-                $"Snowflake {operationType} query failed for layer {layerId}.", ex)
-        };
+            if (current is TimeoutException)
+            {
+                return true;
+            }
+
+            if (current is SnowflakeDbException sfEx
+                && (sfEx.ErrorCode is 270007 or 604
+                    || string.Equals(sfEx.SqlState, "57014", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private DbCommand CreateCommand(DbConnection connection, ParameterizedQuery query)
     {
