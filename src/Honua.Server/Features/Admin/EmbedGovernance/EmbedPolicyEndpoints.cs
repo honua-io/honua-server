@@ -74,18 +74,24 @@ internal static partial class EmbedPolicyEndpoints
 
         var key = validation.Record;
         var origin = context.Request.Headers.Origin.ToString();
-        var consumed = await store.RecordRequestAsync(key.Id, key.Scope.RateLimitWindow, context.RequestAborted);
-
-        var request = new EmbedPolicyRequest
+        var now = DateTimeOffset.UtcNow;
+        var accessRequest = new EmbedPolicyRequest
         {
             Origin = origin,
             ServiceId = serviceId,
             ContentId = contentId,
             TenantId = tenantId,
-            RequestsConsumedInWindow = consumed,
         };
+        var preDecision = EmbedPolicyEvaluator.EvaluateKeyAndOrigin(key, accessRequest, now);
+        if (!preDecision.Allowed)
+        {
+            return RejectBeforeQuota(logger, key.Id, preDecision);
+        }
 
-        var decision = EmbedPolicyEvaluator.Evaluate(key, request, DateTimeOffset.UtcNow);
+        var consumed = await store.RecordRequestAsync(key.Id, key.Scope.RateLimitWindow, context.RequestAborted);
+        var request = accessRequest with { RequestsConsumedInWindow = consumed };
+
+        var decision = EmbedPolicyEvaluator.Evaluate(key, request, now);
         if (!decision.Allowed)
         {
             LogPolicyDenied(logger, key.Id, decision.Reason);
@@ -138,6 +144,15 @@ internal static partial class EmbedPolicyEndpoints
             Origin = origin,
             Now = now,
         };
+        var preDecision = EmbedPolicyEvaluator.EvaluateKeyAndOrigin(
+            key,
+            new EmbedPolicyRequest { Origin = origin },
+            now);
+        if (!preDecision.Allowed)
+        {
+            return RejectBeforeQuota(logger, key.Id, preDecision);
+        }
+
         var consumed = await store.RecordRequestAsync(key.Id, key.Scope.RateLimitWindow, context.RequestAborted);
         var accessRequest = new EmbedPolicyRequest { Origin = origin, RequestsConsumedInWindow = consumed };
         var decision = EmbedPolicyEvaluator.EvaluateRequestAccess(key, accessRequest, now);
@@ -231,6 +246,19 @@ internal static partial class EmbedPolicyEndpoints
         }
 
         return (analyticsEvent, null);
+    }
+
+    private static JsonHttpResult<ApiResponse<object>> RejectBeforeQuota(
+        ILogger logger,
+        Guid keyId,
+        EmbedPolicyDecision decision)
+    {
+        LogPolicyDenied(logger, keyId, decision.Reason);
+        var failure = ApiResponse<object>.Failure($"embed policy denied: {decision.Reason}");
+        return TypedResults.Json(
+            failure,
+            EmbedGovernanceJsonContext.Default.ApiResponseObject,
+            statusCode: StatusCodes.Status403Forbidden);
     }
 
     private static async Task<JsonHttpResult<ApiResponse<object>>> DenyPolicyAsync(
