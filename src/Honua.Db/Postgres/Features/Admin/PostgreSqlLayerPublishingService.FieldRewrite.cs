@@ -52,9 +52,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 LayerPublishingErrorKind.NotFound,
                 $"Table '{request.Schema}.{request.Table}' was not found.");
 
-        var geometryColumn = string.IsNullOrWhiteSpace(request.GeometryColumn)
-            ? tableInfo.GeometryColumn
-            : request.GeometryColumn;
+        var geometryColumn = CanonicalizeGeometryColumn(request.GeometryColumn, tableInfo);
         var selectedColumns = ResolveSelectedColumns(tableInfo.Columns, request.Fields);
         if (selectedColumns.Count == 0)
         {

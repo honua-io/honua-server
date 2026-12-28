@@ -134,7 +134,7 @@ class RoutingNightlyGateTests(unittest.TestCase):
     """U5-09: routing nightly must fail on zero executed or skipped tests."""
 
     def test_routing_nightly_checks_trx_execution_and_does_not_swallow_errors(self) -> None:
-        wf = _load_workflow(".github/workflows/routing-nightly.yml")
+        wf = _load_workflow(".github/workflows/routing-weekly.yml")
         steps = wf["jobs"]["pgrouting"]["steps"]
         test_step = _step_by_name(wf, "pgrouting", "Run pgRouting integration tests")
         self.assertNotEqual(

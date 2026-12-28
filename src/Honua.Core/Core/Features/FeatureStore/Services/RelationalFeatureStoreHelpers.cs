@@ -131,6 +131,11 @@ internal static partial class RelationalFeatureStoreHelpers
         var minY = Convert.ToDouble(reader.GetValue(1), CultureInfo.InvariantCulture);
         var maxX = Convert.ToDouble(reader.GetValue(2), CultureInfo.InvariantCulture);
         var maxY = Convert.ToDouble(reader.GetValue(3), CultureInfo.InvariantCulture);
+        if (!double.IsFinite(minX) || !double.IsFinite(minY) || !double.IsFinite(maxX) || !double.IsFinite(maxY))
+        {
+            return null;
+        }
+
         return FeatureExtent.Create(minX, minY, maxX, maxY, srid);
     }
 

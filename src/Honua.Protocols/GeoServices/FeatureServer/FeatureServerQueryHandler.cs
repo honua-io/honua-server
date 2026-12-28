@@ -919,15 +919,14 @@ internal sealed partial class FeatureServerQueryHandler(
                 query = ApplyResponseGeometryProjection(query, validatedParams);
             }
 
-            var hasUnknownRequestedFields = !string.IsNullOrWhiteSpace(validatedParams.OutFields) &&
-                validatedParams.OutFields.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Any(field => !queryLayer.Resource.SchemaFields.Any(schemaField =>
-                        schemaField.Name.Equals(field, StringComparison.OrdinalIgnoreCase)));
-            QuantizationTransform? quantizationTransform = null;
-            if ((isEsriJson || isPbf) &&
-                !FeatureQuantizer.TryParse(validatedParams.QuantizationParameters, out quantizationTransform, out var quantizationError))
+            var hasUnknownRequestedFields = HasUnknownRequestedFields(queryLayer.Resource, validatedParams.OutFields);
+            var (quantizationTransform, quantizationError) = ResolveQueryQuantization(
+                context,
+                isEsriJson || isPbf ? validatedParams.QuantizationParameters : null,
+                maxAllowableOffset);
+            if (quantizationError is not null)
             {
-                return StandardErrorHelpers.CreateBadRequest(context, quantizationError ?? "Invalid quantizationParameters.");
+                return quantizationError;
             }
 
             // quantization must post-process the materialized featureSet for JSON, so route JSON
@@ -1196,6 +1195,11 @@ internal sealed partial class FeatureServerQueryHandler(
                 };
             }
 
+            var streamingParams = geometryPrecision == validatedParams.GeometryPrecision
+                && maxAllowableOffset.HasValue == validatedParams.MaxAllowableOffset.HasValue
+                ? validatedParams
+                : CloneQueryParametersWithRounding(validatedParams, geometryPrecision, maxAllowableOffset);
+
             await ExecuteStreamingQueryAsync(
                 queryLayer,
                 new StreamingQueryDispatch
@@ -1203,7 +1207,7 @@ internal sealed partial class FeatureServerQueryHandler(
                     UsePbfStreaming = usePbfStreaming,
                     UseParquetStreaming = useParquetStreaming,
                     Query = query,
-                    ValidatedParams = validatedParams,
+                    ValidatedParams = streamingParams,
                     OutputSrid = outputSrid,
                     RequestedOutputSrid = requestedOutSrAlias,
                     QuantizationTransform = quantizationTransform,
@@ -1435,6 +1439,12 @@ internal sealed partial class FeatureServerQueryHandler(
         => !string.IsNullOrWhiteSpace(gdbVersion) &&
            !gdbVersion.Trim().Equals("sde.default", StringComparison.OrdinalIgnoreCase);
 
+    private static QueryParameters CloneQueryParametersWithRounding(
+        QueryParameters source,
+        int? geometryPrecision,
+        double? maxAllowableOffset)
+        => source with { GeometryPrecision = geometryPrecision, MaxAllowableOffset = maxAllowableOffset };
+
     // geometryPrecision and maxAllowableOffset are in outSR units. f=geojson writes WGS84 whatever outSR names,
     // so values meant for a projected outSR would round or simplify the degrees written; they are dropped.
     private async Task<(int? GeometryPrecision, double? MaxAllowableOffset)> ResolveOutputGeometryRoundingAsync(
@@ -1614,6 +1624,7 @@ internal sealed partial class FeatureServerQueryHandler(
         outputSrid ??= mapSpatialReference;
 
         FilterExpression? filterExpression = null;
+        var isNoOpWhere = false;
         if (!string.IsNullOrWhiteSpace(validatedParams.Where))
         {
             var parseResult = GeoServicesWhereClause.Parse(_filterExpressionService, resource, validatedParams.Where);
@@ -1628,6 +1639,7 @@ internal sealed partial class FeatureServerQueryHandler(
             if (filterExpression != null && IsNoOpFilterExpression(filterExpression))
             {
                 filterExpression = null;
+                isNoOpWhere = true;
             }
         }
 
@@ -1719,7 +1731,7 @@ internal sealed partial class FeatureServerQueryHandler(
 
         var query = _queryProcessor.ToFeatureQuery(unifiedQuery, resource) with
         {
-            Where = validatedParams.Where,
+            Where = isNoOpWhere ? null : validatedParams.Where,
             PublicIdAttributeName = GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource)?.Name,
             // returnZ/returnM ask the storage read to carry the higher ordinates through the canonical
             // WKB (EWKB) so the converter can emit them; without this the 2D OGC WKB read path strips
@@ -2933,9 +2945,16 @@ internal sealed partial class FeatureServerQueryHandler(
                 : (field, "having may use * only with count.");
         }
 
-        return resource.VisibleSchemaFields().Any(candidate => string.Equals(candidate.Name, field, StringComparison.OrdinalIgnoreCase))
-            || string.Equals(field, AggregatableObjectIdField(resource), StringComparison.OrdinalIgnoreCase)
-            ? (field, null)
+        var matchingVisibleField = resource.VisibleSchemaFields()
+            .FirstOrDefault(candidate => string.Equals(candidate.Name, field, StringComparison.OrdinalIgnoreCase));
+        if (matchingVisibleField is not null)
+        {
+            return (matchingVisibleField.Name, null);
+        }
+
+        var objectIdField = AggregatableObjectIdField(resource);
+        return objectIdField is not null && string.Equals(field, objectIdField, StringComparison.OrdinalIgnoreCase)
+            ? (objectIdField, null)
             : (field, $"Field '{field}' referenced in having does not exist on the layer.");
     }
 
@@ -2955,6 +2974,7 @@ internal sealed partial class FeatureServerQueryHandler(
             fieldTypes[field.Name] = field.Type;
         }
 
+        var objectIdField = AggregatableObjectIdField(resource);
         var terms = SplitHavingConjunctions(having);
         var parsed = new List<HavingCondition>();
 
@@ -2986,17 +3006,9 @@ internal sealed partial class FeatureServerQueryHandler(
                 return false;
             }
 
-            // The aggregate referenced by HAVING must also be requested in
-            // outStatistics; GSR clients always pair the two and it lets us
-            // reuse the resolved field-type hint for correct numeric casting.
             var matchingStat = statistics.FirstOrDefault(s =>
                 s.StatisticType == statisticType &&
                 string.Equals(s.OnStatisticField, field, StringComparison.OrdinalIgnoreCase));
-            if (string.IsNullOrEmpty(matchingStat.OnStatisticField))
-            {
-                error = $"having condition '{term}' references an aggregate that is not declared in outStatistics.";
-                return false;
-            }
 
             if (!TryParseHavingOperator(match.Groups["op"].Value, out var op))
             {
@@ -3005,7 +3017,19 @@ internal sealed partial class FeatureServerQueryHandler(
             }
 
             var fieldType = matchingStat.FieldType
-                ?? (fieldTypes.TryGetValue(field, out var resolvedType) ? resolvedType : (MetadataV2FieldType?)null);
+                ?? (fieldTypes.TryGetValue(field, out var resolvedType)
+                    ? resolvedType
+                    : string.Equals(field, objectIdField, StringComparison.OrdinalIgnoreCase)
+                        ? MetadataV2FieldType.BigInteger
+                        : (MetadataV2FieldType?)null);
+            if (RequiresNumericField(statisticType) &&
+                fieldType.HasValue &&
+                !IsNumericFieldType(fieldType.Value))
+            {
+                error = $"Statistic '{statisticType.ToString().ToLowerInvariant()}' requires a numeric field; '{field}' is not numeric.";
+                return false;
+            }
+
             if (!TryParseHavingValue(
                     match.Groups["value"].Value,
                     statisticType,
@@ -3021,7 +3045,7 @@ internal sealed partial class FeatureServerQueryHandler(
             parsed.Add(new HavingCondition
             {
                 StatisticType = statisticType,
-                OnStatisticField = field,
+                OnStatisticField = string.IsNullOrEmpty(matchingStat.OnStatisticField) ? field : matchingStat.OnStatisticField,
                 Operator = op,
                 Value = parsedValue.Numeric,
                 TextValue = parsedValue.Text,

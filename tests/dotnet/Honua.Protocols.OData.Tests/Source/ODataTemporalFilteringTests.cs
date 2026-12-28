@@ -248,48 +248,21 @@ public sealed class ODataTemporalFilteringTests : IClassFixture<WebAppFixture>
         }
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("event_date eq null", new long[] { 5 })]
+    [InlineData("event_date ne null", new long[] { 1, 2, 3, 4 })]
+    [InlineData("not(event_date eq null)", new long[] { 1, 2, 3, 4 })]
     [Operation(Operations.Query)]
     [Endpoint("GET /odata/Features({layerId})")]
-    public async Task ODataFilter_NullDateField_HandlesNullComparisons()
+    public async Task ODataFilter_NullDateField_SelectsRowsByWhetherTheDateIsSet(string filterExpression, long[] expectedIds)
     {
-        // Arrange
-        var filterExpressions = new[]
-        {
-            "event_date eq null",
-            "event_date ne null",
-            "not(event_date eq null)" // Alternative null check
-        };
+        var response = await _client.GetAsync(
+            $"/odata/Features({TestLayerId})?$filter={Uri.EscapeDataString(filterExpression)}");
 
-        foreach (var filterExpression in filterExpressions)
-        {
-            // Act
-            var encodedFilter = Uri.EscapeDataString(filterExpression);
-            var response = await _client.GetAsync($"/odata/Features({TestLayerId})?$filter={encodedFilter}");
-
-            // Assert
-            response.StatusCode.Should().Be(HttpStatusCode.OK,
-                $"Null comparison should be supported: {filterExpression}");
-
-            var features = await ParseFeaturesAsync(response);
-
-            // Verify null handling logic
-            foreach (var isNull in (features.Select(ParseAttributes)
-                         .Where(attributes => attributes.TryGetProperty("event_date", out _))
-                         .Select(attributes => attributes.GetProperty("event_date"))).Select(dateElement => dateElement.ValueKind == JsonValueKind.Null))
-            {
-
-                if (filterExpression.StartsWith("not", StringComparison.OrdinalIgnoreCase) ||
-                    filterExpression.Contains("ne null", StringComparison.OrdinalIgnoreCase))
-                {
-                    isNull.Should().BeFalse($"Feature should have non-null event_date for filter: {filterExpression}");
-                }
-                else if (filterExpression.Contains("eq null", StringComparison.OrdinalIgnoreCase))
-                {
-                    isNull.Should().BeTrue($"Feature should have null event_date for filter: {filterExpression}");
-                }
-            }
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var features = await ParseFeaturesAsync(response);
+        features.Select(static feature => feature.GetProperty("ObjectId").GetInt64())
+            .Should().BeEquivalentTo(expectedIds);
     }
 
     private static async Task<List<JsonElement>> ParseFeaturesAsync(HttpResponseMessage response)

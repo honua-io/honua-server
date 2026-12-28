@@ -404,16 +404,12 @@ internal static partial class OgcResponseFormatter
     {
         var builder = new StringBuilder();
         var escapedId = CreateGmlId(feature.Id, "feature_");
-        builder.AppendLine($"<wfs:FeatureCollection xmlns:wfs=\"{OgcFeaturesUtilities.WfsNamespace}\" xmlns:gml=\"{OgcFeaturesUtilities.GmlNamespace}\" xmlns:app=\"{OgcFeaturesUtilities.AppNamespace}\" xmlns:xsi=\"{OgcFeaturesUtilities.XsiNamespace}\">");
-        builder.AppendLine("  <wfs:member>");
-        builder.AppendLine($"    <app:Feature gml:id=\"{escapedId}\">");
+        builder.AppendLine($"<app:Feature xmlns:app=\"{OgcFeaturesUtilities.AppNamespace}\" xmlns:gml=\"{OgcFeaturesUtilities.GmlNamespace}\" xmlns:xsi=\"{OgcFeaturesUtilities.XsiNamespace}\" gml:id=\"{escapedId}\">");
         var geometryMarkup = BuildGmlGeometry(feature.Geometry, outputCrsUri: outputCrsUri, outputAxisOrder: outputAxisOrder);
-        AppendGmlGeometryProperty(builder, geometryMarkup, "      ", escapedId, outputCrsUri, outputAxisOrder);
+        AppendGmlGeometryProperty(builder, geometryMarkup, "  ", escapedId, outputCrsUri, outputAxisOrder);
 
-        BuildGmlProperties(builder, feature.Properties, "      ");
-        builder.AppendLine("    </app:Feature>");
-        builder.AppendLine("  </wfs:member>");
-        builder.AppendLine("</wfs:FeatureCollection>");
+        BuildGmlProperties(builder, feature.Properties, "  ");
+        builder.AppendLine("</app:Feature>");
         return builder.ToString();
     }
 

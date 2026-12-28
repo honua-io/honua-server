@@ -73,6 +73,11 @@ public sealed class PortalHelperServicesTests : IClassFixture<NAServerEndpointTe
             var helpers = document.RootElement.GetProperty("helperServices");
             helpers.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
                 supportsRoute ? ["route"] : Array.Empty<string>());
+            if (supportsRoute)
+            {
+                helpers.GetProperty("route").GetProperty("url").GetString()
+                    .Should().EndWith("/rest/services/Routing/NAServer/Route");
+            }
         }
         finally
         {

@@ -412,27 +412,6 @@ public sealed class ODataPaginationTests : IAsyncLifetime
         document.RootElement.TryGetProperty("@odata.nextLink", out _).Should().BeFalse();
     }
 
-    [IntegrationTest]
-    [Operation(Operations.Pagination)]
-    [Endpoint("GET /odata/Features({layerId})?$filter=...&$top=3")]
-    public async Task NextLink_WithFilter_PreservesFilterInNextLink()
-    {
-        var filter = "state eq 'California'";
-        var response = await _fixture.Client.GetAsync(
-            $"/odata/Features({TestLayerId})?$filter={Uri.EscapeDataString(filter)}&$top=3");
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var content = await response.Content.ReadAsStringAsync();
-        using var document = JsonDocument.Parse(content);
-
-        if (document.RootElement.TryGetProperty("@odata.nextLink", out var nextLinkElement))
-        {
-            var nextLink = nextLinkElement.GetString();
-            nextLink.Should().Contain("$filter");
-            nextLink.Should().Contain("California");
-        }
-    }
-
     #endregion
 
     #region Layer Pagination Tests

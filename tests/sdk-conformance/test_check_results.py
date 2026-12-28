@@ -20,7 +20,7 @@ sys.path.insert(0, str(SUITE_DIR))
 from cases import (  # noqa: E402
     READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, label, required_counts)
 from check_results import (  # noqa: E402
-    Exam, InvalidInput, coverage_problem, gap_list_problems, problem_with, read, repository_suite, stale_part)
+    Exam, InvalidInput, coverage_problem, gap_list_problems, gp_matrix_problems, problem_with, read, repository_suite, stale_part)
 from json_schema import load_json, schema_errors  # noqa: E402
 
 TODAY = date(2030, 3, 15)
@@ -498,10 +498,42 @@ class RepositoryFilesTests(unittest.TestCase):
                 self.assertEqual(sorted([*support["readPaths"], *support.get("notApplicable", {})]), sorted(asked))
 
     def test_only_an_sdk_with_a_geoprocessing_package_runs_the_process_scenarios(self):
-        for sdk, runs in {"dotnet": 5, "python": 5, "js": 0, "mobile": 0}.items():
+        process_ids = {f"R{number:02}" for number in range(19, 32)}
+        for sdk, runs in {"dotnet": 15, "python": 15, "js": 0, "mobile": 0}.items():
             with self.subTest(sdk=sdk):
-                self.assertEqual(len([case for case in cases_for(self.suite, sdk) if case.scenario["id"] in ("R19", "R20", "R21")]), runs)
+                self.assertEqual(len([case for case in cases_for(self.suite, sdk) if case.scenario["id"] in process_ids]), runs)
                 self.assertEqual("ogc-processes" in self.suite.sdks[sdk].get("notApplicable", {}), not runs)
+                self.assertEqual(self.suite.sdks[sdk]["geoprocessingMatrix"]["required"], bool(runs))
+
+    def test_the_geoprocessing_matrix_agrees_with_scenarios_and_sdks(self):
+        self.assertEqual(list(gp_matrix_problems(self.suite)), [])
+
+    def test_a_missing_geoprocessing_matrix_tool_row_fails_the_checker(self):
+        broken_scenarios = copy.deepcopy(self.scenarios)
+        removed = next(scenario for scenario in broken_scenarios["scenarios"] if scenario["id"] == "R22")
+        broken_scenarios["scenarios"].remove(removed)
+        broken_sdks = copy.deepcopy(self.suite.sdks)
+        for sdk in ("dotnet", "python"):
+            for tier in ("pr", "nightly", "candidate"):
+                broken_sdks[sdk]["requiredCases"][tier] -= 1
+        broken_suite = self.suite._replace(scenarios=broken_scenarios, sdks=broken_sdks)
+        run = {"sdk": "python", "suiteVersion": self.scenarios["version"], "results": []}
+        problems = Exam(broken_suite, "python", "pr", {}, TODAY).problems_in(run)
+        self.assertIn(f"geoprocessing matrix tool {removed['processId']} has no scenario row in scenarios.v1.json", problems)
+
+    def test_a_missing_geoprocessing_matrix_result_fails_required_sdks(self):
+        for sdk in ("dotnet", "python"):
+            with self.subTest(sdk=sdk):
+                run = {"sdk": sdk, "suiteVersion": self.scenarios["version"], "results": []}
+                problems = Exam(self.suite._replace(gaps=[]), sdk, "pr", {}, TODAY).problems_in(run)
+                for number in range(22, 32):
+                    self.assertIn(f"R{number:02} on ogc-processes has no result", problems)
+
+    def test_sdks_geoprocessing_matrix_mismatch_fails_the_checker(self):
+        broken_sdks = copy.deepcopy(self.suite.sdks)
+        broken_sdks["python"]["geoprocessingMatrix"] = {"required": False, "reason": "disabled"}
+        problems = list(gp_matrix_problems(self.suite._replace(sdks=broken_sdks)))
+        self.assertTrue(any("disagrees with gp_matrix.v1.json" in problem for problem in problems), problems)
 
     def test_a_reader_that_does_not_load_and_a_filter_that_finds_nothing_fail_apart(self):
         answer_key = {"layers": {"edge": {"idsSha256": "ids", "bigValuesSha256": "values", "amountsSha256": "amounts",
@@ -547,7 +579,7 @@ class RepositoryFilesTests(unittest.TestCase):
                     self.assertEqual(wrong(case, {**live, "readerLoaded": True}), {"rowCount", "orderedIdsSha256"})
 
     def test_a_missing_runner_names_a_scenario_of_the_sdk_and_excuses_nothing(self):
-        self.assertEqual(set(self.suite.sdks["dotnet"]["missingRunners"]), {"W10"})
+        self.assertNotIn("missingRunners", self.suite.sdks["dotnet"])
         for sdk, support in self.suite.sdks.items():
             cases = list(cases_for(self.suite, sdk))
             for scenario in support.get("missingRunners", {}):
@@ -557,6 +589,11 @@ class RepositoryFilesTests(unittest.TestCase):
                     run = {"sdk": sdk, "suiteVersion": self.scenarios["version"], "results": []}
                     problems = Exam(self.suite._replace(gaps=[]), sdk, "nightly", {}, TODAY).problems_in(run)
                     self.assertLessEqual({f"{name} has no result" for name in without_code}, set(problems))
+        with_missing = copy.deepcopy(self.suite.sdks)
+        with_missing["dotnet"]["missingRunners"] = {"W10": "synthetic check"}
+        run = {"sdk": "dotnet", "suiteVersion": self.scenarios["version"], "results": []}
+        problems = Exam(self.suite._replace(sdks=with_missing, gaps=[]), "dotnet", "nightly", {}, TODAY).problems_in(run)
+        self.assertIn("W10 on feature-stream has no result", problems)
 
     def test_an_offline_download_over_grpc_that_ends_early_fails_even_when_it_reports_success(self):
         answer_key = {"layers": {"replica": {"count": 2500, "idsSha256": "all"}}}

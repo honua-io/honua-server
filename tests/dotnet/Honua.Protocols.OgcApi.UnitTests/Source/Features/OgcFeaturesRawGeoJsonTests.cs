@@ -178,6 +178,103 @@ public sealed class OgcFeaturesRawGeoJsonTests
     }
 
     [UnitTest]
+    public void CreateRawFeatureCollectionPayload_ReorderedAndEscapedNames_WritesFirstMatchInSchemaOrder()
+    {
+        var properties = WriteRawGeoJsonProperties(
+            """{"Label":"a","category":"park"}""",
+            """{"category":"bay","Label":"b"}""",
+            """{"l\u0041bel":"first","Label":"second","CATEGORY":"road"}""",
+            """{"Label":null,"LABEL":"second","category":"trail"}""");
+
+        properties.Should().Equal(
+            """{"Label":"a","category":"park"}""",
+            """{"Label":"b","category":"bay"}""",
+            """{"Label":"first","category":"road"}""",
+            """{"Label":null,"category":"trail"}""");
+    }
+
+    [UnitTest]
+    public void CreateRawPointFeatureCollectionPayload_ReorderedAndEscapedNames_WritesFirstMatchInSchemaOrder()
+    {
+        var properties = WriteRawPointProperties(
+            """{"Label":"a","category":"park"}""",
+            """{"category":"bay","Label":"b"}""",
+            """{"l\u0041bel":"first","Label":"second","CATEGORY":"road"}""",
+            """{"Label":null,"LABEL":"second","category":"trail"}""");
+
+        properties.Should().Equal(
+            """{"Label":"a","category":"park"}""",
+            """{"Label":"b","category":"bay"}""",
+            """{"Label":"first","category":"road"}""",
+            """{"Label":null,"category":"trail"}""");
+    }
+
+    [UnitTest]
+    public void CreateRawFeatureCollectionPayload_SparseRows_WritesOnlyVisibleFieldsPresentInEachRow()
+    {
+        var properties = WriteRawGeoJsonProperties(
+            """{"Label":"a","category":"park"}""",
+            """{"unknown":"x","Secret":"hidden"}""",
+            null,
+            """{"category":"bay"}""",
+            """{"Label":"b"}""");
+
+        properties.Should().Equal(
+            """{"Label":"a","category":"park"}""",
+            "{}",
+            "{}",
+            """{"category":"bay"}""",
+            """{"Label":"b"}""");
+    }
+
+    [UnitTest]
+    public void CreateRawPointFeatureCollectionPayload_SparseRows_WritesOnlyVisibleFieldsPresentInEachRow()
+    {
+        var properties = WriteRawPointProperties(
+            """{"Label":"a","category":"park"}""",
+            """{"unknown":"x","Secret":"hidden"}""",
+            null,
+            """{"category":"bay"}""",
+            """{"Label":"b"}""");
+
+        properties.Should().Equal(
+            """{"Label":"a","category":"park"}""",
+            "{}",
+            "{}",
+            """{"category":"bay"}""",
+            """{"Label":"b"}""");
+    }
+
+    private static OgcFeaturesQueryHandler.RawPayloadContext CreateRawPropertiesContext()
+    {
+        var resource = CreateResource(
+            new MetadataV2Field { Name = "Label", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "Secret", Type = MetadataV2FieldType.String, Hidden = true });
+        return new OgcFeaturesQueryHandler.RawPayloadContext(resource, [], null);
+    }
+
+    private static string[] WriteRawGeoJsonProperties(params string?[] rows)
+    {
+        var payload = OgcFeaturesQueryHandler.CreateRawFeatureCollectionPayload(
+            [.. rows.Select((row, id) => RawGeoJsonFeature.Create(id, null, row))], CreateRawPropertiesContext());
+        return ReadRawFeatureProperties(payload.Bytes);
+    }
+
+    private static string[] WriteRawPointProperties(params string?[] rows)
+    {
+        var payload = OgcFeaturesQueryHandler.CreateRawPointFeatureCollectionPayload(
+            [.. rows.Select((row, id) => RawGeoServicesFeature.Create(id, row, 1, 2))], CreateRawPropertiesContext());
+        return ReadRawFeatureProperties(payload.Bytes);
+    }
+
+    private static string[] ReadRawFeatureProperties(ReadOnlyMemory<byte> bytes)
+    {
+        using var document = JsonDocument.Parse(bytes);
+        return document.RootElement.GetProperty("features").EnumerateArray()
+            .Select(feature => feature.GetProperty("properties").GetRawText()).ToArray();
+    }
+
+    [UnitTest]
     public async Task CreateRawFeatureCollectionPayload_StablePrefixExcludesVolatileTimeStamp()
     {
         var etagService = new ETagService();

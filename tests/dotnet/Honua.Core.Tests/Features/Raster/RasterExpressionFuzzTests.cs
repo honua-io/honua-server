@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using FluentAssertions;
+using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Rendering;
 using Honua.TestKit.Attributes;
 using Xunit;
@@ -58,6 +59,55 @@ public sealed class RasterExpressionFuzzTests
             ex.Code.Should().Be(RasterRenderErrorCodes.ExpressionInvalid);
             ex.JsonPointer.Should().NotBeNull();
         }
+    }
+
+    // protects=legacy RasterBandArithmetic enum lowers to the same canonical AST as infix band math; fails_when=NDVI,
+    // NDWI, or SAVI diverge in AST hash or evaluated pixel values; no_claim=PostGIS SQL generation.
+    [UnitTheory]
+    [InlineData(RasterBandArithmeticMethod.Ndvi, "4,3", "(b4-b3)/(b4+b3)")]
+    [InlineData(RasterBandArithmeticMethod.Ndwi, "2,4", "(b2-b4)/(b2+b4)")]
+    [InlineData(RasterBandArithmeticMethod.Savi, "4,3", "((b4-b3)*1.5)/(b4+b3+0.5)")]
+    public void BandArithmetic_ToRasterExpression_MatchesInfixCanonicalAstAndEvaluation(
+        RasterBandArithmeticMethod method,
+        string bandPair,
+        string expectedInfix)
+    {
+        var parts = bandPair.Split(',');
+        var lowered = new RasterBandArithmetic
+        {
+            Method = method,
+            InfraredBand = int.Parse(parts[0], CultureInfo.InvariantCulture),
+            VisibleBand = int.Parse(parts[1], CultureInfo.InvariantCulture),
+        }.ToRasterExpression();
+        var parsed = RasterExpression.Parse(expectedInfix);
+
+        var loweredSpec = new RasterRenderSpec { IsDefault = false, Expression = lowered };
+        var parsedSpec = new RasterRenderSpec { IsDefault = false, Expression = parsed };
+        loweredSpec.CanonicalHash.Should().Be(parsedSpec.CanonicalHash);
+
+        var actual = RasterExpressionEvaluator.EvaluatePixel(lowered, (_, b) => b * 100.0);
+        var expected = RasterExpressionEvaluator.EvaluatePixel(parsed, (_, b) => b * 100.0);
+        actual.Should().Equal(expected);
+    }
+
+    // protects=invalid band ordinals on RasterBandArithmetic fail explicitly during AST lowering; fails_when=non-positive
+    // band indices produce an invalid band node; no_claim=upper band count bounds against a specific raster.
+    [UnitTheory]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    [InlineData(-2, 3)]
+    public void BandArithmetic_ToRasterExpression_NonPositiveBands_ThrowArgumentOutOfRange(int infrared, int visible)
+    {
+        var arithmetic = new RasterBandArithmetic
+        {
+            Method = RasterBandArithmeticMethod.Ndvi,
+            InfraredBand = infrared,
+            VisibleBand = visible,
+        };
+
+        var act = () => arithmetic.ToRasterExpression();
+
+        act.Should().Throw<ArgumentOutOfRangeException>();
     }
 
     private static (RasterExpression Expression, TimeSpan Elapsed) ParseTimed(Func<RasterExpression> parse)

@@ -124,7 +124,7 @@ block in the same terminal.
 ```bash
 python3 -m venv --without-pip .venv
 Python="$Install/.venv/bin/python"
-python3 -m pip --python "$Python" install --index-url https://pypi.org/simple --only-binary=:all: 'honua-admin==0.3.3' 'honua-sdk==0.3.3' 'mcp==2.1.1'
+python3 -m pip --python "$Python" install --index-url https://pypi.org/simple --only-binary=:all: 'honua-admin==0.3.3' 'honua-sdk==0.3.3'
 python3 -m pip --python "$Python" freeze > installed-packages.txt
 set -a
 source .env
@@ -173,21 +173,19 @@ PYTHON
 
 ## Import, publish, and query
 
-This uses the published MCP transport, Honua admin client and Honua data client.
+This uses direct admin file upload (`POST /api/v1/admin/import/upload`), the
+Honua admin client, and the Honua data client.
 It fails on changed values, missing rows, incorrect coordinates or CRS. Keep the
 saved layer identity so recovery can query it without re-importing.
 
 ```bash
 cat > journey.py <<'PYTHON'
-import asyncio
 import json
 import math
 import os
 import sys
 from pathlib import Path
-import httpx2
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+import httpx
 from honua_admin import HonuaAdminClient, CreateSecureConnectionRequest, PublishLayerRequest
 from honua_sdk import HonuaClient
 
@@ -200,19 +198,17 @@ def require(condition, message):
     if not condition:
         raise RuntimeError(message)
 
-async def ingest_fixture():
-    async with httpx2.AsyncClient(headers={'X-API-Key': key}, timeout=120) as transport:
-        async with streamable_http_client(base + '/mcp', http_client=transport) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                call = await session.call_tool('honua_ingest_dataset', {
-                    'format': 'geojson', 'datasetName': 'linux_points',
-                    'data': Path('points.geojson').read_text(encoding='utf-8'), 'sourceSrid': 4326})
-                require(not call.is_error, 'Honua MCP ingest failed')
-                result = call.structured_content
-                require(isinstance(result, dict) and result.get('success'), 'Import did not succeed')
-                require(result['rowCount'] == 2 and not result.get('rowErrors'), 'Expected two imported rows without errors')
-                return result
+def ingest_fixture():
+    with httpx.Client(headers={'X-API-Key': key}, timeout=120) as client:
+        response = client.post(
+            base + '/api/v1/admin/import/upload',
+            files={'file': ('points.geojson', Path('points.geojson').read_bytes(), 'application/geo+json')},
+            data={'tableName': 'linux_points', 'sourceSrid': '4326', 'targetSrid': '4326', 'loadMode': 'Replace'})
+        require(response.status_code == 200, f'Honua import upload failed: HTTP {response.status_code} {response.text}')
+        result = response.json()
+        require(isinstance(result, dict) and result.get('success'), 'Import did not succeed')
+        require(result.get('featureCount') == 2 and not result.get('validationErrors'), 'Expected two imported rows without errors')
+        return result
 
 if '--verify-only' not in sys.argv:
     if state_path.exists():
@@ -229,11 +225,13 @@ if '--verify-only' not in sys.argv:
                 name='linux-local', host='postgres', port=5432, database_name='honua',
                 username='honua', password=os.environ['POSTGRES_PASSWORD'],
                 ssl_mode='Disable', ssl_required=False))
-        result = asyncio.run(ingest_fixture())
+        result = ingest_fixture()
         layer = admin.publish_layer(connection.connection_id, PublishLayerRequest(
-            schema=result['schema'], table=result['table'], layer_name='linux-points',
-            service_name='linux', srid=4326, geometry_column=result['geometryColumn'],
-            geometry_type='Point', primary_key=result['primaryKey'], fields_list=['id', 'properties']))
+            schema=result.get('schema') or 'honua_data',
+            table=result.get('physicalTableName') or result['tableName'],
+            layer_name='linux-points',
+            service_name='linux', srid=4326, geometry_column='geometry',
+            geometry_type='Point', primary_key='id', fields_list=['id', 'properties']))
         state_path.write_text(json.dumps({'service': 'linux', 'layer': layer.storage_layer_id}), encoding='utf-8')
 
 state = json.loads(state_path.read_text(encoding='utf-8'))
@@ -291,8 +289,8 @@ logs. Public registry downloads require no
 credentials. Share only redacted logs and package identities, never `.env`.
 
 After a partial import or publication failure, inspect the logs and staging table,
-then rerun `journey.py` from this installation. It reuses `linux-local`; MCP
-ingest replaces the named staging dataset. After publication saves
+then rerun `journey.py` from this installation. It reuses `linux-local`, and the
+import upload (`loadMode=Replace`) replaces the named staging dataset. After publication saves
 `published-layer.json`, use `--verify-only` to read the retained layer.
 
 Stop only this installation, retaining its volumes:

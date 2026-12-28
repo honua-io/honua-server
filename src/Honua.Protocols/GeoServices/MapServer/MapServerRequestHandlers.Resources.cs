@@ -200,20 +200,12 @@ internal static partial class MapServerEndpoints
                     continue;
                 }
 
-                foreach (var field in schemaResource.SchemaFields)
+                foreach (var (field, domain) in FeatureServerEndpoints.CollectVisibleFieldDomains(schemaResource))
                 {
-                    if (field.Hidden || field.Domain is null)
+                    if (seen.Add($"{domain.Name}|{field.Name}"))
                     {
-                        continue;
+                        domains.Add(MapMapServerDomainInfo(field, domain));
                     }
-
-                    var key = $"{field.Domain.Name}|{field.Name}";
-                    if (!seen.Add(key))
-                    {
-                        continue;
-                    }
-
-                    domains.Add(MapMapServerDomainInfo(field));
                 }
             }
 
@@ -279,9 +271,8 @@ internal static partial class MapServerEndpoints
         return true;
     }
 
-    private static MapServerDomainInfo MapMapServerDomainInfo(MetadataV2Field field)
+    private static MapServerDomainInfo MapMapServerDomainInfo(MetadataV2Field field, MetadataV2FieldDomain domain)
     {
-        var domain = field.Domain!;
         return new MapServerDomainInfo
         {
             Type = domain.Type,
