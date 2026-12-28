@@ -461,24 +461,9 @@ public sealed class PatchConcurrencyTests
         var id = await fixture.InsertFeatureAsync(0, "original name");
         var original = (await fixture.GetService<IFeatureReader>().GetAsync(0, id))!.Value;
         mask.Fields = ImmutableArray.Create("population");
-        var readUrl = protocol == "ogc" ? $"/ogc/features/collections/0/items/{id}" : $"/odata/Features(LayerId=0,ObjectId={id})";
-        async Task<string> ReadConditionEtagAsync()
-        {
-            if (protocol == "ogc")
-            {
-                var feature = (await fixture.GetService<IFeatureReader>().GetAsync(0, id))!.Value;
-                return Honua.Protocols.Ogc.Api.Features.Services.OgcFeatureEntityTag.Compute(
-                    feature, fixture.GetService<Honua.Infrastructure.Caching.IETagService>());
-            }
-            using var read = await fixture.Client.GetAsync(readUrl);
-            Assert.True(read.IsSuccessStatusCode);
-            return read.Headers.ETag!.ToString();
-        }
-        var originalEtag = await ReadConditionEtagAsync();
-        using var futureRequest = CreatePatch(protocol != "ogc", id, changeName: false);
-        using var futureResponse = await fixture.Client.SendAsync(futureRequest);
-        Assert.True(futureResponse.IsSuccessStatusCode);
-        var futureEtag = await ReadConditionEtagAsync();
+        var originalEtag = await ReadConditionEtagAsync(fixture, protocol, id);
+        await SendUnmaskedPatchAsync(mask, fixture, () => CreatePatch(protocol != "ogc", id, changeName: false));
+        var futureEtag = await ReadConditionEtagAsync(fixture, protocol, id);
         Assert.NotEqual(originalEtag, futureEtag);
         await fixture.GetService<IFeatureWriter>().UpdateAsync(0, original);
 
@@ -498,9 +483,7 @@ public sealed class PatchConcurrencyTests
                 using var earlyResponse = await pending;
                 Assert.Fail($"Request did not reach the write barrier: {earlyResponse.StatusCode} {await earlyResponse.Content.ReadAsStringAsync()}");
             }
-            using var secondRequest = CreatePatch(protocol != "ogc", id, changeName: false);
-            using var secondResponse = await fixture.Client.SendAsync(secondRequest);
-            Assert.True(secondResponse.IsSuccessStatusCode, await secondResponse.Content.ReadAsStringAsync());
+            await SendUnmaskedPatchAsync(mask, fixture, () => CreatePatch(protocol != "ogc", id, changeName: false));
         }
         finally { barrier.Resume.TrySetResult(); }
 
@@ -510,6 +493,30 @@ public sealed class PatchConcurrencyTests
         var stored = (await fixture.GetService<IFeatureReader>().GetAsync(0, id))!.Value;
         Assert.Equal(later.Attributes["name"], stored.Attributes["name"]);
         Assert.Equal(later.Geometry, stored.Geometry);
+    }
+
+    private static async Task<string> ReadConditionEtagAsync(WebAppFixture fixture, string protocol, long id)
+    {
+        if (protocol == "ogc")
+        {
+            var feature = (await fixture.GetService<IFeatureReader>().GetAsync(0, id))!.Value;
+            return Honua.Protocols.Ogc.Api.Features.Services.OgcFeatureEntityTag.Compute(
+                feature, fixture.GetService<Honua.Infrastructure.Caching.IETagService>());
+        }
+
+        using var read = await fixture.Client.GetAsync($"/odata/Features(LayerId=0,ObjectId={id})");
+        Assert.True(read.IsSuccessStatusCode);
+        return read.Headers.ETag!.ToString();
+    }
+
+    private static Task SendUnmaskedPatchAsync(MutableFieldMask mask, WebAppFixture fixture, Func<HttpRequestMessage> createRequest)
+    {
+        return RunUnmaskedAsync(mask, async () =>
+        {
+            using var request = createRequest();
+            using var response = await fixture.Client.SendAsync(request);
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        });
     }
 
     [IntegrationTheory]
