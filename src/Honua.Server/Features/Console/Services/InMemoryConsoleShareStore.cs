@@ -4,18 +4,21 @@
 using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Text;
 using Honua.Core.Features.Console.Abstractions;
 using Honua.Core.Features.Console.Domain;
 using Honua.Core.Features.Publishing.Content;
 
 namespace Honua.Server.Features.Console.Services;
 
-// This in-memory store holds plaintext tokens; a persistent store must store and compare a SHA-256 hash so tokens cannot be read back.
+// Stores only SHA-256 digests of minted bearer tokens and compares digests in constant time.
 internal sealed class InMemoryConsoleShareStore : IConsoleShareStore
 {
     private const int TokenByteLength = 32;
 
     private readonly ConcurrentDictionary<string, ConsoleShareState> _states = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte[]> _publicLinkTokenHashes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte[]> _embedTokenHashes = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
 
     public InMemoryConsoleShareStore(TimeProvider timeProvider)
@@ -39,20 +42,22 @@ internal sealed class InMemoryConsoleShareStore : IConsoleShareStore
     public Task<ConsolePublicLinkToken> MintPublicLinkAsync(string itemId, ConsoleShareAccessTier seedAccessTier, DateTimeOffset? expiresAt, string? principalId, CancellationToken cancellationToken = default)
     {
         var now = _timeProvider.GetUtcNow();
+        var tokenValue = NewTokenValue();
         var token = new ConsolePublicLinkToken
         {
             TokenId = NewTokenId(),
-            Token = NewTokenValue(),
+            Token = tokenValue,
             ItemId = itemId,
             CreatedAt = now,
             ExpiresAt = expiresAt,
             CreatedById = principalId,
             IsExpired = false,
         };
+        _publicLinkTokenHashes[token.TokenId] = HashToken(tokenValue);
 
         Mutate(itemId, seedAccessTier, principalId, state => state with
         {
-            PublicLinkTokens = Append(state.PublicLinkTokens, token),
+            PublicLinkTokens = Append(state.PublicLinkTokens, Redact(token)),
         });
 
         // Return the minted token verbatim — the opaque value is disclosed once.
@@ -118,11 +123,13 @@ internal sealed class InMemoryConsoleShareStore : IConsoleShareStore
         }
 
         var now = _timeProvider.GetUtcNow();
+        Span<byte> tokenHash = stackalloc byte[SHA256.HashSizeInBytes];
+        HashToken(token, tokenHash);
         foreach (var state in _states.Values)
         {
             foreach (var candidate in state.PublicLinkTokens)
             {
-                if (!string.Equals(candidate.Token, token, StringComparison.Ordinal))
+                if (!TokenHashMatches(_publicLinkTokenHashes, candidate.TokenId, tokenHash))
                 {
                     continue;
                 }
@@ -158,10 +165,11 @@ internal sealed class InMemoryConsoleShareStore : IConsoleShareStore
     public Task<ConsoleEmbedToken> MintEmbedTokenAsync(string itemId, ConsoleShareAccessTier seedAccessTier, ConsoleEmbedAudience audience, TimeSpan ttl, string? principalId, CancellationToken cancellationToken = default)
     {
         var now = _timeProvider.GetUtcNow();
+        var tokenValue = NewTokenValue();
         var token = new ConsoleEmbedToken
         {
             TokenId = NewTokenId(),
-            Token = NewTokenValue(),
+            Token = tokenValue,
             ItemId = itemId,
             Audience = audience,
             CreatedAt = now,
@@ -169,10 +177,11 @@ internal sealed class InMemoryConsoleShareStore : IConsoleShareStore
             CreatedById = principalId,
             IsExpired = false,
         };
+        _embedTokenHashes[token.TokenId] = HashToken(tokenValue);
 
         Mutate(itemId, seedAccessTier, principalId, state => state with
         {
-            EmbedTokens = Append(state.EmbedTokens, token),
+            EmbedTokens = Append(state.EmbedTokens, token with { Token = null }),
         });
 
         return Task.FromResult(token);
@@ -186,11 +195,13 @@ internal sealed class InMemoryConsoleShareStore : IConsoleShareStore
         }
 
         var now = _timeProvider.GetUtcNow();
+        Span<byte> tokenHash = stackalloc byte[SHA256.HashSizeInBytes];
+        HashToken(token, tokenHash);
         foreach (var state in _states.Values)
         {
             foreach (var candidate in state.EmbedTokens)
             {
-                if (!string.Equals(candidate.Token, token, StringComparison.Ordinal))
+                if (!TokenHashMatches(_embedTokenHashes, candidate.TokenId, tokenHash))
                 {
                     continue;
                 }
@@ -289,6 +300,19 @@ internal sealed class InMemoryConsoleShareStore : IConsoleShareStore
 
     private static ConsolePublicLinkToken Redact(ConsolePublicLinkToken token)
         => token with { Token = null };
+
+    private static byte[] HashToken(string token)
+        => SHA256.HashData(Encoding.UTF8.GetBytes(token));
+
+    private static void HashToken(string token, Span<byte> destination)
+        => SHA256.HashData(Encoding.UTF8.GetBytes(token), destination);
+
+    private static bool TokenHashMatches(
+        ConcurrentDictionary<string, byte[]> hashes,
+        string tokenId,
+        ReadOnlySpan<byte> tokenHash)
+        => hashes.TryGetValue(tokenId, out var storedHash)
+            && CryptographicOperations.FixedTimeEquals(storedHash, tokenHash);
 
     private static string NewTokenId() => Guid.NewGuid().ToString("N");
 
