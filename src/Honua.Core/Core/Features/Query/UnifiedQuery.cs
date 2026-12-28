@@ -135,6 +135,8 @@ public readonly record struct QueryHints
 
     public int? TimeoutMs { get; init; }
 
+    public int? MaxOffset { get; init; }
+
     public ImmutableDictionary<string, object>? OptimizationHints { get; init; }
 
     public static QueryHints Create(

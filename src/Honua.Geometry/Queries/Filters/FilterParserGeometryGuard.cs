@@ -7,6 +7,7 @@ using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using NetTopologySuite.Utilities;
 
 namespace Honua.Core.Queries.Filters;
 
@@ -72,8 +73,17 @@ internal static class FilterParserGeometryGuard
     {
         EnsureGeometryTextSize(wkt, description);
         BoundedGeometryNestingGuard.EnsureWktNestingDepth(wkt, description);
-        var geometry = new WKTReader().Read(wkt)
-            ?? throw new ArgumentException($"{description} could not be parsed.");
+        Geometry geometry;
+        try
+        {
+            geometry = new WKTReader().Read(wkt)
+                ?? throw new ArgumentException($"{description} could not be parsed.");
+        }
+        catch (Exception ex) when (ex is ParseException or FormatException or OverflowException or AssertionFailedException)
+        {
+            throw new ArgumentException($"{description} could not be parsed.", ex);
+        }
+
         ApplyGeometryGuards(geometry, description, srid);
         return geometry;
     }

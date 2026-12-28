@@ -101,13 +101,26 @@ internal sealed partial class SqlServerFeatureStore
             }
             catch (DbException)
             {
-                await RollbackAbortedAsync();
+                await TryRollbackWithoutMaskingAsync();
                 throw new InvalidOperationException("The SQL Server edit transaction failed.");
             }
             catch
             {
-                await RollbackAbortedAsync();
+                await TryRollbackWithoutMaskingAsync();
                 throw;
+            }
+        }
+
+        private async Task TryRollbackWithoutMaskingAsync()
+        {
+            try
+            {
+                await RollbackAbortedAsync();
+            }
+            catch (InvalidOperationException)
+            {
+                // Preserve the original failure rather than masking it with a rollback error;
+                // DisposeAsync will clean up the connection and transaction.
             }
         }
 

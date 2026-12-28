@@ -74,7 +74,7 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
         _builder.Append("Content-Transfer-Encoding: binary\r\n");
         if (!string.IsNullOrWhiteSpace(item.Id))
         {
-            _builder.Append("Content-ID: ").Append(item.Id).Append("\r\n");
+            _builder.Append("Content-ID: ").Append(SanitizeHeaderValue(item.Id)).Append("\r\n");
         }
 
         _builder.Append("\r\n");
@@ -84,11 +84,8 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
             .Append(ReasonPhrases.GetReasonPhrase(item.Status))
             .Append("\r\n");
 
-        _builder.Append("OData-Version: ").Append(odataVersion).Append("\r\n");
-        foreach (var header in item.Headers ?? [])
-        {
-            _builder.Append(header.Key).Append(": ").Append(header.Value).Append("\r\n");
-        }
+        _builder.Append("OData-Version: ").Append(SanitizeHeaderValue(odataVersion)).Append("\r\n");
+        AppendResponseHeaders(item.Headers);
 
         var bodyJson = item.Body is null ? null : SerializeBody(item.Body);
         if (bodyJson != null)
@@ -105,6 +102,25 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
             _builder.Append(bodyJson).Append("\r\n");
         }
     }
+
+    private void AppendResponseHeaders(Dictionary<string, string>? headers)
+    {
+        foreach (var header in headers ?? [])
+        {
+            var key = SanitizeHeaderValue(header.Key);
+            if (key.Length == 0 || key.Contains(':', StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            _builder.Append(key).Append(": ").Append(SanitizeHeaderValue(header.Value)).Append("\r\n");
+        }
+    }
+
+    private static string SanitizeHeaderValue(string value)
+        => value.Contains('\r') || value.Contains('\n')
+            ? value.Replace("\r", string.Empty, StringComparison.Ordinal).Replace("\n", string.Empty, StringComparison.Ordinal)
+            : value;
 
     private static string SerializeBody(object body) => body switch
     {

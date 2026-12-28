@@ -45,6 +45,12 @@ internal sealed partial class MySqlFeatureQueryBuilder
             }
         }
 
+        if (query.SqlFilterSupplementsWhere)
+        {
+            throw new NotSupportedException(
+                "MySQL provider cannot execute supplemental SqlFilter predicates alongside canonical Where text.");
+        }
+
         if (query.SqlFilter is { } sqlFilter)
         {
             EnsureMySqlDialect(sqlFilter, nameof(FeatureQuery.SqlFilter));
@@ -65,24 +71,50 @@ internal sealed partial class MySqlFeatureQueryBuilder
             sb.Append(CultureInfo.InvariantCulture, $" AND ({parameterized})");
         }
 
-        if (query.ObjectIds is { IsDefaultOrEmpty: false } objectIds)
-        {
-            var placeholders = new string[objectIds.Length];
-            for (var i = 0; i < objectIds.Length; i++)
-            {
-                placeholders[i] = $"@p{paramIndex++}";
-                parameters.Add(objectIds[i]);
-            }
-
-            sb.Append(CultureInfo.InvariantCulture,
-                $" AND {mapping.QuotedPrimaryKeyColumn} IN ({string.Join(", ", placeholders)})");
-        }
+        paramIndex = AppendObjectIdsFilter(
+            new ObjectIdFilterState { Sql = sb, Mapping = mapping, ParamIndex = paramIndex, Parameters = parameters },
+            query);
 
         if (query.AfterFeatureId is { } afterFeatureId)
         {
             sb.Append(CultureInfo.InvariantCulture, $" AND {mapping.QuotedPrimaryKeyColumn} > @p{paramIndex++}");
             parameters.Add(afterFeatureId);
         }
+    }
+
+    private sealed class ObjectIdFilterState
+    {
+        public required StringBuilder Sql { get; init; }
+        public required MySqlLayerMapping Mapping { get; init; }
+        public required int ParamIndex { get; init; }
+        public required List<object> Parameters { get; init; }
+    }
+
+    private static int AppendObjectIdsFilter(ObjectIdFilterState state, FeatureQuery query)
+    {
+        if (query.ObjectIds is not { IsDefaultOrEmpty: false } objectIds)
+        {
+            return state.ParamIndex;
+        }
+
+        const int maxObjectIdParameters = 30_000;
+        if (objectIds.Length > maxObjectIdParameters || state.Parameters.Count + objectIds.Length > maxObjectIdParameters)
+        {
+            throw new NotSupportedException(
+                $"The object id list of {objectIds.Length.ToString(CultureInfo.InvariantCulture)} values exceeds MySQL's parameter limit of {maxObjectIdParameters.ToString(CultureInfo.InvariantCulture)}.");
+        }
+
+        var paramIndex = state.ParamIndex;
+        var placeholders = new string[objectIds.Length];
+        for (var i = 0; i < objectIds.Length; i++)
+        {
+            placeholders[i] = $"@p{paramIndex++}";
+            state.Parameters.Add(objectIds[i]);
+        }
+
+        state.Sql.Append(CultureInfo.InvariantCulture,
+            $" AND {state.Mapping.QuotedPrimaryKeyColumn} IN ({string.Join(", ", placeholders)})");
+        return paramIndex;
     }
 
     private static void EnsureMySqlDialect(SqlFragment fragment, string parameterName)
@@ -108,9 +140,15 @@ internal sealed partial class MySqlFeatureQueryBuilder
                 clauses.Add($"{MySqlIdentifier.Quote(clause.Field)} {direction}");
             }
 
-            // Caller ORDER BY is kept as supplied. Appending the primary key would change
-            // tie-breaking the caller did not request. Distinct selects do not call this
-            // method; unpaged and paged caller sorts share this path.
+            // Paged caller sorts append the primary key as a deterministic tie-breaker so rows
+            // sharing a sort value cannot repeat or skip between pages. Distinct selects do not
+            // call this method.
+            if ((query.Limit.HasValue || query.Offset is > 0)
+                && !orderBy.Any(clause => string.Equals(clause.Field, mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase)))
+            {
+                clauses.Add($"{mapping.QuotedPrimaryKeyColumn} ASC");
+            }
+
             sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", clauses)}");
             return;
         }

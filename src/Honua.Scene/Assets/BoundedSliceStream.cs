@@ -7,16 +7,18 @@ internal sealed class BoundedSliceStream : Stream
 {
     private readonly Stream _inner;
     private readonly long _length;
+    private readonly Action<long>? _onBytesRead;
     private long _remaining;
     private bool _disposed;
 
-    public BoundedSliceStream(Stream inner, long length)
+    public BoundedSliceStream(Stream inner, long length, Action<long>? onBytesRead = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
         ArgumentOutOfRangeException.ThrowIfNegative(length);
 
         _inner = inner;
         _length = length;
+        _onBytesRead = onBytesRead;
         _remaining = length;
     }
 
@@ -48,6 +50,11 @@ internal sealed class BoundedSliceStream : Stream
         var toRead = (int)Math.Min(buffer.Length, _remaining);
         var read = _inner.Read(buffer[..toRead]);
         _remaining -= read;
+        if (read > 0)
+        {
+            _onBytesRead?.Invoke(read);
+        }
+
         return read;
     }
 
@@ -64,6 +71,11 @@ internal sealed class BoundedSliceStream : Stream
         var toRead = (int)Math.Min(buffer.Length, _remaining);
         var read = await _inner.ReadAsync(buffer[..toRead], cancellationToken).ConfigureAwait(false);
         _remaining -= read;
+        if (read > 0)
+        {
+            _onBytesRead?.Invoke(read);
+        }
+
         return read;
     }
 

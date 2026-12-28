@@ -389,11 +389,14 @@ internal static partial class FeatureServerEndpoints
 
         var baseGeometryLimits = context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value?.Geometry ?? new GeometryLimits();
         var effectiveGeometryLimits = (geometryPrecision.HasValue || maxAllowableOffset.HasValue)
-            ? GeometryOutputProcessor.CreateEffectiveLimits(
+            ? GeometryOutputProcessor.CreateGeoServicesEffectiveLimits(
                 baseGeometryLimits,
-                geometryPrecision,
-                maxAllowableOffset,
-                forceSimplify: maxAllowableOffset is > 0)
+                new GeometryOutputProcessor.GeoServicesGeometryLimitOptions
+                {
+                    PrecisionOverride = geometryPrecision,
+                    MaxAllowableOffset = maxAllowableOffset,
+                    GeometrySrid = outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid
+                })
             : null;
 
         return CreateTopFeaturesJsonResult(
@@ -622,6 +625,8 @@ internal static partial class FeatureServerEndpoints
             SpatialReference = hasGeometry
                 ? new GeoServicesSpatialReference { Wkid = srid, LatestWkid = srid }
                 : null,
+            HasZ = hasGeometry && responseFeatures.Any(static feature => feature.Geometry?.HasZ == true),
+            HasM = hasGeometry && responseFeatures.Any(static feature => feature.Geometry?.HasM == true),
             ObjectIdFieldName = objectIdField,
             Fields = [.. visibleFields.Select(field => MapFieldInfoV2(field, objectIdField))],
             Features = responseFeatures,

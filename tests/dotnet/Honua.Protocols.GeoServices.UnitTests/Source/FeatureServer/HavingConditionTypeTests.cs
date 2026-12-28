@@ -200,6 +200,37 @@ public sealed class HavingConditionTypeTests
         error.Should().Contain("* only with count");
     }
 
+    [UnitTest]
+    public void TryParseHavingConditions_AggregateNotInOutStatistics_IsAcceptedAndTypedFromSchema()
+    {
+        var parsed = Parse(
+            "AVG(population) > 500 AND MAX(name) >= 'M'",
+            Stat(StatisticType.Count, "objectid", MetadataV2FieldType.BigInteger),
+            out var conditions,
+            out var error);
+
+        parsed.Should().BeTrue(error);
+        conditions.Should().HaveCount(2);
+        conditions[0].StatisticType.Should().Be(StatisticType.Avg);
+        conditions[0].OnStatisticField.Should().Be("population");
+        conditions[0].FieldType.Should().Be(MetadataV2FieldType.Integer);
+        conditions[1].StatisticType.Should().Be(StatisticType.Max);
+        conditions[1].TextValue.Should().Be("M");
+    }
+
+    [UnitTest]
+    public void TryParseHavingConditions_NumericAggregateOnStringFieldNotInOutStatistics_Rejects()
+    {
+        var parsed = Parse(
+            "AVG(name) > 10",
+            Stat(StatisticType.Count, "objectid", MetadataV2FieldType.BigInteger),
+            out _,
+            out var error);
+
+        parsed.Should().BeFalse();
+        error.Should().Contain("requires a numeric field");
+    }
+
     private static bool Parse(
         string having,
         StatisticDefinition statistic,

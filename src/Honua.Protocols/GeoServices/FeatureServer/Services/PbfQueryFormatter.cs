@@ -239,13 +239,14 @@ internal sealed partial class PbfQueryFormatter
         int? requestedOutputSrid = null)
     {
         var srid = outputSrid ?? resource.ReadSrid() ?? 4326;
-        var effectiveLimits = GeometryOutputProcessor.ForGeometrySrid(
-            GeometryOutputProcessor.CreateEffectiveLimits(
-                _geometryLimits,
-                geometryPrecision,
-                maxAllowableOffset,
-                forceSimplify: maxAllowableOffset is > 0),
-            srid);
+        var effectiveLimits = GeometryOutputProcessor.CreateGeoServicesEffectiveLimits(
+            _geometryLimits,
+            new GeometryOutputProcessor.GeoServicesGeometryLimitOptions
+            {
+                PrecisionOverride = geometryPrecision,
+                MaxAllowableOffset = maxAllowableOffset,
+                GeometrySrid = srid
+            });
 
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
 

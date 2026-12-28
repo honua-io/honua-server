@@ -282,6 +282,7 @@ public sealed class Cql2Lexer
             {
                 if (_position + 1 < _input.Length && _input[_position + 1] == '"')
                 {
+                    FilterParserGuard.EnsureIdentifierLength(value.Length + 1, "CQL2 quoted identifier");
                     value.Append('"');
                     _position += 2;
                     continue;
@@ -290,6 +291,7 @@ public sealed class Cql2Lexer
                 break;
             }
 
+            FilterParserGuard.EnsureIdentifierLength(value.Length + 1, "CQL2 quoted identifier");
             value.Append(_input[_position]);
             _position++;
         }

@@ -57,7 +57,7 @@ public class PostgresDatabaseCompatibilityCheckerTests
             var result = await _checker.CheckCompatibilityAsync(fresh);
 
             result.IsCompatible.Should().BeTrue(result.ErrorMessage);
-            result.PostGisVersion.Should().NotBeNullOrWhiteSpace();
+            result.PostGisVersion.Should().MatchRegex(@"^\d+\.\d+");
             result.InstalledExtensions.Should().Contain("postgis");
         }
         finally
@@ -89,17 +89,24 @@ public class PostgresDatabaseCompatibilityCheckerTests
     public async Task CheckCompatibilityAsync_ReturnsEngineVersion()
     {
         var result = await _checker.CheckCompatibilityAsync(_fixture.ConnectionString);
+        await using var connection = new NpgsqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT version()", connection);
+        var actualVersion = (string)(await command.ExecuteScalarAsync())!;
 
-        result.EngineVersion.Should().NotBeNullOrWhiteSpace();
-        result.EngineVersion.Should().Contain("PostgreSQL");
+        result.EngineVersion.Should().Be(actualVersion);
     }
 
     [Fact]
     public async Task CheckCompatibilityAsync_ReturnsPostGisVersion()
     {
         var result = await _checker.CheckCompatibilityAsync(_fixture.ConnectionString);
+        await using var connection = new NpgsqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT PostGIS_Lib_Version()", connection);
+        var actualPostGis = (string)(await command.ExecuteScalarAsync())!;
 
-        result.PostGisVersion.Should().NotBeNullOrWhiteSpace();
+        result.PostGisVersion.Should().Be(actualPostGis);
     }
 
     [Fact]

@@ -31,6 +31,7 @@ public sealed partial class GeoServicesSqlParser
                 ["TRUE"] = TokenType.True,
                 ["FALSE"] = TokenType.False,
                 ["DATE"] = TokenType.Date,
+                ["TIME"] = TokenType.Time,
                 ["TIMESTAMP"] = TokenType.Timestamp,
                 ["CURRENT_DATE"] = TokenType.CurrentDate,
                 ["CURRENT_TIMESTAMP"] = TokenType.CurrentTimestamp,
@@ -142,6 +143,13 @@ public sealed partial class GeoServicesSqlParser
                     if (IsDigit(c))
                     {
                         ScanNumber(startedWithDot: false);
+                        return;
+                    }
+
+                    if (c is 'N' or 'n' && Peek() == '\'')
+                    {
+                        Advance();
+                        ScanString();
                         return;
                     }
 

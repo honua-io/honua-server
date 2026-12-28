@@ -5,9 +5,11 @@ using System.Globalization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 using Honua.ServiceDefaults;
@@ -255,11 +257,17 @@ internal static partial class FeatureServerEndpoints
             return accessError;
         }
 
-        if (!LayerDefsParser.TryParse(GetValueString(values, "layerDefs"), queryValidator, out var layerDefs, out var layerDefsError))
+        var layerDefsResult = LayerDefsParser.ParseDefinitions(GetValueString(values, "layerDefs"), queryValidator);
+        if (layerDefsResult.Error is not null)
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 "Invalid query parameters",
-                [layerDefsError ?? "Invalid layerDefs parameter."]);
+                [layerDefsResult.Error]);
+        }
+
+        if (ValidateServiceSpatialAndTemporalSyntax(context, queryParams) is { } syntaxError)
+        {
+            return syntaxError;
         }
 
         var accessibleLayers = FilterAccessibleLayersV2(access, snapshot, selectedLayers);
@@ -274,28 +282,19 @@ internal static partial class FeatureServerEndpoints
                     $"Layer '{resource.Metadata.Name}' is not bound to a service layer.");
             }
 
-            var layerQueryParams = queryParams;
-            if (layerDefs.TryGetValue(publicLayerId, out var layerDefinitionExpression)
-                && !string.IsNullOrWhiteSpace(layerDefinitionExpression))
+            var (layerQueryParams, layerParamError) = BuildServiceLayerQueryParameters(
+                context,
+                new ServiceLayerQueryAdjustment(queryParams, queryValues, resource),
+                layerDefsResult.Definitions.TryGetValue(publicLayerId, out var layerDef) ? layerDef : null);
+            if (layerParamError is not null)
             {
-                var layerQueryValues = new Dictionary<string, StringValues>(queryValues, StringComparer.OrdinalIgnoreCase);
-                var requestWhere = GetValueString(layerQueryValues, "where");
-                layerQueryValues["where"] = string.IsNullOrWhiteSpace(requestWhere)
-                    ? layerDefinitionExpression
-                    : $"({requestWhere}) AND ({layerDefinitionExpression})";
-
-                if (!TryParseQueryParameters(layerQueryValues, out layerQueryParams, out parseError))
-                {
-                    return StandardErrorHelpers.CreateBadRequest(context,
-                        "Invalid query parameters",
-                        [parseError ?? "Invalid layerDefs parameter."]);
-                }
+                return layerParamError;
             }
 
             var (queryResponse, errorResult) = await queryHandler.HandleServiceQueryLayerAsync(
                 serviceId,
                 publicLayerId,
-                layerQueryParams,
+                layerQueryParams!,
                 context,
                 queryValidator,
                 requiredProtocol: null,
@@ -476,6 +475,7 @@ internal static partial class FeatureServerEndpoints
             OutSrSpecified = outSr is not null || defaultSr is not null,
             GeometryType = GetValueString(values, "geometryType"),
             SpatialRel = NullIfWhiteSpace(GetValueString(values, "spatialRel")),
+            RelationParam = NullIfWhiteSpace(GetValueString(values, "relationParam")),
             Units = GetValueString(values, "units"),
             F = GetValueString(values, "f") ?? "json",
             FormatSpecified = values.ContainsKey("f"),
@@ -504,7 +504,7 @@ internal static partial class FeatureServerEndpoints
             ResultType = GetValueString(values, "resultType"),
             OutStatistics = GetValueString(values, "outStatistics"),
             GroupByFieldsForStatistics = GetValueString(values, "groupByFieldsForStatistics"),
-            Having = GetValueString(values, "having"),
+            Having = NullIfWhiteSpace(GetValueString(values, "having")) ?? NullIfWhiteSpace(GetValueString(values, "havingClause")),
             SqlFormat = GetValueString(values, "sqlFormat"),
             GdbVersion = GetValueString(values, "gdbVersion"),
             QuantizationParameters = GetValueString(values, "quantizationParameters"),
@@ -513,6 +513,154 @@ internal static partial class FeatureServerEndpoints
         };
 
         return true;
+    }
+
+    private static bool HasServiceSpatialFilterParameters(IReadOnlyDictionary<string, StringValues> values)
+        => !string.IsNullOrWhiteSpace(GetValueString(values, "geometry"))
+           || !string.IsNullOrWhiteSpace(GetValueString(values, "geometryType"))
+           || !string.IsNullOrWhiteSpace(GetValueString(values, "spatialRel"))
+           || !string.IsNullOrWhiteSpace(GetValueString(values, "relationParam"))
+           || !string.IsNullOrWhiteSpace(GetValueString(values, "inSR"))
+           || !string.IsNullOrWhiteSpace(GetValueString(values, "distance"))
+           || !string.IsNullOrWhiteSpace(GetValueString(values, "units"))
+           || !string.IsNullOrWhiteSpace(GetValueString(values, "nearestCount"))
+           || !string.IsNullOrWhiteSpace(GetValueString(values, "returnDistance"));
+
+    private static void StripServiceSpatialFilterParameters(Dictionary<string, StringValues> values)
+    {
+        values.Remove("geometry");
+        values.Remove("geometryType");
+        values.Remove("spatialRel");
+        values.Remove("relationParam");
+        values.Remove("inSR");
+        values.Remove("distance");
+        values.Remove("units");
+        values.Remove("nearestCount");
+        values.Remove("returnDistance");
+    }
+
+    [Flags]
+    private enum ServiceLayerFilterStrip
+    {
+        None = 0,
+        Spatial = 1,
+        Temporal = 2
+    }
+
+    private readonly record struct ServiceLayerQueryAdjustment(
+        QueryParameters BaseParameters,
+        Dictionary<string, StringValues> BaseValues,
+        MetadataV2Object Resource);
+
+    private static IResult? ValidateServiceSpatialAndTemporalSyntax(HttpContext context, QueryParameters queryParams)
+    {
+        if (!string.IsNullOrWhiteSpace(queryParams.Geometry) &&
+            !GeoServicesGeometryParser.TryParseGeoServicesGeometry(queryParams.Geometry, queryParams.GeometryType, out _, out var geometryError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                ErrorMessages.Validation.InvalidGeometryParameter,
+                [geometryError ?? "Geometry parameter is invalid."]);
+        }
+
+        if (string.IsNullOrWhiteSpace(queryParams.Time))
+        {
+            return null;
+        }
+
+        if (!GeoServicesTemporalQueryBuilder.TryParseTimeParameter(queryParams.Time, out _, out _))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid query parameters",
+                [$"Invalid time parameter format: {queryParams.Time}"]);
+        }
+
+        try
+        {
+            _ = GeoServicesTemporalQueryBuilder.ParseTimeRelation(queryParams.TimeRelation);
+            return null;
+        }
+        catch (ArgumentException ex)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "Invalid query parameters", [ex.Message]);
+        }
+    }
+
+    private static (QueryParameters? Params, IResult? Error) BuildServiceLayerQueryParameters(
+        HttpContext context,
+        ServiceLayerQueryAdjustment adjustment,
+        LayerDefEntry? layerDef)
+    {
+        var hasLayerWhere = !string.IsNullOrWhiteSpace(layerDef?.Where);
+        var hasLayerOutFields = !string.IsNullOrWhiteSpace(layerDef?.OutFields);
+        var strip = ServiceLayerFilterStrip.None;
+        if ((adjustment.Resource.Type == MetadataV2ObjectType.Table || !adjustment.Resource.HasGeometry())
+            && HasServiceSpatialFilterParameters(adjustment.BaseValues))
+        {
+            strip |= ServiceLayerFilterStrip.Spatial;
+        }
+
+        if (!TemporalExtentHelpers.TryResolveOptInTemporalFieldsV2(adjustment.Resource, out _)
+            && HasServiceTemporalFilterParameters(adjustment.BaseValues))
+        {
+            strip |= ServiceLayerFilterStrip.Temporal;
+        }
+
+        if (!hasLayerWhere && !hasLayerOutFields && strip == ServiceLayerFilterStrip.None)
+        {
+            return (adjustment.BaseParameters, null);
+        }
+
+        var values = new Dictionary<string, StringValues>(adjustment.BaseValues, StringComparer.OrdinalIgnoreCase);
+        ApplyServiceLayerQueryOverrides(values, layerDef, strip);
+        if (TryParseQueryParameters(values, out var parsed, out var parseError))
+        {
+            return (parsed, null);
+        }
+
+        return (null, StandardErrorHelpers.CreateBadRequest(context,
+            "Invalid query parameters",
+            [parseError ?? "Invalid layerDefs parameter."]));
+    }
+
+    private static void ApplyServiceLayerQueryOverrides(
+        Dictionary<string, StringValues> values,
+        LayerDefEntry? layerDef,
+        ServiceLayerFilterStrip strip)
+    {
+        if (!string.IsNullOrWhiteSpace(layerDef?.Where))
+        {
+            var requestWhere = GetValueString(values, "where");
+            values["where"] = string.IsNullOrWhiteSpace(requestWhere)
+                ? layerDef.Value.Where!
+                : $"({requestWhere}) AND ({layerDef.Value.Where})";
+        }
+
+        if (!string.IsNullOrWhiteSpace(layerDef?.OutFields))
+        {
+            values["outFields"] = layerDef.Value.OutFields!;
+        }
+
+        if (strip.HasFlag(ServiceLayerFilterStrip.Spatial))
+        {
+            StripServiceSpatialFilterParameters(values);
+        }
+
+        if (strip.HasFlag(ServiceLayerFilterStrip.Temporal))
+        {
+            StripServiceTemporalFilterParameters(values);
+        }
+    }
+
+    private static bool HasServiceTemporalFilterParameters(IReadOnlyDictionary<string, StringValues> values)
+        => !string.IsNullOrWhiteSpace(GetValueString(values, "time"))
+           || !string.IsNullOrWhiteSpace(GetValueString(values, "timeFilter"))
+           || !string.IsNullOrWhiteSpace(GetValueString(values, "timeRelation"));
+
+    private static void StripServiceTemporalFilterParameters(Dictionary<string, StringValues> values)
+    {
+        values.Remove("time");
+        values.Remove("timeFilter");
+        values.Remove("timeRelation");
     }
 
     private static string? NullIfWhiteSpace(string? value)

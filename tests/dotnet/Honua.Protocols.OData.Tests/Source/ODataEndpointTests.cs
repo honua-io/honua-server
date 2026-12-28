@@ -64,51 +64,84 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
                     : publication).ToArray()
         }, schema: fixture.CurrentSchema);
         var id = await fixture.InsertFeatureAsync(TestLayerId, "IdentityProbe");
-        var filterLayerId = conflicting ? publicLayerId : TestLayerId;
-        var filter = $"LayerId eq {filterLayerId} and ObjectId eq {id}";
-        var collection = conflicting ? $"/odata/Layers({publicLayerId})/Features" : "/odata/Features";
-        var path = operation == "count" ? $"{collection}/$count" : collection;
-        var suffix = operation switch
+        var probe = new PublicIdentityProbe
         {
-            "search" => "&$search=IdentityProbe",
-            "apply" => "&$apply=" + Uri.EscapeDataString($"filter({filter})/aggregate($count as n)"),
-            _ => ""
+            Operation = operation,
+            Conflicting = conflicting,
+            PublicLayerId = publicLayerId,
+            FeatureId = id
         };
+        using var request = BuildPublicIdentityRequest(probe);
+        var response = await fixture.Client.SendAsync(request);
+        var content = await response.Content.ReadAsStringAsync();
 
-        var routingFilter = operation == "apply" ? $"LayerId eq {TestLayerId}" : filter;
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"{path}?$filter={Uri.EscapeDataString(routingFilter)}{suffix}");
-        if (operation == "delta")
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        AssertPublicIdentityResponse(probe, response, content);
+    }
+
+    private sealed record PublicIdentityProbe
+    {
+        public required string Operation { get; init; }
+        public required bool Conflicting { get; init; }
+        public required int PublicLayerId { get; init; }
+        public required long FeatureId { get; init; }
+    }
+
+    private static HttpRequestMessage BuildPublicIdentityRequest(PublicIdentityProbe probe)
+    {
+        var filterLayerId = probe.Conflicting ? probe.PublicLayerId : TestLayerId;
+        var filter = $"LayerId eq {filterLayerId} and ObjectId eq {probe.FeatureId}";
+        var collection = probe.Conflicting ? $"/odata/Layers({probe.PublicLayerId})/Features" : "/odata/Features";
+        var path = probe.Operation == "count" ? $"{collection}/$count" : collection;
+        var apply = Uri.EscapeDataString($"filter({filter})/aggregate($count as n)");
+        // /odata/Layers({id})/Features already identifies the layer in the route; under OData Data
+        // Aggregation §3.16, a top-level $filter beside $apply filters the aggregated result rows.
+        var query = probe.Operation switch
+        {
+            "apply" when probe.Conflicting => $"$apply={apply}",
+            "apply" => $"$filter={Uri.EscapeDataString($"LayerId eq {TestLayerId}")}&$apply={apply}",
+            "search" => $"$filter={Uri.EscapeDataString(filter)}&$search=IdentityProbe",
+            _ => $"$filter={Uri.EscapeDataString(filter)}"
+        };
+        var request = new HttpRequestMessage(HttpMethod.Get, $"{path}?{query}");
+        if (probe.Operation == "delta")
         {
             request.Headers.TryAddWithoutValidation("Prefer", "odata.track-changes");
         }
-        var response = await fixture.Client.SendAsync(request);
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-        var content = await response.Content.ReadAsStringAsync();
-        if (operation == "count")
+        return request;
+    }
+
+    private static void AssertPublicIdentityResponse(
+        PublicIdentityProbe probe,
+        HttpResponseMessage response,
+        string content)
+    {
+        if (probe.Operation == "count")
         {
-            long.Parse(content, CultureInfo.InvariantCulture).Should().Be(conflicting ? 0 : 1);
+            long.Parse(content, CultureInfo.InvariantCulture).Should().Be(probe.Conflicting ? 0 : 1);
+            return;
         }
-        else
+
+        using var document = JsonDocument.Parse(content);
+        var values = document.RootElement.GetProperty("value");
+        if (probe.Operation == "delta")
         {
-            using var document = JsonDocument.Parse(content);
-            var values = document.RootElement.GetProperty("value");
-            if (operation == "delta")
-            {
-                document.RootElement.GetProperty("@odata.deltaLink").GetString().Should().NotBeNullOrEmpty();
-                response.Headers.GetValues("Preference-Applied").Should().Contain("odata.track-changes");
-            }
-            if (operation == "apply")
-            {
-                values[0].GetProperty("n").GetInt64().Should().Be(conflicting ? 0 : 1);
-                return;
-            }
-            values.GetArrayLength().Should().Be(conflicting ? 0 : 1);
-            if (!conflicting)
-            {
-                values[0].GetProperty("LayerId").GetInt32().Should().Be(TestLayerId);
-                values[0].GetProperty("ObjectId").GetInt64().Should().Be(id);
-            }
+            document.RootElement.GetProperty("@odata.deltaLink").GetString().Should().NotBeNullOrEmpty();
+            response.Headers.GetValues("Preference-Applied").Should().Contain("odata.track-changes");
+        }
+
+        if (probe.Operation == "apply")
+        {
+            values[0].GetProperty("n").GetInt64().Should().Be(probe.Conflicting ? 0 : 1);
+            return;
+        }
+
+        values.GetArrayLength().Should().Be(probe.Conflicting ? 0 : 1);
+        if (!probe.Conflicting)
+        {
+            values[0].GetProperty("LayerId").GetInt32().Should().Be(TestLayerId);
+            values[0].GetProperty("ObjectId").GetInt64().Should().Be(probe.FeatureId);
         }
     }
 

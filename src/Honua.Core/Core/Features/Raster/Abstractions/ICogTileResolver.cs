@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 
 namespace Honua.Core.Features.Raster.Abstractions;
 
@@ -40,5 +41,27 @@ public interface ICogTileResolver
 
     Task<CogTileLookup> GetTileForLayerAsync(
         CogLayerTileRequest request,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed record RenderedCogTileRequest
+{
+    public required CogRegistration Registration { get; init; }
+
+    public required int Level { get; init; }
+
+    public required int Row { get; init; }
+
+    public required int Col { get; init; }
+
+    public required RasterFormat Format { get; init; }
+
+    public required RasterRenderSpec RenderSpec { get; init; }
+}
+
+public interface IRenderedCogTileResolver
+{
+    Task<RasterResult?> GetRenderedTileAsync(
+        RenderedCogTileRequest request,
         CancellationToken cancellationToken = default);
 }

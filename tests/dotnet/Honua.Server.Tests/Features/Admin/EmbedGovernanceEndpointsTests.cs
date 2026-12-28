@@ -223,6 +223,36 @@ public sealed class EmbedGovernanceEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/embed/policy")]
+    [Endpoint("POST /api/v1/embed/analytics")]
+    [Endpoint("GET /api/v1/admin/embed/usage")]
+    public async Task DisallowedOrigin_DoesNotConsumeRateLimitQuotaOrPersistDenialAnalytics()
+    {
+        var created = await CreateKeyAsync(
+            "quota-protect-key",
+            ["https://app.example.com"],
+            integrationId: "site-quota-protect",
+            rateLimit: 1);
+        var payload = new IngestEmbedAnalyticsRequest
+        {
+            Events = [new EmbedAnalyticsEventDto { EventType = "view", Origin = "https://app.example.com" }],
+        };
+
+        for (var i = 0; i < 3; i++)
+        {
+            using var deniedPolicy = await GetPolicyAsync(created.Key, "https://evil.example.org");
+            Assert.Equal(HttpStatusCode.Forbidden, deniedPolicy.StatusCode);
+            using var deniedAnalytics = await PostAnalyticsAsync(created.Key, payload, origin: "https://evil.example.org");
+            Assert.Equal(HttpStatusCode.Forbidden, deniedAnalytics.StatusCode);
+        }
+
+        Assert.Equal(0L, await UsageTotalAsync("site-quota-protect"));
+
+        using var allowedPolicy = await GetPolicyAsync(created.Key, "https://app.example.com");
+        Assert.Equal(HttpStatusCode.OK, allowedPolicy.StatusCode);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/embed/policy")]
     public async Task FetchPolicy_MissingKey_ReturnsUnauthorized()
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/embed/policy");

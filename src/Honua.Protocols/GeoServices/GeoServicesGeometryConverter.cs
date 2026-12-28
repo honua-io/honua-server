@@ -120,7 +120,7 @@ internal static partial class GeoServicesGeometryConverter
         }
 
         if (geometryLimits != null &&
-            GeometryOutputProcessor.ApplyLimits(centroid, geometryLimits) is Point limitedCentroid)
+            GeometryOutputProcessor.ApplyGeoServicesLimitsInPlace(centroid, geometryLimits) is Point limitedCentroid)
         {
             centroid = limitedCentroid;
         }
@@ -148,6 +148,30 @@ internal static partial class GeoServicesGeometryConverter
 
         WritePointGeometry(writer, point, srid);
         return true;
+    }
+
+    internal static (bool HasZ, bool HasM) DetectWkbDimensions(byte[]? wkbGeometry)
+    {
+        if (wkbGeometry is not { Length: >= 5 })
+        {
+            return (false, false);
+        }
+
+        var isLittleEndian = wkbGeometry[0] == 1;
+        if (!isLittleEndian && wkbGeometry[0] != 0)
+        {
+            return (false, false);
+        }
+
+        var rawType = isLittleEndian
+            ? BinaryPrimitives.ReadUInt32LittleEndian(wkbGeometry.AsSpan(1, 4))
+            : BinaryPrimitives.ReadUInt32BigEndian(wkbGeometry.AsSpan(1, 4));
+        var hasEwkbZ = (rawType & 0x8000_0000u) != 0;
+        var hasEwkbM = (rawType & 0x4000_0000u) != 0;
+        var isoRange = (rawType & 0x0FFF_FFFFu) % 10_000u;
+        var hasZ = hasEwkbZ || (isoRange is >= 1000u and < 2000u) || isoRange >= 3000u;
+        var hasM = hasEwkbM || isoRange >= 2000u;
+        return (hasZ, hasM);
     }
 
     internal static int ResolveCurveVertexBudget(int? configuredVertices)

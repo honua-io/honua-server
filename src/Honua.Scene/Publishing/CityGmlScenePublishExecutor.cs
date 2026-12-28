@@ -71,20 +71,27 @@ internal sealed partial class CityGmlScenePublishExecutor
         CityGmlIngestLog.Started(_logger, intentId, request.Document.Length);
         var stopwatch = Stopwatch.StartNew();
 
-        // 1. Parse + tile before any I/O so a malformed document or unsupported
+        // 1. Parse + validate + tile before any I/O so a malformed document or unsupported
         //    CRS fails fast without creating a staging directory.
-        var model = CityGmlReader.Read(request.Document, cancellationToken);
-        var transform = BuildGeoTransform(model);
+        var (model, transform, sceneId, displayName) = job.MeasureValidation(() =>
+        {
+            var parsedModel = CityGmlReader.Read(request.Document, cancellationToken);
+            var geoTransform = BuildGeoTransform(parsedModel);
+            var resolvedSceneId = ResolveSceneId(request.SceneId, parsedModel, intentId);
+            var resolvedDisplayName = ResolveDisplayName(request.DisplayName, parsedModel, resolvedSceneId);
+            ValidateOptions(resolvedDisplayName, request.EditionGate, request.CacheMaxAgeSeconds);
+            return (parsedModel, geoTransform, resolvedSceneId, resolvedDisplayName);
+        });
 
         BuildingSceneLayerResult tileset;
         try
         {
-            tileset = BuildingSceneLayerBuilder.Build(
+            tileset = job.MeasureTiling(() => BuildingSceneLayerBuilder.Build(
                 model,
                 transform,
                 serverOptions.GeneratorTag,
                 tileBytes => job.EnsureTileFits(tileBytes, new SceneOutputSize(Bytes: 0, Objects: 0)),
-                cancellationToken);
+                cancellationToken));
         }
         catch (ArgumentException ex)
         {
@@ -95,10 +102,6 @@ internal sealed partial class CityGmlScenePublishExecutor
                 ex);
         }
 
-        // 2. Resolve + validate the registry-bound identifiers and options.
-        var sceneId = ResolveSceneId(request.SceneId, model, intentId);
-        var displayName = ResolveDisplayName(request.DisplayName, model, sceneId);
-        ValidateOptions(displayName, request.EditionGate, request.CacheMaxAgeSeconds);
         var cacheMaxAge = request.CacheMaxAgeSeconds ?? ScenePublishHelper.DefaultCacheMaxAgeSeconds;
 
         var outputDirectory = await HostedScenePublishPipeline.StageAndPublishAsync(
