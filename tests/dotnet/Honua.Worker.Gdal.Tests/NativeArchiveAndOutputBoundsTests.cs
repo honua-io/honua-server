@@ -106,7 +106,7 @@ public sealed class NativeArchiveAndOutputBoundsTests : IDisposable
         var zip = CraftStoredEntry(
             "roads.geojson",
             declaredUncompressed: (uint)(FileSizeConstants.FiveHundredMB + 1),
-            declaredCompressed: (uint)((FileSizeConstants.FiveHundredMB + 1) / 100),
+            declaredCompressed: 1u,
             payload: [0x41]);
         var runner = WriteGeoJsonOutput();
 
@@ -150,7 +150,7 @@ public sealed class NativeArchiveAndOutputBoundsTests : IDisposable
         var result = await ExecuteSourceOgrAsync(runner, zip, options);
 
         result.Status.Should().Be(ExecutionJobStatus.Failed);
-        result.ErrorMessage.Should().Contain("entry count");
+        result.ErrorMessage.Should().Contain("maximum of 2 entries");
         runner.Invocations.Should().BeEmpty();
     }
 

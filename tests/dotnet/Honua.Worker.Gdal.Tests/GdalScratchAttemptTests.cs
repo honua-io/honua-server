@@ -3,7 +3,6 @@
 
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
-using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -25,7 +24,7 @@ public sealed class GdalScratchAttemptTests
     public async Task Dispatcher_OverlappingAndRetriedAttempts_UseIsolatedScratchWorkspaces()
     {
         var scratch = GdalCli.NewScratch(ScratchSuite);
-        var bytes = Encoding.UTF8.GetBytes("staged-tiff-test-payload");
+        var bytes = TiffHeaderBuilder.Classic(width: 4, height: 4, bands: 1, bits: 8, littleEndian: true);
         var attempt1Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseAttempt1 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var workspaces = new ConcurrentBag<string>();
