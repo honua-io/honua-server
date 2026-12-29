@@ -82,6 +82,42 @@ public class PerformanceMonitoringMiddlewareTests
             Arg.Is<HttpRequestMetric>(m => m.Method == "GET" && m.StatusCode == 200));
     }
 
+    [UnitTheory]
+    [InlineData("/geospatial.v1.FeatureService/Query", true)]
+    [InlineData("/rest/services/demo/FeatureServer/0/query", false)]
+    public async Task PerformanceMiddleware_Http200ProtocolError_RecordsEffectiveStatusCodeInHttpRequestMetric(
+        string path,
+        bool isGrpc)
+    {
+        var performanceMonitor = CreateSubstituteMonitor();
+        var systemMetrics = Substitute.For<ISystemMetricsCollector>();
+        systemMetrics.TrackRequest().Returns(Substitute.For<IDisposable>());
+        var middleware = new PerformanceMonitoringMiddleware(
+            ctx =>
+            {
+                ctx.Response.StatusCode = StatusCodes.Status200OK;
+                if (isGrpc)
+                {
+                    ctx.Response.Headers["grpc-status"] = "13";
+                }
+                else
+                {
+                    ServedOutcome.RecordError(ctx, StatusCodes.Status500InternalServerError, StatusCodes.Status500InternalServerError);
+                }
+
+                return Task.CompletedTask;
+            },
+            NullLogger<PerformanceMonitoringMiddleware>.Instance,
+            performanceMonitor,
+            systemMetrics,
+            Options.Create(new PerformanceMonitoringOptions { EnableMemoryTracking = false }));
+
+        await InvokeAsync(middleware, path);
+
+        performanceMonitor.Received(1).RecordHttpRequest(
+            Arg.Is<HttpRequestMetric>(m => m.StatusCode == StatusCodes.Status500InternalServerError));
+    }
+
     [IntegrationTest]
     [Operation(Operations.TestInfrastructure)]
     [Endpoint("GET /test-error")]
@@ -551,6 +587,15 @@ public class PerformanceMonitoringMiddlewareTests
 
         await app.StartAsync();
         return app.GetTestClient();
+    }
+
+    private static IPerformanceMonitor CreateSubstituteMonitor()
+    {
+        var performanceMonitor = Substitute.For<IPerformanceMonitor>();
+        var operationScope = Substitute.For<IOperationScope>();
+        performanceMonitor.StartOperation(Arg.Any<string>()).Returns(operationScope);
+        operationScope.WithTag(Arg.Any<string>(), Arg.Any<string>()).Returns(operationScope);
+        return performanceMonitor;
     }
 
 }
