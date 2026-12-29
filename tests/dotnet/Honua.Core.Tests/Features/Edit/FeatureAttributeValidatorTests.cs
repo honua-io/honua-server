@@ -405,8 +405,42 @@ public sealed class FeatureAttributeValidatorTests
         result.IsValid.Should().BeFalse();
     }
 
-    private static MetadataV2Object DecimalResource(int precision, int scale) => new()
+    private static MetadataV2Object DecimalResource(int? precision, int? scale) => new()
     {
         SchemaFields = [new() { Name = "amount", Type = MetadataV2FieldType.Decimal, Precision = precision, Scale = scale, Editable = true, Nullable = true }],
     };
+
+    [UnitTheory]
+    [InlineData("0")]
+    [InlineData("1.5")]
+    [InlineData("12345678.5")]
+    [InlineData("-12345678.12345678901234567890")]
+    public void DecimalPrecisionAndScale_ScaleAbove28WithPrecision_AcceptsInRangeValues(string raw)
+    {
+        var result = FeatureAttributeValidator.Validate(DecimalResource(38, 30), new Dictionary<string, object?> { ["amount"] = raw });
+
+        result.IsValid.Should().BeTrue(result.ErrorMessage);
+    }
+
+    [UnitTheory]
+    [InlineData("123456789")]
+    [InlineData("123456789.5")]
+    public void DecimalPrecisionAndScale_ScaleAbove28WithPrecision_RejectsIntegerDigitOverflow(string raw)
+    {
+        var result = FeatureAttributeValidator.Validate(DecimalResource(38, 30), new Dictionary<string, object?> { ["amount"] = raw });
+
+        result.IsValid.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("exceeds the declared decimal precision or scale");
+    }
+
+    [UnitTheory]
+    [InlineData("0")]
+    [InlineData("1.5")]
+    [InlineData("12345678901234567890.12345678")]
+    public void DecimalPrecisionAndScale_ScaleAbove28WithoutPrecision_AcceptsValidValues(string raw)
+    {
+        var result = FeatureAttributeValidator.Validate(DecimalResource(null, 30), new Dictionary<string, object?> { ["amount"] = raw });
+
+        result.IsValid.Should().BeTrue(result.ErrorMessage);
+    }
 }
