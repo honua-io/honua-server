@@ -264,8 +264,8 @@ internal sealed partial class ODataQueryService
         var left = EvaluateExpression(expression.Left, payload);
         var right = EvaluateExpression(expression.Right, payload);
 
-        if ((left is null || right is null)
-            && expression.Left is FunctionCall { FunctionName: "POSITION" or "SUBSTRING" })
+        if ((left is null || right is null) &&
+            (IsPositionOrSubstring(expression.Left) || IsPositionOrSubstring(expression.Right) || IsOrderedComparison(expression.Operator)))
         {
             return null;
         }
@@ -281,6 +281,13 @@ internal sealed partial class ODataQueryService
             _ => throw new ArgumentException($"Unsupported binary operator {expression.Operator}.")
         };
     }
+
+    private static bool IsPositionOrSubstring(FilterExpression expression)
+        => expression is FunctionCall { FunctionName: "POSITION" or "SUBSTRING" };
+
+    private static bool IsOrderedComparison(BinaryOperator op)
+        => op is BinaryOperator.GreaterThan or BinaryOperator.GreaterThanOrEqual
+            or BinaryOperator.LessThan or BinaryOperator.LessThanOrEqual;
 
     private static double? EvaluateArithmetic(
         BinaryExpression expression,
@@ -537,7 +544,7 @@ internal sealed partial class ODataQueryService
 
         if (IsNumber(left) && IsNumber(right))
         {
-            return Math.Abs(ToNumber(left) - ToNumber(right)) < 0.0000001;
+            return AreNumbersEqual(left, right);
         }
 
         if (TryGetDateTimeOffset(left, out var leftDate) && TryGetDateTimeOffset(right, out var rightDate))
@@ -557,7 +564,7 @@ internal sealed partial class ODataQueryService
 
         if (IsNumber(left) && IsNumber(right))
         {
-            return ToNumber(left).CompareTo(ToNumber(right));
+            return CompareNumbers(left, right);
         }
 
         if (TryGetDateTimeOffset(left, out var leftDate) && TryGetDateTimeOffset(right, out var rightDate))
@@ -605,6 +612,36 @@ internal sealed partial class ODataQueryService
 
     private static bool IsNumber(object value)
         => value is int or long or float or double or decimal;
+
+    private static bool AreNumbersEqual(object left, object right)
+    {
+        if (left is int or long && right is int or long)
+        {
+            return Convert.ToInt64(left, CultureInfo.InvariantCulture) == Convert.ToInt64(right, CultureInfo.InvariantCulture);
+        }
+
+        if (left is int or long or decimal && right is int or long or decimal)
+        {
+            return Convert.ToDecimal(left, CultureInfo.InvariantCulture) == Convert.ToDecimal(right, CultureInfo.InvariantCulture);
+        }
+
+        return NumericTolerance.NearlyEqual(ToNumber(left), ToNumber(right));
+    }
+
+    private static int CompareNumbers(object left, object right)
+    {
+        if (left is int or long && right is int or long)
+        {
+            return Convert.ToInt64(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToInt64(right, CultureInfo.InvariantCulture));
+        }
+
+        if (left is int or long or decimal && right is int or long or decimal)
+        {
+            return Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
+        }
+
+        return ToNumber(left).CompareTo(ToNumber(right));
+    }
 
     private static bool TryGetDateTimeOffset(object value, out DateTimeOffset dateTimeOffset)
     {
