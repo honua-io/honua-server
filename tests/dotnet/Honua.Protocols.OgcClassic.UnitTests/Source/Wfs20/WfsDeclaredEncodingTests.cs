@@ -9,11 +9,9 @@ using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Query;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
-using Honua.Core.Queries.Filters;
 using Honua.Protocols.Ogc.Classic.Wfs20;
 using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Honua.TestKit.Attributes;
@@ -21,8 +19,6 @@ using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using NSubstitute;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
@@ -132,6 +128,7 @@ public sealed class WfsDeclaredEncodingTests
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, xml);
         var doc = XDocument.Parse(xml);
         doc.Descendants().Single(el => el.Name.LocalName == "observed_at").Value.Should().Be("2026-06-15T12:00:00");
+        doc.Descendants().Single(el => el.Name.LocalName == "observed_precise_at").Value.Should().Be("2026-06-15T12:00:00.123");
         doc.Descendants().Single(el => el.Name.LocalName == "zoned_at").Value.Should().Be("2026-06-15T12:00:00+02:00");
     }
 
@@ -142,6 +139,7 @@ public sealed class WfsDeclaredEncodingTests
                 fields:
                 [
                     new MetadataV2Field { Name = "observed_at", Type = MetadataV2FieldType.DateTime, Nullable = true },
+                    new MetadataV2Field { Name = "observed_precise_at", Type = MetadataV2FieldType.DateTime, Nullable = true },
                     new MetadataV2Field { Name = "zoned_at", Type = MetadataV2FieldType.DateTime, Nullable = true }
                 ],
                 accessPolicy: new AccessPolicy { AllowAnonymous = true })
@@ -153,24 +151,12 @@ public sealed class WfsDeclaredEncodingTests
             .Build();
         var attrs = ImmutableDictionary<string, object?>.Empty
             .Add("observed_at", "2026-06-15T12:00:00")
+            .Add("observed_precise_at", "2026-06-15T12:00:00.123")
             .Add("zoned_at", "2026-06-15T12:00:00+02:00");
         var reader = Substitute.For<IFeatureReader>();
         reader.CountAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(1L);
         reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(new QueryResult<Feature> { TotalCount = 1, Items = [Feature.Create(1, null, attrs)] });
-        var queryProcessor = Substitute.For<IQueryProcessor>();
-        queryProcessor.OptimizeQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(call => call.Arg<UnifiedQuery>());
-        queryProcessor.ValidateQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(QueryValidationResult.Success());
-        queryProcessor.ToFeatureQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(new FeatureQuery());
-
-        var queryServices = new Wfs20QueryServices(
-            reader,
-            new TestMetadataV2GraphProvider(graph),
-            Substitute.For<IFilterExpressionService>(),
-            new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
-            queryProcessor,
-            Options.Create(new Wfs20Options()),
-            Substitute.For<IConfiguration>());
-        return Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>());
+        return Wfs20HandlerTestFactory.CreateWithGraph(graph, reader);
     }
 }

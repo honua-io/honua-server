@@ -1556,10 +1556,22 @@ internal static partial class Wfs20DispatcherEndpoint
             return;
         }
 
-        var filter = parsedQueries
-            .Select(query => query.Filter)
-            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
-        SetIfNonWhiteSpace(values, Wfs20Utilities.ParameterNames.Filter, filter);
+        SetIfNonWhiteSpace(
+            values,
+            Wfs20Utilities.ParameterNames.Filter,
+            parsedQueries.Select(query => query.Filter).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)));
+
+        if (values.TryGetValue(Wfs20Utilities.ParameterNames.Version, out var version) && IsLegacyWfsVersion(version))
+        {
+            SetIfNonWhiteSpace(
+                values,
+                Wfs20Utilities.ParameterNames.SrsName,
+                parsedQueries.Select(query => query.SrsName).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)));
+            SetIfNonWhiteSpace(
+                values,
+                Wfs20Utilities.ParameterNames.SortBy,
+                parsedQueries.Select(query => query.SortBy).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)));
+        }
     }
 
     private static void SetIfNonWhiteSpace(Dictionary<string, string> values, string key, string? value)

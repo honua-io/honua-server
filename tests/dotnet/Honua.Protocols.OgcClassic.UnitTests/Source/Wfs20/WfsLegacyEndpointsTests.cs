@@ -171,8 +171,9 @@ public sealed class WfsLegacyEndpointsTests
         var xml = Encoding.UTF8.GetString(body.ToArray());
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, xml);
         XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
-        var schemaLocation = XDocument.Parse(xml).Root!.Attribute(xsi + "schemaLocation")?.Value;
-        schemaLocation.Should().Contain("request=DescribeFeatureType").And.Contain("token=legacy-secret");
+        var schemaLocation = XDocument.Parse(xml).Root!.Attribute(xsi + "schemaLocation");
+        schemaLocation.Should().NotBeNull();
+        schemaLocation!.Value.Should().Contain("request=DescribeFeatureType").And.Contain("token=legacy-secret");
     }
 
     private static Wfs20Handler CreateLegacyGetFeatureHandler()
@@ -189,20 +190,7 @@ public sealed class WfsLegacyEndpointsTests
         reader.CountAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(1L);
         reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(new QueryResult<Feature> { TotalCount = 1, Items = [Feature.Create(1, null)] });
-        var queryProcessor = Substitute.For<IQueryProcessor>();
-        queryProcessor.OptimizeQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(call => call.Arg<UnifiedQuery>());
-        queryProcessor.ValidateQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(QueryValidationResult.Success());
-        queryProcessor.ToFeatureQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(new FeatureQuery());
-
-        var queryServices = new Wfs20QueryServices(
-            reader,
-            new TestMetadataV2GraphProvider(graph),
-            Substitute.For<IFilterExpressionService>(),
-            new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
-            queryProcessor,
-            Options.Create(new Wfs20Options()),
-            Substitute.For<IConfiguration>());
-        return Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>());
+        return Wfs20HandlerTestFactory.CreateWithGraph(graph, reader);
     }
 
     private static string[] ReadWfs10OperationNames(string xml)

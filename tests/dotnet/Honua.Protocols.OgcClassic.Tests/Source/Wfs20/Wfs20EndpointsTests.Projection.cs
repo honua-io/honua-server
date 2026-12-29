@@ -169,7 +169,6 @@ public sealed partial class Wfs20EndpointsTests
         await using var fixture = await StartIsolatedApplicationAsync();
         ConfigureOtherAndNonNullableLayers(fixture);
         await InsertProjectedAttributesAsync(fixture, WebAppFixture.TestLayerId, """{"name":"OtherRow","string1":"S1"}""");
-        await InsertProjectedAttributesAsync(fixture, 1, """{"name":"AssetRow","asset_code":"A-42"}""");
 
         using var geoJsonResponse = await fixture.Client.GetAsync(
             "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=test:Other&PROPERTYNAME=name&OUTPUTFORMAT=application/geo%2Bjson");
@@ -180,6 +179,17 @@ public sealed partial class Wfs20EndpointsTests
             .Single(f => f.GetProperty("properties").GetProperty("name").GetString() == "OtherRow")
             .GetProperty("properties");
         otherProps.TryGetProperty("string1", out _).Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_Projection_KeepsNonNullableFieldsInGml()
+    {
+        await using var fixture = await StartIsolatedApplicationAsync();
+        ConfigureOtherAndNonNullableLayers(fixture);
+        await InsertProjectedAttributesAsync(fixture, 1, """{"name":"AssetRow","asset_code":"A-42"}""");
 
         using var gmlResponse = await fixture.Client.GetAsync(
             "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=test:Related_Test_Layer_1&PROPERTYNAME=name");
@@ -188,7 +198,9 @@ public sealed partial class Wfs20EndpointsTests
         XNamespace featureNs = WebAppFixture.TestWfsNamespaceUri;
         var member = XDocument.Parse(gml).Descendants(featureNs + "Related_Test_Layer_1")
             .Single(el => el.Element(featureNs + "name")?.Value == "AssetRow");
-        member.Element(featureNs + "asset_code")?.Value.Should().Be("A-42");
+        var assetCode = member.Element(featureNs + "asset_code");
+        assetCode.Should().NotBeNull();
+        assetCode!.Value.Should().Be("A-42");
     }
 
     private static void ConfigureOtherAndNonNullableLayers(WebAppFixture fixture)

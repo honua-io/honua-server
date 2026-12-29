@@ -127,23 +127,29 @@ internal sealed partial class Wfs20Handler
                     "typeNames");
             }
 
-            var hasXmlQueries = TryGetMultiQueryXmlRequest(context, out var xmlQueries);
-            if (hasXmlQueries || TryParseMultiQueryKvp(requestedTypes, propertyName, filter, sortBy, srsName, out xmlQueries))
+            if (ResolveMultiQuery(context, new MultiQueryKvpInput
             {
-                if (hasXmlQueries)
+                TypeNameTokens = requestedTypes,
+                PropertyName = propertyName,
+                Filter = filter,
+                SortBy = sortBy,
+                SrsName = srsName
+            }) is { } resolvedMultiQuery)
+            {
+                if (resolvedMultiQuery.IsXml)
                 {
                     WfsCqlFilterHelper.EnsureSingleExpressionForXmlQueries(WfsCqlFilterHelper.Current);
                 }
 
-                var multiQuery = new MultiQueryRequest(publishedTypes, xmlQueries, normalizedFormat)
+                var multiQuery = new MultiQueryRequest(publishedTypes, resolvedMultiQuery.Queries, normalizedFormat)
                 {
                     OutputFormat = outputFormat,
                     MaxFeatures = maxFeatures,
                     Offset = offset,
-                    SortBy = hasXmlQueries ? null : sortBy,
+                    SortBy = resolvedMultiQuery.IsXml ? sortBy : null,
                     Bbox = bbox,
                     ResourceId = resourceId,
-                    FallbackSrsName = hasXmlQueries ? null : srsName,
+                    FallbackSrsName = resolvedMultiQuery.IsXml ? srsName : null,
                     NormalizedResultType = normalizedResultType,
                     IsHitsRequest = isHitsRequest
                 };
@@ -426,19 +432,9 @@ internal sealed partial class Wfs20Handler
         RecordWfsLayerUsage(context, Wfs20Utilities.Operations.GetFeature, selectedTypes);
         var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{BaseUrlResolver.GetBaseUrl(context)}/wfs");
 
-        // Expand per-query FILTER and PROPERTYNAME once per type name so KVP multi-query
-        // continuation token counts align one-for-one with TYPENAMES (WFS 2.0 §8.8.6.5).
-        var expandedQueries = xmlQueries
-            .SelectMany(query => Wfs20Utilities.ParseTypeNames(query.TypeNames)
-                .Select(typeName => (TypeName: typeName, query.Filter, query.PropertyName)))
-            .ToArray();
-        var pagingTypeNames = expandedQueries.Select(static entry => entry.TypeName).ToArray();
-        var xmlQueryFilter = expandedQueries.Any(static entry => !string.IsNullOrEmpty(entry.Filter))
-            ? string.Join(";", expandedQueries.Select(static entry => entry.Filter ?? string.Empty))
-            : null;
-        var xmlQueryPropertyName = expandedQueries.Any(static entry => !string.IsNullOrEmpty(entry.PropertyName))
-            ? string.Join(";", expandedQueries.Select(static entry => entry.PropertyName ?? string.Empty))
-            : null;
+        // Expand per-query continuation parameters once per type name so KVP multi-query
+        // token counts align one-for-one with TYPENAMES (WFS 2.0 §8.8.6.5).
+        var pagingParams = ExpandMultiQueryPagingParameters(xmlQueries, request.SortBy, request.FallbackSrsName);
 
         if (planSet.TotalMatched == 0)
         {
@@ -447,18 +443,18 @@ internal sealed partial class Wfs20Handler
                 selectedTypes,
                 request.OutputFormat,
                 request.MaxFeatures.ToString(CultureInfo.InvariantCulture),
-                request.SortBy,
+                pagingParams.SortBy,
                 request.Bbox,
-                xmlQueryFilter,
+                pagingParams.Filter,
                 request.ResourceId,
-                xmlQueryPropertyName,
-                request.FallbackSrsName,
+                pagingParams.PropertyName,
+                pagingParams.SrsName,
                 request.NormalizedResultType,
                 request.Offset,
                 request.MaxFeatures,
                 0,
                 0,
-                pagingTypeNames);
+                pagingParams.TypeNames);
             return request.IsHitsRequest
                 ? CreateHitsFeatureCollectionResult(0, emptyMetadata.SchemaLocation)
                 : await CreateEmptyCollectionOrBinaryAsync(context, (request.NormalizedFormat, [.. selectedTypes], emptyMetadata), cancellationToken);
@@ -469,18 +465,18 @@ internal sealed partial class Wfs20Handler
             selectedTypes,
             request.OutputFormat,
             request.MaxFeatures.ToString(CultureInfo.InvariantCulture),
-            request.SortBy,
+            pagingParams.SortBy,
             request.Bbox,
-            xmlQueryFilter,
+            pagingParams.Filter,
             request.ResourceId,
-            xmlQueryPropertyName,
-            request.FallbackSrsName,
+            pagingParams.PropertyName,
+            pagingParams.SrsName,
             request.NormalizedResultType,
             request.Offset,
             request.MaxFeatures,
             planSet.TotalMatched,
             request.IsHitsRequest ? 0 : planSet.Plans.Sum(plan => plan.Query.Limit ?? 0),
-            pagingTypeNames);
+            pagingParams.TypeNames);
 
         if (request.IsHitsRequest)
         {
@@ -490,7 +486,7 @@ internal sealed partial class Wfs20Handler
                 responseMetadata.PagingLinks.Next);
         }
 
-        return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (request.NormalizedFormat, responseMetadata, [.. selectedTypes], request.SortBy)), cancellationToken);
+        return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (request.NormalizedFormat, responseMetadata, [.. selectedTypes], pagingParams.SortBy)), cancellationToken);
     }
 
     private sealed class PlanFormatOptions
@@ -675,47 +671,6 @@ internal sealed partial class Wfs20Handler
 
         queries = [];
         return false;
-    }
-
-    private static bool TryParseMultiQueryKvp(
-        string[] typeNameTokens,
-        string? propertyName,
-        string? filter,
-        string? sortBy,
-        string? srsName,
-        out Wfs20XmlQueryParameters[] queries)
-    {
-        queries = [];
-        if (typeNameTokens.Length < 2)
-        {
-            return false;
-        }
-
-        var propertyTokens = SplitKvpMultiValue(propertyName);
-        var filterTokens = SplitKvpMultiValue(filter);
-        if ((propertyTokens.Length > 1 && propertyTokens.Length != typeNameTokens.Length) ||
-            (filterTokens.Length > 1 && filterTokens.Length != typeNameTokens.Length))
-        {
-            return false;
-        }
-
-        // A normal KVP request may name multiple types with one shared filter. Only treat the
-        // request as a multi-query continuation when a per-query value is present. This is the
-        // shape emitted by the XML multi-Query paging link.
-        if (propertyTokens.Length < 2 && filterTokens.Length < 2)
-        {
-            return false;
-        }
-
-        queries = typeNameTokens
-            .Select((typeName, index) => new Wfs20XmlQueryParameters(
-                typeName,
-                propertyTokens.Length == 0 ? null : propertyTokens.Length == 1 ? propertyTokens[0] : propertyTokens[index],
-                srsName,
-                filterTokens.Length == 0 ? null : filterTokens.Length == 1 ? filterTokens[0] : filterTokens[index],
-                sortBy))
-            .ToArray();
-        return true;
     }
 
     private static string[] SplitKvpMultiValue(string? value)

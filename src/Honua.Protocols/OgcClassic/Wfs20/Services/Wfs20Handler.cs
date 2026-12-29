@@ -1787,7 +1787,10 @@ internal sealed partial class Wfs20Handler
     {
         if (value.Kind == DateTimeKind.Unspecified)
         {
-            return value.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
+            var format = value.Millisecond == 0
+                ? "yyyy-MM-dd'T'HH:mm:ss"
+                : "yyyy-MM-dd'T'HH:mm:ss.fff";
+            return value.ToString(format, CultureInfo.InvariantCulture);
         }
 
         return FormatXmlDateTimeOffset(new DateTimeOffset(value.ToUniversalTime(), TimeSpan.Zero));

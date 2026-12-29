@@ -66,10 +66,95 @@ public sealed partial class Wfs20EndpointsTests
         XNamespace gml = "http://www.opengis.net/gml/3.2";
         var doc = XDocument.Parse(content);
         var secondMember = doc.Descendants(featureNamespace + "Related_Test_Layer_1").Should().ContainSingle().Which;
-        var pointSrs = secondMember.Descendants(gml + "Point").Should().ContainSingle().Which.Attribute("srsName")?.Value;
-        pointSrs.Should().NotBeNullOrWhiteSpace();
-        pointSrs.Should().Contain("4326").And.NotContain("3857");
+        var pointSrs = secondMember.Descendants(gml + "Point").Should().ContainSingle().Which.Attribute("srsName");
+        pointSrs.Should().NotBeNull();
+        pointSrs!.Value.Should().Contain("4326").And.NotContain("3857");
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_Post_GetFeature_MultiQueryXml_PagingNextLinkPreservesPerQuerySortAndSrsName()
+    {
+        await using var fixture = await StartIsolatedApplicationAsync();
+        RemoveCategoryFromLayer1(fixture);
+        await InsertPointFeatureAsync(fixture, WebAppFixture.TestLayerId, """{"name":"PageSortAlpha","category":"aaa"}""");
+        await InsertPointFeatureAsync(fixture, WebAppFixture.TestLayerId, """{"name":"PageSortZeta","category":"zzz"}""");
+        await InsertPointFeatureAsync(fixture, 1, """{"name":"PageSortGamma"}""");
+
+        using var requestContent = new StringContent(BuildMultiQueryPagedSortAndSrsXml(), Encoding.UTF8, "application/xml");
+        using var page1Response = await fixture.Client.PostAsync("/wfs", requestContent);
+        var page1Doc = await ReadXmlOkAsync(page1Response);
+        AssertSingleFeature(page1Doc, "Test_Layer", ("PageSortZeta", "3857"));
+
+        using var page2Response = await fixture.Client.GetAsync(ReadNextPathAndQuery(page1Doc));
+        var page2Doc = await ReadXmlOkAsync(page2Response);
+        AssertSingleFeature(page2Doc, "Test_Layer", ("PageSortAlpha", "3857"));
+
+        using var page3Response = await fixture.Client.GetAsync(ReadNextPathAndQuery(page2Doc));
+        var page3Doc = await ReadXmlOkAsync(page3Response);
+        AssertSingleFeature(page3Doc, "Related_Test_Layer_1", ("PageSortGamma", "4326"));
+    }
+
+    private static async Task<XDocument> ReadXmlOkAsync(HttpResponseMessage response)
+    {
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        return XDocument.Parse(content);
+    }
+
+    private static string ReadNextPathAndQuery(XDocument doc)
+    {
+        var nextAttr = doc.Root?.Attributes()
+            .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "next", StringComparison.OrdinalIgnoreCase));
+        nextAttr.Should().NotBeNull();
+        return new Uri(nextAttr!.Value).PathAndQuery;
+    }
+
+    private static void AssertSingleFeature(
+        XDocument doc,
+        string localTypeName,
+        (string Name, string Srid) expected)
+    {
+        XNamespace featureNamespace = WebAppFixture.TestWfsNamespaceUri;
+        XNamespace gml = "http://www.opengis.net/gml/3.2";
+        var member = doc.Descendants(featureNamespace + localTypeName).Should().ContainSingle().Which;
+        var nameElement = member.Element(featureNamespace + "name");
+        nameElement.Should().NotBeNull();
+        nameElement!.Value.Should().Be(expected.Name);
+        var srsAttr = member.Descendants(gml + "Point").Should().ContainSingle().Which.Attribute("srsName");
+        srsAttr.Should().NotBeNull();
+        srsAttr!.Value.Should().Contain(expected.Srid);
+    }
+
+    private static string BuildMultiQueryPagedSortAndSrsXml() => """
+        <wfs:GetFeature service="WFS" version="2.0.0" count="1"
+            xmlns:wfs="http://www.opengis.net/wfs/2.0"
+            xmlns:fes="http://www.opengis.net/fes/2.0">
+          <wfs:Query typeNames="Test_Layer" srsName="urn:ogc:def:crs:EPSG::3857">
+            <fes:Filter><fes:Or>
+              <fes:PropertyIsEqualTo>
+                <fes:ValueReference>name</fes:ValueReference><fes:Literal>PageSortAlpha</fes:Literal>
+              </fes:PropertyIsEqualTo>
+              <fes:PropertyIsEqualTo>
+                <fes:ValueReference>name</fes:ValueReference><fes:Literal>PageSortZeta</fes:Literal>
+              </fes:PropertyIsEqualTo>
+            </fes:Or></fes:Filter>
+            <fes:SortBy>
+              <fes:SortProperty>
+                <fes:ValueReference>category</fes:ValueReference>
+                <fes:SortOrder>DESC</fes:SortOrder>
+              </fes:SortProperty>
+            </fes:SortBy>
+          </wfs:Query>
+          <wfs:Query typeNames="Related_Test_Layer_1">
+            <fes:Filter><fes:PropertyIsEqualTo>
+              <fes:ValueReference>name</fes:ValueReference><fes:Literal>PageSortGamma</fes:Literal>
+            </fes:PropertyIsEqualTo></fes:Filter>
+          </wfs:Query>
+        </wfs:GetFeature>
+        """;
 
     private static string BuildMultiTypePagingXml(string firstMarker, string secondMarker) => $$"""
         <wfs:GetFeature service="WFS" version="2.0.0" count="2"
