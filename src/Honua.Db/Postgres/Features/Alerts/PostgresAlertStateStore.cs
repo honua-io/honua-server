@@ -186,6 +186,7 @@ internal sealed class PostgresAlertStateStore : IAlertStateStore
                    END AS due_at
             FROM honua.alert_state s
             INNER JOIN honua.alert_rules r ON r.rule_id = s.rule_id
+            LEFT JOIN honua.alert_zones z ON z.zone_id = r.zone_id
             CROSS JOIN LATERAL (
                 SELECT CASE
                            WHEN r.conditions->>'dwellSeconds' ~ '^\s*[-+]?0*[0-9]{1,10}\s*$'
@@ -193,6 +194,7 @@ internal sealed class PostgresAlertStateStore : IAlertStateStore
                        END AS seconds
             ) AS dwell
             WHERE r.is_active = TRUE
+              AND (r.zone_id IS NULL OR z.is_active = TRUE)
               AND r.trigger_type = ANY(@allowed_trigger_types)
               AND r.edition_required <= @edition
         )

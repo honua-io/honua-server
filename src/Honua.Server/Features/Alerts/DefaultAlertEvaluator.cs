@@ -89,7 +89,7 @@ internal sealed partial class DefaultAlertEvaluator(ILogger<DefaultAlertEvaluato
                 break;
 
             case AlertTriggerType.Dwell:
-                if (insideNow)
+                if (insideNow && zone is { IsActive: true })
                 {
                     // ResolveEnteredAt always returns a non-null value when insideNow is
                     // true, so the "?? evaluatedAt" fallback here can never trigger.
