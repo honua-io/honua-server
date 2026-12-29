@@ -123,28 +123,34 @@ def load_heavy_slowdown(config: dict[str, Any]) -> float:
 
 OVERFLOW_POOL_NAME = "overflow"
 HEAVY_POOL_NAME = "heavy"
+OVERFLOW_LANE_THRESHOLD = 8
 
 
-def shard_runner_pool(index: int) -> str:
-    """Split shards 60/40 across overflow (12 runners) and heavy (8 runners) pools.
+def shard_runner_pool(index: int, lane_size: int = 0) -> str:
+    """Keep lanes <= 8 shards 100% on heavy; split lanes > 8 shards 80/20 overflow/heavy.
 
-    Alternates longest-first shards (indices 0, 2, 4 -> overflow; 1, 3 -> heavy)
-    so both pools receive balanced counts and durations. When the overflow pool
-    variable is unset, workflows fall through cleanly to the heavy pool.
+    Normal/capped PRs utilize the EC2 build host 100% with local artifact handoff
+    ($0 hosted cost). Large/full-matrix lanes route indices 0..3 of every 5
+    longest-first shards to overflow and index 4 to heavy so all 8 EC2 heavy
+    runners stay saturated while ubuntu-latest drains the overflow. When the
+    overflow pool variable is unset, workflows fall through cleanly to heavy.
     """
-    return OVERFLOW_POOL_NAME if index % 5 in (0, 2, 4) else HEAVY_POOL_NAME
+    if lane_size <= OVERFLOW_LANE_THRESHOLD:
+        return HEAVY_POOL_NAME
+    return HEAVY_POOL_NAME if index % 5 == 4 else OVERFLOW_POOL_NAME
 
 
 def place_heavy(lane: Sequence[dict[str, Any]], slowdown: float) -> list[dict[str, Any]]:
-    """Route 100% of a PR Gate shard lane onto the build host, split 60/40 across pools.
+    """Route <= 8-shard lanes 100% to heavy and > 8-shard lanes 80/20 overflow/heavy.
 
     `slowdown` is retained for signature compatibility with config validation and callers.
-    Every shard runs on the build host whenever it is online, falling back to hosted
-    runners only for forks or an offline host.
+    Every shard uses the build host when online, falling back to hosted runners only
+    for forks or an offline host.
     """
     _ = slowdown
+    lane_size = len(lane)
     return [
-        {**entry, "heavy": True, "runner_pool": shard_runner_pool(index)}
+        {**entry, "heavy": True, "runner_pool": shard_runner_pool(index, lane_size)}
         for index, entry in enumerate(lane)
     ]
 

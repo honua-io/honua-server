@@ -840,13 +840,14 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.sha || 'HEAD' }}
           HEAVY_READY: ${{ needs.runner-select.outputs.heavy_ready }}
           HEAVY_RUNNER_CONFIGURED: ${{ vars.HONUA_HEAVY_RUNNER != '' && 'true' || 'false' }}
+          OVERFLOW_RUNNER_CONFIGURED: ${{ vars.HONUA_PR_OVERFLOW_RUNNER != '' && 'true' || 'false' }}
           SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'true' || 'false' }}
         run: |
           mkdir -p artifacts/pr-gate
           python3 scripts/ci/compute-affected-shards.py --cap "${CAP}" --time-budget --annotate-resources --json "artifacts/pr-gate/producer-shards.json"
           python3 scripts/ci/managed-test-build.py projects --lane pr-shards --matrix-file "artifacts/pr-gate/producer-shards.json" --output "artifacts/pr-gate/managed-projects.json"
           python3 scripts/ci/partition-managed-producer.py main-projects --projects-file "artifacts/pr-gate/managed-projects.json" --output "artifacts/pr-gate/managed-projects.json"
-          python3 scripts/ci/partition-managed-producer.py local-only-projects --projects-file "artifacts/pr-gate/managed-projects.json" --matrix-file "artifacts/pr-gate/producer-shards.json" --heavy-ready "${HEAVY_READY}" --heavy-runner-configured "${HEAVY_RUNNER_CONFIGURED}" --same-repo-pr "${SAME_REPO_PR}" --output "artifacts/pr-gate/local-only-projects.json"
+          python3 scripts/ci/partition-managed-producer.py local-only-projects --projects-file "artifacts/pr-gate/managed-projects.json" --matrix-file "artifacts/pr-gate/producer-shards.json" --heavy-ready "${HEAVY_READY}" --heavy-runner-configured "${HEAVY_RUNNER_CONFIGURED}" --same-repo-pr "${SAME_REPO_PR}" --overflow-runner-configured "${OVERFLOW_RUNNER_CONFIGURED}" --output "artifacts/pr-gate/local-only-projects.json"
 
       - name: Lean gate (managed build producer)
         if: (env.REVIEW_FIRST_MODE != 'enforce' || github.event_name != 'pull_request' || github.run_attempt > 1) && steps.docs-only.outputs.docs_only != 'true' && steps.generated-only.outputs.generated_only != 'true'
@@ -1046,9 +1047,9 @@ jobs:
     # waiting for Build and tests (median 2.4 min later on 15-17 Nov).
     needs: [affected-shards-select, server-test-producer, runner-select, flake-quarantine]
     # Every shard runs on the build host when fresh pool proof and
-    # vars.HONUA_HEAVY_RUNNER are present (splitting 60/40 onto optional
-    # vars.HONUA_PR_OVERFLOW_RUNNER when configured); forks and offline-host
-    # runs stay hosted. heavy_ready comes from runner-select.
+    # vars.HONUA_HEAVY_RUNNER are present (<= 8 shards 100% heavy; > 8 shards
+    # split 80/20 overflow/heavy onto optional vars.HONUA_PR_OVERFLOW_RUNNER);
+    # forks and offline-host runs stay hosted. heavy_ready comes from runner-select.
     runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && matrix.heavy && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && (matrix.runner_pool == 'overflow' && vars.HONUA_PR_OVERFLOW_RUNNER && fromJSON(vars.HONUA_PR_OVERFLOW_RUNNER) || vars.HONUA_HEAVY_RUNNER && fromJSON(vars.HONUA_HEAVY_RUNNER)) || 'ubuntu-latest' }}
     # The shard's OWN outer budget from .github/ci-shards.json, exactly as
     # ci.yml::server-tests applies it. Substituting a flat cap here would make
@@ -1255,10 +1256,11 @@ jobs:
       && needs.affected-shards-select.outputs.skip != 'true'
       && needs.affected-shards-select.outputs.matrix_other != '[]'
     needs: [affected-shards-select, pr-gate, server-test-producer, flake-quarantine]
-    # Every held shard stays on the build host when fresh pool proof and
-    # vars.HONUA_HEAVY_RUNNER are present so it consumes pr-gate's local host
-    # build outputs; forks and offline-host runs stay hosted.
-    runs-on: ${{ needs.pr-gate.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && matrix.heavy && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
+    # Held shards keep <= 8-shard lanes 100% on heavy and split > 8-shard lanes
+    # 80/20 onto optional vars.HONUA_PR_OVERFLOW_RUNNER (falling through to
+    # vars.HONUA_HEAVY_RUNNER); pr-gate uploads artifacts remotely for any
+    # project with an overflow consumer. Forks and offline-host runs stay hosted.
+    runs-on: ${{ needs.pr-gate.outputs.heavy_ready == 'true' && matrix.heavy && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && (matrix.runner_pool == 'overflow' && vars.HONUA_PR_OVERFLOW_RUNNER && fromJSON(vars.HONUA_PR_OVERFLOW_RUNNER) || vars.HONUA_HEAVY_RUNNER && fromJSON(vars.HONUA_HEAVY_RUNNER)) || 'ubuntu-latest' }}
     # The shard's OWN outer budget from .github/ci-shards.json, exactly as
     # ci.yml::server-tests applies it. Substituting a flat cap here would make
     # this lane time out on shards the trailing matrix runs comfortably.

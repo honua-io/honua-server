@@ -3,8 +3,9 @@
 
 Every PR Gate shard runs on the build host whenever it is online (falling back to
 hosted runners only for forks or an offline host). Within each producer lane,
-shards split 60/40 across the overflow and heavy pools so longest-first shards
-balance across both pools. Each check has a failure injection.
+<= 8 shards stay 100% on heavy (local handoff, $0 hosted cost) and > 8 shards
+split 80/20 across overflow and heavy so both pools drain together. Each check
+has a failure injection.
 """
 
 from __future__ import annotations
@@ -47,30 +48,33 @@ class HeavyPlacementTests(unittest.TestCase):
             placed = budget_module.place_heavy(lane(ranks), 1.83)
             self.assertEqual(heavy_names(placed), [f"s{i}" for i in range(len(ranks))])
 
-    def test_shards_split_sixty_forty_across_overflow_and_heavy_pools(self):
-        self.assertEqual(pool_names(budget_module.place_heavy(lane([5.0]), 1.83)), ["overflow"])
-        self.assertEqual(pool_names(budget_module.place_heavy(lane([8.0, 5.0]), 1.83)), ["overflow", "heavy"])
+    def test_small_lanes_stay_heavy_and_large_lanes_split_eighty_twenty(self):
+        for size in (1, 2, 5, 8):
+            self.assertEqual(
+                pool_names(budget_module.place_heavy(lane([float(size - i) for i in range(size)]), 1.83)),
+                ["heavy"] * size,
+            )
         self.assertEqual(
-            pool_names(budget_module.place_heavy(lane([9.0, 8.0, 7.0, 6.0, 5.0]), 1.83)),
-            ["overflow", "heavy", "overflow", "heavy", "overflow"],
+            pool_names(budget_module.place_heavy(lane([float(10 - i) for i in range(10)]), 1.83)),
+            ["overflow", "overflow", "overflow", "overflow", "heavy"] * 2,
         )
         twenty = budget_module.place_heavy(lane([float(20 - i) for i in range(20)]), 1.83)
-        self.assertEqual(pool_names(twenty).count("overflow"), 12)
-        self.assertEqual(pool_names(twenty).count("heavy"), 8)
+        self.assertEqual(pool_names(twenty).count("overflow"), 16)
+        self.assertEqual(pool_names(twenty).count("heavy"), 4)
 
     def test_duplicate_names_keep_their_own_marks(self):
         include = lane([9.0, 2.0]) + lane([2.0], OTHER, "o")
         include[1]["shard_name"] = include[2]["shard_name"] = "same"
         placed = selector.place_heavy_shards(include, 1.83)
         self.assertEqual([entry["heavy"] for entry in placed], [True, True, True])
-        self.assertEqual(pool_names(placed), ["overflow", "heavy", "overflow"])
+        self.assertEqual(pool_names(placed), ["heavy", "heavy", "heavy"])
 
     def test_each_producer_lane_is_placed_on_its_own(self):
         include = lane([9.0, 2.0]) + lane([4.0, 2.0], OTHER, "o")
         placed = selector.place_heavy_shards(include, 1.83)
         self.assertEqual([entry["shard_name"] for entry in placed], [entry["shard_name"] for entry in include])
         self.assertEqual(heavy_names(placed), ["s0", "s1", "o0", "o1"])
-        self.assertEqual(pool_names(placed), ["overflow", "heavy", "overflow", "heavy"])
+        self.assertEqual(pool_names(placed), ["heavy", "heavy", "heavy", "heavy"])
 
     def test_real_map_routes_every_shard_in_every_lane_with_balanced_pools(self):
         config = selector.load_config(shard_fixtures.CONFIG_PATH)
@@ -85,10 +89,12 @@ class HeavyPlacementTests(unittest.TestCase):
             self.assertTrue(all(entry["heavy"] for entry in group))
             pools = pool_names(group)
             self.assertTrue(set(pools) <= {"overflow", "heavy"})
-            if len(group) >= 5:
+            if len(group) > 8:
                 overflow_share = pools.count("overflow") / len(group)
-                self.assertGreaterEqual(overflow_share, 0.55)
-                self.assertLessEqual(overflow_share, 0.70)
+                self.assertGreaterEqual(overflow_share, 0.75)
+                self.assertLessEqual(overflow_share, 0.85)
+            else:
+                self.assertEqual(pools, ["heavy"] * len(group))
 
     def test_slowdown_loader_rejects_a_missing_or_invalid_policy(self):
         config = selector.load_config(shard_fixtures.CONFIG_PATH)
@@ -113,7 +119,7 @@ class FailureInjectionTests(unittest.TestCase):
         try:
             result = unittest.TestResult()
             HeavyPlacementTests("test_every_shard_in_the_lane_goes_to_the_build_host").run(result)
-            HeavyPlacementTests("test_shards_split_sixty_forty_across_overflow_and_heavy_pools").run(result)
+            HeavyPlacementTests("test_small_lanes_stay_heavy_and_large_lanes_split_eighty_twenty").run(result)
             self.assertEqual(len(result.failures), 2)
         finally:
             budget_module.place_heavy = original
