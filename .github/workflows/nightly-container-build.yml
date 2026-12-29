@@ -1633,7 +1633,7 @@ jobs:
                 return 0
               fi
               cat "$err_file" >&2
-              if ! grep -Eiq '429|toomanyrequests|too many requests|unexpected status.*: 50[0-9]|status [^ ]* 50[0-9]|HTTP/[^ ]* 50[0-9]|timeout|timed out|temporary failure|temporarily unavailable|connection reset|unexpected EOF' "$err_file" || [ "$attempt" -ge "$max_attempts" ] || [ $((SECONDS + delay)) -gt "$retry_budget_seconds" ]; then
+              if ! grep -Eiq '\b429 too many|status[^:]*: 429\b|toomanyrequests|too many requests|unexpected status.*: 50[0-9]|status [^ ]* 50[0-9]|HTTP/[^ ]* 50[0-9]|timeout|timed out|temporary failure|temporarily unavailable|connection reset|unexpected EOF' "$err_file" || [ "$attempt" -ge "$max_attempts" ] || [ $((SECONDS + delay)) -gt "$retry_budget_seconds" ]; then
                 rm -f "$err_file"
                 return "$status"
               fi

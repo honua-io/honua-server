@@ -30,6 +30,9 @@ class ImmutableTagsTests(unittest.TestCase):
         layout = patch.object(self.module, 'uses_jit_default', return_value=True)
         layout.start()
         self.addCleanup(layout.stop)
+        sleep = patch.object(self.module.time, 'sleep')
+        sleep.start()
+        self.addCleanup(sleep.stop)
 
     def query(self, *results):
         digest = 'sha256:' + 'a' * 64
