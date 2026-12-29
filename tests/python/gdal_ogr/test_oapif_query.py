@@ -79,6 +79,16 @@ class TestOapifQuery:
         assert baseline.status_code == 200, baseline.text
         expected, bounds = source_subset(baseline.json(), test_collection_id)
 
+        server_response = http_client.get(
+            f"/ogc/features/collections/{test_collection_id}/items",
+            params={
+                "bbox": ",".join(map(str, bounds)),
+                "limit": 100,
+            },
+        )
+        assert server_response.status_code == 200, server_response.text
+        exact_rows(server_response.json(), expected, test_collection_id, bounds=bounds)
+
         result: OgrResult = ogr_run(
             [
                 "ogr2ogr", "-f", "GeoJSON",

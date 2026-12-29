@@ -1,6 +1,6 @@
 # Copyright (c) Honua Geo Inc. All rights reserved.
 # Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
-"""Independent fixture and identity assertions for the existing WFS query lane."""
+"""Independent fixture and identity assertions for the GDAL WFS and OAPIF query lanes."""
 from __future__ import annotations
 
 import json
@@ -61,10 +61,10 @@ def identity(feature, typename):
             decoded.append(int(value))
         elif isinstance(value, str) and any(re.fullmatch(re.escape(prefix) + r"\.[0-9]+", value) for prefix in prefixes):
             suffix = value.rsplit(".", 1)[-1]
-            assert re.fullmatch(r"[0-9]+", suffix), "invalid WFS identity suffix"
+            assert re.fullmatch(r"[0-9]+", suffix), "invalid feature identity suffix"
             decoded.append(int(suffix))
         else:
-            raise AssertionError("invalid or unrelated WFS identity")
+            raise AssertionError("invalid or unrelated feature identity")
     assert len(set(decoded)) == 1, "conflicting published feature identities"
     return decoded[0]
 

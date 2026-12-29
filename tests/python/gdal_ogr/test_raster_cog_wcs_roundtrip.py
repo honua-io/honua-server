@@ -32,6 +32,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.gdal]
 
 COG_ARTIFACT_PATH = "/api/v1/rasters/cog/cog/0/1.tif"
 SUBSET_DIM = 32
+CENTER_WINDOW_INSET = 0.25
 TIFF_MAGICS = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
 TIFF_MAGIC_LEN = 4
 
@@ -87,6 +88,15 @@ def _wcs_subset_getcoverage_url(base_url: str, target: WcsFixtureTarget) -> str:
     return f"{base_url}/ogc/wcs/{target.service}?{urllib.parse.urlencode(params)}"
 
 
+def _center_window_bounds(
+    full_bounds: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    min_x, min_y, max_x, max_y = full_bounds
+    dx = (max_x - min_x) * CENTER_WINDOW_INSET
+    dy = (max_y - min_y) * CENTER_WINDOW_INSET
+    return (round(min_x + dx, 6), round(min_y + dy, 6), round(max_x - dx, 6), round(max_y - dy, 6))
+
+
 def _resolve_imageserver_export(
     base_url: str,
 ) -> tuple[str, float, tuple[float, float, float, float]]:
@@ -95,15 +105,16 @@ def _resolve_imageserver_export(
         pytest.fail(f"ImageServer metadata at {base_url}/rest/services/{service}/ImageServer?f=json unavailable.")
 
     if service == "browser_compat":
-        bounds, expected = BROWSER_COMPAT_BOUNDS, BROWSER_COMPAT_PIXEL
+        full_bounds, expected = BROWSER_COMPAT_BOUNDS, BROWSER_COMPAT_PIXEL
     else:
-        bounds, expected = TEST_SERVICE_BOUNDS, TEST_SERVICE_PIXEL
+        full_bounds, expected = TEST_SERVICE_BOUNDS, TEST_SERVICE_PIXEL
+    bounds = _center_window_bounds(full_bounds)
     bbox = ",".join(str(coord) for coord in bounds)
     query = urllib.parse.urlencode({
         "bbox": bbox,
         "bboxSR": "4326",
         "imageSR": "4326",
-        "size": f"{SEEDED_RASTER_DIM},{SEEDED_RASTER_DIM}",
+        "size": f"{SUBSET_DIM},{SUBSET_DIM}",
         "format": "tiff",
         "f": "image",
     })
@@ -169,7 +180,7 @@ def test_imageserver_export_geotiff_via_gdalinfo(request, ogr_run, tmp_path: Pat
     )
     info = json.loads(ogr_run(["gdalinfo", "-json", "-mm", str(output_tif)]).assert_success().stdout)
     expected = ExpectedGeoTiff(
-        size=[SEEDED_RASTER_DIM, SEEDED_RASTER_DIM],
+        size=[SUBSET_DIM, SUBSET_DIM],
         pixel_value=expected_pixel,
         bounds=expected_bounds,
     )
