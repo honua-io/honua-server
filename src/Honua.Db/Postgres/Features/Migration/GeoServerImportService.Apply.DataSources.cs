@@ -116,6 +116,24 @@ internal sealed partial class GeoServerImportService
         return results;
     }
 
+    private static bool IsDataStoreNeededForLayers(
+        GeoServerDataStoreInfo dataStore,
+        GeoServerLayerInfo[] layers,
+        HashSet<string> scopedWorkspaceNames)
+    {
+        if (!string.IsNullOrWhiteSpace(dataStore.WorkspaceName) &&
+            !scopedWorkspaceNames.Contains(dataStore.WorkspaceName))
+        {
+            return false;
+        }
+
+        return layers.Any(layer =>
+            !string.IsNullOrWhiteSpace(layer.DataStoreName) &&
+            string.Equals(layer.DataStoreName, dataStore.Name, StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrWhiteSpace(dataStore.WorkspaceName) ||
+             string.Equals(layer.WorkspaceName, dataStore.WorkspaceName, StringComparison.OrdinalIgnoreCase)));
+    }
+
     private static string ResolveDataSourceType(GeoServerDataStoreInfo dataStore)
     {
         if (!string.IsNullOrWhiteSpace(dataStore.Type))

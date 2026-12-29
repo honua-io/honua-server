@@ -12,12 +12,21 @@ namespace Honua.Db.Postgres.Features.Migration;
 
 internal sealed partial class GeoServerImportService
 {
+    private sealed record WorkspaceCatalogApplyContext
+    {
+        public required FilteredResources FilteredResources { get; init; }
+        public required GeoServerImportRequest Request { get; init; }
+        public required MigrationApplyPlanArtifact ApplyPlan { get; init; }
+        public required HashSet<string> CollidingServiceNames { get; init; }
+    }
+
     private async Task<IReadOnlyList<MigrationApplyExecutionStepResult>> ApplyWorkspaceCatalogStepsAsync(
-        FilteredResources filteredResources,
-        GeoServerImportRequest request,
-        MigrationApplyPlanArtifact applyPlan,
+        WorkspaceCatalogApplyContext context,
         CancellationToken cancellationToken)
     {
+        var filteredResources = context.FilteredResources;
+        var request = context.Request;
+        var applyPlan = context.ApplyPlan;
         if (filteredResources.Workspaces.Length == 0)
         {
             return [];
@@ -29,6 +38,7 @@ internal sealed partial class GeoServerImportService
             cancellationToken.ThrowIfCancellationRequested();
 
             var sourceId = GetWorkspaceId(workspace.Name);
+            var targetServiceName = NormalizeCatalogServiceName(workspace.Name);
 
             // Defensive scoping: even though FilterRequestedResources should
             // already exclude unscoped workspaces, re-check at the write site so a
@@ -40,13 +50,20 @@ internal sealed partial class GeoServerImportService
                 results.Add(CreateOutOfScopeStepResult(
                     sourceId: sourceId,
                     kind: "workspace",
-                    targetServiceName: NormalizeCatalogServiceName(workspace.Name),
+                    targetServiceName: targetServiceName,
                     targetResourceName: workspace.Name,
                     workspaceName: workspace.Name));
                 continue;
             }
 
-            var targetServiceName = NormalizeCatalogServiceName(workspace.Name);
+            if (context.CollidingServiceNames.Contains(targetServiceName))
+            {
+                results.Add(CreateCatalogServiceCollisionStepResult(
+                    CreateWorkspaceCollisionStep(workspace, sourceId, targetServiceName),
+                    targetServiceName));
+                continue;
+            }
+
             var stepResult = await EnsureCatalogEntryAsync(
                     sourceId: sourceId,
                     kind: "workspace",
@@ -112,6 +129,7 @@ internal sealed partial class GeoServerImportService
         public required Dictionary<string, GeoServerLayerGroupInfo> LayerGroupsById { get; init; }
         public required GeoServerLayerInfo[] Layers { get; init; }
         public required GeoServerImportRequest Request { get; init; }
+        public required HashSet<string> CollidingServiceNames { get; init; }
     }
 
     private async Task<MigrationApplyExecutionStepResult> ApplyLayerGroupCatalogStepAsync(
@@ -134,10 +152,12 @@ internal sealed partial class GeoServerImportService
         // a stable, idempotent identity. The translator's TargetServiceName is the
         // GeoServer-wide service identity, which is not unique per group; we synthesize
         // a workspace-qualified name instead.
-        var targetServiceName = NormalizeCatalogServiceName(
-            string.IsNullOrWhiteSpace(layerGroup.WorkspaceName)
-                ? $"layergroup-{layerGroup.Name}"
-                : $"{layerGroup.WorkspaceName}-{layerGroup.Name}");
+        var targetServiceName = GetLayerGroupTargetServiceName(layerGroup);
+        if (context.CollidingServiceNames.Contains(targetServiceName))
+        {
+            return CreateCatalogServiceCollisionStepResult(step, targetServiceName);
+        }
+
         var description = BuildLayerGroupDescription(layerGroup);
 
         return await EnsureCatalogEntryFromStepAsync(
@@ -150,6 +170,57 @@ internal sealed partial class GeoServerImportService
                 cancellationToken)
             .ConfigureAwait(false);
     }
+
+    private static string GetLayerGroupTargetServiceName(GeoServerLayerGroupInfo layerGroup)
+        => NormalizeCatalogServiceName(
+            string.IsNullOrWhiteSpace(layerGroup.WorkspaceName)
+                ? $"layergroup-{layerGroup.Name}"
+                : $"{layerGroup.WorkspaceName}-{layerGroup.Name}");
+
+    private static HashSet<string> FindCollidingCatalogServiceNames(FilteredResources filteredResources)
+    {
+        var entries = filteredResources.Workspaces
+            .Where(w => IsWorkspaceInScope(filteredResources, w.Name))
+            .Select(static w => (SourceId: GetWorkspaceId(w.Name), ServiceName: NormalizeCatalogServiceName(w.Name)))
+            .Concat(filteredResources.LayerGroups
+                .Where(g => IsWorkspaceInScope(filteredResources, g.WorkspaceName))
+                .Select(static g => (SourceId: GetLayerGroupId(g), ServiceName: GetLayerGroupTargetServiceName(g))));
+
+        return entries
+            .GroupBy(static entry => entry.ServiceName, StringComparer.OrdinalIgnoreCase)
+            .Where(static group => group.Select(static entry => entry.SourceId).Distinct(StringComparer.Ordinal).Skip(1).Any())
+            .Select(static group => group.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static MigrationApplyPlanStep CreateWorkspaceCollisionStep(
+        GeoServerWorkspaceInfo workspace,
+        string sourceId,
+        string targetServiceName)
+        => new()
+        {
+            Sequence = 0,
+            StepId = $"catalog-workspace:{sourceId}",
+            SourceId = sourceId,
+            Kind = "workspace",
+            Action = "stage-catalog-entry",
+            Disposition = "manual-review",
+            TargetServiceName = targetServiceName,
+            TargetResourceName = workspace.Name,
+            Compatibility = new MigrationCompatibilityAssessment
+            {
+                Level = "manual-review",
+                Reason = $"Catalog service name '{targetServiceName}' collides with another source item in this run."
+            }
+        };
+
+    private static MigrationApplyExecutionStepResult CreateCatalogServiceCollisionStepResult(
+        MigrationApplyPlanStep step,
+        string targetServiceName)
+        => CreateExecutionStepResult(
+            step with { TargetServiceName = targetServiceName },
+            "manual-review",
+            $"Catalog service name '{targetServiceName}' collides with another source item in this run; resolve the name collision before applying.");
 
     private async Task<MigrationApplyExecutionStepResult> EnsureCatalogEntryAsync(
         string sourceId,

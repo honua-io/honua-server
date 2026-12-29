@@ -70,7 +70,7 @@ internal sealed partial class GeoServerImportService
         var startedAt = DateTimeOffset.UtcNow;
         var stepResults = new List<MigrationApplyExecutionStepResult>(applyPlan.Steps.Length);
         var layersById = filteredResources.Layers.ToDictionary(GetLayerId, StringComparer.Ordinal);
-        var dataStoresByKey = filteredResources.DataStores.ToDictionary(
+        var dataStoresByKey = filteredResources.DataStores.ToLookup(
             static store => GetStoreKey(store.WorkspaceName, store.Name),
             StringComparer.OrdinalIgnoreCase);
         var layerGroupsById = filteredResources.LayerGroups.ToDictionary(GetLayerGroupId, StringComparer.Ordinal);
@@ -80,14 +80,19 @@ internal sealed partial class GeoServerImportService
         // SLD body) without re-running discovery.
         var stylesById = filteredResources.Styles.ToDictionary(GetStyleId, StringComparer.Ordinal);
         var publishedLayerIdsBySourceId = new Dictionary<string, int>(StringComparer.Ordinal);
+        var collidingServiceNames = FindCollidingCatalogServiceNames(filteredResources);
 
         // Slice 1: apply workspace-level catalog entries first so that any subsequent
         // layer-group / layer apply can reference them. These records are deterministic
         // and idempotent — re-running the same manifest does not create duplicates.
         var workspaceStepResults = await ApplyWorkspaceCatalogStepsAsync(
-                filteredResources,
-                request,
-                applyPlan,
+                new WorkspaceCatalogApplyContext
+                {
+                    FilteredResources = filteredResources,
+                    Request = request,
+                    ApplyPlan = applyPlan,
+                    CollidingServiceNames = collidingServiceNames
+                },
                 cancellationToken)
             .ConfigureAwait(false);
         stepResults.AddRange(workspaceStepResults);
@@ -110,7 +115,8 @@ internal sealed partial class GeoServerImportService
             LayersById = layersById,
             DataStoresByKey = dataStoresByKey,
             LayerGroupsById = layerGroupsById,
-            PublishedLayerIdsBySourceId = publishedLayerIdsBySourceId
+            PublishedLayerIdsBySourceId = publishedLayerIdsBySourceId,
+            CollidingServiceNames = collidingServiceNames
         };
         var orderedSteps = applyPlan.Steps.OrderBy(static item => item.Sequence).ToArray();
         var processedPlanSteps = 0;
@@ -183,15 +189,30 @@ internal sealed partial class GeoServerImportService
             CurrentPhase = $"Processed GeoServer migration step {processedPlanSteps} of {totalPlanSteps}"
         };
 
+    private static GeoServerDataStoreInfo? ResolveDataStore(
+        ILookup<string, GeoServerDataStoreInfo> storesByKey,
+        string workspaceName,
+        string dataStoreName)
+    {
+        var candidates = storesByKey[GetStoreKey(workspaceName, dataStoreName)];
+        return candidates.FirstOrDefault(candidate =>
+                string.Equals(candidate.WorkspaceName, workspaceName, StringComparison.Ordinal) &&
+                string.Equals(candidate.Name, dataStoreName, StringComparison.Ordinal))
+            ?? candidates.FirstOrDefault(candidate =>
+                string.Equals(candidate.Name, dataStoreName, StringComparison.Ordinal))
+            ?? candidates.FirstOrDefault();
+    }
+
     // What every layer and layer-group step of one apply run reads. PublishedLayerIdsBySourceId fills as layers publish.
     private sealed record ApplyStepScope
     {
         public required FilteredResources FilteredResources { get; init; }
         public required GeoServerImportRequest Request { get; init; }
         public required Dictionary<string, GeoServerLayerInfo> LayersById { get; init; }
-        public required Dictionary<string, GeoServerDataStoreInfo> DataStoresByKey { get; init; }
+        public required ILookup<string, GeoServerDataStoreInfo> DataStoresByKey { get; init; }
         public required Dictionary<string, GeoServerLayerGroupInfo> LayerGroupsById { get; init; }
         public required Dictionary<string, int> PublishedLayerIdsBySourceId { get; init; }
+        public required HashSet<string> CollidingServiceNames { get; init; }
     }
 
     private readonly record struct LayerCatalogTarget(string Schema, string Table);
