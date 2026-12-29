@@ -591,7 +591,7 @@ internal sealed class ImageServerIdentifyHandler
 
     private static Dictionary<string, object?> CreateProperties(
         Core.Features.Raster.Domain.PixelValueResult pixelResult,
-        int? pixelSize)
+        double? pixelSize)
     {
         var properties = new Dictionary<string, object?>
         {

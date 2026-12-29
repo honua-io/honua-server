@@ -353,7 +353,7 @@ public partial class ImageServerIdentifyHandlerTests
 
         var jsonResult = result.Should().BeOfType<JsonHttpResult<IdentifyResponse>>().Which;
         jsonResult.Value!.Properties.Should().ContainKey("PixelSize");
-        jsonResult.Value.Properties!["PixelSize"].Should().Be(30);
+        jsonResult.Value.Properties!["PixelSize"].Should().Be(30d);
     }
 
     [UnitTest]

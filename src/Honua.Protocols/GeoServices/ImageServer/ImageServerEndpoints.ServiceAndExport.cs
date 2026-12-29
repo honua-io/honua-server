@@ -320,21 +320,24 @@ internal static partial class ImageServerEndpoints
 
     private static async Task<IResult> Identify(
         int id,
-        [AsParameters] IdentifyRequest request,
         HttpContext context,
         ImageServerIdentifyHandler handler,
         CancellationToken cancellationToken = default)
-        => await ExecuteIdentifyAsync(id, request, context, handler, cancellationToken);
+        => await ExecuteIdentifyAsync(
+            id,
+            CreateIdentifyRequest(GeoServicesRequestValueHelpers.ToCaseInsensitiveDictionary(context.Request.Query)),
+            context,
+            handler,
+            cancellationToken);
 
     private static Task<IResult> IdentifyByService(
         string serviceId,
-        [AsParameters] IdentifyRequest request,
         HttpContext context,
         ImageServerIdentifyHandler handler,
         CancellationToken cancellationToken = default)
         => ResolveServiceAndRunAsync(
             new() { ServiceId = serviceId, Context = context, CancellationToken = cancellationToken },
-            resolution => ExecuteIdentifyAsync(resolution.LayerId, request, context, handler, cancellationToken));
+            resolution => Identify(resolution.LayerId, context, handler, cancellationToken));
 
     private static async Task<IResult> IdentifyPost(
         int id,

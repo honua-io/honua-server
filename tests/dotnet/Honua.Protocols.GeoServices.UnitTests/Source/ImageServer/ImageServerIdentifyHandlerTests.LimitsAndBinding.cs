@@ -3,14 +3,18 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Protocols.GeoServices.ImageServer;
 using Honua.Protocols.GeoServices.ImageServer.Models;
+using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
@@ -77,6 +81,67 @@ public partial class ImageServerIdentifyHandlerTests
         var error = doc.RootElement.GetProperty("error");
         error.GetProperty("code").GetInt32().Should().Be(StatusCodes.Status400BadRequest);
         error.GetProperty("message").GetString().Should().Contain("maximum").And.NotBe("Invalid geometry coordinates");
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Identify)]
+    [InlineData("Identify", "0.5", 0.5)]
+    [InlineData("Identify", "10,10", 10.0)]
+    [InlineData("Identify", "{\"x\":15,\"y\":25}", 20.0)]
+    [InlineData("IdentifyByService", "0.5", 0.5)]
+    [InlineData("IdentifyByService", "10,10", 10.0)]
+    [InlineData("IdentifyByService", "{\"x\":15,\"y\":25}", 20.0)]
+    public async Task IdentifyGetEndpoint_WithDecimalPairOrJsonPixelSize_SucceedsAndEchoesPixelSize(
+        string endpointMethodName,
+        string rawPixelSize,
+        double expectedPixelSize)
+    {
+        SetupSuccessfulIdentify();
+        var method = typeof(ImageServerEndpoints).GetMethod(
+            endpointMethodName,
+            BindingFlags.NonPublic | BindingFlags.Static)!;
+        var context = CreateIdentifyGetEndpointContext(endpointMethodName, rawPixelSize);
+
+        var created = RequestDelegateFactory.Create(
+            method,
+            _ => null,
+            new RequestDelegateFactoryOptions { ServiceProvider = context.RequestServices });
+        await created.RequestDelegate(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.Body.Position = 0;
+        using var json = await JsonDocument.ParseAsync(context.Response.Body);
+        json.RootElement.TryGetProperty("error", out var error).Should().BeFalse(error.ToString());
+        json.RootElement.GetProperty("properties").GetProperty("PixelSize").GetDouble()
+            .Should().BeApproximately(expectedPixelSize, 1e-9);
+    }
+
+    private DefaultHttpContext CreateIdentifyGetEndpointContext(string endpointMethodName, string rawPixelSize)
+    {
+        var masks = Substitute.For<IFieldMaskSource>();
+        masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(ImmutableArray<string>.Empty);
+        var resolver = Substitute.For<IImageServerLayerResolver>();
+        var resolution = new ImageServerLayerResolution(1, "pub-1", 0, null);
+        resolver.ValidateLayerAsync(1, Arg.Any<HttpContext>(), AuthorizationOperation.Query, Arg.Any<CancellationToken>())
+            .Returns(resolution);
+        resolver.ResolveFirstAccessibleLayerAsync("imagery", Arg.Any<HttpContext>(), AuthorizationOperation.Query, Arg.Any<CancellationToken>(), false)
+            .Returns(resolution);
+
+        var isNumeric = endpointMethodName == "Identify";
+        var context = ImageServerTestFixtures.CreateContext(
+            isNumeric ? "/rest/services/1/ImageServer/identify" : "/rest/services/imagery/ImageServer/identify",
+            services =>
+            {
+                services.AddSingleton(masks);
+                services.AddSingleton(resolver);
+                services.AddSingleton(_handler);
+            });
+        context.Request.Method = HttpMethods.Get;
+        context.Request.RouteValues[isNumeric ? "id" : "serviceId"] = isNumeric ? "1" : "imagery";
+        context.Request.QueryString = new QueryString(
+            $"?geometry=10,20&pixelSize={Uri.EscapeDataString(rawPixelSize)}&f=json");
+        return context;
     }
 
     private static string BuildPolygonRingJson(double centerX, double centerY, double radius, int vertexCount)

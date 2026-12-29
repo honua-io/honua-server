@@ -238,7 +238,7 @@ internal static partial class ImageServerEndpoints
     private static int? TryGetInt(IReadOnlyDictionary<string, StringValues> values, string key)
         => int.TryParse(ImageServerRequestValues.GetString(values, key), CultureInfo.InvariantCulture, out var value) ? value : null;
 
-    internal static int? TryParsePixelSize(IReadOnlyDictionary<string, StringValues> values, string key)
+    internal static double? TryParsePixelSize(IReadOnlyDictionary<string, StringValues> values, string key)
     {
         var raw = ImageServerRequestValues.GetString(values, key);
         if (string.IsNullOrWhiteSpace(raw))
@@ -247,15 +247,10 @@ internal static partial class ImageServerEndpoints
         }
 
         var trimmed = raw.Trim();
-        if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var intValue))
-        {
-            return intValue;
-        }
-
         if (double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleValue) &&
             double.IsFinite(doubleValue))
         {
-            return TryRoundPositivePixelSize(Math.Abs(doubleValue));
+            return TryPositivePixelSize(Math.Abs(doubleValue));
         }
 
         if (trimmed.Contains(','))
@@ -267,47 +262,38 @@ internal static partial class ImageServerEndpoints
                 double.IsFinite(px) &&
                 double.IsFinite(py))
             {
-                return TryRoundPositivePixelSize((Math.Abs(px) + Math.Abs(py)) / 2.0);
+                return TryPositivePixelSize((Math.Abs(px) + Math.Abs(py)) / 2.0);
             }
         }
 
-        if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
+        return trimmed.StartsWith('{') && trimmed.EndsWith('}') ? TryParseJsonPixelSize(trimmed) : null;
+    }
+
+    private static double? TryParseJsonPixelSize(string trimmed)
+    {
+        try
         {
-            try
-            {
-                using var doc = JsonDocument.Parse(trimmed);
-                if (doc.RootElement.ValueKind == JsonValueKind.Object)
-                {
-                    var hasX = TryReadJsonDouble(doc.RootElement, "x", out var px);
-                    var hasY = TryReadJsonDouble(doc.RootElement, "y", out var py);
-                    if (hasX && hasY)
-                    {
-                        return TryRoundPositivePixelSize((Math.Abs(px) + Math.Abs(py)) / 2.0);
-                    }
-
-                    if (hasX)
-                    {
-                        return TryRoundPositivePixelSize(Math.Abs(px));
-                    }
-                }
-            }
-            catch (JsonException)
-            {
-                return null;
-            }
-        }
-
-        return null;
-
-        static int? TryRoundPositivePixelSize(double magnitude)
-        {
-            if (magnitude <= 0d || magnitude > int.MaxValue)
+            using var doc = JsonDocument.Parse(trimmed);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return null;
             }
 
-            var rounded = Math.Round(magnitude, MidpointRounding.AwayFromZero);
-            return rounded is >= 1d and <= int.MaxValue ? (int)rounded : 1;
+            var hasX = TryReadJsonDouble(doc.RootElement, "x", out var px);
+            var hasY = TryReadJsonDouble(doc.RootElement, "y", out var py);
+            if (hasX && hasY)
+            {
+                return TryPositivePixelSize((Math.Abs(px) + Math.Abs(py)) / 2.0);
+            }
+
+            return hasX ? TryPositivePixelSize(Math.Abs(px)) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
+
+    private static double? TryPositivePixelSize(double magnitude)
+        => double.IsFinite(magnitude) && magnitude > 0d ? magnitude : null;
 }
