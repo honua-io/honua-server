@@ -969,6 +969,33 @@ public sealed class Fes20ParserTests
         typedDto.Should().Be(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
     }
 
+    [UnitTest]
+    public void ParseFilter_MultilineEnvelopeAndTypedLiterals_ParseCleanly()
+    {
+        var envelope = ParseGeometry("""
+            <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
+              <fes:BBOX><fes:ValueReference>geom</fes:ValueReference><gml:Envelope srsName="EPSG:3857">
+                <gml:lowerCorner>
+                  -10.5
+                  20.25</gml:lowerCorner>
+                <gml:upperCorner>
+                  10.5
+                  40.75</gml:upperCorner>
+              </gml:Envelope></fes:BBOX></fes:Filter>
+            """);
+        var boolTrue = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>f</fes:ValueReference><fes:Literal type="xs:boolean">1</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""");
+        var boolFalse = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>f</fes:ValueReference><fes:Literal type="xs:boolean">0</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""");
+        var bigInt = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>n</fes:ValueReference><fes:Literal type="xs:integer">3000000000</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""");
+        var hugeInt = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>n</fes:ValueReference><fes:Literal type="xs:integer">99999999999999999999</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""");
+
+        envelope.EnvelopeInternal.MinX.Should().Be(-10.5);
+        envelope.EnvelopeInternal.MaxY.Should().Be(40.75);
+        boolTrue.Should().BeOfType<BinaryExpression>().Which.Right.Should().Be(new Literal(true, LiteralType.Boolean));
+        boolFalse.Should().BeOfType<BinaryExpression>().Which.Right.Should().Be(new Literal(false, LiteralType.Boolean));
+        bigInt.Should().BeOfType<BinaryExpression>().Which.Right.Should().Be(new Literal(3_000_000_000L, LiteralType.Number));
+        hugeInt.Should().BeOfType<BinaryExpression>().Which.Right.Should().Be(new Literal(99999999999999999999m, LiteralType.Number));
+    }
+
     private static LineString ParseLine(string gmlLineString)
         => ParseGeometry($"""
             <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">

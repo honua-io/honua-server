@@ -574,8 +574,8 @@ public static class Fes20Parser
             throw Fes20ParseException.Reportable("Envelope must contain lowerCorner and upperCorner elements");
         }
 
-        var lowerParts = lowerCorner.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var upperParts = upperCorner.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var lowerParts = lowerCorner.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var upperParts = upperCorner.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
 
         if (lowerParts.Length < 2 || upperParts.Length < 2)
         {
@@ -856,6 +856,7 @@ public static class Fes20Parser
 
     private static Coordinate[] ParseCoordinateSequence(XElement element, AxisOrder axisOrder, ref int totalVertices)
     {
+        ValidateCurveSegments(element);
         var positions = new List<Coordinate>();
         foreach (var candidate in element.Descendants().Where(static candidate => candidate.Name.NamespaceUri() == GmlNamespace))
         {
@@ -879,6 +880,19 @@ public static class Fes20Parser
         }
 
         return positions.ToArray();
+    }
+
+    private static void ValidateCurveSegments(XElement element)
+    {
+        foreach (var segment in element.Descendants()
+            .Where(static node => node.Name.NamespaceUri() == GmlNamespace && node.Name.LocalName == "segments")
+            .SelectMany(static container => container.Elements()))
+        {
+            if (segment.Name.NamespaceUri() != GmlNamespace || segment.Name.LocalName != "LineStringSegment")
+            {
+                throw Fes20ParseException.Reportable($"Unsupported GML curve segment '{DescribeElementName(segment.Name)}'.");
+            }
+        }
     }
 
     private static Coordinate[] ParsePosList(XElement posListElement, AxisOrder axisOrder, ref int totalVertices)
@@ -1055,9 +1069,10 @@ public static class Fes20Parser
                 return typeHint.ToLowerInvariant() switch
                 {
                     "string" or "xs:string" => new Literal(value, LiteralType.Text),
-                    "int" or "integer" or "xs:int" or "xs:integer" => new Literal(int.Parse(value, CultureInfo.InvariantCulture), LiteralType.Number),
+                    "int" or "xs:int" => new Literal(int.Parse(value, CultureInfo.InvariantCulture), LiteralType.Number),
+                    "integer" or "xs:integer" => new Literal(ParseTypedInteger(value), LiteralType.Number),
                     "double" or "xs:double" or "decimal" or "xs:decimal" => new Literal(ParseFiniteDouble(value, typeHint), LiteralType.Number),
-                    "boolean" or "xs:boolean" => new Literal(bool.Parse(value), LiteralType.Boolean),
+                    "boolean" or "xs:boolean" => new Literal(ParseTypedBoolean(value), LiteralType.Boolean),
                     "date" or "xs:date" or "datetime" or "xs:datetime" => new Literal(
                         DateTimeOffset.Parse(
                             value,
@@ -1081,6 +1096,24 @@ public static class Fes20Parser
         // normalization. Preserve its lexical form here (including leading zeroes).
         return new Literal(value, LiteralType.Text);
     }
+
+    private static object ParseTypedInteger(string value)
+    {
+        if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longValue))
+        {
+            return longValue;
+        }
+
+        if (decimal.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var decimalValue))
+        {
+            return decimalValue;
+        }
+
+        throw new FormatException("Invalid integer literal.");
+    }
+
+    private static bool ParseTypedBoolean(string value)
+        => XsdBoolean.ParseOrNull(value) ?? throw new FormatException("Invalid boolean literal.");
 
     private static double ParseFiniteDouble(string value, string typeHint)
     {
