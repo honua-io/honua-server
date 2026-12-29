@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text.Json;
 
 namespace Honua.TestKit.Security;
 
@@ -57,7 +58,7 @@ public static class SecurityTestScenarios
                 var encodedPayload = Uri.EscapeDataString(payload);
                 var url = $"{endpoint}?{parameterName}={encodedPayload}";
 
-                var response = await client.GetAsync(url);
+                using var response = await client.GetAsync(url);
 
                 var responseContent = await response.Content.ReadAsStringAsync();
                 results.Add(new SecurityTestAttempt
@@ -65,19 +66,17 @@ public static class SecurityTestScenarios
                     Payload = payload,
                     StatusCode = response.StatusCode,
                     ResponseContent = responseContent,
-                    IsSafe = IsResponseSafe(response.StatusCode, responseContent, payload)
+                    IsSafe = IsResponseSafe(response.StatusCode, responseContent)
                 });
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Broad catch is intentional: an attack payload can trigger any exception
-                // type from the client/server stack, and any exception here is a safe
-                // outcome (better than a successful injection).
+                // Request or server transport exceptions indicate a broken or crashing path, not a safe rejection.
                 results.Add(new SecurityTestAttempt
                 {
                     Payload = payload,
                     Exception = ex,
-                    IsSafe = true // Exception is better than successful injection
+                    IsSafe = false
                 });
             }
         }
@@ -247,14 +246,66 @@ public static class SecurityTestScenarios
         };
     }
 
-    private static bool IsResponseSafe(HttpStatusCode statusCode, string responseContent, string payload)
-    {
-        // If request was rejected (4xx/5xx), it's likely safe
-        if ((int)statusCode >= 400)
-            return true;
+    private static readonly string[] LeakedErrorMarkers =
+    [
+        "NpgsqlException",
+        "PostgresException",
+        "SqlException",
+        "SqliteException",
+        "syntax error at or near",
+        "unterminated quoted string at or near",
+        "ERROR: 42",
+        "at Honua.",
+        "at Npgsql.",
+        "System.Exception",
+        "System.InvalidOperationException"
+    ];
 
-        // Check if payload appears unescaped in response
-        return !responseContent.Contains(payload, StringComparison.OrdinalIgnoreCase);
+    private static bool IsResponseSafe(HttpStatusCode statusCode, string responseContent)
+    {
+        var code = (int)statusCode;
+        if (code >= 500 || ContainsLeakedDatabaseOrStackText(responseContent))
+        {
+            return false;
+        }
+
+        if (code is >= 400 and < 500)
+        {
+            return true;
+        }
+
+        return ReadGeoServicesErrorCode(responseContent) is >= 400 and < 500;
+    }
+
+    private static bool ContainsLeakedDatabaseOrStackText(string responseContent) =>
+        LeakedErrorMarkers.Any(marker => responseContent.Contains(marker, StringComparison.OrdinalIgnoreCase));
+
+    private static int? ReadGeoServicesErrorCode(string responseContent)
+    {
+        var trimmed = responseContent.AsSpan().TrimStart();
+        if (trimmed.IsEmpty || trimmed[0] != '{')
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(responseContent);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("error", out var error)
+                && error.ValueKind == JsonValueKind.Object
+                && error.TryGetProperty("code", out var codeProp)
+                && codeProp.TryGetInt32(out var code))
+            {
+                return code;
+            }
+
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 }
 

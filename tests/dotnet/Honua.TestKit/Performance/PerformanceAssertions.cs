@@ -160,16 +160,18 @@ public static class PerformanceAssertions
         result.SuccessRate.Should().BeGreaterOrEqualTo(minSuccessRate,
             $"operation '{result.OperationName}' should have at least {minSuccessRate:P0} success rate");
 
-        if (result.Durations.Count > 0)
+        if (result.Durations.Count == 0)
         {
-            result.AverageTime.Should().BeLessOrEqualTo(maxAverageTime,
-                $"operation '{result.OperationName}' average time should be under {maxAverageTime.TotalMilliseconds}ms");
+            return;
+        }
 
-            if (maxP95Time.HasValue && result.Durations.Count >= 20)
-            {
-                result.P95Time.Should().BeLessOrEqualTo(maxP95Time.Value,
-                    $"operation '{result.OperationName}' P95 time should be under {maxP95Time.Value.TotalMilliseconds}ms");
-            }
+        result.AverageTime.Should().BeLessOrEqualTo(maxAverageTime,
+            $"operation '{result.OperationName}' average time should be under {maxAverageTime.TotalMilliseconds}ms");
+
+        if (maxP95Time.HasValue)
+        {
+            result.P95Time.Should().BeLessOrEqualTo(maxP95Time.Value,
+                $"operation '{result.OperationName}' P95 time should be under {maxP95Time.Value.TotalMilliseconds}ms");
         }
     }
 }

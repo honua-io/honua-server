@@ -45,7 +45,7 @@ public static class FuzzTestScenarios
         try
         {
             var url = $"{target.Endpoint}?{target.ParameterName}={Uri.EscapeDataString(value)}";
-            var response = await target.Client.GetAsync(url).ConfigureAwait(false);
+            using var response = await target.Client.GetAsync(url).ConfigureAwait(false);
             results.Add(new FuzzTestAttempt
             {
                 Input = value,
@@ -60,7 +60,7 @@ public static class FuzzTestScenarios
             {
                 Input = value,
                 Exception = ex,
-                IsValidResponse = IsValidFuzzException(ex)
+                IsValidResponse = false
             });
         }
     }
@@ -97,25 +97,25 @@ public static class FuzzTestScenarios
                 var url = $"{endpoint}?filter={encodedFilter}";
 
                 var response = await client.GetAsync(url);
-
-                results.Add(new FuzzTestAttempt
+                using (response)
                 {
-                    Input = mutatedExpression,
-                    StatusCode = response.StatusCode,
-                    ResponseContent = await response.Content.ReadAsStringAsync(),
-                    Exception = null,
-                    IsValidResponse = IsValidFuzzResponse(response)
-                });
+                    results.Add(new FuzzTestAttempt
+                    {
+                        Input = mutatedExpression,
+                        StatusCode = response.StatusCode,
+                        ResponseContent = await response.Content.ReadAsStringAsync(),
+                        Exception = null,
+                        IsValidResponse = IsValidFuzzResponse(response)
+                    });
+                }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Broad catch is intentional: fuzzing feeds malformed/adversarial input, so any
-                // exception type is a possible (and recordable) outcome, not just expected ones.
                 results.Add(new FuzzTestAttempt
                 {
                     Input = mutatedExpression,
                     Exception = ex,
-                    IsValidResponse = IsValidFuzzException(ex)
+                    IsValidResponse = false
                 });
             }
         }
@@ -155,7 +155,7 @@ public static class FuzzTestScenarios
             {
                 var content = new StringContent(mutatedJson, Encoding.UTF8, "application/json");
                 using var request = new HttpRequestMessage(method, endpoint) { Content = content };
-                var response = await client.SendAsync(request);
+                using var response = await client.SendAsync(request);
 
                 results.Add(new FuzzTestAttempt
                 {
@@ -167,13 +167,11 @@ public static class FuzzTestScenarios
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Broad catch is intentional: fuzzing feeds malformed/adversarial input, so any
-                // exception type is a possible (and recordable) outcome, not just expected ones.
                 results.Add(new FuzzTestAttempt
                 {
                     Input = mutatedJson,
                     Exception = ex,
-                    IsValidResponse = IsValidFuzzException(ex)
+                    IsValidResponse = false
                 });
             }
         }
@@ -218,7 +216,7 @@ public static class FuzzTestScenarios
 
             try
             {
-                var response = await client.GetAsync(url);
+                using var response = await client.GetAsync(url);
 
                 results.Add(new FuzzTestAttempt
                 {
@@ -230,13 +228,11 @@ public static class FuzzTestScenarios
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Broad catch is intentional: fuzzing feeds malformed/adversarial input, so any
-                // exception type is a possible (and recordable) outcome, not just expected ones.
                 results.Add(new FuzzTestAttempt
                 {
                     Input = url,
                     Exception = ex,
-                    IsValidResponse = IsValidFuzzException(ex)
+                    IsValidResponse = false
                 });
             }
         }
@@ -293,7 +289,7 @@ public static class FuzzTestScenarios
                     }
                 }
 
-                var response = await client.SendAsync(request);
+                using var response = await client.SendAsync(request);
 
                 results.Add(new FuzzTestAttempt
                 {
@@ -305,13 +301,11 @@ public static class FuzzTestScenarios
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Broad catch is intentional: fuzzing feeds malformed/adversarial input, so any
-                // exception type is a possible (and recordable) outcome, not just expected ones.
                 results.Add(new FuzzTestAttempt
                 {
                     Input = "Header fuzzing iteration " + i,
                     Exception = ex,
-                    IsValidResponse = IsValidFuzzException(ex)
+                    IsValidResponse = false
                 });
             }
         }
@@ -450,22 +444,8 @@ public static class FuzzTestScenarios
         };
     }
 
-    private static bool IsValidFuzzResponse(HttpResponseMessage response)
-    {
-        // Valid responses should be 2xx, 4xx (client error), or specific 5xx codes
-        var statusCode = (int)response.StatusCode;
-        return statusCode < 500 || statusCode == 503; // Allow service unavailable
-    }
-
-    private static bool IsValidFuzzException(Exception exception)
-    {
-        // These exceptions are acceptable during fuzzing
-        return exception is ArgumentException or
-               FormatException or
-               InvalidOperationException or
-               HttpRequestException or
-               TaskCanceledException;
-    }
+    private static bool IsValidFuzzResponse(HttpResponseMessage response) =>
+        (int)response.StatusCode < 500;
 }
 
 public class FuzzTestResult
@@ -480,7 +460,8 @@ public class FuzzTestResult
     public double SuccessRate => Iterations > 0 ? (double)SuccessfulAttempts / Iterations : 1.0;
 
     public IEnumerable<FuzzTestAttempt> CriticalFailures =>
-        Attempts.Where(a => !a.IsValidResponse && a.StatusCode == System.Net.HttpStatusCode.InternalServerError);
+        Attempts.Where(a => !a.IsValidResponse
+            && (a.Exception is not null || (a.StatusCode.HasValue && (int)a.StatusCode.Value >= 500)));
 }
 
 public class FuzzTestAttempt
