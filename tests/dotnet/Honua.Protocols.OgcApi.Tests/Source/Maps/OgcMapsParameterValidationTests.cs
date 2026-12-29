@@ -397,5 +397,26 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
             "should include WGS84 tile set");
     }
 
+    [IntegrationTheory]
+    [InlineData("/ogc/maps?token=test-query-token")]
+    [InlineData("/ogc/maps/conformance?token=test-query-token")]
+    [InlineData("/ogc/maps/api?token=test-query-token")]
+    [InlineData("/ogc/maps/collections?token=test-query-token")]
+    [InlineData("/ogc/maps/collections/0?token=test-query-token")]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /ogc/maps")]
+    [Endpoint("GET /ogc/maps/conformance")]
+    [Endpoint("GET /ogc/maps/api")]
+    [Endpoint("GET /ogc/maps/collections")]
+    [Endpoint("GET /ogc/maps/collections/{collectionId}")]
+    public async Task GetMetadataAndOpenApiEndpoints_WithQueryTokenParameter_DoesNotRejectAsUnknown(string path)
+    {
+        var response = await _fixture.Client.GetAsync(path);
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        body.Should().NotContain("Unknown query parameter");
+    }
+
     #endregion
 }
