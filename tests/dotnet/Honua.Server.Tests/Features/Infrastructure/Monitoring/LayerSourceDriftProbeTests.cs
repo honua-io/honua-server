@@ -16,6 +16,7 @@ using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
@@ -241,16 +242,88 @@ public sealed class LayerSourceDriftProbeTests
         Assert.Equal(firstTime, second.OldestObservedAt);
     }
 
-    private LayerValidationSourceDriftProbe CreateProbe(IEnumerable<LayerSource> layers)
-        => CreateProbe(new TestMetadataV2GraphProvider(BuildGraph(layers.ToArray())));
+    [UnitTest]
+    public async Task ScanAsync_WhenValidationThrowsUnexpectedException_LogsWarningWithLayerIdAndException()
+    {
+        var logger = new MockLogger<LayerValidationSourceDriftProbe>();
+        var thrown = new InvalidOperationException("unexpected discovery failure");
+        _discovery.DiscoverTableAsync(Arg.Any<DbConnection>(), Arg.Any<TableDiscoveryLookup>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<TableInfo?>(thrown));
+        var probe = CreateProbe([new(42)], logger);
 
-    private LayerValidationSourceDriftProbe CreateProbe(TestMetadataV2GraphProvider graph, LayerSourceDriftSweep? sweep = null)
+        var scan = await probe.ScanAsync(CancellationToken.None);
+
+        Assert.Equal([42], scan.UncheckedLayerIds);
+        Assert.Equal(1, scan.FailedLayerChecks);
+        var entry = Assert.Single(logger.LogCalls, call => call.LogLevel == LogLevel.Warning);
+        Assert.Same(thrown, entry.Exception);
+        Assert.Contains("42", entry.Message, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public async Task ScanAsync_WhenPassTimeLimitCancelsLayerCheck_LogsDebugInsteadOfWarning()
+    {
+        var logger = new MockLogger<LayerValidationSourceDriftProbe>();
+        _discovery.DiscoverTableAsync(
+                Arg.Any<DbConnection>(), Arg.Is<TableDiscoveryLookup>(lookup => lookup.Table == "layer_2"), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                var neverFinishes = Task.Delay(Timeout.InfiniteTimeSpan, call.Arg<CancellationToken>());
+                _clock.ElapseTimersUpTo(LayerValidationSourceDriftProbe.PassTimeLimit);
+                await neverFinishes;
+                return SourceTable();
+            });
+        var probe = CreateProbe([new(1), new(2)], logger);
+
+        var scan = await probe.ScanAsync(CancellationToken.None);
+
+        Assert.Equal([2], scan.UncheckedLayerIds);
+        Assert.DoesNotContain(logger.LogCalls, call => call.LogLevel == LogLevel.Warning);
+        var debug = Assert.Single(logger.LogCalls, call => call.LogLevel == LogLevel.Debug);
+        Assert.IsAssignableFrom<OperationCanceledException>(debug.Exception);
+        Assert.Contains("2", debug.Message, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public async Task ScanAsync_WhenLayerTimeLimitCancelsLayerCheck_LogsWarningWithLayerId()
+    {
+        var logger = new MockLogger<LayerValidationSourceDriftProbe>();
+        var unreachable = Guid.NewGuid();
+        _connections.ResolveConnectionStringAsync(unreachable, Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var neverConnects = Task.Delay(Timeout.InfiniteTimeSpan, call.Arg<CancellationToken>());
+            _clock.ElapseTimersUpTo(LayerValidationSourceDriftProbe.LayerTimeLimit);
+            await neverConnects;
+            return string.Empty;
+        });
+        var probe = CreateProbe([new(7, unreachable)], logger);
+
+        var scan = await probe.ScanAsync(CancellationToken.None);
+
+        Assert.Equal([7], scan.UncheckedLayerIds);
+        var entry = Assert.Single(logger.LogCalls, call => call.LogLevel == LogLevel.Warning);
+        Assert.IsAssignableFrom<OperationCanceledException>(entry.Exception);
+        Assert.Contains("7", entry.Message, StringComparison.Ordinal);
+    }
+
+    private LayerValidationSourceDriftProbe CreateProbe(
+        IEnumerable<LayerSource> layers,
+        ILogger<LayerValidationSourceDriftProbe>? logger = null)
+        => CreateProbe(new TestMetadataV2GraphProvider(BuildGraph(layers.ToArray())), logger: logger);
+
+    private LayerValidationSourceDriftProbe CreateProbe(
+        TestMetadataV2GraphProvider graph,
+        LayerSourceDriftSweep? sweep = null,
+        ILogger<LayerValidationSourceDriftProbe>? logger = null)
     {
         var validation = new LayerValidationService(
             new LayerValidationDependencies(_discovery, Substitute.For<IAdoNetDatabaseConnectionProvider>(), _connections),
             Substitute.For<IFilterExpressionService>(),
             graph);
-        return new LayerValidationSourceDriftProbe(graph, validation, sweep ?? new LayerSourceDriftSweep(_clock));
+        return new LayerValidationSourceDriftProbe(graph, validation, sweep ?? new LayerSourceDriftSweep(_clock))
+        {
+            Logger = logger,
+        };
     }
 
     private static MetadataV2Graph BuildGraph(LayerSource[] layers) => new()
