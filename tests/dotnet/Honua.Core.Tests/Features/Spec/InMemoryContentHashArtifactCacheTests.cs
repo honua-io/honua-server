@@ -118,9 +118,10 @@ public class InMemoryContentHashArtifactCacheTests
             Bytes = new byte[] { 2 }
         });
 
-        // The fresh entry is readable, and the expired entry is gone from the
-        // underlying store — a follow-on TryGet returns null and crucially does
-        // not need to perform its own sweep, proving the write-time reclaim.
+        Assert.False(cache.ContainsKey("ephemeral"));
+        Assert.Equal(1, cache.EntryCount);
+        Assert.Equal(1, cache.TotalBytes);
+
         var fresh = await cache.TryGetAsync("fresh");
         Assert.NotNull(fresh);
 
@@ -193,17 +194,20 @@ public class InMemoryContentHashArtifactCacheTests
     [Fact]
     public async Task PutAsync_OverwriteThenEvict_RunningByteTotalStaysConsistent()
     {
-        // Overwriting a key must replace its contribution to the running byte
-        // total (not add to it) before eviction accounting runs, otherwise the
-        // budget check would drift and either over-evict or never evict.
-        var cache = new InMemoryContentHashArtifactCache();
+        const int budgetBytes = 4096;
+        var cache = new InMemoryContentHashArtifactCache(timeProvider: null, maxEntries: 10, maxTotalBytes: budgetBytes);
 
         await cache.PutAsync(new SpecArtifactPayload { ContentHash = "grows", Bytes = new byte[16] });
-        await cache.PutAsync(new SpecArtifactPayload { ContentHash = "grows", Bytes = new byte[4096] });
+        Assert.Equal(16, cache.TotalBytes);
 
-        var got = await cache.TryGetAsync("grows");
-        Assert.NotNull(got);
-        Assert.Equal(4096, got!.Bytes);
+        await cache.PutAsync(new SpecArtifactPayload { ContentHash = "grows", Bytes = new byte[budgetBytes] });
+        Assert.Equal(budgetBytes, cache.TotalBytes);
+        Assert.Equal(1, cache.EntryCount);
+        Assert.True(cache.ContainsKey("grows"));
+
+        await cache.PutAsync(new SpecArtifactPayload { ContentHash = "overflow", Bytes = new byte[16] });
+        Assert.True(cache.TotalBytes <= budgetBytes);
+        Assert.True(cache.EntryCount <= 1);
     }
 
     private sealed class TestTimeProvider : TimeProvider
