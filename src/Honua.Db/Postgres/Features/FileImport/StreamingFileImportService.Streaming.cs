@@ -706,11 +706,11 @@ internal sealed partial class StreamingFileImportService
             : throw new ImportSridValidationException(SourceSridRequiredIssues(decision.RefusalMessage!));
     }
 
-    // An append or upsert that found no table creates the live table itself; replace and create modes swap theirs in.
+    // An upsert that found no table creates the live table itself; replace, create, and staged append swap theirs in.
     private static CreatedTarget? CreatedTargetOf(
         ImportTargetPreparation target, ImportLoadMode loadMode, (string Schema, string Table) name)
-        => !target.HadExistingTarget && !loadMode.SwapsInWholeTable()
-            ? new CreatedTarget(name.Schema, name.Table, target.LiveIdentity!.Value)
+        => !target.HadExistingTarget && !loadMode.SwapsInWholeTable() && target.LiveIdentity is { } identity
+            ? new CreatedTarget(name.Schema, name.Table, identity)
             : null;
 
     // Cleanup must not mask the import's own outcome: its error, or its no-rows result.

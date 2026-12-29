@@ -442,6 +442,13 @@ internal sealed partial class StreamingFileImportService
         try
         {
             await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken);
+            if (append.IsNewTarget)
+            {
+                await PromoteNewStagedAppendAsync(transaction, append, cancellationToken);
+                await transaction.CommitSafelyAsync(cancellationToken);
+                return [];
+            }
+
             await ValidateDirectImportAsync(connection, transaction, append.Schema, append.LiveTable,
                 append.StorageSrid, new DirectImportGuard(append.LiveIdentity, append.CoordinateEpoch), cancellationToken);
 
@@ -467,6 +474,35 @@ internal sealed partial class StreamingFileImportService
             await transaction.RollbackAsync(CancellationToken.None);
             throw;
         }
+    }
+
+    // Promotes a brand-new staged append atomically so a process kill during load never leaves an empty live table.
+    private async Task PromoteNewStagedAppendAsync(
+        NpgsqlTransaction transaction, StagedAppend append, CancellationToken cancellationToken)
+    {
+        var connection = transaction.Connection!;
+        if (await ImportTableExistsAsync(connection, append.Schema, append.LiveTable, cancellationToken, transaction))
+        {
+            throw new InvalidDataException("Import target identity changed while reading the source.");
+        }
+
+        await using (var swap = new NpgsqlCommand(SwapImportTableSql, connection, transaction))
+        {
+            swap.Parameters.AddWithValue("schema_name", append.Schema);
+            swap.Parameters.AddWithValue("table_name", append.LiveTable);
+            await swap.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await RefreshImportedGeometryTypeAsync(connection, append.Schema, append.LiveTable, cancellationToken, transaction);
+        var identity = await ImportedDatasetSpatialMetadata.LockAndResolveAsync(
+            connection, transaction, append.Schema, append.LiveTable, "geometry", cancellationToken);
+        await ImportedDatasetSpatialMetadata.WriteAsync(
+            connection, transaction, _schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable, "geometry",
+            identity, append.StorageSrid, append.CoordinateEpoch, cancellationToken);
+        var promoted = append with { ExpectedIdentity = identity };
+        await RecordAppendingJobAsync(transaction, promoted, cancellationToken);
+        await RecordNewKeyFieldAsync(transaction, promoted, cancellationToken);
+        await InvokeCommitParticipantAsync(promoted.CommitParticipant, CommitScopeOf(transaction, promoted), cancellationToken);
     }
 
     private async Task<IReadOnlyList<string>> AppendStagedRowsAsync(

@@ -92,12 +92,18 @@ internal sealed partial class StreamingFileImportService
             }
         }
 
-        await using var drop = new NpgsqlCommand($"DROP TABLE {qualifiedTable}", connection, transaction);
-        await drop.ExecuteNonQueryAsync(cancellationToken);
+        await DropOwnedTableInTransactionAsync(transaction, qualifiedTable, cancellationToken);
         await ImportedDatasetSpatialMetadata.DeleteAsync(
             transaction, (_schemaConfiguration.MetadataSchema, target.Schema, target.Table), cancellationToken);
         await transaction.CommitAsync(CancellationToken.None);
         return true;
+    }
+
+    private static async Task DropOwnedTableInTransactionAsync(
+        NpgsqlTransaction transaction, string qualifiedTable, CancellationToken cancellationToken)
+    {
+        await using var drop = new NpgsqlCommand($"DROP TABLE {qualifiedTable}", transaction.Connection, transaction);
+        await drop.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private void ReportCommittedCompletion(IProgress<ImportProgress>? progress, ImportProgress value)
