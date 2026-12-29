@@ -95,10 +95,16 @@ internal sealed partial class FeatureDataAccess
         var geometryStorageType = await _cacheManager.GetGeometryStorageTypeAsync(cancellationToken).ConfigureAwait(false);
         var geometrySelect = _geometryProcessor.GetGeometrySelectExpression(geometryStorageType, new FeatureQuery());
 
+        var destinationKeyExpression = destinationKeyIsObjectId
+            ? "objectid::text"
+            : $"{DatabaseSchema.AttributesColumn}->> $2";
+
         var sql = new StringBuilder();
         sql.Append("SELECT objectid, ")
             .Append(geometrySelect)
-            .Append(", attributes FROM ")
+            .Append(", attributes, ")
+            .Append(destinationKeyExpression)
+            .Append(" AS destination_fk_value FROM ")
             .Append(_tableName)
             .Append(" WHERE layer_id = $1")
             .Append(destinationKeyIsObjectId
@@ -172,24 +178,19 @@ internal sealed partial class FeatureDataAccess
             ? null
             : new HashSet<string>(relatedEnforcedMaskedFields, StringComparer.OrdinalIgnoreCase);
 
-        var rowContext = new FeatureRowReadContext { AttributesReader = new FeatureAttributeReadContext() };
+        var rowContext = new FeatureRowReadContext
+        {
+            AttributesReader = new FeatureAttributeReadContext(),
+            Ordinals = FeatureRowOrdinals.Resolve(reader)
+        };
         while (await reader.ReadAsync(cancellationToken))
         {
             var feature = ReadFeature(reader, rowContext);
-
-            // Resolve the origin object id(s) this related row belongs to BEFORE field
-            // filtering so the destination key is still available, then re-stamp the
-            // (possibly filtered) feature so grouping can bucket by origin object id.
-            // The read path injects the object id under the canonical key, whichever spelling
-            // the relationship uses.
-            var destinationKeyAttribute = destinationKeyIsObjectId
-                ? DatabaseSchema.ObjectIdColumn
-                : destinationForeignKeyField;
+            var destinationKeyText = reader.IsDBNull(3) ? null : reader.GetString(3);
 
             long[]? originObjectIds = null;
-            if (feature.Attributes.TryGetValue(destinationKeyAttribute, out var destinationKeyValue) &&
-                TryNormalizeForeignKeyValue(destinationKeyValue, out var normalizedKey) &&
-                originObjectIdsByForeignKey.TryGetValue(normalizedKey, out var matchedOriginIds))
+            if (!string.IsNullOrEmpty(destinationKeyText) &&
+                originObjectIdsByForeignKey.TryGetValue(destinationKeyText, out var matchedOriginIds))
             {
                 originObjectIds = matchedOriginIds.ToArray();
             }
@@ -340,37 +341,6 @@ internal sealed partial class FeatureDataAccess
                 .Where(parsed => parsed.Accepted)
                 .Select(parsed => parsed.ObjectId),
         ];
-    }
-
-    private static bool TryNormalizeForeignKeyValue(object? value, out string normalized)
-    {
-        switch (value)
-        {
-            case null:
-                normalized = string.Empty;
-                return false;
-            case string s:
-                normalized = s;
-                return !string.IsNullOrEmpty(s);
-            case long l:
-                normalized = l.ToString(CultureInfo.InvariantCulture);
-                return true;
-            case int i:
-                normalized = i.ToString(CultureInfo.InvariantCulture);
-                return true;
-            case short sh:
-                normalized = sh.ToString(CultureInfo.InvariantCulture);
-                return true;
-            case byte b:
-                normalized = b.ToString(CultureInfo.InvariantCulture);
-                return true;
-            case IFormattable formattable:
-                normalized = formattable.ToString(null, CultureInfo.InvariantCulture);
-                return !string.IsNullOrEmpty(normalized);
-            default:
-                normalized = value.ToString() ?? string.Empty;
-                return !string.IsNullOrEmpty(normalized);
-        }
     }
 
     private static int ResolveRelatedLayerId(RelatedQuery query)
