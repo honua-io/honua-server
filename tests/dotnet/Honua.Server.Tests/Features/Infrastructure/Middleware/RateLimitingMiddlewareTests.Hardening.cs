@@ -1,18 +1,18 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.RateLimiting.Abstractions;
 using Honua.Core.Features.RateLimiting.Domain;
 using Honua.Infrastructure.RateLimiting;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -96,7 +96,7 @@ public sealed partial class RateLimitingMiddlewareTests
         var dataSource = NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Database=test;Username=test");
         await dataSource.DisposeAsync();
         var store = new PostgresRateLimitCounterStore(new JobStoreDatabase(dataSource));
-        var logger = new RecordingLogger<RateLimitingMiddleware>();
+        using var logCapture = new ErrorLogCapture();
         var middleware = new RateLimitingMiddleware(
             next: context =>
             {
@@ -107,7 +107,7 @@ public sealed partial class RateLimitingMiddlewareTests
             {
                 PolicyStore = Substitute.For<IRateLimitPolicyStore>(),
                 Options = Options.Create(new RateLimitingOptions { Enabled = true, GlobalRequestsPerMinute = 10 }),
-                Logger = logger,
+                Logger = logCapture.CreateLogger<RateLimitingMiddleware>(),
                 TimeProvider = new FrozenTimeProvider(new DateTimeOffset(2026, 11, 24, 12, 0, 10, TimeSpan.Zero)),
                 PostgresCounterStore = store,
             });
@@ -116,9 +116,9 @@ public sealed partial class RateLimitingMiddlewareTests
         await middleware.InvokeAsync(context);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
-        logger.Messages.Should().ContainSingle();
-        logger.Messages.Single().Should().NotContainEquivalentOf("allowing request");
-        logger.Messages.Single().Should().Contain("503");
+        logCapture.Diagnostics.Should().NotBeNullOrWhiteSpace();
+        logCapture.Diagnostics.Should().NotContainEquivalentOf("allowing request");
+        logCapture.Diagnostics.Should().Contain("503");
     }
 
     [UnitTheory]
@@ -152,6 +152,58 @@ public sealed partial class RateLimitingMiddlewareTests
         var result = validator.Validate(name: null, options);
 
         result.Failed.Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("GET", "/ogc/services/demo/wms?service=WMS&request=GetMap")]
+    [InlineData("GET", "/ogc/services/demo/wcs?service=WCS&request=GetCoverage")]
+    [InlineData("GET", "/rest/services/demo/ImageServer/exportImage")]
+    [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryTopFeatures")]
+    [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryDateBins")]
+    [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryBins")]
+    [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryH3")]
+    public async Task InvokeAsync_OgcWmsWcsAndExtendedComputeRoutes_EnforceQueryCategoryLimit(
+        string method, string pathAndQuery)
+    {
+        var middleware = CreateIsolatedMiddleware(new RateLimitingOptions
+        {
+            Enabled = true,
+            GlobalRequestsPerMinute = 1000,
+            MetadataRequestsPerMinute = 100,
+            QueryRequestsPerMinute = 1,
+        });
+
+        var first = await InvokeCategoryContextAsync(middleware, method, pathAndQuery);
+        var second = await InvokeCategoryContextAsync(middleware, method, pathAndQuery);
+
+        first.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        second.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
+        second.Response.Body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(second.Response.Body);
+        document.RootElement.GetProperty("detail").GetString().Should().Contain("QueryRequestsPerMinute");
+    }
+
+    [UnitTheory]
+    [InlineData("/ogc/services/demo/wms?service=WMS&request=GetCapabilities")]
+    [InlineData("/ogc/services/demo/wcs?service=WCS&request=GetCapabilities")]
+    public async Task InvokeAsync_OgcGetCapabilities_EnforcesMetadataCategoryLimit(string pathAndQuery)
+    {
+        var middleware = CreateIsolatedMiddleware(new RateLimitingOptions
+        {
+            Enabled = true,
+            GlobalRequestsPerMinute = 1000,
+            MetadataRequestsPerMinute = 1,
+            QueryRequestsPerMinute = 100,
+        });
+
+        var first = await InvokeCategoryContextAsync(middleware, "GET", pathAndQuery);
+        var second = await InvokeCategoryContextAsync(middleware, "GET", pathAndQuery);
+
+        first.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        second.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
+        second.Response.Body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(second.Response.Body);
+        document.RootElement.GetProperty("detail").GetString().Should().Contain("MetadataRequestsPerMinute");
     }
 
     private static RateLimitingMiddleware CreateIsolatedMiddleware(RateLimitingOptions options, Action? onNext = null)
@@ -191,23 +243,6 @@ public sealed partial class RateLimitingMiddlewareTests
 
         await middleware.InvokeAsync(context);
         return context;
-    }
-
-    private sealed class RecordingLogger<T> : ILogger<T>
-    {
-        public ConcurrentQueue<string> Messages { get; } = new();
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Messages.Enqueue(formatter(state, exception));
     }
 
     private sealed class FrozenTimeProvider(DateTimeOffset utcNow) : TimeProvider
