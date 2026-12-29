@@ -103,7 +103,7 @@ each page. Some entitlement keys are deliberately not published here at all.
 | [Terrain-RGB Tiles](raster.terrain-rgb.md) | Raster | Community | ga |
 | [Network Routing](routing.solve.md) | Routing | Pro | ga |
 | [CityGML/BIM Scene Ingest](scene.bim-ingest.md) | Scene | Enterprise | **experimental** |
-| [Scene Catalog](scene.catalog.md) | Scene | Community | **experimental** |
+| [Scene Catalog](scene.catalog.md) | Scene | Community | **deferred** |
 | [Point Cloud Scene Ingest](scene.pointcloud-ingest.md) | Scene | Enterprise | **experimental** |
 | [OGC API - 3D GeoVolumes](serve.3d-geovolumes.md) | Serve | Community | **experimental** |
 | [3D Tiles Scene Serving](serve.3d-tiles-scene.md) | Serve | Community | **experimental** |
