@@ -5,14 +5,19 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin;
+using Honua.Server.Features.Console;
 
 namespace Honua.Server.Features.Operations;
 
 // Reads the live resource behind a paired admin *.get/*.set operation so proposal review shows current beside new values.
 internal static class AdminOperationCurrentSettingsReader
 {
+    private static readonly TimeSpan SessionLoopbackCredentialLifetime = TimeSpan.FromMinutes(1);
+
     private sealed record EnrichmentTarget
     {
         public required AdminApiOperationCatalog.Definition GetDefinition { get; init; }
@@ -26,10 +31,16 @@ internal static class AdminOperationCurrentSettingsReader
         public required IHttpClientFactory HttpClientFactory { get; init; }
     }
 
-    private sealed record CurrentSettingsFetch(
-        IHttpClientFactory HttpClientFactory,
-        HttpContext Context,
-        string RelativePath);
+    private sealed record CurrentSettingsFetch
+    {
+        public required IHttpClientFactory HttpClientFactory { get; init; }
+
+        public required HttpContext Context { get; init; }
+
+        public required OperationProposal Proposal { get; init; }
+
+        public required string RelativePath { get; init; }
+    }
 
     public static async Task<IReadOnlyList<string>> EnrichDiffAsync(
         OperationProposal proposal,
@@ -46,22 +57,27 @@ internal static class AdminOperationCurrentSettingsReader
         }
 
         var currentValues = await FetchCurrentValuesAsync(
-                new CurrentSettingsFetch(target.HttpClientFactory, context, target.BoundPath),
+                new CurrentSettingsFetch
+                {
+                    HttpClientFactory = target.HttpClientFactory,
+                    Context = context,
+                    Proposal = proposal,
+                    RelativePath = target.BoundPath,
+                },
                 context.RequestAborted)
             .ConfigureAwait(false);
-        if (currentValues is null)
-        {
-            return storedDiff;
-        }
 
         var headerLines = ExtractHeaderLines(storedDiff);
         var settingsRequest = StripRouteTokens(target.Request, target.GetDefinition.Path);
+        var changeContext = currentValues is not null
+            ? new AdminOperationChangeContext { CurrentValues = currentValues }
+            : new AdminOperationChangeContext { CurrentValuesUnavailable = true };
         var comparisonLines = AdminOperationChangeComparison.BuildLines(
             new AdminOperationChangeComparisonRequest
             {
                 Descriptor = target.SetDescriptor,
                 Request = settingsRequest,
-                Context = new AdminOperationChangeContext { CurrentValues = currentValues },
+                Context = changeContext,
                 FormatValue = AdminOperationReview.DisplayValue,
             });
         return [.. headerLines, .. comparisonLines];
@@ -238,6 +254,7 @@ internal static class AdminOperationCurrentSettingsReader
             : Uri.UriSchemeHttps;
         var uri = new UriBuilder(scheme, IPAddress.Loopback.ToString(), fetch.Context.Connection.LocalPort, "/api/v1/admin" + fetch.RelativePath).Uri;
         using var message = CreateGetMessage(uri, fetch.Context);
+        var minted = await TryAttachSessionLoopbackCredentialAsync(message, fetch, cancellationToken).ConfigureAwait(false);
 
         try
         {
@@ -257,7 +274,55 @@ internal static class AdminOperationCurrentSettingsReader
         {
             return null;
         }
+        finally
+        {
+            if (minted is not null)
+            {
+                await ApprovedOperationCredentialRevocation.RevokeAsync(minted.Value.Store, minted.Value.CredentialId)
+                    .ConfigureAwait(false);
+            }
+        }
     }
+
+    private static async Task<(IAdminApiKeyStore Store, Guid CredentialId)?> TryAttachSessionLoopbackCredentialAsync(
+        HttpRequestMessage message,
+        CurrentSettingsFetch fetch,
+        CancellationToken cancellationToken)
+    {
+        if (HasExplicitCredentialHeader(fetch.Context)
+            || !HasBrowserSessionCookie(fetch.Context)
+            || fetch.Context.RequestServices.GetService<IAdminApiKeyStore>() is not { } apiKeyStore)
+        {
+            return null;
+        }
+
+        var clock = fetch.Context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+        var tenantId = fetch.Proposal.TenantId
+            ?? fetch.Context.RequestServices.GetService<ITenantContext>()?.TenantId;
+        var createdBy = ConsolePrincipal.ResolveActorId(fetch.Context.User);
+        var issued = await apiKeyStore.CreateAsync(
+            $"proposal-review:{fetch.Proposal.ProposalId}",
+            AdminApiKeyPermission.CreateApprovedOperationGrants(HttpMethod.Get.Method, message.RequestUri!.AbsolutePath, tenantId),
+            clock.GetUtcNow().Add(SessionLoopbackCredentialLifetime),
+            createdBy,
+            cancellationToken).ConfigureAwait(false);
+        message.Headers.TryAddWithoutValidation("X-API-Key", issued.Key);
+        message.Headers.Remove("X-Honua-Tenant");
+        if (!string.IsNullOrWhiteSpace(tenantId))
+        {
+            message.Headers.TryAddWithoutValidation("X-Honua-Tenant", tenantId);
+        }
+
+        return (apiKeyStore, issued.Record.Id);
+    }
+
+    private static bool HasExplicitCredentialHeader(HttpContext context)
+        => context.Request.Headers.Authorization is { Count: > 0 }
+           || (context.Request.Headers.TryGetValue("X-API-Key", out var apiKey) && !string.IsNullOrWhiteSpace(apiKey));
+
+    private static bool HasBrowserSessionCookie(HttpContext context)
+        => context.Request.Cookies.TryGetValue(AdminAuthSessionStore.AuthSessionCookieName, out var sessionId)
+           && !string.IsNullOrWhiteSpace(sessionId);
 
     private static HttpRequestMessage CreateGetMessage(Uri uri, HttpContext context)
     {
