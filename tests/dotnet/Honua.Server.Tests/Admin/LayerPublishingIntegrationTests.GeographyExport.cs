@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
@@ -67,6 +68,83 @@ public sealed partial class LayerPublishingIntegrationTests
         {
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{geographyTable};");
         }
+    }
+
+    [IntegrationTheory]
+    [InlineData(4674, -47.8825, -15.7942)]
+    [InlineData(4267, -105.0, 40.0)]
+    [Operation(Operations.Create)]
+    [Operation(Operations.Query)]
+    [Protocol(TestProtocols.Admin, TestProtocols.Wfs20)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("GET /wfs")]
+    public async Task PublishLayer_NonWgs84GeographicSrid_RecordsGeographicAndFiltersDWithinInMeters(
+        int srid, double lon, double lat)
+    {
+        var table = $"geog_srid_{srid}_{Guid.NewGuid():N}";
+        var layerName = $"GeoLayer_{srid}_{Guid.NewGuid():N}";
+        await SeedGeographicSridPointsAsync(table, srid, (lon, lat));
+        try
+        {
+            var layer = await PublishLayerAsync(new PublishLayerRequest
+            {
+                Schema = _schema,
+                Table = table,
+                LayerName = layerName,
+                ServiceName = _serviceName,
+                PrimaryKey = "id",
+                GeometryColumn = "geom",
+                GeometryType = "Point",
+                Srid = srid,
+                Fields = ["id", "name"],
+                Enabled = true
+            });
+            TrackPublishedLayer(layer);
+
+            var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+            var binding = graph.StorageBindings.Single(candidate => candidate.StorageLayerId == layer.StorageLayerId);
+            var resource = graph.Resources.Single(candidate => candidate.Metadata.Id == binding.ResourceId);
+            resource.Spatial!.SpatialReference!.IsGeographic.Should().BeTrue();
+            resource.Spatial.StorageCrs!.IsGeographic.Should().BeTrue();
+
+            await AssertWfsDWithinMetersMatchesNearAsync(layerName, lon, lat);
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table};");
+        }
+    }
+
+    private Task SeedGeographicSridPointsAsync(string table, int srid, (double Lon, double Lat) origin)
+        => _fixture.Postgres.ExecuteDdlUnderLockAsync(string.Create(
+            CultureInfo.InvariantCulture,
+            $"""
+            CREATE TABLE public.{table} (
+                id integer PRIMARY KEY,
+                name text NOT NULL,
+                geom geometry(Point, {srid}) NOT NULL
+            );
+            INSERT INTO public.{table} (id, name, geom)
+            VALUES
+                (1, 'Near', ST_SetSRID(ST_MakePoint({origin.Lon}, {origin.Lat}), {srid})),
+                (2, 'Far', ST_SetSRID(ST_MakePoint({origin.Lon + 1.0}, {origin.Lat}), {srid}));
+            """));
+
+    private async Task AssertWfsDWithinMetersMatchesNearAsync(string layerName, double lon, double lat)
+    {
+        var filterXml = string.Create(
+            CultureInfo.InvariantCulture,
+            $"<fes:Filter xmlns:fes=\"http://www.opengis.net/fes/2.0\" xmlns:gml=\"http://www.opengis.net/gml/3.2\"><fes:DWithin><fes:ValueReference>geom</fes:ValueReference><gml:Point srsName=\"urn:ogc:def:crs:OGC::CRS84\"><gml:pos>{lon} {lat}</gml:pos></gml:Point><fes:Distance uom=\"m\">1000</fes:Distance></fes:DWithin></fes:Filter>");
+        var wfsUrl = $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={_serviceName}:{layerName}&OUTPUTFORMAT=application/json&FILTER={Uri.EscapeDataString(filterXml)}";
+        using var response = await _client.GetAsync(wfsUrl);
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+
+        using var document = JsonDocument.Parse(payload);
+        var names = document.RootElement.GetProperty("features").EnumerateArray()
+            .Select(static feature => feature.GetProperty("properties").GetProperty("name").GetString()!)
+            .ToArray();
+        names.Should().Equal(["Near"]);
     }
 
     private Task CreateGeographyTableAsync(string tableName)
