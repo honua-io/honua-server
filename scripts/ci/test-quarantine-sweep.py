@@ -480,13 +480,19 @@ class CheckpointTests(unittest.TestCase):
             sweep.inventory('actions/artifacts', 'artifacts')
 
     def test_inventory_full_last_page_requires_empty_terminal_page(self):
+        lock = threading.Lock()
+        pages = []
+
         def page(path):
             number = int(path.rsplit('=', 1)[1])
+            with lock:
+                pages.append(number)
             return dict(total_count=200, artifacts=[dict(id=i) for i in range((number - 1) * 100, min(number * 100, 200))])
 
-        with patch.object(sweep, 'api', side_effect=page) as read:
+        with patch.object(sweep, 'api', side_effect=page):
             self.assertEqual(list(range(200)), [item['id'] for item in sweep.inventory('actions/artifacts', 'artifacts')])
-        self.assertEqual(3, read.call_count)
+        self.assertEqual(3, len(pages))
+        self.assertEqual({1, 2, 3}, set(pages))
 
     def test_inventory_growth_beyond_capacity_in_later_page_fails_closed(self):
         def page(path):
@@ -499,14 +505,20 @@ class CheckpointTests(unittest.TestCase):
 
     def test_inventory_accepts_retained_repository_volume(self):
         count = 75855
+        lock = threading.Lock()
+        pages = []
+
         def page(path):
             number = int(path.rsplit('=', 1)[1])
+            with lock:
+                pages.append(number)
             start = (number - 1) * 100
             return dict(total_count=count, artifacts=[dict(id=i) for i in range(start, min(start + 100, count))])
-        with patch.object(sweep, 'api', side_effect=page) as read:
+        with patch.object(sweep, 'api', side_effect=page):
             items = sweep.inventory('actions/artifacts', 'artifacts')
         self.assertEqual(count, len(items))
-        self.assertEqual(759, read.call_count)
+        self.assertEqual(759, len(pages))
+        self.assertEqual(set(range(1, 760)), set(pages))
         self.assertEqual(set(range(count)), {item['id'] for item in items})
 
     def test_archive_rejects_traversal_symlinks_and_expansion_overflow(self):
