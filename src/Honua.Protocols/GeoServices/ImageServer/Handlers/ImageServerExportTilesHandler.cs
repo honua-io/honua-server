@@ -579,7 +579,7 @@ internal sealed class ImageServerExportTilesHandler
 
         var package = ExportTilesRequestParser.ResolveExportTilesPackage(
             ImageServerRequestValues.GetString(values, "tilePackage"),
-            ImageServerRequestValues.GetString(values, "storageFormat"),
+            ResolveEstimateStorageFormat(values, request.FormatMode),
             request.FormatMode);
         if (package.Error is not null)
         {
@@ -710,6 +710,21 @@ internal sealed class ImageServerExportTilesHandler
     // -----------------------------------------------------------------------
 
     private const string CompactV2StorageMode = "esriMapCacheStorageModeCompactV2";
+
+    private string? ResolveEstimateStorageFormat(
+        IReadOnlyDictionary<string, StringValues> values,
+        ExportTilesFormatMode mode)
+    {
+        var storageFormat = ImageServerRequestValues.GetString(values, "storageFormat");
+        if (mode != ExportTilesFormatMode.Estimate || _tileExportJobService is null || !IsCompactV2Requested(values))
+        {
+            return storageFormat;
+        }
+
+        return storageFormat?.Trim().ToLowerInvariant() is "tpkx" or "compact" or "compactv2"
+            ? storageFormat
+            : "tpkx";
+    }
 
     private static bool IsCompactV2Requested(IReadOnlyDictionary<string, StringValues> values)
     {
