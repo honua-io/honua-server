@@ -760,18 +760,20 @@ internal static partial class ExpressionEvaluator
 
     private static bool CompareNotEqual(object? a, object? b) => !CompareEqual(a, b);
 
-    private static bool CompareLessThan(object? a, object? b)
-    {
-        var af = ConvertToFloat(a, 0f);
-        var bf = ConvertToFloat(b, 0f);
-        return af < bf;
-    }
+    private static bool CompareLessThan(object? a, object? b) =>
+        TryConvertToComparableDouble(a, out var left) && TryConvertToComparableDouble(b, out var right) && left < right;
 
-    private static bool CompareGreaterThan(object? a, object? b) => CompareLessThan(b, a);
+    private static bool CompareGreaterThan(object? a, object? b) =>
+        TryConvertToComparableDouble(a, out var left) && TryConvertToComparableDouble(b, out var right) && left > right;
 
-    private static bool CompareLessThanOrEqual(object? a, object? b) => !CompareGreaterThan(a, b);
+    private static bool CompareLessThanOrEqual(object? a, object? b) =>
+        TryConvertToComparableDouble(a, out var left) && TryConvertToComparableDouble(b, out var right) && left <= right;
 
-    private static bool CompareGreaterThanOrEqual(object? a, object? b) => !CompareLessThan(a, b);
+    private static bool CompareGreaterThanOrEqual(object? a, object? b) =>
+        TryConvertToComparableDouble(a, out var left) && TryConvertToComparableDouble(b, out var right) && left >= right;
+
+    private static bool TryConvertToComparableDouble(object? value, out double result) =>
+        TryConvertToDouble(value, out result) && !double.IsNaN(result);
 
     private static bool IsTruthy(object? value) => value switch
     {
@@ -1019,16 +1021,31 @@ internal static partial class ExpressionEvaluator
     internal static float ConvertToFloat(object? value, float defaultValue) =>
         TryConvertToFloat(value, out var result) ? result : defaultValue;
 
-    private static double ConvertToDouble(object? value, double defaultValue) => value switch
+    private static double ConvertToDouble(object? value, double defaultValue) =>
+        TryConvertToDouble(value, out var result) ? result : defaultValue;
+
+    private static bool TryConvertToDouble(object? value, out double result)
     {
-        double d => d,
-        float f => f,
-        int i => i,
-        long lng => lng,
-        decimal dec => (double)dec,
-        string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
-        _ => defaultValue
-    };
+        double? converted = value switch
+        {
+            double d => d,
+            float f => f,
+            int i => i,
+            long lng => lng,
+            short s => s,
+            byte b => b,
+            sbyte sb => sb,
+            ushort us => us,
+            uint ui => ui,
+            ulong ul => ul,
+            decimal dec => (double)dec,
+            string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
+            _ => null
+        };
+
+        result = converted ?? 0d;
+        return converted.HasValue;
+    }
 
     private static bool TryConvertToFloat(object? value, out float result)
     {

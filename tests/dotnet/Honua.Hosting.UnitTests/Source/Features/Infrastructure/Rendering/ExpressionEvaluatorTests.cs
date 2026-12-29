@@ -1042,4 +1042,71 @@ public class ExpressionEvaluatorTests
         ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["any", ["get", "count"], false]"""), props, _noZoom)
             .Should().Be(true);
     }
+
+    public static TheoryData<string, object?, double> NonComparableOrderedCases => new()
+    {
+        { "<", null, 1000.0 },
+        { "<=", null, 0.0 },
+        { ">", null, -1000.0 },
+        { ">=", null, 0.0 },
+        { "<", "N/A", 1000.0 },
+        { "<=", "N/A", 0.0 },
+        { ">", "N/A", -1000.0 },
+        { ">=", "N/A", 0.0 },
+        { "<", double.NaN, 1000.0 },
+        { "<=", double.NaN, 1000.0 },
+        { ">", double.NaN, -1000.0 },
+        { ">=", double.NaN, -1000.0 },
+        { "<=", float.NaN, 0.0 },
+        { ">=", float.NaN, 0.0 },
+        { "<=", "NaN", 0.0 },
+        { ">=", "NaN", 0.0 }
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(NonComparableOrderedCases))]
+    public void Evaluate_OrderedComparisons_WithNullNonNumericOrNaN_ReturnFalse(
+        string op, object? value, double rhs)
+    {
+        var expr = MapLibreExpressionParser.Parse(
+            $$"""["{{op}}", ["get", "population"], {{rhs.ToString(CultureInfo.InvariantCulture)}}]""");
+        var props = Props(("population", value));
+
+        ExpressionEvaluator.Evaluate(expr, props, _noZoom).Should().Be(false);
+    }
+
+    [UnitTest]
+    public void Evaluate_OrderedComparisons_LargeIntegersAndDoubles_PreserveDoublePrecision()
+    {
+        var longProps = Props(("a", 16_777_216L), ("b", 16_777_217L));
+
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["<", ["get", "a"], ["get", "b"]]"""), longProps, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["<=", ["get", "a"], ["get", "b"]]"""), longProps, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""[">", ["get", "b"], ["get", "a"]]"""), longProps, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""[">=", ["get", "b"], ["get", "a"]]"""), longProps, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["<=", ["get", "b"], ["get", "a"]]"""), longProps, _noZoom)
+            .Should().Be(false);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""[">=", ["get", "a"], ["get", "b"]]"""), longProps, _noZoom)
+            .Should().Be(false);
+
+        var doubleProps = Props(("a", 100_000_000.0), ("b", 100_000_001.0));
+
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["<", ["get", "a"], ["get", "b"]]"""), doubleProps, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""[">", ["get", "b"], ["get", "a"]]"""), doubleProps, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["<=", ["get", "b"], ["get", "a"]]"""), doubleProps, _noZoom)
+            .Should().Be(false);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""[">=", ["get", "a"], ["get", "b"]]"""), doubleProps, _noZoom)
+            .Should().Be(false);
+
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["<=", 5, 5]"""), _emptyProps, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""[">=", 5, 5]"""), _emptyProps, _noZoom)
+            .Should().Be(true);
+    }
 }
