@@ -429,6 +429,25 @@ public class ImageServerMetadataHandlerTests
         jsonResult.Value!.SpatialReference.Wkid.Should().Be(4326);
     }
 
+    [UnitTheory]
+    [Operation(Operations.GetServiceInfo)]
+    [InlineData("1BB", "U1")]
+    [InlineData("2BUI", "U2")]
+    [InlineData("4BUI", "U4")]
+    public async Task GetServiceInfoAsync_SubBytePixelTypes_MapToCanonicalEsriPixelType(string storedPixelType, string expectedEsriType)
+    {
+        var raster = CreateTestRasterInfo() with { PixelType = storedPixelType };
+        _rasterStore.ListRastersAsync(1, Arg.Any<CancellationToken>()).Returns([raster]);
+        _rasterStore.GetStatisticsAsync(1, 100, null, Arg.Any<RasterIdentifyRendering?>(), Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<RasterStatistics>());
+
+        var context = CreateImageServerContext();
+        var result = await _handler.GetServiceInfoAsync(context, 1);
+
+        var jsonResult = result.Should().BeOfType<JsonHttpResult<ImageServerServiceInfo>>().Which;
+        jsonResult.Value!.PixelType.Should().Be(expectedEsriType);
+    }
+
     [UnitTest]
     [Operation(Operations.GetServiceInfo)]
     public async Task GetServiceInfoAsync_TileMetadataDisabled_OmitsTileInfoAndCache()
