@@ -229,7 +229,7 @@ internal sealed partial class ODataBatchOperationHandler(
             }
 
             var reader = new MultipartReader(boundary, request.Body);
-            var parsedRequests = new List<ParsedMultipartRequest>();
+            var parsedRequests = new List<ODataBatchRequestItem>();
             var atomicitySequence = 1;
 
             MultipartSection? section;
@@ -249,7 +249,7 @@ internal sealed partial class ODataBatchOperationHandler(
                         return (null, parse.Error);
                     }
 
-                    parsedRequests.Add(parse.Request.Value);
+                    parsedRequests.Add(parse.Request);
                     continue;
                 }
 
@@ -292,25 +292,21 @@ internal sealed partial class ODataBatchOperationHandler(
         }
     }
 
-    private readonly record struct ParsedMultipartRequest(
-        ODataBatchRequestItem Request,
-        bool HasExplicitContentId);
-
     private static ImmutableArray<ODataBatchRequestItem> AssignMultipartRequestIds(
-        List<ParsedMultipartRequest> parsedRequests)
+        List<ODataBatchRequestItem> parsedRequests)
     {
         var usedIds = parsedRequests
-            .Where(static item => item.HasExplicitContentId)
-            .Select(static item => item.Request.Id)
+            .Where(static item => !string.IsNullOrEmpty(item.Id))
+            .Select(static item => item.Id)
             .ToHashSet(StringComparer.Ordinal);
         var builder = ImmutableArray.CreateBuilder<ODataBatchRequestItem>(parsedRequests.Count);
         var nextSequence = 1;
 
         foreach (var item in parsedRequests)
         {
-            if (item.HasExplicitContentId)
+            if (!string.IsNullOrEmpty(item.Id))
             {
-                builder.Add(item.Request);
+                builder.Add(item);
                 continue;
             }
 
@@ -322,13 +318,13 @@ internal sealed partial class ODataBatchOperationHandler(
             }
             while (!usedIds.Add(candidate));
 
-            builder.Add(item.Request with { Id = candidate });
+            builder.Add(item with { Id = candidate });
         }
 
         return builder.MoveToImmutable();
     }
 
-    private async Task<(List<ParsedMultipartRequest>? Requests, string? Error)> ParseChangesetSectionAsync(
+    private async Task<(List<ODataBatchRequestItem>? Requests, string? Error)> ParseChangesetSectionAsync(
         MultipartSection section,
         string atomicityGroup,
         int existingRequestCount,
@@ -349,7 +345,7 @@ internal sealed partial class ODataBatchOperationHandler(
             }
 
             var reader = new MultipartReader(boundary, section.Body);
-            var requests = new List<ParsedMultipartRequest>();
+            var requests = new List<ODataBatchRequestItem>();
 
             MultipartSection? changesetSection;
             while ((changesetSection = await reader.ReadNextSectionAsync(cancellationToken)) != null)
@@ -371,7 +367,7 @@ internal sealed partial class ODataBatchOperationHandler(
                     return (null, parse.Error);
                 }
 
-                requests.Add(parse.Request.Value);
+                requests.Add(parse.Request);
             }
 
             return (requests, null);
@@ -387,7 +383,7 @@ internal sealed partial class ODataBatchOperationHandler(
         }
     }
 
-    private static async Task<(ParsedMultipartRequest? Request, string? Error)> ParseApplicationHttpSectionAsync(
+    private static async Task<(ODataBatchRequestItem? Request, string? Error)> ParseApplicationHttpSectionAsync(
         MultipartSection section,
         string? atomicityGroup,
         CancellationToken cancellationToken)
@@ -456,7 +452,6 @@ internal sealed partial class ODataBatchOperationHandler(
         }
 
         var requestId = string.Empty;
-        var hasExplicitContentId = false;
         if (section.Headers != null &&
             section.Headers.TryGetValue("Content-ID", out var contentIdValues))
         {
@@ -469,21 +464,18 @@ internal sealed partial class ODataBatchOperationHandler(
             if (!string.IsNullOrWhiteSpace(contentId))
             {
                 requestId = contentId;
-                hasExplicitContentId = true;
             }
         }
 
-        return (new ParsedMultipartRequest(
-            new ODataBatchRequestItem
-            {
-                Id = requestId,
-                Method = method,
-                Url = url,
-                Headers = headers.Count > 0 ? headers : null,
-                Body = body,
-                AtomicityGroup = atomicityGroup
-            },
-            hasExplicitContentId), null);
+        return (new ODataBatchRequestItem
+        {
+            Id = requestId,
+            Method = method,
+            Url = url,
+            Headers = headers.Count > 0 ? headers : null,
+            Body = body,
+            AtomicityGroup = atomicityGroup
+        }, null);
     }
 
     private static bool TryValidateBatchOperationCount(int requestCount, out string? error)

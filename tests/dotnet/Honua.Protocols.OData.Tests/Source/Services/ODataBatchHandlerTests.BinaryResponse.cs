@@ -42,39 +42,30 @@ public sealed partial class ODataBatchHandlerTests
     {
         var featureReader = Substitute.For<IFeatureReader>();
         var featureWriter = Substitute.For<IFeatureWriter>();
-        var feature = CreateFeature(1, "Alpha");
         featureReader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult(QueryResult<Feature>.Create(1, ImmutableArray.Create(feature))));
+            .Returns(Task.FromResult(QueryResult<Feature>.Create(1, ImmutableArray.Create(CreateFeature(1, "Alpha")))));
 
-        var context = CreateDispatchContext(featureReader, featureWriter);
-        var sut = CreateSut(featureReader, featureWriter);
-
-        var response = await sut.ProcessBatchAsync(
-            context,
+        var response = await CreateSut(featureReader, featureWriter).ProcessBatchAsync(
+            CreateDispatchContext(featureReader, featureWriter),
             new ODataBatchRequest
             {
-                Requests =
-                [
-                    new ODataBatchRequestItem
-                    {
-                        Id = "pq-1",
-                        Method = "GET",
-                        Url = "Layers(1)/Features?$format=parquet"
-                    }
-                ]
+                Requests = [new ODataBatchRequestItem { Id = "pq-1", Method = "GET", Url = "Layers(1)/Features?$format=parquet" }]
             },
             "https://example.test",
             CancellationToken.None);
 
+        AssertGeoParquetBatchResponse(response);
+    }
+
+    private static void AssertGeoParquetBatchResponse(ODataBatchResponse response)
+    {
         response.Responses.Should().ContainSingle();
         var item = response.Responses[0];
         item.Status.Should().Be(StatusCodes.Status200OK);
         item.Headers.Should().NotBeNull();
-        item.Headers!.Should().ContainKey("Content-Type");
-        item.Headers["Content-Type"].Should().Be(ODataUtilityService.ParquetContentType);
+        item.Headers!["Content-Type"].Should().Be(ODataUtilityService.ParquetContentType);
 
-        var encodedBody = item.Body.Should().BeOfType<string>().Subject;
-        var decodedBytes = Convert.FromBase64String(encodedBody);
+        var decodedBytes = Convert.FromBase64String(item.Body.Should().BeOfType<string>().Subject);
         decodedBytes.Length.Should().BeGreaterThan(8);
         Encoding.ASCII.GetString(decodedBytes[..4]).Should().Be("PAR1");
         Encoding.ASCII.GetString(decodedBytes[^4..]).Should().Be("PAR1");

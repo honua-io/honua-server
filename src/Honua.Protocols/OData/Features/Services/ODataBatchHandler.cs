@@ -271,17 +271,24 @@ internal sealed partial class ODataBatchHandler
     private async Task<ODataBatchResponseItem> ProcessOrderedRequestAsync(
         BatchRun run, ODataBatchRequestItem request, CancellationToken cancellationToken)
     {
-        if (request.If.HasValue && request.If.Value.ValueKind is not (System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined))
+        var (resolvedRequest, errorResponse) = ValidateOrderedRequest(run, request);
+        if (errorResponse is not null)
         {
             run.ResolvedRequests.Add(request);
-            return CreateErrorResponse(
-                request.Id,
-                400,
-                "InvalidRequest",
-                "Conditional 'if' members in batch requests are not supported.") with
-            {
-                ResolvedRequest = request
-            };
+            return errorResponse with { ResolvedRequest = request };
+        }
+
+        run.ResolvedRequests.Add(resolvedRequest);
+        var response = await ProcessSingleRequestAsync(run.Context, resolvedRequest, run.BaseUrl, cancellationToken);
+        return response with { ResolvedRequest = resolvedRequest };
+    }
+
+    private static (ODataBatchRequestItem Resolved, ODataBatchResponseItem? Error) ValidateOrderedRequest(
+        BatchRun run, ODataBatchRequestItem request)
+    {
+        if (request.If.HasValue && request.If.Value.ValueKind is not (System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined))
+        {
+            return (request, CreateErrorResponse(request.Id, 400, "InvalidRequest", "Conditional 'if' members in batch requests are not supported."));
         }
 
         var failedDependency = request.DependsOn?.FirstOrDefault(dependency =>
@@ -289,33 +296,15 @@ internal sealed partial class ODataBatchHandler
             || (run.GroupSucceeded.TryGetValue(dependency, out var succeeded) && !succeeded));
         if (!string.IsNullOrWhiteSpace(failedDependency))
         {
-            run.ResolvedRequests.Add(request);
-            return CreateErrorResponse(
-                request.Id,
-                424,
-                "DependencyFailed",
-                $"Request depends on failed request id '{failedDependency}'.") with
-            {
-                ResolvedRequest = request
-            };
+            return (request, CreateErrorResponse(request.Id, 424, "DependencyFailed", $"Request depends on failed request id '{failedDependency}'."));
         }
 
         if (!TryResolveContentIdReferences(request, run.ResponsesById, out var resolvedRequest, out var resolutionError))
         {
-            run.ResolvedRequests.Add(request);
-            return CreateErrorResponse(
-                request.Id,
-                400,
-                "InvalidRequest",
-                resolutionError ?? "Invalid Content-ID reference.") with
-            {
-                ResolvedRequest = request
-            };
+            return (request, CreateErrorResponse(request.Id, 400, "InvalidRequest", resolutionError ?? "Invalid Content-ID reference."));
         }
 
-        run.ResolvedRequests.Add(resolvedRequest);
-        var response = await ProcessSingleRequestAsync(run.Context, resolvedRequest, run.BaseUrl, cancellationToken);
-        return response with { ResolvedRequest = resolvedRequest };
+        return (resolvedRequest, null);
     }
 
     private static partial class Log
