@@ -198,6 +198,7 @@ internal sealed partial class GeoServerImportService
             });
 
         var rowsNote = DescribeRows(copyOutcome, target, publishTable);
+        var freshCopyRequest = copyOutcome?.Status == MigrationFeatureCopyStatus.Copied ? copyRequest : null;
         try
         {
             var publishedLayer = await _layerPublishingService.PublishLayerAsync(
@@ -235,15 +236,13 @@ internal sealed partial class GeoServerImportService
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.Validation)
         {
-            if (copyRequest is not null && copyOutcome?.Status == MigrationFeatureCopyStatus.Copied)
-            {
-                await DiscardUnpublishedCopyAsync(step, copyRequest, cancellationToken).ConfigureAwait(false);
-            }
-
+            await DiscardFreshCopyIfNeededAsync(step, freshCopyRequest, cancellationToken).ConfigureAwait(false);
             return CreateUnpublishedLayerResult(step, DescribeRefusedTable($"{publishSchema}.{publishTable}", copyOutcome, ex.Message));
         }
-        catch (LayerPublishingException)
+        catch (LayerPublishingException ex)
         {
+            Log.ApplyStepFailed(_logger, $"layer-publish:{ex.ErrorKind}", step.SourceId, ex);
+            await DiscardFreshCopyIfNeededAsync(step, freshCopyRequest, cancellationToken).ConfigureAwait(false);
             return CreateExecutionStepResult(
                 step,
                 "failed",
@@ -252,10 +251,22 @@ internal sealed partial class GeoServerImportService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Log.ApplyStepFailed(_logger, "layer-publish", step.SourceId, ex);
+            await DiscardFreshCopyIfNeededAsync(step, freshCopyRequest, cancellationToken).ConfigureAwait(false);
             return CreateExecutionStepResult(
                 step,
                 "failed",
                 "The catalog apply step failed unexpectedly and requires operator review.");
+        }
+    }
+
+    private async Task DiscardFreshCopyIfNeededAsync(
+        MigrationApplyPlanStep step,
+        MigrationFeatureCopyRequest? freshCopyRequest,
+        CancellationToken cancellationToken)
+    {
+        if (freshCopyRequest is not null)
+        {
+            await DiscardUnpublishedCopyAsync(step, freshCopyRequest, cancellationToken).ConfigureAwait(false);
         }
     }
 }
