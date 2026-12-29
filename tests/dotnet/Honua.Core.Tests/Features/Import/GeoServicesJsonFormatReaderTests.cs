@@ -337,4 +337,45 @@ public sealed class GeoServicesJsonFormatReaderTests
         attributes["int64_max_plus"].Should().Be(9007199254740993L);
         attributes["exact_double"].Should().Be(12.5d);
     }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_NonObjectFeatureElement_ReportsOnlyThatRowUnreadable()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPoint","spatialReference":{"wkid":4326},"features":[
+            {"attributes":{"id":1},"geometry":{"x":1,"y":2}},
+            null,
+            42,
+            {"attributes":{"id":4},"geometry":{"x":3,"y":4}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().HaveCount(4);
+        features[0].Geometry.Should().BeOfType<Point>();
+        features[1].Should().BeOfType<UnreadableSourceFeature>().Which.FeatureIndex.Should().Be(1);
+        features[1].As<UnreadableSourceFeature>().Reason.Should().Contain("not a JSON object");
+        features[2].Should().BeOfType<UnreadableSourceFeature>().Which.FeatureIndex.Should().Be(2);
+        features[2].As<UnreadableSourceFeature>().Reason.Should().Contain("not a JSON object");
+        features[3].Geometry.Should().BeOfType<Point>();
+    }
+
+    [UnitTheory]
+    [InlineData("""["NaN","NaN"]""")]
+    [InlineData("null")]
+    [InlineData("[1]")]
+    public async Task ReadStreamingAsync_PolylineWithUnreadableVertex_ReportsRowUnreadable(string badVertex)
+    {
+        var json = $$$"""
+            {"geometryType":"esriGeometryPolyline","spatialReference":{"wkid":4326},"features":[
+            {"attributes":{"id":1},"geometry":{"paths":[[[0,0],{{{badVertex}}},[10,0]]]}},
+            {"attributes":{"id":2},"geometry":{"paths":[[[0,0],[1,1]]]}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().HaveCount(2);
+        features[0].Should().BeOfType<UnreadableSourceFeature>().Which.FeatureIndex.Should().Be(0);
+        features[1].Geometry.Should().BeOfType<LineString>();
+    }
 }
