@@ -267,6 +267,12 @@ class GeneratedFilesContracts(unittest.TestCase):
         self.assertIn('set -euo pipefail', generator)
         self.assertLess(generator.index('generate-feature-catalog.sh'), generator.index('generate-capability-matrix.py'))
         self.assertLess(generator.index('generate-geoservices-parity.sh'), generator.index('generate-capability-matrix.py'))
+        self.assertIn('verify-admin-operation-parity.py', generator)
+        self.assertIn('generate-admin-operation-parity-exports.sh "$@" --no-build --no-restore', generator)
+        self.assertIn('generate-geoservices-parity.sh "$@" --no-build --no-restore', generator)
+
+    def test_agent_notes_regeneration_follows_capability_matrix(self):
+        generator = (ROOT / 'scripts/ci/regenerate-generated-files.sh').read_text()
         self.assertLess(generator.index('generate-capability-matrix.py'),
                         generator.index('fixtures/generate_agent_notes.py --write-published'))
         self.assertLess(generator.index('fixtures/generate_agent_notes.py --write-published'),
@@ -276,9 +282,6 @@ class GeneratedFilesContracts(unittest.TestCase):
             cwd=ROOT, text=True).splitlines()
         self.assertIn('docs/reference/agent-notes/operations.v1.json', paths)
         self.assertIn('docs/reference/agent-notes/operations.md', paths)
-        self.assertIn('verify-admin-operation-parity.py', generator)
-        self.assertIn('generate-admin-operation-parity-exports.sh "$@" --no-build --no-restore', generator)
-        self.assertIn('generate-geoservices-parity.sh "$@" --no-build --no-restore', generator)
 
     def test_operation_join_uses_fresh_catalog_in_required_pr_architecture(self):
         action = (ROOT / '.github/actions/lean-gate/action.yml').read_text()
