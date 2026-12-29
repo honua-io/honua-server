@@ -288,7 +288,7 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
         var content = await response.Content.ReadAsStringAsync();
         content.Should().NotBeNullOrWhiteSpace();
         long.TryParse(content.Trim(), out var count).Should().BeTrue();
-        count.Should().BeGreaterOrEqualTo(0);
+        count.Should().Be(15);
     }
 
     [IntegrationTest]
@@ -302,7 +302,7 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
         var content = await response.Content.ReadAsStringAsync();
         content.Should().NotBeNullOrWhiteSpace();
         long.TryParse(content.Trim(), out var count).Should().BeTrue();
-        count.Should().BeGreaterOrEqualTo(0);
+        count.Should().Be(15);
     }
 
     [IntegrationTest]
@@ -316,7 +316,7 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
         var content = await response.Content.ReadAsStringAsync();
         content.Should().NotBeNullOrWhiteSpace();
         long.TryParse(content.Trim(), out var count).Should().BeTrue();
-        count.Should().BeGreaterOrEqualTo(0);
+        count.Should().Be(15);
     }
 
     [IntegrationTest]
@@ -389,7 +389,7 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
         var content = await response.Content.ReadAsStringAsync();
         content.Should().NotBeNullOrWhiteSpace();
         long.TryParse(content.Trim(), out var count).Should().BeTrue();
-        count.Should().BeGreaterOrEqualTo(0);
+        count.Should().Be(4);
     }
 
     [IntegrationTest]
@@ -501,7 +501,7 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
         var content = await response.Content.ReadAsStringAsync();
         content.Should().NotBeNullOrWhiteSpace();
         long.TryParse(content.Trim(), out var count).Should().BeTrue();
-        count.Should().BeGreaterOrEqualTo(0);
+        count.Should().Be(2);
     }
 
     [IntegrationTest]

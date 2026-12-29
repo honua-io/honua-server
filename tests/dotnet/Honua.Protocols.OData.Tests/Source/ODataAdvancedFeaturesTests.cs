@@ -1168,7 +1168,15 @@ public sealed class ODataAdvancedFeaturesTests : IClassFixture<ODataProHost>, IA
         using var document = JsonDocument.Parse(responseContent);
 
         document.RootElement.TryGetProperty("@odata.count", out var count).Should().BeTrue();
-        count.GetInt64().Should().BeGreaterThanOrEqualTo(0);
+        count.GetInt64().Should().Be(8);
+
+        var values = document.RootElement.GetProperty("value");
+        values.GetArrayLength().Should().Be(8);
+        var names = values.EnumerateArray()
+            .Select(ODataTestHelpers.ParseAttributes)
+            .Select(attributes => attributes.GetProperty("name").GetString())
+            .ToArray();
+        names.Should().Contain(["Salt Lake City", "Virtual City"]);
     }
 
     [IntegrationTest]
