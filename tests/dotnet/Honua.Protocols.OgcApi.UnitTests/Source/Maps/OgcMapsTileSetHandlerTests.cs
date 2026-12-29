@@ -20,6 +20,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Maps;
@@ -386,6 +387,40 @@ public class OgcMapsTileSetHandlerTests
         context.Request.Scheme = "http";
         context.Request.Path = "/ogc/maps/collections/1/map/tiles";
         return context;
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetTileMetadata)]
+    public async Task GetMapTileSetsAndTileSet_JsonSerialization_OmitsNullOptionalLinkFields()
+    {
+        var handler = CreateHandler(BuildProvider(layerId: 1));
+        var listResult = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1));
+        var tileSetResult = await handler.GetMapTileSetAsync(new RequestedMapCollection(1), "WebMercatorQuad");
+
+        var listJson = JsonSerializer.Serialize(
+            listResult.Should().BeOfType<Ok<TileSetsList>>().Subject.Value!,
+            OgcMapsJsonContext.Default.TileSetsList);
+        var tileSetJson = JsonSerializer.Serialize(
+            tileSetResult.Should().BeOfType<Ok<TileSet>>().Subject.Value!,
+            OgcMapsJsonContext.Default.TileSet);
+
+        using var listDoc = JsonDocument.Parse(listJson);
+        AssertNoNullLinkFields(listDoc.RootElement.GetProperty("tilesets").EnumerateArray()
+            .SelectMany(ts => ts.GetProperty("links").EnumerateArray()));
+
+        using var tileSetDoc = JsonDocument.Parse(tileSetJson);
+        AssertNoNullLinkFields(tileSetDoc.RootElement.GetProperty("links").EnumerateArray());
+    }
+
+    private static void AssertNoNullLinkFields(IEnumerable<JsonElement> links)
+    {
+        foreach (var link in links)
+        {
+            foreach (var prop in link.EnumerateObject())
+            {
+                prop.Value.ValueKind.Should().NotBe(JsonValueKind.Null, $"link property '{prop.Name}' must omit null values");
+            }
+        }
     }
 
     private sealed class AllowQueryResolver : IPermissionResolver
