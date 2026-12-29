@@ -12,20 +12,129 @@ Covers additional query parameters:
 - f=pbf (Protocol Buffers format)
 """
 
+from __future__ import annotations
+
 import json
+import time
+from typing import TYPE_CHECKING
 
 import pytest
 import httpx
 
 from shared.geoservices import assert_geoservices_error
 
+if TYPE_CHECKING:
+    from shared.postgis import PostGISFixture
+
+CENTROID_POLYGON_WKT = (
+    "POLYGON((-122.4194 37.7749, -122.4094 37.7749, "
+    "-122.4094 37.7849, -122.4194 37.7849, -122.4194 37.7749))"
+)
+CENTROID_EXPECTED_X = -122.4144
+CENTROID_EXPECTED_Y = 37.7799
+METADATA_POLL_TIMEOUT_SECONDS = 10.0
+
 
 def assert_query_features(response: httpx.Response) -> dict:
     assert response.status_code == 200, response.text
     data = response.json()
     assert "error" not in data, data
-    assert data["features"], data
+    assert data.get("features"), data
     return data
+
+
+def _iter_gsr_coordinates(geometry: dict) -> list[tuple[float, float]]:
+    if "x" in geometry and "y" in geometry:
+        return [(geometry["x"], geometry["y"])]
+    if "points" in geometry:
+        return [(pt[0], pt[1]) for pt in geometry["points"]]
+    parts = geometry.get("paths") or geometry.get("rings") or []
+    return [(pt[0], pt[1]) for part in parts for pt in part]
+
+
+def _seed_polygon_centroid_layer(
+    postgis: PostGISFixture, schema: str, service_id: str, layer_id: int
+) -> None:
+    with postgis.get_connection(schema) as conn:
+        conn.execute(
+            """
+            INSERT INTO honua.layers (
+                layer_id, layer_name, description, table_schema, table_name,
+                geometry_type, srid, extent, temporal_column, default_visibility
+            )
+            VALUES (
+                %s, 'Polygon Centroid Test Layer', 'Polygon layer for returnCentroid test',
+                'honua', 'features', 'Polygon', 4326,
+                ST_MakeEnvelope(-180, -90, 180, 90, 4326), 'created_at', true
+            )
+            ON CONFLICT (layer_id) DO NOTHING;
+            """,
+            (layer_id,),
+        )
+        conn.execute(
+            """
+            INSERT INTO honua.layer_fields (
+                layer_id, field_name, field_type, field_order, max_length, nullable, default_value, description
+            )
+            VALUES
+                (%s, 'objectid', 'Integer', 0, NULL, false, NULL, 'Object ID'),
+                (%s, 'name', 'String', 1, 255, true, NULL, 'Name'),
+                (%s, 'geometry', 'Geometry', 2, NULL, true, NULL, 'Geometry')
+            ON CONFLICT (layer_id, field_name) DO NOTHING;
+            """,
+            (layer_id, layer_id, layer_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO honua.service_layers (service_name, layer_id, layer_order)
+            VALUES (%s, %s, 1)
+            ON CONFLICT (service_name, layer_id) DO NOTHING;
+            """,
+            (service_id, layer_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO honua.features (layer_id, geometry, attributes)
+            VALUES (%s, ST_SetSRID(ST_GeomFromText(%s), 4326), %s::jsonb);
+            """,
+            (layer_id, CENTROID_POLYGON_WKT, json.dumps({"name": "centroid_polygon"})),
+        )
+        conn.commit()
+    postgis.seed_metadata_v2_snapshot(schema=schema)
+
+
+def _cleanup_polygon_centroid_layer(
+    postgis: PostGISFixture, schema: str, service_id: str, layer_id: int
+) -> None:
+    with postgis.get_connection(schema) as conn:
+        conn.execute("DELETE FROM honua.features WHERE layer_id = %s;", (layer_id,))
+        conn.execute(
+            "DELETE FROM honua.service_layers WHERE service_name = %s AND layer_id = %s;",
+            (service_id, layer_id),
+        )
+        conn.execute("DELETE FROM honua.layer_fields WHERE layer_id = %s;", (layer_id,))
+        conn.execute("DELETE FROM honua.layers WHERE layer_id = %s;", (layer_id,))
+        conn.commit()
+    postgis.seed_metadata_v2_snapshot(schema=schema)
+
+
+def _wait_for_layer_state(
+    http_client: httpx.Client, service_id: str, layer_id: int, *, expect_present: bool
+) -> None:
+    deadline = time.monotonic() + METADATA_POLL_TIMEOUT_SECONDS
+    while True:
+        resp = http_client.get(
+            f"/rest/services/{service_id}/FeatureServer/{layer_id}",
+            params={"f": "json"},
+        )
+        is_present = resp.status_code == 200 and "error" not in resp.json()
+        if is_present == expect_present:
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"Timed out waiting for layer {layer_id} present={expect_present}: {resp.text[:200]}"
+            )
+        time.sleep(0.2)
 
 
 class TestQueryOrderBy:
@@ -36,28 +145,21 @@ class TestQueryOrderBy:
     def test_query_order_by_asc(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
-        """Order results ascending."""
+        """Order results ascending on a field not in insertion order."""
         response = http_client.get(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={
                 "where": "1=1",
-                "orderByFields": "count ASC",
+                "orderByFields": "name ASC",
                 "f": "json",
             },
         )
-        assert response.status_code == 200
-
-        data = response.json()
-        features = data.get("features", [])
-        if len(features) >= 2:
-            # Verify ordering (if count field exists)
-            ids = [
-                f.get("attributes", {}).get("count") or f.get("attributes", {}).get("OBJECTID")
-                for f in features
-            ]
-            ids = [i for i in ids if i is not None]
-            if len(ids) >= 2:
-                assert ids == sorted(ids), "Results should be in ascending order"
+        data = assert_query_features(response)
+        features = data["features"]
+        assert len(features) >= 2, data
+        names = [feature["attributes"]["name"] for feature in features]
+        assert all(isinstance(name, str) for name in names), names
+        assert names == sorted(names), f"Results should be in ascending name order: {names}"
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -73,34 +175,39 @@ class TestQueryOrderBy:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
-
-        data = response.json()
-        features = data.get("features", [])
-        if len(features) >= 2:
-            ids = [
-                f.get("attributes", {}).get("count") or f.get("attributes", {}).get("OBJECTID")
-                for f in features
-            ]
-            ids = [i for i in ids if i is not None]
-            if len(ids) >= 2:
-                assert ids == sorted(ids, reverse=True), "Results should be in descending order"
+        data = assert_query_features(response)
+        features = data["features"]
+        assert len(features) >= 2, data
+        counts = [feature["attributes"]["count"] for feature in features]
+        assert all(type(value) is int for value in counts), counts
+        assert counts == sorted(counts, reverse=True), (
+            f"Results should be in descending count order: {counts}"
+        )
 
     @pytest.mark.integration
     @pytest.mark.featureserver
     def test_query_order_by_multiple_fields(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
-        """Order by multiple fields."""
+        """Order by multiple fields with ties on the primary key."""
         response = http_client.get(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={
                 "where": "1=1",
-                "orderByFields": "name ASC, count DESC",
+                "orderByFields": "status ASC, count DESC",
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        data = assert_query_features(response)
+        features = data["features"]
+        assert len(features) >= 2, data
+        pairs = [
+            (feature["attributes"]["status"], feature["attributes"]["count"])
+            for feature in features
+        ]
+        assert all(isinstance(status, str) and type(cnt) is int for status, cnt in pairs), pairs
+        expected = sorted(pairs, key=lambda pair: (pair[0], -pair[1]))
+        assert pairs == expected, f"Results should match status ASC, count DESC: {pairs}"
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -138,12 +245,18 @@ class TestQuerySpatialReference:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
-
-        data = response.json()
-        if "spatialReference" in data:
-            sr = data["spatialReference"]
-            assert sr.get("wkid") == 4326 or sr.get("latestWkid") == 4326
+        data = assert_query_features(response)
+        assert "spatialReference" in data, data
+        sr = data["spatialReference"]
+        assert sr.get("wkid") == 4326 or sr.get("latestWkid") == 4326, sr
+        coords = [
+            pt
+            for feature in data["features"]
+            if feature.get("geometry") is not None
+            for pt in _iter_gsr_coordinates(feature["geometry"])
+        ]
+        assert coords, data
+        assert all(-180.0 <= x <= 180.0 and -90.0 <= y <= 90.0 for x, y in coords), coords
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -160,17 +273,21 @@ class TestQuerySpatialReference:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
-
-        data = response.json()
-        features = data.get("features", [])
-        # If features have geometry, coordinates should be in Web Mercator range
-        for feature in features:
-            geom = feature.get("geometry")
-            if geom and "x" in geom:
-                # Web Mercator x coordinates are typically large numbers
-                # WGS84 would be -180 to 180
-                pass  # Just verify the request succeeded
+        data = assert_query_features(response)
+        assert "spatialReference" in data, data
+        sr = data["spatialReference"]
+        assert sr.get("wkid") == 3857 or sr.get("latestWkid") == 3857, sr
+        coords = [
+            pt
+            for feature in data["features"]
+            if feature.get("geometry") is not None
+            for pt in _iter_gsr_coordinates(feature["geometry"])
+        ]
+        assert coords, data
+        assert all(
+            -13_640_000.0 <= x <= -13_610_000.0 and 4_540_000.0 <= y <= 4_560_000.0
+            for x, y in coords
+        ), coords
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -215,23 +332,36 @@ class TestQuerySpecialOutputs:
     @pytest.mark.integration
     @pytest.mark.featureserver
     def test_query_return_centroid(
-        self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
+        self,
+        http_client: httpx.Client,
+        postgis: PostGISFixture,
+        schema: str,
+        test_service_id: str,
+        test_layer_id: int,
     ):
-        """Query with returnCentroid=true."""
-        response = http_client.get(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
-            params={
-                "where": "1=1",
-                "returnGeometry": "true",
-                "returnCentroid": "true",
-                "f": "json",
-            },
-        )
-        data = assert_query_features(response)
-        for feature in data["features"]:
-            if "centroid" in feature:
-                centroid = feature["centroid"]
-                assert "x" in centroid and "y" in centroid
+        """Query a polygon layer with returnCentroid=true and verify centroid coordinates."""
+        polygon_layer_id = test_layer_id + 500
+        _seed_polygon_centroid_layer(postgis, schema, test_service_id, polygon_layer_id)
+        try:
+            _wait_for_layer_state(http_client, test_service_id, polygon_layer_id, expect_present=True)
+            response = http_client.get(
+                f"/rest/services/{test_service_id}/FeatureServer/{polygon_layer_id}/query",
+                params={
+                    "where": "1=1",
+                    "returnGeometry": "true",
+                    "returnCentroid": "true",
+                    "f": "json",
+                },
+            )
+            data = assert_query_features(response)
+            assert len(data["features"]) == 1, data
+            centroid = data["features"][0].get("centroid")
+            assert isinstance(centroid, dict), data["features"][0]
+            assert centroid.get("x") == pytest.approx(CENTROID_EXPECTED_X, abs=1e-4), centroid
+            assert centroid.get("y") == pytest.approx(CENTROID_EXPECTED_Y, abs=1e-4), centroid
+        finally:
+            _cleanup_polygon_centroid_layer(postgis, schema, test_service_id, polygon_layer_id)
+            _wait_for_layer_state(http_client, test_service_id, polygon_layer_id, expect_present=False)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -247,16 +377,17 @@ class TestQuerySpecialOutputs:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
-
+        assert response.status_code == 200, response.text
         data = response.json()
-        # Should return extent, not features
-        if "extent" in data:
-            extent = data["extent"]
-            assert "xmin" in extent
-            assert "ymin" in extent
-            assert "xmax" in extent
-            assert "ymax" in extent
+        assert "error" not in data, data
+        assert "features" not in data or data["features"] is None, data
+        extent = data.get("extent")
+        assert isinstance(extent, dict), data
+        for bound in ("xmin", "ymin", "xmax", "ymax"):
+            value = extent.get(bound)
+            assert isinstance(value, (int, float)) and not isinstance(value, bool), extent
+        assert extent["xmin"] < extent["xmax"], extent
+        assert extent["ymin"] < extent["ymax"], extent
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -272,12 +403,11 @@ class TestQuerySpecialOutputs:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
-
+        assert response.status_code == 200, response.text
         data = response.json()
-        # Should return count, not features
-        assert "count" in data
-        assert isinstance(data["count"], int)
+        assert "error" not in data, data
+        assert type(data.get("count")) is int, data
+        assert data["count"] == 10, data
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -293,11 +423,13 @@ class TestQuerySpecialOutputs:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
-
+        assert response.status_code == 200, response.text
         data = response.json()
-        # Should return object IDs, not full features
-        assert "objectIds" in data or "objectIdFieldName" in data
+        assert "error" not in data, data
+        assert isinstance(data.get("objectIdFieldName"), str) and data["objectIdFieldName"], data
+        object_ids = data.get("objectIds")
+        assert isinstance(object_ids, list) and len(object_ids) == 10, data
+        assert all(type(oid) is int for oid in object_ids), object_ids
 
 
 class TestQueryFormats:
@@ -313,9 +445,11 @@ class TestQueryFormats:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "f": "json"},
         )
-        assert response.status_code == 200
         content_type = response.headers.get("content-type", "")
-        assert "json" in content_type.lower()
+        assert "json" in content_type.lower(), content_type
+        data = assert_query_features(response)
+        assert len(data["features"]) == 10, data
+        assert all("attributes" in feature for feature in data["features"]), data
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -327,9 +461,11 @@ class TestQueryFormats:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "f": "geojson"},
         )
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
         data = response.json()
-        assert data.get("type") == "FeatureCollection"
+        assert "error" not in data, data
+        assert data.get("type") == "FeatureCollection", data
+        assert len(data.get("features", [])) == 10, data
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -371,17 +507,21 @@ class TestQueryDistinct:
     def test_query_return_distinct_values(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
-        """Query with returnDistinctValues=true."""
+        """Query with returnDistinctValues=true deduplicates repeated attribute values."""
         response = http_client.get(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={
                 "where": "1=1",
-                "outFields": "name",
+                "outFields": "status",
                 "returnDistinctValues": "true",
+                "returnGeometry": "false",
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        data = assert_query_features(response)
+        values = [feature["attributes"]["status"] for feature in data["features"]]
+        assert len(values) == len(set(values)), values
+        assert set(values) == {"active", "inactive"}, values
 
 
 class TestQueryStatistics:
