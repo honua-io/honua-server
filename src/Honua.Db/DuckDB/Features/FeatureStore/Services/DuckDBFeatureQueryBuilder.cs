@@ -924,7 +924,12 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         if (query.TextSearch is { } search)
         {
             var searchIndex = paramIndex;
-            var predicate = FeatureTextSearchSql.Build(search, field => { EnsureFieldIsConfigured(field, mapping); ValidateFieldName(field); return DuckDBExternalSourceSql.QuoteIdentifier(field); }, text =>
+            var predicate = FeatureTextSearchSql.Build(search, field =>
+            {
+                ValidateFieldName(field);
+                var resolved = ResolveDeclaredField(field, mapping, "TextSearch");
+                return DuckDBExternalSourceSql.QuoteIdentifier(resolved);
+            }, text =>
             {
                 var marker = "$" + (searchIndex++).ToString(CultureInfo.InvariantCulture);
                 parameters.Add(text);
@@ -1328,15 +1333,6 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             fieldName,
             clause);
 
-    private static void EnsureFieldIsConfigured(string fieldName, DuckDBLayerMapping mapping)
-    {
-        if (!mapping.AttributeColumns.Contains(fieldName, StringComparer.OrdinalIgnoreCase))
-        {
-            throw new ArgumentException(
-                $"Field '{fieldName}' is not defined on layer {mapping.LayerId}.");
-        }
-    }
-
     private static string ValidateCalendarUnit(string unit) =>
         unit.ToLowerInvariant() switch
         {
@@ -1391,10 +1387,10 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             {
                 var field = nullMatch.Groups["field"].Value;
                 ValidateFieldName(field);
-                EnsureFieldIsConfigured(field, mapping);
+                var resolved = ResolveDeclaredField(field, mapping, "WHERE");
                 var notToken = nullMatch.Groups["not"].Value;
                 var notClause = string.IsNullOrWhiteSpace(notToken) ? string.Empty : "NOT ";
-                parameterizedExpressions.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(field)} IS {notClause}NULL");
+                parameterizedExpressions.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} IS {notClause}NULL");
                 continue;
             }
 
@@ -1404,12 +1400,12 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             {
                 var field = compMatch.Groups["field"].Value;
                 ValidateFieldName(field);
-                EnsureFieldIsConfigured(field, mapping);
+                var resolved = ResolveDeclaredField(field, mapping, "WHERE");
                 var op = LegacyWhereClauseParser.NormalizeOperator(compMatch.Groups["op"].Value, LegacyWhereGrammar.Basic);
                 var valueToken = compMatch.Groups["value"].Value;
                 var value = LegacyWhereClauseParser.ParseValueToken(valueToken);
 
-                parameterizedExpressions.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(field)} {op} ${paramIndex++}");
+                parameterizedExpressions.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {op} ${paramIndex++}");
                 parameters.Add(value);
                 continue;
             }

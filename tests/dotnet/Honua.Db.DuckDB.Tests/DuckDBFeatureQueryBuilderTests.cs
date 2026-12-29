@@ -729,7 +729,7 @@ public class DuckDBFeatureQueryBuilderTests
         var ex = Assert.Throws<ArgumentException>(() =>
             _builder.BuildSelectQuery(TestLayerId, query));
 
-        Assert.Contains("not defined on layer", ex.Message);
+        Assert.Contains("not declared on layer", ex.Message);
     }
 
     [Theory]
@@ -1052,5 +1052,45 @@ public class DuckDBFeatureQueryBuilderTests
 
         Assert.Contains("SELECT CAST(COALESCE(SUM(LEAST(sub.cnt, 3)), 0) AS BIGINT)", result.Sql, StringComparison.Ordinal);
         Assert.Contains("GROUP BY \"type\"", result.Sql, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("id = 1", "\"id\" = $1", 1)]
+    [InlineData("ID = 42", "\"id\" = $1", 42)]
+    [InlineData("id > 10", "\"id\" > $1", 10)]
+    public void BuildSelectQuery_WhereReferencesObjectIdColumn_GeneratesParameterizedPredicate(string where, string expectedSql, int expectedParam)
+    {
+        var result = _builder.BuildSelectQuery(TestLayerId, new FeatureQuery { Where = where });
+        Assert.Contains(expectedSql, result.Sql, StringComparison.Ordinal);
+        Assert.Equal<object>([(decimal)expectedParam], result.WhereParameters);
+    }
+
+    [Theory]
+    [InlineData("id IS NULL", "\"id\" IS NULL")]
+    [InlineData("ID IS NOT NULL", "\"id\" IS NOT NULL")]
+    public void BuildSelectQuery_WhereNullCheckReferencesObjectIdColumn_GeneratesNullPredicate(string where, string expectedSql)
+    {
+        var result = _builder.BuildSelectQuery(TestLayerId, new FeatureQuery { Where = where });
+        Assert.Contains(expectedSql, result.Sql, StringComparison.Ordinal);
+        Assert.Empty(result.WhereParameters);
+    }
+
+    [Theory]
+    [InlineData("id")]
+    [InlineData("ID")]
+    public void BuildSelectQuery_TextSearchTargetingObjectIdColumn_QuotesObjectIdColumn(string field)
+    {
+        var search = new FeatureTextSearch([field], [[new FeatureSearchTerm("42", false)]]);
+        var result = _builder.BuildSelectQuery(TestLayerId, new FeatureQuery { TextSearch = search });
+        Assert.Contains("STRPOS(", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("\"id\"", result.Sql, StringComparison.Ordinal);
+        Assert.Equal<object>(["42"], result.WhereParameters);
+    }
+
+    [Fact]
+    public void BuildSelectQuery_TextSearchTargetingUnknownField_ThrowsArgumentException()
+    {
+        var search = new FeatureTextSearch(["nonexistent"], [[new FeatureSearchTerm("42", false)]]);
+        Assert.Throws<ArgumentException>(() => _builder.BuildSelectQuery(TestLayerId, new FeatureQuery { TextSearch = search }));
     }
 }
