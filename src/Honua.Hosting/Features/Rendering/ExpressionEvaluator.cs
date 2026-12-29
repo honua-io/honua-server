@@ -826,7 +826,9 @@ internal static partial class ExpressionEvaluator
         // Handle hex colors
         if (str.StartsWith('#'))
         {
-            return SKColor.TryParse(str, out color);
+            var parsed = ParseHexColor(str);
+            color = parsed.GetValueOrDefault();
+            return parsed.HasValue;
         }
 
         // Handle rgb(r,g,b) and rgba(r,g,b,a)
@@ -879,6 +881,46 @@ internal static partial class ExpressionEvaluator
                 return SKColor.TryParse(str, out color);
         }
     }
+
+    private static SKColor? ParseHexColor(ReadOnlySpan<char> text)
+    {
+        var hex = text[1..];
+        return hex.Length switch
+        {
+            3 or 4 => ParseShortHexColor(hex),
+            6 or 8 => ParseLongHexColor(hex),
+            _ => null
+        };
+    }
+
+    private static SKColor? ParseShortHexColor(ReadOnlySpan<char> hex) =>
+        ParseHexNibble(hex[0]) is { } r
+        && ParseHexNibble(hex[1]) is { } g
+        && ParseHexNibble(hex[2]) is { } b
+        && (hex.Length == 4 ? ParseHexNibble(hex[3]) : 15) is { } a
+            ? new SKColor((byte)(r * 17), (byte)(g * 17), (byte)(b * 17), (byte)(a * 17))
+            : null;
+
+    private static SKColor? ParseLongHexColor(ReadOnlySpan<char> hex) =>
+        ParseHexByte(hex[0], hex[1]) is { } r
+        && ParseHexByte(hex[2], hex[3]) is { } g
+        && ParseHexByte(hex[4], hex[5]) is { } b
+        && (hex.Length == 8 ? ParseHexByte(hex[6], hex[7]) : (byte)255) is { } a
+            ? new SKColor(r, g, b, a)
+            : null;
+
+    private static byte? ParseHexByte(char high, char low)
+        => ParseHexNibble(high) is { } hi && ParseHexNibble(low) is { } lo
+            ? (byte)((hi << 4) | lo)
+            : null;
+
+    private static int? ParseHexNibble(char c) => c switch
+    {
+        >= '0' and <= '9' => c - '0',
+        >= 'a' and <= 'f' => c - 'a' + 10,
+        >= 'A' and <= 'F' => c - 'A' + 10,
+        _ => null
+    };
 
     private static bool TryParseRgbColor(string value, out SKColor color)
     {

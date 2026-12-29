@@ -984,4 +984,43 @@ public class ExpressionEvaluatorTests
 
         result.Should().BeOfType<double>().Which.Should().Be(5.0);
     }
+
+    public static TheoryData<string, SKColor> HexRgbaColors => new()
+    {
+        { "#ff000080", new SKColor(255, 0, 0, 128) },
+        { "#f008", new SKColor(255, 0, 0, 136) },
+        { "#00ff00ff", new SKColor(0, 255, 0, 255) },
+        { "#0f0f", new SKColor(0, 255, 0, 255) },
+        { "#12345600", new SKColor(18, 52, 86, 0) },
+        { "#ff0000", new SKColor(255, 0, 0, 255) },
+        { "#f00", new SKColor(255, 0, 0, 255) },
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(HexRgbaColors))]
+    public void TryParseColor_HexColorWithAlpha_ParsesCssRgbaOrder(string hex, SKColor expected)
+    {
+        ExpressionEvaluator.TryParseColor(hex, out var parsed).Should().BeTrue();
+        parsed.Should().Be(expected);
+    }
+
+    [UnitTest]
+    public void ParseColor_HexColorWithAlpha_ReturnsCssRgbaOrder()
+    {
+        ExpressionEvaluator.ParseColor("#ff000080").Should().Be(new SKColor(255, 0, 0, 128));
+        ExpressionEvaluator.ParseColor("#f008").Should().Be(new SKColor(255, 0, 0, 136));
+    }
+
+    [UnitTheory]
+    [InlineData("#")]
+    [InlineData("#12")]
+    [InlineData("#12345")]
+    [InlineData("#1234567")]
+    [InlineData("#123456789")]
+    [InlineData("#zzzzzz")]
+    [InlineData("#ff0000gg")]
+    public void TryParseColor_InvalidHexColor_ReturnsFalse(string hex)
+    {
+        ExpressionEvaluator.TryParseColor(hex, out _).Should().BeFalse();
+    }
 }
