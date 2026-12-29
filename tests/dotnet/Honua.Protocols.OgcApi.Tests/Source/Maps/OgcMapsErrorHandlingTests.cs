@@ -2,12 +2,18 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Net.Http.Headers;
 
 using FluentAssertions;
 
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Security.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
+using Microsoft.AspNetCore.Hosting;
 using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Maps;
@@ -312,6 +318,39 @@ public sealed class OgcMapsErrorHandlingTests(WebAppFixture fixture) : IClassFix
         content.Should().NotContain("StackTrace");
         content.Should().NotContain("ConnectionString");
         content.Should().NotContain("NpgsqlConnection");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Render)]
+    [Endpoint("GET /ogc/maps/map")]
+    [SecurityTest]
+    public async Task GetDatasetMap_ProtectedCollection_Returns401ForAnonymousAnd403ForUnauthorizedUser()
+    {
+        const string referer = "https://ogcapi-maps-dataset-auth.example/";
+        await using var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ConfigureWebHost(builder =>
+        {
+            builder.UseSetting("HONUA_DEV_AUTH", "false");
+            builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+        });
+        await fixture.InitializeAsync();
+        fixture.UpdateV2ResourceMetadata(
+            TestLayerId,
+            accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["maps-reader"] });
+
+        var path = $"/ogc/maps/map?collections={TestLayerId}&bbox=-180,-90,180,90&width=64&height=64";
+        using var anonymousClient = fixture.CreateClient();
+        using var anonymous = await anonymousClient.GetAsync(path);
+        anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized, await anonymous.Content.ReadAsStringAsync());
+
+        var token = (await fixture.GetService<IPortalTokenIssuer>().IssueAsync(
+            new PortalTokenIssueRequest("viewer-user", "viewer-user", null, ["maps-viewer"], PortalTokenClientType.Referer, referer, DateTimeOffset.UtcNow.AddMinutes(30)),
+            CancellationToken.None)).Token;
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Referrer = new Uri(referer);
+        using var unauthorizedClient = fixture.CreateClient();
+        using var forbidden = await unauthorizedClient.SendAsync(request);
+        forbidden.StatusCode.Should().Be(HttpStatusCode.Forbidden, await forbidden.Content.ReadAsStringAsync());
     }
 
     #endregion

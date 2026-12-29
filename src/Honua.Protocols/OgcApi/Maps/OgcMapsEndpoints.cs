@@ -430,6 +430,10 @@ public static partial class OgcMapsEndpoints
                 {
                     collections.Add(resolution.Collection);
                 }
+                else if (IsAccessRefusal(resolution.Error))
+                {
+                    return resolution.Error;
+                }
                 else
                 {
                     invalidCollections.Add(token);
