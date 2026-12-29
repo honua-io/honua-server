@@ -1003,7 +1003,7 @@ internal sealed partial class WorkflowPackageService(
         WorkflowPackageGraphCompiler.ValidateScheduledCatalogBindings(steps, version.PackageHash);
 
         var now = clock.GetUtcNow();
-        return new WorkflowDefinition
+        var definition = new WorkflowDefinition
         {
             WorkflowId = workflowDefinitionId,
             Name = packageName,
@@ -1019,6 +1019,52 @@ internal sealed partial class WorkflowPackageService(
             CreatedAt = now,
             UpdatedAt = now,
             Metadata = BuildProvenance(version, workflowDefinitionId, WorkflowPublicationTarget.Schedule, processId: null)
+        };
+
+        ValidateCompiledDefinition(definition, version.PackageHash);
+        return definition;
+    }
+
+    private static void ValidateCompiledDefinition(WorkflowDefinition definition, string packageHash)
+    {
+        var definitionFailures = WorkflowDefinitionValidator.Validate(definition);
+        if (definitionFailures.Count == 0)
+        {
+            return;
+        }
+
+        var failures = definitionFailures.Select(MapDefinitionValidationFailure).ToArray();
+        throw new WorkflowPackageValidationException(
+            WorkflowPackageValidationResult.Failed(failures, packageHash));
+    }
+
+    private static WorkflowPackageValidationFailure MapDefinitionValidationFailure(string message)
+    {
+        if (message.StartsWith("Cron trigger time zone", StringComparison.Ordinal))
+        {
+            return new WorkflowPackageValidationFailure
+            {
+                Code = "INVALID_SCHEDULE_TIMEZONE",
+                Message = message,
+                FieldPath = "schedule.timeZone"
+            };
+        }
+
+        if (message.StartsWith("Cron trigger", StringComparison.Ordinal))
+        {
+            return new WorkflowPackageValidationFailure
+            {
+                Code = "INVALID_SCHEDULE_CRON",
+                Message = message,
+                FieldPath = "schedule.cronExpression"
+            };
+        }
+
+        return new WorkflowPackageValidationFailure
+        {
+            Code = "INVALID_WORKFLOW_DEFINITION",
+            Message = message,
+            FieldPath = "schedule"
         };
     }
 

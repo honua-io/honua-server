@@ -64,6 +64,51 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
     }
 
     [UnitTest]
+    public async Task Publish_InvalidCronExpression_RejectsAndKeepsPriorActiveSchedule()
+    {
+        var harness = CreateHarness();
+        var version = await PublishableVersionAsync(harness);
+        var active = await harness.Service.PublishVersionAsync(
+            version.PackageId, version.Version, ScheduleRequest("pub-working", true, true, "0 6 * * *"), Author(), CancellationToken.None);
+
+        foreach (var badCron in new[] { "0 25 * * *", "every day", "", "   " })
+        {
+            var badId = $"pub-bad-{Guid.NewGuid():N}"[..16];
+            var ex = await Assert.ThrowsAsync<WorkflowPackageValidationException>(() => harness.Service.PublishVersionAsync(
+                version.PackageId, version.Version, ScheduleRequest(badId, true, true, badCron), Author(), CancellationToken.None));
+            Assert.Contains(ex.Result.Failures, f => f.Code == "INVALID_SCHEDULE_CRON" && f.FieldPath == "schedule.cronExpression");
+            Assert.Null(await harness.Packages.GetPublicationAsync(badId));
+        }
+
+        Assert.Equal(WorkflowPublicationStatus.Active, (await harness.Packages.GetPublicationAsync(active.PublicationId))!.Status);
+        Assert.Equal(active.WorkflowDefinitionId, Assert.Single(await harness.Definitions.ListScheduledAsync()).WorkflowId);
+    }
+
+    [UnitTest]
+    public async Task Publish_UnknownTimeZone_RejectsAndKeepsPriorActiveSchedule()
+    {
+        var harness = CreateHarness();
+        var version = await PublishableVersionAsync(harness);
+        var active = await harness.Service.PublishVersionAsync(
+            version.PackageId, version.Version, ScheduleRequest("pub-working", true, true, "0 6 * * *"), Author(), CancellationToken.None);
+        var badRequest = new PublishWorkflowPackageRequest
+        {
+            PublicationId = "pub-bad-tz",
+            Target = WorkflowPublicationTarget.Schedule,
+            Enabled = true,
+            Schedule = new WorkflowSchedule { CronExpression = "0 6 * * *", TimeZone = "Mars/Base", Enabled = true }
+        };
+
+        var ex = await Assert.ThrowsAsync<WorkflowPackageValidationException>(() => harness.Service.PublishVersionAsync(
+            version.PackageId, version.Version, badRequest, Author(), CancellationToken.None));
+
+        Assert.Contains(ex.Result.Failures, f => f.Code == "INVALID_SCHEDULE_TIMEZONE" && f.FieldPath == "schedule.timeZone");
+        Assert.Null(await harness.Packages.GetPublicationAsync("pub-bad-tz"));
+        Assert.Equal(WorkflowPublicationStatus.Active, (await harness.Packages.GetPublicationAsync(active.PublicationId))!.Status);
+        Assert.Equal(active.WorkflowDefinitionId, Assert.Single(await harness.Definitions.ListScheduledAsync()).WorkflowId);
+    }
+
+    [UnitTest]
     public async Task TwoSchedulePublications_KeepIndependentDefinitions()
     {
         var harness = CreateHarness();
