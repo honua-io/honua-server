@@ -64,6 +64,36 @@ internal sealed class PostgresLayerSourceChangeLog(IAdoNetDatabaseConnectionProv
         };
     }
 
+    public async Task<IReadOnlyList<LayerSourceChange>> ListAsync(
+        IReadOnlyCollection<int> storageLayerIds,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(storageLayerIds);
+        if (storageLayerIds.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = storageLayerIds.ToArray();
+        await using var connection = await connections.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(
+            $"SELECT layer_id, changed_columns, source_missing, detected_at FROM {_table} WHERE layer_id = ANY(@layerIds)",
+            connection);
+        command.Parameters.AddWithValue("layerIds", ids);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var changes = new List<LayerSourceChange>();
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            changes.Add(new LayerSourceChange(reader.GetInt32(0), reader.GetFieldValue<string[]>(1))
+            {
+                SourceMissing = reader.GetBoolean(2),
+                DetectedAt = reader.GetFieldValue<DateTimeOffset>(3),
+            });
+        }
+
+        return changes;
+    }
+
     // The failing read that records a change still holds its admission slot, so the record is written on a direct
     // connection: waiting for a second slot would stall the read whenever every slot is taken.
     private async Task InsertAsync(LayerSourceChange change, CancellationToken cancellationToken)

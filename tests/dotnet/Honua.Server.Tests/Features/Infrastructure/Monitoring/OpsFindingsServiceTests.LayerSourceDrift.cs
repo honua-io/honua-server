@@ -1,10 +1,25 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data.Common;
+using System.Globalization;
+using System.Text.Json;
 using Honua.ControlPlane;
+using Honua.ControlPlane.Executors;
+using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Monitoring;
+using Honua.Server.Features.Admin.Services;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
@@ -78,6 +93,184 @@ public sealed partial class OpsFindingsServiceTests
         Assert.Equal(EvidencePostureVocabulary.Completeness.Unavailable, source.Completeness);
         Assert.Contains(EvidencePostureVocabulary.ReasonCodes.SourceUnavailable, source.ReasonCodes);
     }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_ColumnRenamedOnlyByCase_RaisesCriticalLayerSourceDriftFinding()
+    {
+        var table = new TableInfo
+        {
+            Schema = "public",
+            Table = "parcels",
+            Columns = [new() { Name = "id", DataType = "integer", IsPrimaryKey = true }, new() { Name = "Owner_Name", DataType = "text" }],
+        };
+        var extraField = new MetadataV2Field { Name = "owner_name", Type = MetadataV2FieldType.String };
+
+        var evaluation = await EvaluateRealDriftProbeAsync(
+            BuildSingleLayerDriftGraph(new DriftLayerSpec(42, "parcels") { ExtraFields = [extraField] }),
+            table);
+
+        var finding = Assert.Single(evaluation.Findings, item => item.Rule == OpsFindingsService.RuleLayerSourceDrift);
+        Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+        Assert.Contains("owner_name", finding.Explanation, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_ColumnTypeFamilyChanged_RaisesCriticalLayerSourceDriftFinding()
+    {
+        var table = new TableInfo
+        {
+            Schema = "public",
+            Table = "parcels",
+            Columns = [new() { Name = "id", DataType = "integer", IsPrimaryKey = true }, new() { Name = "population", DataType = "text" }],
+        };
+        var extraField = new MetadataV2Field { Name = "population", Type = MetadataV2FieldType.Integer };
+
+        var evaluation = await EvaluateRealDriftProbeAsync(
+            BuildSingleLayerDriftGraph(new DriftLayerSpec(42, "parcels") { ExtraFields = [extraField] }),
+            table);
+
+        var finding = Assert.Single(evaluation.Findings, item => item.Rule == OpsFindingsService.RuleLayerSourceDrift);
+        Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+        Assert.Contains("population", finding.Explanation, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_BrokenSqlQueryLayerBinding_RaisesCriticalLayerSourceDriftFinding()
+    {
+        var graph = BuildSingleLayerDriftGraph(new DriftLayerSpec(42, "parcels_query")
+        {
+            StorageType = MetadataV2StorageType.SqlQuery,
+            SqlQuery = new MetadataV2SqlQueryBinding { Sql = "DELETE FROM parcels" },
+        });
+
+        var evaluation = await EvaluateRealDriftProbeAsync(graph, table: null);
+
+        var finding = Assert.Single(evaluation.Findings, item => item.Rule == OpsFindingsService.RuleLayerSourceDrift);
+        Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+        Assert.Contains("parcels_query", finding.Title, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_RecordedSourceChangeInLog_RaisesCriticalLayerSourceDriftFinding()
+    {
+        var table = new TableInfo
+        {
+            Schema = "public",
+            Table = "parcels",
+            Columns = [new() { Name = "id", DataType = "integer", IsPrimaryKey = true }],
+        };
+        var changeLog = new LayerSourceDriftProbeTests.InMemoryLayerSourceChangeLog();
+        await changeLog.RecordAsync(
+            new LayerSourceChange(42, ["owner_name"]) { DetectedAt = DateTimeOffset.UtcNow },
+            CancellationToken.None);
+
+        var evaluation = await EvaluateRealDriftProbeAsync(
+            BuildSingleLayerDriftGraph(new DriftLayerSpec(42, "parcels")),
+            table,
+            changeLog);
+
+        var finding = Assert.Single(evaluation.Findings, item => item.Rule == OpsFindingsService.RuleLayerSourceDrift);
+        Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+        Assert.Contains("owner_name", finding.Explanation, StringComparison.Ordinal);
+    }
+
+    private static async Task<OpsFindingsEvaluation> EvaluateRealDriftProbeAsync(
+        MetadataV2Graph graph,
+        TableInfo? table,
+        ILayerSourceChangeLog? changeLog = null)
+    {
+        var discovery = Substitute.For<ITableDiscoveryService>();
+        discovery.DiscoverTableAsync(Arg.Any<DbConnection>(), Arg.Any<TableDiscoveryLookup>(), Arg.Any<CancellationToken>())
+            .Returns(table);
+        discovery.DiscoverPostGisTablesAsync(Arg.Any<DbConnection>(), Arg.Any<CancellationToken>()).Returns([]);
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(Substitute.For<IComposeExecutorClient>());
+        services.AddSingleton<IOptionsMonitor<ControlPlaneOptions>>(new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()));
+        services.AddSingleton(Options.Create(new ComposeExecutorOptions()));
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
+        services.AddSingleton(discovery);
+        services.AddSingleton(Substitute.For<IAdoNetDatabaseConnectionProvider>());
+        services.AddSingleton(Substitute.For<IFilterExpressionService>());
+        services.AddScoped<LayerValidationDependencies>();
+        services.AddScoped<LayerValidationService>();
+        if (changeLog is not null)
+        {
+            services.AddSingleton(changeLog);
+        }
+
+        services.AddObservability(new ConfigurationBuilder().Build());
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var probe = scope.ServiceProvider.GetRequiredService<OpsFindingsExtendedSignals>().LayerSourceDriftProbe!;
+        return await CreateDriftService(probe).EvaluateWithEvidenceAsync();
+    }
+
+    private sealed record DriftLayerSpec(int LayerId, string Name)
+    {
+        public IReadOnlyList<MetadataV2Field>? ExtraFields { get; init; }
+
+        public MetadataV2StorageType StorageType { get; init; } = MetadataV2StorageType.RelationalTable;
+
+        public MetadataV2SqlQueryBinding? SqlQuery { get; init; }
+    }
+
+    private static MetadataV2Graph BuildSingleLayerDriftGraph(DriftLayerSpec spec)
+    {
+        var active = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active };
+        var idText = spec.LayerId.ToString(CultureInfo.InvariantCulture);
+        return new MetadataV2Graph
+        {
+            Resources = [BuildDriftResource(spec, active)],
+            StorageBindings = [BuildDriftBinding(spec, active)],
+            Services = [new() { Metadata = new() { Id = "service.parcels", Name = "Parcels" }, Status = active, Route = "/parcels" }],
+            Publications =
+            [
+                new MetadataV2Layer
+                {
+                    Metadata = new() { Id = $"publication.{spec.LayerId}", Name = spec.Name },
+                    ServiceId = "service.parcels",
+                    ResourceId = $"resource.{spec.LayerId}",
+                    StorageBindingId = $"storage.{spec.LayerId}",
+                    Status = active,
+                    Identifier = new() { Value = idText, IsNumeric = true },
+                    PublicationType = MetadataV2LayerType.OgcCollection,
+                    IsPrimary = true,
+                },
+            ],
+        };
+    }
+
+    private static MetadataV2Object BuildDriftResource(DriftLayerSpec spec, MetadataV2Status active) => new()
+    {
+        Metadata = new() { Id = $"resource.{spec.LayerId}", Name = spec.Name },
+        Type = MetadataV2ObjectType.Table,
+        Status = active,
+        StorageBindingIds = [$"storage.{spec.LayerId}"],
+        SchemaFields = [new() { Name = "id", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] }, .. spec.ExtraFields ?? []],
+    };
+
+    private static MetadataV2StorageBinding BuildDriftBinding(DriftLayerSpec spec, MetadataV2Status active) => new()
+    {
+        Metadata = new() { Id = $"storage.{spec.LayerId}", Name = $"storage.{spec.LayerId}" },
+        ResourceId = $"resource.{spec.LayerId}",
+        Status = active,
+        StorageType = spec.StorageType,
+        Locator = $"public.{spec.Name}",
+        StorageLayerId = spec.LayerId,
+        SqlQuery = spec.SqlQuery,
+        Options = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+        {
+            ["primaryKeyColumn"] = JsonSerializer.SerializeToElement("id"),
+            ["storageSrid"] = JsonSerializer.SerializeToElement(4326),
+            ["sourceBacked"] = JsonSerializer.SerializeToElement("true"),
+        },
+    };
 
     private static OpsFindingsService CreateDriftService(ILayerSourceDriftProbe probe)
         => new(

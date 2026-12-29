@@ -1,12 +1,16 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
+using Honua.ControlPlane;
+using Honua.ControlPlane.Executors;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Queries.Filters;
@@ -16,6 +20,9 @@ using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
@@ -241,6 +248,110 @@ public sealed class LayerSourceDriftProbeTests
         Assert.Equal(firstTime, second.OldestObservedAt);
     }
 
+    [UnitTest]
+    public async Task ScanAsync_ColumnRenamedOnlyByCase_ReportsDriftedColumn()
+    {
+        _discovery.DiscoverTableAsync(Arg.Any<DbConnection>(), Arg.Any<TableDiscoveryLookup>(), Arg.Any<CancellationToken>())
+            .Returns(new TableInfo
+            {
+                Schema = "public",
+                Table = "layer_1",
+                Columns =
+                [
+                    new() { Name = "id", DataType = "integer", IsPrimaryKey = true },
+                    new() { Name = "Owner_Name", DataType = "text" },
+                ],
+            });
+        var layer = new LayerSource(1) { ExtraFields = [new() { Name = "owner_name", Type = MetadataV2FieldType.String }] };
+
+        var scan = await CreateProbe([layer]).ScanAsync(CancellationToken.None);
+
+        var drifted = Assert.Single(scan.DriftedLayers);
+        Assert.Equal(1, drifted.StorageLayerId);
+        Assert.False(drifted.SourceMissing);
+        Assert.Equal(["owner_name"], drifted.ChangedColumns);
+    }
+
+    [UnitTest]
+    public async Task ScanAsync_ColumnTypeFamilyChanged_ReportsDriftedColumn()
+    {
+        _discovery.DiscoverTableAsync(Arg.Any<DbConnection>(), Arg.Any<TableDiscoveryLookup>(), Arg.Any<CancellationToken>())
+            .Returns(new TableInfo
+            {
+                Schema = "public",
+                Table = "layer_1",
+                Columns =
+                [
+                    new() { Name = "id", DataType = "integer", IsPrimaryKey = true },
+                    new() { Name = "population", DataType = "text" },
+                ],
+            });
+        var layer = new LayerSource(1) { ExtraFields = [new() { Name = "population", Type = MetadataV2FieldType.Integer }] };
+
+        var scan = await CreateProbe([layer]).ScanAsync(CancellationToken.None);
+
+        var drifted = Assert.Single(scan.DriftedLayers);
+        Assert.Equal(1, drifted.StorageLayerId);
+        Assert.False(drifted.SourceMissing);
+        Assert.Equal(["population"], drifted.ChangedColumns);
+    }
+
+    [UnitTest]
+    public async Task ScanAsync_BrokenSqlQueryLayerBinding_ReportsDriftedLayer()
+    {
+        var layer = new LayerSource(1)
+        {
+            StorageType = MetadataV2StorageType.SqlQuery,
+            SqlQuery = new MetadataV2SqlQueryBinding { Sql = "DELETE FROM parcels" },
+        };
+
+        var scan = await CreateProbe([layer]).ScanAsync(CancellationToken.None);
+
+        var drifted = Assert.Single(scan.DriftedLayers);
+        Assert.Equal(1, drifted.StorageLayerId);
+    }
+
+    [UnitTest]
+    public async Task ScanAsync_RecordedSourceChangeInLog_ReportsDriftedLayer()
+    {
+        var changeLog = new InMemoryLayerSourceChangeLog();
+        await changeLog.RecordAsync(
+            new LayerSourceChange(1, ["owner_name"]) { DetectedAt = _clock.Now },
+            CancellationToken.None);
+        var graph = new TestMetadataV2GraphProvider(BuildGraph([new(1)]));
+        using var provider = BuildDriftServiceProvider(graph, changeLog);
+        using var scope = provider.CreateScope();
+        var probe = scope.ServiceProvider.GetRequiredService<OpsFindingsExtendedSignals>().LayerSourceDriftProbe!;
+
+        var scan = await probe.ScanAsync(CancellationToken.None);
+
+        var drifted = Assert.Single(scan.DriftedLayers);
+        Assert.Equal(1, drifted.StorageLayerId);
+        Assert.Equal(["owner_name"], drifted.ChangedColumns);
+    }
+
+    private ServiceProvider BuildDriftServiceProvider(
+        TestMetadataV2GraphProvider graph,
+        ILayerSourceChangeLog changeLog)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(_clock);
+        services.AddSingleton(Substitute.For<IComposeExecutorClient>());
+        services.AddSingleton<IOptionsMonitor<ControlPlaneOptions>>(new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()));
+        services.AddSingleton(Options.Create(new ComposeExecutorOptions()));
+        services.AddSingleton<IMetadataV2GraphProvider>(graph);
+        services.AddSingleton(_discovery);
+        services.AddSingleton(Substitute.For<IAdoNetDatabaseConnectionProvider>());
+        services.AddSingleton(_connections);
+        services.AddSingleton(Substitute.For<IFilterExpressionService>());
+        services.AddScoped<LayerValidationDependencies>();
+        services.AddScoped<LayerValidationService>();
+        services.AddSingleton(changeLog);
+        services.AddObservability(new ConfigurationBuilder().Build());
+        return services.BuildServiceProvider();
+    }
+
     private LayerValidationSourceDriftProbe CreateProbe(IEnumerable<LayerSource> layers)
         => CreateProbe(new TestMetadataV2GraphProvider(BuildGraph(layers.ToArray())));
 
@@ -267,7 +378,7 @@ public sealed class LayerSourceDriftProbeTests
         Type = MetadataV2ObjectType.Table,
         Status = Active,
         StorageBindingIds = [BindingId(layer)],
-        SchemaFields = [new() { Name = "id", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] }],
+        SchemaFields = [new() { Name = "id", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] }, .. layer.ExtraFields ?? []],
     };
 
     private static MetadataV2StorageBinding StorageBinding(LayerSource layer) => new()
@@ -276,9 +387,10 @@ public sealed class LayerSourceDriftProbeTests
         ResourceId = ResourceId(layer),
         ConnectionId = layer.ConnectionId?.ToString("D"),
         Status = Active,
-        StorageType = MetadataV2StorageType.RelationalTable,
+        StorageType = layer.StorageType,
         Locator = $"public.{TableName(layer.LayerId)}",
         StorageLayerId = layer.LayerId,
+        SqlQuery = layer.SqlQuery,
         Options = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
         {
             ["primaryKeyColumn"] = JsonSerializer.SerializeToElement("id"),
@@ -315,7 +427,34 @@ public sealed class LayerSourceDriftProbeTests
     private static int LayerIdOf(TableDiscoveryLookup lookup)
         => int.Parse(lookup.Table.AsSpan("layer_".Length), CultureInfo.InvariantCulture);
 
-    private sealed record LayerSource(int LayerId, Guid? ConnectionId = null);
+    private sealed record LayerSource(int LayerId, Guid? ConnectionId = null)
+    {
+        public IReadOnlyList<MetadataV2Field>? ExtraFields { get; init; }
+
+        public MetadataV2StorageType StorageType { get; init; } = MetadataV2StorageType.RelationalTable;
+
+        public MetadataV2SqlQueryBinding? SqlQuery { get; init; }
+    }
+
+    internal sealed class InMemoryLayerSourceChangeLog : ILayerSourceChangeLog
+    {
+        private readonly ConcurrentDictionary<int, LayerSourceChange> _changes = new();
+
+        public Task RecordAsync(LayerSourceChange change, CancellationToken cancellationToken)
+        {
+            _changes.TryAdd(change.StorageLayerId, change);
+            return Task.CompletedTask;
+        }
+
+        public Task<LayerSourceChange?> FindAsync(int storageLayerId, CancellationToken cancellationToken)
+            => Task.FromResult(_changes.GetValueOrDefault(storageLayerId));
+
+        public Task ClearAsync(int storageLayerId, CancellationToken cancellationToken)
+        {
+            _changes.TryRemove(storageLayerId, out _);
+            return Task.CompletedTask;
+        }
+    }
 
     private sealed class ManualTimerClock : TimeProvider
     {
