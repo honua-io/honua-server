@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Infrastructure.Monitoring;
@@ -163,6 +164,46 @@ public sealed class ProductionHealthMetricsTests : IDisposable
         result.Status.Should().Be(HealthStatus.Degraded);
         result.Data["errorRateSampleStatus"].Should().Be("available");
         result.Data["errorRate"].Should().Be(1.0);
+    }
+
+    [UnitTest]
+    public void CacheHitRatioGauge_DoesNotEmitObservationBeforeEnoughLookups()
+    {
+        var tracker = Substitute.For<IActiveDbConnectionTracker>();
+        using var pool = new ConnectionPoolMetrics(tracker);
+        var cache = Substitute.For<ICacheMetricsSnapshotProvider>();
+        var snapshot = new CacheMetricsSnapshot { TotalHits = 0, TotalMisses = 0 };
+        cache.GetCacheMetricsSnapshot().Returns(_ => snapshot);
+        var requests = Substitute.For<IHttpRequestMetricsSnapshotProvider>();
+        requests.GetHttpRequestMetricsSnapshot().Returns(new HttpRequestMetricsSnapshot());
+        using var services = new ServiceCollection().AddOptions<OpsFindingsOptions>().Services.BuildServiceProvider();
+        using var collector = new ProductionMetricsCollector(pool, tracker, cache, requests,
+            NullLogger<ProductionMetricsCollector>.Instance, services);
+
+        var observed = new List<double>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Meter.Name == "Honua.Production.Metrics" && instrument.Name == "honua_cache_hit_ratio")
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<double>((_, measurement, _, _) => observed.Add(measurement));
+        listener.Start();
+
+        listener.RecordObservableInstruments();
+        observed.Should().BeEmpty();
+        collector.GetHealthMetrics().GetAlertConditions()
+            .Should().NotContain(alert => alert.StartsWith("Low cache hit ratio", StringComparison.Ordinal));
+
+        snapshot = new CacheMetricsSnapshot { TotalHits = 10, TotalMisses = 189 };
+        listener.RecordObservableInstruments();
+        observed.Should().BeEmpty();
+
+        snapshot = new CacheMetricsSnapshot { TotalHits = 150, TotalMisses = 50 };
+        listener.RecordObservableInstruments();
+        observed.Should().ContainSingle().Which.Should().BeApproximately(0.75, 0.000001);
     }
 
     private static void ResetServingWindow() => HonuaTelemetry.ConfigureServingLatency(TimeSpan.FromMinutes(5), 4096);

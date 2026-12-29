@@ -48,7 +48,7 @@ internal sealed class ProductionMetricsCollector : IDisposable
 
         _cacheHitRatio = _meter.CreateObservableGauge<double>(
             "honua_cache_hit_ratio",
-            () => CalculateCacheHitRatio(_cacheMetricsSnapshotProvider.GetCacheMetricsSnapshot()),
+            ObserveCacheHitRatio,
             description: "Cache hit ratio (0.0-1.0)");
 
         _uploadQueueDepth = _meter.CreateObservableGauge<int>(
@@ -93,6 +93,15 @@ internal sealed class ProductionMetricsCollector : IDisposable
 
     private OpsFindingsOptions FindingsOptions()
         => _serviceProvider.GetService<IOptionsMonitor<OpsFindingsOptions>>()?.CurrentValue ?? new OpsFindingsOptions();
+
+    private IEnumerable<Measurement<double>> ObserveCacheHitRatio()
+    {
+        var snapshot = _cacheMetricsSnapshotProvider.GetCacheMetricsSnapshot();
+        var total = snapshot.TotalHits + snapshot.TotalMisses;
+        return total >= FindingsOptions().CacheHitRatioMinLookups
+            ? [new Measurement<double>((double)snapshot.TotalHits / total)]
+            : [];
+    }
 
     private static double CalculateCacheHitRatio(CacheMetricsSnapshot snapshot)
     {
