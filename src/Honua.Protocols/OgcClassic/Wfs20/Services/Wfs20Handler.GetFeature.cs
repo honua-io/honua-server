@@ -276,7 +276,10 @@ internal sealed partial class Wfs20Handler
                     0);
                 return isHitsRequest
                     ? CreateHitsFeatureCollectionResult(0, emptyMetadata.SchemaLocation)
-                    : await CreateEmptyCollectionOrBinaryAsync(context, (normalizedFormat, selectedTypes, emptyMetadata), cancellationToken);
+                    : await CreateEmptyCollectionOrBinaryAsync(
+                        context,
+                        (normalizedFormat, selectedTypes, emptyMetadata, planSet.CsvColumns),
+                        cancellationToken);
             }
 
             if (isHitsRequest)
@@ -468,7 +471,10 @@ internal sealed partial class Wfs20Handler
                 pagingTypeNames);
             return request.IsHitsRequest
                 ? CreateHitsFeatureCollectionResult(0, emptyMetadata.SchemaLocation)
-                : await CreateEmptyCollectionOrBinaryAsync(context, (request.NormalizedFormat, [.. selectedTypes], emptyMetadata), cancellationToken);
+                : await CreateEmptyCollectionOrBinaryAsync(
+                    context,
+                    (request.NormalizedFormat, [.. selectedTypes], emptyMetadata, planSet.CsvColumns),
+                    cancellationToken);
         }
 
         var responseMetadata = BuildFeatureCollectionResponseMetadata(
@@ -523,7 +529,7 @@ internal sealed partial class Wfs20Handler
 
     private async Task<IResult> CreateEmptyCollectionOrBinaryAsync(
         HttpContext context,
-        (string NormalizedFormat, ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes, FeatureCollectionResponseMetadata Metadata) args,
+        (string NormalizedFormat, ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes, FeatureCollectionResponseMetadata Metadata, WfsCsvColumns? CsvColumns) args,
         CancellationToken cancellationToken)
         => MapBinaryFormat(args.NormalizedFormat) is not null
             ? await BuildEmptyBinaryExportResultAsync(
@@ -534,7 +540,7 @@ internal sealed partial class Wfs20Handler
                     SelectedTypes = args.SelectedTypes
                 },
                 cancellationToken)
-            : CreateEmptyFeatureCollectionResult(args.NormalizedFormat, args.Metadata.SchemaLocation, args.Metadata.PagingLinks.Next, args.Metadata.PagingLinks.Previous);
+            : CreateEmptyFeatureCollectionResult(args.NormalizedFormat, args.Metadata, args.CsvColumns);
 
     private static FeatureBinaryExportOrder ResolveBinaryExportOrder(string? sortBy)
         => string.IsNullOrWhiteSpace(sortBy)
@@ -624,6 +630,7 @@ internal sealed partial class Wfs20Handler
         var perQueryCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(
             WfsCqlFilterHelper.Current, firstFesFilter, xmlQueries.Count);
         var budget = new PagingBudget { RemainingOffset = offset, RemainingCount = count };
+        var csvProjections = new List<WfsCsvProjection>();
         long totalMatched = 0;
 
         for (var queryIndex = 0; queryIndex < xmlQueries.Count; queryIndex++)
@@ -656,6 +663,7 @@ internal sealed partial class Wfs20Handler
                 var layerMatched = await reader.CountAsync(featureType.StorageLayerId, builtQuery.Query, cancellationToken)
                     .ConfigureAwait(false);
                 totalMatched += layerMatched;
+                csvProjections.Add(new WfsCsvProjection(featureType, builtQuery.RequestedOutFields ?? builtQuery.Query.OutFields));
 
                 TryAddPagingPlan(budget, new PagingPlanCandidate
                 {
@@ -669,7 +677,10 @@ internal sealed partial class Wfs20Handler
             }
         }
 
-        return new LayerQueryPlanSet(budget.Plans.ToImmutableArray(), totalMatched);
+        return new LayerQueryPlanSet(budget.Plans.ToImmutableArray(), totalMatched)
+        {
+            CsvColumns = BuildCsvColumns(csvProjections)
+        };
     }
 
     private static bool TryGetMultiQueryXmlRequest(

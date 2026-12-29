@@ -6,6 +6,8 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
@@ -108,6 +110,49 @@ internal sealed partial class Wfs20Handler
             });
         }
 
-        return new LayerQueryPlanSet(budget.Plans.ToImmutableArray(), totalMatched);
+        var csvProjections = matches
+            .Select(static match => new WfsCsvProjection(match.Descriptor, match.BuiltQuery.RequestedOutFields ?? match.BuiltQuery.Query.OutFields))
+            .ToArray();
+        return new LayerQueryPlanSet(budget.Plans.ToImmutableArray(), totalMatched)
+        {
+            CsvColumns = BuildCsvColumns(csvProjections)
+        };
+    }
+
+    private readonly record struct WfsCsvProjection(
+        WfsFeatureTypeDescriptor Descriptor,
+        IReadOnlyList<string>? OutFields);
+
+    private static WfsCsvColumns BuildCsvColumns(IReadOnlyList<WfsCsvProjection> projections)
+    {
+        var headers = projections
+            .SelectMany(GetExposedCsvFieldNames)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var includeGeometry = projections.Any(static projection => HasGeometry(projection.Descriptor.Resource));
+        return new WfsCsvColumns(headers) { IncludeGeometry = includeGeometry };
+    }
+
+    private static IEnumerable<string> GetExposedCsvFieldNames(WfsCsvProjection projection)
+    {
+        var resource = projection.Descriptor.Resource;
+        var exposed = OgcExposedFieldMapping.For(resource, projection.Descriptor.Publication.FieldAliases);
+        return GetProjectedAttributeFields(resource, projection.OutFields)
+            .Select(exposed.ExposedNameOf);
+    }
+
+    private static WfsCsvShape CreateAlignedCsvShape(
+        WfsFeatureTypeDescriptor descriptor,
+        MetadataV2Field[] fields,
+        WfsCsvColumns columns)
+    {
+        var byName = new Dictionary<string, MetadataV2Field>(fields.Length, StringComparer.OrdinalIgnoreCase);
+        foreach (var field in fields)
+        {
+            byName[field.Name] = field;
+        }
+
+        var alignedFields = columns.AttributeHeaders.Select(header => byName.GetValueOrDefault(header)).ToArray();
+        return new WfsCsvShape(descriptor, alignedFields) { IncludeGeometry = columns.IncludeGeometry };
     }
 }
