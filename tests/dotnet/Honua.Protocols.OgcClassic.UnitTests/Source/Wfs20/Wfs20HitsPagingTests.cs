@@ -165,6 +165,66 @@ public sealed class Wfs20HitsPagingTests
             .Where(ex => ex.CancellationToken == cancellation.Token);
     }
 
+    [UnitTest]
+    public async Task HandleGetFeatureAsync_WithToken_PreservesTokenInPagingLinksAndSchemaLocation()
+    {
+        var handler = CreateHandler(totalMatched: 3, pageSize: 1);
+        using var services = CreateServiceProvider();
+
+        var gmlContext = new DefaultHttpContext { RequestServices = services };
+        gmlContext.Request.Scheme = "https";
+        gmlContext.Request.Host = new HostString("gis.example");
+        gmlContext.Request.QueryString = new QueryString("?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&token=pager-secret");
+        using var gmlBody = new MemoryStream();
+        gmlContext.Response.Body = gmlBody;
+
+        var gmlResult = await handler.HandleGetFeatureAsync(
+            gmlContext, FeatureTypeName, null, "1", "1", null, null, null, null, null, null, null);
+        await gmlResult.ExecuteAsync(gmlContext);
+
+        var gmlDoc = XDocument.Parse(Encoding.UTF8.GetString(gmlBody.ToArray()));
+        var nextHref = gmlDoc.Root!.Attribute("next")?.Value;
+        var prevHref = gmlDoc.Root!.Attribute("previous")?.Value;
+        nextHref.Should().NotBeNullOrWhiteSpace();
+        prevHref.Should().NotBeNullOrWhiteSpace();
+        nextHref!.Count(static c => c == '?').Should().Be(1);
+        prevHref!.Count(static c => c == '?').Should().Be(1);
+        QueryHelpers.ParseQuery(new Uri(nextHref).Query)["token"].ToString().Should().Be("pager-secret");
+        QueryHelpers.ParseQuery(new Uri(prevHref).Query)["token"].ToString().Should().Be("pager-secret");
+        XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
+        gmlDoc.Root.Attribute(xsi + "schemaLocation")?.Value.Should().Contain("token=pager-secret");
+    }
+
+    [UnitTest]
+    public async Task HandleGetFeatureAsync_MultiQueryWithToken_PreservesTokenInPagingLinks()
+    {
+        var handler = CreateHandler(totalMatched: 2, pageSize: 1);
+        using var services = CreateServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("gis.example");
+        context.Request.QueryString = new QueryString("?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&token=multi-secret");
+        context.Items[Wfs20DispatcherEndpoint.ParsedXmlQueriesItemKey] = new Wfs20XmlQueryParameters[]
+        {
+            new(FeatureTypeName, null, null, null, null),
+            new(FeatureTypeName, null, null, null, null),
+        };
+        using var body = new MemoryStream();
+        context.Response.Body = body;
+
+        var result = await handler.HandleGetFeatureAsync(
+            context, FeatureTypeName, null, "1", "1", null, null, null, null, null, null, null);
+        await result.ExecuteAsync(context);
+
+        var doc = XDocument.Parse(Encoding.UTF8.GetString(body.ToArray()));
+        var nextHref = doc.Root!.Attribute("next")?.Value;
+        var prevHref = doc.Root.Attribute("previous")?.Value;
+        nextHref.Should().NotBeNullOrWhiteSpace();
+        prevHref.Should().NotBeNullOrWhiteSpace();
+        QueryHelpers.ParseQuery(new Uri(nextHref!).Query)["token"].ToString().Should().Be("multi-secret");
+        QueryHelpers.ParseQuery(new Uri(prevHref!).Query)["token"].ToString().Should().Be("multi-secret");
+    }
+
     private static async Task<JsonDocument> ExecuteGetFeatureJsonAsync(
         Wfs20Handler handler,
         IServiceProvider services,

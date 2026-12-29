@@ -645,8 +645,9 @@ internal sealed partial class Wfs20Handler
         {
             var typeNames = string.Join(",", group.Select(descriptor => descriptor.QualifiedName));
             values.Add(group.Key);
-            values.Add(
-                $"{wfsUrl}?SERVICE=WFS&VERSION={Wfs20Utilities.Version}&REQUEST=DescribeFeatureType&TYPENAMES={Uri.EscapeDataString(typeNames)}");
+            values.Add(AppendWfsQueryString(
+                wfsUrl,
+                $"SERVICE=WFS&VERSION={Wfs20Utilities.Version}&REQUEST=DescribeFeatureType&TYPENAMES={Uri.EscapeDataString(typeNames)}"));
         }
 
         return string.Join(" ", values);
@@ -719,8 +720,13 @@ internal sealed partial class Wfs20Handler
             AppendQueryPart(queryParts, "RESULTTYPE", request.ResultType);
         }
 
-        return $"{request.WfsUrl}?{string.Join("&", queryParts)}";
+        return AppendWfsQueryString(request.WfsUrl, string.Join("&", queryParts));
     }
+
+    private static string AppendWfsQueryString(string wfsUrl, string queryString)
+        => wfsUrl.Contains('?', StringComparison.Ordinal)
+            ? $"{wfsUrl}&{queryString}"
+            : $"{wfsUrl}?{queryString}";
 
     private sealed record WfsPagingRequest
     {

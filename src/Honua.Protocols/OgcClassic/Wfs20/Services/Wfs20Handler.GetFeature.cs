@@ -161,7 +161,7 @@ internal sealed partial class Wfs20Handler
                 ? await WithCallerMasksAsync(context, requested, cancellationToken).ConfigureAwait(false)
                 : ImmutableArray.Create(WithVisibleResource(requested[0], registration.CallerResource));
             RecordWfsLayerUsage(context, Wfs20Utilities.Operations.GetFeature, selectedTypes);
-            var wfsUrl = $"{BaseUrlResolver.GetBaseUrl(context)}/wfs";
+            var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{BaseUrlResolver.GetBaseUrl(context)}/wfs");
             if (selectedTypes.Length == 0)
             {
                 return isHitsRequest
@@ -432,7 +432,7 @@ internal sealed partial class Wfs20Handler
             .DistinctBy(static descriptor => descriptor.QualifiedName, StringComparer.Ordinal)
             .ToArray();
         RecordWfsLayerUsage(context, Wfs20Utilities.Operations.GetFeature, selectedTypes);
-        var wfsUrl = $"{BaseUrlResolver.GetBaseUrl(context)}/wfs";
+        var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{BaseUrlResolver.GetBaseUrl(context)}/wfs");
 
         // Expand per-query FILTER and PROPERTYNAME once per type name so KVP multi-query
         // continuation token counts align one-for-one with TYPENAMES (WFS 2.0 §8.8.6.5).
