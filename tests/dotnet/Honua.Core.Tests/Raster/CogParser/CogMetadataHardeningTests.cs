@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers.Binary;
+using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -106,6 +107,68 @@ public sealed class CogMetadataHardeningTests
         rgba.Should().NotBeNull();
         rgba![0..4].Should().Equal(0, 0, 0, 0);
         rgba![4..8].Should().Equal(255, 128, 0, 255);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("-9999")]
+    [InlineData("256")]
+    [InlineData("nan")]
+    [InlineData("1.5")]
+    public void EncodePng_Uint8OutOfRangeOrNonFiniteNoData_RendersWithoutTransparencyChunk(string noData)
+    {
+        var metadata = new CogMetadata(
+            Width: 2, Height: 1, BandCount: 1, PixelType: "uint8", Srid: 3857, Compression: "NONE",
+            TileWidth: 2, TileHeight: 1, OverviewLevels: [],
+            Extent: new RasterExtent { XMin = 0, YMin = 0, XMax = 2, YMax = 1 },
+            BitsPerSample: 8, PhotometricInterpretation: 1, NoData: noData);
+
+        var png = CogTileEncoder.EncodePng([0, 200], metadata);
+        var rgba = CogTileEncoder.DecodeToRgba8888([0, 200], metadata);
+
+        png.Should().NotBeNull();
+        ReadPngChunkTypes(png!).Should().NotContain("tRNS");
+        rgba.Should().NotBeNull();
+        rgba![0..4].Should().Equal(0, 0, 0, 255);
+        rgba![4..8].Should().Equal(200, 200, 200, 255);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("-9999")]
+    [InlineData("65536")]
+    [InlineData("nan")]
+    public void EncodePng_Uint16OutOfRangeOrNonFiniteNoData_RendersOpaquePixels(string noData)
+    {
+        var metadata = new CogMetadata(
+            Width: 2, Height: 1, BandCount: 1, PixelType: "uint16", Srid: 3857, Compression: "NONE",
+            TileWidth: 2, TileHeight: 1, OverviewLevels: [],
+            Extent: new RasterExtent { XMin = 0, YMin = 0, XMax = 2, YMax = 1 },
+            BitsPerSample: 16, PhotometricInterpretation: 1, NoData: noData);
+        byte[] samples = [0, 0, 0, 16];
+
+        var png = CogTileEncoder.EncodePng(samples, metadata);
+        var rgba = CogTileEncoder.DecodeToRgba8888(samples, metadata);
+
+        png.Should().NotBeNull();
+        ReadPngChunkTypes(png!).Should().NotContain("tRNS");
+        rgba.Should().NotBeNull();
+        rgba![3].Should().Be(255);
+        rgba![7].Should().Be(255);
+    }
+
+    private static List<string> ReadPngChunkTypes(byte[] png)
+    {
+        var types = new List<string>();
+        var offset = 8;
+        while (offset + 8 <= png.Length)
+        {
+            var length = (int)BinaryPrimitives.ReadUInt32BigEndian(png.AsSpan(offset, 4));
+            types.Add(Encoding.ASCII.GetString(png, offset + 4, 4));
+            offset += 12 + length;
+        }
+
+        return types;
     }
 
     private static (ICloudRangeReader Reader, Func<int> GetReadCount) CreateCountingReader(byte[] data)
