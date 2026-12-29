@@ -39,7 +39,7 @@ internal sealed partial class GeoservicesImportService
         ImportCommitReceiptContext context, CancellationToken cancellationToken)
     {
         var committed = await ReadCommitReceiptAsync(context, cancellationToken);
-        if (committed is null || context.Request is not { OverwriteExisting: true, AutoPublish: false })
+        if (committed is null || !context.Request.OverwriteExisting)
         {
             return committed;
         }
