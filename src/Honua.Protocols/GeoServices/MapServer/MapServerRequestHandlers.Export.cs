@@ -1282,7 +1282,7 @@ internal static partial class MapServerEndpoints
     private static IEnumerable<DynamicLayerDefinition> FilterDynamicLayers(
         IReadOnlyList<DynamicLayerDefinition> dynamicLayers,
         LayerVisibilitySelection selection,
-        IReadOnlyDictionary<int, MetadataV2Object> resourceByLayerId)
+        Dictionary<int, MetadataV2Object> resourceByLayerId)
         => selection.Visibility switch
         {
             ExportLayerVisibility.Hide => dynamicLayers.Where(layer => !selection.RequestedIds.Contains(layer.Id)),
