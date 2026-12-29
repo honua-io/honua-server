@@ -11,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 
 namespace Honua.Infrastructure.SharedCaching;
 
@@ -42,6 +43,9 @@ internal static class SharedCacheExtensions
             {
                 client.Timeout = TimeSpan.FromSeconds(10);
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Honua-Cache-Warmer/1.0");
+                client.DefaultRequestHeaders.TryAddWithoutValidation(
+                    HeaderNames.AcceptEncoding,
+                    HttpTileCacheWarmRequester.DefaultAcceptEncoding);
             })
             .ConfigurePrimaryHttpMessageHandler(static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
                 new PinnedDnsHandlerOptions

@@ -2,14 +2,17 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Net;
 using System.Security.Claims;
 using FluentAssertions;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.SharedCaching;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Hosting.UnitTests.Source.Features.Caching;
 
@@ -86,6 +89,40 @@ public sealed class PostPurgeTileWarmingTests
         });
 
         matches.Select(static tile => tile.PathAndQuery).Should().Equal("/tiles/4/5/10/12.mvt");
+    }
+
+    [UnitTest]
+    public async Task HttpTileCacheWarmRequester_RequestAsync_SendsAcceptEncodingHeader()
+    {
+        string[]? capturedEncodings = null;
+        using var handler = new CapturingHttpMessageHandler(request =>
+        {
+            capturedEncodings = request.Headers.AcceptEncoding
+                .Select(static header => header.Value)
+                .ToArray();
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient(HttpTileCacheWarmRequester.HttpClientName)
+            .Returns(_ => new HttpClient(handler, disposeHandler: false));
+        var requester = new HttpTileCacheWarmRequester(factory);
+
+        var outcome = await requester.RequestAsync(
+            new Uri("https://tiles.example.test/tiles/1/0/0/0.mvt"),
+            CancellationToken.None);
+
+        outcome.Should().Be(TileWarmOutcome.Warmed);
+        capturedEncodings.Should().NotBeNull();
+        capturedEncodings.Should().Contain(["gzip", "deflate", "br"]);
+
+        var services = new ServiceCollection();
+        services.AddSharedCachePolicy(new ConfigurationBuilder().Build());
+        using var provider = services.BuildServiceProvider();
+        using var configuredClient = provider.GetRequiredService<IHttpClientFactory>()
+            .CreateClient(HttpTileCacheWarmRequester.HttpClientName);
+        configuredClient.DefaultRequestHeaders.AcceptEncoding
+            .Select(static header => header.Value)
+            .Should().Contain(["gzip", "deflate", "br"]);
     }
 
     [UnitTest]
@@ -301,5 +338,14 @@ public sealed class PostPurgeTileWarmingTests
         private DateTimeOffset _now = initial;
         public override DateTimeOffset GetUtcNow() => _now;
         public void Advance(TimeSpan delta) => _now += delta;
+    }
+
+    private sealed class CapturingHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> handler)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+            => Task.FromResult(handler(request));
     }
 }
