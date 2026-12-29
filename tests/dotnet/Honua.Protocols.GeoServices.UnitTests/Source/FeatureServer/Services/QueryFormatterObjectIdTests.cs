@@ -125,24 +125,7 @@ public sealed partial class QueryFormatterTests
             geometry: null,
             new Dictionary<string, object?> { ["name"] = "alpha" }.ToImmutableDictionary());
 
-        using var stream = new MemoryStream();
-        var writer = PipeWriter.Create(stream, new StreamPipeWriterOptions(leaveOpen: true));
-        var formatter = new StreamingQueryFormatter(Options.Create(new LimitsOptions()));
-        await formatter.StreamAsGeoServicesJsonAsync(
-            SingleFeatureAsync(feature),
-            CreatePointLayer(),
-            returnGeometry: false,
-            outputSrid: null,
-            returnZ: false,
-            returnM: false,
-            geometryPrecision: null,
-            maxAllowableOffset: null,
-            outFields: null,
-            hasMoreResults: false,
-            outputStream: writer);
-        await writer.CompleteAsync();
-
-        var json = System.Text.Encoding.UTF8.GetString(stream.ToArray());
+        var json = await SerializePointLayerStreamingAsync(feature);
         using var document = JsonDocument.Parse(json);
         var attributes = document.RootElement.GetProperty("features")[0].GetProperty("attributes");
         var propertyNames = attributes.EnumerateObject().Select(property => property.Name).ToArray();
@@ -152,6 +135,19 @@ public sealed partial class QueryFormatterTests
         propertyNames.Should().Contain(FieldNames.ObjectId);
         propertyNames.Should().NotContain("OBJECTID");
         attributes.GetProperty(FieldNames.ObjectId).GetInt64().Should().Be(42);
+    }
+
+    private static async Task<string> SerializePointLayerStreamingAsync(Feature feature)
+    {
+        using var stream = new MemoryStream();
+        var writer = PipeWriter.Create(stream, new StreamPipeWriterOptions(leaveOpen: true));
+        var formatter = new StreamingQueryFormatter(Options.Create(new LimitsOptions()));
+        await formatter.StreamAsGeoServicesJsonAsync(
+            SingleFeatureAsync(feature), CreatePointLayer(), returnGeometry: false, outputSrid: null,
+            returnZ: false, returnM: false, geometryPrecision: null, maxAllowableOffset: null,
+            outFields: null, hasMoreResults: false, outputStream: writer);
+        await writer.CompleteAsync();
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
 
         static async IAsyncEnumerable<Feature> SingleFeatureAsync(Feature item)
         {
