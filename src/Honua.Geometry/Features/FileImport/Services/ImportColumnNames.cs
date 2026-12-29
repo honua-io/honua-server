@@ -16,7 +16,7 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
 {
     internal const int MaxColumns = 10_000;
     private const int MaxColumnNameLength = 63;
-    private const int MaxTrackedNames = 1_000;
+    private const int MaxTrackedNames = MaxColumns;
     private const int MaxReportedNames = 20;
     private const int MaxQuotedNameLength = 80;
 
@@ -158,27 +158,31 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
     {
         private const int FirstSuffix = 2;
 
-        private readonly HashSet<string> _present = new(sourceNames, StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _used = new(sourceNames, StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, int> _nextSuffixes = new(StringComparer.Ordinal);
 
         public string NextFree(string stem)
         {
             if (IsFree(stem))
             {
+                _used.Add(stem);
                 return stem;
             }
 
             var suffix = _nextSuffixes.GetValueOrDefault(stem, FirstSuffix);
-            while (!IsFree(WithSuffix(stem, suffix)))
+            var candidate = WithSuffix(stem, suffix);
+            while (!IsFree(candidate))
             {
                 suffix++;
+                candidate = WithSuffix(stem, suffix);
             }
 
-            _nextSuffixes[stem] = suffix;
-            return WithSuffix(stem, suffix);
+            _nextSuffixes[stem] = suffix + 1;
+            _used.Add(candidate);
+            return candidate;
         }
 
-        private bool IsFree(string candidate) => !owner._taken.Contains(candidate) && !_present.Contains(candidate);
+        private bool IsFree(string candidate) => !owner._taken.Contains(candidate) && !_used.Contains(candidate);
 
         private static string WithSuffix(string stem, int suffix)
         {
