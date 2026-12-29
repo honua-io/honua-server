@@ -39,4 +39,37 @@ public sealed class RasterTileQueryMarginTests
         envelope.MaxY.Should().Be(90d);
         filter.Srid.Should().Be(4326);
     }
+
+    [UnitTest]
+    public void CreateBufferedTileSpatialFilter_WebMercatorZoom2WestEdge_ClampsWestBoundAndKeepsInteriorMargins()
+    {
+        const double limit = RasterMapRenderingPipeline.WebMercatorWorldLimit;
+        var half = limit / 2d;
+        var extent = new SkiaMapRenderer.RenderExtent(-limit, 0d, -half, half);
+
+        var filter = RasterMapRenderingPipeline.CreateBufferedTileSpatialFilter(extent, tileSrid: 3857);
+        var envelope = new WKBReader().Read(filter.Geometry).EnvelopeInternal;
+
+        envelope.MinX.Should().Be(-limit);
+        envelope.MaxX.Should().BeGreaterThan(-half);
+        envelope.MinY.Should().BeLessThan(0d);
+        envelope.MaxY.Should().BeGreaterThan(half);
+        filter.Srid.Should().Be(3857);
+    }
+
+    [UnitTest]
+    public void CreateBufferedTileSpatialFilter_WebMercatorWorldTile_ClampsAllEdgesToWorldBounds()
+    {
+        const double limit = RasterMapRenderingPipeline.WebMercatorWorldLimit;
+        var extent = new SkiaMapRenderer.RenderExtent(-limit, -limit, limit, limit);
+
+        var filter = RasterMapRenderingPipeline.CreateBufferedTileSpatialFilter(extent, tileSrid: 3857);
+        var envelope = new WKBReader().Read(filter.Geometry).EnvelopeInternal;
+
+        envelope.MinX.Should().Be(-limit);
+        envelope.MinY.Should().Be(-limit);
+        envelope.MaxX.Should().Be(limit);
+        envelope.MaxY.Should().Be(limit);
+        filter.Srid.Should().Be(3857);
+    }
 }

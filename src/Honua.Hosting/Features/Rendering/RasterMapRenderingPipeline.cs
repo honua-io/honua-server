@@ -77,6 +77,8 @@ internal static partial class RasterMapRenderingPipeline
     internal const int TileQueryBufferPixels = 16;
     internal const int TileSrid = 3857;
     internal const int GeographicTileSrid = 4326;
+    // 1 ULP inside pi * 6378137 (179.99999999999997 deg) so PROJ/PostGIS never wraps +/-180 deg across the antimeridian.
+    internal const double WebMercatorWorldLimit = 20_037_508.34278924;
     internal const int MaxFeaturesPerLayer = 10_000;
     private const string InvalidSpatialReferenceMessage = "Invalid spatial reference.";
     private static readonly RasterStyleCache<CachedRasterStylePlan> _rasterStylePlanCache =
@@ -1021,6 +1023,8 @@ internal static partial class RasterMapRenderingPipeline
         => SpatialFilterHelpers.CreateBboxSpatialFilter(extent.MinX, extent.MinY, extent.MaxX, extent.MaxY, srid);
 
     // Match OGC API Tiles' query margin so point symbols and wide strokes crossing a tile border render in both tiles.
+    // Clamp world bounds for geographic (4326) and Web Mercator (3857/102100/102113) tiles so low-zoom edge tiles do
+    // not cross +/-180 deg and wrap to the opposite hemisphere when reprojected to a layer's storage CRS.
     internal static SpatialFilter CreateBufferedTileSpatialFilter(SkiaMapRenderer.RenderExtent renderExtent, int tileSrid)
     {
         var marginX = (renderExtent.MaxX - renderExtent.MinX) * TileQueryBufferPixels / TileSize;
@@ -1029,12 +1033,19 @@ internal static partial class RasterMapRenderingPipeline
         var minY = renderExtent.MinY - marginY;
         var maxX = renderExtent.MaxX + marginX;
         var maxY = renderExtent.MaxY + marginY;
-        if (tileSrid == 4326)
+        if (tileSrid == GeographicTileSrid)
         {
             minX = Math.Max(-180d, minX);
             minY = Math.Max(-90d, minY);
             maxX = Math.Min(180d, maxX);
             maxY = Math.Min(90d, maxY);
+        }
+        else if (tileSrid is TileSrid or 102100 or 102113)
+        {
+            minX = Math.Max(-WebMercatorWorldLimit, minX);
+            minY = Math.Max(-WebMercatorWorldLimit, minY);
+            maxX = Math.Min(WebMercatorWorldLimit, maxX);
+            maxY = Math.Min(WebMercatorWorldLimit, maxY);
         }
 
         return CreateBboxSpatialFilter(new SkiaMapRenderer.RenderExtent(minX, minY, maxX, maxY), tileSrid);
