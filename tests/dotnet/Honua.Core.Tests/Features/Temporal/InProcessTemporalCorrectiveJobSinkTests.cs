@@ -165,6 +165,22 @@ public sealed class InProcessTemporalCorrectiveJobSinkTests
         tenantDuringWork.Should().Be("owner");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task SubmitAsync_WhenInitialProgressWriteFails_LaterTransitionsPersistCompletedRecord()
+    {
+        var store = new RecordingProgressStore();
+        store.FailNextSetProgressOnce();
+        var sink = CreateSink(store);
+
+        var (jobId, status) = await sink.SubmitAsync(Job(2, _ => Task.CompletedTask));
+
+        status.Should().Be("Queued");
+        var completed = await WaitForStatusAsync(store, jobId, OperationStatus.Completed);
+        completed.LayerId.Should().Be(2);
+        completed.CompletedAt.Should().NotBeNull();
+    }
+
     private static TemporalCorrectiveJob Job(int layerId, Func<CancellationToken, Task> work)
         => new() { OperationName = "temporal.rollback", ServiceId = "svc", LayerId = layerId, Work = work };
 
@@ -196,11 +212,19 @@ public sealed class InProcessTemporalCorrectiveJobSinkTests
         private readonly ConcurrentDictionary<string, IOperationProgress> _entries = new(StringComparer.Ordinal);
         private readonly TaskCompletionSource<ProgressCompareAndSetResult> _firstRejectedConditionalWrite =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _remainingSetFailures;
 
         public Task<ProgressCompareAndSetResult> FirstRejectedConditionalWrite => _firstRejectedConditionalWrite.Task;
 
+        public void FailNextSetProgressOnce() => Interlocked.Exchange(ref _remainingSetFailures, 1);
+
         public Task SetProgressAsync(string operationId, IOperationProgress progress, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
         {
+            if (_remainingSetFailures > 0 && Interlocked.Decrement(ref _remainingSetFailures) >= 0)
+            {
+                return Task.FromException(new InvalidOperationException("transient progress store outage"));
+            }
+
             _entries[operationId] = progress;
             return Task.CompletedTask;
         }

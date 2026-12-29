@@ -155,16 +155,11 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
 
         try
         {
-            var result = await _progressStore
-                .TrySetProgressAsync(new OperationProgressWrite(jobId, progress, ProgressTtl), expectedStatus, CancellationToken.None)
-                .ConfigureAwait(false);
-
-            if (result.Outcome == ProgressCompareAndSetOutcome.StatusMismatch &&
-                result.CurrentProgress is { Status: OperationStatus.Queued or OperationStatus.Processing } observed)
+            var result = await TryCompareAndSetAsync(jobId, progress, expectedStatus).ConfigureAwait(false);
+            if (result.Outcome == ProgressCompareAndSetOutcome.NotFound)
             {
-                result = await _progressStore
-                    .TrySetProgressAsync(new OperationProgressWrite(jobId, progress, ProgressTtl), observed.Status, CancellationToken.None)
-                    .ConfigureAwait(false);
+                await _progressStore.SetProgressAsync(jobId, progress, ProgressTtl, CancellationToken.None).ConfigureAwait(false);
+                return;
             }
 
             if (result.Outcome != ProgressCompareAndSetOutcome.Updated)
@@ -178,6 +173,26 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
         {
             LogCorrectiveJobProgressWriteFailed(jobId, operationName, ex);
         }
+    }
+
+    private async Task<ProgressCompareAndSetResult> TryCompareAndSetAsync(
+        string jobId,
+        TemporalCorrectiveJobProgress progress,
+        OperationStatus expectedStatus)
+    {
+        var result = await _progressStore!
+            .TrySetProgressAsync(new OperationProgressWrite(jobId, progress, ProgressTtl), expectedStatus, CancellationToken.None)
+            .ConfigureAwait(false);
+
+        if (result.Outcome == ProgressCompareAndSetOutcome.StatusMismatch &&
+            result.CurrentProgress is { Status: OperationStatus.Queued or OperationStatus.Processing } observed)
+        {
+            return await _progressStore
+                .TrySetProgressAsync(new OperationProgressWrite(jobId, progress, ProgressTtl), observed.Status, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+
+        return result;
     }
 
     [LoggerMessage(12130, LogLevel.Information, "Temporal corrective job {JobId} ({Operation}) started for {ServiceId}/{LayerId}")]
