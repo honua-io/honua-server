@@ -8,6 +8,7 @@ using Honua.Core.Features.Geometry.Domain;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.Shared.Models;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Core.Tests.Features.Import;
@@ -132,7 +133,7 @@ public sealed partial class LayerReconciliationServiceTests
     public async Task Reconcile_BatchTopologyValidatorThrows_LogsProbeFailureAndFailsGeometry()
     {
         var reader = BuildMultiPageCensusReader();
-        var logger = new CapturingLogger<LayerReconciliationService>();
+        var logger = new RecordingLogger<LayerReconciliationService>();
         var service = new LayerReconciliationService(
             reader, TimeProvider.System, logger, topologyValidator: new ThrowingBatchTopologyValidator());
 
@@ -154,7 +155,7 @@ public sealed partial class LayerReconciliationServiceTests
     public async Task Reconcile_SingleTopologyValidatorThrows_LogsProbeFailureAndMarksTopologyCheckFailed()
     {
         var reader = BuildMultiPageCensusReader();
-        var logger = new CapturingLogger<LayerReconciliationService>();
+        var logger = new RecordingLogger<LayerReconciliationService>();
         var service = new LayerReconciliationService(
             reader, TimeProvider.System, logger, topologyValidator: new ThrowingSingleTopologyValidator());
 
@@ -279,22 +280,5 @@ public sealed partial class LayerReconciliationServiceTests
 
         public Task<GeometryRepairResult> RepairAsync(byte[] wkb, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
-    }
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public List<(LogLevel Level, EventId EventId, string Message, Exception? Exception)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, eventId, formatter(state, exception), exception));
     }
 }

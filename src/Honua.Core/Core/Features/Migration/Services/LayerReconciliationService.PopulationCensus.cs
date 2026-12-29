@@ -173,7 +173,7 @@ public sealed partial class LayerReconciliationService
         FeatureClassificationInput input,
         CancellationToken cancellationToken)
     {
-        var (summary, feature, verdict) = input;
+        var (summary, feature, _) = input;
         var census = summary.Census;
         summary.Sampled++;
         var wellFormed = RecordWellFormedGeometry(summary, feature);
@@ -185,16 +185,7 @@ public sealed partial class LayerReconciliationService
 
         if (RequiresTopologyValidation(census, feature.Id))
         {
-            var resolvedVerdict = verdict == TopologyVerdict.Unknown
-                ? await ValidateSingleTopologyAsync(summary.SourceLayerId, feature.Geometry, cancellationToken).ConfigureAwait(false)
-                : verdict;
-            if (resolvedVerdict == TopologyVerdict.Failed)
-            {
-                summary.TopologyCheckFailed = true;
-                return;
-            }
-
-            if (resolvedVerdict == TopologyVerdict.Valid) { summary.Rewrites++; } else { summary.InheritedInvalid++; }
+            await RecordTopologyClassificationAsync(input, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -209,6 +200,23 @@ public sealed partial class LayerReconciliationService
         {
             summary.SampledLosses++;
         }
+    }
+
+    private async Task RecordTopologyClassificationAsync(
+        FeatureClassificationInput input,
+        CancellationToken cancellationToken)
+    {
+        var (summary, feature, verdict) = input;
+        var resolved = verdict == TopologyVerdict.Unknown
+            ? await ValidateSingleTopologyAsync(summary.SourceLayerId, feature.Geometry, cancellationToken).ConfigureAwait(false)
+            : verdict;
+        if (resolved == TopologyVerdict.Failed)
+        {
+            summary.TopologyCheckFailed = true;
+            return;
+        }
+
+        if (resolved == TopologyVerdict.Valid) { summary.Rewrites++; } else { summary.InheritedInvalid++; }
     }
 
     private static bool RecordWellFormedGeometry(PopulationComparisonSummary summary, Feature feature)
@@ -243,17 +251,8 @@ public sealed partial class LayerReconciliationService
             return FailedGeometryProbe(summary.Sampled, "Target topology could not be verified against the source census.");
         }
 
-        var unconvertedLosses = census.UnconvertedTargetFeatureIds.Count(
-            targetId => (!summary.ScanCapped || summary.SeenIds.Contains(targetId))
-                && !summary.WellFormedUnconvertedIds.Contains(targetId));
-        var migrationLosses = unconvertedLosses + summary.SampledLosses;
+        var migrationLosses = CountUnconvertedLosses(census, summary) + summary.SampledLosses;
         var ratio = summary.SampledPresent == 0 ? 1d : (double)summary.SampledPresentValid / summary.SampledPresent;
-        var classification = migrationLosses > 0
-            ? MigrationReconciliationClassifications.Fail
-            : summary.Rewrites > 0 || summary.ScanCapped
-                ? MigrationReconciliationClassifications.Warn
-                : MigrationReconciliationClassifications.Pass;
-
         var reason = AppendCappedScanReason(
             DescribeCensusGeometry(migrationLosses, summary.InheritedNull, summary.InheritedInvalid, summary.Rewrites),
             summary);
@@ -266,10 +265,22 @@ public sealed partial class LayerReconciliationService
             InheritedSourceDefects = summary.InheritedNull + summary.InheritedInvalid,
             MigrationLosses = migrationLosses,
             SourceDefectRewrites = summary.Rewrites,
-            Classification = classification,
+            Classification = ClassifyStreamedGeometry(migrationLosses, summary),
             Reason = reason
         };
     }
+
+    private static int CountUnconvertedLosses(SourceGeometryCensus census, PopulationComparisonSummary summary)
+        => census.UnconvertedTargetFeatureIds.Count(
+            targetId => (!summary.ScanCapped || summary.SeenIds.Contains(targetId))
+                && !summary.WellFormedUnconvertedIds.Contains(targetId));
+
+    private static string ClassifyStreamedGeometry(int migrationLosses, PopulationComparisonSummary summary)
+        => migrationLosses > 0
+            ? MigrationReconciliationClassifications.Fail
+            : summary.Rewrites > 0 || summary.ScanCapped
+                ? MigrationReconciliationClassifications.Warn
+                : MigrationReconciliationClassifications.Pass;
 
     private static string? AppendCappedScanReason(string? reason, PopulationComparisonSummary summary)
     {
