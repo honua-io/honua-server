@@ -76,6 +76,11 @@ internal sealed partial class ODataBatchOperationHandler(
                     "Batch request must contain at least one request.");
             }
 
+            if (ODataBatchHandler.ValidateRequestItems(batchRequest.Requests) is { } requestItemError)
+            {
+                return ODataUtilityService.CreateODataError(context, "InvalidRequest", requestItemError);
+            }
+
             var readBudget = context.RequestServices.GetService<IOptions<ODataOptions>>()?.Value ?? new ODataOptions();
             var readOperations = batchRequest.Requests.Count(static batchItem => !IsMutationMethod(batchItem.Method));
 

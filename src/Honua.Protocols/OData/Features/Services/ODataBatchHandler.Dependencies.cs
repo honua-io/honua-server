@@ -222,8 +222,14 @@ internal sealed partial class ODataBatchHandler
         out string resolvedUrl,
         out string? errorMessage)
     {
-        resolvedUrl = url;
+        resolvedUrl = url ?? string.Empty;
         errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            errorMessage = "Batch request URL cannot be null or empty.";
+            return false;
+        }
 
         var trimmed = url.Trim();
         if (!trimmed.StartsWith('$'))
