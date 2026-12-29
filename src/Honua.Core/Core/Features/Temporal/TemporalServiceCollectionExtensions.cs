@@ -9,6 +9,7 @@ using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Core.Features.Temporal.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 
 namespace Honua.Core.Features.Temporal;
 
@@ -29,6 +30,7 @@ public static class TemporalServiceCollectionExtensions
         services.TryAddScoped<ITemporalMaskingPolicy>(static provider =>
             new LayerReadSecurityTemporalMaskingPolicy(LayerReadSecurityResolver.FromServices(provider)));
         services.TryAddSingleton<InProcessTemporalCorrectiveJobSink>();
+        services.AddHostedService(static provider => provider.GetRequiredService<InProcessTemporalCorrectiveJobSink>());
         services.TryAddScoped<ITemporalCorrectiveJobSink, TenantOwnedTemporalCorrectiveJobSink>();
         services.TryAddScoped<ITemporalRollbackRunner, TemporalRollbackRunner>();
         services.TryAddScoped(CreateRollbackExecution);
