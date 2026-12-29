@@ -3,6 +3,7 @@
 
 using System.Security.Cryptography;
 using FluentAssertions;
+using Honua.Server.Features.Admin;
 using Honua.Server.Features.Infrastructure.Configuration;
 
 using Honua.Infrastructure.Authentication.ClientCertificates;
@@ -64,6 +65,22 @@ public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter dat
         var generation = await harness.CreateConfigurationDocuments().GetGenerationAsync(CancellationToken.None);
         await new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), changed).ListProfilesAsync();
         (await harness.CreateConfigurationDocuments().GetGenerationAsync(CancellationToken.None)).Should().Be(generation);
+    }
+
+    [IntegrationTest]
+    public async Task SignInHints_UnreadableTrustProfile_AreAnsweredWithoutIssuers()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var options = TrustOptions(mappingEnabled: true);
+        var store = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), options);
+        await store.ListProfilesAsync();
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.Table("configuration_documents")} SET payload = '\\x00' WHERE kind = 'client-certificate-trust'");
+
+        var hints = await AdminAuthEndpoints.BuildClientCertificateInfoAsync(options.Value, store, CancellationToken.None);
+
+        hints.AcceptedIssuerThumbprints.Should().BeEmpty();
+        await Assert.ThrowsAsync<CryptographicException>(() => store.ListProfilesAsync());
     }
 
     [IntegrationTest]
