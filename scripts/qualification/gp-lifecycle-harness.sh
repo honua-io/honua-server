@@ -997,7 +997,7 @@ run_timeout_live() {
 
 run_timeout_case() {
   local mode="$1" record terminal retry_code result_code failed_terminal_count
-  local request_at signal_file object_count_before object_count_after process_ready child_pid worker_container child_alive signal_deadline
+  local request_at signal_file object_count_before object_count_after process_ready child_pid worker_container current_worker_container worker_running child_probe child_alive signal_deadline child_exit_deadline
   local behavior="native production executor"
   local -x HONUA_GP_QUALIFICATION_BARRIER_ROOT=/run/honua/qualification
   local -x HONUA_GP_TIMEOUT_SECONDS=2
@@ -1048,14 +1048,48 @@ run_timeout_case() {
     (( SECONDS < signal_deadline )) || return 1
     sleep 0.05
   done
-  compose kill -s TERM worker >/dev/null || true
-  compose up -d worker >/dev/null || return 1
-  child_alive=false
-  docker exec "$worker_container" kill -0 "$child_pid" >/dev/null 2>&1 && child_alive=true
-  [[ "$child_alive" == false ]] || {
-    scenario_fail "native child process remained alive after timeout"
+  [[ "$child_pid" =~ ^[1-9][0-9]*$ && -n "$worker_container" ]] || {
+    scenario_fail "native child identity is invalid after timeout"
     return 1
   }
+  child_alive=true
+  child_exit_deadline=$((SECONDS + 30))
+  while true; do
+    current_worker_container="$(compose ps -q worker)" || {
+      scenario_fail "original worker container identity could not be verified after timeout"
+      return 1
+    }
+    [[ "$current_worker_container" == "$worker_container" ]] || {
+      scenario_fail "original worker container changed before native child exit was observed after timeout"
+      return 1
+    }
+    worker_running="$(docker inspect --type container --format '{{.State.Running}}' "$worker_container")" && [[ "$worker_running" == true ]] || {
+      scenario_fail "original worker is not observable and running after timeout"
+      return 1
+    }
+    child_probe="$(docker exec "$worker_container" sh -c '
+      test -d /proc && test -r /proc/self/stat || exit 71
+      if test -d "/proc/$1"; then printf alive; else printf absent; fi
+    ' sh "$child_pid")" || {
+      scenario_fail "native child cessation probe failed after timeout"
+      return 1
+    }
+    if [[ "$child_probe" == absent ]]; then
+      child_alive=false
+      break
+    fi
+    if [[ "$child_probe" != alive ]]; then
+      scenario_fail "native child process remained alive or its absence was not proved after timeout"
+      return 1
+    fi
+    if (( SECONDS >= child_exit_deadline )); then
+      scenario_fail "native child process remained alive after timeout"
+      return 1
+    fi
+    sleep 0.05
+  done
+  compose kill -s TERM worker >/dev/null || true
+  compose up -d worker >/dev/null || return 1
 
   terminal="$(wait_terminal "$job")" || return 1
   state="$(jq -r '.status' <<<"$terminal")"
@@ -1098,8 +1132,9 @@ run_timeout_case() {
     --argjson transitions "$(jq -s '.' "$scenario_transition_file")" \
     --arg pending "$pending" --arg claimed "$claimed_score" \
     --argjson before "$object_count_before" --argjson after "$object_count_after" \
-    --argjson child_alive "$child_alive" --argjson failed_terminal_count "$failed_terminal_count" \
-    '{request_at:$request_at,claim_at:$record.claimedAt,worker_id:$record.claimedBy,process:$process,artifact_references:($record.artifactReferences // []),timeout_source:"supported workload policy batch.timeout_seconds",cancellation_source:(if $behavior|startswith("native production executor ignores") then "OGC DELETE via peer" else null end),signal_observed_at:($signal.observedAt // null),child_process:{pid:($process.childProcessId // null),exit_observed:($child_alive|not)},terminal_history:$transitions,terminal_failure_count:$failed_terminal_count,attempt_count:($record.attemptCount // null),queue_membership:{pending_score:(if $pending=="" then null else $pending end),claimed_score:(if $claimed=="" then null else $claimed end)},retry_race_http:$retry_code,result_visibility:{after_terminal:$result_code},object_inventory:{before:$before,after_retention_cleanup:$after}}')"
+    --argjson child_alive "$child_alive" --argjson observed_child_pid "$child_pid" \
+    --arg observed_worker "$worker_container" --argjson failed_terminal_count "$failed_terminal_count" \
+    '{request_at:$request_at,claim_at:$record.claimedAt,worker_id:$record.claimedBy,process:$process,artifact_references:($record.artifactReferences // []),timeout_source:"supported workload policy batch.timeout_seconds",cancellation_source:(if $behavior|startswith("native production executor ignores") then "OGC DELETE via peer" else null end),signal_observed_at:($signal.observedAt // null),child_process:{pid:$observed_child_pid,worker_container:$observed_worker,exit_observed:($child_alive|not)},terminal_history:$transitions,terminal_failure_count:$failed_terminal_count,attempt_count:($record.attemptCount // null),queue_membership:{pending_score:(if $pending=="" then null else $pending end),claimed_score:(if $claimed=="" then null else $claimed end)},retry_race_http:$retry_code,result_visibility:{after_terminal:$result_code},object_inventory:{before:$before,after_retention_cleanup:$after}}')"
 }
 
 run_timeout_cooperative() {
