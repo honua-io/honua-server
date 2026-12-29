@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Infrastructure.Validation;
+using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 
@@ -161,6 +162,39 @@ public class RouteParameterValidatorTests
         {
             result.ErrorMessage.Should().NotBeNullOrEmpty();
         }
+    }
+
+    [UnitTheory]
+    [InlineData("transcripts")]
+    [InlineData("description")]
+    [InlineData("manuscripts")]
+    [InlineData("postscript")]
+    [InlineData("roads--v2")]
+    public void ValidateCollectionId_LegitimateSubstrings_ReturnsSuccess(string collectionId)
+    {
+        var context = CreateMockContext(new Dictionary<string, object?> { { "collectionId", collectionId } });
+
+        var result = _validator.ValidateCollectionId(context);
+
+        result.IsValid.Should().BeTrue();
+        result.Value.Should().Be(collectionId);
+    }
+
+    [UnitTheory]
+    [InlineData("collection\0name")]
+    [InlineData("collection\nname")]
+    [InlineData("collection\rname")]
+    [InlineData("collection\tname")]
+    [InlineData("../etc")]
+    [InlineData("collections..v2")]
+    public void ValidateCollectionId_ControlCharactersOrPathTraversal_ReturnsFailure(string collectionId)
+    {
+        var context = CreateMockContext(new Dictionary<string, object?> { { "collectionId", collectionId } });
+
+        var result = _validator.ValidateCollectionId(context);
+
+        result.IsValid.Should().BeFalse();
+        result.ErrorMessage.Should().NotBeNullOrEmpty();
     }
 
     [Fact]
