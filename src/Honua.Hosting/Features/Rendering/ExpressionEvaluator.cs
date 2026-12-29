@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -14,48 +13,6 @@ namespace Honua.Infrastructure.Rendering;
 internal static partial class ExpressionEvaluator
 {
     private const double NumericEpsilon = 1e-9;
-
-    internal static readonly FrozenSet<string> SupportedOperators = new[]
-    {
-        "get",
-        "has",
-        "zoom",
-        "!",
-        "case",
-        "match",
-        "step",
-        "interpolate",
-        "literal",
-        "to-string",
-        "to-number",
-        "typeof",
-        "concat",
-        "downcase",
-        "in",
-        "index-of",
-        "length",
-        "slice",
-        "==",
-        "!=",
-        "<",
-        ">",
-        "<=",
-        ">=",
-        "all",
-        "any",
-        "coalesce",
-        "+",
-        "-",
-        "*",
-        "/",
-    }.ToFrozenSet(StringComparer.Ordinal);
-
-    internal static readonly FrozenSet<string> SupportedInterpolationTypes = new[]
-    {
-        "linear",
-        "exponential",
-        "cubic-bezier",
-    }.ToFrozenSet(StringComparer.Ordinal);
 
     public static SKColor EvaluateColor(
         MapLibreExpression expression,
@@ -809,19 +766,19 @@ internal static partial class ExpressionEvaluator
     private static bool CompareNotEqual(object? a, object? b) => !CompareEqual(a, b);
 
     private static bool CompareLessThan(object? a, object? b) =>
-        TryConvertToComparableDouble(a, out var left) && TryConvertToComparableDouble(b, out var right) && left < right;
+        ToComparableDouble(a) is { } left && ToComparableDouble(b) is { } right && left < right;
 
     private static bool CompareGreaterThan(object? a, object? b) =>
-        TryConvertToComparableDouble(a, out var left) && TryConvertToComparableDouble(b, out var right) && left > right;
+        ToComparableDouble(a) is { } left && ToComparableDouble(b) is { } right && left > right;
 
     private static bool CompareLessThanOrEqual(object? a, object? b) =>
-        TryConvertToComparableDouble(a, out var left) && TryConvertToComparableDouble(b, out var right) && left <= right;
+        ToComparableDouble(a) is { } left && ToComparableDouble(b) is { } right && left <= right;
 
     private static bool CompareGreaterThanOrEqual(object? a, object? b) =>
-        TryConvertToComparableDouble(a, out var left) && TryConvertToComparableDouble(b, out var right) && left >= right;
+        ToComparableDouble(a) is { } left && ToComparableDouble(b) is { } right && left >= right;
 
-    private static bool TryConvertToComparableDouble(object? value, out double result) =>
-        TryConvertToDouble(value, out result) && !double.IsNaN(result);
+    private static double? ToComparableDouble(object? value) =>
+        ToDouble(value) is { } number && !double.IsNaN(number) ? number : null;
 
     private static bool IsTruthy(object? value) => value switch
     {
@@ -1070,30 +1027,24 @@ internal static partial class ExpressionEvaluator
         TryConvertToFloat(value, out var result) ? result : defaultValue;
 
     private static double ConvertToDouble(object? value, double defaultValue) =>
-        TryConvertToDouble(value, out var result) ? result : defaultValue;
+        ToDouble(value) ?? defaultValue;
 
-    private static bool TryConvertToDouble(object? value, out double result)
+    private static double? ToDouble(object? value) => value switch
     {
-        double? converted = value switch
-        {
-            double d => d,
-            float f => f,
-            int i => i,
-            long lng => lng,
-            short s => s,
-            byte b => b,
-            sbyte sb => sb,
-            ushort us => us,
-            uint ui => ui,
-            ulong ul => ul,
-            decimal dec => (double)dec,
-            string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
-            _ => null
-        };
-
-        result = converted ?? 0d;
-        return converted.HasValue;
-    }
+        double d => d,
+        float f => f,
+        int i => i,
+        long lng => lng,
+        short s => s,
+        byte b => b,
+        sbyte sb => sb,
+        ushort us => us,
+        uint ui => ui,
+        ulong ul => ul,
+        decimal dec => (double)dec,
+        string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
+        _ => null
+    };
 
     private static bool TryConvertToFloat(object? value, out float result)
     {
