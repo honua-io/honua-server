@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
@@ -109,7 +110,7 @@ internal sealed class ODataFilterLexer
                 continue;
             }
 
-            if (IsIdentifierStart(c))
+            if (Rune.TryGetRuneAt(_input, _position, out var rune) && IsIdentifierStart(rune))
             {
                 tokens.Add(ReadIdentifierOrKeyword());
                 continue;
@@ -285,32 +286,19 @@ internal sealed class ODataFilterLexer
     private ODataFilterToken ReadIdentifierOrKeyword()
     {
         var start = _position;
-        _position++;
-
-        while (!IsAtEnd())
+        if (Rune.TryGetRuneAt(_input, _position, out var firstRune))
         {
-            var c = Current();
-            if (!IsIdentifierPart(c))
-            {
-                break;
-            }
+            _position += firstRune.Utf16SequenceLength;
+        }
 
-            _position++;
+        while (!IsAtEnd() && Rune.TryGetRuneAt(_input, _position, out var rune) && IsIdentifierPart(rune))
+        {
+            _position += rune.Utf16SequenceLength;
         }
 
         var span = _input.AsSpan(start, _position - start);
         FilterParserGuard.EnsureIdentifierLength(span.Length, "OData identifier");
-        if (span.Contains('/'))
-        {
-            foreach (var range in span.Split('/'))
-            {
-                var segment = span[range];
-                if (segment.IsEmpty || !IsIdentifierStart(segment[0]))
-                {
-                    throw new ODataFilterParseException("Property paths require non-empty identifier segments", start);
-                }
-            }
-        }
+        ValidatePropertyPathSegments(span, start);
 
         var keywordLookup = Keywords.GetAlternateLookup<ReadOnlySpan<char>>();
         if (keywordLookup.TryGetValue(span, out var keywordType))
@@ -361,9 +349,28 @@ internal sealed class ODataFilterLexer
             or ODataFilterTokenType.RightParen;
     }
 
-    private static bool IsIdentifierStart(char c)
-        => char.IsLetter(c) || c == '_';
+    private static void ValidatePropertyPathSegments(ReadOnlySpan<char> span, int start)
+    {
+        if (!span.Contains('/'))
+        {
+            return;
+        }
 
-    private static bool IsIdentifierPart(char c)
-        => char.IsLetterOrDigit(c) || c == '_' || c == '.' || c == '/';
+        foreach (var range in span.Split('/'))
+        {
+            var segment = span[range];
+            if (segment.IsEmpty
+                || Rune.DecodeFromUtf16(segment, out var segmentStart, out _) != OperationStatus.Done
+                || !IsIdentifierStart(segmentStart))
+            {
+                throw new ODataFilterParseException("Property paths require non-empty identifier segments", start);
+            }
+        }
+    }
+
+    private static bool IsIdentifierStart(Rune rune)
+        => SqlIdentifier.IsIdentifierStart(rune);
+
+    private static bool IsIdentifierPart(Rune rune)
+        => SqlIdentifier.IsIdentifierPart(rune) || rune.Value is '.' or '/';
 }
