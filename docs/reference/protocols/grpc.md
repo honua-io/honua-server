@@ -182,9 +182,16 @@ page token returns `INVALID_ARGUMENT`. A rejected checkpoint returns
 All attachment RPCs are unary, so browsers can use gRPC-Web without client
 streaming. Resolve the service and layer with native metadata, then supply an
 `AttachmentParent` with the public layer identifier and either the feature's
-object ID or global ID. Every call checks current layer access and feature
-visibility. Editing also checks the declared edit capability, attachment
-configuration, caller authorization and ownership policy.
+object ID or global ID. Every call checks feature visibility and returns
+`NOT_FOUND` when the parent row is missing or hidden by row security.
+- `ListAttachments` and `GetAttachmentUrl` require read access to the layer.
+- `UploadAttachment`, `BeginAttachmentUpload`, `UploadAttachmentChunk`,
+  `CommitAttachmentUpload`, and `AbortAttachmentUpload` require update (write)
+  access to the layer; read access is not required.
+- `DeleteAttachment` requires delete (write) access to the layer; read access
+  is not required.
+- Upload and delete calls also check the declared edit capability, attachment
+  configuration, caller authorization, and ownership policy.
 
 For content up to 1 MiB, call `UploadAttachment` with the bytes, total size,
 SHA-256 digest, name, content type and an idempotency key. Larger files use

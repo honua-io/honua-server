@@ -4,13 +4,14 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Microsoft.Extensions.Logging;
 using SkiaSharp;
 
 namespace Honua.Infrastructure.Rendering;
 
 internal static partial class StyleTranslator
 {
-    public static MapLibreStyleLayer[] ParseStyleLayers(string? mapLibreStyleJson)
+    public static MapLibreStyleLayer[] ParseStyleLayers(string? mapLibreStyleJson, ILogger? logger = null)
     {
         if (string.IsNullOrWhiteSpace(mapLibreStyleJson))
         {
@@ -42,12 +43,21 @@ internal static partial class StyleTranslator
                 return layer != null ? [layer] : [];
             }
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
+            LogParseFailure(logger, exception);
             return [];
         }
 
         return [];
+    }
+
+    private static void LogParseFailure(ILogger? logger, JsonException exception)
+    {
+        if (logger is not null)
+        {
+            RasterMapRenderingPipelineLog.StyleJsonParseFailed(logger, exception);
+        }
     }
 
     public static string[] CollectReferencedFields(MapLibreStyleLayer[] styleLayers)

@@ -257,6 +257,143 @@ public sealed class TenantDenialContractMatrixTests
         responses[2].GetProperty("id").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
+    [UnitTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /mcp batch")]
+    public async Task TenantDenial_McpOversizedBatch_CapsAnonymousErrorsAndReadsBoundedPrefix()
+    {
+        const int itemCount = 8_000;
+        var payload = Encoding.UTF8.GetBytes("[" + string.Join(',', Enumerable.Repeat("{}", itemCount)) + "]");
+        payload.Length.Should().BeGreaterThan(TenantDenialResponseWriter.MaxMcpInspectionBytes);
+        var body = new CountingRequestBody(payload);
+        var context = CreateDirectMcpContext(body);
+
+        await TenantDenialResponseWriter.WriteAsync(context, TenantDenialKind.AuthenticationRequired);
+
+        body.BytesRead.Should().BeLessOrEqualTo(TenantDenialResponseWriter.MaxMcpInspectionBytes);
+        var responseBytes = ((MemoryStream)context.Response.Body).ToArray();
+        responseBytes.Length.Should().BeLessThan(4 * 1024);
+        using var document = JsonDocument.Parse(responseBytes);
+        var responses = document.RootElement;
+        responses.ValueKind.Should().Be(JsonValueKind.Array);
+        responses.GetArrayLength().Should().Be(TenantDenialResponseWriter.MaxAnonymousMcpBatchErrors + 1);
+        var summary = responses[responses.GetArrayLength() - 1];
+        summary.GetProperty("id").ValueKind.Should().Be(JsonValueKind.Null);
+        summary.GetProperty("error").GetProperty("message").GetString()
+            .Should().Contain("or more additional batch items were refused");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /mcp batch")]
+    public async Task TenantDenial_McpOversizedBatch_CapsAuthenticatedErrorsAndReadsBoundedPrefix()
+    {
+        const int itemCount = 8_000;
+        var payload = Encoding.UTF8.GetBytes("[" + string.Join(',', Enumerable.Repeat("{}", itemCount)) + "]");
+        var body = new CountingRequestBody(payload);
+        var context = CreateDirectMcpContext(body);
+        context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "caller-1")], "Bearer"));
+
+        await TenantDenialResponseWriter.WriteAsync(context, TenantDenialKind.PermissionDenied);
+
+        body.BytesRead.Should().BeLessOrEqualTo(TenantDenialResponseWriter.MaxMcpInspectionBytes);
+        var responseBytes = ((MemoryStream)context.Response.Body).ToArray();
+        using var document = JsonDocument.Parse(responseBytes);
+        var responses = document.RootElement;
+        responses.ValueKind.Should().Be(JsonValueKind.Array);
+        responses.GetArrayLength().Should().Be(TenantDenialResponseWriter.MaxAuthenticatedMcpBatchErrors + 1);
+        var summary = responses[responses.GetArrayLength() - 1];
+        summary.GetProperty("id").ValueKind.Should().Be(JsonValueKind.Null);
+        summary.GetProperty("error").GetProperty("message").GetString()
+            .Should().Contain("or more additional batch items were refused");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /mcp batch")]
+    public async Task TenantDenial_McpCompleteOversizedCountBatch_CapsErrorsWithExactOmittedCount()
+    {
+        const int itemCount = 200;
+        var payload = Encoding.UTF8.GetBytes("[" + string.Join(',', Enumerable.Repeat("{}", itemCount)) + "]");
+        payload.Length.Should().BeLessThan(TenantDenialResponseWriter.MaxMcpInspectionBytes);
+        var context = CreateDirectMcpContext(new MemoryStream(payload));
+
+        await TenantDenialResponseWriter.WriteAsync(context, TenantDenialKind.AuthenticationRequired);
+
+        using var document = JsonDocument.Parse(((MemoryStream)context.Response.Body).ToArray());
+        var responses = document.RootElement;
+        responses.GetArrayLength().Should().Be(TenantDenialResponseWriter.MaxAnonymousMcpBatchErrors + 1);
+        var expectedOmitted = itemCount - TenantDenialResponseWriter.MaxAnonymousMcpBatchErrors;
+        var summaryMessage = responses[responses.GetArrayLength() - 1]
+            .GetProperty("error").GetProperty("message").GetString();
+        summaryMessage.Should().Contain($"{expectedOmitted} additional batch items were refused.");
+        summaryMessage.Should().NotContain("or more");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /mcp")]
+    public async Task IsTenantBoundMcpRequestAsync_OversizedPayload_ReadsBoundedPrefixAndFailsClosed()
+    {
+        var payload = Encoding.UTF8.GetBytes(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"padding\":\""
+            + new string('x', 32 * 1024) + "\"}");
+        var body = new CountingRequestBody(payload);
+        var context = CreateDirectMcpContext(body);
+
+        var isTenantBound = await TenantDenialResponseWriter.IsTenantBoundMcpRequestAsync(context.Request);
+
+        isTenantBound.Should().BeTrue();
+        body.BytesRead.Should().BeLessOrEqualTo(TenantDenialResponseWriter.MaxMcpInspectionBytes);
+        body.Position.Should().Be(0);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Security)]
+    [Endpoint("POST /mcp")]
+    public async Task TenantDenial_McpOversizedMalformedNonArray_WritesSingleJsonRpcErrorObject()
+    {
+        var payload = Encoding.UTF8.GetBytes("{\"jsonrpc\":\"2.0\",invalid:" + new string('x', 20 * 1024));
+        payload.Length.Should().BeGreaterThan(TenantDenialResponseWriter.MaxMcpInspectionBytes);
+        var body = new CountingRequestBody(payload);
+        var context = CreateDirectMcpContext(body);
+
+        await TenantDenialResponseWriter.WriteAsync(context, TenantDenialKind.AuthenticationRequired);
+
+        body.BytesRead.Should().BeLessOrEqualTo(TenantDenialResponseWriter.MaxMcpInspectionBytes);
+        using var document = JsonDocument.Parse(((MemoryStream)context.Response.Body).ToArray());
+        var root = document.RootElement;
+        root.ValueKind.Should().Be(JsonValueKind.Object);
+        root.GetProperty("jsonrpc").GetString().Should().Be("2.0");
+        root.GetProperty("id").ValueKind.Should().Be(JsonValueKind.Null);
+        root.GetProperty("error").GetProperty("data").GetProperty("code").GetString()
+            .Should().Be("authentication_required");
+    }
+
+    private static DefaultHttpContext CreateDirectMcpContext(Stream body)
+    {
+        var context = new DefaultHttpContext { TraceIdentifier = CorrelationId };
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/mcp";
+        context.Request.Body = body;
+        context.Response.Body = new MemoryStream();
+        return context;
+    }
+
+    private sealed class CountingRequestBody(byte[] payload) : MemoryStream(payload)
+    {
+        public int BytesRead { get; private set; }
+
+        public override ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            var read = base.Read(buffer.Span);
+            BytesRead += read;
+            return ValueTask.FromResult(read);
+        }
+    }
+
     private static void AssertNativeContract(
         RouteCase route,
         DenialCase denial,

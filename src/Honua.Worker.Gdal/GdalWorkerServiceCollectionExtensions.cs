@@ -234,6 +234,7 @@ internal static class GdalWorkerServiceCollectionExtensions
         RegisterGdalExecutor<GdalRasterClipJobExecutor>(services);
         RegisterGdalExecutor<GdalRasterReprojectCatalogJobExecutor>(services);
         RegisterGdalExecutor<GdalRasterFormatConvertJobExecutor>(services);
+        RegisterGdalExecutor<GdalRasterIngestJobExecutor>(services);
         RegisterGdalExecutor<GdalRasterStatisticsJobExecutor>(services);
         RegisterGdalExecutor<GdalRasterZonalStatisticsJobExecutor>(services);
         RegisterGdalExecutor<GdalMultidimCoverageMetadataJobExecutor>(services);

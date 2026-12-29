@@ -24,6 +24,9 @@ public sealed partial class BootstrapSecuritySecretResolutionTests
     private const string AuditChainKey = "AuditLog:ChainVerification:Key";
     private const string AuditChainPreviousKey = "AuditLog:ChainVerification:PreviousKey";
     private const string OidcSigningKey = "Oidc:TokenValidation:SymmetricSigningKey";
+    private const string ScimBearerTokenKey = "Scim:BearerToken";
+    private const string OperatorBearerSigningKey = "Authentication:OperatorBearer:SigningKey";
+    private const string PortalOAuthJwtSigningKey = "Authentication:PortalToken:OAuth2:Jwt:SigningKey";
 
     [UnitTest]
     public void SecuritySecretReferenceKeys_IncludeTheStartupSigningKeys()
@@ -31,7 +34,16 @@ public sealed partial class BootstrapSecuritySecretResolutionTests
         // Lambda carries the audit-chain key as an aws:secretsmanager: reference; without bootstrap
         // resolution AuditChainKeyMaterial would reject the reference text as non-base64.
         StartupConfigurationHelpers.SecuritySecretReferenceKeys
-            .Should().BeEquivalentTo([AdminKey, AuditChainKey, AuditChainPreviousKey, OidcSigningKey]);
+            .Should().BeEquivalentTo(
+            [
+                AdminKey,
+                AuditChainKey,
+                AuditChainPreviousKey,
+                OidcSigningKey,
+                ScimBearerTokenKey,
+                OperatorBearerSigningKey,
+                PortalOAuthJwtSigningKey
+            ]);
     }
 
     [Theory]
@@ -168,6 +180,9 @@ public sealed partial class BootstrapSecuritySecretResolutionTests
     [Theory]
     [InlineData(AuditChainKey)]
     [InlineData(OidcSigningKey)]
+    [InlineData(ScimBearerTokenKey)]
+    [InlineData(OperatorBearerSigningKey)]
+    [InlineData(PortalOAuthJwtSigningKey)]
     [Trait("Tier", "Fast")]
     public void ResolveEnvironmentSecretReferences_ResolvesAnEnvironmentSigningKey(string configurationKey)
     {
@@ -186,6 +201,108 @@ public sealed partial class BootstrapSecuritySecretResolutionTests
         {
             Environment.SetEnvironmentVariable(variable, null);
         }
+    }
+
+    [Theory]
+    [InlineData(ScimBearerTokenKey)]
+    [InlineData(OperatorBearerSigningKey)]
+    [InlineData(PortalOAuthJwtSigningKey)]
+    [Trait("Tier", "Fast")]
+    public async Task ResolveSecuritySecretReferences_ResolvesCredentialAwsSecretsManagerReference(string configurationKey)
+    {
+        const string reference = "aws:secretsmanager:prod/honua/credential-secret";
+        const string resolvedValue = "resolved-credential-secret-at-least-32-bytes";
+        var configuration = BuildConfiguration(new Dictionary<string, string?> { [configurationKey] = reference });
+        var resolver = new StubSecretResolver(new Dictionary<string, string> { [reference] = resolvedValue });
+
+        await StartupConfigurationHelpers.ResolveSecuritySecretReferencesAsync(
+            configuration, resolver, StartupConfigurationHelpers.SecuritySecretReferenceKeys, environmentName: "Production");
+
+        configuration[configurationKey].Should().Be(resolvedValue);
+        resolver.ResolvedReferences.Should().Equal(reference);
+    }
+
+    [Theory]
+    [InlineData(ScimBearerTokenKey, "")]
+    [InlineData(ScimBearerTokenKey, " ")]
+    [InlineData(OperatorBearerSigningKey, "")]
+    [InlineData(OperatorBearerSigningKey, " ")]
+    [InlineData(PortalOAuthJwtSigningKey, "")]
+    [InlineData(PortalOAuthJwtSigningKey, " ")]
+    [Trait("Tier", "Fast")]
+    public async Task ResolveSecuritySecretReferences_RejectsEmptyOrWhitespaceCredentialSecret(
+        string configurationKey, string resolvedValue)
+    {
+        const string reference = "aws:secretsmanager:private-fixture-credential-key";
+        var configuration = BuildConfiguration(new Dictionary<string, string?> { [configurationKey] = reference });
+        var resolver = new StubSecretResolver(new Dictionary<string, string> { [reference] = resolvedValue });
+
+        var action = () => StartupConfigurationHelpers.ResolveSecuritySecretReferencesAsync(
+            configuration, resolver, StartupConfigurationHelpers.SecuritySecretReferenceKeys, environmentName: "Production");
+
+        var failure = await action.Should().ThrowAsync<InvalidOperationException>();
+        failure.Which.ToString().Should().Contain(configurationKey).And.NotContain(reference);
+        configuration[configurationKey].Should().Be(reference);
+    }
+
+    [Theory]
+    [InlineData(ScimBearerTokenKey)]
+    [InlineData(OperatorBearerSigningKey)]
+    [InlineData(PortalOAuthJwtSigningKey)]
+    [Trait("Tier", "Fast")]
+    public Task ResolveSecuritySecretReferences_RefusesMissingCredentialSecretWithoutProviderDetails(
+        string configurationKey)
+        => AssertUnresolvableCredentialSecretRefusedAsync(
+            configurationKey, new StubSecretResolver(new Dictionary<string, string>()));
+
+    [Theory]
+    [InlineData(ScimBearerTokenKey)]
+    [InlineData(OperatorBearerSigningKey)]
+    [InlineData(PortalOAuthJwtSigningKey)]
+    [Trait("Tier", "Fast")]
+    public Task ResolveSecuritySecretReferences_RefusesThrowingCredentialSecretWithoutProviderDetails(
+        string configurationKey)
+        => AssertUnresolvableCredentialSecretRefusedAsync(configurationKey, new ThrowingSecretResolver());
+
+    private static async Task AssertUnresolvableCredentialSecretRefusedAsync(
+        string configurationKey, IConnectionSecretResolver resolver)
+    {
+        const string reference = "aws:secretsmanager:private-fixture-credential-key";
+        var configuration = BuildConfiguration(new Dictionary<string, string?> { [configurationKey] = reference });
+
+        var action = () => StartupConfigurationHelpers.ResolveSecuritySecretReferencesAsync(
+            configuration, resolver, StartupConfigurationHelpers.SecuritySecretReferenceKeys, environmentName: "Production");
+
+        var failure = await action.Should().ThrowAsync<InvalidOperationException>();
+        failure.Which.ToString().Should().Contain(configurationKey)
+            .And.NotContain(reference)
+            .And.NotContain("secret provider unavailable");
+        failure.Which.InnerException.Should().BeNull();
+        configuration[configurationKey].Should().Be(reference);
+    }
+
+    [Theory]
+    [InlineData(ScimBearerTokenKey)]
+    [InlineData(OperatorBearerSigningKey)]
+    [InlineData(PortalOAuthJwtSigningKey)]
+    [Trait("Tier", "Fast")]
+    public void ResolveEnvironmentSecretReferences_RejectsMissingCredentialSecretWithoutReferenceDetails(
+        string configurationKey)
+    {
+        var variable = $"HONUA_TEST_PRIVATE_CREDENTIAL_KEY_{Guid.NewGuid():N}";
+        var reference = $"env:{variable}";
+        Environment.SetEnvironmentVariable(variable, null);
+
+        var configuration = BuildConfiguration(new Dictionary<string, string?> { [configurationKey] = reference });
+
+        var action = () => StartupConfigurationHelpers.ResolveEnvironmentSecretReferences(configuration);
+
+        var failure = action.Should().Throw<InvalidOperationException>();
+        failure.Which.ToString().Should().Contain(configurationKey)
+            .And.NotContain(reference)
+            .And.NotContain(variable);
+        failure.Which.InnerException.Should().BeNull();
+        configuration[configurationKey].Should().Be(reference);
     }
 
     [Theory]

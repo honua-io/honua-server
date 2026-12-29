@@ -285,8 +285,9 @@ internal sealed class OidcClaimsTransformation(
                 ReferenceEquals(candidate, identity) ? normalized : candidate));
         }
 
+        var effectiveRoleClaimType = serviceProvider.GetService<IOptions<RbacOptions>>()?.Value.EffectiveRoleClaimType;
         var revalidated = await ManagedMembershipRevalidation
-            .ApplyAsync(result, membershipSource)
+            .ApplyAsync(result, (membershipSource, effectiveRoleClaimType))
             .ConfigureAwait(false);
 
         if (revalidated.Identity?.IsAuthenticated == true

@@ -194,9 +194,13 @@ internal sealed partial class PortalOAuthTokenService(
                     return PortalOAuthTokenResult.Failure("invalid_request", "Client IP could not be determined for token binding.");
                 }
 
-                var federatedPrincipalId = string.IsNullOrWhiteSpace(request.ClientId) ? "federated-client" : request.ClientId!;
+                if (string.IsNullOrWhiteSpace(request.ClientId))
+                {
+                    return PortalOAuthTokenResult.Failure("invalid_request", "A client identifier is required for federated client credentials.");
+                }
+
                 return await MintClientCredentialsTokenAsync(
-                    new ClientCredentialsMint(federatedPrincipalId, federatedRoles, federatedIp)
+                    new ClientCredentialsMint(request.ClientId.Trim(), federatedRoles, federatedIp)
                     {
                         GrantedScope = request.Scope,
                     },

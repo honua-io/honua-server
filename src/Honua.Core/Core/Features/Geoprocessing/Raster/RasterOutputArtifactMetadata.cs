@@ -52,4 +52,12 @@ public static class RasterOutputArtifactMetadata
     public const string RegisteredCatalogRasterId = "raster.output.registered.cogCatalogRasterId";
 
     public const string RegisteredLayerId = "raster.output.registered.layerId";
+
+    public const string RegisteredTarget = "raster.output.registered.target";
+
+    public const string RegisteredStatisticsBands = "raster.output.registered.statisticsBands";
+
+    public const string RegisteredOverviewFactors = "raster.output.registered.overviewFactors";
+
+    public const string RegisteredSrid = "raster.output.registered.srid";
 }

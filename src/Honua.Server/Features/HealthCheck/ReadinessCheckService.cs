@@ -71,7 +71,9 @@ internal sealed class ReadinessCheckService : IReadinessCheckService
             return preCheckFailure;
         }
 
-        var dependencyResult = await _coalescer.ExecuteAsync(EvaluateDependencyProbeAsync, cancellationToken);
+        var dependencyResult = await _coalescer.ExecuteAsync(
+            (activeCheck, token) => EvaluateDependencyProbeAsync(activeCheck, token),
+            cancellationToken);
         if (!dependencyResult.IsReady)
         {
             return dependencyResult;
@@ -109,10 +111,16 @@ internal sealed class ReadinessCheckService : IReadinessCheckService
         }
     }
 
-    internal async Task<ReadinessResult> EvaluateDependencyProbeAsync(CancellationToken cancellationToken)
+    internal Task<ReadinessResult> EvaluateDependencyProbeAsync(CancellationToken cancellationToken)
+        => EvaluateDependencyProbeAsync(activeCheck: null, cancellationToken);
+
+    internal async Task<ReadinessResult> EvaluateDependencyProbeAsync(
+        ReadinessActiveCheck? activeCheck,
+        CancellationToken cancellationToken)
     {
         var currentCheckName = "Database";
         var currentReasonCode = ReadinessReasonCodes.DatabaseUnavailable;
+        activeCheck?.Set(currentCheckName, currentReasonCode);
         try
         {
             if (await CheckDatabaseHealthAsync(cancellationToken) is { } dbFailure)
@@ -127,6 +135,7 @@ internal sealed class ReadinessCheckService : IReadinessCheckService
 
             currentCheckName = "Cache";
             currentReasonCode = ReadinessReasonCodes.CacheUnavailable;
+            activeCheck?.Set(currentCheckName, currentReasonCode);
             return await CheckCacheHealthAsync(_cacheHealthChecker, cancellationToken)
                 ?? ReadinessResult.Ready();
         }
@@ -214,7 +223,10 @@ internal sealed class ReadinessCheckService : IReadinessCheckService
     {
         if (_migrationState.IsFailed)
         {
-            return ReadinessResult.NotReady("Database migrations failed", ReadinessReasonCodes.MigrationsFailed);
+            var message = _migrationState.FailedScript is { Length: > 0 } script
+                ? $"Database migrations failed ({script})"
+                : "Database migrations failed";
+            return ReadinessResult.NotReady(message, ReadinessReasonCodes.MigrationsFailed);
         }
 
         if (_migrationState.IsRunning)
@@ -381,7 +393,9 @@ internal sealed class CoalescingReadinessCheckService(
             return preCheckFailure;
         }
 
-        var dependencyResult = await _coalescer.ExecuteAsync(RunScopedDependencyProbeAsync, cancellationToken);
+        var dependencyResult = await _coalescer.ExecuteAsync(
+            RunScopedDependencyProbeAsync,
+            cancellationToken);
         if (!dependencyResult.IsReady)
         {
             return dependencyResult;
@@ -390,12 +404,33 @@ internal sealed class CoalescingReadinessCheckService(
         return await inner.EvaluateLocalPostChecksAsync(cancellationToken);
     }
 
-    private async Task<ReadinessResult> RunScopedDependencyProbeAsync(CancellationToken cancellationToken)
+    private async Task<ReadinessResult> RunScopedDependencyProbeAsync(
+        ReadinessActiveCheck activeCheck,
+        CancellationToken cancellationToken)
     {
         await using var probeScope = scopeFactory.CreateAsyncScope();
         var inner = probeScope.ServiceProvider.GetRequiredService<ReadinessCheckService>();
-        return await inner.EvaluateDependencyProbeAsync(cancellationToken);
+        return await inner.EvaluateDependencyProbeAsync(activeCheck, cancellationToken);
     }
+}
+
+internal sealed class ReadinessActiveCheck
+{
+    private CheckState _current = new("Database", ReadinessReasonCodes.DatabaseUnavailable);
+
+    public void Set(string name, string reasonCode)
+        => Volatile.Write(ref _current, new CheckState(name, reasonCode));
+
+    public (string Name, string ReasonCode) Current
+    {
+        get
+        {
+            var current = Volatile.Read(ref _current);
+            return (current.Name, current.ReasonCode);
+        }
+    }
+
+    private sealed record CheckState(string Name, string ReasonCode);
 }
 
 // Coalesces concurrent readiness probes into a single dependency check and caches the
@@ -403,23 +438,28 @@ internal sealed class CoalescingReadinessCheckService(
 internal sealed class ReadinessProbeCoalescer
 {
     internal static readonly TimeSpan DefaultCacheTtl = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan DefaultProbeTimeout = TimeSpan.FromSeconds(15);
 
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _cacheTtl;
+    private readonly TimeSpan _probeTimeout;
     private readonly Lock _gate = new();
     private Task<ReadinessResult>? _inFlight;
     private ReadinessResult? _cachedResult;
     private long _cachedAtTimestamp;
 
-    internal ReadinessProbeCoalescer(TimeProvider? timeProvider = null, TimeSpan? cacheTtl = null)
+    internal ReadinessProbeCoalescer(
+        TimeProvider? timeProvider = null,
+        TimeSpan? cacheTtl = null,
+        TimeSpan? probeTimeout = null)
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
         _cacheTtl = cacheTtl ?? DefaultCacheTtl;
+        _probeTimeout = probeTimeout ?? DefaultProbeTimeout;
     }
 
     public Task<ReadinessResult> ExecuteAsync(
-        Func<CancellationToken, Task<ReadinessResult>> probe,
+        Func<ReadinessActiveCheck, CancellationToken, Task<ReadinessResult>> probe,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -428,7 +468,7 @@ internal sealed class ReadinessProbeCoalescer
     }
 
     private Task<ReadinessResult> GetOrStartProbe(
-        Func<CancellationToken, Task<ReadinessResult>> probe)
+        Func<ReadinessActiveCheck, CancellationToken, Task<ReadinessResult>> probe)
     {
         lock (_gate)
         {
@@ -448,7 +488,7 @@ internal sealed class ReadinessProbeCoalescer
     }
 
     private Task<ReadinessResult> StartProbe(
-        Func<CancellationToken, Task<ReadinessResult>> probe)
+        Func<ReadinessActiveCheck, CancellationToken, Task<ReadinessResult>> probe)
     {
         // The shared check must not carry the first caller's trace, log scope or tenant context.
         using (ExecutionContext.SuppressFlow())
@@ -458,18 +498,20 @@ internal sealed class ReadinessProbeCoalescer
     }
 
     private async Task<ReadinessResult> RunProbeAsync(
-        Func<CancellationToken, Task<ReadinessResult>> probe)
+        Func<ReadinessActiveCheck, CancellationToken, Task<ReadinessResult>> probe)
     {
-        using var deadline = new CancellationTokenSource(ProbeTimeout);
+        var activeCheck = new ReadinessActiveCheck();
+        using var deadline = new CancellationTokenSource(_probeTimeout);
         try
         {
-            var result = await probe(deadline.Token);
+            var result = await probe(activeCheck, deadline.Token);
             CacheResult(result);
             return result;
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
-            return ReadinessResult.NotReady("Readiness check timed out", ReadinessReasonCodes.DatabaseUnavailable);
+            var (checkName, reasonCode) = activeCheck.Current;
+            return ReadinessResult.NotReady($"Readiness check timed out ({checkName})", reasonCode);
         }
     }
 

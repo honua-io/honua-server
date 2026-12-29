@@ -478,6 +478,63 @@ public sealed class ScopedJobTokenIssuerTests
         await revoke.Should().ThrowAsync<ServiceUnavailableException>();
     }
 
+    [UnitTest]
+    public async Task IssueAsync_CarriesDistinctSubjectAndName_AndFallsBackToPrincipalId()
+    {
+        var issuer = CreateIssuer();
+        var distinct = await issuer.IssueAsync(
+            new ScopedJobTokenRequest(
+                PrincipalId: "legacy-id",
+                TenantId: "tenant-A",
+                Roles: ["data-editor:parcels"],
+                Grants: [],
+                JobId: "gp-identity-1",
+                ResourceScope: [new JobResourceScopeEntry("parcels", null, JobResourceAccess.Write)],
+                ExpiresAt: DateTimeOffset.UtcNow.AddMinutes(30))
+            {
+                SubjectId = "sub-alice-123",
+                PrincipalName = "Alice Smith",
+            },
+            CancellationToken.None);
+
+        var validated = await issuer.ValidateAsync(distinct.Token, "gp-identity-1", CancellationToken.None);
+        validated.Should().NotBeNull();
+        validated!.Principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().Be("sub-alice-123");
+        validated.Principal.FindFirstValue(ClaimTypes.Name).Should().Be("Alice Smith");
+        validated.Principal.Identity!.Name.Should().Be("Alice Smith");
+
+        var fallback = await issuer.IssueAsync(SampleJobToken(), CancellationToken.None);
+        var fallbackValidated = await issuer.ValidateAsync(fallback.Token, "gp-revoke-1", CancellationToken.None);
+        fallbackValidated.Should().NotBeNull();
+        fallbackValidated!.Principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().Be("alice");
+        fallbackValidated.Principal.FindFirstValue(ClaimTypes.Name).Should().Be("alice");
+    }
+
+    [UnitTest]
+    public async Task IssueAsync_WithoutSubjectIdWhenPrincipalNamePresent_DoesNotPromoteNameToNameIdentifier()
+    {
+        var issuer = CreateIssuer();
+        var issuance = await issuer.IssueAsync(
+            new ScopedJobTokenRequest(
+                PrincipalId: "owner-display-name",
+                TenantId: "tenant-A",
+                Roles: ["data-editor:parcels"],
+                Grants: [],
+                JobId: "gp-no-sub-1",
+                ResourceScope: [new JobResourceScopeEntry("parcels", null, JobResourceAccess.Read)],
+                ExpiresAt: DateTimeOffset.UtcNow.AddMinutes(30))
+            {
+                SubjectId = null,
+                PrincipalName = "owner-display-name",
+            },
+            CancellationToken.None);
+
+        var validated = await issuer.ValidateAsync(issuance.Token, "gp-no-sub-1", CancellationToken.None);
+        validated.Should().NotBeNull();
+        validated!.Principal.FindFirstValue(ClaimTypes.Name).Should().Be("owner-display-name");
+        validated.Principal.FindFirstValue(ClaimTypes.NameIdentifier).Should().BeNull();
+    }
+
     private static ScopedJobTokenRequest SampleJobToken()
         => new(
             PrincipalId: "alice",

@@ -9,6 +9,7 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.ControlPlane;
+using Honua.Infrastructure.Caching;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Geoprocessing;
@@ -46,15 +47,13 @@ internal sealed partial class GeoprocessingRasterOutputRegistrar(
         }
 
         var descriptors = CollectDescriptors(job);
-        var registeredByOutput = new Dictionary<string, (int LayerId, long RasterId)>(StringComparer.Ordinal);
+        var registeredByOutput = new Dictionary<string, RegisteredOutputInfo>(StringComparer.Ordinal);
 
         using var scope = serviceScopeFactory.CreateScope();
-        var cogStore = scope.ServiceProvider.GetService<ICogStore>();
 
         foreach (var (outputName, target) in intents)
         {
             cancellationToken.ThrowIfCancellationRequested();
-
             if (!descriptors.TryGetValue(outputName, out var descriptor))
             {
                 throw new GeoprocessingValidationException(
@@ -62,99 +61,219 @@ internal sealed partial class GeoprocessingRasterOutputRegistrar(
                     + "output descriptor with that name.");
             }
 
-            if (target.StartsWith(PostgisTargetPrefix, StringComparison.Ordinal))
-            {
-                // Fail closed: PostGIS materialization of staged outputs requires the
-                // durable staged large-raster ingest contract. Never silently
-                // drop a requested registration.
-                throw new GeoprocessingValidationException(
-                    $"Output registration for '{outputName}' requested the PostGIS raster store, which is "
-                    + "not yet supported for staged outputs (#3098). Register into the COG catalog instead.");
-            }
-
-            if (!target.StartsWith(CogCatalogTargetPrefix, StringComparison.Ordinal)
-                || !int.TryParse(
-                    target.AsSpan(CogCatalogTargetPrefix.Length),
-                    NumberStyles.Integer,
-                    CultureInfo.InvariantCulture,
-                    out var layerId)
-                || layerId <= 0)
-            {
-                throw new GeoprocessingValidationException(
-                    $"Output registration for '{outputName}' has an invalid target '{target}'. Expected "
-                    + $"'{CogCatalogTargetPrefix}{{layerId}}'.");
-            }
-
-            if (descriptor is not StagedObjectRasterOutputDescriptor staged)
-            {
-                throw new GeoprocessingValidationException(
-                    $"Output registration for '{outputName}' requires a staged object artifact; "
-                    + $"'{descriptor.GetType().Name}' outputs cannot register into the COG catalog.");
-            }
-
-            if (RasterOutputDescriptorValidator.LooksLikeZarr(staged.Content.MediaType, staged.ObjectKey))
-            {
-                // Defense in depth: publication already rejects Zarr fail-closed;
-                // a Zarr row must never reach cloud_raster_catalog.
-                throw new GeoprocessingValidationException(
-                    $"Output registration for '{outputName}' names a Zarr hierarchy, which cannot be "
-                    + "registered into the COG catalog (#3103).");
-            }
-
-            if (staged.Provider == CloudStorageProvider.Local)
-            {
-                // The COG serving surface intentionally has no Local range reader.
-                // Inserting this descriptor would create a permanent catalog row
-                // that can never be resolved by the tile/content endpoints.
-                throw new GeoprocessingValidationException(
-                    $"Output registration for '{outputName}' references local staged storage, which cannot "
-                    + "be served by the cloud COG catalog. Use an AwsS3 or AzureBlob staged output provider.");
-            }
-
-            if (cogStore is null)
-            {
-                throw new InvalidOperationException(
-                    "Output registration requires the COG catalog store, which is not configured in this "
-                    + "deployment.");
-            }
-
-            // Protect the staged object before publishing its permanent catalog row.
-            // A failed catalog write can be retried against the held immutable object;
-            // the reverse order could expose a row whose object was never protected.
-            var holdResult = await EnsureRetentionHoldAsync(
-                    job.OperationId, outputName, staged, cancellationToken)
-                .ConfigureAwait(false);
-
-            long rasterId;
-            try
-            {
-                rasterId = await RegisterOrGetAsync(
-                    cogStore, layerId, staged, cancellationToken).ConfigureAwait(false);
-
-                // A concurrent caller that originally added the shared hold can fail and
-                // compensate while this catalog write is in flight. Re-establish the hold
-                // after every successful write/convergence so the permanent row can never
-                // outlive protection of its immutable staged object.
-                _ = await EnsureRetentionHoldAsync(
-                    job.OperationId, outputName, staged, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                if (holdResult == Honua.Core.Features.Geoprocessing.Abstractions.GeoprocessingRetentionHoldResult.Added)
+            registeredByOutput[outputName] = await RegisterSingleOutputAsync(
+                new OutputRegistrationContext
                 {
-                    await ReleaseNewHoldIfRegistrationAbsentAsync(
-                        cogStore, layerId, staged).ConfigureAwait(false);
-                }
-
-                throw;
-            }
-
-            registeredByOutput[outputName] = (layerId, rasterId);
-            Log.OutputRegistered(logger, job.OperationId, outputName, layerId, rasterId);
+                    Job = job,
+                    OutputName = outputName,
+                    Target = target,
+                    Descriptor = descriptor,
+                    Services = scope.ServiceProvider,
+                },
+                cancellationToken).ConfigureAwait(false);
         }
 
         return ApplyRegistrationMetadata(package, registeredByOutput);
     }
+
+    private async Task<RegisteredOutputInfo> RegisterSingleOutputAsync(
+        OutputRegistrationContext context,
+        CancellationToken cancellationToken)
+    {
+        if (context.Descriptor is not StagedObjectRasterOutputDescriptor staged)
+        {
+            throw new GeoprocessingValidationException(
+                $"Output registration for '{context.OutputName}' requires a staged object artifact; "
+                + $"'{context.Descriptor.GetType().Name}' outputs cannot register into a raster catalog.");
+        }
+
+        if (RasterOutputDescriptorValidator.LooksLikeZarr(staged.Content.MediaType, staged.ObjectKey))
+        {
+            // Defense in depth: publication already rejects Zarr fail-closed;
+            // a Zarr row must never reach cloud_raster_catalog or raster_data.
+            throw new GeoprocessingValidationException(
+                $"Output registration for '{context.OutputName}' names a Zarr hierarchy, which cannot be "
+                + "registered into the raster catalog (#3103).");
+        }
+
+        if (context.Target.StartsWith(PostgisTargetPrefix, StringComparison.Ordinal))
+        {
+            return await RegisterPostgisOutputAsync(context, staged, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await RegisterCogOutputAsync(context, staged, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<RegisteredOutputInfo> RegisterPostgisOutputAsync(
+        OutputRegistrationContext context,
+        StagedObjectRasterOutputDescriptor staged,
+        CancellationToken cancellationToken)
+    {
+        var layerId = ParsePositiveLayerId(context.OutputName, context.Target, PostgisTargetPrefix);
+        var postgisLoader = context.Services.GetService<IStagedRasterPostgisLoader>()
+            ?? throw new InvalidOperationException(
+                "Output registration requires the PostGIS staged raster loader, which is not configured in this deployment.");
+
+        await EnsureStagedPostgisObjectLeasedAsync(context, staged, cancellationToken).ConfigureAwait(false);
+        var loaded = await postgisLoader
+            .LoadFromStagedObjectAsync(BuildPostgisLoadRequest(context, layerId, staged), cancellationToken)
+            .ConfigureAwait(false);
+        if (context.Services.GetService<OutputCacheInvalidationService>() is { } cacheInvalidator)
+        {
+            await cacheInvalidator.InvalidateStorageLayerAsync(layerId, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        Log.PostgisOutputRegistered(logger, context.Job.OperationId, context.OutputName, layerId, loaded.RasterId);
+        return BuildPostgisRegisteredInfo(layerId, loaded);
+    }
+
+    private async Task EnsureStagedPostgisObjectLeasedAsync(
+        OutputRegistrationContext context,
+        StagedObjectRasterOutputDescriptor staged,
+        CancellationToken cancellationToken)
+    {
+        if (!RasterOutputContentRoutes.CanServe(outputStore, staged.Provider.ToString(), staged.StoreReference))
+        {
+            throw new InvalidOperationException(
+                $"Output registration for '{context.OutputName}' of job '{context.Job.OperationId}' cannot read staged object "
+                + $"'{staged.ObjectKey}': no matching output store is configured on this host.");
+        }
+
+        var leased = await outputStore!.TryAcquireReadLeaseAsync(
+            staged.ObjectKey, TimeSpan.FromMinutes(10), cancellationToken).ConfigureAwait(false);
+        if (!leased)
+        {
+            throw new InvalidOperationException(
+                $"Registered output '{context.OutputName}' of job '{context.Job.OperationId}' references staged object "
+                + $"'{staged.ObjectKey}' which is unavailable in the output store.");
+        }
+    }
+
+    private static RegisteredOutputInfo BuildPostgisRegisteredInfo(int layerId, StagedRasterPostgisLoadResult loaded) => new()
+    {
+        LayerId = layerId,
+        RasterId = loaded.RasterId,
+        Target = StagedRasterImportConstants.PostgisTarget,
+        StatisticsBands = loaded.StatisticsBands,
+        OverviewFactors = loaded.OverviewFactorsBuilt,
+        Srid = loaded.Srid,
+    };
+
+    private async Task<RegisteredOutputInfo> RegisterCogOutputAsync(
+        OutputRegistrationContext context,
+        StagedObjectRasterOutputDescriptor staged,
+        CancellationToken cancellationToken)
+    {
+        var layerId = ParsePositiveLayerId(context.OutputName, context.Target, CogCatalogTargetPrefix);
+        if (staged.Provider == CloudStorageProvider.Local)
+        {
+            // The COG serving surface intentionally has no Local range reader.
+            throw new GeoprocessingValidationException(
+                $"Output registration for '{context.OutputName}' references local staged storage, which cannot "
+                + "be served by the cloud COG catalog. Use an AwsS3 or AzureBlob staged output provider.");
+        }
+
+        var cogStore = context.Services.GetService<ICogStore>()
+            ?? throw new InvalidOperationException(
+                "Output registration requires the COG catalog store, which is not configured in this deployment.");
+
+        var rasterId = await RegisterCogWithHoldAsync(cogStore, (context, staged, layerId), cancellationToken)
+            .ConfigureAwait(false);
+        Log.OutputRegistered(logger, context.Job.OperationId, context.OutputName, layerId, rasterId);
+        return new RegisteredOutputInfo
+        {
+            LayerId = layerId,
+            RasterId = rasterId,
+            Target = StagedRasterImportConstants.CogCatalogTarget,
+        };
+    }
+
+    private async Task<long> RegisterCogWithHoldAsync(
+        ICogStore cogStore,
+        (OutputRegistrationContext Context, StagedObjectRasterOutputDescriptor Staged, int LayerId) target,
+        CancellationToken cancellationToken)
+    {
+        var holdResult = await EnsureRetentionHoldAsync(
+            target.Context.Job.OperationId, target.Context.OutputName, target.Staged, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var rasterId = await RegisterOrGetAsync(cogStore, target.LayerId, target.Staged, cancellationToken)
+                .ConfigureAwait(false);
+            _ = await EnsureRetentionHoldAsync(
+                target.Context.Job.OperationId, target.Context.OutputName, target.Staged, cancellationToken).ConfigureAwait(false);
+            return rasterId;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            if (holdResult == Honua.Core.Features.Geoprocessing.Abstractions.GeoprocessingRetentionHoldResult.Added)
+            {
+                await ReleaseNewHoldIfRegistrationAbsentAsync(cogStore, target.LayerId, target.Staged).ConfigureAwait(false);
+            }
+
+            throw;
+        }
+    }
+
+    private static int ParsePositiveLayerId(string outputName, string target, string prefix)
+    {
+        if (!target.StartsWith(prefix, StringComparison.Ordinal)
+            || !int.TryParse(target.AsSpan(prefix.Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out var layerId)
+            || layerId <= 0)
+        {
+            throw new GeoprocessingValidationException(
+                $"Output registration for '{outputName}' has an invalid target '{target}'. Expected '{prefix}{{layerId}}'.");
+        }
+
+        return layerId;
+    }
+
+    private StagedRasterPostgisLoadRequest BuildPostgisLoadRequest(
+        OutputRegistrationContext context,
+        int layerId,
+        StagedObjectRasterOutputDescriptor staged)
+    {
+        var p = context.Job.Spec.Parameters;
+        var name = p.TryGetValue(StagedRasterImportConstants.ParamName, out var rawName) && !string.IsNullOrWhiteSpace(rawName)
+            ? rawName
+            : $"gp-output:{staged.JobId}:{staged.OutputName}";
+        var desc = p.TryGetValue(StagedRasterImportConstants.ParamDescription, out var rawDesc) && !string.IsNullOrWhiteSpace(rawDesc)
+            ? rawDesc
+            : $"Staged raster output '{staged.OutputName}' of job '{staged.JobId}' (attempt {staged.AttemptNumber}).";
+        var acq = p.TryGetValue(StagedRasterImportConstants.ParamAcquisitionDate, out var rawAcq)
+            && DateTimeOffset.TryParse(rawAcq, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedAcq)
+            ? parsedAcq : (DateTimeOffset?)null;
+        var srid = p.TryGetValue(StagedRasterImportConstants.ParamSrid, out var rawSrid)
+            && int.TryParse(rawSrid, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedSrid)
+            ? parsedSrid : (int?)null;
+        var noData = p.TryGetValue(StagedRasterImportConstants.ParamNoData, out var rawNoData)
+            && double.TryParse(rawNoData, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedNoData)
+            ? parsedNoData : (double?)null;
+
+        return new StagedRasterPostgisLoadRequest
+        {
+            LayerId = layerId,
+            Name = name,
+            Description = desc,
+            AcquisitionDate = acq,
+            SourceJobKey = $"gp-output:{staged.JobId}:{staged.OutputName}",
+            Descriptor = staged,
+            OutputStore = outputStore!,
+            ExplicitSrid = srid,
+            ExplicitNoData = noData,
+            OverviewFactors = ParseIntCsv(p.GetValueOrDefault(StagedRasterImportConstants.ParamOverviewFactors)),
+            TileZoomLevels = ParseIntCsv(p.GetValueOrDefault(StagedRasterImportConstants.ParamTileZoomLevels)),
+            SecondBandIsAlpha = string.Equals(p.GetValueOrDefault(StagedRasterImportConstants.ParamSecondBandIsAlpha), "true", StringComparison.OrdinalIgnoreCase),
+            FourthBandIsAlpha = string.Equals(p.GetValueOrDefault(StagedRasterImportConstants.ParamFourthBandIsAlpha), "true", StringComparison.OrdinalIgnoreCase),
+        };
+    }
+
+    private static int[] ParseIntCsv(string? csv)
+        => string.IsNullOrWhiteSpace(csv)
+            ? []
+            : csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(static s => int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : -1)
+                .Where(static v => v >= 0)
+                .ToArray();
 
     private async Task ReleaseNewHoldIfRegistrationAbsentAsync(
         ICogStore cogStore,
@@ -297,32 +416,72 @@ internal sealed partial class GeoprocessingRasterOutputRegistrar(
 
     private static AnalysisResultPackage ApplyRegistrationMetadata(
         AnalysisResultPackage package,
-        Dictionary<string, (int LayerId, long RasterId)> registeredByOutput)
+        Dictionary<string, RegisteredOutputInfo> registeredByOutput)
     {
         if (registeredByOutput.Count == 0)
         {
             return package;
         }
 
-        var artifacts = package.Artifacts.Select(artifact =>
-        {
-            if (!artifact.Metadata.TryGetValue(RasterOutputArtifactMetadata.OutputName, out var outputName)
-                || !registeredByOutput.TryGetValue(outputName, out var registration))
-            {
-                return artifact;
-            }
-
-            var metadata = new Dictionary<string, string>(artifact.Metadata, StringComparer.Ordinal)
-            {
-                [RasterOutputArtifactMetadata.RegisteredLayerId] =
-                    registration.LayerId.ToString(CultureInfo.InvariantCulture),
-                [RasterOutputArtifactMetadata.RegisteredCatalogRasterId] =
-                    registration.RasterId.ToString(CultureInfo.InvariantCulture),
-            };
-            return artifact with { Metadata = metadata };
-        }).ToArray();
-
+        var artifacts = package.Artifacts
+            .Select(artifact => ApplyArtifactRegistrationMetadata(artifact, registeredByOutput))
+            .ToArray();
         return package with { Artifacts = artifacts };
+    }
+
+    private static ArtifactRef ApplyArtifactRegistrationMetadata(
+        ArtifactRef artifact,
+        Dictionary<string, RegisteredOutputInfo> registeredByOutput)
+    {
+        if (!artifact.Metadata.TryGetValue(RasterOutputArtifactMetadata.OutputName, out var outputName)
+            || !registeredByOutput.TryGetValue(outputName, out var registration))
+        {
+            return artifact;
+        }
+
+        var metadata = new Dictionary<string, string>(artifact.Metadata, StringComparer.Ordinal)
+        {
+            [RasterOutputArtifactMetadata.RegisteredLayerId] = registration.LayerId.ToString(CultureInfo.InvariantCulture),
+            [RasterOutputArtifactMetadata.RegisteredCatalogRasterId] = registration.RasterId.ToString(CultureInfo.InvariantCulture),
+            [RasterOutputArtifactMetadata.RegisteredTarget] = registration.Target,
+        };
+        if (registration.StatisticsBands.HasValue)
+        {
+            metadata[RasterOutputArtifactMetadata.RegisteredStatisticsBands] =
+                registration.StatisticsBands.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (registration.OverviewFactors is { Length: > 0 } factors)
+        {
+            metadata[RasterOutputArtifactMetadata.RegisteredOverviewFactors] =
+                string.Join(",", factors.Select(static f => f.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        if (registration.Srid.HasValue)
+        {
+            metadata[RasterOutputArtifactMetadata.RegisteredSrid] = registration.Srid.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return artifact with { Metadata = metadata };
+    }
+
+    private sealed class OutputRegistrationContext
+    {
+        public required ExecutionJobRecord Job { get; init; }
+        public required string OutputName { get; init; }
+        public required string Target { get; init; }
+        public required RasterOutputDescriptor Descriptor { get; init; }
+        public required IServiceProvider Services { get; init; }
+    }
+
+    private sealed class RegisteredOutputInfo
+    {
+        public required int LayerId { get; init; }
+        public required long RasterId { get; init; }
+        public required string Target { get; init; }
+        public int? StatisticsBands { get; init; }
+        public int[]? OverviewFactors { get; init; }
+        public int? Srid { get; init; }
     }
 
     private static partial class Log
@@ -337,5 +496,9 @@ internal sealed partial class GeoprocessingRasterOutputRegistrar(
         public static partial void RetentionHoldCompensationFailed(
             ILogger logger, string objectKey, Exception exception);
 
+        [LoggerMessage(8047, LogLevel.Information,
+            "Loaded staged geoprocessing output '{OutputName}' of job {OperationId} into PostGIS raster store (layer {LayerId}, raster {RasterId})")]
+        public static partial void PostgisOutputRegistered(
+            ILogger logger, string operationId, string outputName, int layerId, long rasterId);
     }
 }

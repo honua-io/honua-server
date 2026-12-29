@@ -42,14 +42,10 @@ public static class FeatureEditLockEnforcement
             return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(principal.Identity.Name))
-        {
-            return principal.Identity.Name;
-        }
-
         var subject = principal.FindFirstValue(ClaimTypes.NameIdentifier)
             ?? principal.FindFirstValue("sub")
-            ?? principal.FindFirstValue("api_key_id");
+            ?? principal.FindFirstValue("api_key_id")
+            ?? principal.Identity.Name;
         return string.IsNullOrWhiteSpace(subject) ? null : subject;
     }
 

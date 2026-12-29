@@ -387,7 +387,8 @@ public sealed class PostgresConfigurationStoreTests(DatabaseFixtureAdapter datab
             .UpdateAsync(_ => new RuntimeServerSettings { DefaultMaxRecordCount = 10 });
         var documents = harness.CreateConfigurationDocuments();
         using var refresh = new ConfigurationRuntimeRefresh(documents, new OidcRuntimeProviderRegistry());
-        var store = new PostgresRuntimeServerSettingsStore(documents, refresh);
+        var logger = new Honua.Server.Tests.Infrastructure.MockLogger<PostgresRuntimeServerSettingsStore>();
+        var store = new PostgresRuntimeServerSettingsStore(documents, refresh, logger);
 
         var unreadable = await store.GetAsync();
         var cachedAfterRead = store.Current;
@@ -401,9 +402,38 @@ public sealed class PostgresConfigurationStoreTests(DatabaseFixtureAdapter datab
         unreadable!.IsUnreadable.Should().BeTrue();
         unreadable.PublicCatalogEnabled.Should().BeFalse();
         cachedAfterRead.Should().BeSameAs(RuntimeServerSettings.Unreadable);
+        logger.LogCalls.Should().Contain(call =>
+            call.LogLevel == Microsoft.Extensions.Logging.LogLevel.Warning
+            && call.Message.Contains("could not be decrypted or parsed", StringComparison.Ordinal));
         saved.PublicCatalogEnabled.Should().BeTrue("the change receives null in place of the unreadable document");
         reread!.IsUnreadable.Should().BeFalse();
         reread.DefaultMaxRecordCount.Should().Be(300);
+    }
+
+    [IntegrationTest]
+    public async Task RuntimeCorsSettings_UnreadableDocument_LogsWarningAndRefusesAll()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var foreignDocuments = harness.CreateConfigurationDocuments(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        using var foreignRefresh = new ConfigurationRuntimeRefresh(foreignDocuments, new OidcRuntimeProviderRegistry());
+        await new PostgresRuntimeCorsSettingsStore(foreignDocuments, foreignRefresh)
+            .SaveAsync(new RuntimeCorsSettings
+            {
+                AllowedOrigins = ["https://example.com"],
+                AllowCredentials = false,
+                PreflightMaxAgeMinutes = 0,
+            });
+        var documents = harness.CreateConfigurationDocuments();
+        using var refresh = new ConfigurationRuntimeRefresh(documents, new OidcRuntimeProviderRegistry());
+        var logger = new Honua.Server.Tests.Infrastructure.MockLogger<PostgresRuntimeCorsSettingsStore>();
+        var store = new PostgresRuntimeCorsSettingsStore(documents, refresh, logger);
+
+        var unreadable = await store.GetAsync();
+
+        unreadable!.AllowedOrigins.Should().BeEmpty();
+        logger.LogCalls.Should().Contain(call =>
+            call.LogLevel == Microsoft.Extensions.Logging.LogLevel.Warning
+            && call.Message.Contains("CORS settings could not be decrypted or parsed", StringComparison.Ordinal));
     }
 
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()

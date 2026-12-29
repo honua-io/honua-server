@@ -141,10 +141,13 @@ internal sealed class OperatorAuthorizationEvaluator(
         if (HasRole(roleNames, AdminApiKeyPermission.ScopedAdminRole))
         {
             var accessLevel = AdminApiKeyPermission.ResolveAccessLevel(principal);
-            return ((request.Operation == OperatorOperation.Read || isCatalogDiscovery)
+            if (((request.Operation == OperatorOperation.Read || isCatalogDiscovery)
                     && accessLevel >= AdminApiKeyPermission.AdminAccessLevel.Read)
                 || (request is { ResourceType: OperatorResourceType.PublishedService, Operation: OperatorOperation.Publish }
-                    && accessLevel == AdminApiKeyPermission.AdminAccessLevel.Write);
+                    && accessLevel == AdminApiKeyPermission.AdminAccessLevel.Write))
+            {
+                return true;
+            }
         }
 
         // Catalog discovery lists only the layers and services the key's read grants cover.

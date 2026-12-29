@@ -792,6 +792,28 @@ public sealed partial class OperatorAuthorizationEvaluatorTests
         (await _evaluator.EvaluateAsync(principal, request)).IsAllowed.Should().BeFalse();
     }
 
+    [UnitTest]
+    public async Task Evaluate_CatalogDiscover_ApiKeyWithReadAndScopedAdminWriteGrants_IsAllowed()
+    {
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.Name, "mixed-grants-key"),
+            new(ClaimTypes.Role, AdminApiKeyPermission.ScopedAdminRole),
+            new(ClaimTypes.Role, LayerScopedWriteKey.ScopedKeyRole),
+            new("api_key_id", "key-mixed"),
+            new(AdminApiKeyPermission.PermissionClaimType, "read:layer:0"),
+            new(AdminApiKeyPermission.PermissionClaimType, "admin:write:/api/v1/admin/metadata/layers/0/discovery"),
+        };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "TestScheme"));
+        var request = new OperatorAuthorizationRequest
+        {
+            ResourceType = OperatorResourceType.Catalog,
+            Operation = OperatorOperation.Discover,
+        };
+
+        (await _evaluator.EvaluateAsync(principal, request)).IsAllowed.Should().BeTrue();
+    }
+
     private static ClaimsPrincipal CreateScopedAdminKeyPrincipal(params string[] permissions)
     {
         var claims = new List<Claim>
