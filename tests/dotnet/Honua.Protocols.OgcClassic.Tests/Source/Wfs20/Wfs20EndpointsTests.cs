@@ -59,17 +59,11 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().Contain("name=\"KVPEncoding\"");
         content.Should().Contain("name=\"XMLEncoding\"");
         content.Should().Contain("ImplementsSpatialFilter");
-        Regex.IsMatch(
-            content,
-            "name=\"ImplementsTransactionalWFS\"[\\s\\S]*?<[^>]*DefaultValue>TRUE</",
-            RegexOptions.CultureInvariant).Should().BeTrue(content);
-        content.Should().Contain(">TRUE<");
+        var document = XDocument.Parse(content);
+        AssertTrueConstraintAdvertisesDefault(document, "ImplementsTransactionalWFS");
         content.Should().Contain("SpatialOperator name=\"Intersects\"");
         content.Should().Contain("SpatialOperator name=\"DWithin\"");
-        Regex.IsMatch(
-            content,
-            "name=\"ImplementsResultPaging\"[\\s\\S]*?<[^>]*DefaultValue>TRUE</",
-            RegexOptions.CultureInvariant).Should().BeTrue(content);
+        AssertTrueConstraintAdvertisesDefault(document, "ImplementsResultPaging");
     }
 
     [IntegrationTest]
