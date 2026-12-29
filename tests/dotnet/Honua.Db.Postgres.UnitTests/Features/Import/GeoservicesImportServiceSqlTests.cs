@@ -11,6 +11,8 @@ using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -311,6 +313,69 @@ public sealed class GeoservicesImportServiceSqlTests
         polygons.GetArrayLength().Should().Be(2);
         polygons[0].GetArrayLength().Should().Be(2, "the first shell should retain its hole");
         polygons[1].GetArrayLength().Should().Be(1, "the disjoint shell should become a second polygon");
+    }
+
+    [Fact]
+    public void ConvertEsriGeometryToGeoJson_HoleTouchingShellRightEdgeAtFirstVertex_RetainsHollowHole()
+    {
+        using var geometry = JsonDocument.Parse("""
+            {
+              "rings": [
+                [[0,0], [0,10], [10,10], [10,0], [0,0]],
+                [[10,5], [8,6], [8,4], [10,5]]
+              ]
+            }
+            """);
+
+        var geoJson = GeoservicesImportService.ConvertEsriGeometryToGeoJson(geometry.RootElement);
+        var ewkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
+            geometry.RootElement,
+            new GeoservicesImportService.GeometryDimensions(),
+            4326);
+
+        geoJson.Should().NotBeNull();
+        using var converted = JsonDocument.Parse(geoJson!);
+        var polygons = converted.RootElement.GetProperty("coordinates");
+        polygons.GetArrayLength().Should().Be(1);
+        polygons[0].GetArrayLength().Should().Be(2);
+
+        ewkb.Should().NotBeNull();
+        var multiPolygon = new WKBReader().Read(ewkb!).Should().BeOfType<MultiPolygon>().Subject;
+        multiPolygon.NumGeometries.Should().Be(1);
+        var polygon = (Polygon)multiPolygon.GetGeometryN(0);
+        polygon.NumInteriorRings.Should().Be(1);
+        polygon.Area.Should().BeApproximately(98d, 1e-9);
+    }
+
+    [Fact]
+    public void ConvertEsriGeometryToGeoJson_AdjacentPartTouchingShellLeftEdgeAtFirstVertex_PreservesBothParts()
+    {
+        using var geometry = JsonDocument.Parse("""
+            {
+              "rings": [
+                [[0,0], [0,10], [10,10], [10,0], [0,0]],
+                [[0,5], [-2,4], [-2,6], [0,5]]
+              ]
+            }
+            """);
+
+        var geoJson = GeoservicesImportService.ConvertEsriGeometryToGeoJson(geometry.RootElement);
+        var ewkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
+            geometry.RootElement,
+            new GeoservicesImportService.GeometryDimensions(),
+            4326);
+
+        geoJson.Should().NotBeNull();
+        using var converted = JsonDocument.Parse(geoJson!);
+        var polygons = converted.RootElement.GetProperty("coordinates");
+        polygons.GetArrayLength().Should().Be(2);
+        polygons[0].GetArrayLength().Should().Be(1);
+        polygons[1].GetArrayLength().Should().Be(1);
+
+        ewkb.Should().NotBeNull();
+        var multiPolygon = new WKBReader().Read(ewkb!).Should().BeOfType<MultiPolygon>().Subject;
+        multiPolygon.NumGeometries.Should().Be(2);
+        multiPolygon.Area.Should().BeApproximately(102d, 1e-9);
     }
 
     [Theory]

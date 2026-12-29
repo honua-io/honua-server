@@ -262,11 +262,51 @@ internal static class GeoServicesJsonFormatReader
     private static NtsGeometry? ParsePolygon(JsonElement rings, GeometryParseContext context)
     {
         var factory = context.Factory;
-        var (shells, holes) = ClassifyPolygonRings(rings, context);
-
-        if (shells.Count == 0 && holes.Count == 0)
+        var (shells, holes) = ReadPolygonRings(rings, context);
+        var classified = ClassifyPolygonRings(shells, holes, factory);
+        if (classified.Count == 0)
         {
             return null;
+        }
+
+        var polygons = classified
+            .Select(entry => factory.CreatePolygon(
+                entry.Shell,
+                entry.Holes.Count == 0 ? Array.Empty<LinearRing>() : [.. entry.Holes]))
+            .ToArray();
+
+        NtsGeometry? result = polygons.Length switch
+        {
+            0 => null,
+            1 => polygons[0],
+            _ => factory.CreateMultiPolygon(polygons)
+        };
+
+        return result == null ? null : RingOrientationNormalizer.Normalize(result, wantExteriorCcw: true);
+    }
+
+    internal static IReadOnlyList<(LinearRing Shell, IReadOnlyList<LinearRing> Holes)> ClassifyPolygonRings(
+        IReadOnlyList<LinearRing> rings,
+        GeometryFactory factory)
+    {
+        var shells = new List<LinearRing>();
+        var holes = new List<LinearRing>();
+        foreach (var ring in rings)
+        {
+            (Orientation.IsCCW(ring.CoordinateSequence) ? holes : shells).Add(ring);
+        }
+
+        return ClassifyPolygonRings(shells, holes, factory);
+    }
+
+    private static IReadOnlyList<(LinearRing Shell, IReadOnlyList<LinearRing> Holes)> ClassifyPolygonRings(
+        List<LinearRing> shells,
+        List<LinearRing> holes,
+        GeometryFactory factory)
+    {
+        if (shells.Count == 0 && holes.Count == 0)
+        {
+            return [];
         }
 
         if (shells.Count == 0)
@@ -285,23 +325,14 @@ internal static class GeoServicesJsonFormatReader
             AssignSameWindingHoles(shells, holeAssignments, lookup);
         }
 
-        var polygons = shells.Select(shell =>
+        return shells.Select(shell =>
         {
             holeAssignments.TryGetValue(shell, out var assigned);
-            return factory.CreatePolygon(shell, assigned?.ToArray() ?? Array.Empty<LinearRing>());
+            return (shell, (IReadOnlyList<LinearRing>)(assigned ?? []));
         }).ToArray();
-
-        NtsGeometry? result = polygons.Length switch
-        {
-            0 => null,
-            1 => polygons[0],
-            _ => factory.CreateMultiPolygon(polygons)
-        };
-
-        return result == null ? null : RingOrientationNormalizer.Normalize(result, wantExteriorCcw: true);
     }
 
-    private static (List<LinearRing> Shells, List<LinearRing> Holes) ClassifyPolygonRings(
+    private static (List<LinearRing> Shells, List<LinearRing> Holes) ReadPolygonRings(
         JsonElement rings,
         GeometryParseContext context)
     {
