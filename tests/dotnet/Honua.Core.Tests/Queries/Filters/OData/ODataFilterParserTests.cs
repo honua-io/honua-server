@@ -877,6 +877,49 @@ public class ODataFilterParserTests
             .Should().Be(expected);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_NegatedAndEquality_RewritesViaDeMorganAndRetainsNullRows()
+    {
+        var parsed = _parser.Parse("not (a eq 1 and b eq 2)");
+        var doubleNegated = _parser.Parse("not (not (a eq 1 and b eq 2))");
+
+        parsed.Should().BeOfType<BinaryExpression>().Which.Operator.Should().Be(BinaryOperator.Or);
+        ContainsIsNull(parsed, "a").Should().BeTrue();
+        ContainsIsNull(parsed, "b").Should().BeTrue();
+
+        foreach (var (a, b, expected) in new (int? A, int? B, bool Expected)[]
+                 { (null, 2, true), (1, null, true), (null, null, true), (1, 2, false), (2, 2, true), (1, 3, true) })
+        {
+            var props = new Dictionary<string, JsonElement>
+            {
+                ["a"] = JsonSerializer.SerializeToElement(a),
+                ["b"] = JsonSerializer.SerializeToElement(b)
+            };
+            InMemoryFilterEvaluator.Evaluate(parsed, props).Should().Be(expected);
+            InMemoryFilterEvaluator.Evaluate(doubleNegated, props).Should().Be(!expected);
+        }
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_NegatedAndRange_RewritesViaDeMorganAndRetainsNullRows()
+    {
+        var parsed = _parser.Parse("not (a ge 1 and a le 5)");
+        var doubleNegated = _parser.Parse("not (not (a ge 1 and a le 5))");
+
+        parsed.Should().BeOfType<BinaryExpression>().Which.Operator.Should().Be(BinaryOperator.Or);
+        ContainsIsNull(parsed, "a").Should().BeTrue();
+
+        foreach (var (a, expected) in new (int? A, bool Expected)[]
+                 { (null, true), (0, true), (1, false), (3, false), (5, false), (6, true) })
+        {
+            var props = new Dictionary<string, JsonElement> { ["a"] = JsonSerializer.SerializeToElement(a) };
+            InMemoryFilterEvaluator.Evaluate(parsed, props).Should().Be(expected);
+            InMemoryFilterEvaluator.Evaluate(doubleNegated, props).Should().Be(!expected);
+        }
+    }
+
     private static bool ContainsIsNull(FilterExpression expression, string property)
         => expression switch
         {
