@@ -72,7 +72,18 @@ def write_secret(path, value):
 
 
 def parse_environment(lines):
-    return dict(line.split('=', 1) for line in lines if line and not line.startswith('#'))
+    values = {}
+    for line_number, line in enumerate(lines, start=1):
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith('#'):
+            continue
+        if '=' not in stripped:
+            raise ValueError(f'Invalid .env line {line_number}: expected KEY=VALUE')
+        key, value = stripped.split('=', 1)
+        if not key:
+            raise ValueError(f'Invalid .env line {line_number}: expected KEY=VALUE')
+        values[key] = value
+    return values
 
 
 def update_environment(path, updates, removed=()):
@@ -85,10 +96,11 @@ def update_environment(path, updates, removed=()):
         values.pop(key, None)
     lines, written = [], set()
     for line in source_lines:
-        if not line or line.startswith('#'):
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith('#'):
             lines.append(line)
             continue
-        key = line.split('=', 1)[0]
+        key = stripped.split('=', 1)[0]
         if key in values and key not in written:
             lines.append(f'{key}={values[key]}')
             written.add(key)

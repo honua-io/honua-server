@@ -119,6 +119,71 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
                 self.assertIn('EMPTY_SETTING=\n', rewritten)
                 self.assertEqual(1, sum(line.startswith('CUSTOM_SETTING=') for line in rewritten.splitlines()))
 
+    def test_parse_environment_ignores_whitespace_and_indented_comments(self):
+        lines = [
+            '',
+            '   ',
+            '\t  ',
+            '# top-level comment',
+            '  # indented comment',
+            '\t# tabbed comment',
+            'FIRST=one',
+            '  SECOND=two=kept',
+            'EMPTY=',
+        ]
+        self.assertEqual(
+            {'FIRST': 'one', 'SECOND': 'two=kept', 'EMPTY': ''},
+            compose_quickstart.parse_environment(lines),
+        )
+
+    def test_parse_environment_rejects_malformed_line_without_leaking_contents(self):
+        canary = 'secret-canary-token-without-equals'
+        with self.assertRaises(ValueError) as context:
+            compose_quickstart.parse_environment(['GOOD=1', '   ', '  # note', canary])
+        message = str(context.exception)
+        self.assertIn('4', message)
+        self.assertNotIn(canary, message)
+
+        empty_key = '=secret-canary-empty-key'
+        with self.assertRaises(ValueError) as empty_context:
+            compose_quickstart.parse_environment(['GOOD=1', empty_key])
+        empty_message = str(empty_context.exception)
+        self.assertIn('2', empty_message)
+        self.assertNotIn(empty_key, empty_message)
+
+    def test_initialize_and_update_preserve_whitespace_and_indented_comments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.prepare(directory)
+            env_file = path / '.env'
+            env_file.write_text(env_file.read_text() + '   \n  # indented operator note\nCUSTOM_SETTING=kept\n')
+
+            values = initialize(path)
+            self.assertEqual('kept', values['CUSTOM_SETTING'])
+
+            compose_quickstart.update_environment(env_file, {'EXTRA_SETTING': 'added'})
+            rewritten = env_file.read_text()
+            self.assertIn('\n   \n  # indented operator note\n', rewritten)
+            self.assertIn('CUSTOM_SETTING=kept\n', rewritten)
+            self.assertIn('EXTRA_SETTING=added\n', rewritten)
+
+    def test_main_reports_malformed_dotenv_line_number_without_leaking_value(self):
+        canary = 'private-malformed-token-9f8e7d'
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.prepare(directory)
+            env_file = path / '.env'
+            existing_lines = env_file.read_text().splitlines()
+            expected_line = len(existing_lines) + 2
+            env_file.write_text('\n'.join(existing_lines + ['   ', canary]) + '\n')
+
+            result = subprocess.run(
+                [sys.executable, str(path / 'quickstart.py'), '--directory', str(path), '--init-only'],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(1, result.returncode)
+            self.assertIn(str(expected_line), result.stderr)
+            self.assertNotIn(canary, result.stderr)
+            self.assertNotIn(canary, result.stdout)
+
     def test_missing_required_image_pin_is_rejected_before_writing_package(self):
         for missing in PACKAGE_IMAGES:
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
