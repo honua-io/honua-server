@@ -41,21 +41,22 @@ PINNED_JOBS = {
 }
 
 
-# Forks never reach self-hosted compute; PR Gate shards take the pool only when the
-# selector marked the entry `heavy` (compute-affected-shards.py place_heavy_shards).
-FORK_GUARD = (
+# Forks never reach self-hosted compute; PR Gate shards take the build host
+# whenever fresh pool proof is present, splitting 60/40 onto optional
+# HONUA_PR_OVERFLOW_RUNNER when configured and falling through to HONUA_HEAVY_RUNNER.
+FORK_GUARD_ONLY = (
     " && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)"
     " && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository)"
-    " && fromJSON(vars.HONUA_HEAVY_RUNNER)"
 )
+FORK_GUARD = FORK_GUARD_ONLY + " && fromJSON(vars.HONUA_HEAVY_RUNNER)"
 TRUSTED_HEAVY_RUNNER = "vars.HONUA_HEAVY_RUNNER" + FORK_GUARD
-HEAVY_SHARD_RUNNER = "vars.HONUA_HEAVY_RUNNER && matrix.heavy" + FORK_GUARD
-
-
-def planned_heavy(key):
-    """A start job takes the heavy pool only when runner-select planned it."""
-    return ("contains(needs.runner-select.outputs.start_heavy, format(" + key + ")) && vars.HONUA_HEAVY_RUNNER"
-            + FORK_GUARD)
+TRUSTED_LIGHT_RUNNER = "vars.HONUA_LIGHT_RUNNER" + FORK_GUARD_ONLY + " && fromJSON(vars.HONUA_LIGHT_RUNNER)"
+HEAVY_SHARD_RUNNER = (
+    "matrix.heavy"
+    + FORK_GUARD_ONLY
+    + " && (matrix.runner_pool == 'overflow' && vars.HONUA_PR_OVERFLOW_RUNNER && fromJSON(vars.HONUA_PR_OVERFLOW_RUNNER)"
+    + " || vars.HONUA_HEAVY_RUNNER && fromJSON(vars.HONUA_HEAVY_RUNNER))"
+)
 
 
 # GitHub's contains() and format() for the node expression probes.
@@ -75,9 +76,8 @@ def bracket_contexts(expression):
     return expression
 
 
-FAST_RUNNER = "${{ " + planned_heavy("',{0},', matrix.test-group") + " || 'ubuntu-latest' }}"
-ANALYZER_TESTS_RUNNER = ("matrix.analyzer-partition == 'tests' && ("
-                         + planned_heavy("',analyzers-{0},', matrix.analyzer-test-partition") + " || 'ubuntu-latest') || ")
+READY_HEAVY_RUNNER = "${{ needs.runner-select.outputs.heavy_ready == 'true' && " + TRUSTED_HEAVY_RUNNER + " || 'ubuntu-latest' }}"
+LIGHT_ONLY_RUNNER = "${{ " + TRUSTED_LIGHT_RUNNER + " || 'ubuntu-latest' }}"
 # Native AOT is not a matrix: every trusted run takes the heavy pool, forks stay hosted.
 FULL_BUILD_RUNNER = "vars.HONUA_HEAVY_RUNNER" + FORK_GUARD + " || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}"
 # Full runs use the operator label or standard hosted runners. Affected runs keep the pool.
@@ -262,15 +262,21 @@ SELECTED_RUNNER = (
     "${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)"
     " && needs.runner-select.outputs.runner || 'ubuntu-latest' }}"
 )
-PR_GATE_LIGHT_JOBS = {"runner-select", "format", "affected-shards-select", "affected-shards", "ci-router-validation", "required"}
-PR_GATE_CONTROL_JOBS = PR_GATE_LIGHT_JOBS - {"format"}
-# Format and Analyzers stay hosted unless start_heavy or a trunk qualify_build
-# dispatch places them. Short control jobs also honor fork-guarded
-# HONUA_LIGHT_RUNNER with ubuntu-latest fallback.
-LIGHT_RUNNER = (
+PR_GATE_CONTROL_JOBS = {"runner-select", "affected-shards-select", "affected-shards", "ci-router-validation", "required"}
+PR_GATE_LIGHT_ONLY_JOBS = {"flake-quarantine", "js-typecheck", "serving-smoke-verdict"}
+PR_GATE_HEAVY_READY_JOBS = {
+    "fast-tests", "fast-server-tests", "postgres-compat",
+    "previous-image-compatibility", "aot-publish-smoke", "protocol-profiles",
+}
+PR_GATE_HOSTED_ONLY_JOBS = {"protocol-client-tests"}
+PR_GATE_LIGHT_JOBS = PR_GATE_CONTROL_JOBS | PR_GATE_LIGHT_ONLY_JOBS | {"format"}
+# Format and all analyzer rows use fork-guarded HONUA_HEAVY_RUNNER when the
+# build host is online, keeping trunk qualify_build override and hosted fallback.
+FORMAT_HEAVY_RUNNER = (
     "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk'"
     " && inputs.qualify_build && fromJSON('{\"group\":\"honua-server-gate\",\"labels\":[\"honua-build\"]}')"
-    " || 'ubuntu-latest' }}"
+    " || matrix.format != 'true' && needs.runner-select.outputs.heavy_ready == 'true' && " + TRUSTED_HEAVY_RUNNER
+    + " || 'ubuntu-latest' }}"
 )
 CONTROL_LIGHT_RUNNER = (
     "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk'"
@@ -280,6 +286,7 @@ CONTROL_LIGHT_RUNNER = (
     " && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository)"
     " && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}"
 )
+ALL_START_JOBS_CSV = ",format,analyzers-source,analyzers-server,analyzers-other,architecture,unit-fast,server-fast,server-governance,"
 READY_ONLY = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 DRAFT_FORMAT_ADMISSION = ("always() && !cancelled() && (needs.runner-select.result == 'success' "
                           "|| github.event.pull_request.draft == true)")
@@ -309,41 +316,38 @@ class PrGateRunnerRoutingTests(unittest.TestCase):
                 self.assertEqual(job["needs"], "runner-select")
                 self.assertIsNone(job.get("if"))
 
-    def test_early_checks_never_use_producer_admission_or_static_heavy_labels(self):
-        probe = JS_HELPERS + """const {expression, light, fork, selected, draft, partition, planned} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-const matrix = {'analyzer-partition': partition, 'analyzer-test-partition': 'server', 'test-group': 'architecture'};
+    EARLY_CHECK_PROBE = JS_HELPERS + """const {expression, light, heavy, fork, selected, ready, draft, partition, isFormat} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const matrix = {'analyzer-partition': partition, 'analyzer-test-partition': 'server', 'test-group': 'architecture', format: isFormat};
 const inputs = {qualify_build: false};
 const github = {event_name: 'pull_request', ref: 'refs/pull/1/merge', repository: 'owner/repo', event: {pull_request: {draft, head: {repo: {full_name: fork ? 'fork/repo' : 'owner/repo'}}}}};
-const needs = {'runner-select': {outputs: {runner: selected, start_heavy: planned}}};
-const vars = {HONUA_PR_GATE_RUNNER: 'honua-build', HONUA_HEAVY_RUNNER: '{"group":"honua-heavy"}', HONUA_LIGHT_RUNNER: light};
+const needs = {'runner-select': {outputs: {runner: selected, heavy_ready: ready}}};
+const vars = {HONUA_PR_GATE_RUNNER: 'honua-build', HONUA_HEAVY_RUNNER: heavy, HONUA_LIGHT_RUNNER: light};
 process.stdout.write(JSON.stringify(new Function('context', `const {github, inputs, matrix, needs, vars, fromJSON, contains, format} = context; return (${expression});`)({github, inputs, matrix, needs, vars, fromJSON: JSON.parse, ...EXPRESSION_HELPERS})));
 """
-        pool = {"group": "configured-light", "labels": ["configured-light"]}
-        scenarios = [
-            ("", False, False, "ubuntu-latest"),
-            ("", False, True, "ubuntu-latest"),
-            (json.dumps(pool), False, False, "ubuntu-latest"),
-            (json.dumps(pool), True, False, "ubuntu-latest"),
-        ]
-        for name, selected, scenario, partition, planned in product(
-            ["runner-select", "format", "fast-tests"], ["honua-build", "ubuntu-latest", ""], scenarios, ["all", "source", "tests"],
-            [",", "", ",unit-fast,analyzers-other,"],
+
+    def test_early_checks_require_fresh_heavy_proof_and_never_trust_forks(self):
+        light_pool = {"group": "configured-light", "labels": ["configured-light"]}
+        heavy_pool = {"group": "honua-heavy", "labels": ["honua-heavy"]}
+        for name, selected, ready, light, heavy, fork, draft, partition in product(
+            ["runner-select", "format", "fast-tests"], ["honua-build", "ubuntu-latest"],
+            ["true", "false", ""], ["", json.dumps(light_pool)], ["", json.dumps(heavy_pool)],
+            [False, True], [False, True], ["all", "source", "tests"],
         ):
-            light, fork, draft, expected = scenario
-            if name == "runner-select" and light and not fork:
-                expected = pool
-            elif name == "fast-tests" or (name == "format" and partition == "tests"):
+            is_format = "true" if partition == "all" else "false"
+            if name == "runner-select":
+                expected = light_pool if light and not fork else "ubuntu-latest"
+            elif name == "format" and is_format == "true":
                 expected = "ubuntu-latest"
+            else:
+                expected = heavy_pool if ready == "true" and heavy and not fork else "ubuntu-latest"
             runner = self.jobs[name]["runs-on"]
-            expression = (runner.removeprefix("${{").removesuffix("}}").strip()
-                          if runner.startswith("${{") else json.dumps(runner))
+            expr = runner.removeprefix("${{").removesuffix("}}").strip() if runner.startswith("${{") else json.dumps(runner)
             context = {
-                "expression": bracket_contexts(expression),
-                "selected": selected, "light": light, "fork": fork, "draft": draft, "partition": partition,
-                "planned": planned,
+                "expression": bracket_contexts(expr), "selected": selected, "ready": ready,
+                "light": light, "heavy": heavy, "fork": fork, "draft": draft, "partition": partition, "isFormat": is_format,
             }
-            with self.subTest(job=name, selected=selected, fork=fork, draft=draft, planned=planned):
-                self.assertEqual(self.evaluate_routing(probe, context), expected)
+            with self.subTest(job=name, ready=ready, light=bool(light), heavy=bool(heavy), fork=fork, partition=partition):
+                self.assertEqual(self.evaluate_routing(self.EARLY_CHECK_PROBE, context), expected)
         self.assertEqual(self.jobs["format"]["needs"], "runner-select")
         self.assertEqual(self.jobs["fast-tests"]["needs"], ["runner-select", "flake-quarantine"])
         self.assertEqual(self.jobs["fast-server-tests"]["needs"], ["runner-select", "server-test-producer", "flake-quarantine"])
@@ -358,14 +362,14 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
         )
         return json.loads(result.stdout)
 
-    def test_pr_gate_control_jobs_stay_hosted_unless_a_trunk_dispatch_qualifies_light(self):
-        for name in PR_GATE_LIGHT_JOBS:
+    def test_pr_gate_control_and_format_jobs_use_build_host_pools_with_hosted_fallback(self):
+        self.assertEqual(self.jobs["format"]["runs-on"], FORMAT_HEAVY_RUNNER)
+        for name in PR_GATE_CONTROL_JOBS:
             with self.subTest(job=name):
-                if name == "format":
-                    expected = LIGHT_RUNNER.replace("${{ ", "${{ " + ANALYZER_TESTS_RUNNER, 1)
-                else:
-                    expected = CONTROL_LIGHT_RUNNER
-                self.assertEqual(self.jobs[name]["runs-on"], expected)
+                self.assertEqual(self.jobs[name]["runs-on"], CONTROL_LIGHT_RUNNER)
+        for name in PR_GATE_LIGHT_ONLY_JOBS:
+            with self.subTest(job=name):
+                self.assertEqual(self.jobs[name]["runs-on"], LIGHT_ONLY_RUNNER)
 
     def test_light_qualification_is_a_default_off_boolean(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/pr-gate.yml").read_text())
@@ -376,29 +380,36 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
         self.assertEqual(qualification["type"], "boolean")
         self.assertIs(qualification["default"], False)
 
-    def test_only_trunk_dispatch_can_override_the_disabled_light_pool(self):
-        probe = JS_HELPERS + """const {expression, event, ref, qualify, light, fork, partition} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-const matrix = {'analyzer-partition': partition, 'analyzer-test-partition': 'other'};
-const needs = {'runner-select': {outputs: {start_heavy: ','}}};
+    def test_format_honors_trunk_qualify_override_and_heavy_ready_with_fork_guard(self):
+        probe = JS_HELPERS + """const {expression, event, ref, qualify, ready, heavy, fork, partition, isFormat} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const matrix = {'analyzer-partition': partition, 'analyzer-test-partition': 'other', format: isFormat};
+const needs = {'runner-select': {outputs: {heavy_ready: ready}}};
 const inputs = {qualify_build: qualify};
 const github = {event_name: event, ref, repository: 'owner/repo', event: {}};
 if (event === 'pull_request') github.event.pull_request = {head: {repo: {full_name: fork ? 'fork/repo' : 'owner/repo'}}};
 if (event === 'workflow_run') github.event.workflow_run = {head_repository: {full_name: fork ? 'fork/repo' : 'owner/repo'}};
-const vars = {HONUA_LIGHT_RUNNER: light, HONUA_HEAVY_RUNNER: '{"group":"honua-heavy"}'};
+const vars = {HONUA_HEAVY_RUNNER: heavy};
 process.stdout.write(JSON.stringify(new Function('context', `const {github, inputs, matrix, needs, vars, fromJSON, contains, format} = context; return (${expression});`)({github, inputs, matrix, needs, vars, fromJSON: JSON.parse, ...EXPRESSION_HELPERS})));
 """
-        configured_pool = {"group": "configured-light", "labels": ["configured-light"]}
-        for event, ref, qualify, light, fork, partition in product(
+        heavy_pool = {"group": "honua-heavy", "labels": ["honua-heavy"]}
+        qualify_pool = {"group": "honua-server-gate", "labels": ["honua-build"]}
+        for event, ref, qualify, ready, heavy, fork, partition in product(
             ["workflow_dispatch", "pull_request", "workflow_run"],
             ["refs/heads/trunk", "refs/heads/feature", "refs/tags/trunk"],
-            [True, False, None], ["", json.dumps(configured_pool)], [True, False], ["all", "source", "tests"],
+            [True, False], ["true", "false"], ["", json.dumps(heavy_pool)], [True, False], ["all", "source", "tests"],
         ):
-            expected = "ubuntu-latest"
-            if event == "workflow_dispatch" and ref == "refs/heads/trunk" and qualify and partition != "tests":
-                expected = {"group": "honua-server-gate", "labels": ["honua-build"]}
+            is_format = "true" if partition == "all" else "false"
+            trusted = event not in {"pull_request", "workflow_run"} or not fork
+            if event == "workflow_dispatch" and ref == "refs/heads/trunk" and qualify:
+                expected = qualify_pool
+            elif is_format != "true" and ready == "true" and heavy and trusted:
+                expected = heavy_pool
+            else:
+                expected = "ubuntu-latest"
             context = {"expression": bracket_contexts(self.jobs["format"]["runs-on"][3:-2].strip()),
-                       "event": event, "ref": ref, "qualify": qualify, "light": light, "fork": fork, "partition": partition}
-            with self.subTest(event=event, ref=ref, qualify=qualify, light=light, fork=fork):
+                       "event": event, "ref": ref, "qualify": qualify, "ready": ready,
+                       "heavy": heavy, "fork": fork, "partition": partition, "isFormat": is_format}
+            with self.subTest(event=event, ref=ref, qualify=qualify, ready=ready, heavy=bool(heavy), fork=fork, partition=partition):
                 self.assertEqual(self.evaluate_routing(probe, context), expected)
 
     def test_control_jobs_use_fork_guarded_light_runner_with_hosted_fallback(self):
@@ -441,34 +452,38 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
                     self.assertIn(f'echo "{key}=${{RUNNER_TEMP}}"', step["run"])
                 self.assertIn("GITHUB_ENV", step["run"])
 
-    def test_remaining_control_jobs_stay_hosted(self):
-        planned = {SHARD_JOBS["pr-gate.yml"][0], "affected-shard-held", "fast-tests", "fast-server-tests"}
-        for name in set(self.jobs) - PR_GATE_SELECTED_JOBS - PR_GATE_LIGHT_JOBS - planned:
+    def test_only_hosted_pinned_jobs_stay_on_ubuntu_latest(self):
+        shards = {SHARD_JOBS["pr-gate.yml"][0], "affected-shard-held"}
+        classified = PR_GATE_SELECTED_JOBS | PR_GATE_LIGHT_JOBS | PR_GATE_HEAVY_READY_JOBS | shards
+        self.assertEqual(set(self.jobs) - classified, PR_GATE_HOSTED_ONLY_JOBS)
+        for name in PR_GATE_HOSTED_ONLY_JOBS:
             with self.subTest(job=name):
                 self.assertEqual(self.jobs[name]["runs-on"], "ubuntu-latest")
 
-    def test_planned_start_jobs_use_the_fork_guarded_heavy_pool(self):
-        self.assertEqual(self.jobs["fast-tests"]["runs-on"], FAST_RUNNER)
-        self.assertEqual(self.jobs["fast-server-tests"]["runs-on"], FAST_RUNNER)
-        probe = JS_HELPERS + """const {expression, planned, fork, heavy, group, partition} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-const matrix = {'test-group': group, 'analyzer-partition': partition, 'analyzer-test-partition': group};
+    def test_heavy_ready_pr_gate_jobs_use_the_fork_guarded_heavy_pool(self):
+        for name in PR_GATE_HEAVY_READY_JOBS:
+            with self.subTest(job=name):
+                self.assertEqual(self.jobs[name]["runs-on"], READY_HEAVY_RUNNER)
+                needs = self.jobs[name]["needs"]
+                needs = [needs] if isinstance(needs, str) else needs
+                self.assertIn("runner-select", needs)
+                step = self.jobs[name]["steps"][0]
+                self.assertEqual(step["name"], "Use the job's own temp directory")
+        probe = JS_HELPERS + """const {expression, ready, fork, heavy} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const github = {event_name: 'pull_request', ref: 'refs/pull/1/merge', repository: 'owner/repo', event: {pull_request: {head: {repo: {full_name: fork ? 'fork/repo' : 'owner/repo'}}}}};
-const needs = {'runner-select': {outputs: {start_heavy: planned}}};
-const inputs = {qualify_build: false}, vars = {HONUA_HEAVY_RUNNER: heavy, HONUA_LIGHT_RUNNER: ''};
-process.stdout.write(JSON.stringify(new Function('context', `const {github, inputs, matrix, needs, vars, fromJSON, contains, format} = context; return (${expression});`)({github, inputs, matrix, needs, vars, fromJSON: JSON.parse, ...EXPRESSION_HELPERS})));
+const needs = {'runner-select': {outputs: {heavy_ready: ready}}};
+const vars = {HONUA_HEAVY_RUNNER: heavy};
+process.stdout.write(JSON.stringify(new Function('context', `const {github, needs, vars, fromJSON} = context; return (${expression});`)({github, needs, vars, fromJSON: JSON.parse})));
 """
         pool = {"group": "honua-heavy", "labels": ["honua-heavy"]}
-        cases = [("fast-tests", "all", "architecture", ",architecture,"), ("format", "tests", "server", ",analyzers-server,"),
-                 ("format", "tests", "other", ",analyzers-other,"), ("format", "source", "other", ",analyzers-other,")]
-        for (name, partition, group, key), planned, fork, configured in product(
-            cases, ["key", ",", "", ",unit-fast,analyzers-x,"], [False, True], [False, True],
+        for name, ready, fork, configured in product(
+            sorted(PR_GATE_HEAVY_READY_JOBS), ["true", "false", ""], [False, True], [False, True],
         ):
-            planned = key if planned == "key" else planned
-            context = {"expression": bracket_contexts(self.jobs[name]["runs-on"][3:-2].strip()), "planned": planned,
-                       "fork": fork, "heavy": json.dumps(pool) if configured else "", "group": group, "partition": partition}
-            heavy = planned == key and configured and not fork and partition != "source"
-            with self.subTest(job=name, group=group, planned=planned, fork=fork, configured=configured):
-                self.assertEqual(self.evaluate_routing(probe, context), pool if heavy else "ubuntu-latest")
+            context = {"expression": bracket_contexts(self.jobs[name]["runs-on"][3:-2].strip()),
+                       "ready": ready, "fork": fork, "heavy": json.dumps(pool) if configured else ""}
+            expected = pool if ready == "true" and configured and not fork else "ubuntu-latest"
+            with self.subTest(job=name, ready=ready, fork=fork, configured=configured):
+                self.assertEqual(self.evaluate_routing(probe, context), expected)
 
     def test_fast_tests_isolate_temp_and_skip_hosted_only_cleanup(self):
         steps = self.jobs["fast-tests"]["steps"]
@@ -476,6 +491,13 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
         cleanup = next(step for step in steps if step.get("name") == "Free disk space")
         self.assertTrue(cleanup["if"].endswith(" && runner.environment == 'github-hosted'"))
         self.assertIn("sudo", cleanup["run"])
+        for name in ("format", "fast-tests", "fast-server-tests"):
+            with self.subTest(job=name):
+                env = self.jobs[name]["env"]
+                self.assertEqual(env["DOTNET_PROCESSOR_COUNT"], "4")
+                self.assertEqual(env["DOTNET_CLI_USE_MSBUILD_SERVER"], "false")
+                self.assertEqual(env["MSBUILDDISABLENODEREUSE"], "1")
+                self.assertEqual(env["DOTNET_GCHeapHardLimitPercent"], "65")
 
     def test_heavy_proof_flows_through_existing_dependencies(self):
         self.assertEqual(self.jobs["runner-select"]["outputs"]["heavy_ready"],
@@ -495,22 +517,38 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
             "${{ needs.pr-gate.outputs.heavy_ready == 'true' && " + HEAVY_SHARD_RUNNER + " || 'ubuntu-latest' }}",
         )
 
-    def test_only_proven_same_repo_marked_shards_use_heavy_runners(self):
-        probe = """const {expression, ready, fork, marked, heavy} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+    def test_only_proven_same_repo_marked_shards_use_build_host_pools(self):
+        probe = """const {expression, ready, fork, marked, poolName, heavy, overflow} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const github = {repository: 'owner/repo', event: {pull_request: {head: {repo: {full_name: fork ? 'fork/repo' : 'owner/repo'}}}}};
 const needs = {'pr-gate': {outputs: {heavy_ready: ready}}, 'runner-select': {outputs: {heavy_ready: ready}}};
-const vars = {HONUA_HEAVY_RUNNER: heavy}, matrix = marked === null ? {} : {heavy: marked};
+const vars = {HONUA_HEAVY_RUNNER: heavy, HONUA_PR_OVERFLOW_RUNNER: overflow};
+const matrix = marked === null ? {} : {heavy: marked, runner_pool: poolName};
 process.stdout.write(JSON.stringify(new Function('context', `const {github, needs, vars, matrix, fromJSON} = context; return (${expression});`)({github, needs, vars, matrix, fromJSON: JSON.parse})));
 """
-        pool = {"group": "honua-heavy", "labels": ["honua-heavy"]}
+        heavy_pool = {"group": "honua-heavy", "labels": ["honua-heavy"]}
+        overflow_pool = {"group": "honua-trunk-full", "labels": ["honua-trunk-full"]}
         for job in ("affected-shard", "affected-shard-held"):
             expression = self.jobs[job]["runs-on"].removeprefix("${{").removesuffix("}}").strip()
             expression = expression.replace("needs.runner-select", "needs['runner-select']").replace("needs.pr-gate", "needs['pr-gate']")
-            for ready, fork, marked, configured in product(["true", "false", ""], [False, True], [True, False, None], [False, True]):
-                context = {"expression": expression, "ready": ready, "fork": fork,
-                           "marked": marked, "heavy": json.dumps(pool) if configured else ""}
-                expected = pool if ready == "true" and not fork and marked is True and configured else "ubuntu-latest"
-                with self.subTest(job=job, ready=ready, fork=fork, marked=marked, configured=configured):
+            for ready, fork, marked, pool_name, heavy_cfg, overflow_cfg in product(
+                ["true", "false", ""], [False, True], [True, False, None], ["overflow", "heavy"], [False, True], [False, True]
+            ):
+                context = {
+                    "expression": expression, "ready": ready, "fork": fork,
+                    "marked": marked, "poolName": pool_name,
+                    "heavy": json.dumps(heavy_pool) if heavy_cfg else "",
+                    "overflow": json.dumps(overflow_pool) if overflow_cfg else "",
+                }
+                if ready == "true" and not fork and marked is True:
+                    if pool_name == "overflow" and overflow_cfg:
+                        expected = overflow_pool
+                    elif heavy_cfg:
+                        expected = heavy_pool
+                    else:
+                        expected = "ubuntu-latest"
+                else:
+                    expected = "ubuntu-latest"
+                with self.subTest(job=job, ready=ready, fork=fork, marked=marked, pool=pool_name, heavy=heavy_cfg, overflow=overflow_cfg):
                     self.assertEqual(self.evaluate_routing(probe, context), expected)
 
     def test_selection_cannot_fail_and_is_inert_without_the_variable_or_in_enforce_mode(self):
@@ -591,17 +629,20 @@ class GateRunnerSelectionTests(unittest.TestCase):
         fresh = json.loads(heartbeat(idle=0))
         pool = {"version": 1, "idle": 2}
         cases = [
-            ({"idle": 0, "heavy": pool}, "ubuntu-latest", "true"),
-            ({"idle": 0, "heavy": {"version": 1, "idle": 1}}, "ubuntu-latest", "true"),
-            ({"idle": 0, "heavy": {"version": 1, "idle": 8}}, "ubuntu-latest", "true"),
-            ({"idle": 2, "heavy": {"version": 1, "idle": 0}}, "honua-build", "false"),
+            ({"idle": 0, "heavy": pool}, "honua-build", "true"),
+            ({"idle": 0, "heavy": {"version": 1, "idle": 0}}, "honua-build", "true"),
+            ({"idle": 0, "heavy": {"version": 1, "idle": 1}}, "honua-build", "true"),
+            ({"idle": 0, "heavy": {"version": 1, "idle": 8}}, "honua-build", "true"),
+            ({"idle": 0, "heavy": {"version": 1, "idle": 20}}, "honua-build", "true"),
+            ({"idle": 2, "heavy": {"version": 1, "idle": 0}}, "honua-build", "true"),
             ({"idle": 2}, "honua-build", "false"),
             ({"idle": 2, "heavy": None}, "honua-build", "false"),
             ({"idle": 2, "heavy": []}, "honua-build", "false"),
             ({"idle": 2, "heavy": {"version": 2, "idle": 2}}, "honua-build", "false"),
             ({"idle": 2, "heavy": {"version": 1, "idle": "2"}}, "honua-build", "false"),
             ({"idle": 2, "heavy": {"version": 1, "idle": 1.5}}, "honua-build", "false"),
-            ({"idle": 2, "heavy": {"version": 1, "idle": 9}}, "honua-build", "false"),
+            ({"idle": 2, "heavy": {"version": 1, "idle": -1}}, "honua-build", "false"),
+            ({"idle": 2, "heavy": {"version": 1, "idle": 65}}, "honua-build", "false"),
             ({"instance": "i-old", "heavy": pool}, "ubuntu-latest", "false"),
             ({"at": int(time.time()) - 600, "heavy": pool}, "ubuntu-latest", "false"),
             ({"at": int(time.time()) + 600, "heavy": pool}, "ubuntu-latest", "false"),
@@ -626,57 +667,54 @@ class GateRunnerSelectionTests(unittest.TestCase):
                 fields, _ = self.run_selection_details(HostScenario(heartbeat=payload), WAKE_CREDENTIALS)
                 self.assertEqual(fields, {"runner": "ubuntu-latest", "heavy_ready": "false", "start_heavy": ","})
 
-    def test_idle_heavy_runners_beyond_the_shard_reserve_take_start_jobs(self):
+    def test_fresh_online_build_host_routes_producers_and_all_start_jobs_even_when_busy(self):
         pool = {**WAKE_CREDENTIALS, "HONUA_HEAVY_RUNNER": '{"group":"honua-heavy","labels":["honua-heavy"]}'}
-        jobs = ["analyzers-server", "architecture", "server-fast", "analyzers-other"]
-        cases = [  # (gate idle, heavy idle) -> producer runner, planned start jobs
-            ((2, 8), "honua-build", jobs[:2]), ((2, 7), "honua-build", jobs[:2]), ((2, 6), "honua-build", jobs[:1]),
-            ((2, 5), "honua-build", jobs[:1]), ((2, 4), "honua-build", []), ((2, 0), "honua-build", []),
-            ((1, 8), "honua-heavy", []), ((0, 7), "honua-heavy", []), ((1, 6), "ubuntu-latest", jobs[:1]),
-            ((1, 5), "ubuntu-latest", jobs[:1]), ((1, 4), "ubuntu-latest", []), ((0, 2), "ubuntu-latest", []),
-        ]
-        for (idle, heavy_idle), runner, planned in cases:
+        for idle, heavy_idle in ((2, 8), (2, 0), (1, 0), (0, 0), (0, 20), (1, 4)):
             proof = json.loads(heartbeat(idle=idle))
             proof["heavy"] = {"version": 1, "idle": heavy_idle}
             with self.subTest(idle=idle, heavy_idle=heavy_idle):
                 fields, _ = self.run_selection_details(HostScenario(heartbeat=json.dumps(proof)), pool)
-                self.assertEqual(fields, {"runner": runner, "heavy_ready": str(heavy_idle > 0).lower(),
-                                          "start_heavy": "," + "".join(f"{job}," for job in planned)})
+                self.assertEqual(
+                    fields,
+                    {"runner": "honua-build", "heavy_ready": "true", "start_heavy": ALL_START_JOBS_CSV},
+                )
 
-    def test_only_a_label_that_alone_selects_the_heavy_pool_moves_producers(self):
+    def test_valid_heavy_runner_selectors_enable_all_start_jobs(self):
         proof = json.loads(heartbeat(idle=0))
-        proof["heavy"] = {"version": 1, "idle": 8}
-        cases = [('{"group":"honua-heavy","labels":["self-hosted","honua-heavy"]}', "honua-heavy"),
-                 ('{"group":"honua-heavy","labels":["custom"]}', "custom"), ('["honua-heavy"]', "honua-heavy"),
-                 ('"honua-heavy"', "honua-heavy"), ('{"group":"honua-heavy","labels":["self-hosted","linux"]}', None),
-                 ('["self-hosted","honua-heavy"]', None), ('"honua-heavy"\n"other"', None)]
-        for configured, label in cases:
+        proof["heavy"] = {"version": 1, "idle": 0}
+        for configured, enabled in (
+            ('{"group":"honua-heavy","labels":["honua-heavy"]}', True),
+            ('{"group":"honua-heavy","labels":"honua-heavy"}', True),
+            ('{"group":"honua-heavy"}', True),
+            ('["honua-heavy"]', True),
+            ('"honua-heavy"', True),
+            ("", False),
+            ("[]", False),
+            ('{"group":""}', False),
+            ('{"group":"honua-heavy","labels":[]}', False),
+            ('{"labels":["honua-heavy"]}', False),
+            ('"honua-heavy"\n"other"', False),
+            ("{", False),
+        ):
             with self.subTest(configured=configured):
                 environment = {**WAKE_CREDENTIALS, "HONUA_HEAVY_RUNNER": configured}
                 fields, _ = self.run_selection_details(HostScenario(heartbeat=json.dumps(proof)), environment)
-                self.assertEqual(fields["runner"], label or "ubuntu-latest")
-                self.assertEqual(fields["start_heavy"], ",")
+                self.assertEqual(fields["runner"], "honua-build")
+                self.assertEqual(fields["heavy_ready"], "true")
+                self.assertEqual(fields["start_heavy"], ALL_START_JOBS_CSV if enabled else ",")
 
-    def test_ready_gate_pool_keeps_producers_without_a_heavy_label(self):
-        proof = json.loads(heartbeat(idle=2))
-        proof["heavy"] = {"version": 1, "idle": 8}
-        for configured in ("", '{"group":"honua-heavy"}', '["self-hosted","x64"]'):
-            with self.subTest(configured=configured):
-                environment = {**WAKE_CREDENTIALS, "HONUA_HEAVY_RUNNER": configured}
-                fields, _ = self.run_selection_details(HostScenario(heartbeat=json.dumps(proof)), environment)
-                self.assertEqual(fields, {"runner": "honua-build", "heavy_ready": "true", "start_heavy": ","})
-
-    def test_start_jobs_stay_hosted_without_a_plain_heavy_label_or_valid_proof(self):
+    def test_stale_or_invalid_proof_keeps_producers_and_start_jobs_hosted(self):
         fresh = json.loads(heartbeat(idle=0))
-        valid = json.dumps({**fresh, "heavy": {"version": 1, "idle": 8}})
-        cases = [(valid, ""), (valid, '{"group":"honua-heavy"}'), (valid, '{"group":"g","labels":["bad label"]}'),
-                 (valid, "{"), (json.dumps({**fresh, "heavy": {"version": 1, "idle": 9}}), '["honua-heavy"]'),
-                 (json.dumps({**fresh, "instance": "i-old", "heavy": {"version": 1, "idle": 8}}), '["honua-heavy"]')]
-        for payload, configured in cases:
-            with self.subTest(payload=payload, configured=configured):
+        cases = [
+            (json.dumps({**fresh, "heavy": {"version": 1, "idle": 65}}), '["honua-heavy"]', "honua-build", "false"),
+            (json.dumps({**fresh, "instance": "i-old", "heavy": {"version": 1, "idle": 8}}), '["honua-heavy"]', "ubuntu-latest", "false"),
+            (json.dumps({**fresh, "at": int(time.time()) - 600, "heavy": {"version": 1, "idle": 8}}), '["honua-heavy"]', "ubuntu-latest", "false"),
+        ]
+        for payload, configured, runner, ready in cases:
+            with self.subTest(payload=payload):
                 environment = {**WAKE_CREDENTIALS, "HONUA_HEAVY_RUNNER": configured}
                 fields, _ = self.run_selection_details(HostScenario(heartbeat=payload), environment)
-                self.assertEqual((fields["runner"], fields["start_heavy"]), ("ubuntu-latest", ","))
+                self.assertEqual(fields, {"runner": runner, "heavy_ready": ready, "start_heavy": ","})
 
     def test_unset_label_selects_hosted_without_touching_aws(self):
         self.assertEqual(self.run_selection(HostScenario(label=""), WAKE_CREDENTIALS), ("runner=ubuntu-latest", ""))
@@ -689,8 +727,9 @@ class GateRunnerSelectionTests(unittest.TestCase):
         self.assertEqual(output, "runner=honua-build")
         self.assertNotIn("set-desired-capacity", calls)
 
-    def test_busy_host_selects_hosted_without_waiting(self):
-        self.assertEqual(self.selected_runner(HostScenario(heartbeat=heartbeat(idle=1))), "runner=ubuntu-latest")
+    def test_busy_online_host_keeps_build_host_runner_instead_of_exiling_to_hosted(self):
+        self.assertEqual(self.selected_runner(HostScenario(heartbeat=heartbeat(idle=1))), "runner=honua-build")
+        self.assertEqual(self.selected_runner(HostScenario(heartbeat=heartbeat(idle=0))), "runner=honua-build")
 
     def test_heartbeat_from_a_replaced_or_silent_host_is_not_ready(self):
         for stale in (heartbeat(idle=2, instance="i-previous"), heartbeat(idle=2, age=600)):
