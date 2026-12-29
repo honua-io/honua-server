@@ -12,7 +12,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 internal sealed partial class StreamingFileImportService
 {
     // The published contract is checked, and a keyed replacement takes the object ids of the keys it keeps, before the swap.
-    private async Task<(IReadOnlyList<GeometryFamilyViews.Detached> FamilyViews, ImportAddedColumns.AppendedTable? ReplacedTable)> ReplaceLiveTableAsync(
+    private async Task<(IReadOnlyList<GeometryFamilyViews.Detached> FamilyViews, ImportAddedColumns.TableBeforeImport? ReplacedTable)> ReplaceLiveTableAsync(
         NpgsqlTransaction transaction, (StagingPromotion Promotion, string? PreviousType) replacement, CancellationToken cancellationToken)
     {
         var promotion = replacement.Promotion;

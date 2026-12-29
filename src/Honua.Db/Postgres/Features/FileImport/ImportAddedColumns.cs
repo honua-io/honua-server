@@ -16,14 +16,14 @@ internal static class ImportAddedColumns
     // Separates the mark from the comment the column keeps once the mark is cleared.
     internal const string MarkSeparator = "\n";
 
-    internal sealed record AppendedTable(PublishedImportLayers.Table Table, IReadOnlySet<string> ColumnsBefore);
+    internal sealed record TableBeforeImport(PublishedImportLayers.Table Table, IReadOnlySet<string> ColumnsBefore);
 
-    public static async Task<AppendedTable> ReadBeforeAppendAsync(
+    public static async Task<TableBeforeImport> ReadBeforeAppendAsync(
         NpgsqlConnection connection, PublishedImportLayers.Table table, CancellationToken cancellationToken)
         => new(table, await ReadColumnNamesAsync(connection, table, cancellationToken).ConfigureAwait(false));
 
     // The new table starts without marks. A column still marked here has not become a field yet, so it counts as added.
-    public static async Task<AppendedTable> ReadBeforeReplaceAsync(
+    public static async Task<TableBeforeImport> ReadBeforeReplaceAsync(
         NpgsqlConnection connection, PublishedImportLayers.Table table, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
@@ -62,7 +62,7 @@ internal static class ImportAddedColumns
 
     // Runs in the transaction that adds the columns, so a column is never left behind without its mark.
     public static async Task MarkIfPublishedAsync(
-        NpgsqlTransaction transaction, AppendedTable? appended, CancellationToken cancellationToken)
+        NpgsqlTransaction transaction, TableBeforeImport? appended, CancellationToken cancellationToken)
     {
         if (appended is null)
         {

@@ -269,8 +269,7 @@ internal sealed partial class GeoservicesLayerPublicationService
     }
 
     // Every Layer whose rows were committed is purged, including those committed before a later Layer failed.
-    private async Task RefreshReplacedTableAsync(
-        ReplacedTable replaced, CancellationToken cancellationToken)
+    private async Task RefreshReplacedTableAsync(ReplacedTable replaced, CancellationToken cancellationToken)
     {
         IReadOnlyList<MaterializedFeatureRefreshResult> refreshed;
         try
@@ -357,7 +356,7 @@ internal sealed partial class GeoservicesLayerPublicationService
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             Log.AttachmentObjectIdRemapFailed(_logger, storageLayerId, exception);
-            context.Warnings?.Add("Existing attachments could not be remapped onto the replaced object ids.");
+            context.Warnings?.Add($"Existing attachments of layer {storageLayerId} could not be remapped onto the replaced object ids.");
         }
     }
 

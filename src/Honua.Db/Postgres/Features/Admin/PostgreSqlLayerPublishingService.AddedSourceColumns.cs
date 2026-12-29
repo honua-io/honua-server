@@ -184,7 +184,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     // Only the marks read here are cleared, so a column an import marks while this runs waits for the next refresh.
-    // The sixth value also counts a geometry column as published, because it is never offered as a field.
+    // A geometry column counts as published, because it is never offered as a field.
     private async Task<MarkedColumns> ReadMarkedColumnsAsync(
         NpgsqlTransaction transaction,
         IReadOnlyCollection<int> layerIds,
@@ -195,7 +195,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                    EXISTS (
                        SELECT 1 FROM {LayerFieldsTable} field
                        WHERE field.layer_id = layer.layer_id AND lower(field.field_name) = lower(source.column_name))
-                       OR source.udt_name IN ('geometry', 'geography'),
+                       OR source.udt_name IN ('geometry', 'geography') AS published,
                    nullif(substr(marked.comment, length(@marker || @markSeparator) + 1), '')
             FROM {LayersTable} layer
             INNER JOIN information_schema.columns source

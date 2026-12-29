@@ -149,7 +149,9 @@ when it finishes, so the evidence is still there when you come back to it.
   empty, the coordinate system changes, or the layer belongs to another tenant. With `autoPublish`, the layer's
   fields and geometry type are then rewritten to match the new table. Without it, the replacement is also refused
   when a field the layer serves is missing or changes type, or the geometry type changes. New columns
-  in the source become fields of the layer, and imported attachments follow the new object IDs. The layer
+  in the source become fields of the layer, and imported attachments follow the new object IDs. With
+  `autoPublish` that covers only the layer the job publishes, not other layers on the same table, and a job that
+  is recovered after a server stop does not update attachment links. The layer
   is refreshed from the new rows; the table already holds them if only that refresh fails. The job then ends with
   `import.published_layer_not_refreshed` without `autoPublish`, and reports a warning with it. Layers without
   geometry follow the same rules.
