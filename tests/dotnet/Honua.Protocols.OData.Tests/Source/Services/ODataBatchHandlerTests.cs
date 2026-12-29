@@ -165,16 +165,21 @@ public sealed partial class ODataBatchHandlerTests
         var featureReader = Substitute.For<IFeatureReader>();
         var featureWriter = Substitute.For<IFeatureWriter>();
         var existingFeature = CreateFeature(25, "Before");
+        var written = new StrongBox<FeatureEditBatch>(default);
         featureReader.GetAsync(1, existingFeature.Id, Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<Feature?>(existingFeature));
         featureWriter.ApplyEditsAsync(default, default!, default)
-            .ReturnsForAnyArgs(FeatureEditResult.Success(
-                createdCount: 0,
-                updatedCount: 2,
-                deletedCount: 0,
-                updateResults: ImmutableArray.Create(
-                    EditOperationResult.Success(existingFeature.Id),
-                    EditOperationResult.Success(existingFeature.Id))));
+            .ReturnsForAnyArgs(call =>
+            {
+                written.Value = call.ArgAt<FeatureEditBatch>(1);
+                return FeatureEditResult.Success(
+                    createdCount: 0,
+                    updatedCount: 2,
+                    deletedCount: 0,
+                    updateResults: ImmutableArray.Create(
+                        EditOperationResult.Success(existingFeature.Id),
+                        EditOperationResult.Success(existingFeature.Id)));
+            });
 
         var sut = CreateSut(featureReader, featureWriter);
         var response = await sut.ProcessBatchAsync(
@@ -192,6 +197,9 @@ public sealed partial class ODataBatchHandlerTests
 
         response.Responses.Select(static item => item.Status).Should().Equal(200, 200);
         await featureWriter.ReceivedWithAnyArgs(1).ApplyEditsAsync(default, default!, default);
+        written.Value.Updates.Should().HaveCount(2);
+        written.Value.Updates.Select(static update => update.Id).Should().Equal(25L, 25L);
+        written.Value.Updates.Select(static update => update.Attributes["name"]).Should().Equal("Middle", "After");
     }
 
     private static ODataBatchRequestItem NamePatch(string id, long objectId, string name)
