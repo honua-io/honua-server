@@ -172,7 +172,7 @@ internal sealed class ImageServerProjectHandler
         {
             throw;
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ex is ArgumentException or JsonException)
         {
             ImageServerLog.InvalidProjectParameters(_logger, layerId, ex.Message);
             scope.RecordException(ex);

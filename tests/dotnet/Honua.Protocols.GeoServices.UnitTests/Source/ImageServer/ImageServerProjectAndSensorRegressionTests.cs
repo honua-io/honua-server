@@ -163,4 +163,23 @@ public sealed class ImageServerProjectAndSensorRegressionTests
         point.GetProperty("x").GetDouble().Should().BeApproximately(-120d, 1e-9);
         point.GetProperty("y").GetDouble().Should().BeApproximately(35d, 1e-9);
     }
+
+    [UnitTheory]
+    [InlineData("""[{"x":"abc","y":1}]""")]
+    [InlineData("""{"geometryType":"esriGeometryPolygon","geometries":[{"rings":"bad"}]}""")]
+    public async Task ProjectHandler_GeometryFieldWithWrongJsonType_ReturnsBadRequest(string geometries)
+    {
+        var handler = ImageServerProjectTestFixtures.CreateWgs84ProjectHandler(
+            ImageServerProjectTestFixtures.CreateMeasureStore(srid: 4326));
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["inSR"] = "4326",
+            ["outSR"] = "3857",
+            ["geometries"] = geometries,
+        };
+
+        var result = await handler.ProjectAsync(new DefaultHttpContext(), 1, values, CancellationToken.None);
+        result.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+    }
 }
