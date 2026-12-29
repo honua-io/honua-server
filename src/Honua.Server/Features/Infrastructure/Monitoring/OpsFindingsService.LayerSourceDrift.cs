@@ -36,16 +36,8 @@ internal sealed partial class OpsFindingsService
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
-            _collectionLedger.RecordFailure(
-                LayerSourceDriftSourceId,
-                OpsFindingsReadFailure.From("layer-source-drift-scan", ex),
-                now);
-            return new(EvidencePostureFactory.Unavailable(
-                LayerSourceDriftSourceId,
-                EvidencePostureVocabulary.BackendKinds.DurableStore,
-                LayerSourceDriftBackendId,
-                EvidencePostureVocabulary.ReasonCodes.SourceUnavailable,
-                maximumAge: SignalValidity), new HashSet<string>());
+            _collectionLedger.RecordFailure(LayerSourceDriftSourceId, OpsFindingsReadFailure.From("layer-source-drift-scan", ex), now);
+            return new(UnavailableSource(LayerSourceDriftSourceId, LayerSourceDriftBackendId), new HashSet<string>());
         }
 
         foreach (var drift in scan.DriftedLayers)

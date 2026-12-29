@@ -21,7 +21,7 @@ public sealed partial class OpsFindingsServiceTests
     [Operation(Operations.TestInfrastructure)]
     public async Task Evaluate_WhenMigrationPlanUnavailable_MarksPreflightSourceUnavailableAndDoesNotConfirmAbsence()
     {
-        var unavailableSnapshot = BuildDeploySnapshot(planAvailable: false);
+        var unavailableSnapshot = BuildUnavailableDeploySnapshot();
         var service = CreateService(deployProbe: new FakeDeployPreflightProbe(unavailableSnapshot));
 
         var evaluation = await service.EvaluateWithEvidenceAsync();
@@ -41,7 +41,7 @@ public sealed partial class OpsFindingsServiceTests
     {
         var status = await RunWithMetricsCollectorAsync(async collector =>
         {
-            var probe = new FakeDeployPreflightProbe(BuildDeploySnapshot(planAvailable: false));
+            var probe = new FakeDeployPreflightProbe(BuildUnavailableDeploySnapshot());
             var healthSnapshot = new OpsHealthSnapshotService(
                 HealthChecks("postgres", HealthStatus.Healthy),
                 probe,
@@ -71,4 +71,20 @@ public sealed partial class OpsFindingsServiceTests
         Assert.True(serialized.TryGetProperty("available", out var available));
         Assert.False(available.GetBoolean());
     }
+
+    private static DeployPreflightSnapshot BuildUnavailableDeploySnapshot()
+        => new()
+        {
+            Status = "blocked",
+            ReadyForCoordinatedDeploy = false,
+            Message = "Migration planning is temporarily unavailable.",
+            Readiness = new DeployPreflightReadinessSnapshot { IsReady = true, StatusCode = 200, Message = "ok" },
+            Migration = new DeployPreflightMigrationSnapshot
+            {
+                LifecycleStatus = "succeeded",
+                PlanAvailable = false,
+                HasPendingContractScripts = false,
+                PendingContractScripts = Array.Empty<string>(),
+            },
+        };
 }

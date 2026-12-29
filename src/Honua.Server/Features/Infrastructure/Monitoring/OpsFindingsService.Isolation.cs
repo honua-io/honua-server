@@ -137,21 +137,17 @@ internal sealed partial class OpsFindingsService
         }
 
         var cache = await ReadWithIsolationAsync(
-            new IsolatedSourceRead(EvidencePostureVocabulary.SourceIds.FindingsCacheObservability, "cache-observability", pass.Timeout),
-            token => EvaluateCacheSignalsAsync(new CacheEvaluationContext(pass.Now, pass.Options, pass.Findings), token),
-            cancellationToken).ConfigureAwait(false);
+            new(EvidencePostureVocabulary.SourceIds.FindingsCacheObservability, "cache-observability", pass.Timeout),
+            token => EvaluateCacheSignalsAsync(new CacheEvaluationContext(pass.Now, pass.Options, pass.Findings), token), cancellationToken).ConfigureAwait(false);
         var catalog = await ReadWithIsolationAsync(
-            new IsolatedSourceRead(EvidencePostureVocabulary.SourceIds.FindingsCatalogRollbacks, "catalog-rollbacks", pass.Timeout),
-            token => EvaluateCatalogRollbacksAsync(pass.Findings, token),
-            cancellationToken).ConfigureAwait(false);
+            new(EvidencePostureVocabulary.SourceIds.FindingsCatalogRollbacks, "catalog-rollbacks", pass.Timeout),
+            token => EvaluateCatalogRollbacksAsync(pass.Findings, token), cancellationToken).ConfigureAwait(false);
         var drift = await ReadWithIsolationAsync(
             IsolatedSourceRead.Managed(LayerSourceDriftSourceId, "layer-source-drift-scan", pass.Timeout),
-            token => EvaluateLayerSourceDriftAsync(pass.Now, pass.Findings, token),
-            cancellationToken).ConfigureAwait(false);
+            token => EvaluateLayerSourceDriftAsync(pass.Now, pass.Findings, token), cancellationToken).ConfigureAwait(false);
         var external = await ReadWithIsolationAsync(
-            new IsolatedSourceRead(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, "external-events", pass.Timeout),
-            token => EvaluateExternalEventsAsync(pass.Now, pass.Findings, token),
-            cancellationToken).ConfigureAwait(false);
+            new(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, "external-events", pass.Timeout),
+            token => EvaluateExternalEventsAsync(pass.Now, pass.Findings, token), cancellationToken).ConfigureAwait(false);
 
         var layerDrift = drift.Succeeded && drift.Value is not null
             ? drift.Value
@@ -159,17 +155,13 @@ internal sealed partial class OpsFindingsService
         return new ExtendedRuleResults
         {
             SelfChecks = selfChecks,
-            CacheSource = cache.Succeeded
-                ? cache.Value
-                : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsCacheObservability, "cache-observability"),
+            CacheSource = cache.Succeeded ? cache.Value : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsCacheObservability, "cache-observability"),
             CatalogSource = catalog.Succeeded && catalog.Value is not null
                 ? catalog.Value
                 : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsCatalogRollbacks, "catalog-activation-watches"),
             LayerDriftSource = layerDrift.Source,
             UncheckedFindingIds = layerDrift.UncheckedFindingIds,
-            ExternalSource = external.Succeeded
-                ? external.Value
-                : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, "postgres-ops-external-events"),
+            ExternalSource = external.Succeeded ? external.Value : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, "postgres-ops-external-events"),
         };
     }
 
