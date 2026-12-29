@@ -19,7 +19,7 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
 [Protocol(TestProtocols.TestQuality)]
 [Operation(Operations.TestInfrastructure)]
-public sealed class ConfigurationDocumentRevisionTests(DatabaseFixtureAdapter database) : IClassFixture<DatabaseFixtureAdapter>
+public sealed partial class ConfigurationDocumentRevisionTests(DatabaseFixtureAdapter database) : IClassFixture<DatabaseFixtureAdapter>
 {
     private const string RateKind = PostgresRateLimitPolicyStore.DocumentKind;
 

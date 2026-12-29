@@ -291,7 +291,23 @@ internal sealed partial class PostgresConfigurationDocuments(
         }
         catch (CryptographicException)
         {
+            return UnprotectLegacyPayload(slot, payload);
+        }
+    }
+
+    private byte[] UnprotectLegacyPayload(ProtectedDocumentSlot slot, byte[] payload)
+    {
+        try
+        {
             return LegacyProtector(slot.Kind).Unprotect(payload);
+        }
+        catch (CryptographicException exception)
+        {
+            throw new CryptographicException(
+                $"Configuration document {slot.Kind}/{slot.Key} at revision {slot.Revision} cannot be decrypted. "
+                + "Its encryption key is not available, or its stored data belongs to another document or revision. "
+                + "Restore the key or the database backup, or delete the document's row and save the setting again.",
+                exception);
         }
     }
 
