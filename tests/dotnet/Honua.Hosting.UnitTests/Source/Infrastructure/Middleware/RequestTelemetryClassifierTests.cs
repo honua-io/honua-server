@@ -45,6 +45,8 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/scenes/nvidia-construction/exports/openusd/stage.usda", "openusd")]
     [InlineData("/api/v1/tiles/pmtiles/world/42/WebMercatorQuad.pmtiles", HonuaTelemetry.Protocols.PMTiles)]
     [InlineData("/api/v1/tiles/pmtiles/abcdef", HonuaTelemetry.Protocols.PMTiles)]
+    [InlineData("/api/v1/routing/route", HonuaTelemetry.Protocols.NAServer)]
+    [InlineData("/api/v1/routing/travel-time-areas", HonuaTelemetry.Protocols.NAServer)]
     public void ResolveProtocol_KnownSurface_ReturnsExpectedProtocol(string path, string expectedProtocol)
     {
         RequestTelemetryClassifier.ResolveProtocol(new PathString(path)).Should().Be(expectedProtocol);
@@ -154,6 +156,24 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/scenes/nvidia-construction/access-envelope", "scene.access-envelope")]
     [InlineData("/scenes/nvidia-construction/tiles/structure.b3dm", "scene.asset")]
     [InlineData("/scenes/nvidia-construction/exports/openusd/stage.usda", "scene.openusd.manifest")]
+    [InlineData("/ogc/features/collections/roads", "collection")]
+    [InlineData("/collections", "collections")]
+    [InlineData("/collections/roads", "collection")]
+    [InlineData("/collections/roads/items", "query")]
+    [InlineData("/collections/roads/items/42", "feature")]
+    [InlineData("/collections/roads/queryables", "queryables")]
+    [InlineData("/ogc/records", "landing")]
+    [InlineData("/ogc/records/conformance", "conformance")]
+    [InlineData("/ogc/records/openapi.json", "api")]
+    [InlineData("/ogc/records/collections", "collections")]
+    [InlineData("/ogc/records/collections/catalog", "collection")]
+    [InlineData("/ogc/records/collections/catalog/items", "items")]
+    [InlineData("/ogc/records/collections/catalog/items/rec-1", "item")]
+    [InlineData("/ogc/geovolumes", "landing")]
+    [InlineData("/ogc/geovolumes/conformance", "conformance")]
+    [InlineData("/ogc/geovolumes/openapi.json", "api")]
+    [InlineData("/ogc/geovolumes/collections", "collections")]
+    [InlineData("/ogc/geovolumes/collections/city", "collection")]
     public void ResolveOperation_KnownSurface_ReturnsExpectedOperation(string path, string expectedOperation)
     {
         var context = new DefaultHttpContext();

@@ -168,7 +168,8 @@ internal static class RequestTelemetryClassifier
             return HonuaTelemetry.Protocols.GeometryService;
         }
 
-        if (value.Contains("/NAServer", StringComparison.OrdinalIgnoreCase))
+        if (value.Contains("/NAServer", StringComparison.OrdinalIgnoreCase) ||
+            IsRoutingRestPath(value))
         {
             return HonuaTelemetry.Protocols.NAServer;
         }
@@ -274,6 +275,13 @@ internal static class RequestTelemetryClassifier
     private const string RoutePathSuffix = "/routing/route";
     private const string TravelTimeAreasPathSuffix = "/routing/travel-time-areas";
 
+    private static bool IsRoutingRestPath(string path)
+    {
+        var trimmed = path.TrimEnd('/');
+        return trimmed.EndsWith(RoutePathSuffix, StringComparison.OrdinalIgnoreCase) ||
+               trimmed.EndsWith(TravelTimeAreasPathSuffix, StringComparison.OrdinalIgnoreCase);
+    }
+
     // The analytics routes use kebab-case on OGC API Features; the camelCase forms are kept for
     // callers that address them by their FeatureServer operation names.
     private static string? ResolveOgcFeaturesAnalyticsOperation(string path)
@@ -366,8 +374,7 @@ internal static class RequestTelemetryClassifier
         }
 
         if (path.Contains("/NAServer", StringComparison.OrdinalIgnoreCase) ||
-            path.EndsWith(RoutePathSuffix, StringComparison.OrdinalIgnoreCase) ||
-            path.EndsWith(TravelTimeAreasPathSuffix, StringComparison.OrdinalIgnoreCase))
+            IsRoutingRestPath(path))
         {
             return ResolveRoutingOperation(path);
         }
@@ -706,70 +713,20 @@ internal static class RequestTelemetryClassifier
             }
         }
 
-        if (StartsWithPathSegment(path, "/ogc/features"))
+        if (StartsWithPathSegment(path, "/ogc/features") ||
+            StartsWithPathSegment(path, "/collections"))
         {
-            if (path.EndsWith("/conformance", StringComparison.OrdinalIgnoreCase))
-            {
-                return "conformance";
-            }
+            return ResolveOgcFeaturesOperation(path, method);
+        }
 
-            if (string.Equals(path, "/ogc/features", StringComparison.OrdinalIgnoreCase))
-            {
-                return "landing";
-            }
+        if (StartsWithPathSegment(path, "/ogc/records"))
+        {
+            return ResolveOgcRecordsOperation(path);
+        }
 
-            if (string.Equals(path.TrimEnd('/'), "/ogc/features/query", StringComparison.OrdinalIgnoreCase))
-            {
-                return "items";
-            }
-
-            if (path.EndsWith("/collections", StringComparison.OrdinalIgnoreCase))
-            {
-                return "collections";
-            }
-
-            if (path.Contains("/queryables", StringComparison.OrdinalIgnoreCase))
-            {
-                return "queryables";
-            }
-
-            if (path.Contains("/items/batch", StringComparison.OrdinalIgnoreCase))
-            {
-                return "batch";
-            }
-
-            if (ResolveOgcFeaturesAnalyticsOperation(path) is { } analyticsOperation)
-            {
-                return analyticsOperation;
-            }
-
-            if (path.Contains("/items/", StringComparison.OrdinalIgnoreCase))
-            {
-                return method.Equals("GET", StringComparison.OrdinalIgnoreCase)
-                    ? "feature"
-                    : method.ToUpperInvariant() switch
-                    {
-                        "POST" => "create",
-                        "PUT" => "update",
-                        "PATCH" => "update",
-                        "DELETE" => "delete",
-                        _ => "feature"
-                    };
-            }
-
-            if (path.Contains("/items", StringComparison.OrdinalIgnoreCase))
-            {
-                return method.Equals("GET", StringComparison.OrdinalIgnoreCase)
-                    ? "query"
-                    : method.ToUpperInvariant() switch
-                    {
-                        "POST" => "create",
-                        "PUT" => "update",
-                        "PATCH" => "update",
-                        "DELETE" => "delete",
-                        _ => "query"
-                    };
-            }
+        if (StartsWithPathSegment(path, "/ogc/geovolumes"))
+        {
+            return ResolveOgcGeoVolumesOperation(path);
         }
 
         if (StartsWithPathSegment(path, "/ogc/coverages"))
@@ -839,12 +796,13 @@ internal static class RequestTelemetryClassifier
 
     private static string ResolveRoutingOperation(string path)
     {
-        if (path.EndsWith(RoutePathSuffix, StringComparison.OrdinalIgnoreCase))
+        var trimmed = path.TrimEnd('/');
+        if (trimmed.EndsWith(RoutePathSuffix, StringComparison.OrdinalIgnoreCase))
         {
             return "solveRoute";
         }
 
-        if (path.EndsWith(TravelTimeAreasPathSuffix, StringComparison.OrdinalIgnoreCase))
+        if (trimmed.EndsWith(TravelTimeAreasPathSuffix, StringComparison.OrdinalIgnoreCase))
         {
             return "solveTravelTimeAreas";
         }
@@ -1263,5 +1221,111 @@ internal static class RequestTelemetryClassifier
         }
 
         return "landing";
+    }
+
+    private static string? ResolveOgcCommonMetadataOperation(string trimmed, string rootPath)
+    {
+        if (string.Equals(trimmed, rootPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return "landing";
+        }
+
+        if (trimmed.EndsWith("/conformance", StringComparison.OrdinalIgnoreCase))
+        {
+            return "conformance";
+        }
+
+        if (trimmed.EndsWith("/api", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.EndsWith("/openapi.json", StringComparison.OrdinalIgnoreCase))
+        {
+            return "api";
+        }
+
+        return trimmed.EndsWith("/collections", StringComparison.OrdinalIgnoreCase)
+            ? "collections"
+            : null;
+    }
+
+    private static string ResolveOgcFeaturesOperation(string path, string method)
+    {
+        var trimmed = path.TrimEnd('/');
+        if (ResolveOgcCommonMetadataOperation(trimmed, "/ogc/features") is { } commonOperation)
+        {
+            return commonOperation;
+        }
+
+        if (string.Equals(trimmed, "/ogc/features/query", StringComparison.OrdinalIgnoreCase))
+        {
+            return "items";
+        }
+
+        if (trimmed.Contains("/queryables", StringComparison.OrdinalIgnoreCase))
+        {
+            return "queryables";
+        }
+
+        if (trimmed.Contains("/items/batch", StringComparison.OrdinalIgnoreCase))
+        {
+            return "batch";
+        }
+
+        if (ResolveOgcFeaturesAnalyticsOperation(trimmed) is { } analyticsOperation)
+        {
+            return analyticsOperation;
+        }
+
+        if (trimmed.Contains("/items/", StringComparison.OrdinalIgnoreCase))
+        {
+            return ResolveFeatureMethodOperation(method, "feature");
+        }
+
+        return trimmed.Contains("/items", StringComparison.OrdinalIgnoreCase)
+            ? ResolveFeatureMethodOperation(method, "query")
+            : "collection";
+    }
+
+    private static string ResolveFeatureMethodOperation(string method, string readOperation)
+        => method.ToUpperInvariant() switch
+        {
+            "POST" => "create",
+            "PUT" or "PATCH" => "update",
+            "DELETE" => "delete",
+            _ => readOperation
+        };
+
+    private static string ResolveOgcRecordsOperation(string path)
+    {
+        var trimmed = path.TrimEnd('/');
+        if (ResolveOgcCommonMetadataOperation(trimmed, "/ogc/records") is { } commonOperation)
+        {
+            return commonOperation;
+        }
+
+        if (trimmed.Contains("/items/", StringComparison.OrdinalIgnoreCase))
+        {
+            return "item";
+        }
+
+        if (trimmed.EndsWith("/items", StringComparison.OrdinalIgnoreCase))
+        {
+            return "items";
+        }
+
+        return trimmed.Contains("/collections/", StringComparison.OrdinalIgnoreCase)
+            ? "collection"
+            : "records";
+    }
+
+    private static string ResolveOgcGeoVolumesOperation(string path)
+    {
+        var trimmed = path.TrimEnd('/');
+        if (ResolveOgcCommonMetadataOperation(trimmed, "/ogc/geovolumes") is { } commonOperation)
+        {
+            return commonOperation;
+        }
+
+        return trimmed.Contains("/collections/", StringComparison.OrdinalIgnoreCase)
+            ? "collection"
+            : "geovolumes";
     }
 }
