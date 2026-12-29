@@ -204,6 +204,9 @@ public sealed class OpsDeployReadinessView
     [JsonPropertyName("readyForCoordinatedDeploy")]
     public required bool ReadyForCoordinatedDeploy { get; init; }
 
+    [JsonPropertyName("migrationPlanAvailable")]
+    public bool MigrationPlanAvailable { get; init; } = true;
+
     [JsonPropertyName("pendingMigrationsCount")]
     public required int PendingMigrationsCount { get; init; }
 

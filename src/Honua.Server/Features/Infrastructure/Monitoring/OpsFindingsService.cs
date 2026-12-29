@@ -727,15 +727,21 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
 
     // Rule (c): pending contract migrations blocking a coordinated deploy. Informational — explains the
     // expand -> deploy -> migrate -> contract discipline; contracting is an operator-sequenced step.
-    private async Task EvaluatePendingContractMigrationsAsync(DateTimeOffset now, List<OpsFinding> findings, CancellationToken cancellationToken)
+    private async Task<bool> EvaluatePendingContractMigrationsAsync(DateTimeOffset now, List<OpsFinding> findings, CancellationToken cancellationToken)
     {
         var snapshot = await _deployProbe
             .ProbeAsync(DeployPreflightProbe.BackgroundMigrationPlanMaxAge, cancellationToken)
             .ConfigureAwait(false);
         var migration = snapshot.Migration;
+        if (!migration.PlanAvailable)
+        {
+            return false;
+        }
+
+        _collectionLedger.RecordNoFailure(EvidencePostureVocabulary.SourceIds.FindingsDeployPreflight);
         if (!migration.HasPendingContractScripts && migration.PendingContractScripts.Count == 0)
         {
-            return;
+            return true;
         }
 
         var subject = new OpsFindingSubject();
@@ -755,6 +761,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
             EvidenceRefs = evidence,
             RecommendedAction = null,
         });
+        return true;
     }
 
     // Rule (d): GP queue depth sustained above threshold. Informational — surfaces a scale hint; there

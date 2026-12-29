@@ -425,6 +425,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
         {
             Status = snapshot.Status,
             ReadyForCoordinatedDeploy = snapshot.ReadyForCoordinatedDeploy,
+            MigrationPlanAvailable = snapshot.Migration.PlanAvailable,
             PendingMigrationsCount = snapshot.Migration.PendingScripts.Count,
             PendingContractScriptsCount = snapshot.Migration.PendingContractScripts.Count,
             PlatformRelease = new OpsPlatformReleaseView

@@ -1751,19 +1751,20 @@ public sealed partial class OpsFindingsServiceTests
 
     private static DeployPreflightSnapshot BuildDeploySnapshot(
         bool hasPendingContractScripts = false,
-        IReadOnlyList<string>? pendingContractScripts = null)
+        IReadOnlyList<string>? pendingContractScripts = null,
+        bool planAvailable = true)
         => new()
         {
-            Status = "ready",
-            ReadyForCoordinatedDeploy = true,
-            Message = "ready",
+            Status = planAvailable ? "ready" : "blocked",
+            ReadyForCoordinatedDeploy = planAvailable && !hasPendingContractScripts,
+            Message = planAvailable ? "ready" : "Migration planning is temporarily unavailable.",
             Readiness = new DeployPreflightReadinessSnapshot { IsReady = true, StatusCode = 200, Message = "ok" },
             Migration = new DeployPreflightMigrationSnapshot
             {
                 LifecycleStatus = "succeeded",
-                PlanAvailable = true,
-                HasPendingContractScripts = hasPendingContractScripts,
-                PendingContractScripts = pendingContractScripts ?? Array.Empty<string>(),
+                PlanAvailable = planAvailable,
+                HasPendingContractScripts = planAvailable && hasPendingContractScripts,
+                PendingContractScripts = planAvailable ? pendingContractScripts ?? Array.Empty<string>() : Array.Empty<string>(),
             },
         };
 

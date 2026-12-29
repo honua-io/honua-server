@@ -80,7 +80,7 @@ internal sealed partial class OpsFindingsService
         EvaluationPass pass,
         CancellationToken cancellationToken)
     {
-        var preflight = await RunWithIsolationAsync(
+        var preflight = await ReadWithIsolationAsync(
             IsolatedSourceRead.Managed(EvidencePostureVocabulary.SourceIds.FindingsDeployPreflight, "deploy-preflight", pass.Timeout),
             token => EvaluatePendingContractMigrationsAsync(pass.Now, pass.Findings, token), cancellationToken).ConfigureAwait(false);
         var gpQueue = await RunWithIsolationAsync(
@@ -104,7 +104,7 @@ internal sealed partial class OpsFindingsService
 
         return new CoreRuleResults
         {
-            PreflightFailed = !preflight.Succeeded,
+            PreflightFailed = !preflight.Succeeded || !preflight.Value,
             GpQueueFailed = !gpQueue.Succeeded,
             RollupDegraded = !rollup.Succeeded || rollup.Value,
             FailedJobSource = failedJobs.Succeeded && failedJobs.Value is not null
