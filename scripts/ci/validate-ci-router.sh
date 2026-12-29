@@ -136,6 +136,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/apt-update-retry.test.py "${PYTHON_BIN}" scripts/ci/apt-update-retry.test.py
   run_fixture scripts/ci/fixtures/validate-advisory-runner.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-advisory-runner.py
   run_fixture scripts/ci/fixtures/validate-heavy-runners.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-heavy-runners.py
+  run_fixture scripts/ci/fixtures/validate-runner-budget.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-runner-budget.py
   run_fixture scripts/ci/fixtures/validate-heavy-shard-placement.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-heavy-shard-placement.py
   run_fixture scripts/ci/fixtures/validate-full-run-light-placement.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-full-run-light-placement.py
   run_fixture scripts/ci/fixtures/validate-full-run-light-workflow.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-full-run-light-workflow.py
