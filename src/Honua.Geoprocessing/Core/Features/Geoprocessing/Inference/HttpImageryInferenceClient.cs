@@ -82,8 +82,9 @@ internal sealed partial class HttpImageryInferenceClient
         {
             permit = await _admission.AcquireAsync(executionContext, cancellationToken).ConfigureAwait(false);
         }
-        catch (AiAdmissionException)
+        catch (AiAdmissionException ex)
         {
+            Log.AdmissionDenied(_logger, endpoint.Host, ex.Code);
             throw new ImageryInferenceException("AI invocation admission is unavailable or denied.");
         }
         await using var ownedPermit = permit;
@@ -91,8 +92,9 @@ internal sealed partial class HttpImageryInferenceClient
         {
             await permit.BeginInvocationAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (AiAdmissionException)
+        catch (AiAdmissionException ex)
         {
+            Log.AdmissionDenied(_logger, endpoint.Host, ex.Code);
             throw new ImageryInferenceException("AI invocation admission is no longer current.");
         }
         cancellationToken = permit.Token;
@@ -129,8 +131,9 @@ internal sealed partial class HttpImageryInferenceClient
                 .SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
                 .ConfigureAwait(false);
         }
-        catch (AiAdmissionException)
+        catch (AiAdmissionException ex)
         {
+            Log.AdmissionDenied(_logger, endpoint.Host, ex.Code);
             throw new ImageryInferenceException("AI invocation admission is no longer current.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -392,5 +395,9 @@ internal sealed partial class HttpImageryInferenceClient
         [LoggerMessage(9312, LogLevel.Warning,
             "Imagery inference backend host {Host} returned HTTP {StatusCode}")]
         public static partial void BackendErrorStatus(ILogger logger, string host, int statusCode);
+
+        [LoggerMessage(9313, LogLevel.Warning,
+            "Imagery inference admission denied for backend host {Host} with code '{AdmissionCode}'")]
+        public static partial void AdmissionDenied(ILogger logger, string host, string admissionCode);
     }
 }
