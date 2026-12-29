@@ -1683,7 +1683,7 @@ internal static partial class FeatureServerEndpoints
             request.AssetMaps = [assetMaps];
         }
 
-        if (GetValueString(values, "datumTransformation") is { } datumTransformation && !string.IsNullOrWhiteSpace(datumTransformation))
+        if (GetValueString(values, "datumTransformation") is { } datumTransformation && !IsEmptyEditPayload(datumTransformation))
         {
             request.DatumTransformation = datumTransformation;
         }
@@ -1704,6 +1704,7 @@ internal static partial class FeatureServerEndpoints
             return document.RootElement.ValueKind switch
             {
                 JsonValueKind.Null => true,
+                JsonValueKind.String => string.IsNullOrWhiteSpace(document.RootElement.GetString()),
                 JsonValueKind.Array => document.RootElement.GetArrayLength() == 0,
                 _ => false,
             };
@@ -1785,6 +1786,11 @@ internal static partial class FeatureServerEndpoints
             if (parsed == null)
             {
                 return (null, "Invalid JSON payload.", null);
+            }
+
+            if (parsed.DatumTransformation is JsonElement datumElement && IsEmptyEditPayload(datumElement.GetRawText()))
+            {
+                parsed.DatumTransformation = null;
             }
 
             ReadJsonInputSpatialReference(document.RootElement, parsed);
@@ -2259,7 +2265,7 @@ internal static partial class FeatureServerEndpoints
             request.AssetMaps = [assetMapsElement.GetRawText()];
         }
 
-        if (root.TryGetProperty("datumTransformation", out var datumElement) && datumElement.ValueKind != JsonValueKind.Null)
+        if (root.TryGetProperty("datumTransformation", out var datumElement) && !IsEmptyEditPayload(datumElement.GetRawText()))
         {
             request.DatumTransformation = datumElement.GetRawText();
         }
