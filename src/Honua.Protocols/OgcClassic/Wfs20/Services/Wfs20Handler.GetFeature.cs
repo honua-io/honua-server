@@ -192,6 +192,7 @@ internal sealed partial class Wfs20Handler
                             Filter = filter,
                             ResourceId = resourceId,
                             SrsName = srsName,
+                            OutputFormat = normalizedFormat,
                             ResourceIdMode = selectedTypes.Length > 1
                                 ? ResourceIdMatchingMode.MultiTypeQualified
                                 : ResourceIdMatchingMode.SingleType
@@ -416,16 +417,7 @@ internal sealed partial class Wfs20Handler
             context,
             [.. publishedTypes.Where(featureType => requestedPublicationIds.Contains(featureType.Publication.Metadata.Id))],
             cancellationToken).ConfigureAwait(false);
-        var planSet = await BuildXmlQueryPlansAsync(
-            publishedTypes,
-            xmlQueries,
-            request.SortBy,
-            request.Bbox,
-            request.ResourceId,
-            request.FallbackSrsName,
-            request.Offset,
-            request.MaxFeatures,
-            cancellationToken);
+        var planSet = await BuildXmlQueryPlansAsync(publishedTypes, request, cancellationToken);
 
         var selectedTypes = xmlQueries
             .SelectMany(query => ResolveRequestedFeatureTypes(publishedTypes, Wfs20Utilities.ParseTypeNames(query.TypeNames)))
@@ -612,19 +604,14 @@ internal sealed partial class Wfs20Handler
 
     private async Task<LayerQueryPlanSet> BuildXmlQueryPlansAsync(
         ImmutableArray<WfsFeatureTypeDescriptor> publishedTypes,
-        IReadOnlyList<Wfs20XmlQueryParameters> xmlQueries,
-        string? sortBy,
-        string? bbox,
-        string? resourceId,
-        string? fallbackSrsName,
-        int offset,
-        int count,
+        MultiQueryRequest request,
         CancellationToken cancellationToken)
     {
+        var xmlQueries = request.XmlQueries;
         var firstFesFilter = xmlQueries.FirstOrDefault(q => !string.IsNullOrWhiteSpace(q.Filter))?.Filter;
         var perQueryCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(
             WfsCqlFilterHelper.Current, firstFesFilter, xmlQueries.Count);
-        var budget = new PagingBudget { RemainingOffset = offset, RemainingCount = count };
+        var budget = new PagingBudget { RemainingOffset = request.Offset, RemainingCount = request.MaxFeatures };
         long totalMatched = 0;
 
         for (var queryIndex = 0; queryIndex < xmlQueries.Count; queryIndex++)
@@ -641,11 +628,12 @@ internal sealed partial class Wfs20Handler
                     {
                         Descriptor = featureType,
                         PropertyName = xmlQuery.PropertyName,
-                        SortBy = xmlQuery.SortBy ?? sortBy,
-                        Bbox = bbox,
+                        SortBy = xmlQuery.SortBy ?? request.SortBy,
+                        Bbox = request.Bbox,
                         Filter = xmlQuery.Filter,
-                        ResourceId = resourceId,
-                        SrsName = xmlQuery.SrsName ?? fallbackSrsName,
+                        ResourceId = request.ResourceId,
+                        SrsName = xmlQuery.SrsName ?? request.FallbackSrsName,
+                        OutputFormat = request.NormalizedFormat,
                         ResourceIdMode = selectedTypes.Length > 1
                             ? ResourceIdMatchingMode.MultiTypeQualified
                             : ResourceIdMatchingMode.SingleType
@@ -664,7 +652,7 @@ internal sealed partial class Wfs20Handler
                     BuiltQuery = builtQuery,
                     LayerMatched = layerMatched,
                     Reader = reader,
-                    SrsName = xmlQuery.SrsName ?? fallbackSrsName,
+                    SrsName = xmlQuery.SrsName ?? request.FallbackSrsName,
                     PropertyName = xmlQuery.PropertyName
                 });
             }

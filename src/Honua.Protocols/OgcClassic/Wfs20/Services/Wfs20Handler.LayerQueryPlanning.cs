@@ -36,6 +36,7 @@ internal sealed partial class Wfs20Handler
                 ResourceId = ResourceId,
                 SrsName = SrsName,
                 WfsVersion = WfsVersion,
+                OutputFormat = Page.ResultsFormat,
                 ResourceIdMode = mode
             };
     }
