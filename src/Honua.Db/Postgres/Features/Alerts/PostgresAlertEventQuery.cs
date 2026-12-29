@@ -18,6 +18,10 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
     internal const int MaxPageSize = 200;
     internal const int DefaultPageSize = 50;
 
+    private const string EffectiveLifecycleStatusSql =
+        "CASE WHEN l.lifecycle_status = 2 AND l.suppressed_until IS NOT NULL AND l.suppressed_until <= now() " +
+        "THEN 0 ELSE COALESCE(l.lifecycle_status, 0) END";
+
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly string _eventsTable;
     private readonly string _lifecycleTable;
@@ -41,7 +45,7 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
         var sql = new StringBuilder();
         sql.Append("SELECT e.event_id, e.rule_id, r.rule_name, e.zone_id, e.service_id, e.layer_id, e.objectid,");
         sql.Append(" e.trigger_type, e.severity, e.occurred_at, e.incident_status, e.incident_duration_ms,");
-        sql.Append(" COALESCE(l.lifecycle_status, 0) AS lifecycle_status,");
+        sql.Append(' ').Append(EffectiveLifecycleStatusSql).Append(" AS lifecycle_status,");
         sql.Append(" l.acknowledged_at, l.acknowledged_by, l.suppressed_until, l.resolved_at, l.resolved_by");
         sql.Append(" FROM ").Append(_eventsTable).Append(" e");
         sql.Append(" LEFT JOIN ").Append(_lifecycleTable).Append(" l ON l.event_id = e.event_id");
@@ -91,7 +95,7 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
         var sql = $"""
             SELECT e.event_id, e.rule_id, r.rule_name, e.zone_id, e.service_id, e.layer_id, e.objectid,
                    e.trigger_type, e.severity, e.occurred_at, e.incident_status, e.incident_duration_ms,
-                   COALESCE(l.lifecycle_status, 0) AS lifecycle_status,
+                   {EffectiveLifecycleStatusSql} AS lifecycle_status,
                    l.acknowledged_at, l.acknowledged_by,
                    l.suppressed_until,
                    l.resolved_at, l.resolved_by
@@ -254,7 +258,7 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
             values[i] = AlertLifecycleConversions.ToDbValue(filter.LifecycleStatuses[i]);
         }
 
-        sql.Append(" AND COALESCE(l.lifecycle_status, 0) = ANY(@lifecycle_statuses)");
+        sql.Append(" AND (").Append(EffectiveLifecycleStatusSql).Append(") = ANY(@lifecycle_statuses)");
         command.Parameters.AddWithValue("lifecycle_statuses", NpgsqlDbType.Array | NpgsqlDbType.Smallint, values);
     }
 
