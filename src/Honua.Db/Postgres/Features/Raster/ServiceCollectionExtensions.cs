@@ -47,6 +47,8 @@ internal static class ServiceCollectionExtensions
                 provider.GetRequiredService<IDatabaseSchemaGuard>(),
                 schemaName));
 
+        AddStagedRasterLoader(services, schemaName);
+
         // Register COG catalog store (cloud_raster_catalog is resident in honua regardless of Database:Schema)
         services.AddScoped<ICogStore>(provider =>
             new PostgresCogStore(
@@ -100,5 +102,18 @@ internal static class ServiceCollectionExtensions
                 logger,
                 schemaName);
         });
+    }
+
+    private static void AddStagedRasterLoader(IServiceCollection services, string? schemaName)
+    {
+        services.AddScoped<IStagedRasterPostgisLoader>(provider =>
+            new PostgresStagedRasterLoader(
+                provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                provider.GetRequiredService<IDatabaseSchemaGuard>(),
+                provider.GetRequiredService<ILogger<PostgresStagedRasterLoader>>())
+            {
+                CloudRangeReaders = provider.GetServices<ICloudRangeReader>().ToArray(),
+                SchemaName = schemaName,
+            });
     }
 }

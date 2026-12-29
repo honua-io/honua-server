@@ -135,6 +135,7 @@ public static class OperationScopeMapping
             "admin.import.preview-url" or "admin.connections.tables.validate" or
             "admin.connections.get" or "admin.connections.test-draft" or "admin.connections.test" or
             "admin.import.jobs.list" or "admin.import.jobs.get" or
+            "admin.import.raster.jobs.get" or
             "admin.import.uploads.progress" => OperatorOperation.Read,
         _ => default,
     };
@@ -147,10 +148,12 @@ public static class OperationScopeMapping
             "admin.configuration.summary" or "admin.configuration.secrets.validate" or
             "admin.server.capabilities" or "admin.server.features" => OperatorOperation.Read,
         "admin.metadata.release-packages.create" or "admin.metadata.prevalidate" or
+            "admin.import.raster.staged" or
             "admin.zarr-stores.register" or "admin.cloud-rasters.register" => OperatorOperation.Create,
         "admin.metadata.releases.activate" => OperatorOperation.Publish,
         "admin.metadata.coordinated-releases.rollback" => OperatorOperation.Rollback,
         "admin.cache.invalidate" or
+            "admin.import.raster.jobs.cancel" or
             "admin.zarr-stores.unregister" or "admin.cloud-rasters.unregister" => OperatorOperation.Delete,
         "admin.license.upload" or
             "admin.zarr-stores.refresh" or "admin.cloud-rasters.refresh" => OperatorOperation.Update,

@@ -57,7 +57,27 @@ public sealed class GeoprocessingRasterOutputRegistrarTests
     }
 
     [UnitTest]
-    public async Task EnsureRegistered_PostgisTarget_FailsClosed()
+    public async Task EnsureRegistered_PostgisTarget_LoadsIntoPostgisIdempotentlyWithoutRetentionHold()
+    {
+        var postgisLoader = new RecordingPostgisLoader();
+        var objectStore = new HoldRecordingOutputObjectStore();
+        objectStore.Objects.Add($"gp/outputs/{JobId}/a1/{OutputName}/result.tif");
+        var registrar = CreateRegistrar(new UniqueConstraintCogStore(), objectStore, postgisLoader);
+        var job = CreateSucceededJob("postgis:7");
+
+        var first = await registrar.EnsureRegisteredAsync(job, GeoprocessingResultPackageFactoryProxy(job), CancellationToken.None);
+        var second = await registrar.EnsureRegisteredAsync(job, GeoprocessingResultPackageFactoryProxy(job), CancellationToken.None);
+
+        ExtractRegisteredId(first).Should().Be("42");
+        ExtractRegisteredId(second).Should().Be("42");
+        first.Artifacts.Single().Metadata[RasterOutputArtifactMetadata.RegisteredTarget].Should().Be("postgis");
+        first.Artifacts.Single().Metadata[RasterOutputArtifactMetadata.RegisteredStatisticsBands].Should().Be("3");
+        postgisLoader.SourceJobKeys.Should().OnlyContain(static k => k == $"gp-output:{JobId}:{OutputName}");
+        objectStore.Holds.Should().BeEmpty("PostGIS materializes tiles into Postgres so staging objects remain sweepable");
+    }
+
+    [UnitTest]
+    public async Task EnsureRegistered_PostgisTarget_WhenLoaderNotConfigured_FailsClosed()
     {
         var registrar = CreateRegistrar(new UniqueConstraintCogStore());
         var job = CreateSucceededJob("postgis:7");
@@ -65,7 +85,7 @@ public sealed class GeoprocessingRasterOutputRegistrarTests
         var act = () => registrar.EnsureRegisteredAsync(
             job, GeoprocessingResultPackageFactoryProxy(job), CancellationToken.None);
 
-        (await act.Should().ThrowAsync<Exception>()).Which.Message.Should().Contain("#3098");
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("PostGIS staged raster loader");
     }
 
     [UnitTest]
@@ -225,7 +245,8 @@ public sealed class GeoprocessingRasterOutputRegistrarTests
 
     private static GeoprocessingRasterOutputRegistrar CreateRegistrar(
         ICogStore cogStore,
-        Honua.Core.Features.Geoprocessing.Abstractions.IGeoprocessingOutputObjectStore? outputStore = null)
+        Honua.Core.Features.Geoprocessing.Abstractions.IGeoprocessingOutputObjectStore? outputStore = null,
+        IStagedRasterPostgisLoader? postgisLoader = null)
     {
         if (outputStore is null)
         {
@@ -236,11 +257,42 @@ public sealed class GeoprocessingRasterOutputRegistrarTests
 
         var services = new ServiceCollection();
         services.AddScoped(_ => cogStore);
+        if (postgisLoader is not null)
+        {
+            services.AddScoped(_ => postgisLoader);
+        }
+
         var provider = services.BuildServiceProvider();
         return new GeoprocessingRasterOutputRegistrar(
             provider.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<GeoprocessingRasterOutputRegistrar>.Instance,
             outputStore);
+    }
+
+    private sealed class RecordingPostgisLoader : IStagedRasterPostgisLoader
+    {
+        public List<string> SourceJobKeys { get; } = [];
+
+        public Task<StagedRasterPostgisLoadResult> LoadFromStagedObjectAsync(
+            StagedRasterPostgisLoadRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            var existed = SourceJobKeys.Contains(request.SourceJobKey);
+            SourceJobKeys.Add(request.SourceJobKey);
+            return Task.FromResult(new StagedRasterPostgisLoadResult
+            {
+                RasterId = 42,
+                LayerId = request.LayerId,
+                Width = 512,
+                Height = 512,
+                BandCount = 3,
+                Srid = 4326,
+                StatisticsBands = 3,
+                OverviewFactorsBuilt = [2, 4],
+                TilesGenerated = 0,
+                AlreadyExisted = existed,
+            });
+        }
     }
 
     private static AnalysisResultPackage GeoprocessingResultPackageFactoryProxy(ExecutionJobRecord job)

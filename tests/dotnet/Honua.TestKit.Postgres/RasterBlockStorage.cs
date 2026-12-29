@@ -39,7 +39,8 @@ public static class RasterBlockStorage
 
     public static string Ddl(string schemaName)
         => ReadMigration(RasterBlockSql.DropPayloadMigrationResourceName, schemaName)
-            + ReadMigration(RasterBlockSql.FourthBandAlphaMigrationResourceName, schemaName);
+            + ReadMigration(RasterBlockSql.FourthBandAlphaMigrationResourceName, schemaName)
+            + ReadMigration(RasterBlockSql.SourceJobKeyMigrationResourceName, schemaName);
 
     private static string ReadMigration(string resourceName, string schemaName)
     {

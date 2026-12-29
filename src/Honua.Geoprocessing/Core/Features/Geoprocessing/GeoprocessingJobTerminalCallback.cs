@@ -13,6 +13,9 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.StagedUploads.Abstractions;
+using Honua.Core.Features.StagedUploads.Domain;
 using Honua.Geoprocessing.CustomCode;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -56,6 +59,7 @@ internal sealed partial class GeoprocessingJobTerminalCallback(
         // no-op. Done first and best-effort so a revoke failure never blocks the
         // terminal progress/result-package sync below.
         await TryRevokeCustomCodeTokenAsync(job, cancellationToken).ConfigureAwait(false);
+        await TryReleaseStagedUploadLeaseAsync(job).ConfigureAwait(false);
         if (!isReplay)
         {
             RecordGpuComputeUsage(job);
@@ -487,5 +491,40 @@ internal sealed partial class GeoprocessingJobTerminalCallback(
 
         [LoggerMessage(8045, LogLevel.Warning, "Result persistence failed while replaying terminal callbacks for job {OperationId}; the job status is unchanged and the read is reported as retryable")]
         public static partial void ReplayPersistenceDeferred(ILogger logger, string operationId);
+
+        [LoggerMessage(8046, LogLevel.Warning, "Failed to release staged upload lease for terminal job {OperationId}; lease will expire naturally")]
+        public static partial void StagedUploadLeaseReleaseFailed(ILogger logger, string operationId, Exception exception);
+    }
+
+    private async Task TryReleaseStagedUploadLeaseAsync(ExecutionJobRecord job)
+    {
+        var parameters = job.Spec.Parameters;
+        if (!parameters.TryGetValue(StagedRasterImportConstants.ParamStagedUploadReference, out var reference)
+            || !parameters.TryGetValue(StagedRasterImportConstants.ParamStagedUploadOwner, out var owner)
+            || !parameters.TryGetValue(StagedRasterImportConstants.ParamStagedUploadHolderId, out var holderId)
+            || string.IsNullOrWhiteSpace(reference)
+            || string.IsNullOrWhiteSpace(owner)
+            || string.IsNullOrWhiteSpace(holderId))
+        {
+            return;
+        }
+
+        try
+        {
+            await using var scope = serviceScopeFactory.CreateAsyncScope();
+            var leases = scope.ServiceProvider.GetService<IStagedArtifactLeases>();
+            if (leases is null)
+            {
+                return;
+            }
+
+            await leases.ReleaseAsync(
+                new StagedArtifactClaim(reference, owner, holderId),
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.StagedUploadLeaseReleaseFailed(logger, job.OperationId, ex);
+        }
     }
 }
