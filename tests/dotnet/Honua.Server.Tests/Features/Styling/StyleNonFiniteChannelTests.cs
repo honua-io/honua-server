@@ -24,6 +24,17 @@ public sealed class StyleNonFiniteChannelTests
         StyleJsonUtilities.TryParseMapLibreColor(text, out _).Should().BeFalse();
     }
 
+    [UnitTheory]
+    [InlineData("rgb(0.5, 0.5, 0.5)", new byte[] { 1, 1, 1, 255 })]
+    [InlineData("rgb(1.0, 0.0, 0.5)", new byte[] { 1, 0, 1, 255 })]
+    [InlineData("rgb(0.4, 0.6, 1.0)", new byte[] { 0, 1, 1, 255 })]
+    [InlineData("rgb(0.5 1.0 0.0 / 0.5)", new byte[] { 1, 1, 0, 127 })]
+    public void TryParseMapLibreColor_FractionalRgbChannelsAtOrBelowOne_UseByteScale(string text, byte[] expectedRgba)
+    {
+        StyleJsonUtilities.TryParseMapLibreColor(text, out var color).Should().BeTrue();
+        color.Should().Be(new StyleColor(expectedRgba[0], expectedRgba[1], expectedRgba[2], expectedRgba[3]));
+    }
+
     [UnitTest]
     public void ClampOpacity_NaN_LeavesTheColorOpaque()
     {
