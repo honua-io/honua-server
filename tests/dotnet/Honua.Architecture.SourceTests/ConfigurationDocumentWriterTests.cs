@@ -41,14 +41,17 @@ public sealed partial class ConfigurationDocumentWriterTests
 
     [Theory]
     [Trait("Category", "Architecture")]
-    [InlineData("UPDATE $HonuaSchema$.configuration_documents SET updated_at = now()", true)]
-    [InlineData("insert into configuration_documents (kind) VALUES ('a')", true)]
-    [InlineData("MERGE INTO \"honua\".\"configuration_documents\" USING x ON true", true)]
-    [InlineData("UPDATE $HonuaSchema$.configuration_document_revisions SET payload = NULL", false)]
-    [InlineData("BEFORE INSERT OR UPDATE OR DELETE ON $HonuaSchema$.configuration_documents", false)]
-    [InlineData("SELECT kind FROM $HonuaSchema$.configuration_documents", false)]
-    public void RowWrite_RecognisesStatementsThatWriteTheTable(string sql, bool writes)
-        => RowWrite().IsMatch(sql).Should().Be(writes);
+    [InlineData("UPDATE $HonuaSchema$.configuration_documents SET updated_at = now()")]
+    [InlineData("insert into configuration_documents (kind) VALUES ('a')")]
+    [InlineData("MERGE INTO \"honua\".\"configuration_documents\" USING x ON true")]
+    public void RowWrite_StatementThatWritesTheTable_Matches(string sql) => RowWrite().IsMatch(sql).Should().BeTrue();
+
+    [Theory]
+    [Trait("Category", "Architecture")]
+    [InlineData("UPDATE $HonuaSchema$.configuration_document_revisions SET payload = NULL")]
+    [InlineData("BEFORE INSERT OR UPDATE OR DELETE ON $HonuaSchema$.configuration_documents")]
+    [InlineData("SELECT kind FROM $HonuaSchema$.configuration_documents")]
+    public void RowWrite_StatementThatDoesNotWriteTheTable_DoesNotMatch(string sql) => RowWrite().IsMatch(sql).Should().BeFalse();
 
     private static IEnumerable<string> SourceFiles(string pattern)
         => Directory.EnumerateFiles(

@@ -71,7 +71,8 @@ internal sealed class ConfigurationRuntimeRefresh(
     private async Task<long> ReloadAsync(CancellationToken cancellationToken)
     {
         var localWrites = documents.CommittedWrites;
-        var snapshot = await documents.ReadAsync(new ConfigurationCollection<OidcProviderConfiguration>(
+        // Every request waits for this reload, so one unreadable provider is left out instead of refusing them all.
+        var snapshot = await documents.ReadReadableAsync(new ConfigurationCollection<OidcProviderConfiguration>(
             "oidc-provider", SharedConfigurationJsonContext.Default.OidcProviderConfiguration), cancellationToken).ConfigureAwait(false);
         registry.Replace(snapshot.Documents.Select(document => new OidcRuntimeProvider(
             document.Value.ProviderId.ToString("D"), document.Value.ProviderType, document.Value.Name,

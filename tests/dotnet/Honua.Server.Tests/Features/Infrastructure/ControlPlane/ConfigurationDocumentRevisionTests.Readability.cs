@@ -3,6 +3,10 @@
 
 using System.Security.Cryptography;
 using FluentAssertions;
+using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Identity.Domain;
+using Honua.Core.Features.Operations.Domain;
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.TestKit.Attributes;
 using Npgsql;
@@ -29,20 +33,78 @@ public sealed partial class ConfigurationDocumentRevisionTests
     }
 
     [IntegrationTest]
-    public async Task FindAsync_PayloadCannotBeDecrypted_NamesTheDocumentAndADeletedRowCanBeSavedAgain()
+    public async Task FindAsync_PayloadCannotBeDecrypted_NamesTheDocumentAndADeletedPolicyCanBeSavedAgain()
     {
         await using var harness = await CreateHarnessAsync();
         var documents = harness.CreateConfigurationDocuments();
-        var policy = await new PostgresRateLimitPolicyStore(documents).CreatePolicyAsync(Policy(10));
+        var store = new PostgresRateLimitPolicyStore(documents);
+        var policy = await store.CreatePolicyAsync(Policy(10));
         var key = Key(policy);
-        var table = harness.Table("configuration_documents");
-        await harness.ExecuteAsync($"UPDATE {table} SET payload = '\\x00'");
+        await harness.ExecuteAsync($"UPDATE {harness.Table("configuration_documents")} SET payload = '\\x00'");
 
         var unreadable = await Assert.ThrowsAsync<CryptographicException>(() => documents.FindAsync(RateCollection(), key, default));
 
-        unreadable.Message.Should().Contain($"{RateKind}/{key} at revision 2").And.Contain("delete the document's row");
-        await harness.ExecuteAsync($"DELETE FROM {table} WHERE key = @key", new NpgsqlParameter("key", key));
+        unreadable.Message.Should().Contain($"{RateKind}/{key} at revision 2").And.Contain("delete the setting and save it again");
+        (await store.DeletePolicyAsync(policy.PolicyId)).Should().BeTrue();
         (await documents.WriteAsync(RateCollection(), new(key, 0, policy), default)).Should().BeTrue();
         (await documents.FindAsync(RateCollection(), key, default))!.Value.RequestsPerWindow.Should().Be(10);
     }
+
+    [IntegrationTest]
+    public async Task RefreshAsync_OneUnreadableIdentityProvider_KeepsTheOthersUntilItIsDeleted()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateOidcStore();
+        await store.CreateProviderAsync(IdentityProvider("Readable"));
+        var broken = await store.CreateProviderAsync(IdentityProvider("Broken"));
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.Table("configuration_documents")} SET payload = '\\x00' WHERE key = @key",
+            new NpgsqlParameter("key", broken.ProviderId.ToString("D")));
+        var registry = new OidcRuntimeProviderRegistry();
+        using var refresh = new ConfigurationRuntimeRefresh(harness.CreateConfigurationDocuments(), registry);
+
+        await refresh.RefreshAsync(default);
+
+        registry.Current.Should().ContainSingle().Which.DisplayName.Should().Be("Readable");
+        await Assert.ThrowsAsync<CryptographicException>(() => store.ListProvidersAsync());
+        (await store.DeleteProviderAsync(broken.ProviderId)).Should().BeTrue();
+        (await store.ListProvidersAsync()).Should().ContainSingle();
+    }
+
+    [IntegrationTest]
+    public async Task Save_OverAnUnreadableSetting_ReplacesIt()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var documents = harness.CreateConfigurationDocuments();
+        using var refresh = new ConfigurationRuntimeRefresh(documents, new OidcRuntimeProviderRegistry());
+        var cors = new PostgresRuntimeCorsSettingsStore(documents, refresh);
+        var authority = new PostgresAgentAuthorityStore(documents);
+        var origins = new RuntimeCorsSettings { AllowedOrigins = ["https://example.com"], AllowCredentials = false, PreflightMaxAgeMinutes = 0 };
+        var ceiling = new AgentAuthorityCeiling
+        {
+            TenantId = "tenant",
+            PrincipalId = "agent",
+            AllowedOperationIds = ["service.publish"],
+            MaximumBlastRadius = OperationBlastRadiusClass.ServiceScope,
+            MaximumSideEffect = OperationSideEffectClass.CreatesMetadata
+        };
+        await cors.SaveAsync(origins);
+        await authority.SetAsync(ceiling);
+        await harness.ExecuteAsync($"UPDATE {harness.Table("configuration_documents")} SET payload = '\\x00'");
+
+        await cors.SaveAsync(origins);
+        await authority.SetAsync(ceiling);
+
+        (await cors.GetAsync())!.AllowedOrigins.Should().Equal("https://example.com");
+        (await authority.GetAsync("tenant", "agent")).Should().BeEquivalentTo(ceiling);
+    }
+
+    private static OidcProviderConfiguration IdentityProvider(string name) => new()
+    {
+        Name = name,
+        ProviderType = "Generic",
+        Authority = "https://127.0.0.1",
+        ClientId = "client",
+        Enabled = true
+    };
 }

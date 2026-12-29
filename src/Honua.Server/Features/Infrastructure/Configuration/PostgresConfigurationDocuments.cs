@@ -47,6 +47,16 @@ internal sealed partial class PostgresConfigurationDocuments(
         }, StatementRepeat.SafeToRepeat, cancellationToken);
 
     public Task<ConfigurationSnapshot<T>> ReadAsync<T>(ConfigurationCollection<T> collection, CancellationToken cancellationToken)
+        => ReadAsync(collection, document => ReadDocument(collection, document), cancellationToken);
+
+    // Leaves out and logs each document that cannot be read, for callers that every request depends on.
+    public Task<ConfigurationSnapshot<T>> ReadReadableAsync<T>(ConfigurationCollection<T> collection, CancellationToken cancellationToken)
+        => ReadAsync(collection, document => TryReadDocument(collection, document), cancellationToken);
+
+    private Task<ConfigurationSnapshot<T>> ReadAsync<T>(
+        ConfigurationCollection<T> collection,
+        Func<ConfigurationDocument<byte[]>, ConfigurationDocument<T>?> read,
+        CancellationToken cancellationToken)
         => database.ExecuteAsync(async (connection, _, token) =>
         {
             await using var command = new NpgsqlCommand($"""
@@ -64,7 +74,7 @@ internal sealed partial class PostgresConfigurationDocuments(
                 if (!reader.IsDBNull(1))
                 {
                     var document = new ConfigurationDocument<byte[]>(reader.GetString(1), reader.GetInt64(2), reader.GetFieldValue<byte[]>(3));
-                    documents.Add(ReadDocument(collection, document));
+                    if (read(document) is { } readable) { documents.Add(readable); }
                 }
             }
             return new ConfigurationSnapshot<T>(generation ?? throw new InvalidOperationException("Configuration generation is unavailable."), documents);
@@ -85,6 +95,14 @@ internal sealed partial class PostgresConfigurationDocuments(
             }
             var document = new ConfigurationDocument<byte[]>(key, reader.GetInt64(0), reader.GetFieldValue<byte[]>(1));
             return ReadDocument(collection, document);
+        }, StatementRepeat.SafeToRepeat, cancellationToken);
+
+    // The revision alone, so a document that cannot be decrypted can still be replaced or deleted.
+    public Task<long?> FindRevisionAsync(ConfigurationDocumentKey document, CancellationToken cancellationToken)
+        => database.ExecuteAsync<long?>(async (connection, _, token) =>
+        {
+            var revision = await ReadCurrentRevisionAsync(connection, document, token).ConfigureAwait(false);
+            return revision == 0 ? null : revision;
         }, StatementRepeat.SafeToRepeat, cancellationToken);
 
     // Entitlement admission counts the stored entries even if a replica cannot open their payloads.
@@ -109,6 +127,18 @@ internal sealed partial class PostgresConfigurationDocuments(
         {
             DocumentUnreadable(_logger, collection.Kind, document.Key, exception);
             throw;
+        }
+    }
+
+    private ConfigurationDocument<T>? TryReadDocument<T>(ConfigurationCollection<T> collection, ConfigurationDocument<byte[]> document)
+    {
+        try
+        {
+            return ReadDocument(collection, document);
+        }
+        catch (Exception exception) when (exception is CryptographicException or JsonException)
+        {
+            return null;
         }
     }
 
@@ -278,9 +308,6 @@ internal sealed partial class PostgresConfigurationDocuments(
             key,
             revision.ToString(CultureInfo.InvariantCulture));
 
-    private IDataProtector LegacyProtector(string kind)
-        => protection.Provider.CreateProtector("Honua.ConfigurationDocuments", kind);
-
     private readonly record struct ProtectedDocumentSlot(string Kind, string Key, long Revision);
 
     private byte[] UnprotectPayload(ProtectedDocumentSlot slot, byte[] payload)
@@ -289,24 +316,12 @@ internal sealed partial class PostgresConfigurationDocuments(
         {
             return Protector(slot.Kind, slot.Key, slot.Revision).Unprotect(payload);
         }
-        catch (CryptographicException)
-        {
-            return UnprotectLegacyPayload(slot, payload);
-        }
-    }
-
-    private byte[] UnprotectLegacyPayload(ProtectedDocumentSlot slot, byte[] payload)
-    {
-        try
-        {
-            return LegacyProtector(slot.Kind).Unprotect(payload);
-        }
         catch (CryptographicException exception)
         {
             throw new CryptographicException(
                 $"Configuration document {slot.Kind}/{slot.Key} at revision {slot.Revision} cannot be decrypted. "
-                + "Its encryption key is not available, or its stored data belongs to another document or revision. "
-                + "Restore the key or the database backup, or delete the document's row and save the setting again.",
+                + "Its encryption key is not available, or its data was not written for this document and revision. "
+                + "Restore the key or the database backup, or delete the setting and save it again.",
                 exception);
         }
     }
