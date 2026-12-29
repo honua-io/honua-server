@@ -1,10 +1,17 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Multidimensional.Domain;
+using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Server.Features.Protocols.Zarr;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Zarr;
 
@@ -23,6 +30,149 @@ public sealed class ZarrEndpointsPreserveAxesTests
 
         var dropped = ZarrEndpoints.PreserveDerivedAxes(previous, refreshedShrunk);
         dropped.Axes.Should().BeNullOrEmpty();
+    }
+
+    [UnitTest]
+    public void PreserveDerivedAxes_RawRefreshWithoutCrs_PreservesGeoreferencingDimensionsTemporalAndOrientation()
+    {
+        var levelAxis = new ZarrAxis("level", 3, [100d, 500d, 1000d], 100d, 1000d, "hPa");
+        var temporal = new TemporalExtent(
+            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero),
+            2);
+        var previous = EnrichedDerivedMetadata(levelAxis, temporal);
+        var rawRefreshed = RawUngeoreferencedMetadata();
+
+        var preserved = ZarrEndpoints.PreserveDerivedAxes(previous, rawRefreshed);
+
+        preserved.Srid.Should().Be(4326);
+        preserved.Extent.Should().Be(previous.Extent);
+        preserved.SpatialXDimension.Should().Be("lon");
+        preserved.SpatialYDimension.Should().Be("lat");
+        preserved.TemporalDimension.Should().Be("time");
+        preserved.Temporal.Should().Be(temporal);
+        preserved.YAxisAscending.Should().BeTrue();
+        preserved.Axes.Should().ContainSingle().Which.Should().Be(levelAxis);
+
+        var explicitRefreshed = rawRefreshed with
+        {
+            Srid = 3857,
+            Extent = new RasterExtent { XMin = 0d, YMin = 0d, XMax = 100d, YMax = 100d, Srid = 3857 },
+            YAxisAscending = false,
+        };
+        var withExplicitCrs = ZarrEndpoints.PreserveDerivedAxes(previous, explicitRefreshed);
+        withExplicitCrs.Srid.Should().Be(3857);
+        withExplicitCrs.Extent.Should().Be(explicitRefreshed.Extent);
+        withExplicitCrs.YAxisAscending.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task RescanAsync_FailedRefreshAfterRootChangeFollowedByRetry_RetainsDerivedAxesAndGeoreferencing()
+    {
+        var store = new InMemoryZarrStore();
+        var levelAxis = new ZarrAxis("level", 3, [100d, 500d, 1000d], 100d, 1000d, "hPa");
+        var temporal = new TemporalExtent(
+            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero),
+            2);
+        var enriched = EnrichedDerivedMetadata(levelAxis, temporal);
+        var seeded = await RegisterSeededDerivedStoreAsync(store, enriched);
+
+        var failingReader = CreateDerivedCubeReader("\"arr-v2\"", new TimeoutException("Transient storage timeout."));
+        Func<Task> failingRefresh = () => ZarrEndpoints.RescanAsync(CreateScan(seeded, failingReader, store), CancellationToken.None);
+        await failingRefresh.Should().ThrowAsync<TimeoutException>();
+
+        var afterFailure = await store.GetAsync(seeded.Id);
+        afterFailure!.Metadata.Should().BeNull();
+
+        var retried = await ZarrEndpoints.RescanAsync(
+            CreateScan(afterFailure, CreateDerivedCubeReader("\"arr-v2\""), store),
+            CancellationToken.None);
+
+        AssertDerivedMetadataPreserved(retried.Metadata, enriched, levelAxis);
+    }
+
+    private static async Task<ZarrRegistration> RegisterSeededDerivedStoreAsync(
+        InMemoryZarrStore store,
+        ZarrStoreMetadata enriched)
+    {
+        var created = await store.RegisterAsync(new ZarrRegistrationRequest
+        {
+            LayerId = 1,
+            Name = "derived-netcdf",
+            Provider = CloudStorageProvider.AwsS3,
+            Bucket = "bucket",
+            RootPath = "derived/cube",
+        });
+        await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "v1");
+        await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, enriched, "v1"));
+        return (await store.GetAsync(created.Id))!;
+    }
+
+    private static void AssertDerivedMetadataPreserved(
+        ZarrStoreMetadata? actual,
+        ZarrStoreMetadata expected,
+        ZarrAxis expectedLevelAxis)
+    {
+        actual.Should().NotBeNull();
+        actual!.Axes.Should().ContainSingle().Which.Should().Be(expectedLevelAxis);
+        actual.Srid.Should().Be(expected.Srid);
+        actual.Extent.Should().Be(expected.Extent);
+        actual.SpatialXDimension.Should().Be(expected.SpatialXDimension);
+        actual.SpatialYDimension.Should().Be(expected.SpatialYDimension);
+        actual.TemporalDimension.Should().Be(expected.TemporalDimension);
+        actual.Temporal.Should().Be(expected.Temporal);
+        actual.YAxisAscending.Should().Be(expected.YAxisAscending);
+    }
+
+    private static ZarrEndpoints.ZarrRefreshScan CreateScan(
+        ZarrRegistration registration,
+        ICloudRangeReader reader,
+        InMemoryZarrStore store) => new()
+        {
+            Registration = registration,
+            Reader = reader,
+            Store = store,
+            Extractor = new ZarrMetadataExtractor(),
+            Logger = NullLogger<ZarrEndpointsLog>.Instance,
+        };
+
+    private static ZarrStoreMetadata EnrichedDerivedMetadata(ZarrAxis levelAxis, TemporalExtent temporal)
+    {
+        var array = new ZarrArrayMetadata(
+            "temp", ZarrFormatVersion.V2, "temp", [2, 3, 2, 2], [2, 3, 2, 2],
+            "<f4", "C", null, null, ["time", "level", "lat", "lon"], ZarrChunkKeyEncoding.V2);
+        return new ZarrStoreMetadata(
+            ZarrFormatVersion.V2,
+            4326,
+            new RasterExtent { XMin = -180d, YMin = -90d, XMax = 180d, YMax = 90d, Srid = 4326 },
+            [array],
+            PrimaryVariable: "temp",
+            SpatialXDimension: "lon",
+            SpatialYDimension: "lat",
+            TemporalDimension: "time",
+            Temporal: temporal,
+            Axes: [levelAxis],
+            YAxisAscending: true);
+    }
+
+    private static ZarrStoreMetadata RawUngeoreferencedMetadata()
+    {
+        var array = new ZarrArrayMetadata(
+            "temp", ZarrFormatVersion.V2, "temp", [2, 3, 2, 2], [2, 3, 2, 2],
+            "<f4", "C", null, null, ["time", "level", "lat", "lon"], ZarrChunkKeyEncoding.V2);
+        return new ZarrStoreMetadata(
+            ZarrFormatVersion.V2,
+            0,
+            new RasterExtent { XMin = 0d, YMin = 0d, XMax = 2d, YMax = 2d, Srid = 0 },
+            [array],
+            PrimaryVariable: "temp",
+            SpatialXDimension: null,
+            SpatialYDimension: null,
+            TemporalDimension: null,
+            Temporal: null,
+            Axes: [],
+            YAxisAscending: false);
     }
 
     private static ZarrStoreMetadata Metadata(int[] shape, ZarrAxis[] axes)
@@ -49,5 +199,42 @@ public sealed class ZarrEndpointsPreserveAxesTests
             SpatialYDimension: "lat",
             TemporalDimension: null,
             Axes: axes);
+    }
+
+    private static ICloudRangeReader CreateDerivedCubeReader(string arrayETag, Exception? arrayReadFailure = null)
+    {
+        var objects = new Dictionary<string, (byte[] Body, string ETag)>(StringComparer.Ordinal)
+        {
+            ["derived/cube/.zgroup"] = (Encoding.UTF8.GetBytes("""{"zarr_format":2}"""), "\"group\""),
+            ["derived/cube/.zattrs"] = (Encoding.UTF8.GetBytes("""{"variables":["temp"]}"""), "\"attrs\""),
+            ["derived/cube/temp/.zarray"] = (Encoding.UTF8.GetBytes("""
+                {"zarr_format":2,"shape":[2,3,2,2],"chunks":[2,3,2,2],"dtype":"<f4","compressor":null,"fill_value":null,"order":"C","filters":null}
+                """), arrayETag),
+            ["derived/cube/temp/.zattrs"] = (Encoding.UTF8.GetBytes("""{"_ARRAY_DIMENSIONS":["time","level","lat","lon"]}"""), "\"temp-attrs\""),
+        };
+        var reader = Substitute.For<ICloudRangeReader>();
+        reader.Provider.Returns(CloudStorageProvider.AwsS3);
+        reader.GetObjectSizeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => objects.TryGetValue(call.ArgAt<string>(1), out var entry)
+                ? Task.FromResult((long)entry.Body.Length)
+                : Task.FromException<long>(new FileNotFoundException(call.ArgAt<string>(1))));
+        reader.GetObjectMetadataAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => objects.TryGetValue(call.ArgAt<string>(1), out var entry)
+                ? Task.FromResult(new CloudObjectMetadata { SizeBytes = entry.Body.Length, ETag = entry.ETag })
+                : Task.FromException<CloudObjectMetadata>(new FileNotFoundException(call.ArgAt<string>(1))));
+        reader.ReadRangeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var key = call.ArgAt<string>(1);
+                if (arrayReadFailure is not null && key.EndsWith("/temp/.zarray", StringComparison.Ordinal))
+                {
+                    return Task.FromException<byte[]>(arrayReadFailure);
+                }
+
+                return objects.TryGetValue(key, out var entry)
+                    ? Task.FromResult(entry.Body)
+                    : Task.FromException<byte[]>(new FileNotFoundException(key));
+            });
+        return reader;
     }
 }

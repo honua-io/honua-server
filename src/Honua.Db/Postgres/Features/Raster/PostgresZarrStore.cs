@@ -33,7 +33,7 @@ internal sealed class PostgresZarrStore : IZarrStore
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand($"""
             SELECT id, layer_id, name, description, provider, bucket, root_path,
-                   root_version, metadata, metadata_scanned_at, created_at
+                   root_version, metadata, scan_provenance, metadata_scanned_at, created_at
             FROM {_tableName}
             WHERE id = @id
             """, connection);
@@ -118,7 +118,7 @@ internal sealed class PostgresZarrStore : IZarrStore
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand($"""
             SELECT id, layer_id, name, description, provider, bucket, root_path,
-                   root_version, metadata, metadata_scanned_at, created_at
+                   root_version, metadata, scan_provenance, metadata_scanned_at, created_at
             FROM {_tableName}
             WHERE layer_id = @layerId
             ORDER BY created_at DESC, id DESC
@@ -146,6 +146,7 @@ internal sealed class PostgresZarrStore : IZarrStore
         await using var command = new NpgsqlCommand($"""
             UPDATE {_tableName}
             SET metadata = @metadata,
+                scan_provenance = NULL,
                 metadata_scanned_at = NOW()
             WHERE id = @id
             """, connection);
@@ -169,6 +170,7 @@ internal sealed class PostgresZarrStore : IZarrStore
         await using var command = new NpgsqlCommand($"""
             UPDATE {_tableName}
             SET metadata = @metadata,
+                scan_provenance = NULL,
                 metadata_scanned_at = NOW()
             WHERE id = @id
               AND root_version IS NOT DISTINCT FROM @rootVersion
@@ -189,6 +191,7 @@ internal sealed class PostgresZarrStore : IZarrStore
         await using var command = new NpgsqlCommand($"""
             UPDATE {_tableName}
             SET root_version = @rootVersion,
+                scan_provenance = COALESCE(metadata, scan_provenance),
                 metadata = NULL,
                 metadata_scanned_at = NULL
             WHERE id = @id
@@ -218,6 +221,10 @@ internal sealed class PostgresZarrStore : IZarrStore
         var metadata = reader.IsDBNull(metadataOrd)
             ? null
             : ZarrStoreCatalogJsonContext.Deserialize(reader.GetString(metadataOrd));
+        var provenanceOrd = reader.GetOrdinal("scan_provenance");
+        var retainedMetadata = reader.IsDBNull(provenanceOrd)
+            ? null
+            : ZarrStoreCatalogJsonContext.Deserialize(reader.GetString(provenanceOrd));
         var scannedOrd = reader.GetOrdinal("metadata_scanned_at");
         var rootVersionOrd = reader.GetOrdinal("root_version");
 
@@ -234,6 +241,7 @@ internal sealed class PostgresZarrStore : IZarrStore
             RootPath = reader.GetString(reader.GetOrdinal("root_path")),
             RootVersion = reader.IsDBNull(rootVersionOrd) ? null : reader.GetString(rootVersionOrd),
             Metadata = metadata,
+            RetainedMetadata = retainedMetadata,
             MetadataScannedAt = reader.IsDBNull(scannedOrd)
                 ? null
                 : reader.GetFieldValue<DateTimeOffset>(scannedOrd),

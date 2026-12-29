@@ -7,6 +7,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Multidimensional.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Operations;
@@ -329,7 +330,7 @@ internal static class ZarrEndpoints
         var metadata = await extractor
             .ReadMetadataAsync(reader, registration.Bucket, registration.RootPath, cancellationToken)
             .ConfigureAwait(false);
-        metadata = PreserveDerivedAxes(registration.Metadata, metadata);
+        metadata = PreserveDerivedAxes(registration.Metadata ?? registration.RetainedMetadata, metadata);
         var applied = await store
             .UpdateMetadataAsync(new ZarrMetadataUpdate(registration.Id, metadata, rootVersion), cancellationToken)
             .ConfigureAwait(false);
@@ -346,10 +347,11 @@ internal static class ZarrEndpoints
             ?? throw new InvalidOperationException($"Zarr registration {registration.Id} was removed during refresh.");
     }
 
-    // Derived Zarr stores carry their level/vertical axis only in registered metadata, so refresh preserves matching axes.
+    // Derived Zarr stores carry source georeferencing and vertical axes only in registered metadata,
+    // so refresh preserves those fields when the refreshed files omit them and array dimensions still match.
     internal static ZarrStoreMetadata PreserveDerivedAxes(ZarrStoreMetadata? previous, ZarrStoreMetadata refreshed)
     {
-        if (previous?.Axes is not { Length: > 0 } priorAxes)
+        if (previous is null)
         {
             return refreshed;
         }
@@ -362,7 +364,35 @@ internal static class ZarrEndpoints
             return refreshed;
         }
 
-        var merged = new List<ZarrAxis>(refreshed.Axes);
+        var axes = MergeMatchingDerivedAxes(previous.Axes, refreshed.Axes, primary);
+        var preserveGeoreferencing = refreshed.Srid <= 0 && previous.Srid > 0;
+        var temporalDim = refreshed.TemporalDimension ?? MatchExistingDimension(primary, previous.TemporalDimension);
+        var temporal = refreshed.Temporal ?? MatchTemporalExtent(previous.Temporal, primary, temporalDim);
+
+        return refreshed with
+        {
+            Srid = preserveGeoreferencing ? previous.Srid : refreshed.Srid,
+            Extent = preserveGeoreferencing ? previous.Extent : refreshed.Extent,
+            SpatialXDimension = refreshed.SpatialXDimension ?? MatchExistingDimension(primary, previous.SpatialXDimension),
+            SpatialYDimension = refreshed.SpatialYDimension ?? MatchExistingDimension(primary, previous.SpatialYDimension),
+            TemporalDimension = temporalDim,
+            Temporal = temporal,
+            Axes = axes,
+            YAxisAscending = preserveGeoreferencing ? previous.YAxisAscending : refreshed.YAxisAscending,
+        };
+    }
+
+    private static ZarrAxis[] MergeMatchingDerivedAxes(
+        ZarrAxis[] priorAxes,
+        ZarrAxis[] refreshedAxes,
+        ZarrArrayMetadata primary)
+    {
+        if (priorAxes.Length == 0)
+        {
+            return refreshedAxes;
+        }
+
+        var merged = new List<ZarrAxis>(refreshedAxes);
         foreach (var axis in priorAxes)
         {
             if (merged.Any(existing => string.Equals(existing.Name, axis.Name, StringComparison.OrdinalIgnoreCase)))
@@ -370,16 +400,42 @@ internal static class ZarrEndpoints
                 continue;
             }
 
-            var dimIndex = Array.FindIndex(primary.DimensionNames, name =>
-                string.Equals(name, axis.Name, StringComparison.OrdinalIgnoreCase));
+            var dimIndex = FindDimensionIndex(primary, axis.Name);
             if (dimIndex >= 0 && dimIndex < primary.Shape.Length && primary.Shape[dimIndex] == axis.Count)
             {
                 merged.Add(axis);
             }
         }
 
-        return merged.Count == refreshed.Axes.Length ? refreshed : refreshed with { Axes = [.. merged] };
+        return merged.Count == refreshedAxes.Length ? refreshedAxes : [.. merged];
     }
+
+    private static string? MatchExistingDimension(ZarrArrayMetadata primary, string? dimensionName)
+        => FindDimensionIndex(primary, dimensionName) >= 0 ? dimensionName : null;
+
+    private static TemporalExtent? MatchTemporalExtent(
+        TemporalExtent? previous,
+        ZarrArrayMetadata primary,
+        string? temporalDimension)
+    {
+        if (previous is null)
+        {
+            return null;
+        }
+
+        var dimIndex = FindDimensionIndex(primary, temporalDimension);
+        if (dimIndex >= 0 && dimIndex < primary.Shape.Length && previous.StepCount > 0 && primary.Shape[dimIndex] != previous.StepCount)
+        {
+            return null;
+        }
+
+        return dimIndex >= 0 || temporalDimension is null ? previous : null;
+    }
+
+    private static int FindDimensionIndex(ZarrArrayMetadata primary, string? dimensionName)
+        => string.IsNullOrWhiteSpace(dimensionName)
+            ? -1
+            : Array.FindIndex(primary.DimensionNames, name => string.Equals(name, dimensionName, StringComparison.OrdinalIgnoreCase));
 
     internal sealed record ZarrRefreshScan
     {

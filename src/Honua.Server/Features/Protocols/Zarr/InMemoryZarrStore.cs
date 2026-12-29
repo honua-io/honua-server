@@ -74,6 +74,7 @@ internal sealed class InMemoryZarrStore : IZarrStore
             (_, existing) => existing with
             {
                 Metadata = metadata,
+                RetainedMetadata = null,
                 MetadataScannedAt = DateTimeOffset.UtcNow
             });
         return Task.CompletedTask;
@@ -92,6 +93,7 @@ internal sealed class InMemoryZarrStore : IZarrStore
             var updated = existing with
             {
                 Metadata = update.Metadata,
+                RetainedMetadata = null,
                 MetadataScannedAt = DateTimeOffset.UtcNow
             };
             if (_registrations.TryUpdate(update.RegistrationId, updated, existing))
@@ -115,7 +117,13 @@ internal sealed class InMemoryZarrStore : IZarrStore
                 return Task.FromResult(false);
             }
 
-            var invalidated = existing with { RootVersion = rootVersion, Metadata = null, MetadataScannedAt = null };
+            var invalidated = existing with
+            {
+                RootVersion = rootVersion,
+                RetainedMetadata = existing.Metadata ?? existing.RetainedMetadata,
+                Metadata = null,
+                MetadataScannedAt = null,
+            };
             if (_registrations.TryUpdate(id, invalidated, existing))
             {
                 return Task.FromResult(true);

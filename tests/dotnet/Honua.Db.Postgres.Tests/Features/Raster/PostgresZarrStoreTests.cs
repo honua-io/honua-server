@@ -258,6 +258,47 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTest]
+    [Operation(TestOperations.Query)]
+    public async Task InvalidateMetadataIfRootVersionChangedAsync_RetainsPriorMetadataAcrossFailedRefreshUntilNextUpdate()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
+        try
+        {
+            await CreateBaseLayerSchemaAsync(schema);
+            await ApplyZarrMigrationAsync(schema);
+            var store = CreateStore(schema);
+            var created = await store.RegisterAsync(CreateRequest());
+            var derivedMetadata = CreateMetadataWithAllFillValueKinds() with
+            {
+                Axes = [new ZarrAxis("level", 3, [100d, 500d, 1000d], 100d, 1000d, "hPa")],
+            };
+
+            await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v1");
+            await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, derivedMetadata, "etag-v1"));
+
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v2")).Should().BeTrue();
+            var invalidated = await store.GetAsync(created.Id);
+            invalidated!.Metadata.Should().BeNull();
+            invalidated.RetainedMetadata.Should().NotBeNull();
+            invalidated.RetainedMetadata!.Axes.Should().ContainSingle().Which.Name.Should().Be("level");
+
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v3")).Should().BeTrue();
+            var invalidatedAgain = await store.GetAsync(created.Id);
+            invalidatedAgain!.Metadata.Should().BeNull();
+            invalidatedAgain.RetainedMetadata!.Axes.Should().ContainSingle().Which.Name.Should().Be("level");
+
+            (await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, derivedMetadata, "etag-v3"))).Should().BeTrue();
+            var recovered = await store.GetAsync(created.Id);
+            recovered!.Metadata.Should().NotBeNull();
+            recovered.RetainedMetadata.Should().BeNull();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
     private PostgresZarrStore CreateStore(string schema)
         => new(fixture.DataSource, NullLogger<PostgresZarrStore>.Instance, schema);
 

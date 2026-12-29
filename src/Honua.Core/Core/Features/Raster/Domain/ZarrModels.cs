@@ -107,6 +107,8 @@ public sealed record ZarrRegistration
 
     public ZarrStoreMetadata? Metadata { get; init; }
 
+    public ZarrStoreMetadata? RetainedMetadata { get; init; }
+
     public DateTimeOffset? MetadataScannedAt { get; init; }
 
     public required DateTimeOffset CreatedAt { get; init; }
