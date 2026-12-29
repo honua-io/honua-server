@@ -185,7 +185,24 @@ internal static class AlertAdminEndpoints
         HttpContext context,
         CancellationToken cancellationToken)
     {
-        if (!TryCreateZoneDefinition(zoneId, request, geometryService, out var zone, out var error))
+        AlertZoneDefinition zone;
+        if (string.IsNullOrWhiteSpace(request.Wkt))
+        {
+            var existing = await store.GetZoneAsync(zoneId, cancellationToken).ConfigureAwait(false);
+            if (existing is null)
+            {
+                return NotFound($"Zone '{zoneId}' not found.");
+            }
+
+            var (preservedZone, preserveError) = CreateZonePreservingGeometry(zoneId, request, existing);
+            if (preservedZone is null)
+            {
+                return BadRequest(preserveError!);
+            }
+
+            zone = preservedZone;
+        }
+        else if (!TryCreateZoneDefinition(zoneId, request, geometryService, out zone, out var error))
         {
             return BadRequest(error);
         }
@@ -577,6 +594,39 @@ internal static class AlertAdminEndpoints
         return true;
     }
 
+    private static (AlertZoneDefinition? Zone, string? Error) CreateZonePreservingGeometry(
+        long zoneId,
+        AlertZoneRequest request,
+        AlertZoneDefinition existing)
+    {
+        if (string.IsNullOrWhiteSpace(request.ServiceId))
+        {
+            return (null, "ServiceId is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.ZoneName))
+        {
+            return (null, "ZoneName is required.");
+        }
+
+        if (existing.Geometry is null || existing.Geometry.Length == 0)
+        {
+            return (null, "Zone WKT geometry is required.");
+        }
+
+        var zone = new AlertZoneDefinition
+        {
+            ZoneId = zoneId,
+            ServiceId = request.ServiceId.Trim(),
+            ZoneName = request.ZoneName.Trim(),
+            Geometry = existing.Geometry,
+            GeometrySrid = existing.GeometrySrid,
+            Metadata = (request.Metadata ?? new Dictionary<string, string?>()).ToImmutableDictionary(StringComparer.OrdinalIgnoreCase),
+            IsActive = request.IsActive
+        };
+        return (zone, null);
+    }
+
     private static bool TryCreateRuleDefinition(long ruleId, AlertRuleRequest request, out AlertRuleDefinition rule, out string error)
     {
         rule = default!;
@@ -867,6 +917,11 @@ internal static class AlertAdminEndpoints
                 errors.Add("Draft zone ServiceId must match the alert rule ServiceId.");
             }
 
+            if (zone.Geometry is null || zone.Geometry.Length == 0)
+            {
+                errors.Add("Draft zone must define a valid geometry.");
+            }
+
             if (!zone.IsActive)
             {
                 warnings.Add("Draft zone is inactive; the rule will not evaluate spatial transitions until the zone is active.");
@@ -896,6 +951,11 @@ internal static class AlertAdminEndpoints
         if (!string.Equals(existingZone.ServiceId, rule.ServiceId, StringComparison.OrdinalIgnoreCase))
         {
             errors.Add("Zone ServiceId must match the alert rule ServiceId.");
+        }
+
+        if (existingZone.Geometry is null || existingZone.Geometry.Length == 0)
+        {
+            errors.Add("The referenced zone has no geometry; enter, exit, and dwell rules require a zone geometry.");
         }
 
         if (!existingZone.IsActive)

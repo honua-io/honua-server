@@ -23,8 +23,8 @@ internal static class AlertZoneGeometryParser
         if (string.IsNullOrWhiteSpace(wkt))
         {
             wkb = null;
-            error = string.Empty;
-            return true;
+            error = "Zone WKT geometry is required.";
+            return false;
         }
 
         try
