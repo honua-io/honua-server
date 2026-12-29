@@ -32,7 +32,7 @@ public partial class ImageServerIdentifyHandlerTests
     public async Task IdentifyAsync_PolygonJsonLongerThan1000Chars_ReturnsOkAtCentroid()
     {
         SetupSuccessfulIdentify();
-        var polygonJson = BuildPolygonRingJson(centerX: 10d, centerY: 20d, radius: 1d, vertexCount: 60);
+        var polygonJson = BuildPolygonRingJson((10d, 20d), radius: 1d, vertexCount: 60);
         polygonJson.Length.Should().BeGreaterThan(1000);
 
         var context = CreateImageServerContext();
@@ -55,7 +55,7 @@ public partial class ImageServerIdentifyHandlerTests
     public async Task IdentifyAsync_GeometryExceedingConfiguredMaxSize_ReturnsSizeLimitError()
     {
         SetupSuccessfulIdentify();
-        var polygonJson = BuildPolygonRingJson(centerX: 10d, centerY: 20d, radius: 1d, vertexCount: 80);
+        var polygonJson = BuildPolygonRingJson((10d, 20d), radius: 1d, vertexCount: 80);
         polygonJson.Length.Should().BeGreaterThan(2048);
 
         var masks = Substitute.For<IFieldMaskSource>();
@@ -144,7 +144,7 @@ public partial class ImageServerIdentifyHandlerTests
         return context;
     }
 
-    private static string BuildPolygonRingJson(double centerX, double centerY, double radius, int vertexCount)
+    private static string BuildPolygonRingJson((double X, double Y) center, double radius, int vertexCount)
     {
         var sb = new StringBuilder();
         sb.Append("{\"rings\":[[");
@@ -156,8 +156,8 @@ public partial class ImageServerIdentifyHandlerTests
             }
 
             var angle = 2.0 * Math.PI * (i % vertexCount) / vertexCount;
-            var x = centerX + (radius * Math.Cos(angle));
-            var y = centerY + (radius * Math.Sin(angle));
+            var x = center.X + (radius * Math.Cos(angle));
+            var y = center.Y + (radius * Math.Sin(angle));
             sb.Append('[');
             sb.Append(x.ToString("R", CultureInfo.InvariantCulture));
             sb.Append(',');

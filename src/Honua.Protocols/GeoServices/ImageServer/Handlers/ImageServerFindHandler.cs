@@ -427,13 +427,7 @@ internal sealed class ImageServerFindHandler
 
             if (targetSrid.HasValue && itemSrid.HasValue && targetSrid.Value != itemSrid.Value)
             {
-                if (!pendingBySrid.TryGetValue(itemSrid.Value, out var group))
-                {
-                    group = [];
-                    pendingBySrid[itemSrid.Value] = group;
-                }
-
-                group.Add(item);
+                AddPendingItem(pendingBySrid, itemSrid.Value, item);
                 continue;
             }
 
@@ -448,6 +442,20 @@ internal sealed class ImageServerFindHandler
         }
 
         return distances;
+    }
+
+    private static void AddPendingItem(
+        Dictionary<int, List<ImageServerCatalogItem>> pendingBySrid,
+        int itemSrid,
+        ImageServerCatalogItem item)
+    {
+        if (!pendingBySrid.TryGetValue(itemSrid, out var group))
+        {
+            group = [];
+            pendingBySrid[itemSrid] = group;
+        }
+
+        group.Add(item);
     }
 
     private static async Task PopulateTransformedDistancesAsync(
