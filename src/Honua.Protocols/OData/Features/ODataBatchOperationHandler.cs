@@ -229,8 +229,7 @@ internal sealed partial class ODataBatchOperationHandler(
             }
 
             var reader = new MultipartReader(boundary, request.Body);
-            var requests = new List<ODataBatchRequestItem>();
-            var requestSequence = 1;
+            var parsedRequests = new List<ParsedMultipartRequest>();
             var atomicitySequence = 1;
 
             MultipartSection? section;
@@ -239,20 +238,18 @@ internal sealed partial class ODataBatchOperationHandler(
                 var sectionContentType = GetSectionContentType(section);
                 if (IsApplicationHttpContentType(sectionContentType))
                 {
-                    if (!TryValidateBatchOperationCount(requests.Count + 1, out var operationLimitError))
+                    if (!TryValidateBatchOperationCount(parsedRequests.Count + 1, out var operationLimitError))
                     {
                         return (null, operationLimitError);
                     }
 
-                    var fallbackId = requestSequence.ToString(CultureInfo.InvariantCulture);
-                    var parse = await ParseApplicationHttpSectionAsync(section, null, fallbackId, cancellationToken);
+                    var parse = await ParseApplicationHttpSectionAsync(section, null, cancellationToken);
                     if (parse.Request == null)
                     {
                         return (null, parse.Error);
                     }
 
-                    requests.Add(parse.Request);
-                    requestSequence++;
+                    parsedRequests.Add(parse.Request.Value);
                     continue;
                 }
 
@@ -272,19 +269,17 @@ internal sealed partial class ODataBatchOperationHandler(
                 var changeset = await ParseChangesetSectionAsync(
                     section,
                     groupId,
-                    requestSequence,
-                    requests.Count,
+                    parsedRequests.Count,
                     cancellationToken);
                 if (changeset.Requests == null)
                 {
                     return (null, changeset.Error);
                 }
 
-                requests.AddRange(changeset.Requests);
-                requestSequence = changeset.NextRequestSequence;
+                parsedRequests.AddRange(changeset.Requests);
             }
 
-            return (new ODataBatchRequest { Requests = requests.ToImmutableArray() }, null);
+            return (new ODataBatchRequest { Requests = AssignMultipartRequestIds(parsedRequests) }, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -297,10 +292,45 @@ internal sealed partial class ODataBatchOperationHandler(
         }
     }
 
-    private async Task<(List<ODataBatchRequestItem>? Requests, int NextRequestSequence, string? Error)> ParseChangesetSectionAsync(
+    private readonly record struct ParsedMultipartRequest(
+        ODataBatchRequestItem Request,
+        bool HasExplicitContentId);
+
+    private static ImmutableArray<ODataBatchRequestItem> AssignMultipartRequestIds(
+        List<ParsedMultipartRequest> parsedRequests)
+    {
+        var usedIds = parsedRequests
+            .Where(static item => item.HasExplicitContentId)
+            .Select(static item => item.Request.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        var builder = ImmutableArray.CreateBuilder<ODataBatchRequestItem>(parsedRequests.Count);
+        var nextSequence = 1;
+
+        foreach (var item in parsedRequests)
+        {
+            if (item.HasExplicitContentId)
+            {
+                builder.Add(item.Request);
+                continue;
+            }
+
+            string candidate;
+            do
+            {
+                candidate = nextSequence.ToString(CultureInfo.InvariantCulture);
+                nextSequence++;
+            }
+            while (!usedIds.Add(candidate));
+
+            builder.Add(item.Request with { Id = candidate });
+        }
+
+        return builder.MoveToImmutable();
+    }
+
+    private async Task<(List<ParsedMultipartRequest>? Requests, string? Error)> ParseChangesetSectionAsync(
         MultipartSection section,
         string atomicityGroup,
-        int requestSequence,
         int existingRequestCount,
         CancellationToken cancellationToken)
     {
@@ -309,17 +339,17 @@ internal sealed partial class ODataBatchOperationHandler(
             var sectionContentType = GetSectionContentType(section);
             if (!MediaTypeHeaderValue.TryParse(sectionContentType, out var sectionMediaType))
             {
-                return (null, requestSequence, "Invalid changeset content type.");
+                return (null, "Invalid changeset content type.");
             }
 
             var boundary = HeaderUtilities.RemoveQuotes(sectionMediaType.Boundary).Value;
             if (string.IsNullOrWhiteSpace(boundary))
             {
-                return (null, requestSequence, "Changeset is missing the boundary parameter.");
+                return (null, "Changeset is missing the boundary parameter.");
             }
 
             var reader = new MultipartReader(boundary, section.Body);
-            var requests = new List<ODataBatchRequestItem>();
+            var requests = new List<ParsedMultipartRequest>();
 
             MultipartSection? changesetSection;
             while ((changesetSection = await reader.ReadNextSectionAsync(cancellationToken)) != null)
@@ -327,26 +357,24 @@ internal sealed partial class ODataBatchOperationHandler(
                 var changesetContentType = GetSectionContentType(changesetSection);
                 if (!IsApplicationHttpContentType(changesetContentType))
                 {
-                    return (null, requestSequence, "Changeset can only contain application/http sections.");
+                    return (null, "Changeset can only contain application/http sections.");
                 }
 
                 if (!TryValidateBatchOperationCount(existingRequestCount + requests.Count + 1, out var operationLimitError))
                 {
-                    return (null, requestSequence, operationLimitError);
+                    return (null, operationLimitError);
                 }
 
-                var fallbackId = requestSequence.ToString(CultureInfo.InvariantCulture);
-                var parse = await ParseApplicationHttpSectionAsync(changesetSection, atomicityGroup, fallbackId, cancellationToken);
+                var parse = await ParseApplicationHttpSectionAsync(changesetSection, atomicityGroup, cancellationToken);
                 if (parse.Request == null)
                 {
-                    return (null, requestSequence, parse.Error);
+                    return (null, parse.Error);
                 }
 
-                requests.Add(parse.Request);
-                requestSequence++;
+                requests.Add(parse.Request.Value);
             }
 
-            return (requests, requestSequence, null);
+            return (requests, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -355,14 +383,13 @@ internal sealed partial class ODataBatchOperationHandler(
         catch (Exception ex) when (ex is InvalidDataException or IOException)
         {
             Log.BatchParseFailed(_logger, ex);
-            return (null, requestSequence, "Failed to parse multipart changeset body.");
+            return (null, "Failed to parse multipart changeset body.");
         }
     }
 
-    private static async Task<(ODataBatchRequestItem? Request, string? Error)> ParseApplicationHttpSectionAsync(
+    private static async Task<(ParsedMultipartRequest? Request, string? Error)> ParseApplicationHttpSectionAsync(
         MultipartSection section,
         string? atomicityGroup,
-        string fallbackRequestId,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -428,7 +455,8 @@ internal sealed partial class ODataBatchOperationHandler(
             }
         }
 
-        var requestId = fallbackRequestId;
+        var requestId = string.Empty;
+        var hasExplicitContentId = false;
         if (section.Headers != null &&
             section.Headers.TryGetValue("Content-ID", out var contentIdValues))
         {
@@ -441,18 +469,21 @@ internal sealed partial class ODataBatchOperationHandler(
             if (!string.IsNullOrWhiteSpace(contentId))
             {
                 requestId = contentId;
+                hasExplicitContentId = true;
             }
         }
 
-        return (new ODataBatchRequestItem
-        {
-            Id = requestId,
-            Method = method,
-            Url = url,
-            Headers = headers.Count > 0 ? headers : null,
-            Body = body,
-            AtomicityGroup = atomicityGroup
-        }, null);
+        return (new ParsedMultipartRequest(
+            new ODataBatchRequestItem
+            {
+                Id = requestId,
+                Method = method,
+                Url = url,
+                Headers = headers.Count > 0 ? headers : null,
+                Body = body,
+                AtomicityGroup = atomicityGroup
+            },
+            hasExplicitContentId), null);
     }
 
     private static bool TryValidateBatchOperationCount(int requestCount, out string? error)
@@ -534,19 +565,17 @@ internal sealed partial class ODataBatchOperationHandler(
         ODataBatchResponse response,
         CancellationToken cancellationToken)
     {
-        var requestsById = batchRequest.Requests
-            .GroupBy(static request => request.Id, StringComparer.Ordinal)
-            .ToDictionary(static group => group.Key, static group => group.First(), StringComparer.Ordinal);
+        var requestsById = ODataBatchHandler.BuildRequestQueueById(batchRequest.Requests);
 
         foreach (var responseItem in response.Responses)
         {
+            var request = responseItem.ResolvedRequest ?? ODataBatchHandler.DequeueRequest(requestsById, responseItem.Id);
             if (responseItem.Status < 200 || responseItem.Status >= 300)
             {
                 continue;
             }
 
-            if (!requestsById.TryGetValue(responseItem.Id, out var request) ||
-                !IsMutationMethod(request.Method))
+            if (request is null || !IsMutationMethod(request.Method))
             {
                 continue;
             }
@@ -582,9 +611,7 @@ internal sealed partial class ODataBatchOperationHandler(
         ODataBatchResponse response,
         CancellationToken cancellationToken)
     {
-        var requestsById = batchRequest.Requests
-            .GroupBy(static request => request.Id, StringComparer.Ordinal)
-            .ToDictionary(static group => group.Key, static group => group.First(), StringComparer.Ordinal);
+        var requestsById = ODataBatchHandler.BuildRequestQueueById(batchRequest.Requests);
 
         var mutatedStorageLayers = new HashSet<int>();
         var fallbackMutatedLayers = new HashSet<int>();
@@ -592,13 +619,13 @@ internal sealed partial class ODataBatchOperationHandler(
 
         foreach (var responseItem in response.Responses)
         {
+            var request = responseItem.ResolvedRequest ?? ODataBatchHandler.DequeueRequest(requestsById, responseItem.Id);
             if (responseItem.Status < 200 || responseItem.Status >= 300)
             {
                 continue;
             }
 
-            if (!requestsById.TryGetValue(responseItem.Id, out var request) ||
-                !IsMutationMethod(request.Method))
+            if (request is null || !IsMutationMethod(request.Method))
             {
                 continue;
             }

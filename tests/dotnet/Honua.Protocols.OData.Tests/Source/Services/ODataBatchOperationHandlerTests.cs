@@ -33,7 +33,7 @@ using Honua.TestKit.Helpers;
 namespace Honua.Server.Tests.Features.Protocols.OData.Services;
 
 [Protocol(TestProtocols.ODataV4)]
-public sealed class ODataBatchOperationHandlerTests
+public sealed partial class ODataBatchOperationHandlerTests
 {
     [UnitTest]
     [Operation(Operations.ODataBatch)]

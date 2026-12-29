@@ -136,6 +136,7 @@ internal sealed partial class ODataBatchHandler
         BatchRun run, BatchSegment segment, CancellationToken cancellationToken)
     {
         run.ResolvedRequests.AddRange(segment.Requests);
+        var segmentRequestsById = BuildRequestQueueById(segment.Requests);
         var groupResponses = await ProcessAtomicSegmentAsync(run, segment, cancellationToken);
         var allSucceeded = true;
         foreach (var response in groupResponses)
@@ -144,11 +145,51 @@ internal sealed partial class ODataBatchHandler
             {
                 allSucceeded = false;
             }
-            run.Record(response with { AtomicityGroup = segment.AtomicityGroup });
+
+            run.Record(response with
+            {
+                AtomicityGroup = segment.AtomicityGroup,
+                ResolvedRequest = DequeueRequest(segmentRequestsById, response.Id)
+            });
         }
 
         run.GroupSucceeded[segment.AtomicityGroup!] = allSucceeded;
         return !allSucceeded;
+    }
+
+    internal static Dictionary<string, Queue<ODataBatchRequestItem>> BuildRequestQueueById(
+        ImmutableArray<ODataBatchRequestItem> requests)
+    {
+        var queues = new Dictionary<string, Queue<ODataBatchRequestItem>>(StringComparer.Ordinal);
+        foreach (var request in requests)
+        {
+            if (request.Id is null)
+            {
+                continue;
+            }
+
+            if (!queues.TryGetValue(request.Id, out var queue))
+            {
+                queue = new Queue<ODataBatchRequestItem>();
+                queues[request.Id] = queue;
+            }
+
+            queue.Enqueue(request);
+        }
+
+        return queues;
+    }
+
+    internal static ODataBatchRequestItem? DequeueRequest(
+        Dictionary<string, Queue<ODataBatchRequestItem>> queues,
+        string? requestId)
+    {
+        if (requestId is null || !queues.TryGetValue(requestId, out var queue) || queue.Count == 0)
+        {
+            return null;
+        }
+
+        return queue.Dequeue();
     }
 
     // A group split by other requests is refused whole, before any of its parts run.
@@ -200,7 +241,7 @@ internal sealed partial class ODataBatchHandler
         {
             if (dependencyOrder.ErrorsById.TryGetValue(request.Id, out var dependencyError))
             {
-                run.Record(dependencyError);
+                run.Record(dependencyError with { ResolvedRequest = request });
                 anyFailed = true;
             }
         }
@@ -237,7 +278,10 @@ internal sealed partial class ODataBatchHandler
                 request.Id,
                 400,
                 "InvalidRequest",
-                "Conditional 'if' members in batch requests are not supported.");
+                "Conditional 'if' members in batch requests are not supported.") with
+            {
+                ResolvedRequest = request
+            };
         }
 
         var failedDependency = request.DependsOn?.FirstOrDefault(dependency =>
@@ -250,7 +294,10 @@ internal sealed partial class ODataBatchHandler
                 request.Id,
                 424,
                 "DependencyFailed",
-                $"Request depends on failed request id '{failedDependency}'.");
+                $"Request depends on failed request id '{failedDependency}'.") with
+            {
+                ResolvedRequest = request
+            };
         }
 
         if (!TryResolveContentIdReferences(request, run.ResponsesById, out var resolvedRequest, out var resolutionError))
@@ -260,11 +307,15 @@ internal sealed partial class ODataBatchHandler
                 request.Id,
                 400,
                 "InvalidRequest",
-                resolutionError ?? "Invalid Content-ID reference.");
+                resolutionError ?? "Invalid Content-ID reference.") with
+            {
+                ResolvedRequest = request
+            };
         }
 
         run.ResolvedRequests.Add(resolvedRequest);
-        return await ProcessSingleRequestAsync(run.Context, resolvedRequest, run.BaseUrl, cancellationToken);
+        var response = await ProcessSingleRequestAsync(run.Context, resolvedRequest, run.BaseUrl, cancellationToken);
+        return response with { ResolvedRequest = resolvedRequest };
     }
 
     private static partial class Log
