@@ -574,8 +574,9 @@ class StoreProfileWorkflowTests(unittest.TestCase):
 
     @staticmethod
     def _run_manifest_jit_with_fake_docker(
-            script: str, tags: list[str], failures: int = 2, error: str = 'unexpected status: 429 Too Many Requests'
+            script: str, tags: list[str], refusals: tuple[int, str] = (2, 'unexpected status: 429 Too Many Requests')
     ) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
+        failures, error = refusals
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'scripts/ci').mkdir(parents=True)
@@ -620,11 +621,13 @@ class StoreProfileWorkflowTests(unittest.TestCase):
     def test_nightly_jit_manifest_fails_when_the_registry_keeps_failing(self):
         tags = ['docker.io/honuaio/honua-server:nightly-jit-abc1234-full']
         cases = [('unexpected status: 401 Unauthorized', 1, []),
+                 ('sha256:ab429cd: unexpected status: 401 Unauthorized', 1, []),
+                 ('sha256:ab-429-cd: unexpected status: 401 Unauthorized', 1, []),
                  ('unexpected status: 429 Too Many Requests', 5, ['15', '30', '60', '120'])]
         for error, attempts, waits in cases:
             with self.subTest(error=error):
                 result, calls, delays = self._run_manifest_jit_with_fake_docker(
-                    self._full_manifest_script(), tags, failures=99, error=error)
+                    self._full_manifest_script(), tags, (99, error))
                 self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
                 self.assertIn(error, result.stderr)
                 self.assertEqual((len(calls), delays), (attempts, waits))
@@ -632,7 +635,8 @@ class StoreProfileWorkflowTests(unittest.TestCase):
     def test_nightly_jit_manifest_stops_retrying_when_its_time_budget_is_spent(self):
         script = self._full_manifest_script().replace('retry_budget_seconds=480', 'retry_budget_seconds=20')
         result, calls, delays = self._run_manifest_jit_with_fake_docker(
-            script, ['docker.io/honuaio/honua-server:nightly-jit-abc1234-full'], failures=99)
+            script, ['docker.io/honuaio/honua-server:nightly-jit-abc1234-full'],
+            (99, 'unexpected status: 429 Too Many Requests'))
         self.assertEqual((result.returncode, len(calls), delays), (7, 2, ['15']))
 
     def test_nightly_jit_manifest_batches_by_source_tag_and_retries_429(self):
