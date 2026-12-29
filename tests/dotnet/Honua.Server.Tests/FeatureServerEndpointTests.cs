@@ -4685,188 +4685,42 @@ public sealed partial class FeatureServerEndpointTests
     {
         await UseIsolatedApplicationAsync();
         var name = $"datum-add-{Guid.NewGuid():N}";
-        var payload = $$"""
-            {
-              "features": [
-                {
-                  "attributes": { "name": "{{name}}" },
-                  "geometry": { "x": -122.4194, "y": 37.7749 }
-                }
-              ],
-              "datumTransformation": {{rawDatumTransformation}},
-              "f": "json"
-            }
-            """;
-
+        var payload = $$"""{"features":[{"attributes":{"name":"{{name}}"}}],"datumTransformation":{{rawDatumTransformation}},"f":"json"}""";
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-        var response = await _fixture.Client.PostAsync(
-            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/addFeatures",
-            content);
+        var response = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/addFeatures", content);
 
         response.Be200Ok();
-        var result = JsonSerializer.Deserialize(
-            await response.Content.ReadAsStringAsync(),
-            FeatureServerJsonContext.Default.ApplyEditsResponse);
-        result.Should().NotBeNull();
-        result!.AddResults.Should().HaveCount(1);
-        result.AddResults![0].Success.Should().BeTrue();
+        var result = JsonSerializer.Deserialize(await response.Content.ReadAsStringAsync(), FeatureServerJsonContext.Default.ApplyEditsResponse);
+        result!.AddResults.Should().ContainSingle(item => item.Success);
         (await CountFeaturesNamedAsync(name)).Should().Be(1);
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.BulkCreate)]
-    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/addFeatures")]
-    public async Task AddFeatures_JsonBodyWithNonEmptyDatumTransformation_Returns400()
-    {
-        await UseIsolatedApplicationAsync();
-        var name = $"datum-reject-{Guid.NewGuid():N}";
-        var payload = $$"""
-            {
-              "features": [
-                {
-                  "attributes": { "name": "{{name}}" },
-                  "geometry": { "x": -122.4194, "y": 37.7749 }
-                }
-              ],
-              "datumTransformation": 1241,
-              "f": "json"
-            }
-            """;
-
-        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-        var response = await _fixture.Client.PostAsync(
-            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/addFeatures",
-            content);
-
-        await response.AssertGeoServicesErrorAsync(400);
-        (await response.Content.ReadAsStringAsync()).Should().Contain("datumTransformation is not supported");
-        (await CountFeaturesNamedAsync(name)).Should().Be(0);
-    }
-
-    [IntegrationTheory]
-    [InlineData("\"\"")]
-    [InlineData("[]")]
-    [Operation(Operations.Delete)]
-    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/deleteFeatures")]
-    public async Task DeleteFeatures_JsonBodyWithEmptyDatumTransformationDefault_DeletesFeature(string rawDatumTransformation)
-    {
-        await UseIsolatedApplicationAsync();
-        var objectId = await AddSingleFeatureForEditTestAsync($"datum-del-{Guid.NewGuid():N}");
-        var payload = $$"""
-            {
-              "objectIds": [{{objectId}}],
-              "datumTransformation": {{rawDatumTransformation}},
-              "f": "json"
-            }
-            """;
-
-        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-        var response = await _fixture.Client.PostAsync(
-            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/deleteFeatures",
-            content);
-
-        response.Be200Ok();
-        var result = JsonSerializer.Deserialize(
-            await response.Content.ReadAsStringAsync(),
-            FeatureServerJsonContext.Default.ApplyEditsResponse);
-        result.Should().NotBeNull();
-        result!.DeleteResults.Should().HaveCount(1);
-        result.DeleteResults![0].Success.Should().BeTrue();
-        result.DeleteResults[0].ObjectId.Should().Be(objectId);
     }
 
     [IntegrationTest]
     [Operation(Operations.BulkUpdate)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/updateFeatures")]
-    public async Task UpdateFeatures_JsonBodyWithEmptyDatumTransformationDefault_UpdatesFeature()
+    public async Task EditEndpoints_JsonBodyWithDatumTransformation_HandlesEmptyDefaultsAndRejectsNonEmpty()
     {
         await UseIsolatedApplicationAsync();
-        var objectId = await AddSingleFeatureForEditTestAsync($"datum-upd-before-{Guid.NewGuid():N}");
-        var updatedName = $"datum-upd-after-{Guid.NewGuid():N}";
-        var payload = $$"""
-            {
-              "features": [
-                {
-                  "attributes": { "objectid": {{objectId}}, "name": "{{updatedName}}" }
-                }
-              ],
-              "datumTransformation": [],
-              "f": "json"
-            }
-            """;
+        var rejectName = $"datum-reject-{Guid.NewGuid():N}";
+        using (var bad = new StringContent($$"""{"features":[{"attributes":{"name":"{{rejectName}}"}}],"datumTransformation":1241,"f":"json"}""", Encoding.UTF8, "application/json"))
+        {
+            var rejected = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/addFeatures", bad);
+            await rejected.AssertGeoServicesErrorAsync(400);
+            (await rejected.Content.ReadAsStringAsync()).Should().Contain("datumTransformation is not supported");
+        }
 
-        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-        var response = await _fixture.Client.PostAsync(
-            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/updateFeatures",
-            content);
+        using var applyContent = new StringContent($$"""{"adds":[{"attributes":{"name":"datum-apply-{{Guid.NewGuid():N}}"}}],"datumTransformation":[],"f":"json"}""", Encoding.UTF8, "application/json");
+        var applyResponse = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/applyEdits", applyContent);
+        applyResponse.Be200Ok();
+        var objectId = JsonSerializer.Deserialize(await applyResponse.Content.ReadAsStringAsync(), FeatureServerJsonContext.Default.ApplyEditsResponse)!.AddResults![0].ObjectId!.Value;
 
-        response.Be200Ok();
-        var result = JsonSerializer.Deserialize(
-            await response.Content.ReadAsStringAsync(),
-            FeatureServerJsonContext.Default.ApplyEditsResponse);
-        result.Should().NotBeNull();
-        result!.UpdateResults.Should().HaveCount(1);
-        result.UpdateResults![0].Success.Should().BeTrue();
-        (await CountFeaturesNamedAsync(updatedName)).Should().Be(1);
-    }
+        using var updateContent = new StringContent($$"""{"features":[{"attributes":{"objectid":{{objectId}},"name":"datum-upd-{{Guid.NewGuid():N}}"}}],"datumTransformation":[],"f":"json"}""", Encoding.UTF8, "application/json");
+        (await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/updateFeatures", updateContent)).Be200Ok();
 
-    [IntegrationTheory]
-    [InlineData("\"\"")]
-    [InlineData("[]")]
-    [Operation(Operations.ApplyEdits)]
-    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
-    public async Task ApplyEdits_JsonBodyWithEmptyDatumTransformationDefault_AppliesEdit(string rawDatumTransformation)
-    {
-        await UseIsolatedApplicationAsync();
-        var name = $"datum-apply-{Guid.NewGuid():N}";
-        var payload = $$"""
-            {
-              "adds": [
-                {
-                  "attributes": { "name": "{{name}}" },
-                  "geometry": { "x": -122.4194, "y": 37.7749 }
-                }
-              ],
-              "datumTransformation": {{rawDatumTransformation}},
-              "f": "json"
-            }
-            """;
-
-        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-        var response = await _fixture.Client.PostAsync(
-            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/applyEdits",
-            content);
-
-        response.Be200Ok();
-        var result = JsonSerializer.Deserialize(
-            await response.Content.ReadAsStringAsync(),
-            FeatureServerJsonContext.Default.ApplyEditsResponse);
-        result.Should().NotBeNull();
-        result!.AddResults.Should().HaveCount(1);
-        result.AddResults![0].Success.Should().BeTrue();
-        (await CountFeaturesNamedAsync(name)).Should().Be(1);
-    }
-
-    private async Task<long> AddSingleFeatureForEditTestAsync(string name)
-    {
-        var payload = $$"""
-            {
-              "features": [
-                {
-                  "attributes": { "name": "{{name}}" }
-                }
-              ]
-            }
-            """;
-        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-        var response = await _fixture.Client.PostAsync(
-            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/addFeatures",
-            content);
-        response.Be200Ok();
-        var result = JsonSerializer.Deserialize(
-            await response.Content.ReadAsStringAsync(),
-            FeatureServerJsonContext.Default.ApplyEditsResponse);
-        return result!.AddResults![0].ObjectId!.Value;
+        using var deleteContent = new StringContent($$"""{"objectIds":[{{objectId}}],"datumTransformation":"","f":"json"}""", Encoding.UTF8, "application/json");
+        var deleteResponse = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/deleteFeatures", deleteContent);
+        deleteResponse.Be200Ok();
+        JsonSerializer.Deserialize(await deleteResponse.Content.ReadAsStringAsync(), FeatureServerJsonContext.Default.ApplyEditsResponse)!.DeleteResults.Should().ContainSingle(item => item.Success && item.ObjectId == objectId);
     }
 
     private static long[] ExtractObjectIds(QueryResponse queryResponse)

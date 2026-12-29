@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Frozen;
-using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Configuration;
@@ -33,14 +31,6 @@ namespace Honua.Protocols.GeoServices.FeatureServer;
 internal static partial class FeatureServerEndpoints
 {
     private const string InvalidServiceApplyEditsJsonMessage = "Request body contains invalid JSON.";
-
-    private const int FilteredDeleteMaxAttempts = 5;
-
-    private static readonly FrozenSet<string> DeleteFeaturesAllowedBodyParameters =
-        AllowedQueryParameters.DeleteFeatures
-            .Concat(AllowedQueryParameters.ApplyEdits)
-            .Append("deletes")
-            .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private static async Task<IResult> HandleApplyEdits(
         string serviceId,
@@ -388,7 +378,16 @@ internal static partial class FeatureServerEndpoints
         {
             var run = await RunFilteredDeleteWithRetriesAsync(
                 context,
-                new FilteredDeleteRun(serviceId, layerId, request, prepared!, editLimits, receipt, reservationState),
+                new FilteredDeleteRun
+                {
+                    ServiceId = serviceId,
+                    LayerId = layerId,
+                    Request = request,
+                    Prepared = prepared!,
+                    EditLimits = editLimits,
+                    Receipt = receipt,
+                    ReservationState = reservationState,
+                },
                 cancellationToken).ConfigureAwait(false);
 
             if (idempotencyStore is not null &&
@@ -412,175 +411,6 @@ internal static partial class FeatureServerEndpoints
                 await idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
             }
         }
-    }
-
-    private sealed class FilteredDeleteReservationState
-    {
-        public bool MayHaveCommitted { get; set; }
-    }
-
-    private sealed record FilteredDeleteRun(
-        string ServiceId,
-        int LayerId,
-        ApplyEditsRequest Request,
-        PreparedFilteredDeleteQuery Prepared,
-        EditLimits EditLimits,
-        EditReceipt? Receipt,
-        FilteredDeleteReservationState ReservationState);
-
-    private readonly record struct FilteredDeleteRunOutcome(
-        IResult Result,
-        ApplyEditsResponse? CommittedResponse = null);
-
-    private static async Task<FilteredDeleteRunOutcome> RunFilteredDeleteWithRetriesAsync(
-        HttpContext context,
-        FilteredDeleteRun run,
-        CancellationToken cancellationToken)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            var queryResult = await run.Prepared.FindMatchesAsync(cancellationToken).ConfigureAwait(false);
-            if (queryResult.HasMoreResults)
-            {
-                var tooManyError = StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    "deleteFeatures filter matched more features than the configured query limit.",
-                    ["Narrow the where or geometry filter, or delete by explicit objectIds."]);
-                return new FilteredDeleteRunOutcome(tooManyError);
-            }
-
-            if (queryResult.Items.Length == 0)
-            {
-                var emptyResponse = CreateEmptyDeleteResponse(context);
-                return new FilteredDeleteRunOutcome(
-                    Results.Json(emptyResponse, FeatureServerJsonContext.Default.ApplyEditsResponse, contentType: "application/json"),
-                    CommittedResponse: emptyResponse);
-            }
-
-            var (ids, preconditions) = BuildFilteredDeleteTargets(queryResult.Items, run.Prepared);
-            run.Request.Deletes = ids;
-            run.Request.Preconditions = preconditions;
-            ApplyStandaloneEditDefaults(run.Request);
-
-            run.ReservationState.MayHaveCommitted = true;
-            var outcome = await ExecuteFilteredDeleteAttemptAsync(
-                context,
-                new FilteredDeleteAttempt(run.ServiceId, run.LayerId, run.Request, run.EditLimits, run.Receipt, !run.Prepared.Versioned),
-                cancellationToken).ConfigureAwait(false);
-            run.ReservationState.MayHaveCommitted = outcome.MayHaveCommitted;
-            if (!outcome.Conflicted)
-            {
-                var committed = outcome.Result is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> { Value: { } response } &&
-                    HasCommittedEditResult(response)
-                    ? response
-                    : null;
-                return new FilteredDeleteRunOutcome(outcome.Result, committed);
-            }
-
-            if (attempt >= FilteredDeleteMaxAttempts)
-            {
-                var conflict = StandardErrorHelpers.CreateConflict(
-                    context,
-                    "Features matching the deleteFeatures filter kept changing during the delete. Retry the request.");
-                return new FilteredDeleteRunOutcome(conflict);
-            }
-        }
-    }
-
-    private static ApplyEditsResponse CreateEmptyDeleteResponse(HttpContext context)
-        => new()
-        {
-            AddResults = [],
-            UpdateResults = [],
-            DeleteResults = [],
-            Success = true,
-            EditMoment = ResolveEditMoment(context)
-        };
-
-    private sealed record FilteredDeleteAttempt(
-        string ServiceId,
-        int LayerId,
-        ApplyEditsRequest Request,
-        EditLimits EditLimits,
-        EditReceipt? Receipt,
-        bool EnforceStateTokens);
-
-    private readonly record struct FilteredDeleteAttemptOutcome(
-        IResult Result,
-        bool Conflicted,
-        bool MayHaveCommitted);
-
-    private static (object[] Ids, ImmutableArray<FeatureEditPrecondition> Preconditions) BuildFilteredDeleteTargets(
-        ImmutableArray<Feature> items,
-        PreparedFilteredDeleteQuery prepared)
-    {
-        var ids = new object[items.Length];
-        var preconditions = prepared.Versioned
-            ? null
-            : ImmutableArray.CreateBuilder<FeatureEditPrecondition>(items.Length);
-
-        for (var i = 0; i < items.Length; i++)
-        {
-            var feature = items[i];
-            var objectIdValue = GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, prepared.ObjectIdFieldName);
-            ids[i] = objectIdValue;
-            if (preconditions is not null)
-            {
-                preconditions.Add(new FeatureEditPrecondition
-                {
-                    ObjectId = FeatureServerValueParser.TryConvertToLong(objectIdValue, out var publicObjectId)
-                        ? publicObjectId
-                        : feature.Id,
-                    ExpectedStateToken = FeatureStateToken.FromReadSnapshot(feature)
-                });
-            }
-        }
-
-        return (ids, preconditions is null ? default : preconditions.MoveToImmutable());
-    }
-
-    private static async Task<FilteredDeleteAttemptOutcome> ExecuteFilteredDeleteAttemptAsync(
-        HttpContext context,
-        FilteredDeleteAttempt attempt,
-        CancellationToken cancellationToken)
-    {
-        IResult result;
-        if (attempt.Request.Deletes!.Length > DeleteBatchSize(attempt.EditLimits))
-        {
-            var call = new DeleteFeaturesCall
-            {
-                ServiceId = attempt.ServiceId,
-                LayerId = attempt.LayerId,
-                Request = attempt.Request,
-                EditLimits = attempt.EditLimits,
-                IdsFromFilter = true,
-            };
-            result = await DeleteInSharedBatchesAsync(context, call, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            var editsHandler = ResolveEditsHandler(context);
-            result = await editsHandler.HandleApplyEditsAsync(
-                attempt.ServiceId,
-                attempt.LayerId,
-                attempt.Request,
-                attempt.EditLimits,
-                new ApplyEditsIdempotencyChoice(null) { WriteOutcome = new EditWriteOutcome { Receipt = attempt.Receipt } },
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-
-        if (result is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> { Value: { } response })
-        {
-            var mayHaveCommitted = HasCommittedEditResult(response) || HasCommitOutcomeUnknown(response);
-            var conflicted = attempt.EnforceStateTokens &&
-                !response.Success &&
-                !mayHaveCommitted &&
-                response.DeleteResults?.Any(static r => IsCandidateChanged(r.Error?.Code)) == true;
-            return new FilteredDeleteAttemptOutcome(result, conflicted, mayHaveCommitted);
-        }
-
-        var statusCode = ResolveLayerResultStatusCode(result);
-        return new FilteredDeleteAttemptOutcome(result, Conflicted: false, MayHaveCommitted: statusCode is not (>= 400 and < 500));
     }
 
     private static Dictionary<string, StringValues> MergeDeleteFilterValues(
@@ -611,10 +441,11 @@ internal static partial class FeatureServerEndpoints
         IFeatureReader Reader,
         int StorageLayerId,
         FeatureQuery Query,
-        string ObjectIdFieldName,
-        bool Versioned)
+        string ObjectIdFieldName)
     {
         internal required MetadataV2Layer Publication { get; init; }
+
+        internal DeleteRowGuard RowGuard { get; init; }
 
         internal async Task<QueryResult<Feature>> FindMatchesAsync(CancellationToken cancellationToken)
         {
@@ -766,7 +597,12 @@ internal static partial class FeatureServerEndpoints
             ? narrowed.Query with { Where = null, SqlFilter = null, EnforcedSqlFilter = narrowed.Query.SqlFilter }
             : narrowed.Query;
 
-        return (new PreparedFilteredDeleteQuery(featureReader!, storageLayerId.Value, queryToRun, objectIdFieldName, versioned) { Publication = publication }, null);
+        var rowGuard = versioned ? DeleteRowGuard.VersionManaged : DeleteRowGuard.StateToken;
+        return (new PreparedFilteredDeleteQuery(featureReader!, storageLayerId.Value, queryToRun, objectIdFieldName)
+        {
+            Publication = publication,
+            RowGuard = rowGuard,
+        }, null);
     }
 
     private static async Task<(IFeatureReader? Reader, bool IsExternalSource, IResult? Error)> ResolveDeleteReaderAsync(
@@ -1986,23 +1822,9 @@ internal static partial class FeatureServerEndpoints
     {
         if (request.HasFormContentType)
         {
-            var form = await request.ReadFormAsync(cancellationToken);
-            var values = form.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
-            if (!TryValidateAllowedParameters(values, queryValidator, DeleteFeaturesAllowedBodyParameters, out var bodyParameterError))
-            {
-                return (null, null, bodyParameterError ?? "Invalid request parameter.", null);
-            }
-
-            var parsed = TryParseDeleteFeaturesRequestFromValues(values);
-            return (parsed.Request, ExtractDeleteFilterParameters(values), parsed.Error, null);
+            return await TryReadDeleteFeaturesFormAsync(request, queryValidator, cancellationToken);
         }
 
-        // A deleteFeatures request may carry no body at all when every selection
-        // parameter (objectIds/where/geometry) is supplied in the query string. GSR
-        // clients commonly POST these as a bodyless request, which arrives with no
-        // Content-Length (null) and no Content-Type. Treat an absent/empty body as an
-        // empty request so the query-string filter can drive row selection, rather than
-        // rejecting it as an unsupported media type.
         if (request.ContentLength is null or 0 && string.IsNullOrEmpty(request.ContentType))
         {
             return (new ApplyEditsRequest(), null, null, null);
@@ -2010,56 +1832,10 @@ internal static partial class FeatureServerEndpoints
 
         if (!TryValidateRequestContentType(request, out var receivedContentType))
         {
-            return (null, null, null, ValidationErrorHelpers.CreateUnsupportedMediaType(
-                request.HttpContext,
-                receivedContentType ?? "(missing)",
-                new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    "application/json",
-                    "application/*+json",
-                    "application/x-www-form-urlencoded",
-                    "multipart/form-data"
-                }));
+            return (null, null, null, CreateDeleteUnsupportedMediaTypeResult(request, receivedContentType));
         }
 
-        try
-        {
-            using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: cancellationToken);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return (null, null, "Invalid JSON payload.", null);
-            }
-
-            var jsonParameterError = ValidateDeleteFeaturesJsonParameters(document.RootElement, queryValidator);
-            if (jsonParameterError is not null)
-            {
-                return (null, null, jsonParameterError, null);
-            }
-
-            var parsed = TryParseDeleteFeaturesRequestFromJson(document.RootElement);
-            return (parsed.Request, ExtractDeleteFilterParametersFromJson(document.RootElement), parsed.Error, null);
-        }
-        catch (JsonException)
-        {
-            return (null, null, "Invalid JSON payload.", null);
-        }
-    }
-
-    private static string? ValidateDeleteFeaturesJsonParameters(JsonElement root, ICommonQueryValidator queryValidator)
-    {
-        var keys = new List<string>();
-        foreach (var property in root.EnumerateObject())
-        {
-            if (!property.Name.Equals("callback", StringComparison.OrdinalIgnoreCase))
-            {
-                keys.Add(property.Name);
-            }
-        }
-
-        return QueryParameterValidationHelpers.GetValidationError(
-            queryValidator,
-            keys.ToArray(),
-            DeleteFeaturesAllowedBodyParameters);
+        return await TryReadDeleteFeaturesJsonAsync(request, queryValidator, cancellationToken);
     }
 
     private static Dictionary<string, StringValues>? ExtractDeleteFilterParameters(
