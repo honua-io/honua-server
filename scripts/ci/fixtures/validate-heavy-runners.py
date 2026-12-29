@@ -41,10 +41,9 @@ PINNED_JOBS = {
 }
 
 
-# Forks never reach self-hosted compute; PR Gate Server.Tests shards split
-# 60/40 onto optional HONUA_PR_OVERFLOW_RUNNER when configured (falling through
-# to HONUA_HEAVY_RUNNER), while held shards stay on HONUA_HEAVY_RUNNER so they
-# can consume pr-gate's local host build outputs.
+# Forks never reach self-hosted compute; PR Gate shards keep <= 8-shard lanes
+# 100% on HONUA_HEAVY_RUNNER and split > 8-shard lanes 80/20 onto optional
+# HONUA_PR_OVERFLOW_RUNNER (falling through to HONUA_HEAVY_RUNNER).
 FORK_GUARD_ONLY = (
     " && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)"
     " && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository)"
@@ -58,7 +57,6 @@ HEAVY_SHARD_RUNNER = (
     + " && (matrix.runner_pool == 'overflow' && vars.HONUA_PR_OVERFLOW_RUNNER && fromJSON(vars.HONUA_PR_OVERFLOW_RUNNER)"
     + " || vars.HONUA_HEAVY_RUNNER && fromJSON(vars.HONUA_HEAVY_RUNNER))"
 )
-HELD_SHARD_RUNNER = "vars.HONUA_HEAVY_RUNNER && matrix.heavy" + FORK_GUARD
 
 
 # GitHub's contains() and format() for the node expression probes.
@@ -518,7 +516,7 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, need
                          ["affected-shards-select", "pr-gate", "server-test-producer", "flake-quarantine"])
         self.assertEqual(
             self.jobs["affected-shard-held"]["runs-on"],
-            "${{ needs.pr-gate.outputs.heavy_ready == 'true' && " + HELD_SHARD_RUNNER + " || 'ubuntu-latest' }}",
+            "${{ needs.pr-gate.outputs.heavy_ready == 'true' && " + HEAVY_SHARD_RUNNER + " || 'ubuntu-latest' }}",
         )
 
     def test_only_proven_same_repo_marked_shards_use_build_host_pools(self):
@@ -544,7 +542,7 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, need
                     "overflow": json.dumps(overflow_pool) if overflow_cfg else "",
                 }
                 if ready == "true" and not fork and marked is True:
-                    if job == "affected-shard" and pool_name == "overflow" and overflow_cfg:
+                    if pool_name == "overflow" and overflow_cfg:
                         expected = overflow_pool
                     elif heavy_cfg:
                         expected = heavy_pool

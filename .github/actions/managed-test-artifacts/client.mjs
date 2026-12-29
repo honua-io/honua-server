@@ -287,7 +287,8 @@ export async function run(options, deps = {}) {
   const env = {...process.env, ...deps.env};
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
-  const deadline = now() + 600000;
+  const transportBudgetMs = options.mode === 'publish' ? 1200000 : 600000;
+  const deadline = now() + transportBudgetMs;
   const remaining = cap => Math.max(1, Math.min(cap, deadline - now()));
   const actualRunner = deps.runner ?? ((file, args, extra = {}, timeout) => boundedRunner(file, args, {
     cwd: root, env: {...env, ...extra}, timeout

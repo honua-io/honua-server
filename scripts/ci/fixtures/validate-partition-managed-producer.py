@@ -119,6 +119,30 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual([], partition.local_only_projects(req(
             projects=projects, matrix_result={'skip': True, 'shards': ['Held 0']}, config=config,
             heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True)))
+        # <= 8 held shards stay 100% on heavy even when overflow is configured.
+        self.assertEqual(sorted(projects), partition.local_only_projects(req(
+            projects=projects, matrix_result=matrix_result, config=config,
+            heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True,
+            overflow_runner_configured=True)))
+
+    def test_local_only_projects_excludes_overflow_consumers_for_large_lanes(self):
+        # > 8 held shards split 80/20 overflow/heavy; only projects whose consumers
+        # are all heavy (indices 4 and 9) remain local-only when overflow is configured.
+        ten_config = {'pr_heavy_placement': {'heavy_slowdown': 2.0}, 'shards': [
+            {'name': f'Held {i}', 'csproj': f'tests/dotnet/Honua.H{i}.Tests/Honua.H{i}.Tests.csproj', 'dispatch_rank': float(10 - i)}
+            for i in range(10)
+        ]}
+        ten_projects = [s['csproj'] for s in ten_config['shards']]
+        ten_result = {'skip': False, 'shards': [s['name'] for s in ten_config['shards']]}
+        req = partition.LocalOnlyRequest
+        self.assertEqual(sorted([ten_projects[4], ten_projects[9]]), partition.local_only_projects(req(
+            projects=ten_projects, matrix_result=ten_result, config=ten_config,
+            heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True,
+            overflow_runner_configured=True)))
+        self.assertEqual(sorted(ten_projects), partition.local_only_projects(req(
+            projects=ten_projects, matrix_result=ten_result, config=ten_config,
+            heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True,
+            overflow_runner_configured=False)))
 
 
     def test_singleton_and_real_selection_match_emitted_heavy_placement(self):
