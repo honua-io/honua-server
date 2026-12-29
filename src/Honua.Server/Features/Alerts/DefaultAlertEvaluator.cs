@@ -98,7 +98,9 @@ internal sealed partial class DefaultAlertEvaluator(ILogger<DefaultAlertEvaluato
                     if (elapsedSeconds >= dwellSeconds && CanEmit(rule.CooldownSeconds, lastAlertAt, evaluatedAt))
                     {
                         var durationMs = NonNegativeDuration(evaluatedAt, enteredAt!.Value);
-                        var status = lastAlertAt.HasValue ? AlertIncidentStatus.Ongoing : AlertIncidentStatus.Started;
+                        var status = lastAlertAt.HasValue && lastAlertAt.Value >= enteredAt!.Value
+                            ? AlertIncidentStatus.Ongoing
+                            : AlertIncidentStatus.Started;
                         generatedEvent = CreateEvent(change, rule, OccurredAt(change), "dwell", feature, zone,
                             OccurrenceToken(change), status, durationMs);
                     }
