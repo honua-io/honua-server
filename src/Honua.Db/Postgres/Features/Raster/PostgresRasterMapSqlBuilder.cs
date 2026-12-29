@@ -103,21 +103,20 @@ internal static class PostgresRasterMapSqlBuilder
 
     private static string FormatEncodedRasterExpression(string formatName, IReadOnlyList<StretchBounds>? stretchBounds)
     {
-        var selected = formatName switch
-        {
-            "PNG" => PostgresRasterStore.SelectDisplayBands("rast", RecordedAlphaSql.For("filtered", "TRUE").FourthBand),
-            "JPEG" => PostgresRasterStore.SelectDisplayBands("rast", RecordedAlphaSql.None.FourthBand),
-            _ => null
-        };
-        if (selected is null)
+        if (formatName is not ("PNG" or "JPEG"))
         {
             return "rast";
         }
 
         var format = formatName == "PNG" ? RasterFormat.PNG : RasterFormat.JPEG;
+        var alpha = format == RasterFormat.PNG ? RecordedAlphaSql.For("filtered", "TRUE").FourthBand : RecordedAlphaSql.None.FourthBand;
+        var selected = PostgresRasterStore.SelectDisplayBands("rast", alpha);
         return stretchBounds is { Count: > 0 }
             ? PostgresRasterStore.BuildStretchedDisplayExpression(selected, stretchBounds, format)
-            : selected;
+            : $"(WITH map_display AS MATERIALIZED (SELECT {selected} AS rast) SELECT CASE ST_NumBands(map_display.rast) "
+                + $"WHEN 1 THEN {PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", 1, format)} "
+                + $"WHEN 2 THEN {PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", 2, format)} "
+                + $"ELSE {PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", DefaultDisplayStretch.ColorBands, format)} END FROM map_display)";
     }
 
     // The window CTEs read the rows of `filtered`: each raster's header and the blocks it needs.
