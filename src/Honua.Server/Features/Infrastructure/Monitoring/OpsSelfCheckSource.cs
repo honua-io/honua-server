@@ -37,7 +37,7 @@ internal sealed record OpsSelfCheckEnvironment(ManagedKeyRingProtection? Ring, s
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
 }
 
-internal sealed class OpsSelfCheckSource(
+internal sealed partial class OpsSelfCheckSource(
     IHttpClientFactory clients,
     Func<CancellationToken, Task<IReadOnlyList<OidcProviderRegistration>>> providers,
     OpsSelfCheckEnvironment environment) : IOpsSelfCheckSource
@@ -53,17 +53,34 @@ internal sealed class OpsSelfCheckSource(
     {
         var ring = environment.Ring ?? throw new InvalidOperationException("Key-ring protection is not configured.");
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(RequestTimeout);
+        budget.CancelAfter(environment.RequestTimeout ?? RequestTimeout);
         try
         {
             await ring.VerifyKeyAsync(budget.Token).ConfigureAwait(false);
             return true;
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogManagedKeyFailure("timeout");
+            return false;
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
+            LogManagedKeyFailure(OpsSelfChecks.DescribeFailure(ex));
             return false;
         }
     }
+
+    private void LogManagedKeyFailure(string failureClass)
+    {
+        if (environment.Logger is { } logger)
+        {
+            ManagedKeyHealthCheckFailed(logger, "key-ring", failureClass);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Scheduled health check {Component} could not finish ({FailureClass})")]
+    private static partial void ManagedKeyHealthCheckFailed(ILogger logger, string component, string failureClass);
 
     public string CurrentVersion => environment.CurrentVersion;
     public bool MonitorsAlertSubscription => environment.AlertSubscription is not null;
