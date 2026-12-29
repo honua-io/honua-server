@@ -510,11 +510,7 @@ internal static class ODataUtilityService
         var contentType = GetODataContentType(context.Request, format);
         if (crudResult.Data is Dictionary<string, object?> dictionary)
         {
-            return Results.Json(
-                dictionary,
-                ODataJsonContext.Default.DictionaryStringObject,
-                contentType: contentType,
-                statusCode: crudResult.StatusCode);
+            return ODataJsonResponseWriter.CreateDictionaryResult(context, dictionary, (format, crudResult.StatusCode));
         }
 
         if (crudResult.Data is null)

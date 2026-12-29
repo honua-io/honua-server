@@ -93,8 +93,7 @@ internal sealed partial class ODataAdvancedQueryHandler(
 
             ODataUtilityService.SetODataHeaders(context);
             HonuaTelemetry.SetSuccess(activity, result.Value.Length);
-            return Results.Json(result, ODataJsonContext.Default.ODataAggregationResult,
-                contentType: ODataUtilityService.GetODataContentType(context.Request, format));
+            return ODataJsonResponseWriter.CreateAggregationResult(context, result, format);
         }
         catch (OperationCanceledException)
             when (ODataUtilityService.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
@@ -254,8 +253,7 @@ internal sealed partial class ODataAdvancedQueryHandler(
 
             ODataCrsUtilities.SetFeatureResponseHeaders(context, layerValidation.Resource!.ReadSrid() ?? 4326);
             HonuaTelemetry.SetSuccess(activity, result.Value.Length);
-            return Results.Json(result, ODataJsonContext.Default.ODataSearchResult,
-                contentType: ODataUtilityService.GetODataContentType(context.Request, format));
+            return ODataJsonResponseWriter.CreateSearchResult(context, result, format);
         }
         catch (OperationCanceledException)
             when (ODataUtilityService.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)

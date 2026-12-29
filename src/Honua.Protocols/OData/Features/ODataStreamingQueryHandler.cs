@@ -303,8 +303,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                 }
 
                 ODataUtilityService.SetODataHeaders(context);
-                return Results.Json(result, ODataJsonContext.Default.ODataAggregationResult,
-                    contentType: ODataUtilityService.GetODataContentType(context.Request, format));
+                return ODataJsonResponseWriter.CreateAggregationResult(context, result, format);
             }
 
             if (!string.IsNullOrWhiteSpace(search))
@@ -370,8 +369,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                 }
 
                 ODataCrsUtilities.SetFeatureResponseHeaders(context, searchLayerValidation.Resource!.ReadSrid() ?? 4326);
-                return Results.Json(result, ODataJsonContext.Default.ODataSearchResult,
-                    contentType: ODataUtilityService.GetODataContentType(context.Request, format));
+                return ODataJsonResponseWriter.CreateSearchResult(context, result, format);
             }
 
             if (!layerId.HasValue)
