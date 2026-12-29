@@ -5,6 +5,11 @@ using Honua.Core.Features.Attachments.Domain;
 
 namespace Honua.Db.Postgres.Features.Attachments;
 
+internal sealed record ImportedAttachmentRemap(
+    int LayerId,
+    string ImportSource,
+    IReadOnlyDictionary<long, long> SourceObjectIds);
+
 internal interface IImportedAttachmentStore
 {
     Task<bool> HasLegacyAttachmentsAsync(int layerId, CancellationToken cancellationToken);
@@ -17,7 +22,6 @@ internal interface IImportedAttachmentStore
     Task<bool> CompleteImportAsync(int layerId, Guid generation, CancellationToken cancellationToken);
 
     Task RemapImportedAttachmentsAsync(
-        int layerId,
-        IReadOnlyDictionary<long, long> sourceObjectIds,
+        ImportedAttachmentRemap remap,
         CancellationToken cancellationToken);
 }

@@ -578,18 +578,20 @@ public sealed class GeoservicesLayerPublicationServiceTests
 
         public int? LayerId { get; private set; }
 
+        public string? ImportSource { get; private set; }
+
         public IReadOnlyDictionary<long, long>? SourceObjectIds { get; private set; }
 
         public Exception? Failure { get; init; }
 
         public Task RemapImportedAttachmentsAsync(
-            int layerId,
-            IReadOnlyDictionary<long, long> sourceObjectIds,
+            ImportedAttachmentRemap remap,
             CancellationToken cancellationToken)
         {
             Calls++;
-            LayerId = layerId;
-            SourceObjectIds = sourceObjectIds;
+            LayerId = remap.LayerId;
+            ImportSource = remap.ImportSource;
+            SourceObjectIds = remap.SourceObjectIds;
             return Failure is null ? Task.CompletedTask : Task.FromException(Failure);
         }
 

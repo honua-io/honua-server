@@ -137,20 +137,17 @@ internal sealed partial class PostgresAttachmentStore
     }
 
     public async Task RemapImportedAttachmentsAsync(
-        int layerId,
-        IReadOnlyDictionary<long, long> sourceObjectIds,
+        ImportedAttachmentRemap remap,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(sourceObjectIds);
-        if (sourceObjectIds.Count == 0)
-        {
-            return;
-        }
+        ArgumentNullException.ThrowIfNull(remap);
+        ArgumentNullException.ThrowIfNull(remap.SourceObjectIds);
+        ArgumentException.ThrowIfNullOrWhiteSpace(remap.ImportSource);
 
-        var parents = new long[sourceObjectIds.Count];
-        var targets = new long[sourceObjectIds.Count];
+        var parents = new long[remap.SourceObjectIds.Count];
+        var targets = new long[remap.SourceObjectIds.Count];
         var index = 0;
-        foreach (var pair in sourceObjectIds)
+        foreach (var pair in remap.SourceObjectIds)
         {
             parents[index] = pair.Key;
             targets[index] = pair.Value;
@@ -162,25 +159,26 @@ internal sealed partial class PostgresAttachmentStore
         var tables = await ResolveTablesAsync(connection, transaction, true, cancellationToken).ConfigureAwait(false);
         await using (var lease = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", connection, transaction))
         {
-            lease.Parameters.AddWithValue($"honua.attachment-import:{tables.Attachments}:{layerId}");
+            lease.Parameters.AddWithValue($"honua.attachment-import:{tables.Attachments}:{remap.LayerId}");
             await lease.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        await using (var remap = new NpgsqlCommand($"""
+        await using (var update = new NpgsqlCommand($"""
             UPDATE {tables.Attachments} AS attachment
             SET feature_id = mapped.target_id
-            FROM unnest($2::bigint[], $3::bigint[]) AS mapped(parent_id, target_id)
+            FROM unnest($3::bigint[], $4::bigint[]) AS mapped(parent_id, target_id)
             WHERE attachment.layer_id = $1
+              AND attachment.import_source = $2
               AND attachment.import_parent_id = mapped.parent_id
               AND attachment.feature_id IS DISTINCT FROM mapped.target_id
             """, connection, transaction))
         {
-            AddLayerAndObjectIdMap(remap, layerId, parents, targets);
-            await remap.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            AddRemapParameters(update, remap, new ObjectIdMapArrays(parents, targets));
+            await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        // A parent that was not loaded in the replacement still carries its pre-swap feature id.
-        // Leave every removed parent's attachments off live features so deleted ids stay clean.
+        // A parent omitted from the replacement or belonging to another import source still carries
+        // its pre-swap feature id. Detach those rows so reused ids never inherit stale attachments.
         await using (var detach = new NpgsqlCommand($"""
             UPDATE {tables.Attachments} AS attachment
             SET feature_id = -attachment.id
@@ -189,23 +187,27 @@ internal sealed partial class PostgresAttachmentStore
               AND attachment.feature_id > 0
               AND NOT EXISTS (
                   SELECT 1
-                  FROM unnest($3::bigint[], $2::bigint[]) AS mapped(parent_id, target_id)
-                  WHERE mapped.parent_id = attachment.import_parent_id
+                  FROM unnest($3::bigint[], $4::bigint[]) AS mapped(parent_id, target_id)
+                  WHERE attachment.import_source = $2
+                    AND mapped.parent_id = attachment.import_parent_id
                     AND mapped.target_id = attachment.feature_id)
             """, connection, transaction))
         {
-            AddLayerAndObjectIdMap(detach, layerId, targets, parents);
+            AddRemapParameters(detach, remap, new ObjectIdMapArrays(parents, targets));
             await detach.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static void AddLayerAndObjectIdMap(NpgsqlCommand command, int layerId, long[] first, long[] second)
+    private readonly record struct ObjectIdMapArrays(long[] Parents, long[] Targets);
+
+    private static void AddRemapParameters(NpgsqlCommand command, ImportedAttachmentRemap remap, ObjectIdMapArrays map)
     {
-        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = layerId });
-        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint, Value = first });
-        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint, Value = second });
+        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = remap.LayerId });
+        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = remap.ImportSource });
+        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint, Value = map.Parents });
+        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint, Value = map.Targets });
     }
 
     public async Task<bool> CompleteImportAsync(int layerId, Guid generation, CancellationToken cancellationToken)
