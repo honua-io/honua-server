@@ -201,7 +201,7 @@ internal sealed partial class StreamingFileImportService
                 SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(fileStream, _limits, cancellationToken),
                 SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(fileStream, delimiterOverride: null, diagnostics: null, LimitedCsvOptions(request.CsvOptions), cancellationToken),
                 SupportedFileFormat.FlatGeobuf => FlatGeobufFormatReader.ReadStreamingAsync(fileStream, _limits, cancellationToken),
-                SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(shapefileScratch!, cancellationToken),
+                SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(shapefileScratch!, detectedSrid, cancellationToken),
                 SupportedFileFormat.GeoPackage => ReadGeoPackageLayerAsync(
                     geoPackageScratch!.FilePath,
                     previewGeoPackageLayer ?? throw new InvalidOperationException("GeoPackage preview layer was not prepared."),

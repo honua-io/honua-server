@@ -18,6 +18,7 @@ internal sealed partial class StreamingFileImportService
         public CsvGeometryDiagnostics? CsvDiagnostics { get; init; }
         public WktGeometryDiagnostics? WktDiagnostics { get; init; }
         public ShapefileScratch? Shapefile { get; init; }
+        public int? SourceSrid { get; init; }
         public string? FileGdbPath { get; init; }
     }
 
@@ -39,7 +40,7 @@ internal sealed partial class StreamingFileImportService
             SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
             SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(context.Source, delimiterOverride: null, context.CsvDiagnostics, CsvOptionsFor(context.Request), cancellationToken),
             SupportedFileFormat.FlatGeobuf => FlatGeobufFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
-            SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(context.Shapefile!, cancellationToken),
+            SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(context.Shapefile!, context.SourceSrid, cancellationToken),
             SupportedFileFormat.GeoPackage => ReadGeoPackageStreamingAsync(context.Source, context.Request.SourceLayer, cancellationToken),
             SupportedFileFormat.FileGdb => FileGdb.FileGdbReader.ReadStreamingAsync(context.FileGdbPath!, context.Request.SourceLayer, cancellationToken),
             SupportedFileFormat.GeoParquet => GeoParquetReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),

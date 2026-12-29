@@ -283,6 +283,12 @@ and listed in the import report. Unsupported or heterogeneous source systems mus
 resolved or split before importing. Existing callers that explicitly send a target retain
 that choice.
 
+An edge that spans more than 180° of longitude is read as the shorter path across the ±180°
+antimeridian. A shape that crosses it is split there, and is checked for validity after the split.
+The result carries a warning, and the import report counts these rows under `antimeridian-split`.
+To keep an edge that goes the long way round, add vertices along it. GeoParquet with planar edges
+is not split.
+
 The Admin preview includes `coordinateSystem` with detected-source provenance, an optional
 registry name, the effective source and planned storage SRID, and whether an override is
 required. The authenticated read-only coordinate-system lookup,
