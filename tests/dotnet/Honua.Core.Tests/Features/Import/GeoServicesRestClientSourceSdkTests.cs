@@ -8,13 +8,15 @@ using System.Text;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.TestKit;
+using Honua.TestKit.Helpers;
 using Honua.Sdk.GeoServices.FeatureServer;
 using Honua.Sdk.GeoServices.FeatureServer.Models;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Core.Tests.Features.Import;
 
-public sealed class GeoServicesRestClientSourceSdkTests
+public sealed partial class GeoServicesRestClientSourceSdkTests
 {
     private const string PointFeatures = """
         {
@@ -629,18 +631,24 @@ public sealed class GeoServicesRestClientSourceSdkTests
             }
 
             var throttled = Json("""{ "error": { "code": 429, "message": "rate limited" } }""", HttpStatusCode.TooManyRequests);
-            throttled.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(2));
+            throttled.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(3));
             return throttled;
         });
-        var client = CreateClient(handler);
+        var logger = new RecordingLogger<GeoServicesRestClient>();
+        var client = CreateClient(handler, logger: logger);
         var stopwatch = Stopwatch.StartNew();
 
         var result = await client.QueryFeaturesAsync(
             "https://gis.example.com/arcgis/rest/services/Inspections/FeatureServer", 0, 0, 2, null, null, null, 10, 1,
             CancellationToken.None);
 
-        stopwatch.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(1900),
-            "the 2 s Retry-After replaces the ~1 s default backoff");
+        var retryEntry = logger.Entries.Should().ContainSingle(static e => e.EventId.Id == 7504).Subject;
+        var delaySeconds = ((IEnumerable<KeyValuePair<string, object?>>)retryEntry.State!)
+            .Single(static p => p.Key == "DelaySeconds").Value.Should().BeOfType<double>().Subject;
+        delaySeconds.Should().BeApproximately(3.0, 0.01,
+            "the 3 s Retry-After replaces the 1.6-2.4 s default first-retry backoff window");
+        stopwatch.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(2900),
+            "the 3 s Retry-After exceeds the 1.6-2.4 s default first-retry backoff window");
         result.Features.Should().HaveCount(2);
         handler.Requests.Should().HaveCount(2);
     }
@@ -726,10 +734,11 @@ public sealed class GeoServicesRestClientSourceSdkTests
 
     private static GeoServicesRestClient CreateClient(
         HttpMessageHandler handler,
-        Func<string, CancellationToken, Task<IPAddress[]>>? resolver = null)
+        Func<string, CancellationToken, Task<IPAddress[]>>? resolver = null,
+        ILogger<GeoServicesRestClient>? logger = null)
         => new(
             new HttpClient(handler),
-            NullLogger<GeoServicesRestClient>.Instance,
+            logger ?? NullLogger<GeoServicesRestClient>.Instance,
             resolver ?? ((_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") })));
 
     private static GeoservicesCredentialDescriptor TokenCredentials(string token) => new()
@@ -771,6 +780,7 @@ public sealed class GeoServicesRestClientSourceSdkTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+            var geoServicesAuth = request.Headers.TryGetValues("X-Esri-Authorization", out var values) ? values.Single() : null;
             int attempt;
             lock (_requests)
             {
@@ -778,17 +788,17 @@ public sealed class GeoServicesRestClientSourceSdkTests
                     request.Method,
                     request.RequestUri!,
                     request.Headers.Authorization?.ToString(),
-                    request.Headers.TryGetValues("X-Esri-Authorization", out var values) ? values.Single() : null,
+                    geoServicesAuth,
                     body));
                 attempt = _requests.Count;
             }
 
             // HttpClient owns and disposes the returned response.
-            return respond(new ScriptedRequest(request.RequestUri!, attempt));
+            return respond(new ScriptedRequest(request.RequestUri!, attempt, geoServicesAuth));
         }
     }
 
-    private sealed record ScriptedRequest(Uri RequestUri, int Attempt);
+    private sealed record ScriptedRequest(Uri RequestUri, int Attempt, string? GeoServicesAuthorization = null);
 
     private sealed class DeclaredLengthContent(long declaredLength) : HttpContent
     {
