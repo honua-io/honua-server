@@ -113,12 +113,13 @@ internal static class ConfigurationOptionsValidator
         try
         {
             var apiKeyOptions = serviceProvider.GetRequiredService<IOptions<ApiKeyAuthenticationOptions>>().Value;
+            var surfacePlane = ResolveSurfacePlane(serviceProvider);
 
-            // In production the platform requires at least one usable authentication path
-            // before accepting traffic: either HONUA_ADMIN_PASSWORD is set, or an OIDC
-            // provider is enabled. Starting without either leaves admin endpoints silently
-            // inaccessible and masks a misconfiguration rather than failing fast.
-            if (!isDevelopment && string.IsNullOrWhiteSpace(apiKeyOptions.AdminPassword))
+            // In production, planes that expose admin endpoints require at least one usable
+            // authentication path before accepting traffic: either HONUA_ADMIN_PASSWORD is set,
+            // or an OIDC provider is enabled. Starting without either leaves admin endpoints
+            // silently inaccessible and masks a misconfiguration rather than failing fast.
+            if (!isDevelopment && surfacePlane.IncludesAdmin && string.IsNullOrWhiteSpace(apiKeyOptions.AdminPassword))
             {
                 var oidcOptions = serviceProvider.GetRequiredService<IOptions<OidcAuthenticationOptions>>().Value;
                 if (!OidcAuthenticationExtensions.HasUsableSignInProvider(oidcOptions))
@@ -146,6 +147,21 @@ internal static class ConfigurationOptionsValidator
             ConfigurationLog.ConfigurationError(logger, "API key options validation failed", ex);
             errors.Add("Failed to validate API key options due to an unexpected error.");
         }
+    }
+
+    private static ServerSurfacePlaneSelection ResolveSurfacePlane(IServiceProvider serviceProvider)
+    {
+        if (serviceProvider.GetService<ServerSurfacePlaneSelection>() is { } surfacePlane)
+        {
+            return surfacePlane;
+        }
+
+        if (serviceProvider.GetService<IConfiguration>() is { } configuration)
+        {
+            return ServerSurfacePlaneSelection.ResolveResult(configuration).Selection;
+        }
+
+        return ServerSurfacePlaneSelection.All;
     }
 
     private static void ValidatePerformanceMonitoringOptions(IServiceProvider serviceProvider, List<string> errors, ILogger logger)

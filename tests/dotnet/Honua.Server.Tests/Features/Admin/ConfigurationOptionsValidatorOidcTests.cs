@@ -7,6 +7,7 @@ using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin.Services;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -64,9 +65,92 @@ public sealed class ConfigurationOptionsValidatorOidcTests
         errors.Should().ContainSingle(error => error.Contains("AzureAd:TenantId", StringComparison.Ordinal));
     }
 
-    private static ServiceProvider BuildProvider(Action<OidcAuthenticationOptions> configureOidc)
+    [UnitTest]
+    [Operation(Operations.Configuration)]
+    public void ValidateAllOptions_PublicSurfacePlaneInProductionWithoutAdminCredentials_Succeeds()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [ServerSurfacePlaneOptions.ConfigurationKey] = "Public",
+            })
+            .Build();
+        using var provider = BuildProvider(_ => { }, configuration);
+
+        var errors = ConfigurationOptionsValidator.ValidateAllOptions(
+            provider,
+            NullLogger.Instance,
+            isDevelopment: false);
+
+        errors.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Configuration)]
+    public void ValidateAllOptions_RegisteredPublicSurfacePlaneInProductionWithoutAdminCredentials_Succeeds()
+    {
+        using var provider = BuildProvider(_ => { }, surfacePlane: ServerSurfacePlaneSelection.Public);
+
+        var errors = ConfigurationOptionsValidator.ValidateAllOptions(
+            provider,
+            NullLogger.Instance,
+            isDevelopment: false);
+
+        errors.Should().BeEmpty();
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Configuration)]
+    [InlineData("All")]
+    [InlineData("Admin")]
+    public void ValidateAllOptions_AdminIncludingSurfacePlaneInProductionWithoutAdminCredentials_ReportsError(string surfacePlane)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [ServerSurfacePlaneOptions.ConfigurationKey] = surfacePlane,
+            })
+            .Build();
+        using var provider = BuildProvider(_ => { }, configuration);
+
+        var errors = ConfigurationOptionsValidator.ValidateAllOptions(
+            provider,
+            NullLogger.Instance,
+            isDevelopment: false);
+
+        errors.Should().ContainSingle(error => error.Contains("HONUA_ADMIN_PASSWORD", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Configuration)]
+    public void ValidateAllOptions_UnconfiguredSurfacePlaneInProductionWithoutAdminCredentials_ReportsError()
+    {
+        using var provider = BuildProvider(_ => { });
+
+        var errors = ConfigurationOptionsValidator.ValidateAllOptions(
+            provider,
+            NullLogger.Instance,
+            isDevelopment: false);
+
+        errors.Should().ContainSingle(error => error.Contains("HONUA_ADMIN_PASSWORD", StringComparison.Ordinal));
+    }
+
+    private static ServiceProvider BuildProvider(
+        Action<OidcAuthenticationOptions> configureOidc,
+        IConfiguration? configuration = null,
+        ServerSurfacePlaneSelection? surfacePlane = null)
     {
         var services = new ServiceCollection();
+        if (configuration is not null)
+        {
+            services.AddSingleton(configuration);
+        }
+
+        if (surfacePlane is not null)
+        {
+            services.AddSingleton(surfacePlane);
+        }
+
         services.Configure(configureOidc);
         services.Configure<ApiKeyAuthenticationOptions>(_ => { });
         services.Configure<PerformanceMonitoringOptions>(_ => { });
