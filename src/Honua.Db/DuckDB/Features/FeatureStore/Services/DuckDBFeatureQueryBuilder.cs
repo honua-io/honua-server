@@ -924,17 +924,16 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         if (query.TextSearch is { } search)
         {
             var searchIndex = paramIndex;
-            var predicate = FeatureTextSearchSql.Build(search, field =>
-            {
-                ValidateFieldName(field);
-                var resolved = ResolveDeclaredField(field, mapping, "TextSearch");
-                return DuckDBExternalSourceSql.QuoteIdentifier(resolved);
-            }, text =>
-            {
-                var marker = "$" + (searchIndex++).ToString(CultureInfo.InvariantCulture);
-                parameters.Add(text);
-                return marker;
-            }, (column, value) => $"STRPOS({column}, {value})");
+            var predicate = FeatureTextSearchSql.Build(
+                search,
+                field => ResolveTextSearchColumnExpression(field, mapping),
+                text =>
+                {
+                    var marker = "$" + (searchIndex++).ToString(CultureInfo.InvariantCulture);
+                    parameters.Add(text);
+                    return marker;
+                },
+                (column, value) => $"STRPOS({column}, {value})");
             paramIndex = searchIndex;
             sb.Append(" AND ").Append(predicate);
         }
@@ -1332,6 +1331,24 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             },
             fieldName,
             clause);
+
+    private static string ResolveTextSearchColumnExpression(string fieldName, DuckDBLayerMapping mapping)
+    {
+        ValidateFieldName(fieldName);
+        var resolved = RelationalFeatureStoreHelpers.ResolveDeclaredField(
+            new DeclaredFieldScope
+            {
+                LayerId = mapping.LayerId,
+                PrimaryKeyColumn = mapping.ObjectIdColumn,
+                AttributeColumns = mapping.AttributeColumns,
+            },
+            fieldName,
+            "TextSearch");
+        var quoted = DuckDBExternalSourceSql.QuoteIdentifier(resolved);
+        return resolved.Equals(mapping.ObjectIdColumn, StringComparison.OrdinalIgnoreCase)
+            ? $"CAST({quoted} AS VARCHAR)"
+            : quoted;
+    }
 
     private static string ValidateCalendarUnit(string unit) =>
         unit.ToLowerInvariant() switch
