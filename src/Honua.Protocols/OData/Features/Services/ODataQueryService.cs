@@ -365,9 +365,9 @@ internal sealed partial class ODataQueryService
         return name switch
         {
             "POSITION" => EvaluatePosition(args),
-            "LOWER" => args.Length == 1 ? Convert.ToString(args[0], CultureInfo.InvariantCulture)?.ToLowerInvariant() : throw new ArgumentException("LOWER requires one argument."),
-            "UPPER" => args.Length == 1 ? Convert.ToString(args[0], CultureInfo.InvariantCulture)?.ToUpperInvariant() : throw new ArgumentException("UPPER requires one argument."),
-            "TRIM" => args.Length == 1 ? Convert.ToString(args[0], CultureInfo.InvariantCulture)?.Trim() : throw new ArgumentException("TRIM requires one argument."),
+            "LOWER" => args.Length == 1 ? (args[0] is null ? null : Convert.ToString(args[0], CultureInfo.InvariantCulture)?.ToLowerInvariant()) : throw new ArgumentException("LOWER requires one argument."),
+            "UPPER" => args.Length == 1 ? (args[0] is null ? null : Convert.ToString(args[0], CultureInfo.InvariantCulture)?.ToUpperInvariant()) : throw new ArgumentException("UPPER requires one argument."),
+            "TRIM" => args.Length == 1 ? (args[0] is null ? null : Convert.ToString(args[0], CultureInfo.InvariantCulture)?.Trim()) : throw new ArgumentException("TRIM requires one argument."),
             "LENGTH" => args.Length == 1 ? (args[0] is null ? null : Convert.ToString(args[0], CultureInfo.InvariantCulture)?.Length) : throw new ArgumentException("LENGTH requires one argument."),
             "SUBSTRING" => EvaluateSubstring(args),
             "REPLACE" => EvaluateReplace(args),
@@ -382,6 +382,11 @@ internal sealed partial class ODataQueryService
         if (args.Length != 3)
         {
             throw new ArgumentException("REPLACE requires three arguments.");
+        }
+
+        if (args[0] is null)
+        {
+            return null;
         }
 
         var source = Convert.ToString(args[0], CultureInfo.InvariantCulture);
@@ -426,13 +431,18 @@ internal sealed partial class ODataQueryService
         }
     }
 
-    private static string EvaluateConcat(object?[] args)
+    private static string? EvaluateConcat(object?[] args)
     {
         var maxLength = FilterStringAmplificationGuard.MaxDerivedStringLength;
         var parts = new string[args.Length];
         long totalLength = 0;
         for (var i = 0; i < args.Length; i++)
         {
+            if (args[i] is null)
+            {
+                return null;
+            }
+
             var part = Convert.ToString(args[i], CultureInfo.InvariantCulture) ?? string.Empty;
             totalLength += part.Length;
             if (totalLength > maxLength)
