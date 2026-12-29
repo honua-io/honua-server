@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -48,6 +49,39 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
 
         inventory.Resources.Should().NotBeEmpty();
         sawRecorderCount.Should().BeGreaterThan(1);
+    }
+
+    [Fact]
+    public async Task ImportConfigurationAsync_ApplyProgress_StaysMonotonicallyBoundedWithinPlanStepCount()
+    {
+        var fixture = LoadFixture("CatalogApplySlice");
+        var progress = new ListProgress<GeoServerImportProgress>();
+        var service = CreateService(
+            new FixtureHttpHandler(fixture.Responses),
+            new RecordingLayerPublishingService(),
+            new RecordingMigrationCatalogWriter());
+
+        var result = await service.ImportConfigurationAsync(OpsApplyRequest(fixture), progress);
+
+        result.Success.Should().BeTrue();
+        var totalSteps = result.ApplyPlan!.Summary.TotalStepCount;
+        totalSteps.Should().BeGreaterThan(0);
+
+        var stepUpdates = progress.Values
+            .Where(static item => item.CurrentPhase is not null &&
+                item.CurrentPhase.StartsWith("Processed GeoServer migration step ", StringComparison.Ordinal))
+            .ToArray();
+        stepUpdates.Should().HaveCount(totalSteps);
+        stepUpdates.Select(static item => item.ResourcesProcessed).Should().Equal(Enumerable.Range(1, totalSteps));
+        stepUpdates.Select(static item => item.CurrentPhase)
+            .Should().Equal(Enumerable.Range(1, totalSteps).Select(n => $"Processed GeoServer migration step {n} of {totalSteps}"));
+        stepUpdates.Should().OnlyContain(item => item.PercentComplete <= 100d);
+
+        var processedSequence = progress.Values.Select(static item => item.ResourcesProcessed).ToArray();
+        processedSequence.Should().BeInAscendingOrder();
+        progress.Values.Last().ResourcesProcessed.Should().Be(totalSteps);
+        progress.Values.Last().EstimatedTotalResources.Should().Be(totalSteps);
+        progress.Values.Last().PercentComplete.Should().Be(100d);
     }
 
     private sealed class AmbientRecorderObservingHandler(HttpMessageHandler innerHandler, Action onAmbientSeen)

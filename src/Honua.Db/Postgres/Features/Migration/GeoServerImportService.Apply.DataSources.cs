@@ -34,6 +34,18 @@ internal sealed partial class GeoServerImportService
                     ? $"datastore-{dataStore.Name}"
                     : $"{dataStore.WorkspaceName}-{dataStore.Name}");
 
+            if (!IsWorkspaceInScope(filteredResources, dataStore.WorkspaceName))
+            {
+                Log.WorkspaceWriteRejected(_logger, "datastore", dataStore.WorkspaceName);
+                results.Add(CreateOutOfScopeStepResult(
+                    sourceId: sourceId,
+                    kind: "datastore",
+                    targetServiceName: targetServiceName,
+                    targetResourceName: dataStore.Name,
+                    workspaceName: dataStore.WorkspaceName));
+                continue;
+            }
+
             var syntheticStep = new MigrationApplyPlanStep
             {
                 Sequence = 0,

@@ -24,6 +24,35 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
     public Task ImportConfigurationAsync_DryRunWithEmptyWorkspaceNames_PlansEveryWorkspace()
         => AssertEveryWorkspaceIsPlannedAsync(workspaceNames: []);
 
+    [Fact]
+    public async Task ImportConfigurationAsync_LayerScopedWithoutWorkspaceOrDataStoreNames_DoesNotPersistOrCountOutOfScopeDataSources()
+    {
+        var fixture = LoadFixture("CatalogApplySlice");
+        var publisher = new RecordingLayerPublishingService();
+        var catalogWriter = new RecordingMigrationCatalogWriter();
+        var request = new GeoServerImportRequest
+        {
+            GeoServerRestUrl = fixture.ServiceUrl,
+            TargetHonuaUrl = "https://honua.example.test",
+            DryRun = false,
+            ApplyMode = true,
+            ImportStyles = false,
+            AutoPublishLayers = true,
+            WorkspaceNames = null,
+            DataStoreNames = null,
+            LayerNames = ["ops:roads"],
+            RequestTimeoutSeconds = 5
+        };
+
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, catalogWriter)
+            .ImportConfigurationAsync(request);
+
+        result.Success.Should().BeTrue();
+        catalogWriter.DataSourceRequests.Select(static r => r.SourceId).Should().Equal("datastore:ops:pg");
+        result.ApplyExecution!.StepResults.Should().NotContain(static step => step.SourceId == "datastore:team-b:pg-b");
+        result.ReconciliationBundle!.SourceSnapshot.Counts["dataStores"].Should().Be(1);
+    }
+
     private static async Task AssertOnlyOpsIsPlannedAsync(Func<GeoServerImportRequest, GeoServerImportRequest> withMode)
     {
         var fixture = WithTeamStyle(LoadFixture("CatalogApplySlice"));

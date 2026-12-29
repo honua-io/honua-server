@@ -113,6 +113,8 @@ internal sealed partial class GeoServerImportService
             PublishedLayerIdsBySourceId = publishedLayerIdsBySourceId
         };
         var orderedSteps = applyPlan.Steps.OrderBy(static item => item.Sequence).ToArray();
+        var processedPlanSteps = 0;
+        var totalPlanSteps = applyPlan.Summary.TotalStepCount;
         foreach (var step in orderedSteps.Where(static item => !string.Equals(item.Kind, "style", StringComparison.Ordinal)))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -124,12 +126,7 @@ internal sealed partial class GeoServerImportService
                 publishedLayerIdsBySourceId[step.SourceId] = targetLayerId;
             }
 
-            progress?.Report(currentProgress with
-            {
-                Status = GeoServerImportStatus.Validating,
-                ResourcesProcessed = stepResults.Count,
-                CurrentPhase = $"Processed GeoServer migration step {stepResults.Count} of {applyPlan.Summary.TotalStepCount}"
-            });
+            progress?.Report(BuildApplyStepProgress(currentProgress, ++processedPlanSteps, totalPlanSteps));
         }
 
         // Style application depends on the canonical layer ids returned by publication.
@@ -148,12 +145,7 @@ internal sealed partial class GeoServerImportService
                 .ConfigureAwait(false);
             stepResults.Add(stepResult);
 
-            progress?.Report(currentProgress with
-            {
-                Status = GeoServerImportStatus.Validating,
-                ResourcesProcessed = stepResults.Count,
-                CurrentPhase = $"Processed GeoServer migration step {stepResults.Count} of {applyPlan.Summary.TotalStepCount}"
-            });
+            progress?.Report(BuildApplyStepProgress(currentProgress, ++processedPlanSteps, totalPlanSteps));
         }
 
         var summary = new MigrationApplyExecutionSummary
@@ -178,6 +170,18 @@ internal sealed partial class GeoServerImportService
             StepResults = stepResults.ToArray()
         };
     }
+
+    private static GeoServerImportProgress BuildApplyStepProgress(
+        GeoServerImportProgress currentProgress,
+        int processedPlanSteps,
+        int totalPlanSteps)
+        => currentProgress with
+        {
+            Status = GeoServerImportStatus.Validating,
+            ResourcesProcessed = processedPlanSteps,
+            EstimatedTotalResources = totalPlanSteps,
+            CurrentPhase = $"Processed GeoServer migration step {processedPlanSteps} of {totalPlanSteps}"
+        };
 
     // What every layer and layer-group step of one apply run reads. PublishedLayerIdsBySourceId fills as layers publish.
     private sealed record ApplyStepScope

@@ -104,6 +104,14 @@ internal sealed partial class GeoServerImportService
             flow.MetricsRecorder.SampleResources();
         }
 
+        flow = flow with
+        {
+            CurrentProgress = flow.CurrentProgress with
+            {
+                EstimatedTotalResources = applyPlan.Summary.TotalStepCount
+            }
+        };
+
         var migrationRunId = GeoServerImportProgress.MigrationRunIdFor(flow.JobId);
         await TryRecordMigrationRunStartedAsync(migrationRunId, flow.ServiceInfo, cancellationToken).ConfigureAwait(false);
 

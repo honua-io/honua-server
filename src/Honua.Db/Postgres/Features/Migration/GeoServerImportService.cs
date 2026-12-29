@@ -297,11 +297,6 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
 
         var requestedWorkspaces = request.WorkspaceNames is { Length: > 0 } names ? names : null;
 
-        var dataStores = serviceInfo.DataStores
-            .Where(ds => IsOwnedByRequestedWorkspace(ds.WorkspaceName, requestedWorkspaces) &&
-                (request.DataStoreNames == null || IsResourceRequested(ds.WorkspaceName, ds.Name, request.DataStoreNames)))
-            .ToArray();
-
         var layers = serviceInfo.Layers
             .Where(l => IsOwnedByRequestedWorkspace(l.WorkspaceName, requestedWorkspaces) &&
                 (request.LayerNames == null || IsResourceRequested(l.WorkspaceName, l.Name, request.LayerNames)))
@@ -321,12 +316,6 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
                 .ToArray()
             : Array.Empty<GeoServerLayerGroupInfo>();
 
-        // Scope workspaces to the operator's request. When WorkspaceNames is set we honor
-        // it directly; otherwise, when LayerNames narrows the scope we derive the
-        // workspace set from the selected layers (and any layer groups) so the
-        // catalog-apply loop does not persist honua.services rows for workspaces the
-        // operator never asked to touch. When neither filter is set we
-        // preserve the historical "all workspaces" behavior.
         GeoServerWorkspaceInfo[] workspaces;
         if (requestedWorkspaces != null)
         {
@@ -357,6 +346,13 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             .Where(w => !string.IsNullOrWhiteSpace(w.Name))
             .Select(w => w.Name));
 
+        var dataStores = serviceInfo.DataStores
+            .Where(ds => IsOwnedByRequestedWorkspace(ds.WorkspaceName, requestedWorkspaces) &&
+                (request.DataStoreNames != null
+                    ? IsResourceRequested(ds.WorkspaceName, ds.Name, request.DataStoreNames)
+                    : request.LayerNames == null || IsDataStoreNeededForLayers(ds, layers, scopedWorkspaceNameSet)))
+            .ToArray();
+
         return new FilteredResources
         {
             Workspaces = workspaces,
@@ -384,6 +380,24 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
         return requestedNames.Any(name =>
             name.Equals(resourceName, StringComparison.OrdinalIgnoreCase) ||
             name.Equals($"{workspaceName}:{resourceName}", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool IsDataStoreNeededForLayers(
+        GeoServerDataStoreInfo dataStore,
+        GeoServerLayerInfo[] layers,
+        HashSet<string> scopedWorkspaceNames)
+    {
+        if (!string.IsNullOrWhiteSpace(dataStore.WorkspaceName) &&
+            !scopedWorkspaceNames.Contains(dataStore.WorkspaceName))
+        {
+            return false;
+        }
+
+        return layers.Any(layer =>
+            !string.IsNullOrWhiteSpace(layer.DataStoreName) &&
+            string.Equals(layer.DataStoreName, dataStore.Name, StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrWhiteSpace(dataStore.WorkspaceName) ||
+             string.Equals(layer.WorkspaceName, dataStore.WorkspaceName, StringComparison.OrdinalIgnoreCase)));
     }
 
     private static bool IsResourceNeededForLayers(
