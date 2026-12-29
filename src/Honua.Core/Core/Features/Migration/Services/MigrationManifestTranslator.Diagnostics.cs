@@ -33,6 +33,12 @@ public static partial class MigrationManifestTranslator
         "classedSize"
     };
 
+    private readonly record struct RendererClassificationInput(
+        string RendererKind,
+        int? CategoryCount,
+        bool HasExternalSymbol,
+        bool HasComplexExpression);
+
     private static MigrationManifestRendererDiagnostic[] BuildResourceRendererDiagnostics(
         MigrationSourceInventoryArtifact inventory,
         MigrationInventoryResource resource,
@@ -56,13 +62,14 @@ public static partial class MigrationManifestTranslator
                 ? advertisedKind
                 : "unknown";
             var categoryCount = ExtractRendererCategoryCount(style.Metadata, rendererKind);
-            var hasExternalSymbol = style.ExternalDependencyIds.Length > 0 ||
-                                    HasComplexExpression(style.Metadata);
-
-            var (classification, reason, suggestedTargetStyleId) = ClassifyRenderer(
+            var input = new RendererClassificationInput(
                 rendererKind,
                 categoryCount,
-                hasExternalSymbol,
+                style.ExternalDependencyIds.Length > 0,
+                HasComplexExpression(style.Metadata));
+
+            var (classification, reason, suggestedTargetStyleId) = ClassifyRenderer(
+                input,
                 targetServiceName,
                 targetResourceName);
 
