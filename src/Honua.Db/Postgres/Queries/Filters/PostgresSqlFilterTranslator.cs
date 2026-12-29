@@ -108,8 +108,28 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             return $"({left} {op} {right})";
         }
 
+        if (IsComparisonOperator(binary.Operator))
+        {
+            return $"{WrapComparisonOperand(binary.Left, left)} {op} {WrapComparisonOperand(binary.Right, right)}";
+        }
+
         return $"{left} {op} {right}";
     }
+
+    private static bool IsComparisonOperator(BinaryOperator op) => op is
+        BinaryOperator.Equal or BinaryOperator.NotEqual or
+        BinaryOperator.LessThan or BinaryOperator.LessThanOrEqual or
+        BinaryOperator.GreaterThan or BinaryOperator.GreaterThanOrEqual or
+        BinaryOperator.Like or BinaryOperator.NotLike or
+        BinaryOperator.In or BinaryOperator.NotIn;
+
+    private static string WrapComparisonOperand(FilterExpression expression, string sql) => expression switch
+    {
+        BinaryExpression { Operator: var op } when IsComparisonOperator(op) => $"({sql})",
+        UnaryExpression { Operator: UnaryOperator.IsNull or UnaryOperator.IsNotNull or UnaryOperator.Not } => $"({sql})",
+        TemporalPredicate or ArrayPredicate => $"({sql})",
+        _ => sql
+    };
 
     private string TranslateExactOperand(FilterExpression operand, FilterExpression other, FilterTranslationContext context)
     {

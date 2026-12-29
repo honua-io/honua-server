@@ -5,6 +5,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.GeoServicesSql;
+using Honua.Core.Queries.Filters.OData;
 using Honua.Db.Postgres.Queries.Filters;
 
 namespace Honua.Db.Postgres.Tests.Queries.Filters;
@@ -1538,5 +1539,20 @@ public class PostgresSqlFilterTranslatorTests
         result.Sql.Should().NotContain("OR 1=1");
         result.Parameters[0].Should().Be("' OR 1=1 --");
         result.Parameters[1].Should().Be("x' ; DROP TABLE features --");
+    }
+
+    [Theory]
+    [InlineData("contains(name,'x') eq true", "(POSITION(@p0 IN \"name\") > @p1) = @p2")]
+    [InlineData("startswith(name,'a') eq true", "(POSITION(@p0 IN \"name\") = @p1) = @p2")]
+    [InlineData("(age gt 1) eq false", "(\"age\" > @p0) = @p1")]
+    [InlineData("true eq (age gt 1)", "@p0 = (\"age\" > @p1)")]
+    public void Translate_ODataNestedComparisonPredicates_ParenthesizesInnerComparison(
+        string odataFilter, string expectedSql)
+    {
+        var expression = new ODataFilterParser().Parse(odataFilter);
+
+        var result = _translator.Translate(expression, _resource);
+
+        result.Sql.Should().Be(expectedSql);
     }
 }
