@@ -357,7 +357,10 @@ internal static class MultidimCoverageScanJob
             metadata = EnrichDerivedZarrMetadata(metadata, sourceMetadata);
         }
 
-        await input.ZarrStore.UpdateMetadataAsync(zarr.Id, metadata, cancellationToken).ConfigureAwait(false);
+        var expectedRootVersion = rootVersion ?? zarr.RootVersion;
+        await input.ZarrStore
+            .UpdateMetadataAsync(new ZarrMetadataUpdate(zarr.Id, metadata, expectedRootVersion), cancellationToken)
+            .ConfigureAwait(false);
         return (metadata, rootVersion);
     }
 

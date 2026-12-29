@@ -51,6 +51,31 @@ public sealed class InMemoryZarrStoreTests
         (await store.InvalidateMetadataIfRootVersionChangedAsync(404, "v1")).Should().BeFalse();
     }
 
+    [UnitTest]
+    public async Task UpdateMetadataAsync_WithStaleRootVersion_ReturnsFalseAndPreservesNewerMetadata()
+    {
+        var store = new InMemoryZarrStore();
+        var created = await store.RegisterAsync(new ZarrRegistrationRequest
+        {
+            LayerId = 1,
+            Name = "guarded",
+            Provider = CloudStorageProvider.AwsS3,
+            Bucket = "bucket",
+            RootPath = "guarded.zarr"
+        });
+        var stale = CreateMetadata() with { PrimaryVariable = "v1" };
+        var newer = CreateMetadata() with { PrimaryVariable = "v2" };
+
+        await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "v1");
+        await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "v2");
+        (await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, newer, "v2"))).Should().BeTrue();
+
+        (await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, stale, "v1"))).Should().BeFalse();
+        var loaded = await store.GetAsync(created.Id);
+        loaded!.RootVersion.Should().Be("v2");
+        loaded.Metadata!.PrimaryVariable.Should().Be("v2");
+    }
+
     private static ZarrStoreMetadata CreateMetadata() => new(
         ZarrFormatVersion.V2,
         4326,

@@ -79,6 +79,30 @@ internal sealed class InMemoryZarrStore : IZarrStore
         return Task.CompletedTask;
     }
 
+    public Task<bool> UpdateMetadataAsync(ZarrMetadataUpdate update, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(update.Metadata);
+        while (_registrations.TryGetValue(update.RegistrationId, out var existing))
+        {
+            if (!string.Equals(existing.RootVersion, update.ExpectedRootVersion, StringComparison.Ordinal))
+            {
+                return Task.FromResult(false);
+            }
+
+            var updated = existing with
+            {
+                Metadata = update.Metadata,
+                MetadataScannedAt = DateTimeOffset.UtcNow
+            };
+            if (_registrations.TryUpdate(update.RegistrationId, updated, existing))
+            {
+                return Task.FromResult(true);
+            }
+        }
+
+        return Task.FromResult(false);
+    }
+
     public Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
         long id,
         string? rootVersion,

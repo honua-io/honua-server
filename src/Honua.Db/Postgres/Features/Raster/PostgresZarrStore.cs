@@ -159,6 +159,27 @@ internal sealed class PostgresZarrStore : IZarrStore
         }
     }
 
+    public async Task<bool> UpdateMetadataAsync(
+        ZarrMetadataUpdate update,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(update.Metadata);
+
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand($"""
+            UPDATE {_tableName}
+            SET metadata = @metadata,
+                metadata_scanned_at = NOW()
+            WHERE id = @id
+              AND root_version IS NOT DISTINCT FROM @rootVersion
+            """, connection);
+        command.Parameters.AddWithValue("id", update.RegistrationId);
+        command.Parameters.AddWithValue("metadata", NpgsqlDbType.Jsonb, ZarrStoreCatalogJsonContext.Serialize(update.Metadata));
+        command.Parameters.AddWithValue("rootVersion", (object?)update.ExpectedRootVersion ?? DBNull.Value);
+
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+    }
+
     public async Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
         long id,
         string? rootVersion,

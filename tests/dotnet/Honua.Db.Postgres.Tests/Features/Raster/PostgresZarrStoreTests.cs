@@ -227,6 +227,37 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTest]
+    [Operation(TestOperations.Query)]
+    public async Task UpdateMetadataAsync_WithStaleRootVersion_ReturnsFalseAndPreservesNewerMetadata()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
+        try
+        {
+            await CreateBaseLayerSchemaAsync(schema);
+            await ApplyZarrMigrationAsync(schema);
+            var store = CreateStore(schema);
+            var created = await store.RegisterAsync(CreateRequest());
+            var staleMetadata = CreateMetadataWithAllFillValueKinds() with { PrimaryVariable = "stale-v1" };
+            var newerMetadata = CreateMetadataWithAllFillValueKinds() with { PrimaryVariable = "current-v2" };
+
+            await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v1");
+            await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v2");
+            (await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, newerMetadata, "etag-v2"))).Should().BeTrue();
+
+            var staleApplied = await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, staleMetadata, "etag-v1"));
+
+            staleApplied.Should().BeFalse();
+            var loaded = await store.GetAsync(created.Id);
+            loaded!.RootVersion.Should().Be("etag-v2");
+            loaded.Metadata!.PrimaryVariable.Should().Be("current-v2");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
     private PostgresZarrStore CreateStore(string schema)
         => new(fixture.DataSource, NullLogger<PostgresZarrStore>.Instance, schema);
 

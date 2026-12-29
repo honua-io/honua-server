@@ -5,10 +5,21 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.ZarrParser;
+using Honua.Core.Features.Shared.Models;
+using Honua.Server.Features.Protocols.Zarr;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Honua.TestKit.Formats;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Zarr;
 
@@ -205,5 +216,89 @@ public class ZarrEndpointTests : IAsyncLifetime
 
         var afterDeleteResponse = await _client.GetAsync($"/api/v1/admin/zarr-stores/{id}");
         afterDeleteResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/zarr-stores/{id}/refresh")]
+    public async Task RefreshZarr_SupersededScanCompletingAfterNewerVersion_PreservesNewerMetadata()
+    {
+        const string root = "datasets/race-cube";
+        var store = _fixture.Services.GetRequiredService<IZarrStore>();
+        var registration = await store.RegisterAsync(new ZarrRegistrationRequest
+        {
+            LayerId = 1,
+            Name = "race-zarr",
+            Provider = CloudStorageProvider.AwsS3,
+            Bucket = "test-bucket",
+            RootPath = root,
+        });
+
+        var (v1Reader, pausedOnTarget, releasePause) = CreatePausingRangeReader(
+            BuildCubeReader(root, size: 4),
+            root + "/temperature/.zarray");
+        var v2Reader = BuildCubeReader(root, size: 8);
+        var extractor = new ZarrMetadataExtractor();
+
+        var staleRefresh = ZarrEndpoints.RescanAsync(CreateScan(registration, v1Reader, (store, extractor)), CancellationToken.None);
+        await pausedOnTarget.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var current = await store.GetAsync(registration.Id);
+        var newer = await ZarrEndpoints.RescanAsync(CreateScan(current!, v2Reader, (store, extractor)), CancellationToken.None);
+        releasePause();
+        var staleResult = await staleRefresh;
+
+        var persisted = await store.GetAsync(registration.Id);
+        persisted.Should().NotBeNull();
+        persisted!.RootVersion.Should().Be(newer.RootVersion);
+        persisted.Metadata!.Arrays.Single().Shape.Should().Equal(8, 8);
+        staleResult.Metadata!.Arrays.Single().Shape.Should().Equal(8, 8);
+    }
+
+    private static ZarrEndpoints.ZarrRefreshScan CreateScan(
+        ZarrRegistration registration,
+        ICloudRangeReader reader,
+        (IZarrStore Store, ZarrMetadataExtractor Extractor) services) => new()
+        {
+            Registration = registration,
+            Reader = reader,
+            Store = services.Store,
+            Extractor = services.Extractor,
+            Logger = NullLogger<ZarrEndpointsLog>.Instance,
+        };
+
+    private static InMemoryZarrRangeReader BuildCubeReader(string root, int size)
+        => new(ZarrFixtureBuilder.BuildGroupedZlib(
+            root, size, size, size, size, (row, col) => (row * size) + col, 3857,
+            -SpatialConstants.WebMercatorExtent, -SpatialConstants.WebMercatorExtent,
+            SpatialConstants.WebMercatorExtent, SpatialConstants.WebMercatorExtent));
+
+    private static (ICloudRangeReader Reader, Task PausedOnTarget, Action Release) CreatePausingRangeReader(
+        ICloudRangeReader inner,
+        string pauseKey)
+    {
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var armed = 1;
+        var reader = Substitute.For<ICloudRangeReader>();
+        reader.Provider.Returns(inner.Provider);
+        reader.GetObjectSizeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => inner.GetObjectSizeAsync(call.ArgAt<string>(0), call.ArgAt<string>(1), call.ArgAt<CancellationToken>(2)));
+        reader.GetObjectMetadataAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => inner.GetObjectMetadataAsync(call.ArgAt<string>(0), call.ArgAt<string>(1), call.ArgAt<CancellationToken>(2)));
+        reader.ReadRangeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                var key = call.ArgAt<string>(1);
+                var ct = call.ArgAt<CancellationToken>(4);
+                if (string.Equals(key, pauseKey, StringComparison.Ordinal) && Interlocked.Exchange(ref armed, 0) == 1)
+                {
+                    paused.TrySetResult();
+                    await release.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+
+                return await inner.ReadRangeAsync(call.ArgAt<string>(0), key, call.ArgAt<long>(2), call.ArgAt<int>(3), ct)
+                    .ConfigureAwait(false);
+            });
+        return (reader, paused.Task, () => release.TrySetResult());
     }
 }

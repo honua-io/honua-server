@@ -317,7 +317,7 @@ internal static class ZarrEndpoints
 
     // Cached metadata from an older root version is dropped before scanning, so a failed rescan of a
     // rewritten root leaves the store unservable rather than serving the previous root's layout.
-    private static async Task<ZarrRegistration> RescanAsync(ZarrRefreshScan scan, CancellationToken cancellationToken)
+    internal static async Task<ZarrRegistration> RescanAsync(ZarrRefreshScan scan, CancellationToken cancellationToken)
     {
         var (registration, reader, store, extractor) = (scan.Registration, scan.Reader, scan.Store, scan.Extractor);
         var rootVersion = await ZarrRootVersion
@@ -330,8 +330,17 @@ internal static class ZarrEndpoints
             .ReadMetadataAsync(reader, registration.Bucket, registration.RootPath, cancellationToken)
             .ConfigureAwait(false);
         metadata = PreserveDerivedAxes(registration.Metadata, metadata);
-        await store.UpdateMetadataAsync(registration.Id, metadata, cancellationToken).ConfigureAwait(false);
-        ZarrLog.MetadataScanCompleted(scan.Logger, registration.Id, metadata.Arrays.Length, metadata.Srid);
+        var applied = await store
+            .UpdateMetadataAsync(new ZarrMetadataUpdate(registration.Id, metadata, rootVersion), cancellationToken)
+            .ConfigureAwait(false);
+        if (applied)
+        {
+            ZarrLog.MetadataScanCompleted(scan.Logger, registration.Id, metadata.Arrays.Length, metadata.Srid);
+        }
+        else
+        {
+            ZarrLog.MetadataScanSuperseded(scan.Logger, registration.Id);
+        }
 
         return await store.GetAsync(registration.Id, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Zarr registration {registration.Id} was removed during refresh.");
@@ -372,7 +381,7 @@ internal static class ZarrEndpoints
         return merged.Count == refreshed.Axes.Length ? refreshed : refreshed with { Axes = [.. merged] };
     }
 
-    private sealed record ZarrRefreshScan
+    internal sealed record ZarrRefreshScan
     {
         public required ZarrRegistration Registration { get; init; }
         public required ICloudRangeReader Reader { get; init; }

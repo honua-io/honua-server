@@ -452,6 +452,12 @@ public sealed class MultidimCoverageScanJobTests
             return Task.CompletedTask;
         }
 
+        public Task<bool> UpdateMetadataAsync(ZarrMetadataUpdate update, CancellationToken cancellationToken = default)
+        {
+            Updated.Add((update.RegistrationId, update.Metadata));
+            return Task.FromResult(true);
+        }
+
         public Task<bool> InvalidateMetadataIfRootVersionChangedAsync(long id, string? rootVersion, CancellationToken cancellationToken = default)
             => Task.FromResult(false);
     }

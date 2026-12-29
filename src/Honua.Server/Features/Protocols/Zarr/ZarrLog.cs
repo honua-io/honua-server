@@ -54,4 +54,10 @@ internal static partial class ZarrLog
         Level = LogLevel.Information,
         Message = "Active IZarrStore implementation: {Implementation}")]
     public static partial void ZarrStoreSelected(ILogger logger, string implementation);
+
+    [LoggerMessage(
+        EventId = 7928,
+        Level = LogLevel.Information,
+        Message = "Zarr metadata scan superseded by a newer root version for {RegistrationId}")]
+    public static partial void MetadataScanSuperseded(ILogger logger, long registrationId);
 }

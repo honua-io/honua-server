@@ -127,6 +127,11 @@ public sealed record ZarrRegistrationRequest
     public required string RootPath { get; init; }
 }
 
+public readonly record struct ZarrMetadataUpdate(
+    long RegistrationId,
+    ZarrStoreMetadata Metadata,
+    string? ExpectedRootVersion = null);
+
 public sealed record ZarrSubsetRequest
 {
     public required string Variable { get; init; }

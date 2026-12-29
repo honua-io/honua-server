@@ -17,6 +17,8 @@ public interface IZarrStore
 
     Task UpdateMetadataAsync(long id, ZarrStoreMetadata metadata, CancellationToken cancellationToken = default);
 
+    Task<bool> UpdateMetadataAsync(ZarrMetadataUpdate update, CancellationToken cancellationToken = default);
+
     // Records the store root's provider version and discards cached metadata when it differs from the
     // recorded one, so a rewritten root is never served from the previous scan.
     Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
