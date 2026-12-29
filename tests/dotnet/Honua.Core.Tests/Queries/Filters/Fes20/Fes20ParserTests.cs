@@ -950,6 +950,25 @@ public sealed class Fes20ParserTests
             .Which.Message.Should().Contain(FilterParserGuard.MaxFilterTextLength.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
+    [UnitTest]
+    public void ParseFilter_OffsetLessTemporalValues_ParseAsUtc()
+    {
+        var instant = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2"><fes:After><fes:ValueReference>ts</fes:ValueReference><gml:TimeInstant><gml:timePosition>2026-06-01T12:00:00</gml:timePosition></gml:TimeInstant></fes:After></fes:Filter>""");
+        var period = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2"><fes:During><fes:ValueReference>ts</fes:ValueReference><gml:TimePeriod><gml:beginPosition>2026-06-01T00:00:00</gml:beginPosition><gml:endPosition>2026-06-02T00:00:00</gml:endPosition></gml:TimePeriod></fes:During></fes:Filter>""");
+        var typed = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>ts</fes:ValueReference><fes:Literal type="xs:dateTime">2026-06-01T12:00:00</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""");
+
+        var instantDto = instant.Should().BeOfType<TemporalPredicate>().Which.Right.Should().BeOfType<Literal>().Which.Value.Should().BeOfType<DateTimeOffset>().Subject;
+        var interval = period.Should().BeOfType<TemporalPredicate>().Which.Right.Should().BeOfType<IntervalLiteral>().Subject;
+        var typedDto = typed.Should().BeOfType<BinaryExpression>().Which.Right.Should().BeOfType<Literal>().Which.Value.Should().BeOfType<DateTimeOffset>().Subject;
+
+        instantDto.Offset.Should().Be(TimeSpan.Zero);
+        instantDto.Should().Be(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        interval.Start!.Value.Should().BeOfType<DateTimeOffset>().Which.Offset.Should().Be(TimeSpan.Zero);
+        interval.End!.Value.Should().BeOfType<DateTimeOffset>().Which.Offset.Should().Be(TimeSpan.Zero);
+        typedDto.Offset.Should().Be(TimeSpan.Zero);
+        typedDto.Should().Be(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+    }
+
     private static LineString ParseLine(string gmlLineString)
         => ParseGeometry($"""
             <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">

@@ -797,7 +797,11 @@ public static class Fes20Parser
             return new Literal(dateOnly, LiteralType.Date);
         }
 
-        if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var timestamp))
+        if (DateTimeOffset.TryParse(
+            value,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out var timestamp))
         {
             return new Literal(timestamp, LiteralType.DateTime);
         }
@@ -1055,7 +1059,10 @@ public static class Fes20Parser
                     "double" or "xs:double" or "decimal" or "xs:decimal" => new Literal(ParseFiniteDouble(value, typeHint), LiteralType.Number),
                     "boolean" or "xs:boolean" => new Literal(bool.Parse(value), LiteralType.Boolean),
                     "date" or "xs:date" or "datetime" or "xs:datetime" => new Literal(
-                        DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+                        DateTimeOffset.Parse(
+                            value,
+                            CultureInfo.InvariantCulture,
+                            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal),
                         LiteralType.DateTime),
                     _ => new Literal(value, LiteralType.Text)
                 };
