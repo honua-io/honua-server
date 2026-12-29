@@ -60,58 +60,27 @@ public class PerformanceMonitoringMiddlewareTests
     {
         const int slowRequestDetectedEventId = 6001;
 
-        var (slowStatus, slowLogs) = await InvokeWithSlowRequestCaptureAsync(
-            "/slow",
-            TimeSpan.FromMilliseconds(10),
-            addSlowEndpoint: true);
+        var (slowStatus, slowLogger) = await InvokeWithSlowRequestCaptureAsync("/slow", TimeSpan.FromMilliseconds(10));
         Assert.Equal(HttpStatusCode.OK, slowStatus);
-        var warning = Assert.Single(slowLogs, e => e.EventId.Id == slowRequestDetectedEventId);
-        Assert.Equal(LogLevel.Warning, warning.LogLevel);
-        Assert.Contains("/slow", warning.Message, StringComparison.Ordinal);
+        var warningCall = Assert.Single(GetSlowRequestWarningCalls(slowLogger, slowRequestDetectedEventId));
+        Assert.Contains("/slow", warningCall.GetArguments()[2]!.ToString(), StringComparison.Ordinal);
 
-        var (fastStatus, fastLogs) = await InvokeWithSlowRequestCaptureAsync(
-            "/test",
-            TimeSpan.FromSeconds(10),
-            addSlowEndpoint: false);
+        var (fastStatus, fastLogger) = await InvokeWithSlowRequestCaptureAsync("/test", TimeSpan.FromSeconds(10));
         Assert.Equal(HttpStatusCode.OK, fastStatus);
-        Assert.DoesNotContain(fastLogs, e => e.EventId.Id == slowRequestDetectedEventId);
+        Assert.Empty(GetSlowRequestWarningCalls(fastLogger, slowRequestDetectedEventId));
     }
 
-    [UnitTheory]
-    [InlineData("/geospatial.v1.FeatureService/Query", true)]
-    [InlineData("/rest/services/demo/FeatureServer/0/query", false)]
-    public async Task PerformanceMiddleware_Http200ProtocolError_RecordsEffectiveStatusCodeInHttpRequestMetric(
-        string path,
-        bool isGrpc)
-    {
-        var performanceMonitor = CreateSubstituteMonitor();
-        var systemMetrics = Substitute.For<ISystemMetricsCollector>();
-        systemMetrics.TrackRequest().Returns(Substitute.For<IDisposable>());
-        var middleware = new PerformanceMonitoringMiddleware(
-            ctx =>
-            {
-                ctx.Response.StatusCode = StatusCodes.Status200OK;
-                if (isGrpc)
-                {
-                    ctx.Response.Headers["grpc-status"] = "13";
-                }
-                else
-                {
-                    ServedOutcome.RecordError(ctx, StatusCodes.Status500InternalServerError, StatusCodes.Status500InternalServerError);
-                }
+    [UnitTest]
+    public Task PerformanceMiddleware_Http200GrpcError_RecordsEffectiveStatusCodeInHttpRequestMetric()
+        => InvokeWithProtocolErrorAsync(
+            "/geospatial.v1.FeatureService/Query",
+            static ctx => ctx.Response.Headers["grpc-status"] = "13");
 
-                return Task.CompletedTask;
-            },
-            NullLogger<PerformanceMonitoringMiddleware>.Instance,
-            performanceMonitor,
-            systemMetrics,
-            Options.Create(new PerformanceMonitoringOptions { EnableMemoryTracking = false }));
-
-        await InvokeAsync(middleware, path);
-
-        performanceMonitor.Received(1).RecordHttpRequest(
-            Arg.Is<HttpRequestMetric>(m => m.StatusCode == StatusCodes.Status500InternalServerError));
-    }
+    [UnitTest]
+    public Task PerformanceMiddleware_Http200GeoServicesError_RecordsEffectiveStatusCodeInHttpRequestMetric()
+        => InvokeWithProtocolErrorAsync(
+            "/rest/services/demo/FeatureServer/0/query",
+            static ctx => ServedOutcome.RecordError(ctx, StatusCodes.Status500InternalServerError, StatusCodes.Status500InternalServerError));
 
     [IntegrationTest]
     [Operation(Operations.TestInfrastructure)]
@@ -593,55 +562,63 @@ public class PerformanceMonitoringMiddlewareTests
         return performanceMonitor;
     }
 
-    private async Task<(HttpStatusCode StatusCode, IReadOnlyList<CapturedLogEntry> Logs)> InvokeWithSlowRequestCaptureAsync(
-        string path,
-        TimeSpan threshold,
-        bool addSlowEndpoint)
+    private static async Task InvokeWithProtocolErrorAsync(string path, Action<HttpContext> writeError)
     {
-        var logger = new CapturingLogger<PerformanceMonitoringMiddleware>();
+        var performanceMonitor = CreateSubstituteMonitor();
+        var systemMetrics = Substitute.For<ISystemMetricsCollector>();
+        systemMetrics.TrackRequest().Returns(Substitute.For<IDisposable>());
+        var middleware = new PerformanceMonitoringMiddleware(
+            ctx =>
+            {
+                ctx.Response.StatusCode = StatusCodes.Status200OK;
+                writeError(ctx);
+                return Task.CompletedTask;
+            },
+            NullLogger<PerformanceMonitoringMiddleware>.Instance,
+            performanceMonitor,
+            systemMetrics,
+            Options.Create(new PerformanceMonitoringOptions { EnableMemoryTracking = false }));
+
+        await InvokeAsync(middleware, path);
+
+        performanceMonitor.Received(1).RecordHttpRequest(
+            Arg.Is<HttpRequestMetric>(m => m.StatusCode == StatusCodes.Status500InternalServerError));
+    }
+
+    private async Task<(HttpStatusCode StatusCode, ILogger<PerformanceMonitoringMiddleware> Logger)> InvokeWithSlowRequestCaptureAsync(
+        string path,
+        TimeSpan threshold)
+    {
+        var logger = Substitute.For<ILogger<PerformanceMonitoringMiddleware>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         var monitor = CreateSubstituteMonitor();
         var client = await CreateTestAppAsync(services =>
         {
             services.AddSingleton(monitor);
-            services.AddSingleton<ILogger<PerformanceMonitoringMiddleware>>(logger);
+            services.AddSingleton(logger);
             services.Configure<PerformanceMonitoringOptions>(opt =>
             {
                 opt.EnableMemoryTracking = false;
                 opt.SlowRequestThreshold = threshold;
             });
-        }, addSlowEndpoint: addSlowEndpoint);
+        }, addSlowEndpoint: true);
 
         var response = await client.GetAsync(path);
         monitor.Received().RecordHttpRequest(
             Arg.Is<HttpRequestMetric>(m => m.Method == "GET" && m.StatusCode == 200));
-        return (response.StatusCode, logger.Entries);
+        return (response.StatusCode, logger);
     }
 
-    private sealed record CapturedLogEntry(LogLevel LogLevel, EventId EventId, string Message);
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public List<CapturedLogEntry> Entries { get; } = [];
-
-        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            Entries.Add(new CapturedLogEntry(logLevel, eventId, formatter(state, exception)));
-        }
-
-        private sealed class NullScope : IDisposable
-        {
-            public static readonly NullScope Instance = new();
-            public void Dispose() { }
-        }
-    }
+    private static IReadOnlyList<NSubstitute.Core.ICall> GetSlowRequestWarningCalls(
+        ILogger<PerformanceMonitoringMiddleware> logger,
+        int eventId)
+        => logger.ReceivedCalls()
+            .Where(static call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Where(call =>
+            {
+                var args = call.GetArguments();
+                return args[0] is LogLevel.Warning && args[1] is EventId id && id.Id == eventId;
+            })
+            .ToArray();
 
 }
