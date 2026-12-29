@@ -560,7 +560,7 @@ internal static partial class AccessPolicyHelpers
             decisions[resource] = decision!.Value;
         }
 
-        return new ResourceAccessSet(context, service, ScopeForOperation(operations[0]), decisions);
+        return new ResourceAccessSet(context, decisions);
     }
 
     public static async Task<IResult?> RequireAnyResourceAccessAsync(

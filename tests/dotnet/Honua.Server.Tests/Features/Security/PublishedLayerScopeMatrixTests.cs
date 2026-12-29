@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.IO.Compression;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
@@ -9,16 +8,12 @@ using System.Text.Json;
 using FluentAssertions;
 using Grpc.Core;
 using Honua.Ai.Protocols.Mcp.MapTools;
-using Honua.Core.Features.Licensing.Domain;
-using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Middleware;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Honua.TestKit.Helpers;
-using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;

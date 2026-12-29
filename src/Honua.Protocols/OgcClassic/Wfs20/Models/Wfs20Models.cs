@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Immutable;
 using System.Xml;
 using System.Xml.Serialization;
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Models;
@@ -498,31 +497,4 @@ public sealed class ExceptionType
 
     [XmlText]
     public string? ExceptionText { get; set; }
-}
-
-public sealed class BoundedBy
-{
-    [XmlElement("Envelope", Namespace = Wfs20Utilities.GmlNamespace)]
-    public Envelope? Envelope { get; set; }
-
-    [XmlElement("Null", Namespace = Wfs20Utilities.GmlNamespace)]
-    public string? Null { get; set; }
-}
-
-public sealed class Envelope
-{
-    [XmlAttribute("srsName")]
-    public string? SrsName { get; set; }
-
-    [XmlElement("lowerCorner", Namespace = Wfs20Utilities.GmlNamespace)]
-    public required string LowerCorner { get; set; }
-
-    [XmlElement("upperCorner", Namespace = Wfs20Utilities.GmlNamespace)]
-    public required string UpperCorner { get; set; }
-}
-
-public sealed class FeatureMember
-{
-    [XmlAnyElement]
-    public required System.Xml.XmlElement Feature { get; set; }
 }

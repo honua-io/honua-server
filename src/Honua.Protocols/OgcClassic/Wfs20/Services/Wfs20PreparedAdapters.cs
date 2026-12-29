@@ -45,8 +45,6 @@ internal sealed class Wfs20QueryParameterAdapter(
     private readonly ILogger<Wfs20QueryParameterAdapter> _logger = logger
         ?? throw new ArgumentNullException(nameof(logger));
 
-    public static string ProtocolName => "WFS-2.0";
-
     public static ProtocolLimits DefaultLimits => ProtocolLimits.Wfs20;
 
     public Task<QueryAdapterResult> ConvertAsync(
@@ -97,10 +95,6 @@ internal sealed class Wfs20EditParameterAdapter(
         ?? throw new ArgumentNullException(nameof(logger));
 
     public static string ProtocolName => "WFS20";
-
-    public static ProtocolEditLimits DefaultLimits => ProtocolEditLimits.Wfs20;
-
-    public static TransactionSemantics TransactionSemantics => TransactionSemantics.Wfs20;
 
     public Task<EditAdapterResult> ConvertAsync(
         Wfs20EditRequest protocolRequest,

@@ -49,52 +49,6 @@ internal sealed class PostgresConnectionStringBuilder : IDatabaseConnectionStrin
         return builder.ConnectionString;
     }
 
-    public Task<string> BuildConnectionStringAsync(DataConnection connection)
-    {
-        ArgumentNullException.ThrowIfNull(connection);
-
-        // For DataConnection, we assume the connection string is already provided
-        // or we build it from the individual components
-        if (!string.IsNullOrEmpty(connection.ConnectionString))
-        {
-            return Task.FromResult(connection.ConnectionString);
-        }
-
-        // Build from individual components
-        var connectionString = BuildConnectionString(
-            connection.Host,
-            connection.Port,
-            connection.DatabaseName,
-            connection.Username,
-            "", // Password would come from decryption or secrets
-            connection.SslMode);
-
-        return Task.FromResult(connectionString);
-    }
-
-    public bool ValidateConnectionString(string connectionString)
-    {
-        if (string.IsNullOrWhiteSpace(connectionString))
-            return false;
-
-        try
-        {
-            var builder = new NpgsqlConnectionStringBuilder(connectionString);
-
-            // Basic validation - ensure we have minimum required components
-            return !string.IsNullOrWhiteSpace(builder.Host) &&
-                   !string.IsNullOrWhiteSpace(builder.Database) &&
-                   !string.IsNullOrWhiteSpace(builder.Username);
-        }
-        catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
-        {
-            // Intentionally generic: a malformed connection string (unparseable by
-            // NpgsqlConnectionStringBuilder) is exactly what this method exists to reject; no logger
-            // is injected into this lightweight builder.
-            return false;
-        }
-    }
-
     private static Npgsql.SslMode MapSslMode(CoreSslMode sslMode) =>
         sslMode switch
         {

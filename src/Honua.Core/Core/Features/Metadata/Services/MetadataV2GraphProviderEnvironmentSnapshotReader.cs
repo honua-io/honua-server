@@ -45,32 +45,6 @@ internal sealed class MetadataV2GraphProviderEnvironmentSnapshotReader(
         return snapshot is not null && string.Equals(snapshot.Etag, etag, StringComparison.Ordinal) ? snapshot : null;
     }
 
-    public async IAsyncEnumerable<MetadataV2EnvironmentRevision> ListCurrentRevisionsAsync(
-        IReadOnlyList<string> environments,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        if (environments.Count == 0)
-        {
-            yield break;
-        }
-
-        // This provider serves a single graph/environment (see IMetadataV2GraphProvider), so the
-        // requested list is only a membership filter, not a per-environment lookup key: yield the
-        // one snapshot at most once, even if the caller's list contains duplicate/aliased entries
-        // for the same environment.
-        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (environments.Any(e => MatchesEnvironment(snapshot, e)))
-        {
-            yield return new MetadataV2EnvironmentRevision
-            {
-                Environment = snapshot.Graph.Environment,
-                Revision = snapshot.Revision,
-                ETag = snapshot.Etag,
-                ActivatedAt = snapshot.LoadedAt,
-            };
-        }
-    }
-
     private static bool MatchesEnvironment(MetadataV2GraphSnapshot snapshot, string environment)
         => string.Equals(snapshot.Graph.Environment, environment.Trim(), StringComparison.OrdinalIgnoreCase);
 }

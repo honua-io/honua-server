@@ -3,21 +3,14 @@
 
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Core.Features.GeometryService.Abstractions;
-using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
-using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.Protocols.GeoServices.ImageServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Services;
-using Honua.Protocols.GeoServices.GeometryService.Services;
 using Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
 using NSubstitute;
 

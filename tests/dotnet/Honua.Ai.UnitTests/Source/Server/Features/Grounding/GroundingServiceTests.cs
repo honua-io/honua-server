@@ -1384,8 +1384,8 @@ public sealed class GroundingServiceTests
         return new ValueTask<MetadataV2GraphSnapshot>(_metadataSnapshot);
     }
 
-    private static MetadataV2GraphSnapshot CreateSnapshot(MetadataV2Graph? graph = null)
-        => new(graph ?? new MetadataV2Graph(), "\"test\"", DateTimeOffset.UtcNow);
+    private static MetadataV2GraphSnapshot CreateSnapshot()
+        => new(new MetadataV2Graph(), "\"test\"", DateTimeOffset.UtcNow);
 
     private sealed class DelegatingMetadataV2GraphProvider(
         Func<CancellationToken, ValueTask<MetadataV2GraphSnapshot>> getCurrent) : IMetadataV2GraphProvider

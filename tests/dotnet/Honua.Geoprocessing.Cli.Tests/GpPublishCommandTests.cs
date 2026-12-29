@@ -52,12 +52,6 @@ public sealed class GpPublishCommandTests : IDisposable
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         };
 
-    private void WriteFixture(string id, string json)
-    {
-        Directory.CreateDirectory(Path.Join(_fixtureRoot, id));
-        File.WriteAllText(Path.Join(_fixtureRoot, id, "workflow.json"), json);
-    }
-
     private async Task<(int Exit, string Out, string Err, RecordingHttpMessageHandler? Handler)> RunAsync(
         string[] args,
         Action<RecordingHttpMessageHandler>? configure = null)

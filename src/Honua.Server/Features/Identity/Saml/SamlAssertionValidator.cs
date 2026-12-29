@@ -55,7 +55,6 @@ internal sealed class SamlAssertionValidator(
     IOptions<SamlAuthenticationOptions> options,
     SamlAssertionReplayCache? replayCache = null)
 {
-    private const string DsigNs = "http://www.w3.org/2000/09/xmldsig#";
     private const string SamlAssertionNs = "urn:oasis:names:tc:SAML:2.0:assertion";
     private const string SamlProtocolNs = "urn:oasis:names:tc:SAML:2.0:protocol";
     private const string BearerConfirmationMethod = "urn:oasis:names:tc:SAML:2.0:cm:bearer";

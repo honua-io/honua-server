@@ -124,9 +124,9 @@ public sealed class WorkflowPackagePublishDegradedTests : IAsyncLifetime
         }
     }
 
-    private async Task<string> CreatePackageAsync(string name, HttpClient? client = null)
+    private async Task<string> CreatePackageAsync(string name)
     {
-        using var response = await (client ?? _client).PostAsJsonAsync(
+        using var response = await _client.PostAsJsonAsync(
             "/api/v1/console/workflow-packages",
             new
             {
@@ -166,9 +166,9 @@ public sealed class WorkflowPackagePublishDegradedTests : IAsyncLifetime
         return document.RootElement.GetProperty("data").GetProperty("packageId").GetString()!;
     }
 
-    private async Task<int> CreateVersionAsync(string packageId, HttpClient? client = null)
+    private async Task<int> CreateVersionAsync(string packageId)
     {
-        using var response = await (client ?? _client).PostAsync(
+        using var response = await _client.PostAsync(
             $"/api/v1/console/workflow-packages/{packageId}/versions",
             content: null);
 

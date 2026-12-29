@@ -1225,9 +1225,6 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
         public string? Issuer { get; init; }
     }
 
-    internal static string CreateIdTokenForSubject(string subject, string name, params string[] roles) =>
-        CreateIdToken(new IdTokenSpec { Subject = subject, Name = name, Roles = roles });
-
     internal static string CreateIdToken(IdTokenSpec spec)
     {
         var claims = new List<Claim>

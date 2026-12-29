@@ -60,11 +60,6 @@ public static partial class FeatureAttributeValidator
                Math.Abs(value % 1) < double.Epsilon;
     }
 
-    private static bool IsNumeric(object value)
-    {
-        return value is sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal;
-    }
-
     private static bool TryValidateBase64(string value)
         => Base64.IsValid(value);
 }

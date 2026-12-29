@@ -332,13 +332,6 @@ public sealed class McpCentralApprovalGateTests
             return context;
         }
 
-        public DefaultHttpContext CreateNonRouteAgentContext()
-        {
-            var context = CreateBaseContext();
-            ((ClaimsIdentity)context.User.Identity!).AddClaim(new Claim(ClaimTypes.Role, AgentApprovalRule.AgentRole));
-            return context;
-        }
-
         public DefaultHttpContext CreateApiKeyAgentContext()
         {
             var context = CreateMcpAgentContext();

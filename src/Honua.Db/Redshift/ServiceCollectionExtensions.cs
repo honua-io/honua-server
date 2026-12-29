@@ -5,7 +5,6 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Redshift.Features.FeatureStore;
 using Honua.Db.Redshift.Features.FeatureStore.Services;
-using Honua.Db.Redshift.Features.Infrastructure;
 using Honua.Db.Redshift.Queries.Filters;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;

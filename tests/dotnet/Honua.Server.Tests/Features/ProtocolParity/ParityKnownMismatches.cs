@@ -5,9 +5,6 @@ namespace Honua.Server.Tests.Features.ProtocolParity;
 
 public sealed record ParityCase(string Surface, string Layer, ParityQuery Query)
 {
-    public bool ReturnsFeatures => !Query.ExpectsError() && Query.ExpectedIds(ParityLayers.Get(Layer)).Count > 0;
-
-    public bool OnElevatedLayer => ParityLayers.Get(Layer).HasZ;
 }
 
 // A known cross-protocol mismatch: the cases an open honua-server issue covers. Its cases run as skipped

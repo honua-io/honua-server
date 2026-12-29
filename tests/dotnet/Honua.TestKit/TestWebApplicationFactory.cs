@@ -304,21 +304,6 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
         {
             return $"Host={host};Port={port};Database={databaseName};Username={username};Password={password};SslMode={sslMode}";
         }
-
-        public Task<string> BuildConnectionStringAsync(DataConnection connection)
-        {
-            var connectionString = BuildConnectionString(
-                connection.Host,
-                connection.Port,
-                connection.DatabaseName,
-                connection.Username,
-                password: string.Empty,
-                connection.SslMode);
-            return Task.FromResult(connectionString);
-        }
-
-        public bool ValidateConnectionString(string connectionString)
-            => !string.IsNullOrWhiteSpace(connectionString);
     }
 
     private sealed class PersistedTestAuditLog : IAuditLog

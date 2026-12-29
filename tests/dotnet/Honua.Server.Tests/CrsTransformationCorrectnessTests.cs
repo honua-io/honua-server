@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
-using System.Text;
 using System.Text.Json;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.TestKit;
@@ -20,7 +19,6 @@ public sealed class CrsTransformationCorrectnessTests(WebAppFixture fixture) : I
     private readonly WebAppFixture _fixture = fixture;
     private const string TestServiceId = "test";
     private const int TestLayerId = 0;
-    private const double CoordinateTolerance = 0.0001;
 
     // Real-world test locations with known correct coordinates
     private static readonly Dictionary<string, (double lon, double lat, string description)> TestLocations = new()
@@ -30,9 +28,6 @@ public sealed class CrsTransformationCorrectnessTests(WebAppFixture fixture) : I
         ["Tokyo"] = (139.6917, 35.6895, "Tokyo, Japan - Major Pacific city"),
         ["Sydney"] = (151.2093, -33.8688, "Sydney, Australia - Southern hemisphere"),
         ["Fiji"] = (178.0650, -18.1248, "Suva, Fiji - Near antimeridian"),
-        ["Alaska"] = (-156.0000, 71.0000, "Northern Alaska - Arctic region"),
-        ["Antarctica"] = (0.0000, -85.0000, "Antarctica - Extreme south"),
-        ["Greenland"] = (-42.0000, 75.0000, "Greenland - Arctic/polar region"),
     };
 
     #region CRS84 vs EPSG:4326 AXIS ORDER VERIFICATION

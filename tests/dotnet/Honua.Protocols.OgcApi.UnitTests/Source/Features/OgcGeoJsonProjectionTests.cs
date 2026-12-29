@@ -11,7 +11,6 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Services;
 using Honua.Infrastructure.GeoJson;
 using Honua.Protocols.Ogc.Common;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 

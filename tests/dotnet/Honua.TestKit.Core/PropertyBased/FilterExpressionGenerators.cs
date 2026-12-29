@@ -89,47 +89,6 @@ public static class FilterExpressionGenerators
         return Gen.OneOf(leafExpression, nestedExpression);
     }
 
-    public static Arbitrary<string> MalformedCql2() =>
-        Arb.From(Gen.OneOf(
-            // Unmatched parentheses
-            Gen.Constant("name = 'test'("),
-            Gen.Constant(")name = 'test'"),
-            Gen.Constant("((name = 'test')"),
-            // Invalid operators
-            Gen.Constant("name === 'test'"),
-            Gen.Constant("name <> 'test'"),
-            // Missing operands
-            Gen.Constant("name ="),
-            Gen.Constant("= 'test'"),
-            Gen.Constant("AND name = 'test'"),
-            // Invalid property names
-            Gen.Constant("123abc = 'test'"),
-            Gen.Constant("name-with-dashes = 'test'"),
-            // Unmatched quotes
-            Gen.Constant("name = 'test"),
-            Gen.Constant("name = test'"),
-            // Invalid spatial functions
-            Gen.Constant("ST_INVALID(geometry, 'POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))')"),
-            // Empty expressions
-            Gen.Constant(""),
-            Gen.Constant("   ")));
-
-    public static Arbitrary<string> ValidCql2() =>
-        Arb.From(Gen.OneOf(
-            // Simple comparisons
-            Gen.Constant("name = 'test'"),
-            Gen.Constant("age > 18"),
-            Gen.Constant("status IN ('active', 'pending')"),
-            // Spatial operations
-            Gen.Constant("ST_INTERSECTS(geometry, POLYGON((0 0, 1 0, 1 1, 0 1, 0 0)))"),
-            Gen.Constant("ST_WITHIN(geometry, POLYGON((0 0, 10 0, 10 10, 0 10, 0 0)))"),
-            // Complex expressions
-            Gen.Constant("name = 'test' AND age > 18"),
-            Gen.Constant("(status = 'active' OR status = 'pending') AND created_at > '2023-01-01'"),
-            // Date/time operations
-            Gen.Constant("created_at BETWEEN '2023-01-01' AND '2023-12-31'"),
-            Gen.Constant("updated_at IS NOT NULL")));
-
     private static Literal CreateLiteral(object? value)
     {
         return value switch

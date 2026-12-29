@@ -17,15 +17,6 @@ namespace Honua.Core.Features.Migration.Services;
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     WriteIndented = false)]
-[JsonSerializable(typeof(MigrationEvidencePackArtifact))]
-[JsonSerializable(typeof(MigrationEvidencePackBundle))]
-[JsonSerializable(typeof(MigrationEvidencePackWorkspaceScope))]
-[JsonSerializable(typeof(MigrationEvidencePackApplyIdentity))]
-[JsonSerializable(typeof(MigrationEvidencePackSummary))]
-[JsonSerializable(typeof(MigrationEvidencePackStage))]
-[JsonSerializable(typeof(MigrationEvidencePackStage[]))]
-[JsonSerializable(typeof(MigrationEvidencePackStyleDiagnostic))]
-[JsonSerializable(typeof(MigrationEvidencePackStyleDiagnostic[]))]
 [JsonSerializable(typeof(MigrationSourceInventoryArtifact))]
 [JsonSerializable(typeof(MigrationManifestArtifact))]
 [JsonSerializable(typeof(GeoServicesMigrationParityArtifact))]

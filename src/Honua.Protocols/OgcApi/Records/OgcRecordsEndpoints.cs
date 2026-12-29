@@ -40,10 +40,6 @@ internal static partial class OgcRecordsEndpoints
         "f", "bbox", "datetime", "limit", "offset", "q", "ids", "type", "externalIds"
     };
 
-    internal sealed class OgcRecordsEndpointsLog
-    {
-    }
-
     public static IEndpointRouteBuilder MapOgcRecordsEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/ogc/records", HandleGetLandingPage)

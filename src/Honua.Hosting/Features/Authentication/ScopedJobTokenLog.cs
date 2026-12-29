@@ -18,14 +18,6 @@ internal static partial class ScopedJobTokenLog
         Message = "Scoped-job token validation rejected: token {TokenHash} was minted for job {BoundJobId} but presented in a different job context.")]
     public static partial void JobBindingMismatch(ILogger logger, string boundJobId, string tokenHash);
 
-    [LoggerMessage(EventId = 7052, Level = LogLevel.Warning,
-        Message = "Scoped-job token store could not persist distributed cache entry {KeyHash}.")]
-    public static partial void DistributedCachePersistFailed(ILogger logger, string keyHash, Exception exception);
-
-    [LoggerMessage(EventId = 7053, Level = LogLevel.Warning,
-        Message = "Scoped-job token store could not read distributed cache entry {KeyHash}.")]
-    public static partial void DistributedCacheReadFailed(ILogger logger, string keyHash, Exception exception);
-
     [LoggerMessage(EventId = 7054, Level = LogLevel.Warning,
         Message = "Scoped-job token store could not remove distributed cache entry {KeyHash}.")]
     public static partial void DistributedCacheRemoveFailed(ILogger logger, string keyHash, Exception exception);

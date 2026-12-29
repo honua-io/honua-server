@@ -35,7 +35,7 @@ RECEIPT_SCHEMA = "honua-server.capacity-soak-receipt/v1"
 
 #: Receipt members that carry the signature itself and are therefore excluded from the
 #: signed payload. The payload is what the attestation binds; the two members below are
-#: added afterwards from that attestation (see scripts/soak/sign_receipt.py).
+#: added afterwards from that attestation.
 SIGNATURE_MEMBERS = ("signature", "signingIdentity", "signatureFormat", "signingIdentitySource")
 
 #: Signal status values. Only OBSERVED can pass: a skipped, failed or unattempted

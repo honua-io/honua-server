@@ -728,14 +728,12 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
 
     private async Task<AdminApiKeySecretResponse> CreateApiKeyAsync(
         string name,
-        DateTimeOffset? expiresAt = null,
         IReadOnlyList<string>? permissions = null,
         IReadOnlyList<string>? allowedIpRanges = null)
     {
         var request = new CreateAdminApiKeyRequest
         {
             Name = name,
-            ExpiresAt = expiresAt,
             Permissions = permissions ?? ["admin:*"],
             AllowedIpRanges = allowedIpRanges,
         };

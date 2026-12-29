@@ -8,23 +8,12 @@ namespace Honua.Protocols.Ogc.Api.Maps.Models;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(LandingPage))]
-// The Maps slice declares its own SpatialExtent/TemporalExtent, so the landing page's
-// shared OGC common extent types need explicit names to resolve the generator collision.
-[JsonSerializable(typeof(Honua.Protocols.Ogc.Common.SpatialExtent), TypeInfoPropertyName = "CommonSpatialExtent")]
-[JsonSerializable(typeof(Honua.Protocols.Ogc.Common.TemporalExtent), TypeInfoPropertyName = "CommonTemporalExtent")]
 [JsonSerializable(typeof(ConformanceDeclaration))]
 [JsonSerializable(typeof(Link))]
 [JsonSerializable(typeof(System.Collections.Immutable.ImmutableArray<Link>))]
 [JsonSerializable(typeof(OgcMapsConformance))]
 [JsonSerializable(typeof(OgcMapRequest))]
-[JsonSerializable(typeof(MapResponse))]
-[JsonSerializable(typeof(MapExtent))]
-[JsonSerializable(typeof(SpatialExtent))]
-[JsonSerializable(typeof(TemporalExtent))]
 [JsonSerializable(typeof(OgcLink))]
-[JsonSerializable(typeof(MapCollectionInfo))]
-[JsonSerializable(typeof(MapStyle))]
-[JsonSerializable(typeof(DatasetMap))]
 [JsonSerializable(typeof(TileSetsList))]
 [JsonSerializable(typeof(TileSet))]
 [JsonSerializable(typeof(string[]))]

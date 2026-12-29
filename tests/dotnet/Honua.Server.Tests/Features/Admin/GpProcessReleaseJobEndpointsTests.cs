@@ -22,7 +22,6 @@ using Honua.Infrastructure.Authentication;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -43,7 +42,6 @@ public sealed class GpProcessReleaseJobEndpointsTests : IAsyncLifetime
     private readonly IExecutionJobDefinitionRegistry _registry = Substitute.For<IExecutionJobDefinitionRegistry>();
     private readonly IBatchComputeBackend _backend = Substitute.For<IBatchComputeBackend>();
     private readonly WebAppFixture _fixture;
-    private readonly MemoryCache _tokenCache = new(new MemoryCacheOptions());
     private HttpClient _client = null!;
     private string _firstDigest = string.Empty;
     private bool _denyCustomCode;
@@ -121,7 +119,6 @@ public sealed class GpProcessReleaseJobEndpointsTests : IAsyncLifetime
     public async Task DisposeAsync()
     {
         await _fixture.DisposeAsync();
-        _tokenCache.Dispose();
     }
 
     [IntegrationTest]

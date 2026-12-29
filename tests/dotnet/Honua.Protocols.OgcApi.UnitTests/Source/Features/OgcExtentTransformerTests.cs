@@ -5,7 +5,6 @@ using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Protocols.Ogc.Common;
-using Honua.Protocols.Ogc.Api.Features;
 using Honua.Protocols.Ogc.Api.Features.Models;
 using Honua.TestKit.Attributes;
 

@@ -260,14 +260,13 @@ public sealed partial class GaSecurityFieldMaskMatrixTests
     [Operation(Operations.Security)]
     [Endpoint("GET /api/v1/admin/api-keys")]
     [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/export")]
-    [InlineData("/api/v1/admin/api-keys", null, "invalid-key")]
-    [InlineData($"/api/v1/admin/services/{WebAppFixture.TestServiceId}/layers/0/export?format=csv", null, "invalid-key")]
-    [InlineData("/api/v1/admin/api-keys?api_key=" + WebAppFixture.SharedAdminPassword, null, null)]
-    [InlineData("/api/v1/admin/api-keys?token=" + WebAppFixture.SharedAdminPassword, null, null)]
-    [InlineData($"/api/v1/admin/services/{WebAppFixture.TestServiceId}/layers/0/export?format=csv&api_key=" + WebAppFixture.SharedAdminPassword, null, null)]
-    public async Task InvalidOrQueryStringAdminKey_IsDenied(string path, string? unused, string? headerKey)
+    [InlineData("/api/v1/admin/api-keys", "invalid-key")]
+    [InlineData($"/api/v1/admin/services/{WebAppFixture.TestServiceId}/layers/0/export?format=csv", "invalid-key")]
+    [InlineData("/api/v1/admin/api-keys?api_key=" + WebAppFixture.SharedAdminPassword, null)]
+    [InlineData("/api/v1/admin/api-keys?token=" + WebAppFixture.SharedAdminPassword, null)]
+    [InlineData($"/api/v1/admin/services/{WebAppFixture.TestServiceId}/layers/0/export?format=csv&api_key=" + WebAppFixture.SharedAdminPassword, null)]
+    public async Task InvalidOrQueryStringAdminKey_IsDenied(string path, string? headerKey)
     {
-        _ = unused;
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         if (headerKey is not null)
         {

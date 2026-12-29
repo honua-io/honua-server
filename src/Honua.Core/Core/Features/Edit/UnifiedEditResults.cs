@@ -43,39 +43,3 @@ public sealed record UnifiedEditResult
     public static UnifiedEditResult Failure(string errorMessage, int? errorStatusCode = null)
         => new() { IsSuccess = false, ErrorMessage = errorMessage, ErrorStatusCode = errorStatusCode };
 }
-
-public sealed record UnifiedBatchEditResult
-{
-    public required bool IsSuccess { get; init; }
-
-    public ImmutableArray<FeatureEditResult>? Results { get; init; }
-
-    public EditTransaction? Transaction { get; init; }
-
-    public bool AllOperationsSucceeded { get; init; }
-
-    public string? Protocol { get; init; }
-
-    public IDictionary<string, object>? Metadata { get; init; }
-
-    public string? ErrorMessage { get; init; }
-
-    public static UnifiedBatchEditResult Success(
-        ImmutableArray<FeatureEditResult> results,
-        EditTransaction transaction,
-        bool allSucceeded,
-        string protocol,
-        IDictionary<string, object>? metadata = null)
-        => new()
-        {
-            IsSuccess = true,
-            Results = results,
-            Transaction = transaction,
-            AllOperationsSucceeded = allSucceeded,
-            Protocol = protocol,
-            Metadata = metadata
-        };
-
-    public static UnifiedBatchEditResult Failure(string errorMessage)
-        => new() { IsSuccess = false, ErrorMessage = errorMessage };
-}

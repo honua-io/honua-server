@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Linq;
-using System.Text.Json;
 using FluentAssertions;
 using Honua.Infrastructure.Rendering;
 using Honua.Server.Features.Styling.Sld;

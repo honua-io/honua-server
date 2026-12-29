@@ -16,7 +16,6 @@ public static class RasterClassStatisticsCalculator
         var pixels = vectors.Pixels;
         var n = pixels.Count;
 
-        var sum = new double[bandCount];
         var min = new double[bandCount];
         var max = new double[bandCount];
         // Cross-product sums of mean-centred deviations, accumulated with a running mean so the
@@ -39,7 +38,6 @@ public static class RasterClassStatisticsCalculator
             for (var i = 0; i < bandCount; i++)
             {
                 var vi = pixel[i];
-                sum[i] += vi;
                 if (vi < min[i]) min[i] = vi;
                 if (vi > max[i]) max[i] = vi;
             }

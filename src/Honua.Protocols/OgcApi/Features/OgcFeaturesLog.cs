@@ -115,24 +115,6 @@ internal static partial class OgcFeaturesLog
     public static partial void ItemQueryFailed(ILogger logger, string collectionId, Exception exception);
 
     [LoggerMessage(
-        EventId = 5212,
-        Level = LogLevel.Error,
-        Message = "OGC feature creation failed for collection {CollectionId}: {Reason}")]
-    public static partial void CreateFeatureFailed(ILogger logger, string collectionId, string? reason, Exception exception);
-
-    [LoggerMessage(
-        EventId = 5213,
-        Level = LogLevel.Error,
-        Message = "OGC feature update failed for collection {CollectionId}, feature {FeatureId}: {Reason}")]
-    public static partial void UpdateFeatureFailed(ILogger logger, string collectionId, string? featureId, string? reason, Exception exception);
-
-    [LoggerMessage(
-        EventId = 5214,
-        Level = LogLevel.Error,
-        Message = "OGC feature deletion failed for collection {CollectionId}, feature {FeatureId}: {Reason}")]
-    public static partial void DeleteFeatureFailed(ILogger logger, string collectionId, string? featureId, string? reason, Exception exception);
-
-    [LoggerMessage(
         EventId = 5240,
         Level = LogLevel.Error,
         Message = "OGC aggregate figure {FigureName} failed for collection {CollectionId}")]

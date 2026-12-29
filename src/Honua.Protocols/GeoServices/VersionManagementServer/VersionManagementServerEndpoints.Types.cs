@@ -100,7 +100,6 @@ public static partial class VersionManagementServerEndpoints
         public required string VersionGuid { get; init; }
         public required string JobId { get; init; }
         public required HttpContext Context { get; init; }
-        public required IResourceValidator ResourceValidator { get; init; }
         public required IVersionManager VersionManager { get; init; }
         public required IVersionJobRunner JobRunner { get; init; }
     }

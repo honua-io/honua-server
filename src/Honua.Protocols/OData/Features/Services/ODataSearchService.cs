@@ -895,16 +895,4 @@ internal sealed partial class ODataSearchService
 
     [GeneratedRegex(@"""[^""]+""|\(|\)|[^\s()""]+", RegexOptions.CultureInvariant)]
     private static partial Regex SearchTokenRegex();
-
-    private static partial class Log
-    {
-        [LoggerMessage(EventId = 3014, Level = LogLevel.Error, Message = "OData $search failed for layer {LayerId}.")]
-        public static partial void SearchFailed(ILogger logger, int layerId, Exception exception);
-
-        [LoggerMessage(EventId = 3012, Level = LogLevel.Warning, Message = "Invalid OData $apply expression for layer {LayerId}.")]
-        public static partial void InvalidApplyExpression(ILogger logger, int layerId, Exception exception);
-
-        [LoggerMessage(EventId = 3013, Level = LogLevel.Error, Message = "OData $apply aggregation failed for layer {LayerId}.")]
-        public static partial void ApplyFailed(ILogger logger, int layerId, Exception exception);
-    }
 }

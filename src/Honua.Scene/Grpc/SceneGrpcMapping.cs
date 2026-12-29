@@ -10,7 +10,6 @@ namespace Honua.Scene.Grpc;
 
 internal static class SceneGrpcMapping
 {
-    internal const string ThreeDimensionalTilesCapability = "3d-tiles";
     private const int Wgs84 = 4326;
 
     private const double MetersPerDegree = 111_320d;

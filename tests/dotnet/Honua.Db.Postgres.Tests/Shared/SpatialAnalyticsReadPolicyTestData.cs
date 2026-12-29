@@ -14,7 +14,6 @@ using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.FeatureStore;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.SpatialAnalytics;
-using Honua.TestKit.Attributes;
 using Microsoft.Extensions.ObjectPool;
 using NSubstitute;
 using FeatureStoreStringBuilderPooledObjectPolicy = Honua.Db.Postgres.Features.FeatureStore.Services.StringBuilderPooledObjectPolicy;

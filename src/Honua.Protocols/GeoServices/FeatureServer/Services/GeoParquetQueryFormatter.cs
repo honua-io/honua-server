@@ -52,14 +52,4 @@ internal static class GeoParquetQueryFormatter
 
     internal static object? GetAttributeValue(Feature feature, string fieldName)
         => GeoParquetFeatureWriter.GetAttributeValue(feature, fieldName);
-
-    internal static byte[]? ProcessGeometry(
-        byte[]? geometryBytes,
-        int outputSrid,
-        GeometryLimits geometryLimits,
-        bool returnZ,
-        bool returnM,
-        long featureId = 0,
-        ILogger? logger = null)
-        => GeoParquetFeatureWriter.ProcessGeometry(geometryBytes, outputSrid, geometryLimits, returnZ, returnM, featureId, logger);
 }

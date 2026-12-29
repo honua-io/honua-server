@@ -91,8 +91,7 @@ internal static class GeocodingOperationsEndpoints
     }
 
     private static IResult HandleGetGeocodingConfiguration(
-        [FromServices] IOptions<GeocodingConfiguration> geocodingConfig,
-        ILogger<GeocodingOperationsEndpointsLog> logger)
+        [FromServices] IOptions<GeocodingConfiguration> geocodingConfig)
     {
         var config = geocodingConfig.Value;
 

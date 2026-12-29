@@ -8,19 +8,6 @@ namespace Honua.TestKit.Performance;
 
 public static class PerformanceAssertions
 {
-    public static async Task<T> ShouldCompleteWithin<T>(
-        this Task<T> operation,
-        TimeSpan timeLimit,
-        string? because = null)
-    {
-        var stopwatch = Stopwatch.StartNew();
-        var result = await operation;
-        stopwatch.Stop();
-
-        stopwatch.Elapsed.Should().BeLessOrEqualTo(timeLimit, because);
-        return result;
-    }
-
     public static async Task<(T Result, TimeSpan Duration)> MeasureAsync<T>(Func<Task<T>> operation)
     {
         var stopwatch = Stopwatch.StartNew();
@@ -157,21 +144,6 @@ public class PerformanceResult
 
             var sorted = Durations.OrderBy(d => d).ToList();
             var index = (int)Math.Ceiling(sorted.Count * 0.95) - 1;
-            return sorted[Math.Max(0, Math.Min(index, sorted.Count - 1))];
-        }
-    }
-
-    public TimeSpan P99Time
-    {
-        get
-        {
-            if (Durations.Count == 0)
-            {
-                return TimeSpan.Zero;
-            }
-
-            var sorted = Durations.OrderBy(d => d).ToList();
-            var index = (int)Math.Ceiling(sorted.Count * 0.99) - 1;
             return sorted[Math.Max(0, Math.Min(index, sorted.Count - 1))];
         }
     }

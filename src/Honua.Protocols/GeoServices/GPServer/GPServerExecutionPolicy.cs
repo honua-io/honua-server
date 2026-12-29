@@ -20,7 +20,4 @@ internal static class GPServerExecutionPolicy
         return IsJobCallable(definition)
             && (definition.SupportedExecutionModes & ProcessExecutionModes.Sync) != 0;
     }
-
-    public static string ExecutionType(ProcessDefinition definition)
-        => IsSynchronous(definition) ? SynchronousExecutionType : AsynchronousExecutionType;
 }

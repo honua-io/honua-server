@@ -14,12 +14,6 @@ public interface IGeocodeProviderRegistry
     IGeocodeProvider? GetProvider(string providerName);
 
     IReadOnlyList<IGeocodeProvider> GetAllProviders();
-
-    IReadOnlyList<string> GetProvidersByPriority();
-
-    bool IsProviderRegistered(string providerName);
-
-    bool UnregisterProvider(string providerName);
 }
 
 public interface IGeocodeCoordinatorService

@@ -847,15 +847,13 @@ public sealed partial class LocalOperateEventFeedTests
         DateTimeOffset updatedAt,
         ExecutionJobStatus status,
         IReadOnlyDictionary<string, string>? parameters = null,
-        DateTimeOffset? createdAt = null,
-        DateTimeOffset? completedAt = null)
+        DateTimeOffset? createdAt = null)
         => new()
         {
             OperationId = operationId,
             Status = status,
             CreatedAt = createdAt ?? updatedAt.AddMinutes(-1),
             UpdatedAt = updatedAt,
-            CompletedAt = completedAt,
             Audit = new OperationAuditInfo
             {
                 RequestedBy = "alice",

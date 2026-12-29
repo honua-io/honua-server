@@ -756,8 +756,6 @@ internal sealed class PublicInterfaceProofLedger
 {
     public string SchemaVersion { get; init; } = string.Empty;
 
-    public string UpdatedUtc { get; init; } = string.Empty;
-
     public PublicInterfaceSurface[] Surfaces { get; init; } = [];
 }
 

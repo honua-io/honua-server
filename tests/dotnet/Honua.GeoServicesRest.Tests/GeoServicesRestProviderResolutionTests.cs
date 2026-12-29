@@ -419,8 +419,6 @@ public class GeoServicesRestProviderResolutionTests
 
         public string? LastObjectIdsUrl { get; private set; }
 
-        public string? LastLayerMetadataUrl { get; private set; }
-
         public Task<GeoServicesRestQueryResponse> QueryAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
         {
             LastQueryUrl = url;
@@ -447,7 +445,6 @@ public class GeoServicesRestProviderResolutionTests
 
         public Task<GeoServicesRestLayerResponse> GetLayerMetadataAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
         {
-            LastLayerMetadataUrl = url;
             return Task.FromResult(LayerResponse);
         }
     }

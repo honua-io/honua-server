@@ -5,7 +5,6 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Snowflake.Features.FeatureStore;
 using Honua.Db.Snowflake.Features.FeatureStore.Services;
-using Honua.Db.Snowflake.Features.Infrastructure;
 using Honua.Db.Snowflake.Queries.Filters;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;

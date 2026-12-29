@@ -12,7 +12,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Schema;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
 

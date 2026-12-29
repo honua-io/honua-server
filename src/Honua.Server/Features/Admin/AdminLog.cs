@@ -6,12 +6,6 @@ namespace Honua.Server.Features.Admin;
 internal static partial class AdminLog
 {
     [LoggerMessage(
-        EventId = 4001,
-        Level = LogLevel.Warning,
-        Message = "No connection string found for connection ID {ConnectionId}")]
-    public static partial void ConnectionNotFound(ILogger logger, string connectionId);
-
-    [LoggerMessage(
         EventId = 4002,
         Level = LogLevel.Information,
         Message = "Successfully discovered {Count} tables for connection {ConnectionId}")]
@@ -22,18 +16,6 @@ internal static partial class AdminLog
         Level = LogLevel.Error,
         Message = "Failed to discover tables for connection {ConnectionId}")]
     public static partial void TableDiscoveryFailed(ILogger logger, Exception ex, string connectionId);
-
-    [LoggerMessage(
-        EventId = 4004,
-        Level = LogLevel.Information,
-        Message = "Discovered {Count} PostGIS tables")]
-    public static partial void PostGisTablesDiscovered(ILogger logger, int count);
-
-    [LoggerMessage(
-        EventId = 4005,
-        Level = LogLevel.Error,
-        Message = "Error discovering PostGIS tables")]
-    public static partial void PostGisDiscoveryError(ILogger logger, Exception ex);
 
     [LoggerMessage(
         EventId = 4070,

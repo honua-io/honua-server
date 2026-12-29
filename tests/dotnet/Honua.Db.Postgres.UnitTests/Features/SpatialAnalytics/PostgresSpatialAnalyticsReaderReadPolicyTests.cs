@@ -1,23 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Immutable;
-using System.Runtime.CompilerServices;
-using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.Metadata.Abstractions;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.SpatialAnalytics.Domain;
-using Honua.Core.Queries.Filters;
-using Honua.Db.Postgres.Features.FeatureStore;
-using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.SpatialAnalytics;
 using Honua.TestKit.Attributes;
-using Microsoft.Extensions.ObjectPool;
-using NSubstitute;
 using static Honua.Db.Postgres.Tests.Features.SpatialAnalytics.SpatialAnalyticsReadPolicyTestData;
-using FeatureStoreStringBuilderPooledObjectPolicy = Honua.Db.Postgres.Features.FeatureStore.Services.StringBuilderPooledObjectPolicy;
 
 namespace Honua.Db.Postgres.Tests.Features.SpatialAnalytics;
 

@@ -234,81 +234,6 @@ internal static class ShapefileImportTestHelpers
         return CreateSampleShapefileZip();
     }
 
-    internal static MultipartFormDataContent CreateImportContent(byte[] payload, string fileName, string tableName)
-    {
-        var content = new MultipartFormDataContent();
-        var fileContent = new ByteArrayContent(payload);
-        fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
-        {
-            Name = "File",
-            FileName = fileName
-        };
-        fileContent.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
-
-        content.Add(fileContent);
-        content.Add(new StringContent(tableName), "TableName");
-        content.Add(new StringContent("4326"), "SourceSrid");
-        content.AddLoadMode("Replace");
-        content.Add(new StringContent("true"), "ForceBackground");
-
-        return content;
-    }
-
-    internal static async Task<string> ExtractJobIdAsync(HttpResponseMessage response)
-    {
-        var content = await response.Content.ReadAsStringAsync();
-        using var document = JsonDocument.Parse(content);
-        return document.RootElement.GetProperty("jobId").GetString() ?? throw new InvalidOperationException("Job ID missing.");
-    }
-
-    internal static async Task<JsonElement> WaitForCompletionAsync(HttpClient client, string jobId, TimeSpan timeout)
-    {
-        var deadline = DateTimeOffset.UtcNow.Add(timeout);
-
-        while (DateTimeOffset.UtcNow < deadline)
-        {
-            using var response = await client.GetAsync($"/api/v1/admin/import/jobs/{jobId}");
-            if (response.StatusCode == HttpStatusCode.NotFound)
-            {
-                await Task.Delay(250);
-                continue;
-            }
-
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var content = await response.Content.ReadAsStringAsync();
-            using var document = JsonDocument.Parse(content);
-            var status = ReadStatus(document.RootElement.GetProperty("status"));
-
-            if (status == ImportStatus.Completed)
-            {
-                return document.RootElement.Clone();
-            }
-
-            if (status is ImportStatus.Failed or ImportStatus.Cancelled)
-            {
-                var errorMessage = document.RootElement.TryGetProperty("errorMessage", out var error)
-                    ? error.GetString()
-                    : "Import failed";
-                throw new InvalidOperationException($"Import job {jobId} {status}: {errorMessage}");
-            }
-
-            await Task.Delay(250);
-        }
-
-        throw new TimeoutException($"Import job {jobId} did not complete within {timeout.TotalSeconds} seconds.");
-    }
-
-    internal static void AssertCompleted(JsonElement progress, string tableName, int? expectedFeatureCount)
-    {
-        progress.GetProperty("tableName").GetString().Should().Be(tableName);
-        progress.GetProperty("format").GetString().Should().Be("Shapefile");
-
-        if (expectedFeatureCount.HasValue)
-        {
-            progress.GetProperty("featuresProcessed").GetInt32().Should().Be(expectedFeatureCount.Value);
-        }
-    }
-
     internal static void AssertCompleted(ImportResult result, string tableName, int? expectedFeatureCount)
     {
         result.Success.Should().BeTrue();
@@ -319,18 +244,6 @@ internal static class ShapefileImportTestHelpers
         {
             result.FeatureCount.Should().Be(expectedFeatureCount.Value);
         }
-    }
-
-    private static ImportStatus ReadStatus(JsonElement statusElement)
-    {
-        return statusElement.ValueKind switch
-        {
-            JsonValueKind.String => Enum.TryParse<ImportStatus>(statusElement.GetString(), out var parsed)
-                ? parsed
-                : throw new InvalidOperationException("Import status is invalid."),
-            JsonValueKind.Number => (ImportStatus)statusElement.GetInt32(),
-            _ => throw new InvalidOperationException("Import status is invalid.")
-        };
     }
 
     private static (byte[] payload, int? expectedFeatureCount) CreateSampleShapefileZip()

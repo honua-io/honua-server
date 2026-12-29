@@ -15,8 +15,6 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
-    <PackageReference Include="FluentAssertions" />
-    <PackageReference Include="NSubstitute" />
     <PackageReference Include="MySqlConnector" />
     <PackageReference Include="Testcontainers.MySql" />
     <PackageReference Include="SSH.NET" />

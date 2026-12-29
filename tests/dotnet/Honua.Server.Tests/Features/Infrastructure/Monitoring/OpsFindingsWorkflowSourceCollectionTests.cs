@@ -389,41 +389,6 @@ internal static class WorkflowSourceFixture
             ["active-deploy-operations", $"deploy-target:{TargetA}", $"deploy-target:{TargetB}", "manual-intervention-deploy-operations"],
             source.Coverage.ExpectedComponentIds);
     }
-
-    public static async Task<string> AssertCompleteAndProposableAsync(
-        IWorkflowOperationStore store,
-        ControlPlaneOptions options,
-        OpsFindingsCollectionLedger ledger,
-        TimeProvider clock,
-        DateTimeOffset collectedAt)
-    {
-        var gateway = CreateGateway();
-        var service = CreateService(store, options, ledger, clock, new() { Gateway = gateway });
-
-        var evaluation = await service.EvaluateWithEvidenceAsync();
-
-        var source = WorkflowSource(evaluation);
-        Assert.Equal(EvidencePostureVocabulary.Completeness.Complete, source.Completeness);
-        Assert.Equal(EvidencePostureVocabulary.BackendKinds.DurableStore, source.BackendKind);
-        Assert.Equal("workflow-operation-store", source.BackendId);
-        Assert.Equal(collectedAt, source.ObservedAt);
-        Assert.Equal(collectedAt, source.LastSuccessfulAt);
-        Assert.Equal(collectedAt.Add(SignalValidity), source.ValidUntil);
-        Assert.Empty(source.ReasonCodes);
-        var finding = DivergenceFinding(evaluation, TargetA);
-
-        Assert.Equal(OpsFindingProposalStatus.ProposalCreated, (await service.ProposeAsync(finding.Id)).Status);
-        await gateway.Received(1).RouteAsync(Arg.Any<OperationGatewayRequest>(), Arg.Any<CancellationToken>());
-        using var services = McpPlatformOpsReaderTests.CreateServices(gateway, findings: service);
-        var mcp = await McpPlatformOpsReaderTests.CreateReader(services: services).ProposeFindingAsync(
-            McpPlatformOpsReaderTests.CreatePrincipal(),
-            new McpProposeFindingArgument { FindingId = finding.Id, CandidateId = TargetA },
-            CancellationToken.None);
-        Assert.Equal(nameof(OperationGatewayOutcome.ProposalCreated), mcp.Outcome);
-        await gateway.Received(1).CreateApprovalProposalAsync(
-            Arg.Any<string>(), Arg.Any<OperationGatewayRequest>(), Arg.Any<CancellationToken>());
-        return finding.Id;
-    }
 }
 
 internal sealed class SettableClock(DateTimeOffset now) : TimeProvider

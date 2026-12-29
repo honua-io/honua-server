@@ -24,52 +24,6 @@ internal static class FilterGeometryCrsValidator
                geometry.OriginalFormat.Contains("\"crs\"", StringComparison.OrdinalIgnoreCase);
     }
 
-    public static bool TryFindUnsupportedExplicitGeometryCrs(
-        FilterExpression filterExpression,
-        IReadOnlySet<int> supportedSrids,
-        out int unsupportedSrid)
-    {
-        ArgumentNullException.ThrowIfNull(filterExpression);
-        ArgumentNullException.ThrowIfNull(supportedSrids);
-
-        return TryFindUnsupportedExplicitGeometryCrs(filterExpression, supportedSrids.Contains, out unsupportedSrid);
-    }
-
-    public static bool TryFindUnsupportedExplicitGeometryCrs(
-        FilterExpression filterExpression,
-        Func<int, bool> isSupportedSrid,
-        out int unsupportedSrid)
-    {
-        ArgumentNullException.ThrowIfNull(filterExpression);
-        ArgumentNullException.ThrowIfNull(isSupportedSrid);
-
-        return filterExpression switch
-        {
-            GeometryLiteral geometry => TryValidateGeometryLiteral(geometry, isSupportedSrid, out unsupportedSrid),
-            BinaryExpression binary =>
-                TryFindUnsupportedExplicitGeometryCrs(binary.Left, isSupportedSrid, out unsupportedSrid) ||
-                TryFindUnsupportedExplicitGeometryCrs(binary.Right, isSupportedSrid, out unsupportedSrid),
-            UnaryExpression unary => TryFindUnsupportedExplicitGeometryCrs(unary.Operand, isSupportedSrid, out unsupportedSrid),
-            SpatialPredicate spatial =>
-                TryFindUnsupportedExplicitGeometryCrs(spatial.Left, isSupportedSrid, out unsupportedSrid) ||
-                TryFindUnsupportedExplicitGeometryCrs(spatial.Right, isSupportedSrid, out unsupportedSrid),
-            SpatialDistancePredicate spatialDistance =>
-                TryFindUnsupportedExplicitGeometryCrs(spatialDistance.Left, isSupportedSrid, out unsupportedSrid) ||
-                TryFindUnsupportedExplicitGeometryCrs(spatialDistance.Right, isSupportedSrid, out unsupportedSrid) ||
-                TryFindUnsupportedExplicitGeometryCrs(spatialDistance.Distance, isSupportedSrid, out unsupportedSrid),
-            TemporalPredicate temporal =>
-                TryFindUnsupportedExplicitGeometryCrs(temporal.Left, isSupportedSrid, out unsupportedSrid) ||
-                TryFindUnsupportedExplicitGeometryCrs(temporal.Right, isSupportedSrid, out unsupportedSrid),
-            ArrayPredicate array =>
-                TryFindUnsupportedExplicitGeometryCrs(array.Left, isSupportedSrid, out unsupportedSrid) ||
-                TryFindUnsupportedExplicitGeometryCrs(array.Right, isSupportedSrid, out unsupportedSrid),
-            FunctionCall functionCall => TryFindUnsupportedExplicitGeometryCrs(functionCall.Arguments, isSupportedSrid, out unsupportedSrid),
-            ArrayLiteral arrayLiteral => TryFindUnsupportedExplicitGeometryCrs(arrayLiteral.Elements, isSupportedSrid, out unsupportedSrid),
-            ValueList valueList => TryFindUnsupportedExplicitGeometryCrs(valueList.Values, isSupportedSrid, out unsupportedSrid),
-            _ => ReturnFalse(out unsupportedSrid)
-        };
-    }
-
     public static IReadOnlySet<int> GetExplicitGeometrySrids(FilterExpression filterExpression)
     {
         ArgumentNullException.ThrowIfNull(filterExpression);
@@ -77,29 +31,6 @@ internal static class FilterGeometryCrsValidator
         var srids = new HashSet<int>();
         CollectExplicitGeometrySrids(filterExpression, srids);
         return srids;
-    }
-
-    private static bool TryFindUnsupportedExplicitGeometryCrs(
-        IReadOnlyList<FilterExpression> expressions,
-        Func<int, bool> isSupportedSrid,
-        out int unsupportedSrid)
-    {
-        var expressionIndex = 0;
-        while (expressionIndex < expressions.Count)
-        {
-            if (TryFindUnsupportedExplicitGeometryCrs(
-                    expressions[expressionIndex],
-                    isSupportedSrid,
-                    out unsupportedSrid))
-            {
-                return true;
-            }
-
-            expressionIndex++;
-        }
-
-        unsupportedSrid = 0;
-        return false;
     }
 
     private static void CollectExplicitGeometrySrids(
@@ -155,26 +86,5 @@ internal static class FilterGeometryCrsValidator
         {
             CollectExplicitGeometrySrids(expression, explicitSrids);
         }
-    }
-
-    private static bool TryValidateGeometryLiteral(
-        GeometryLiteral geometry,
-        Func<int, bool> isSupportedSrid,
-        out int unsupportedSrid)
-    {
-        if (!HasExplicitCrs(geometry) || isSupportedSrid(geometry.Srid))
-        {
-            unsupportedSrid = 0;
-            return false;
-        }
-
-        unsupportedSrid = geometry.Srid;
-        return true;
-    }
-
-    private static bool ReturnFalse(out int unsupportedSrid)
-    {
-        unsupportedSrid = 0;
-        return false;
     }
 }

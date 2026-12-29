@@ -15,8 +15,6 @@ namespace Honua.Server.Features.Console.Publications;
 
 internal static class ContentPublicationEndpoints
 {
-    private const int MaxVersionsPageSize = 100;
-
     internal sealed class ContentPublicationManagementLog;
 
     public static void MapContentPublicationEndpoints(this IEndpointRouteBuilder endpoints)

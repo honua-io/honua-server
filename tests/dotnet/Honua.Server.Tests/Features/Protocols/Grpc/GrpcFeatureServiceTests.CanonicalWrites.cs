@@ -1,42 +1,20 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Immutable;
-using System.Security.Claims;
-using System.Text.Json;
 using FluentAssertions;
 using Grpc.Core;
 using Honua.Core.Configuration;
-using Honua.Core.Features.Authorization;
-using Honua.Core.Features.Authorization.Abstractions;
-using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.FeatureStore.Services;
-using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.Infrastructure.Events.Outbox;
-using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.MultiTenancy.Abstractions;
-using Honua.Core.Features.Security;
-using Honua.Core.Features.Security.Abstractions;
-using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation;
-using Honua.Core.Features.Validation.Abstractions;
-using Honua.Core.Queries.Filters;
 using Honua.Server.Features.Protocols.Grpc;
-using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 using NSubstitute;
 using Proto = Geospatial.V1;
 

@@ -27,7 +27,6 @@ public sealed partial class ReleaseImageConvergenceTests
     private const string ListenerRuleArn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener-rule/app/honua/abc/def/123";
     private const string CanaryTargetGroupArn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/honua-canary/abcdef";
     private const string StableTargetGroupArn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/honua-stable/abcdef";
-    private const string SecretStopReason = "SecretStoppedReason";
 
     [Fact]
     public void ReleaseImageDigest_AcceptsImmutableReferences_AndRejectsTags()
@@ -534,13 +533,6 @@ public sealed partial class ReleaseImageConvergenceTests
             ["aws.ecs.steady_attempts"] = "2"
         };
 
-    private static Dictionary<string, string> SteadyFast()
-    {
-        var parameters = EcsParameters();
-        parameters["aws.ecs.steady_attempts"] = "1";
-        return parameters;
-    }
-
     private static DeployOperationSpec EcsSpec(string desired, IReadOnlyDictionary<string, string>? parameters = null)
         => new()
         {
@@ -697,8 +689,6 @@ public sealed partial class ReleaseImageConvergenceTests
 
         public string StableTaskDefinition { get; private set; } = CurrentTaskDef;
 
-        public string? RanTaskDefinition { get; private set; }
-
         public Exception? DescribeServiceException { get; init; }
 
         public Exception? RegisterException { get; init; }
@@ -796,7 +786,6 @@ public sealed partial class ReleaseImageConvergenceTests
             CancellationToken cancellationToken = default)
         {
             Calls.Add("run-task");
-            RanTaskDefinition = taskDefinitionArn;
             subnets.Should().NotBeEmpty();
             securityGroups.Should().NotBeEmpty();
             return Task.FromResult("arn:aws:ecs:us-east-1:123456789012:task/honua-prod-ecs/migrate");
@@ -823,8 +812,6 @@ public sealed partial class ReleaseImageConvergenceTests
             FunctionVersion = "41"
         };
 
-        public string? LastUpdatedVersion { get; private set; }
-
         public int UpdateCount { get; private set; }
 
         public Task<AwsLambdaAliasState> GetAliasAsync(string functionName, string aliasName, string? region, string? serviceUrl = null, CancellationToken cancellationToken = default)
@@ -840,7 +827,6 @@ public sealed partial class ReleaseImageConvergenceTests
             CancellationToken cancellationToken = default)
         {
             UpdateCount++;
-            LastUpdatedVersion = functionVersion;
             CurrentState = CurrentState with { FunctionVersion = functionVersion };
             return Task.FromResult(CurrentState);
         }

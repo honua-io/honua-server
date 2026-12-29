@@ -40,8 +40,6 @@ internal static class I3sSceneServiceBuilder
         return layer;
     }
 
-    public const string DefaultLayerType = "3DObject";
-
     public const int Wgs84Wkid = 4326;
 
     public const int Wgs84EllipsoidVcsWkid = 115700;

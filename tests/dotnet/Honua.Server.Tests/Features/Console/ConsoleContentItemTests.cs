@@ -11,8 +11,6 @@ namespace Honua.Server.Tests.Features.Console;
 
 public class ConsoleContentItemTests
 {
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
-
     [UnitTest]
     public void ConsoleContentItem_RoundTripsThroughSourceGenContext()
     {

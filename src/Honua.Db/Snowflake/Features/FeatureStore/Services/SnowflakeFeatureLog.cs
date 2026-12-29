@@ -14,12 +14,6 @@ internal static partial class SnowflakeFeatureLog
     public static partial void QueryPrepared(ILogger logger, int parameterCount);
 
     [LoggerMessage(
-        EventId = 7201,
-        Level = LogLevel.Warning,
-        Message = "Snowflake feature provider rejected unsupported operation '{Operation}' for layer {LayerId}.")]
-    public static partial void OperationRejected(ILogger logger, string operation, int layerId);
-
-    [LoggerMessage(
         EventId = 7202,
         Level = LogLevel.Error,
         Message = "Snowflake {OperationType} query failed for layer {LayerId}.")]

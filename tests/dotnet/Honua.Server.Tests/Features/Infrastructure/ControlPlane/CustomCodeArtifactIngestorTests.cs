@@ -8,7 +8,6 @@ using Honua.ControlPlane;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Infrastructure.Authentication;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -32,7 +31,6 @@ public sealed class CustomCodeArtifactIngestorTests(DatabaseFixtureAdapter datab
     {
         await using var harness = await CreateHarnessAsync();
         var jobs = harness.JobStore;
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var issuer = new ScopedJobTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<ScopedJobTokenIssuer>.Instance);
         var client = new StubAwsBatchJobClient { SubmitException = new InjectedDispatchCrashException() };
         var backend = new AwsBatchComputeBackend(client, Options.Create(new AwsBatchExecutionOptions()),

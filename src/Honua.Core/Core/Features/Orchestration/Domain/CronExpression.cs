@@ -271,7 +271,6 @@ public sealed class CronExpression
 
     private static bool[] ParseField(string field, int min, int max)
     {
-        var length = max - min + 1 + (max == 7 ? 0 : 0);
         var size = max + 1;
         var result = new bool[size];
 
@@ -285,7 +284,6 @@ public sealed class CronExpression
             throw new FormatException($"Cron field '{field}' did not match any values in the range [{min}, {max}].");
         }
 
-        _ = length;
         return result;
     }
 

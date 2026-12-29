@@ -20,8 +20,4 @@ public interface IMetadataV2EnvironmentSnapshotReader
         string environment,
         string etag,
         CancellationToken cancellationToken = default);
-
-    IAsyncEnumerable<MetadataV2EnvironmentRevision> ListCurrentRevisionsAsync(
-        IReadOnlyList<string> environments,
-        CancellationToken cancellationToken = default);
 }

@@ -1033,7 +1033,6 @@ public static partial class VersionManagementServerEndpoints
             VersionGuid = versionGuid,
             JobId = jobId,
             Context = context,
-            ResourceValidator = resourceValidator,
             VersionManager = versionManager,
             JobRunner = jobRunner,
         };
@@ -1074,20 +1073,6 @@ public static partial class VersionManagementServerEndpoints
             new VersionMomentResponse { Success = success, Moment = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() },
             VersionManagementJsonContext.Default.VersionMomentResponse,
             contentType: "application/json");
-
-    private static IResult Moment(long moment) =>
-        Results.Json(
-            new VersionMomentResponse { Success = true, Moment = moment },
-            VersionManagementJsonContext.Default.VersionMomentResponse,
-            contentType: "application/json");
-
-    private static async Task<IResult?> ValidateServiceAsync(
-        string serviceId,
-        HttpContext context,
-        IResourceValidator resourceValidator,
-        CancellationToken cancellationToken)
-        => (await ValidateReadableServiceAsync(serviceId, context, resourceValidator, cancellationToken)
-            .ConfigureAwait(false)).ErrorResult;
 
     private static async Task<FeatureServerResourceValidationHelpers.ServiceValidationV2Result> ValidateReadableServiceAsync(
         string serviceId,

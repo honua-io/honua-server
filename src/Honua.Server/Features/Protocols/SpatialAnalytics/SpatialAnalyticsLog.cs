@@ -20,12 +20,6 @@ internal static partial class SpatialAnalyticsLog
     public static partial void RequestCompleted(ILogger logger, string operation, int layerId, int rowCount, double elapsedMs);
 
     [LoggerMessage(
-        EventId = 8202,
-        Level = LogLevel.Warning,
-        Message = "Spatial analytics blocked by edition gate: op={Operation} currentEdition={Edition}")]
-    public static partial void EditionGateBlocked(ILogger logger, string operation, string edition);
-
-    [LoggerMessage(
         EventId = 8203,
         Level = LogLevel.Warning,
         Message = "Spatial analytics input truncated: op={Operation} layerId={LayerId} maxInputFeatures={MaxInputFeatures}")]
@@ -36,12 +30,6 @@ internal static partial class SpatialAnalyticsLog
         Level = LogLevel.Warning,
         Message = "Spatial analytics result truncated: op={Operation} layerId={LayerId} maxOutputRows={MaxOutputRows}")]
     public static partial void ResultTruncated(ILogger logger, string operation, int layerId, int maxOutputRows);
-
-    [LoggerMessage(
-        EventId = 8205,
-        Level = LogLevel.Warning,
-        Message = "Spatial analytics invalid parameter: op={Operation} parameter={Parameter} reason={Reason}")]
-    public static partial void InvalidParameter(ILogger logger, string operation, string parameter, string reason);
 
     [LoggerMessage(
         EventId = 8206,

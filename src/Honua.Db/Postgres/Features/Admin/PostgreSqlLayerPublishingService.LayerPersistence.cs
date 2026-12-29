@@ -733,8 +733,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private async Task<int?> ResolveExistingServiceSridAsync(
         NpgsqlConnection connection,
         string serviceName,
-        CancellationToken cancellationToken,
-        NpgsqlTransaction? transaction = null)
+        CancellationToken cancellationToken)
     {
         if (!await HonuaTableExistsAsync(connection, "services", cancellationToken).ConfigureAwait(false))
         {
@@ -748,7 +747,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             LIMIT 1;
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("@serviceName", serviceName);
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return result == null || result == DBNull.Value

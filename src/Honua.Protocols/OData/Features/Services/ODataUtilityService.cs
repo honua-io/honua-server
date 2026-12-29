@@ -105,7 +105,6 @@ internal static class ODataUtilityService
         string code,
         string message,
         int statusCode = 400,
-        string? target = null,
         ErrorDetail[]? details = null)
     {
         // Convert to standardized error response

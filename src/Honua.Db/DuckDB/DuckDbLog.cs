@@ -7,9 +7,6 @@ namespace Honua.Db.DuckDB;
 
 internal static partial class DuckDbLog
 {
-    [LoggerMessage(EventId = 8800, Level = LogLevel.Information, Message = "DuckDB layer catalog initialized with {LayerCount} layers and {ServiceCount} services")]
-    public static partial void LayerCatalogInitialized(ILogger logger, int layerCount, int serviceCount);
-
     [LoggerMessage(EventId = 8801, Level = LogLevel.Information, Message = "Installing DuckDB {Extension} extension from offline path: {Path}")]
     public static partial void InstallingDuckDbExtensionFromOfflinePath(ILogger logger, string extension, string path);
 

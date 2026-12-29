@@ -281,15 +281,6 @@ public sealed class AgenticOpsLoopDeadLetterE2eTests : IAsyncLifetime
     private async Task RefreshCachedBacklogAsync(IAlertDispatchStore store)
         => _dispatchHealth.SetBacklog(await store.GetBacklogAsync());
 
-    private static async Task DrainPendingDispatchesAsync(IAlertDispatchStore store)
-    {
-        var pending = await store.ClaimPendingAsync(1_000, DateTimeOffset.UtcNow.AddMinutes(1));
-        foreach (var item in pending)
-        {
-            await store.MarkDeliveredAsync(item.DispatchId, item.ClaimToken, DateTimeOffset.UtcNow);
-        }
-    }
-
     private static async Task<JsonElement> ReadFindingThroughMcpAsync(WebAppFixture fixture)
         => (await ReadFindingsThroughMcpAsync(fixture)).Should().ContainSingle().Subject;
 
@@ -376,35 +367,6 @@ public sealed class AgenticOpsLoopDeadLetterE2eTests : IAsyncLifetime
         return (long)(await command.ExecuteScalarAsync())!;
     }
 
-    private static async Task<string> ReadLatestAuditCorrelationAsync(WebAppFixture fixture, string action)
-    {
-        var dataSource = fixture.GetService<NpgsqlDataSource>();
-        await using var connection = await dataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand(
-            "SELECT correlation_id FROM honua.audit_log WHERE action = @action ORDER BY audit_id DESC LIMIT 1",
-            connection);
-        command.Parameters.AddWithValue("action", action);
-        return (string)(await command.ExecuteScalarAsync())!;
-    }
-
-    private static async Task<string[]> ReadAuditActionsAsync(WebAppFixture fixture, string correlationId)
-    {
-        var dataSource = fixture.GetService<NpgsqlDataSource>();
-        await using var connection = await dataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand(
-            "SELECT action FROM honua.audit_log WHERE correlation_id = @correlation_id ORDER BY audit_id",
-            connection);
-        command.Parameters.AddWithValue("correlation_id", correlationId);
-        await using var reader = await command.ExecuteReaderAsync();
-        var actions = new List<string>();
-        while (await reader.ReadAsync())
-        {
-            actions.Add(reader.GetString(0));
-        }
-
-        return actions.ToArray();
-    }
-
     private static async Task<long> CountAuditRowsAsync(WebAppFixture fixture, string action)
     {
         var dataSource = fixture.GetService<NpgsqlDataSource>();
@@ -414,20 +376,6 @@ public sealed class AgenticOpsLoopDeadLetterE2eTests : IAsyncLifetime
             connection);
         command.Parameters.AddWithValue("action", action);
         return (long)(await command.ExecuteScalarAsync())!;
-    }
-
-    private static async Task<string> ReadLatestOpsAutonomyAlertAsync(WebAppFixture fixture)
-    {
-        var dataSource = fixture.GetService<NpgsqlDataSource>();
-        await using var connection = await dataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand(
-            "SELECT payload::text FROM honua.alert_events "
-            + "WHERE source = 'ops' AND service_id = 'ops-autonomy' ORDER BY event_id DESC LIMIT 1",
-            connection);
-        var payload = await command.ExecuteScalarAsync();
-        payload.Should().NotBeNull(
-            "a successful autonomous action must emit durable operator evidence through the alert outbox");
-        return (string)payload!;
     }
 
     private static ClaimsPrincipal CreateAdminPrincipal()

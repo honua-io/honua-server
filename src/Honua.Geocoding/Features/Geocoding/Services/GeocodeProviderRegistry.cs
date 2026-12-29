@@ -75,33 +75,6 @@ internal sealed class GeocodeProviderRegistry : IGeocodeProviderRegistry
         return OrderProviders(_providers.Values).ToArray();
     }
 
-    public IReadOnlyList<string> GetProvidersByPriority()
-    {
-        return GetAllProviders()
-            .Select(provider => provider.Name)
-            .ToArray();
-    }
-
-    public bool IsProviderRegistered(string providerName)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(providerName);
-        return _providers.ContainsKey(providerName) || _factories.ContainsKey(providerName);
-    }
-
-    public bool UnregisterProvider(string providerName)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(providerName);
-
-        var removedProvider = _providers.TryRemove(providerName, out _);
-        var removedFactory = _factories.TryRemove(providerName, out _);
-        return removedProvider || removedFactory;
-    }
-
-    public IGeocodeProvider? CreateProvider(string providerName)
-    {
-        return GetProvider(providerName);
-    }
-
     private IEnumerable<IGeocodeProvider> OrderProviders(IEnumerable<IGeocodeProvider> providers)
     {
         return providers

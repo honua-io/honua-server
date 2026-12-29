@@ -13,13 +13,6 @@ public static partial class MigrationManifestTranslator
     // the renderer is escalated to manual review per the slice 4 contract.
     private const int RendererAssistedCategoryLimit = 10;
 
-    private static readonly HashSet<string> SupportedRendererKinds = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "simple",
-        "uniqueValue",
-        "classBreaks"
-    };
-
     private static readonly HashSet<string> ManualReviewRendererKinds = new(StringComparer.OrdinalIgnoreCase)
     {
         "dictionary",

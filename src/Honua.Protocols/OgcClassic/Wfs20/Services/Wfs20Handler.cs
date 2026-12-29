@@ -466,33 +466,6 @@ internal sealed partial class Wfs20Handler
             : null;
     }
 
-    private static int? ParseSrid(string? srsName)
-    {
-        if (string.IsNullOrWhiteSpace(srsName))
-        {
-            return null;
-        }
-
-        if (IsCrs84Request(srsName))
-        {
-            return SpatialReference.WGS84.Wkid;
-        }
-
-        if (SpatialReferenceHelpers.TryParseSrid(srsName) is { } parsedSrid)
-        {
-            return parsedSrid;
-        }
-
-        var lastSlash = srsName.LastIndexOf('/');
-        if (lastSlash >= 0 &&
-            int.TryParse(srsName[(lastSlash + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var uri))
-        {
-            return uri;
-        }
-
-        return null;
-    }
-
     private async ValueTask<int> ResolveRequestedOutputSridAsync(
         MetadataV2Object resource,
         string? srsName,

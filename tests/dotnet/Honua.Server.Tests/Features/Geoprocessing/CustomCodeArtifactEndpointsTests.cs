@@ -40,7 +40,6 @@ public sealed class CustomCodeArtifactEndpointsTests : IAsyncLifetime
     private readonly ConcurrentDictionary<string, byte[]> _objects = new(StringComparer.Ordinal);
     private readonly ICloudFileStorage _storage = Substitute.For<ICloudFileStorage>();
     private readonly ICustomCodeArtifactIngestor _ingestor = Substitute.For<ICustomCodeArtifactIngestor>();
-    private readonly MemoryCache _cache = new(new MemoryCacheOptions());
     private readonly ScopedJobTokenIssuer _issuer;
     private readonly WebAppFixture _fixture;
     private HttpClient _worker = null!;
@@ -165,7 +164,6 @@ public sealed class CustomCodeArtifactEndpointsTests : IAsyncLifetime
         finally
         {
             await _fixture.DisposeAsync();
-            _cache.Dispose();
         }
     }
 

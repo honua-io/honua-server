@@ -126,35 +126,6 @@ internal sealed class GeoprocessingConfigurationDocumentationContributor : IConf
         ];
     }
 
-    private ConfigurationProperty BuildProperty(
-        string path,
-        string envVar,
-        string type,
-        string description,
-        object? defaultValue,
-        bool isRequired = false,
-        bool isSensitive = false,
-        string? validation = null)
-    {
-        var currentValue = GetCurrentValue(path, isSensitive);
-        var source = DetermineSource(path);
-
-        return new ConfigurationProperty
-        {
-            Name = path.Split(':').Last(),
-            Path = path,
-            EnvironmentVariable = envVar,
-            Type = type,
-            Description = description,
-            DefaultValue = defaultValue,
-            CurrentValue = currentValue,
-            IsRequired = isRequired,
-            IsSensitive = isSensitive,
-            Validation = validation,
-            Source = source
-        };
-    }
-
     private ConfigurationProperty BuildPropertyWithCurrent(
         string path,
         string envVar,
@@ -182,22 +153,6 @@ internal sealed class GeoprocessingConfigurationDocumentationContributor : IConf
             Validation = validation,
             Source = source
         };
-    }
-
-    private string? GetCurrentValue(string path, bool isSensitive)
-    {
-        var value = _configuration[path];
-        if (value == null)
-        {
-            return null;
-        }
-
-        if (isSensitive)
-        {
-            return "***";
-        }
-
-        return value;
     }
 
     private string DetermineSource(string path)

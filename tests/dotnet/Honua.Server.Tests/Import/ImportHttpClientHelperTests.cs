@@ -2,10 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
-using Honua.Import;
-using Honua.Migration;
 using Honua.Import.FileImport;
-using Honua.Import.RasterImport;
 using System.Net.Http;
 using Xunit;
 

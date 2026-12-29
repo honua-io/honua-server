@@ -4,7 +4,6 @@
 using System.Collections.Immutable;
 using System.Reflection;
 using FluentAssertions;
-using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;

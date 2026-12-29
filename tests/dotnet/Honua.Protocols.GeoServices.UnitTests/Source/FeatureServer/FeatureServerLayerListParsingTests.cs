@@ -285,7 +285,7 @@ public sealed class FeatureServerLayerListParsingTests
         };
 
         var visible = FeatureServerEndpoints.FilterAccessibleLayersV2(
-            new ResourceAccessSet(context, service, AccessScope.Read, decisions),
+            new ResourceAccessSet(context, decisions),
             snapshot,
             [
                 (activePublication, activeResource),

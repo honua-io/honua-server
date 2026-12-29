@@ -14,12 +14,8 @@ internal sealed class ResourceAccessSet
 
     internal ResourceAccessSet(
         HttpContext context,
-        MetadataV2Service? service,
-        AccessScope fallbackScope,
         Dictionary<MetadataV2Object, AccessDecision> decisions)
     {
-        _ = service;
-        _ = fallbackScope;
         _context = context;
         _decisions = decisions;
     }

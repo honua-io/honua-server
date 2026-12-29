@@ -11,7 +11,6 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Sharing;
@@ -784,12 +783,6 @@ public sealed partial class SharingRestTokenTests : IClassFixture<SharingRestTok
         using var request = new HttpRequestMessage(HttpMethod.Post, TokenEndpoint) { Content = content };
         request.Headers.Referrer = new Uri(referer);
         return await client.SendAsync(request);
-    }
-
-    private static string BuildQuery(params (string Key, string Value)[] pairs)
-    {
-        var query = string.Join('&', pairs.Select(p => $"{Uri.EscapeDataString(p.Key)}={Uri.EscapeDataString(p.Value)}"));
-        return $"{TokenEndpoint}?{query}";
     }
 
     private async Task<string> IssueTokenAsync(HttpClient client, params (string Key, string Value)[] pairs)
