@@ -1,12 +1,17 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Attachments.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Db.Postgres.Features.Attachments;
+using Honua.Db.Postgres.Features.Metadata;
 using Honua.Db.Postgres.Features.Migration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -643,6 +648,75 @@ public sealed class GeoservicesLayerPublicationServiceTests
             && ReferenceEquals(entry.Exception, failure));
     }
 
+    [Fact]
+    public async Task RunReconciliationGateAsync_SanitizedSubtypeFieldName_ProducesNoSubtypeFieldMismatch()
+    {
+        var snapshot = new MetadataV2GraphSnapshot(
+            new MetadataV2Graph { Resources = [BuildSanitizedSubtypePublishedResource()] },
+            "etag-1",
+            DateTimeOffset.UtcNow);
+        var sut = new GeoservicesLayerPublicationService(
+            NullLogger<GeoservicesLayerPublicationService>.Instance,
+            reconciliationService: new PassingReconciliationService(),
+            metadataGraphStore: new StubMetadataGraphStore(snapshot));
+
+        var outcome = await sut.RunReconciliationGateAsync(
+            new GeoservicesImportRequest
+            {
+                ServiceUrl = "https://example.com/rest/services/Roads/FeatureServer",
+                LayerId = 0,
+                TableName = "roads",
+                ServiceName = "roads"
+            },
+            "job-subtypes",
+            BuildSanitizedSubtypeLayerInfo(),
+            PublishedParcels(),
+            CancellationToken.None);
+
+        outcome.CatalogCheckExecuted.Should().BeTrue();
+        outcome.CatalogReport.Should().NotBeNull();
+        outcome.CatalogReport!.Resources.SelectMany(resource => resource.Findings)
+            .Should().NotContain(finding => finding.Code == MigrationCatalogReconciliationCodes.SubtypeFieldMismatch);
+    }
+
+    private static GeoservicesLayerInfo BuildSanitizedSubtypeLayerInfo() => new()
+    {
+        Id = 0,
+        Name = "Roads",
+        GeometryType = "esriGeometryPolyline",
+        Fields =
+        [
+            new GeoservicesFieldInfo { Name = "OBJECTID", Type = "esriFieldTypeOID" },
+            new GeoservicesFieldInfo { Name = "gis.roads.SUBTYPE_CD", Type = "esriFieldTypeInteger" }
+        ],
+        Subtypes = BuildHighwaySubtypes("gis.roads.SUBTYPE_CD")
+    };
+
+    private static MetadataV2Object BuildSanitizedSubtypePublishedResource() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "res-layer-27", Name = "Roads" },
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger },
+            new MetadataV2Field { Name = "gis_roads_subtype_cd", Type = MetadataV2FieldType.Integer }
+        ],
+        Subtypes = BuildHighwaySubtypes("gis_roads_subtype_cd")
+    };
+
+    private static MetadataV2Subtypes BuildHighwaySubtypes(string subtypeField) => new()
+    {
+        SubtypeField = subtypeField,
+        DefaultSubtypeCode = JsonSerializer.SerializeToElement(1),
+        Subtypes =
+        [
+            new MetadataV2Subtype
+            {
+                Code = JsonSerializer.SerializeToElement(1),
+                Name = "Highway"
+            }
+        ]
+    };
+
     private sealed class RecordingLogger<T> : ILogger<T>
     {
         public List<(LogLevel Level, EventId EventId, Exception? Exception, string Message)> Entries { get; } = [];
@@ -706,5 +780,44 @@ public sealed class GeoservicesLayerPublicationServiceTests
         public Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RefreshMaterializedFeaturesForSourceTableAsync(
             string connectionString, string? schema, string table, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+    }
+
+    private sealed class PassingReconciliationService : ILayerReconciliationService
+    {
+        public Task<MigrationReconciliationArtifact> ReconcileAsync(
+            LayerReconciliationRequest request,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(new MigrationReconciliationArtifact
+            {
+                RunId = request.RunId,
+                SourceKind = MigrationSourceKinds.GeoServicesRest,
+                Classification = MigrationReconciliationClassifications.Pass,
+                StartedAt = DateTimeOffset.UtcNow,
+                CompletedAt = DateTimeOffset.UtcNow,
+                Summary = new MigrationReconciliationSummary { LayerCount = 1, PassCount = 1 },
+                Options = new LayerReconciliationOptions(),
+                Layers = []
+            });
+    }
+
+    private sealed class StubMetadataGraphStore(MetadataV2GraphSnapshot snapshot)
+        : IMetadataV2GraphStore, IMetadataV2GraphWriteBaseReader
+    {
+        public ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(snapshot);
+
+        public ValueTask<MetadataV2GraphSnapshot?> GetByRevisionAsync(long revision, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<MetadataV2GraphSnapshot?>(snapshot);
+
+        public Task<MetadataV2GraphSnapshot> SaveAsync(
+            MetadataV2Graph graph, string? expectedEtag, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<MetadataV2GraphSnapshot> ActivateRevisionAsync(
+            long revision, string? expectedCurrentEtag, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<MetadataV2GraphSnapshot?> TryGetPersistedCurrentAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<MetadataV2GraphSnapshot?>(snapshot);
     }
 }
