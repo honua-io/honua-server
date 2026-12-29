@@ -501,6 +501,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                     Kind = "tile-matrix-set",
                     Name = identifier,
                     DependencyType = "WMTS TileMatrixSet",
+                    Metadata = BuildOptionalMetadata(("wellKnownScaleSet", ChildValue(element, "WellKnownScaleSet"))),
                     Compatibility = MigrationInventoryHelpers.Partial(
                         "WMTS tile matrix set metadata was captured for manual service migration planning.",
                         [],
@@ -732,9 +733,9 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         int timeoutSeconds,
         CancellationToken cancellationToken)
     {
+        var url = BuildDescribeCoverageUrl(serviceUri, version, coverageId);
         try
         {
-            var url = BuildDescribeCoverageUrl(serviceUri, version, coverageId);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds <= 0 ? 60 : timeoutSeconds));
             var coverageXml = await GetBoundedStringAsync(url, request, timeout.Token).ConfigureAwait(false);
@@ -743,6 +744,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         }
         catch (Exception ex) when (IsRecoverableDescribeCoverageException(ex, cancellationToken))
         {
+            Log.DescribeCoverageFailed(_logger, coverageId, ToSafeCapabilitiesUrl(url), ex);
             return new OgcCoverageDescription
             {
                 CoverageId = coverageId,
@@ -1507,7 +1509,11 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
 
     private static Uri BuildDescribeCoverageUrl(Uri serviceUri, string version, string coverageId)
     {
-        var isWcs2 = version.StartsWith("2.", StringComparison.Ordinal);
+        var coverageParameter = version.StartsWith("2.", StringComparison.Ordinal)
+            ? "coverageId"
+            : version.StartsWith("1.1", StringComparison.Ordinal)
+                ? "identifiers"
+                : "coverage";
         var builder = new UriBuilder(serviceUri)
         {
             Query = MigrationSourceUrls.BuildQuery(
@@ -1517,7 +1523,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                     ["service"] = "WCS",
                     ["version"] = version.Equals("unknown", StringComparison.OrdinalIgnoreCase) ? null : version,
                     ["request"] = "DescribeCoverage",
-                    [isWcs2 ? "coverageId" : "coverage"] = coverageId
+                    [coverageParameter] = coverageId
                 })
         };
         return builder.Uri;
@@ -1892,5 +1898,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     {
         [LoggerMessage(22101, LogLevel.Warning, "OGC migration scan failed for {SourceKind} source {SourceUrl}")]
         public static partial void ScanFailed(ILogger logger, string sourceKind, string sourceUrl, Exception exception);
+
+        [LoggerMessage(22102, LogLevel.Warning, "OGC WCS DescribeCoverage failed for coverage {CoverageId} at {DescribeCoverageUrl}")]
+        public static partial void DescribeCoverageFailed(ILogger logger, string coverageId, string describeCoverageUrl, Exception exception);
     }
 }
