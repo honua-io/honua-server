@@ -223,6 +223,14 @@ internal static partial class ImageServerSoapEndpoints
             return (null, CreateSoapFaultFromResult(result, "Image catalog query failed.", request.SoapNamespace));
         }
 
+        if (response.ExceededTransferLimit)
+        {
+            return (null, CreateSoapFault(
+                "Catalog query exceeded the maximum record count. Narrow the filter to avoid truncated results.",
+                StatusCodes.Status400BadRequest,
+                request.SoapNamespace));
+        }
+
         var geometrySrid = response.Features
                 .Select(static feature => feature.Geometry?.SpatialReference.Wkid)
                 .FirstOrDefault(static wkid => wkid.HasValue)
@@ -854,10 +862,5 @@ internal static partial class ImageServerSoapEndpoints
     }
 
     private static bool TryReadSoapDouble(XElement parent, string localName, out double value)
-        => double.TryParse(
-               DirectChildText(parent, localName),
-               NumberStyles.Float | NumberStyles.AllowThousands,
-               CultureInfo.InvariantCulture,
-               out value)
-           && double.IsFinite(value);
+        => TryParseSoapDouble(DirectChildText(parent, localName), out value);
 }

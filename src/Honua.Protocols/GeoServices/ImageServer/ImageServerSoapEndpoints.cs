@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text;
 using System.Xml.Linq;
+using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -514,7 +515,7 @@ internal static partial class ImageServerSoapEndpoints
             new XElement("AllowedFields", string.Join(',', SoapCatalogFieldNames(maskedFields))),
             new XElement("AllowedCompressions", "None"),
             new XElement("AllowedMosaicMethods", ImageServerMosaicRule.AllowedMosaicMethods),
-            new XElement("MaxRecordCount", 1000),
+            new XElement("MaxRecordCount", ResolveMaxRecordCount(request.HttpContext)),
             new XElement("MaxMosaicImageCount", 20),
             new XElement("DefaultCompression", "None"),
             new XElement("DefaultCompressionQuality", 75),
@@ -1449,13 +1450,22 @@ internal static partial class ImageServerSoapEndpoints
         => element?.DescendantsAndSelf()
             .FirstOrDefault(candidate => candidate.Name.LocalName == localName)?.Value;
 
-    private static bool TryReadFiniteDouble(XElement parent, string localName, out double value)
+    private static int ResolveMaxRecordCount(HttpContext context)
+    {
+        var limits = EffectiveLimits.For(context.RequestServices);
+        return limits.MaxPageSize > 0 ? limits.MaxPageSize : 1000;
+    }
+
+    internal static bool TryParseSoapDouble(string? text, out double value)
         => double.TryParse(
-               FindDescendantValue(parent, localName),
+               text,
                NumberStyles.Float,
                CultureInfo.InvariantCulture,
                out value)
            && double.IsFinite(value);
+
+    private static bool TryReadFiniteDouble(XElement parent, string localName, out double value)
+        => TryParseSoapDouble(FindDescendantValue(parent, localName), out value);
 
     private static bool TryReadInt(XElement parent, string localName, out int value)
         => int.TryParse(

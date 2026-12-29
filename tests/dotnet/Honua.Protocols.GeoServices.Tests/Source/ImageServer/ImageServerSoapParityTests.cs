@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text;
 using System.Xml.Linq;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -346,6 +347,68 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
 
         response.Status.Should().Be(HttpStatusCode.BadRequest, response.Body);
         response.Body.Should().Contain("Fault");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.ImageServer, "GetServiceInfo")]
+    [InterfaceOperation(TestProtocols.ImageServer, "GetCatalogItems")]
+    [Endpoint("POST /services/{serviceId}/ImageServer")]
+    public async Task GetServiceInfoAndCatalogItems_LoweredMaxPageSize_AdvertisesLimitAndSurfacesTruncation()
+    {
+        var fixture = await CreateFixtureWithMaxPageSizeAsync(maxPageSize: 1);
+        try
+        {
+            var info = await PostSoapAsync(fixture, $"""<GetServiceInfo xmlns="{GeoServicesNamespace}" />""");
+            info.Status.Should().Be(HttpStatusCode.OK, info.Body);
+            IntValue(info.Document, "MaxRecordCount").Should().Be(1);
+
+            var truncated = await PostSoapAsync(fixture, CatalogRequest("GetCatalogItems", "1=1"));
+            truncated.Status.Should().Be(HttpStatusCode.BadRequest, truncated.Body);
+            truncated.Body.Should().Contain("maximum record count");
+
+            var single = await PostSoapAsync(fixture, CatalogRequest("GetCatalogItems", NameFilter));
+            single.Status.Should().Be(HttpStatusCode.OK, single.Body);
+            single.Document.Descendants().Where(element => element.Name.LocalName == "Record").Should().HaveCount(1);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.ImageServer, "GetCatalogItemIDs")]
+    [InterfaceOperation(TestProtocols.ImageServer, "ComputeHistograms")]
+    [Endpoint("POST /services/{serviceId}/ImageServer")]
+    public async Task CatalogAndComputeHistograms_DecimalCommaCoordinates_ReturnBadRequest()
+    {
+        var catalogResponse = await PostSoapAsync(
+            SpatialCatalogRequest(
+                "GetCatalogItemIDs",
+                """
+                <FilterGeometry xsi:type="tns:EnvelopeN">
+                  <XMin>12,5</XMin>
+                  <YMin>1</YMin>
+                  <XMax>20</XMax>
+                  <YMax>2</YMax>
+                  <SpatialReference><WKID>4326</WKID></SpatialReference>
+                </FilterGeometry>
+                <SpatialRel>esriSpatialRelIntersects</SpatialRel>
+                """));
+        catalogResponse.Status.Should().Be(HttpStatusCode.BadRequest, catalogResponse.Body);
+
+        var histogramResponse = await PostSoapAsync(
+            $"""
+            <ComputeHistograms xmlns="{GeoServicesNamespace}" xmlns:xsi="{XsiNamespace}">
+              <Geometry xsi:nil="true" />
+              <MosaicRule xsi:nil="true" />
+              <PixelSize xsi:type="tns:PointN"><X>12,5</X><Y>1</Y></PixelSize>
+              <RenderingRule xsi:nil="true" />
+            </ComputeHistograms>
+            """);
+        histogramResponse.Status.Should().Be(HttpStatusCode.BadRequest, histogramResponse.Body);
     }
 
     [IntegrationTest]
@@ -1197,6 +1260,22 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
 
     private static XElement MultidimensionalPropertyValue(XElement set, string key)
         => Child(Child(set, "PropertyArray").Elements().Single(property => Child(property, "Key").Value == key), "Value");
+
+    private static async Task<WebAppFixture> CreateFixtureWithMaxPageSizeAsync(int maxPageSize)
+    {
+        var rasterStore = CreateRasterStore();
+        var coverageStore = CreateCoverageStore(registerCoverage: false);
+        var fixture = new WebAppFixture().ConfigureServices(services =>
+        {
+            services.RemoveAll<IRasterStore>();
+            services.AddSingleton(rasterStore);
+            services.RemoveAll<IMultidimensionalCoverageStore>();
+            services.AddSingleton(coverageStore);
+            services.PostConfigure<LimitsOptions>(options => options.MaxPageSize = maxPageSize);
+        });
+        await fixture.InitializeAsync();
+        return fixture;
+    }
 
     private static async Task<WebAppFixture> CreateFixtureAsync(bool enableTileCache, bool registerCoverage = false)
     {
