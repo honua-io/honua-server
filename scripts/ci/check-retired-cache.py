@@ -32,14 +32,6 @@ RECORDED_RUN_ROOTS = ("eng/ci/fixtures/shard-promotion/",)
 # Architecture decision records are historical notes documenting decisions such as cache retirement.
 HISTORICAL_RECORD_ROOTS = ("docs/adr/",)
 
-# The Lambda preview certification harness is outside the ECS-on-Fargate scope of the cache
-# retirement and keeps its wording until it is reworked.
-LAMBDA_PREVIEW_FILES = {
-    "scripts/cloud/lambda-certification.md",
-    "scripts/cloud/lambda-certification.py",
-    "scripts/cloud/test-certify-lambda-preview.py",
-}
-
 # Diagnostic redaction must keep recognising any connection URL a user may paste.
 REDACTION_FILES = {"src/Honua.Geoprocessing/Core/Features/Geoprocessing/Diagnostics/GpDiagnosticRedactor.cs"}
 
@@ -54,7 +46,6 @@ def exempt(path: str) -> bool:
     name = PurePosixPath(path)
     return (path in POLICY_FILES
             or path in ROUTING_DATA_FILES
-            or path in LAMBDA_PREVIEW_FILES
             or path in REDACTION_FILES
             or path.startswith(RECORDED_RUN_ROOTS + HISTORICAL_RECORD_ROOTS)
             or name.name in GENERATED_DEPENDENCY_RECORDS
