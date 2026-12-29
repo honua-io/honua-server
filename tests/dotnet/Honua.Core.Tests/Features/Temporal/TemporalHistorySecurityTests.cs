@@ -225,4 +225,34 @@ public sealed partial class TemporalHistorySecurityTests
         await writer.DidNotReceiveWithAnyArgs().ApplyEditsAsync(default, default, default);
         await historyStore.DidNotReceiveWithAnyArgs().GetRollbackFeaturesAsync(default!, default);
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadAsOfAsync_WhenHistoryIsCompactedPastRequestedGeneration_ThrowsValidationException()
+    {
+        var harness = CreateHarness(new HarnessOptions());
+        harness.ChangeTracker.GetCurrentGenerationAsync(Arg.Any<CancellationToken>()).Returns(10L);
+        harness.ChangeTracker.GetChangesInWindowAsync(Arg.Any<FeatureChangeWindow>(), Arg.Any<CancellationToken>())
+            .Returns([]);
+        harness.ChangeTracker.GetCompactedThroughGenerationAsync(Arg.Any<CancellationToken>()).Returns(5L);
+
+        await FluentActions.Awaiting(() => harness.Service.ReadAsOfAsync(ServiceId, LayerId, new TemporalAsOfRequest(Generation: 0)))
+            .Should().ThrowAsync<TemporalValidationException>()
+            .WithMessage("*older than the retained change history*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadAsOfAsync_WhenHistoryIsCompactedToRequestedGeneration_Succeeds()
+    {
+        var harness = CreateHarness(new HarnessOptions());
+        harness.ChangeTracker.GetCurrentGenerationAsync(Arg.Any<CancellationToken>()).Returns(10L);
+        harness.ChangeTracker.GetChangesInWindowAsync(Arg.Any<FeatureChangeWindow>(), Arg.Any<CancellationToken>())
+            .Returns([]);
+        harness.ChangeTracker.GetCompactedThroughGenerationAsync(Arg.Any<CancellationToken>()).Returns(5L);
+
+        var result = await harness.Service.ReadAsOfAsync(ServiceId, LayerId, new TemporalAsOfRequest(Generation: 5));
+
+        result.ResolvedGeneration.Should().Be(5L);
+    }
 }
