@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Extensions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -464,5 +465,131 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
 
         root.TryGetProperty("features", out var features).Should().BeTrue();
         features.ValueKind.Should().Be(JsonValueKind.Array);
+    }
+
+    [IntegrationTheory]
+    [InlineData(",", "objectid")]
+    [InlineData("category", ",")]
+    [InlineData("category,", "objectid")]
+    [InlineData("category", "objectid,")]
+    [Operation(Operations.QueryTopFeatures)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
+    public async Task QueryTopFeatures_WithEmptyTopFilterFieldTokens_ReturnsBadRequest(
+        string groupByFields,
+        string orderByFields)
+    {
+        var topFilter = JsonSerializer.Serialize(new
+        {
+            groupByFields,
+            topCount = 1,
+            orderByFields
+        });
+
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryTopFeatures?topFilter={Uri.EscapeDataString(topFilter)}&f=json");
+
+        await response.AssertGeoServicesErrorAsync(400);
+    }
+
+    [IntegrationTheory]
+    [InlineData("name INVALID")]
+    [InlineData("objectid asc extra")]
+    [Operation(Operations.QueryTopFeatures)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
+    public async Task QueryTopFeatures_WithInvalidOrderByDirection_ReturnsBadRequest(string orderByFields)
+    {
+        var topFilter = JsonSerializer.Serialize(new
+        {
+            groupByFields = "category",
+            topCount = 1,
+            orderByFields
+        });
+
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryTopFeatures?topFilter={Uri.EscapeDataString(topFilter)}&f=json");
+
+        await response.AssertGeoServicesErrorAsync(400);
+    }
+
+    [IntegrationTheory]
+    [InlineData("name,*")]
+    [InlineData(" * ")]
+    [Operation(Operations.QueryTopFeatures)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
+    public async Task QueryTopFeatures_WithWildcardOutFieldsToken_ReturnsAllVisibleFields(string outFields)
+    {
+        var topFilter = JsonSerializer.Serialize(new
+        {
+            groupByFields = "category",
+            topCount = 1,
+            orderByFields = "objectid asc"
+        });
+
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryTopFeatures?topFilter={Uri.EscapeDataString(topFilter)}&outFields={Uri.EscapeDataString(outFields)}&f=json");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var content = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(content);
+        var root = document.RootElement;
+
+        root.TryGetProperty("error", out _).Should().BeFalse(content);
+        var features = root.GetProperty("features");
+        features.GetArrayLength().Should().BeGreaterThan(0);
+        var attributes = features[0].GetProperty("attributes");
+        attributes.TryGetProperty("name", out _).Should().BeTrue();
+        attributes.TryGetProperty("category", out _).Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryTopFeatures)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
+    public async Task QueryTopFeatures_WithHiddenOnlyOutFields_ReturnsEmptyAttributes()
+    {
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        var publication = graph.Publications.First(p => p.LayerIndex == WebAppFixture.TestLayerId);
+        var originalSchemaFields = graph.Resources
+            .Single(r => r.Metadata.Id == publication.ResourceId)
+            .SchemaFields
+            .ToArray();
+
+        try
+        {
+            _fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field
+            {
+                Name = "description",
+                Type = MetadataV2FieldType.String,
+                Nullable = true,
+                Hidden = true
+            });
+
+            var topFilter = JsonSerializer.Serialize(new
+            {
+                groupByFields = "category",
+                topCount = 1,
+                orderByFields = "objectid asc"
+            });
+
+            var response = await _fixture.Client.GetAsync(
+                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryTopFeatures?topFilter={Uri.EscapeDataString(topFilter)}&outFields=description&f=json");
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var content = await response.Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(content);
+            var root = document.RootElement;
+
+            root.TryGetProperty("error", out _).Should().BeFalse(content);
+            root.GetProperty("fields").GetArrayLength().Should().Be(0);
+            var features = root.GetProperty("features");
+            features.GetArrayLength().Should().BeGreaterThan(0);
+            foreach (var feature in features.EnumerateArray())
+            {
+                feature.GetProperty("attributes").EnumerateObject().Should().BeEmpty();
+            }
+        }
+        finally
+        {
+            _fixture.RestoreV2ResourceSchemaFields(WebAppFixture.TestLayerId, originalSchemaFields);
+        }
     }
 }

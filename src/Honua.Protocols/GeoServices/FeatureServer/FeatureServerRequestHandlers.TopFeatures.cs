@@ -364,7 +364,7 @@ internal static partial class FeatureServerEndpoints
             return BuildTopFeaturesIdsResult(result, idsObjectIdField, topFeaturesResponseFormat);
         }
 
-        var requestedOutFields = query.OutFields.HasValue && !query.OutFields.Value.IsDefaultOrEmpty
+        var requestedOutFields = query.OutFields.HasValue && !query.OutFields.Value.IsDefault
             ? [.. query.OutFields.Value]
             : (string[]?)null;
 
@@ -489,17 +489,20 @@ internal static partial class FeatureServerEndpoints
             return ImmutableArray<string>.Empty;
         }
 
-        if (string.IsNullOrWhiteSpace(options.OutFieldsRaw) || options.OutFieldsRaw == "*")
+        if (string.IsNullOrWhiteSpace(options.OutFieldsRaw))
+        {
+            return null;
+        }
+
+        var tokens = options.OutFieldsRaw
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length == 0 || tokens.Any(static token => token.Equals("*", StringComparison.Ordinal)))
         {
             return null;
         }
 
         var hiddenFields = options.Resource.HiddenSchemaFieldNames();
-        var requestedFields = options.OutFieldsRaw
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(field => !hiddenFields.Contains(field))
-            .ToImmutableArray();
-        return requestedFields.Length > 0 ? requestedFields : null;
+        return [.. tokens.Where(field => !hiddenFields.Contains(field))];
     }
 
     [RequiresPublishedLayerScope]
@@ -588,7 +591,7 @@ internal static partial class FeatureServerEndpoints
         var srid = outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
         var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
         var hiddenFields = resource.HiddenSchemaFieldNames();
-        HashSet<string>? requestedFieldSet = outFields is { Count: > 0 } && !outFields.Any(static f => f == "*")
+        HashSet<string>? requestedFieldSet = outFields is not null && !outFields.Any(static f => f == "*")
             ? new HashSet<string>(outFields.Where(field => !hiddenFields.Contains(field)), StringComparer.OrdinalIgnoreCase)
             : null;
         var temporalFieldTypes = GeoServicesFieldConventions.ResolveTemporalFieldTypes(resource);
@@ -718,9 +721,12 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            var groupByFields = groupByFieldsStr
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .ToImmutableArray();
+            var groupByFields = ParseNonEmptyFieldList(groupByFieldsStr);
+            if (groupByFields is not { Length: > 0 })
+            {
+                error = "topFilter.groupByFields must not contain empty entries.";
+                return false;
+            }
 
             // topCount (required)
             if (FeatureServerJsonMembers.ReadInt32(root, "topCount") is not { } topCount)
@@ -748,13 +754,18 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            var orderByFields = ParseOrderByFields(orderByFieldsStr);
+            var (orderByFields, orderByError) = ParseOrderByFields(orderByFieldsStr);
+            if (orderByError is not null || orderByFields is not { Length: > 0 })
+            {
+                error = orderByError ?? "topFilter.orderByFields is required and must be a non-empty comma-separated string.";
+                return false;
+            }
 
             topFilter = new TopFilter
             {
-                GroupByFields = groupByFields,
+                GroupByFields = groupByFields.Value,
                 TopCount = topCount,
-                OrderByFields = orderByFields
+                OrderByFields = orderByFields.Value
             };
             return true;
         }
@@ -782,21 +793,71 @@ internal static partial class FeatureServerEndpoints
                 : clause)]
         };
 
-    private static ImmutableArray<OrderByClause> ParseOrderByFields(string orderByFieldsStr)
+    private static ImmutableArray<string>? ParseNonEmptyFieldList(string raw)
     {
-        var parts = orderByFieldsStr.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var parts = raw.Split(',', StringSplitOptions.None);
+        var builder = ImmutableArray.CreateBuilder<string>(parts.Length);
+
+        foreach (var part in parts)
+        {
+            var trimmed = part.Trim();
+            if (trimmed.Length == 0)
+            {
+                return null;
+            }
+
+            builder.Add(trimmed);
+        }
+
+        return builder.Count > 0 ? builder.ToImmutable() : null;
+    }
+
+    private static (ImmutableArray<OrderByClause>? Clauses, string? Error) ParseOrderByFields(string orderByFieldsStr)
+    {
+        var parts = orderByFieldsStr.Split(',', StringSplitOptions.None);
         var builder = ImmutableArray.CreateBuilder<OrderByClause>(parts.Length);
 
         foreach (var part in parts)
         {
-            var tokens = part.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            var fieldName = tokens[0];
-            var ascending = tokens.Length < 2 ||
-                            !string.Equals(tokens[1], "desc", StringComparison.OrdinalIgnoreCase);
-            builder.Add(new OrderByClause(fieldName, ascending));
+            var (clause, error) = ParseOrderByClause(part);
+            if (error is not null || clause is null)
+            {
+                return (null, error);
+            }
+
+            builder.Add(clause.Value);
         }
 
-        return builder.ToImmutable();
+        return builder.Count > 0
+            ? (builder.ToImmutable(), null)
+            : (null, "topFilter.orderByFields is required and must be a non-empty comma-separated string.");
+    }
+
+    private static (OrderByClause? Clause, string? Error) ParseOrderByClause(string rawClause)
+    {
+        var trimmed = rawClause.Trim();
+        if (trimmed.Length == 0)
+        {
+            return (null, "topFilter.orderByFields must not contain empty clauses.");
+        }
+
+        var tokens = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length > 2)
+        {
+            return (null, "Each topFilter.orderByFields clause must have a field name and an optional ASC or DESC direction.");
+        }
+
+        if (tokens.Length == 1 || string.Equals(tokens[1], "asc", StringComparison.OrdinalIgnoreCase))
+        {
+            return (new OrderByClause(tokens[0], true), null);
+        }
+
+        if (string.Equals(tokens[1], "desc", StringComparison.OrdinalIgnoreCase))
+        {
+            return (new OrderByClause(tokens[0], false), null);
+        }
+
+        return (null, $"Invalid sort direction '{tokens[1]}' in topFilter.orderByFields. Expected ASC or DESC.");
     }
 
     private static int? ResolveFeatureServerStorageLayerIdV2(
