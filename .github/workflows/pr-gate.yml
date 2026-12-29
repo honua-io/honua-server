@@ -1255,11 +1255,10 @@ jobs:
       && needs.affected-shards-select.outputs.skip != 'true'
       && needs.affected-shards-select.outputs.matrix_other != '[]'
     needs: [affected-shards-select, pr-gate, server-test-producer, flake-quarantine]
-    # Every held shard runs on the build host when fresh pool proof and
-    # vars.HONUA_HEAVY_RUNNER are present (splitting 60/40 onto optional
-    # vars.HONUA_PR_OVERFLOW_RUNNER when configured); forks and offline-host
-    # runs stay hosted.
-    runs-on: ${{ needs.pr-gate.outputs.heavy_ready == 'true' && matrix.heavy && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && (matrix.runner_pool == 'overflow' && vars.HONUA_PR_OVERFLOW_RUNNER && fromJSON(vars.HONUA_PR_OVERFLOW_RUNNER) || vars.HONUA_HEAVY_RUNNER && fromJSON(vars.HONUA_HEAVY_RUNNER)) || 'ubuntu-latest' }}
+    # Every held shard stays on the build host when fresh pool proof and
+    # vars.HONUA_HEAVY_RUNNER are present so it consumes pr-gate's local host
+    # build outputs; forks and offline-host runs stay hosted.
+    runs-on: ${{ needs.pr-gate.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && matrix.heavy && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     # The shard's OWN outer budget from .github/ci-shards.json, exactly as
     # ci.yml::server-tests applies it. Substituting a flat cap here would make
     # this lane time out on shards the trailing matrix runs comfortably.
