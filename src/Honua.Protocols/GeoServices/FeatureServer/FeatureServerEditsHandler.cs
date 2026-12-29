@@ -431,8 +431,17 @@ internal sealed partial class FeatureServerEditsHandler(
             {
                 var committedContext = editContext;
                 var committedResource = resource;
-                ambientTransaction!.AfterCommit.Add(ct =>
+                ambientTransaction!.InvalidatedLayers.Add((serviceId, layerId));
+                ambientTransaction.AfterCommit.Add(ct =>
                     handler.RunPostCommitSideEffectsAsync(serviceId, layerId, committedResource, committedContext, ct));
+            }
+            else if (editResult.MayHaveCommitted && ambientTransaction is null)
+            {
+                await handler.InvalidateLayerAfterUnknownCommitAsync(serviceId, layerId).ConfigureAwait(false);
+            }
+            else if (editResult.MayHaveCommitted)
+            {
+                ambientTransaction!.InvalidatedLayers.Add((serviceId, layerId));
             }
 
             // Build and return final response
@@ -498,7 +507,7 @@ internal sealed partial class FeatureServerEditsHandler(
             scope.RecordException(ex);
             return StandardErrorHelpers.CreateFromException(httpContext, ex);
         }
-        catch (Exception ex) when (ex is ResourceAccessDeniedException or ServiceUnavailableException)
+        catch (Exception ex) when (ex is ResourceAccessDeniedException || ExceptionMapper.IsRetryableServiceUnavailable(ex))
         {
             FeatureServerLog.ApplyEditsFailed(_logger, serviceId, layerId, ex.Message, ex);
             scope.RecordException(ex);
@@ -2806,6 +2815,11 @@ internal sealed partial class FeatureServerEditsHandler(
             : await ambient.Transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         if (outcome != FeatureWriterTransactionCommitOutcome.Committed)
         {
+            if (outcome == FeatureWriterTransactionCommitOutcome.Unknown)
+            {
+                await InvalidateAmbientLayersAfterUnknownCommitAsync(ambient).ConfigureAwait(false);
+            }
+
             return outcome;
         }
 
@@ -2865,6 +2879,7 @@ internal sealed partial class FeatureServerEditsHandler(
         }
 
         ambient.AfterCommit.Clear();
+        ambient.InvalidatedLayers.Clear();
         return outcome;
     }
 
@@ -2878,6 +2893,7 @@ internal sealed partial class FeatureServerEditsHandler(
         ambient.HeldReservations.Clear();
         ambient.Recorded.Clear();
         ambient.AfterCommit.Clear();
+        ambient.InvalidatedLayers.Clear();
     }
 
     private async Task RunPostCommitSideEffectsAsync(
@@ -2914,6 +2930,8 @@ internal sealed class AmbientFeatureEditTransaction
     internal List<(ApplyEditsIdempotencyScope Scope, string Token, ApplyEditsResponse Response)> Recorded { get; } = [];
 
     internal List<Func<CancellationToken, Task>> AfterCommit { get; } = [];
+
+    internal List<(string ServiceId, int LayerId)> InvalidatedLayers { get; } = [];
 
     // Committed together with the staged edits.
     internal AmbientEditAnswer? Answer { get; set; }

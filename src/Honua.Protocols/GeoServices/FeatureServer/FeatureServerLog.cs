@@ -176,4 +176,7 @@ internal static partial class FeatureServerLog
 
     [LoggerMessage(EventId = 2410, Level = LogLevel.Warning, Message = "Calculate post-commit hook failed after the edit transaction committed")]
     public static partial void CalculatePostCommitHookFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 2412, Level = LogLevel.Warning, Message = "Post-commit cache invalidation failed for service '{ServiceId}' layer {LayerId}")]
+    public static partial void PostCommitCacheInvalidationFailed(ILogger logger, string serviceId, int layerId, Exception exception);
 }

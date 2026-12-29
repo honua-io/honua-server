@@ -170,6 +170,12 @@ internal sealed partial class OgcFeaturesCrudHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
+        catch (Exception ex) when (ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        {
+            Log.CreateFeatureFailed(_logger, collectionId, ex);
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
         // to a generic 500 rather than crash the request.
@@ -283,6 +289,11 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var deleteResult = editResult.DeleteResults.FirstOrDefault();
             if (!deleteResult.IsSuccess)
             {
+                if (editResult.MayHaveCommitted)
+                {
+                    await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId).ConfigureAwait(false);
+                }
+
                 return MapDeleteFailure(context, deleteResult, featureId);
             }
 
@@ -317,6 +328,12 @@ internal sealed partial class OgcFeaturesCrudHandler(
         }
         catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
         {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
+        catch (Exception ex) when (ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        {
+            Log.DeleteFeatureFailed(_logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
@@ -440,6 +457,13 @@ internal sealed partial class OgcFeaturesCrudHandler(
 
     internal static IResult MapDeleteFailure(HttpContext context, EditOperationResult deleteResult, string featureId)
     {
+        if (deleteResult.IsCommitOutcomeUnknown)
+        {
+            return StandardErrorHelpers.CreateInternalServerError(
+                context,
+                OgcFeatureEditFailureMapper.CommitOutcomeUnknownMessage);
+        }
+
         if (deleteResult.IsPreconditionFailure)
         {
             return Results.Problem(

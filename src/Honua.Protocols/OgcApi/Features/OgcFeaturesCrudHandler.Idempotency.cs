@@ -75,6 +75,11 @@ internal sealed partial class OgcFeaturesCrudHandler
         var createResult = editResult.CreateResults.FirstOrDefault();
         if (!createResult.IsSuccess)
         {
+            if (editResult.MayHaveCommitted)
+            {
+                await _mutationEventService.InvalidatePublishedLayerAsync(publication, commit.LayerId).ConfigureAwait(false);
+            }
+
             return OgcFeatureEditFailureMapper.ToResult(
                 commit.Context, createResult, "An error occurred while creating the feature.");
         }
