@@ -34,19 +34,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         {
             return false;
         }
-        try
-        {
-            await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            await using var command = connection.CreateCommand();
-            command.CommandText = ManagedGlobalIdIndexSql;
-            command.Parameters.Add(new NpgsqlParameter("table", _qualifiedTableName));
-            command.Parameters.Add(new NpgsqlParameter("layer", storageLayerId));
-            command.Parameters.Add(new NpgsqlParameter("field", field.Name));
-            return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
-        }
-        catch (NpgsqlException)
-        {
-            return false;
-        }
+        await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = ManagedGlobalIdIndexSql;
+        command.Parameters.Add(new NpgsqlParameter("table", _qualifiedTableName));
+        command.Parameters.Add(new NpgsqlParameter("layer", storageLayerId));
+        command.Parameters.Add(new NpgsqlParameter("field", field.Name));
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 }
