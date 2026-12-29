@@ -150,31 +150,38 @@ internal sealed class InMemoryPortalGroupStore(TimeProvider? timeProvider = null
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(groupId) || !_groups.TryGetValue(groupId, out var record))
+        if (string.IsNullOrWhiteSpace(groupId))
         {
             return Task.FromResult<PortalGroupRecord?>(null);
         }
 
         var requested = NormalizeList(usernames);
-        var members = new List<string>(record.Members);
-        if (add)
+        while (_groups.TryGetValue(groupId, out var record))
         {
-            foreach (var user in requested.Where(user => !members.Contains(user, StringComparer.OrdinalIgnoreCase)))
+            var members = new List<string>(record.Members);
+            if (add)
             {
-                members.Add(user);
+                foreach (var user in requested.Where(user => !members.Contains(user, StringComparer.OrdinalIgnoreCase)))
+                {
+                    members.Add(user);
+                }
+            }
+            else
+            {
+                // The owner cannot be removed from their own group (GSR semantics).
+                members.RemoveAll(m =>
+                    !string.Equals(m, record.Owner, StringComparison.OrdinalIgnoreCase) &&
+                    requested.Contains(m, StringComparer.OrdinalIgnoreCase));
+            }
+
+            var updated = record with { Members = members.AsReadOnly(), Modified = _timeProvider.GetUtcNow() };
+            if (_groups.TryUpdate(groupId, updated, record))
+            {
+                return Task.FromResult<PortalGroupRecord?>(updated);
             }
         }
-        else
-        {
-            // The owner cannot be removed from their own group (GSR semantics).
-            members.RemoveAll(m =>
-                !string.Equals(m, record.Owner, StringComparison.OrdinalIgnoreCase) &&
-                requested.Contains(m, StringComparer.OrdinalIgnoreCase));
-        }
 
-        var updated = record with { Members = members.AsReadOnly(), Modified = _timeProvider.GetUtcNow() };
-        _groups[groupId] = updated;
-        return Task.FromResult<PortalGroupRecord?>(updated);
+        return Task.FromResult<PortalGroupRecord?>(null);
     }
 
     private static string NormalizeAccess(string? access)

@@ -140,8 +140,8 @@ internal static partial class OgcClassicRasterSupport
             return null;
         }
 
-        var srid = scanned[0].Metadata!.Extent.Srid is > 0 ? scanned[0].Metadata!.Extent.Srid!.Value : scanned[0].Metadata!.Srid;
-        var matching = scanned.Where(reg => (reg.Metadata!.Extent.Srid ?? reg.Metadata!.Srid) == srid).ToArray();
+        var srid = ResolveEffectiveCogSrid(scanned[0].Metadata!);
+        var matching = scanned.Where(reg => ResolveEffectiveCogSrid(reg.Metadata!) == srid).ToArray();
         return new ResolvedExtent
         {
             West = matching.Min(static reg => reg.Metadata!.Extent.XMin),
@@ -151,6 +151,9 @@ internal static partial class OgcClassicRasterSupport
             Srid = srid > 0 ? srid : 3857
         };
     }
+
+    private static int ResolveEffectiveCogSrid(CogMetadata metadata)
+        => metadata.Extent.Srid is > 0 ? metadata.Extent.Srid.Value : metadata.Srid;
 
     private static int? ResolveBoundCogLayerId(MetadataV2GraphSnapshot? snapshot, string? publicationId)
     {

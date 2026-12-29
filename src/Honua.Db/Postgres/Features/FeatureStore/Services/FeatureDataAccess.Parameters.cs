@@ -13,25 +13,9 @@ internal sealed partial class FeatureDataAccess
         var parameterIndex = 0;
         AddParameterValue(command, ref parameterIndex, layerId);
 
-        var isKnnQuery = query.SpatialFilter.HasValue &&
-                         query.SpatialFilter.Value.SpatialRelationship == SpatialRelationship.NearestNeighbor;
-
-        if (isKnnQuery)
+        if (query.SpatialFilter is { SpatialRelationship: SpatialRelationship.NearestNeighbor } filter)
         {
-            var filter = query.SpatialFilter!.Value;
-
-            if (filter.ReturnDistance)
-            {
-                // Distance geometry is used in SELECT before WHERE, so add it first.
-                AddParameterValue(command, ref parameterIndex, filter.Geometry);
-            }
-
-            AddWhereParameters(command, whereParameters, ref parameterIndex);
-
-            AddKnnParameters(command, filter, query, ref parameterIndex, includeDistanceGeometry: false);
-
-            AddOffsetParameterIfEmitted(command, query, ref parameterIndex);
-
+            AddKnnQueryParameters(command, query, new KnnQueryBinding(filter, whereParameters, parameterIndex));
             return;
         }
 
@@ -42,8 +26,37 @@ internal sealed partial class FeatureDataAccess
         // needed — and count/objectIds/optimized builders that omit the distance column also
         // omit the parameter, keeping the binding self-consistent across query shapes.
         AddWhereParameters(command, whereParameters, ref parameterIndex);
-
         AddRegularPaginationParameters(command, query, ref parameterIndex);
+        AddOffsetParameterIfEmitted(command, query, ref parameterIndex);
+    }
+
+    private readonly record struct KnnQueryBinding(
+        SpatialFilter Filter,
+        List<object> WhereParameters,
+        int ParameterIndex);
+
+    private static void AddKnnQueryParameters(
+        NpgsqlCommand command,
+        FeatureQuery query,
+        KnnQueryBinding binding)
+    {
+        var parameterIndex = binding.ParameterIndex;
+        if (binding.Filter.ReturnDistance && EmitsKnnDistanceSelect(command.CommandText))
+        {
+            // Distance geometry is used in SELECT before WHERE, so add it first.
+            AddParameterValue(command, ref parameterIndex, binding.Filter.Geometry);
+        }
+
+        AddWhereParameters(command, binding.WhereParameters, ref parameterIndex);
+
+        if (EmitsKnnOrdering(command.CommandText))
+        {
+            AddKnnParameters(command, binding.Filter, query, ref parameterIndex, includeDistanceGeometry: false);
+        }
+        else
+        {
+            AddRegularPaginationParameters(command, query, ref parameterIndex);
+        }
 
         AddOffsetParameterIfEmitted(command, query, ref parameterIndex);
     }
@@ -54,10 +67,17 @@ internal sealed partial class FeatureDataAccess
     // LIMIT without OFFSET (e.g. KNN queries that do not support paging). Gating on the
     // emitted text keeps every query shape self-consistent without requiring callers to know
     // which shapes support offset paging.
+    private static bool EmitsKnnDistanceSelect(string sql)
+        => sql.Contains($" as {FeatureQueryEncoding.InternalDistanceColumn}", StringComparison.OrdinalIgnoreCase);
+
+    private static bool EmitsKnnOrdering(string sql)
+        => sql.Contains("ORDER BY ST_Distance(", StringComparison.Ordinal)
+           || sql.Contains(" <-> ", StringComparison.Ordinal);
+
     private static void AddOffsetParameterIfEmitted(NpgsqlCommand command, FeatureQuery query, ref int parameterIndex)
     {
         if (query.Offset.HasValue &&
-            command.CommandText.Contains("OFFSET", StringComparison.Ordinal))
+            command.CommandText.Contains(" OFFSET $", StringComparison.Ordinal))
         {
             AddParameterValue(command, ref parameterIndex, query.Offset.Value);
         }
@@ -99,7 +119,8 @@ internal sealed partial class FeatureDataAccess
 
     private static void AddRegularPaginationParameters(NpgsqlCommand command, FeatureQuery query, ref int parameterIndex)
     {
-        if (query.Limit.HasValue)
+        if (query.Limit.HasValue &&
+            command.CommandText.Contains(" LIMIT $", StringComparison.Ordinal))
         {
             AddParameterValue(command, ref parameterIndex, query.Limit.Value);
         }

@@ -362,9 +362,9 @@ internal static class GeoprocessingOutputArtifactEndpoints
     {
         try
         {
-            var actual = await ComputeHashAsync(source, (expected.Algorithm, null), cancellationToken)
+            var actual = await ComputeHashAsync(source, (expected.Algorithm, null, null), cancellationToken)
                 .ConfigureAwait(false);
-            if (!CryptographicOperations.FixedTimeEquals(actual, expected.Digest))
+            if (actual is null || !CryptographicOperations.FixedTimeEquals(actual, expected.Digest))
             {
                 await source.DisposeAsync().ConfigureAwait(false);
                 return null;
@@ -385,15 +385,21 @@ internal static class GeoprocessingOutputArtifactEndpoints
         (ExpectedChecksum Expected, long SizeBytes) target,
         CancellationToken cancellationToken)
     {
+        if (target.SizeBytes < 0)
+        {
+            await source.DisposeAsync().ConfigureAwait(false);
+            return null;
+        }
+
         Stream spool = target.SizeBytes <= InMemorySpoolThresholdBytes
-            ? new MemoryStream((int)Math.Max(0, target.SizeBytes))
+            ? new MemoryStream((int)target.SizeBytes)
             : CreateDeleteOnCloseSpool();
         try
         {
-            var actual = await ComputeHashAsync(source, (target.Expected.Algorithm, spool), cancellationToken)
+            var actual = await ComputeHashAsync(source, (target.Expected.Algorithm, spool, target.SizeBytes), cancellationToken)
                 .ConfigureAwait(false);
             await source.DisposeAsync().ConfigureAwait(false);
-            if (!CryptographicOperations.FixedTimeEquals(actual, target.Expected.Digest))
+            if (actual is null || !CryptographicOperations.FixedTimeEquals(actual, target.Expected.Digest))
             {
                 await spool.DisposeAsync().ConfigureAwait(false);
                 return null;
@@ -410,16 +416,23 @@ internal static class GeoprocessingOutputArtifactEndpoints
         }
     }
 
-    private static async Task<byte[]> ComputeHashAsync(
+    private static async Task<byte[]?> ComputeHashAsync(
         Stream source,
-        (HashAlgorithmName Algorithm, Stream? Destination) target,
+        (HashAlgorithmName Algorithm, Stream? Destination, long? MaxBytes) target,
         CancellationToken cancellationToken)
     {
         using var hash = IncrementalHash.CreateHash(target.Algorithm);
         var buffer = new byte[VerifyBufferBytes];
+        long totalRead = 0;
         int read;
         while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
         {
+            totalRead += read;
+            if (target.MaxBytes is { } maxBytes && totalRead > maxBytes)
+            {
+                return null;
+            }
+
             hash.AppendData(buffer, 0, read);
             if (target.Destination is not null)
             {

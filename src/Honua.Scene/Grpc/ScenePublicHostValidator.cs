@@ -33,10 +33,11 @@ internal static class ScenePublicHostValidator
         var unbracketed = host.Length >= 2 && host[0] == '[' && host[^1] == ']'
             ? host[1..^1]
             : host;
+        var trimmed = unbracketed.Trim().TrimEnd('.');
 
-        return IPAddress.TryParse(unbracketed, out var address)
+        return IPAddress.TryParse(trimmed, out var address)
             ? IsPublicIpAddress(address)
-            : IsPublicDnsHost(unbracketed);
+            : IsPublicDnsHost(trimmed);
     }
 
     private static bool IsPublicIpAddress(IPAddress address)
@@ -61,7 +62,9 @@ internal static class ScenePublicHostValidator
         if (string.IsNullOrEmpty(normalized)
             || normalized.Contains("..", StringComparison.Ordinal)
             || !normalized.Contains('.')
-            || string.Equals(normalized, "localhost", StringComparison.Ordinal))
+            || string.Equals(normalized, "localhost", StringComparison.Ordinal)
+            || IPAddress.TryParse(normalized, out _)
+            || HasAllNumericFinalLabel(normalized))
         {
             return false;
         }
@@ -75,5 +78,12 @@ internal static class ScenePublicHostValidator
         }
 
         return true;
+    }
+
+    private static bool HasAllNumericFinalLabel(string normalizedHost)
+    {
+        var lastDot = normalizedHost.LastIndexOf('.');
+        var finalLabel = lastDot >= 0 ? normalizedHost[(lastDot + 1)..] : normalizedHost;
+        return finalLabel.Length > 0 && finalLabel.All(char.IsAsciiDigit);
     }
 }

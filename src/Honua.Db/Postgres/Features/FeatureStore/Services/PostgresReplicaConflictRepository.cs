@@ -131,7 +131,19 @@ internal sealed class PostgresReplicaConflictRepository : IReplicaConflictReposi
         return results;
     }
 
-    public async Task<ReplicaConflictRecord?> GetAsync(string conflictId, CancellationToken cancellationToken = default)
+    public Task<ReplicaConflictRecord?> GetAsync(string conflictId, CancellationToken cancellationToken = default)
+        => GetOnNewConnectionAsync(conflictId, cancellationToken);
+
+    private async Task<ReplicaConflictRecord?> GetOnNewConnectionAsync(string conflictId, CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await GetOnConnectionAsync(connection, conflictId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<ReplicaConflictRecord?> GetOnConnectionAsync(
+        NpgsqlConnection connection,
+        string conflictId,
+        CancellationToken cancellationToken)
     {
         var sql = $"""
             SELECT {SelectColumns}
@@ -139,7 +151,6 @@ internal sealed class PostgresReplicaConflictRepository : IReplicaConflictReposi
             WHERE conflict_id = $1
             """;
 
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue(NpgsqlDbType.Text, conflictId);
 
@@ -293,6 +304,8 @@ internal sealed class PostgresReplicaConflictRepository : IReplicaConflictReposi
               AND resolved_by = $2
               AND resolution_action = $3
               AND resolved_at = $4
+              AND NOT finalized
+              AND NOT write_committed
             """;
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -360,10 +373,10 @@ internal sealed class PostgresReplicaConflictRepository : IReplicaConflictReposi
         }
 
         // No row updated: either the conflict does not exist or it was already resolved (possibly by
-        // a concurrent caller). Re-read so the caller can distinguish not-found (null record) from
-        // already-resolved (a terminal record with Applied == false).
+        // a concurrent caller). Re-read on the same connection so the caller can distinguish
+        // not-found (null record) from already-resolved without acquiring a second connection.
         await reader.DisposeAsync().ConfigureAwait(false);
-        var current = await GetAsync(resolution.ConflictId, cancellationToken).ConfigureAwait(false);
+        var current = await GetOnConnectionAsync(connection, resolution.ConflictId, cancellationToken).ConfigureAwait(false);
         return new ReplicaConflictResolutionOutcome(current, Applied: false);
     }
 

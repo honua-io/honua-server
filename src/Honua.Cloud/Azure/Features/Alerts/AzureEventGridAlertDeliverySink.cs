@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using Azure;
 using Azure.Messaging.EventGrid;
 using Honua.Core.Features.Alerts.Abstractions;
@@ -103,6 +104,12 @@ internal sealed partial class AzureEventGridAlertDeliverySink : IAlertDeliverySi
                 Succeeded = false,
                 Retryable = IsRetryableStatus(rf.Status),
                 Error = "Event Grid alert delivery failed."
+            },
+            JsonException or ArgumentException or FormatException or InvalidOperationException => new AlertDeliveryResult
+            {
+                Succeeded = false,
+                Retryable = false,
+                Error = "Event Grid alert payload could not be serialized."
             },
             _ => new AlertDeliveryResult
             {

@@ -64,7 +64,7 @@ public sealed partial class RuntimeDdlGovernanceTests
             ["src/Honua.Db/Postgres/Features/Geoprocessing/PostgresFeatureLayerCopyService.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 2, "PostgresFeatureLayerCopyService owns transactional creation of its unique gp_copy output table and bounded catalog/table compensation when publication fails."),
             ["src/Honua.Geocoding/Features/Geocoding/ReferenceDataImport/GeocoderReferenceDataImportService.cs"] =
-                new(RuntimeDdlCategory.GeneratedImportTarget, 3, "GeocoderReferenceDataImportService owns its replaceable reference-data target and indexes."),
+                new(RuntimeDdlCategory.GeneratedImportTarget, 4, "GeocoderReferenceDataImportService owns its replaceable reference-data target and indexes."),
             ["src/Honua.Db/Postgres/Features/Migration/PostgresOgcApiFeaturesCollectionSink.cs"] =
                 new(RuntimeDdlCategory.ExternalSinkTarget, 5, "PostgresOgcApiFeaturesCollectionSink owns its destination schema/table. The two CREATE replacement literals select collision-refusing creation after the transactional ownership check; they do not broaden the target scope."),
             ["src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/ExternalPostgisSinkExecutor.cs"] =

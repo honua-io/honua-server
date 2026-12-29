@@ -89,17 +89,7 @@ public static class RasterWarpResampler
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(grid);
 
-        var count = grid.OutputWidth * grid.OutputHeight;
-        if (grid.SourceX.Length < count || grid.SourceY.Length < count)
-        {
-            throw new ArgumentException("Coordinate grid arrays must contain at least OutputWidth * OutputHeight entries.", nameof(grid));
-        }
-
-        if (source.Samples.Length < source.Width * source.Height)
-        {
-            throw new ArgumentException("Source plane samples must contain at least Width * Height entries.", nameof(source));
-        }
-
+        var count = ValidateResampleInputs(source, grid);
         var values = new double[count];
         var mask = new byte[count];
         for (var i = 0; i < count; i++)
@@ -119,6 +109,38 @@ public static class RasterWarpResampler
         }
 
         return new ResampledPlane(values, mask);
+    }
+
+    private static int ValidateResampleInputs(SourceRasterPlane source, SampleCoordinateGrid grid)
+    {
+        if (grid.OutputWidth <= 0 || grid.OutputHeight <= 0)
+        {
+            throw new ArgumentException("Coordinate grid dimensions must be positive.", nameof(grid));
+        }
+
+        if (source.Width <= 0 || source.Height <= 0)
+        {
+            throw new ArgumentException("Source plane dimensions must be positive.", nameof(source));
+        }
+
+        var count = checked(grid.OutputWidth * grid.OutputHeight);
+        if (grid.SourceX.Length < count || grid.SourceY.Length < count)
+        {
+            throw new ArgumentException("Coordinate grid arrays must contain at least OutputWidth * OutputHeight entries.", nameof(grid));
+        }
+
+        var sourceCount = checked(source.Width * source.Height);
+        if (source.Samples.Length < sourceCount)
+        {
+            throw new ArgumentException("Source plane samples must contain at least Width * Height entries.", nameof(source));
+        }
+
+        if (source.ValidityMask is not null && source.ValidityMask.Length < sourceCount)
+        {
+            throw new ArgumentException("Source plane validity mask must contain at least Width * Height entries.", nameof(source));
+        }
+
+        return count;
     }
 
     private static RasterSample ReadPixel(SourceRasterPlane plane, int x, int y)

@@ -86,5 +86,43 @@ internal static class ConnectionStringSecretTemplateExpander
     }
 
     private static void AppendExpandedSpan(StringBuilder builder, string originalSpan, string? resolvedValue)
-        => builder.Append(string.IsNullOrEmpty(resolvedValue) ? originalSpan : resolvedValue);
+        => builder.Append(string.IsNullOrEmpty(resolvedValue) ? originalSpan : QuoteConnectionStringValue(resolvedValue));
+
+    internal static string QuoteConnectionStringValue(string value)
+    {
+        if (!NeedsQuoting(value))
+        {
+            return value;
+        }
+
+        if (!value.Contains('\'', StringComparison.Ordinal))
+        {
+            return $"'{value}'";
+        }
+
+        return $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+    }
+
+    private static bool NeedsQuoting(string value)
+    {
+        if (value.Length == 0)
+        {
+            return false;
+        }
+
+        if (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]))
+        {
+            return true;
+        }
+
+        foreach (var ch in value)
+        {
+            if (ch is ';' or '\'' or '"' or '\r' or '\n')
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

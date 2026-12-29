@@ -6,6 +6,7 @@ using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Admin.Models;
@@ -28,6 +29,7 @@ internal static class ObservabilityAlertEndpoints
         // credential, while the mutating POSTs (acknowledge/suppress/resolve) still require full admin
         // write — the ops-read policy is method-aware.
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/observability/alerts")
+            .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .AddEndpointFilter<AlertAdminIsolationFilter>()
             .WithApiVersionSet()
             .HasApiVersion(1, 0)

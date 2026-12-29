@@ -29,57 +29,42 @@ internal static class TemporalHistoryAuthorization
 
         if (string.IsNullOrWhiteSpace(serviceId))
         {
-            return null;
+            return NotFound(context, "Service was not found.");
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var service = snapshot.Index.ServicesById.TryGetValue(serviceId, out var byId)
             ? byId
             : snapshot.FindService(serviceId);
-        if (service is null)
+        if (service is null || !TenantScopeHelpers.IsTenantVisible(context, resource: null, service))
         {
-            return null;
-        }
-
-        if (!TenantScopeHelpers.IsTenantVisible(context, resource: null, service))
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status404NotFound,
-                ProblemDetailsHelpers.GetTitle(StatusCodes.Status404NotFound),
-                $"Service '{serviceId}' was not found.");
+            return NotFound(context, $"Service '{serviceId}' was not found.");
         }
 
         var publication = snapshot.FindPublicationByLayerIndex(service.Metadata.Id, layerId);
         if (publication is null)
         {
-            return null;
+            return NotFound(context, $"Layer '{layerId}' was not found on service '{serviceId}'.");
         }
 
         var resource = snapshot.ResolveResource(publication);
-        if (!TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
+        if (resource is null || !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status404NotFound,
-                ProblemDetailsHelpers.GetTitle(StatusCodes.Status404NotFound),
-                $"Layer '{layerId}' was not found on service '{serviceId}'.");
+            return NotFound(context, $"Layer '{layerId}' was not found on service '{serviceId}'.");
         }
 
-        if (resource is not null)
-        {
-            var accessDenied = await AccessPolicyHelpers.RequireResourceAccessAsync(
-                context,
-                resource,
-                service,
-                requireWrite ? AccessScope.Write : AccessScope.Read,
-                cancellationToken).ConfigureAwait(false);
-            if (accessDenied is not null)
-            {
-                return accessDenied;
-            }
-        }
-
-        return null;
+        return await AccessPolicyHelpers.RequireResourceAccessAsync(
+            context,
+            resource,
+            service,
+            requireWrite ? AccessScope.Write : AccessScope.Read,
+            cancellationToken).ConfigureAwait(false);
     }
+
+    private static IResult NotFound(HttpContext context, string detail)
+        => ProblemDetailsHelpers.CreateAdminProblem(
+            context,
+            StatusCodes.Status404NotFound,
+            ProblemDetailsHelpers.GetTitle(StatusCodes.Status404NotFound),
+            detail);
 }

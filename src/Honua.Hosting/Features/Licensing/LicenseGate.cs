@@ -62,14 +62,10 @@ internal static class LicenseGate
         return false;
     }
 
-    // The probe reads the live snapshot, including a lazy expiry, and does not build the upgrade message on the unentitled path.
+    // Delegates through CheckEntitlement so ValidationState guards and routed-experimental
+    // edition grants match IsEntitlementActive and RequireEntitlement consistently.
     internal static bool HasLiveEntitlement(IServiceProvider services, string entitlementKey)
-    {
-        var entitlementService = services.GetService<ILicenseEntitlementService>();
-        return entitlementService is not null
-            ? entitlementService.GetSnapshot().HasEntitlement(entitlementKey)
-            : CheckEntitlement(services, entitlementKey).IsActive;
-    }
+        => CheckEntitlement(services, entitlementKey).IsActive;
 
     internal static LicenseEntitlementDecision CheckEntitlement(
         IServiceProvider services,
@@ -120,6 +116,11 @@ internal static class LicenseGate
         string entitlementKey)
     {
         var decision = entitlementService.CheckEntitlement(entitlementKey);
+        if (decision is null)
+        {
+            return CheckSnapshotEntitlement(entitlementService.GetSnapshot(), entitlementKey);
+        }
+
         if (decision.Mode != LicenseMode.Disabled &&
             decision.Edition > HonuaEdition.Community && decision.ValidationState != LicenseValidationState.Valid)
         {
@@ -138,19 +139,51 @@ internal static class LicenseGate
             return decision with { RequiredEdition = capability.Edition };
         }
 
-        // Routed experimental capabilities live in CapabilityKeyCatalog rather than
-        // FeatureCatalog so their maturity stays independent of deployability. Older
-        // entitlement providers derive their edition grants from FeatureCatalog; honor
-        // the canonical capability edition here until those providers consume the
-        // broader catalog directly. ONLY routed-experimental keys get this edition
-        // fallback: FeatureCatalog-derived keys can be entitlement-strict (e.g.
-        // ai.spec-apply), and overriding the provider's denial for them turns an
-        // entitlement gate into an edition gate and fails open.
+        // Routed experimental capabilities live in CapabilityKeyCatalog rather than FeatureCatalog.
+        // Only routed-experimental keys get this edition fallback; FeatureCatalog-derived keys remain
+        // entitlement-strict so an entitlement gate never widens into an edition gate.
         return decision with
         {
             IsActive = true,
             RequiredEdition = capability.Edition,
             UpgradeMessage = string.Empty,
+        };
+    }
+
+    private static LicenseEntitlementDecision CheckSnapshotEntitlement(
+        LicenseSnapshot? snapshot,
+        string entitlementKey)
+    {
+        if (snapshot is null)
+        {
+            return new LicenseEntitlementDecision(
+                entitlementKey, false, HonuaEdition.Community, LicenseValidationState.NoLicenseConfigured, null,
+                $"Entitlement '{entitlementKey}' is not active.");
+        }
+
+        var capability = FindCapability(entitlementKey);
+        var requiredEdition = capability?.Edition;
+        if (snapshot.Mode != LicenseMode.Disabled &&
+            snapshot.Edition > HonuaEdition.Community &&
+            snapshot.ValidationState != LicenseValidationState.Valid)
+        {
+            return new LicenseEntitlementDecision(
+                entitlementKey, false, snapshot.Edition, snapshot.ValidationState, requiredEdition,
+                "A valid paid license is required. Renew the configured license.")
+            {
+                Mode = snapshot.Mode,
+            };
+        }
+
+        var active = snapshot.ActiveEntitlementKeys.Contains(entitlementKey)
+            || (capability is not null
+                && CapabilityKeyCatalog.RoutedExperimentalKeys.Contains(capability)
+                && snapshot.Edition >= capability.Edition);
+        return new LicenseEntitlementDecision(
+            entitlementKey, active, snapshot.Edition, snapshot.ValidationState, requiredEdition,
+            active ? string.Empty : $"Entitlement '{entitlementKey}' is not active.")
+        {
+            Mode = snapshot.Mode,
         };
     }
 

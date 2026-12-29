@@ -37,14 +37,9 @@ internal sealed partial class FeatureDataAccess
     }
 
     private static IsolationLevel ResolveVersionedIsolationLevel(FeatureEditBatch editBatch)
-    {
-        var singleUpdate = editBatch.Updates.Length == 1 &&
-            editBatch.Creates.IsDefaultOrEmpty && editBatch.Deletes.IsDefaultOrEmpty &&
-            editBatch.Operations.IsDefaultOrEmpty;
-        return singleUpdate || editBatch.ExpectsAbsence || (!editBatch.Preconditions.IsDefaultOrEmpty && editBatch.Preconditions.Any(p => p.ExpectedRowAbsent))
-            ? IsolationLevel.ReadCommitted
-            : IsolationLevel.RepeatableRead;
-    }
+        => editBatch.Preconditions.IsDefaultOrEmpty
+            ? SelectEditIsolationLevel(editBatch with { Preconditions = ImmutableArray<FeatureEditPrecondition>.Empty })
+            : SelectEditIsolationLevel(editBatch);
 
     private async Task<FeatureEditResult> ExecuteVersionedBatchBodyAsync(
         VersionedBatchSession session,
@@ -180,7 +175,10 @@ internal sealed partial class FeatureDataAccess
         ValidateGeometrySrid(feature.Geometry, layerSrid);
         var geometryValueExpression = _geometryProcessor.GetGeometryWriteExpression(geometryStorageType, "$3", layerSrid);
         var attributesJson = SerializeToJsonString(feature.Attributes.ToDictionary(kvp => kvp.Key, kvp => kvp.Value));
-        var sql = BuildVersionedInsertSql(geometryValueExpression);
+        var idValueExpression = feature.CreateUnderOwnId
+            ? "$5"
+            : $"nextval(pg_get_serial_sequence('{_tableName}', 'objectid'))";
+        var sql = BuildVersionedInsertSql(geometryValueExpression, idValueExpression);
 
         return await RunVersionedRowWithSavepointAsync(
             session.Transaction,
@@ -192,6 +190,10 @@ internal sealed partial class FeatureDataAccess
                 command.Parameters.AddWithValue(session.LayerId);
                 command.Parameters.Add(new NpgsqlParameter { Value = feature.Geometry ?? (object)DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bytea });
                 command.Parameters.Add(new NpgsqlParameter { Value = attributesJson, NpgsqlDbType = NpgsqlDbType.Jsonb });
+                if (feature.CreateUnderOwnId)
+                {
+                    command.Parameters.AddWithValue(feature.Id);
+                }
 
                 var (createdId, evidence) = await ExecuteVersionedInsertCommandAsync(session, command, cancellationToken)
                     .ConfigureAwait(false);
@@ -201,13 +203,13 @@ internal sealed partial class FeatureDataAccess
             cancellationToken).ConfigureAwait(false);
     }
 
-    private string BuildVersionedInsertSql(string geometryValueExpression)
+    private string BuildVersionedInsertSql(string geometryValueExpression, string idValueExpression)
         => string.Create(CultureInfo.InvariantCulture, $@"
             INSERT INTO {VersionEditsTableName}
                 (version_id, layer_id, objectid, operation, geometry, attributes, base_geometry, base_attributes)
             VALUES (
                 $1, $2,
-                nextval(pg_get_serial_sequence('{_tableName}', 'objectid')),
+                {idValueExpression},
                 1, {geometryValueExpression}, $4, NULL, NULL)
             RETURNING objectid");
 
@@ -343,6 +345,8 @@ internal sealed partial class FeatureDataAccess
         var current = await ReadEffectiveVersionRowForUpdateAsync(rowContext, cancellationToken).ConfigureAwait(false);
         if (precondition is { ExpectedRowAbsent: true } && !current.Feature.HasValue)
         {
+            await EnsureVersionedMaxGenerationAsync(rowContext, (current.Feature, precondition.Value), cancellationToken)
+                .ConfigureAwait(false);
             return EditOperationResult.Success(objectId);
         }
 
@@ -352,7 +356,9 @@ internal sealed partial class FeatureDataAccess
             cancellationToken).ConfigureAwait(false);
         if (precondition.HasValue)
         {
-            ValidatePreconditionAgainstRow(objectId, current.Feature, precondition.Value);
+            var checkedRow = ValidatePreconditionAgainstRow(objectId, current.Feature, precondition.Value);
+            await EnsureVersionedMaxGenerationAsync(rowContext, (checkedRow, precondition.Value), cancellationToken)
+                .ConfigureAwait(false);
         }
         else if (!current.Feature.HasValue)
         {
@@ -360,5 +366,35 @@ internal sealed partial class FeatureDataAccess
         }
 
         return null;
+    }
+
+    private async Task EnsureVersionedMaxGenerationAsync(
+        RowSecurityContext row,
+        (Feature? Current, FeatureEditPrecondition Precondition) check,
+        CancellationToken cancellationToken)
+    {
+        if (check.Precondition.ExpectedMaxGeneration is not { } expectedMaxGeneration)
+        {
+            return;
+        }
+
+        const string sql = """
+            SELECT COALESCE(MAX(generation), 0)::bigint
+            FROM honua.feature_changes
+            WHERE layer_id = $1 AND objectid = $2 AND (version_id IS NULL OR version_id = $3)
+            """;
+        await using var command = new NpgsqlCommand(sql, row.Connection) { Transaction = row.Transaction };
+        ApplyCommandTimeout(command, _queryTimeoutSeconds);
+        command.Parameters.AddWithValue(row.Target.LayerId);
+        command.Parameters.AddWithValue(row.Target.Row.ObjectId);
+        command.Parameters.AddWithValue(row.Target.Row.VersionId!.Value);
+        var currentGeneration = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is long generation
+            ? generation
+            : 0L;
+        if (currentGeneration > expectedMaxGeneration)
+        {
+            throw new FeatureEditPreconditionFailedException(
+                row.Target.Row.ObjectId, MaskConflictFeature(check.Current, check.Precondition));
+        }
     }
 }

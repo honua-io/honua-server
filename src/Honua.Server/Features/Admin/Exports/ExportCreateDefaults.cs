@@ -10,6 +10,11 @@ namespace Honua.Server.Features.Admin.Exports;
 
 internal readonly record struct ExportZoomBounds(int Lowest = 0, int Highest = 24);
 
+internal readonly record struct ExportCreateTarget(
+    MetadataV2GraphSnapshot Snapshot,
+    PMTilesPublishedSource Source,
+    ExportZoomBounds ZoomBounds);
+
 internal sealed record ExportCreatePlan
 {
     public TileOperationStartRequest? Start { get; init; }
@@ -32,7 +37,17 @@ internal static class ExportCreateDefaults
     public static ExportCreatePlan Resolve(
         ExportCreateRequest request, MetadataV2GraphSnapshot snapshot, ExportZoomBounds? zoomBounds = null)
     {
-        var bounds = zoomBounds ?? new ExportZoomBounds();
+        var sourcePlan = ResolveSource(request, snapshot);
+        if (sourcePlan.Problem is not null)
+        {
+            return sourcePlan;
+        }
+
+        return FinalizePlan(request, new ExportCreateTarget(snapshot, sourcePlan.Source!, zoomBounds ?? new ExportZoomBounds()));
+    }
+
+    internal static ExportCreatePlan ResolveSource(ExportCreateRequest request, MetadataV2GraphSnapshot snapshot)
+    {
         var source = request.Source;
         if (source is null || !string.Equals(source.Kind ?? "layer", "layer", StringComparison.Ordinal))
         {
@@ -46,18 +61,21 @@ internal static class ExportCreateDefaults
         }
 
         var published = PMTilesProxySourceResolver.ResolveForPublish(snapshot, source.ServiceId, source.LayerId.Value);
-        if (published is null)
-        {
-            return Refuse("The source is not a routable Layer of that Service.", StatusCodes.Status404NotFound);
-        }
+        return published is null
+            ? Refuse("The source is not a routable Layer of that Service.", StatusCodes.Status404NotFound)
+            : new ExportCreatePlan { Source = published, StatusCode = StatusCodes.Status202Accepted };
+    }
 
-        if (ValidateStorageBinding(snapshot, published) is { } storageProblem)
+    internal static ExportCreatePlan FinalizePlan(ExportCreateRequest request, ExportCreateTarget target)
+    {
+        var published = target.Source;
+        if (ValidateStorageBinding(target.Snapshot, published) is { } storageProblem)
         {
             return Refuse(storageProblem, StatusCodes.Status422UnprocessableEntity);
         }
 
         var resource = published.Resource;
-        var start = BuildStartRequest(request, resource, bounds);
+        var start = BuildStartRequest(request, resource, target.ZoomBounds);
         var title = string.IsNullOrWhiteSpace(resource.Metadata.Title) ? null : resource.Metadata.Title.Trim();
         return ExportRequestRules.Problem(start) is { } problem
             ? Refuse(problem, StatusCodes.Status400BadRequest)

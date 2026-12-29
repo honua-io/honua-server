@@ -9,21 +9,29 @@ namespace Honua.Core.Geometries;
 
 public static class AntimeridianCutter
 {
+    private static void EnsureDepth(int depth) => AntimeridianOrdinateRestorer.EnsureDepth(depth);
+
     public static bool CrossesAntimeridian(Geometry geometry)
     {
         ArgumentNullException.ThrowIfNull(geometry);
         return !geometry.IsEmpty
             && (geometry.SRID <= 0 || GeographicSridClassifier.IsGeographicSrid(geometry.SRID))
-            && HasLongEdge(geometry);
+            && HasLongEdge(geometry, depth: 0);
     }
 
     public static Geometry Cut(Geometry geometry)
     {
         ArgumentNullException.ThrowIfNull(geometry);
+        return Cut(geometry, depth: 0);
+    }
+
+    private static Geometry Cut(Geometry geometry, int depth)
+    {
+        EnsureDepth(depth);
         if (geometry.IsEmpty
             || geometry.SRID <= 0
             || !GeographicSridClassifier.IsGeographicSrid(geometry.SRID)
-            || !HasLongEdge(geometry))
+            || !HasLongEdge(geometry, depth))
         {
             return geometry;
         }
@@ -34,7 +42,7 @@ public static class AntimeridianCutter
             MultiPolygon multiPolygon => CutMultiPolygon(multiPolygon, geometry.SRID),
             LineString lineString => CutLineString(lineString, geometry.SRID),
             MultiLineString multiLineString => CutMultiLineString(multiLineString, geometry.SRID),
-            GeometryCollection collection => CutMixedCollection(collection),
+            GeometryCollection collection => CutMixedCollection(collection, depth),
             _ => geometry
         };
     }
@@ -137,7 +145,7 @@ public static class AntimeridianCutter
 
                 if (hasZ || hasM)
                 {
-                    piece = RestoreOrdinates(piece, unwrapped, hasZ, hasM);
+                    piece = RestoreOrdinates(piece, unwrapped, (hasZ ? OrdinateAxes.Z : OrdinateAxes.None) | (hasM ? OrdinateAxes.M : OrdinateAxes.None));
                 }
 
                 if (band != 0)
@@ -413,8 +421,9 @@ public static class AntimeridianCutter
         return ReferenceEquals(cut, geographic) ? geometry : cut;
     }
 
-    private static GeometryCollection CutMixedCollection(GeometryCollection collection)
+    private static GeometryCollection CutMixedCollection(GeometryCollection collection, int depth)
     {
+        EnsureDepth(depth);
         var parts = new List<Geometry>(collection.NumGeometries);
         var changed = false;
         for (var i = 0; i < collection.NumGeometries; i++)
@@ -426,7 +435,7 @@ public static class AntimeridianCutter
                 child.SRID = collection.SRID;
             }
 
-            var cut = Cut(child);
+            var cut = Cut(child, depth + 1);
             if (!ReferenceEquals(cut, child))
             {
                 changed = true;
@@ -448,24 +457,12 @@ public static class AntimeridianCutter
         return result;
     }
 
-    private static bool HasLongEdge(Geometry geometry)
+    private static bool HasLongEdge(Geometry geometry, int depth = 0)
     {
+        EnsureDepth(depth);
         if (geometry is Polygon polygon)
         {
-            if (RingHasLongEdge(polygon.ExteriorRing))
-            {
-                return true;
-            }
-
-            for (var hole = 0; hole < polygon.NumInteriorRings; hole++)
-            {
-                if (RingHasLongEdge(polygon.GetInteriorRingN(hole)))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return PolygonHasLongEdge(polygon);
         }
 
         if (geometry is LineString lineString)
@@ -480,7 +477,25 @@ public static class AntimeridianCutter
 
         for (var i = 0; i < geometry.NumGeometries; i++)
         {
-            if (HasLongEdge(geometry.GetGeometryN(i)))
+            if (HasLongEdge(geometry.GetGeometryN(i), depth + 1))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool PolygonHasLongEdge(Polygon polygon)
+    {
+        if (RingHasLongEdge(polygon.ExteriorRing))
+        {
+            return true;
+        }
+
+        for (var hole = 0; hole < polygon.NumInteriorRings; hole++)
+        {
+            if (RingHasLongEdge(polygon.GetInteriorRingN(hole)))
             {
                 return true;
             }
@@ -524,8 +539,9 @@ public static class AntimeridianCutter
         return hasLongEdge;
     }
 
-    private static void CollectPolygons(Geometry geometry, List<Polygon> polygons)
+    private static void CollectPolygons(Geometry geometry, List<Polygon> polygons, int depth = 0)
     {
+        EnsureDepth(depth);
         if (geometry.IsEmpty)
         {
             return;
@@ -541,7 +557,7 @@ public static class AntimeridianCutter
         {
             for (var i = 0; i < collection.NumGeometries; i++)
             {
-                CollectPolygons(collection.GetGeometryN(i), polygons);
+                CollectPolygons(collection.GetGeometryN(i), polygons, depth + 1);
             }
         }
     }
@@ -563,186 +579,8 @@ public static class AntimeridianCutter
         return (hasZ, hasM);
     }
 
-    internal static Geometry RestoreOrdinates(Geometry cutGeometry, Geometry shiftedSource, bool hasZ, bool hasM)
-    {
-        if (cutGeometry.IsEmpty)
-        {
-            return cutGeometry;
-        }
-
-        var sourceRings = ExtractLinearCoordinateArrays(shiftedSource);
-        return cutGeometry switch
-        {
-            Point point => RebuildPointWithOrdinates(point, sourceRings, hasZ, hasM),
-            MultiPoint mpoint => cutGeometry.Factory.CreateMultiPoint(
-                Enumerable.Range(0, mpoint.NumGeometries)
-                    .Select(i => RebuildPointWithOrdinates((Point)mpoint.GetGeometryN(i), sourceRings, hasZ, hasM))
-                    .ToArray()),
-            Polygon poly => RebuildPolygonWithOrdinates(poly, sourceRings, hasZ, hasM),
-            LineString line => RebuildLineStringWithOrdinates(line, sourceRings, hasZ, hasM),
-            MultiPolygon mpoly => cutGeometry.Factory.CreateMultiPolygon(
-                Enumerable.Range(0, mpoly.NumGeometries)
-                    .Select(i => RebuildPolygonWithOrdinates((Polygon)mpoly.GetGeometryN(i), sourceRings, hasZ, hasM))
-                    .ToArray()),
-            MultiLineString mline => cutGeometry.Factory.CreateMultiLineString(
-                Enumerable.Range(0, mline.NumGeometries)
-                    .Select(i => RebuildLineStringWithOrdinates((LineString)mline.GetGeometryN(i), sourceRings, hasZ, hasM))
-                    .ToArray()),
-            GeometryCollection coll => cutGeometry.Factory.CreateGeometryCollection(
-                Enumerable.Range(0, coll.NumGeometries)
-                    .Select(i => RestoreOrdinates(coll.GetGeometryN(i), shiftedSource, hasZ, hasM))
-                    .ToArray()),
-            _ => cutGeometry
-        };
-    }
-
-    private static Point RebuildPointWithOrdinates(Point point, List<Coordinate[]> sourceRings, bool hasZ, bool hasM)
-    {
-        if (point.IsEmpty)
-        {
-            return point;
-        }
-
-        var coords = RebuildCoordinates([point.Coordinate], sourceRings, hasZ, hasM);
-        return point.Factory.CreatePoint(coords[0]);
-    }
-
-    private static List<Coordinate[]> ExtractLinearCoordinateArrays(Geometry geometry)
-    {
-        var list = new List<Coordinate[]>();
-        AppendLinearCoordinateArrays(geometry, list);
-        return list;
-    }
-
-    private static void AppendLinearCoordinateArrays(Geometry geometry, List<Coordinate[]> list)
-    {
-        switch (geometry)
-        {
-            case Polygon poly:
-                list.Add(poly.ExteriorRing.Coordinates);
-                for (var i = 0; i < poly.NumInteriorRings; i++)
-                {
-                    list.Add(poly.GetInteriorRingN(i).Coordinates);
-                }
-                break;
-            case LineString line:
-                list.Add(line.Coordinates);
-                break;
-            case GeometryCollection coll:
-                for (var i = 0; i < coll.NumGeometries; i++)
-                {
-                    AppendLinearCoordinateArrays(coll.GetGeometryN(i), list);
-                }
-                break;
-            default:
-                if (geometry.Coordinates.Length > 0)
-                {
-                    list.Add(geometry.Coordinates);
-                }
-                break;
-        }
-    }
-
-    private static Polygon RebuildPolygonWithOrdinates(Polygon polygon, List<Coordinate[]> sourceRings, bool hasZ, bool hasM)
-    {
-        var shell = RebuildLinearRingWithOrdinates((LinearRing)polygon.ExteriorRing, sourceRings, hasZ, hasM);
-        var holes = new LinearRing[polygon.NumInteriorRings];
-        for (var i = 0; i < polygon.NumInteriorRings; i++)
-        {
-            holes[i] = RebuildLinearRingWithOrdinates((LinearRing)polygon.GetInteriorRingN(i), sourceRings, hasZ, hasM);
-        }
-
-        return polygon.Factory.CreatePolygon(shell, holes);
-    }
-
-    private static LinearRing RebuildLinearRingWithOrdinates(LinearRing ring, List<Coordinate[]> sourceRings, bool hasZ, bool hasM)
-        => ring.Factory.CreateLinearRing(RebuildCoordinates(ring.Coordinates, sourceRings, hasZ, hasM));
-
-    private static LineString RebuildLineStringWithOrdinates(LineString line, List<Coordinate[]> sourceRings, bool hasZ, bool hasM)
-        => line.Factory.CreateLineString(RebuildCoordinates(line.Coordinates, sourceRings, hasZ, hasM));
-
-    private static Coordinate[] RebuildCoordinates(Coordinate[] coords, List<Coordinate[]> sourceRings, bool hasZ, bool hasM)
-    {
-        var result = new Coordinate[coords.Length];
-        for (var i = 0; i < coords.Length; i++)
-        {
-            var (z, m) = InterpolateOrdinates(coords[i], sourceRings, hasZ, hasM);
-            result[i] = (hasZ, hasM) switch
-            {
-                (true, true) => new CoordinateZM(coords[i].X, coords[i].Y, z, m),
-                (true, false) => new CoordinateZ(coords[i].X, coords[i].Y, z),
-                (false, true) => new CoordinateM(coords[i].X, coords[i].Y, m),
-                _ => new Coordinate(coords[i].X, coords[i].Y)
-            };
-        }
-
-        return result;
-    }
-
-    private static (double Z, double M) InterpolateOrdinates(Coordinate target, List<Coordinate[]> sourceRings, bool hasZ, bool hasM)
-    {
-        var z = target.Z;
-        var m = target.M;
-        if ((!hasZ || !double.IsNaN(z)) && (!hasM || !double.IsNaN(m)))
-        {
-            return (z, m);
-        }
-
-        // Exact or near-exact vertex match in shifted space
-        foreach (var sourceCoords in sourceRings)
-        {
-            for (var i = 0; i < sourceCoords.Length; i++)
-            {
-                var src = sourceCoords[i];
-                if (Math.Abs(src.X - target.X) <= 1e-9 && Math.Abs(src.Y - target.Y) <= 1e-9)
-                {
-                    if (hasZ && double.IsNaN(z)) z = src.Z;
-                    if (hasM && double.IsNaN(m)) m = src.M;
-                    return (z, m);
-                }
-            }
-        }
-
-        // Interpolate along intra-ring segments only (never across separate rings or parts)
-        var bestDist = double.PositiveInfinity;
-        var bestZ = z;
-        var bestM = m;
-        foreach (var sourceCoords in sourceRings)
-        {
-            for (var i = 0; i + 1 < sourceCoords.Length; i++)
-            {
-                var a = sourceCoords[i];
-                var b = sourceCoords[i + 1];
-                var dx = b.X - a.X;
-                var dy = b.Y - a.Y;
-                var lenSq = (dx * dx) + (dy * dy);
-                if (lenSq <= double.Epsilon)
-                {
-                    continue;
-                }
-
-                var t = Math.Clamp((((target.X - a.X) * dx) + ((target.Y - a.Y) * dy)) / lenSq, 0d, 1d);
-                var projX = a.X + (t * dx);
-                var projY = a.Y + (t * dy);
-                var dist = ((target.X - projX) * (target.X - projX)) + ((target.Y - projY) * (target.Y - projY));
-                if (dist < bestDist)
-                {
-                    bestDist = dist;
-                    if (hasZ && double.IsNaN(z))
-                    {
-                        bestZ = !double.IsNaN(a.Z) && !double.IsNaN(b.Z) ? a.Z + (t * (b.Z - a.Z)) : (!double.IsNaN(a.Z) ? a.Z : b.Z);
-                    }
-
-                    if (hasM && double.IsNaN(m))
-                    {
-                        bestM = !double.IsNaN(a.M) && !double.IsNaN(b.M) ? a.M + (t * (b.M - a.M)) : (!double.IsNaN(a.M) ? a.M : b.M);
-                    }
-                }
-            }
-        }
-
-        return (bestZ, bestM);
-    }
+    internal static Geometry RestoreOrdinates(Geometry cutGeometry, Geometry shiftedSource, OrdinateAxes axes)
+        => AntimeridianOrdinateRestorer.Restore(cutGeometry, shiftedSource, axes);
 
     private sealed class ShiftLongitudeFilter(double deltaX) : ICoordinateSequenceFilter
     {

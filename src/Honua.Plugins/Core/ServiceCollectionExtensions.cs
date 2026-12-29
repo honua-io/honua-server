@@ -36,8 +36,13 @@ public static class ServiceCollectionExtensions
         // fails ValidateScopes/ValidateOnBuild in Development. Its only consumer —
         // FeatureServerEditsDependencies — is itself scoped, and the validators/hooks it
         // aggregates are singletons (safe to consume from a scoped service).
+        var editPluginCount = builder.Registrations.Count(
+                static r => r.ProvidesValidator || r.ProvidesFieldValidator || r.ProvidesEditHook)
+            + services.Count(static d => d.ServiceType == typeof(IFeatureValidator)
+                || d.ServiceType == typeof(IFieldValidator)
+                || d.ServiceType == typeof(IEditHook));
         services.TryAddSingleton<PluginEditPipelineState>();
-        services.TryAddScoped<IPluginEditPipeline, PluginEditPipeline>();
+        services.TryAddScoped<IPluginEditPipeline>(sp => new PluginEditPipeline(sp, editPluginCount));
 
         // Replace, not TryAdd: edit protocols register the no-op hooks so they work without
         // plugins, and the plugin hooks must win whichever registration runs first.
@@ -45,7 +50,7 @@ public static class ServiceCollectionExtensions
 
         // Computed-field pipeline is read-path only and consumes singleton providers + the
         // singleton license service, so it can be a singleton.
-        services.TryAddSingleton<IComputedFieldPipeline, ComputedFieldPipeline>();
+        services.TryAddSingleton<IComputedFieldPipeline>(static sp => new ComputedFieldPipeline(sp));
 
         // Output-format registry (ADR-0067). Registered as the real, license-gated
         // registry only when at least one output-format plugin is present; otherwise the export /
@@ -54,7 +59,7 @@ public static class ServiceCollectionExtensions
         // registrations and the singleton license service, so it can be a singleton.
         if (builder.Registrations.Any(r => r.ProvidesOutputFormat))
         {
-            services.TryAddSingleton<IFeatureOutputFormatRegistry, FeatureOutputFormatRegistry>();
+            services.TryAddSingleton<IFeatureOutputFormatRegistry>(static sp => new FeatureOutputFormatRegistry(sp));
         }
         else
         {
@@ -65,7 +70,7 @@ public static class ServiceCollectionExtensions
         // one is present so the common path adds no hosted service.
         if (builder.Registrations.Any(r => r.ProvidesBackgroundService))
         {
-            services.AddSingleton<IHostedService, PluginBackgroundServiceHost>();
+            services.AddSingleton<IHostedService>(static sp => new PluginBackgroundServiceHost(sp));
         }
 
         return services;

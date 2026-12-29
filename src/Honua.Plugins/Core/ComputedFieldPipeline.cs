@@ -6,6 +6,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Plugins.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -15,11 +16,25 @@ internal sealed partial class ComputedFieldPipeline : IComputedFieldPipeline
 {
     private const string ExtensionPoint = "compute";
 
-    private readonly IComputedFieldProvider[] _providers;
+    private readonly IServiceProvider? _services;
+    private readonly PluginCatalog? _catalog;
+    private readonly IOptionsMonitor<PluginOptions>? _optionsMonitor;
+    private IComputedFieldProvider[]? _providers;
     private readonly ILicenseEntitlementService _licensing;
     private readonly ILogger<ComputedFieldPipeline> _logger;
     private readonly bool _enabledByConfig;
     private readonly PluginCircuitBreaker _circuitBreaker = new();
+
+    internal ComputedFieldPipeline(IServiceProvider services)
+    {
+        _services = services ?? throw new ArgumentNullException(nameof(services));
+        _catalog = services.GetService<PluginCatalog>();
+        _optionsMonitor = services.GetService<IOptionsMonitor<PluginOptions>>();
+        _licensing = services.GetRequiredService<ILicenseEntitlementService>();
+        _logger = services.GetRequiredService<ILogger<ComputedFieldPipeline>>();
+        _enabledByConfig = (_optionsMonitor?.CurrentValue
+            ?? services.GetService<IOptions<PluginOptions>>()?.Value)?.Enabled ?? true;
+    }
 
     public ComputedFieldPipeline(
         IEnumerable<IComputedFieldProvider> providers,
@@ -34,7 +49,23 @@ internal sealed partial class ComputedFieldPipeline : IComputedFieldPipeline
         _enabledByConfig = options.Value.Enabled;
     }
 
-    public bool HasComputedFields => _enabledByConfig && _providers.Length > 0;
+    public bool HasComputedFields
+    {
+        get
+        {
+            if (!(_optionsMonitor?.CurrentValue.Enabled ?? _enabledByConfig))
+            {
+                return false;
+            }
+
+            if (_providers is { } loaded)
+            {
+                return loaded.Length > 0;
+            }
+
+            return _catalog?.Plugins.Any(static p => p.ProvidesComputedField) ?? false;
+        }
+    }
 
     public async ValueTask<Feature> ProjectAsync(
         Feature feature,
@@ -47,8 +78,14 @@ internal sealed partial class ComputedFieldPipeline : IComputedFieldPipeline
             return feature;
         }
 
+        var providers = ResolveProviders();
+        if (providers.Length == 0)
+        {
+            return feature;
+        }
+
         var attributes = feature.Attributes;
-        foreach (var provider in _providers)
+        foreach (var provider in providers)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var pluginId = PluginIdOf(provider);
@@ -90,6 +127,9 @@ internal sealed partial class ComputedFieldPipeline : IComputedFieldPipeline
             ? feature
             : feature with { Attributes = attributes };
     }
+
+    private IComputedFieldProvider[] ResolveProviders()
+        => _providers ??= OrderByPluginId(_services!.GetServices<IComputedFieldProvider>());
 
     private static IComputedFieldProvider[] OrderByPluginId(IEnumerable<IComputedFieldProvider> instances)
         => [.. instances.OrderBy(PluginIdOf, StringComparer.Ordinal)];

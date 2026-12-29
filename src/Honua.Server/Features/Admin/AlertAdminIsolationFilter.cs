@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.MultiTenancy;
 using Microsoft.Extensions.Options;
@@ -20,8 +21,7 @@ internal sealed class AlertAdminIsolationFilter : IEndpointFilter
         // tenant resolution is disabled or a supplied override was ignored upstream.
         if (tenant?.Source is TenantContextSource.Claim or TenantContextSource.Header ||
             context.Request.Headers.ContainsKey(TenantContextOptions.TenantHeaderName) ||
-            options.TenantClaimTypes.Any(type => context.User.HasClaim(claim =>
-                string.Equals(claim.Type, type, StringComparison.OrdinalIgnoreCase))))
+            HasTenantClaim(context, options))
         {
             return ValueTask.FromResult<object?>(ProblemDetailsHelpers.CreateAdminProblem(
                 StatusCodes.Status403Forbidden, "Forbidden",
@@ -30,4 +30,10 @@ internal sealed class AlertAdminIsolationFilter : IEndpointFilter
 
         return next(invocation);
     }
+
+    private static bool HasTenantClaim(HttpContext context, TenantContextOptions options)
+        => options.TenantClaimTypes
+            .Append(AdminApiKeyPermission.ApprovedOperationTenantClaim)
+            .Any(type => context.User.HasClaim(claim =>
+                string.Equals(claim.Type, type, StringComparison.OrdinalIgnoreCase)));
 }

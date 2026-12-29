@@ -64,6 +64,15 @@ public sealed class GeometryWkbWriterTests
             .Should().Equal(new WKBWriter { Strict = false, HandleOrdinates = Ordinates.XYZ }.Write(polygon));
     }
 
+    [UnitTest]
+    public void Write_LargePolygonWithMismatchedSridAndBigEndian_MatchesLibraryWriter()
+    {
+        var polygon = (Polygon)WithSrid(PolygonWithHoles(150), 3857);
+
+        new GeometryWkbWriter(ByteOrder.BigEndian) { EmbedsSrid = true, WritesZ = true }.Write(polygon)
+            .Should().Equal(new WKBWriter(ByteOrder.BigEndian, handleSRID: true, emitZ: true).Write(polygon));
+    }
+
     [UnitTheory]
     [InlineData(1)]
     [InlineData(150)]

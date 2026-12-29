@@ -162,12 +162,9 @@ internal sealed partial class HonuaFeatureService
         MetadataV2GraphSnapshot snapshot, ServerCallContext context)
     {
         var layers = new List<GrpcLayerContext>();
-        foreach (var publication in snapshot.PublicationsForService(service.Metadata.Id)
-                     .Where(publication => publication.LayerIndex.HasValue
-                         && publication.IsAdvertised()
-                         && snapshot.IsRoutable(publication, GrpcProtocolName))
-                     .DistinctBy(publication => publication.LayerIndex)
-                     .OrderBy(publication => publication.LayerIndex))
+        foreach (var publication in ServedLayers(service, snapshot, context)
+                     .Where(static publication => publication.IsAdvertised())
+                     .OrderBy(static publication => publication.LayerIndex))
         {
             var resource = snapshot.ResolveResource(publication)!;
             var storageId = snapshot.ResolveStorageLayerId(publication, resource);

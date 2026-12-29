@@ -864,6 +864,11 @@ internal sealed partial class PostgresObservationStore
         }
         if (assignments.Count > 0)
         {
+            if (entitySet == "Observations")
+            {
+                await StampObservationScopeAsync(tables, lease.Connection, transaction, cancellationToken).ConfigureAwait(false);
+            }
+
             command.CommandText = BuildUpdateEntitySql(tables.EntityTable(entitySet), assignments, observationPhenomenonTime);
             command.Parameters.AddWithValue("id", id);
             BindObservationTime(command, observationPhenomenonTime);

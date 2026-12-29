@@ -353,6 +353,34 @@ public sealed class AntimeridianCutTests
         return max;
     }
 
+    [UnitTest]
+    public void Cut_DeeplyNestedGeometryCollection_ThrowsArgumentException()
+    {
+        var factory = new GeometryFactory(new PrecisionModel(), 4326);
+        Geometry current = factory.CreatePoint(new Coordinate(0, 0));
+        for (var i = 0; i < 40; i++)
+        {
+            current = factory.CreateGeometryCollection([current]);
+            current.SRID = 4326;
+        }
+
+        var act = () => AntimeridianCutter.Cut(current);
+        act.Should().Throw<ArgumentException>().WithMessage("*nesting depth*");
+    }
+
+    [UnitTest]
+    public void Cut_InterpolatesZAndMAlongAntimeridianCrossingSegments()
+    {
+        var factory = new GeometryFactory(new PrecisionModel(), 4326);
+        var source = factory.CreateLineString([new CoordinateZM(170, 0, 100, 10), new CoordinateZM(-170, 0, 200, 20)]);
+        source.SRID = 4326;
+
+        var cut = AntimeridianCutter.Cut(source);
+
+        var coords = cut.Coordinates;
+        coords.Should().Contain(c => Math.Abs(Math.Abs(c.X) - 180d) < 1e-6 && Math.Abs(c.Z - 150d) < 1e-6 && Math.Abs(c.M - 15d) < 1e-6);
+    }
+
     private static FeatureMutationValidator CreateValidator(GeometryValidationResult validationResult)
     {
         var geometryValidator = Substitute.For<IGeometryValidator>();

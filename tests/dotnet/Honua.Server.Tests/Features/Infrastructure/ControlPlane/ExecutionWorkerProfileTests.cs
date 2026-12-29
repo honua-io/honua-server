@@ -571,19 +571,28 @@ public sealed class ExecutionWorkerProfileTests
             LastHeartbeatAt = DateTimeOffset.UtcNow,
             TimeoutPolicy = new JobTimeoutPolicy { MaxDuration = TimeSpan.FromHours(1) },
         });
-        using var reaper = Reaper(store, Substitute.For<IJobQueue>());
+        var backend = Substitute.For<IBatchComputeBackend>();
+        backend.BackendName.Returns("honua-aws-batch");
+        backend.TargetKind.Returns(BatchComputeTargetKind.AwsBatch);
+        backend.CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new BatchComputeObservation { Status = ExecutionJobStatus.Cancelled, ProviderOperationId = "aws-batch-job-1" });
+        using var reaper = Reaper(store, Substitute.For<IJobQueue>(), [backend]);
 
         await reaper.SweepActiveJobsAsync(CancellationToken.None);
 
         store.Get(OperationId).Status.Should().Be(ExecutionJobStatus.Failed,
             "a hung worker cannot keep a provider job Running past its timeout");
+        await backend.Received(1).CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>());
     }
 
     // ---------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------
 
-    private static JobReconciliationService Reaper(VersionedJobStore store, IJobQueue localQueue)
+    private static JobReconciliationService Reaper(
+        VersionedJobStore store,
+        IJobQueue localQueue,
+        IReadOnlyList<IBatchComputeBackend>? backends = null)
         => new(
             store,
             localQueue,
@@ -591,7 +600,8 @@ public sealed class ExecutionWorkerProfileTests
             new ExecutionJobCancellationTokens(),
             [],
             null,
-            NullLogger<JobReconciliationService>.Instance);
+            NullLogger<JobReconciliationService>.Instance,
+            backends is null ? null : new JobReconciliationContext { Backends = backends });
 
     private static async Task<(int ExitCode, bool Stopped)> RunWorkerAsync(VersionedJobStore store, IJobExecutor executor)
     {

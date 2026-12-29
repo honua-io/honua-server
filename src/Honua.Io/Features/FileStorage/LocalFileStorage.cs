@@ -60,33 +60,17 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
 
         var stopwatch = Stopwatch.StartNew();
         var uploadId = request.UploadId;
-        // Not a `using` declaration: this token source is published to UploadCancellationTokens
-        // below and must outlive this method call so a concurrent CancelUploadAsync request (on
-        // another request/thread) can look it up and cancel it. Ownership transfers to whichever
-        // path removes it from the dictionary first; the finally block below disposes it once
-        // this upload's own processing has removed its entry.
-        var linkedCancellationSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var (linkedCancellationSource, totalBytes, initialProgress) = await BeginUploadAsync(request, cancellationToken);
         SerializedUploadProgressWriter? progressWriter = null;
         SemaphoreSlim? mutationLock = null;
         var mutationLockHeld = false;
         string? pendingPath = null;
         string? unpublishedPath = null;
         var published = false;
-
-        // Store cancellation token for potential cancellation
-        UploadCancellationTokens[uploadId] = linkedCancellationSource;
-        _ = CancelWhenRequestedElsewhereAsync(uploadId, linkedCancellationSource);
+        var uploadToken = linkedCancellationSource.Token;
 
         try
         {
-            var totalBytes = request.SizeBytes ?? (request.Content.CanSeek ? request.Content.Length : 0);
-            var initialProgress = UploadProgress.CreateInitial(uploadId, request.FileName, totalBytes, request.ContentType) with { TenantId = request.TenantId };
-
-            // Store initial progress
-            await TrySetUploadProgressAsync(uploadId, initialProgress, TimeSpan.FromHours(1), cancellationToken);
-
-            // Report initial progress if callback provided
-            ReportProgressToCaller(request.Progress, uploadId, initialProgress);
 
             string fileId;
             string storagePath;
@@ -237,7 +221,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
 
             return UploadResult.CreateSuccess(cloudFile, stopwatch.Elapsed);
         }
-        catch (OperationCanceledException) when (linkedCancellationSource.Token.IsCancellationRequested)
+        catch (OperationCanceledException) when (uploadToken.IsCancellationRequested)
         {
             stopwatch.Stop();
             if (progressWriter != null)
@@ -306,7 +290,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
             }
 
             // Clean up cancellation token
-            UploadCancellationTokens.TryRemove(uploadId, out _);
+            UnregisterUploadCancellation(uploadId, linkedCancellationSource);
             DeferredDisposal.Dispose(linkedCancellationSource);
         }
     }

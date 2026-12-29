@@ -13,6 +13,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
 using Honua.Infrastructure.Authentication;
@@ -139,6 +140,25 @@ internal static class JobEndpoints
                 context.User,
                 context.RequestAborted).ConfigureAwait(false);
         }
+        catch (ArgumentException argEx)
+        {
+            return Results.Json(
+                new OgcProcessError
+                {
+                    Type = "about:blank",
+                    Title = "Invalid cursor",
+                    Status = StatusCodes.Status400BadRequest,
+                    Detail = string.IsNullOrWhiteSpace(argEx.Message) ? "The 'cursor' parameter is invalid." : argEx.Message
+                },
+                OgcProcessesJsonContext.Default.OgcProcessError,
+                MediaTypes.Json,
+                StatusCodes.Status400BadRequest);
+        }
+        catch (GeoprocessingAuthorizationException authEx)
+        {
+            OgcProcessesLog.AuthorizationDenied(logger, OperatorResourceType.Job.ToString(), OperatorOperation.Read.ToString());
+            return ProcessEndpoints.FormatOgcAuthError(authEx.RequiresAuthentication);
+        }
         catch (GeoprocessingStoreUnavailableException storeEx)
         {
             OgcProcessesLog.JobStoreUnavailable(logger);
@@ -146,37 +166,8 @@ internal static class JobEndpoints
         }
 
         var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-        var statusInfosBuilder = ImmutableArray.CreateBuilder<OgcStatusInfo>();
-        foreach (var job in page.Items)
-        {
-            if (job.Spec.Kind != ExecutionJobKind.Geoprocessing)
-            {
-                continue;
-            }
-
-            var jobAuthDecision = await gate.CheckAuthorizationAsync(
-                context.User,
-                new OperatorAuthorizationRequest
-                {
-                    ResourceType = OperatorResourceType.Job,
-                    ResourceId = job.OperationId,
-                    Operation = OperatorOperation.Read
-                },
-                context.RequestAborted).ConfigureAwait(false);
-            if (!jobAuthDecision.IsAllowed)
-            {
-                continue;
-            }
-
-            statusInfosBuilder.Add(OgcProcessesConversionHelpers.ToOgcStatusInfo(
-                job, ResolveOgcProcessId(job), baseUrl));
-            if (statusInfosBuilder.Count >= effectiveLimit)
-            {
-                break;
-            }
-        }
-
-        var statusInfos = statusInfosBuilder.ToImmutable();
+        var statusInfos = await FilterAuthorizedJobStatusesAsync(
+            context, gate, (page.Items, baseUrl, effectiveLimit)).ConfigureAwait(false);
 
         var jobList = new OgcJobList
         {
@@ -186,6 +177,49 @@ internal static class JobEndpoints
 
         return Results.Json(jobList, OgcProcessesJsonContext.Default.OgcJobList, MediaTypes.Json);
     }
+
+    private static async Task<ImmutableArray<OgcStatusInfo>> FilterAuthorizedJobStatusesAsync(
+        HttpContext context,
+        OperatorApprovalGate gate,
+        (IReadOnlyList<ExecutionJobRecord> Items, string BaseUrl, int EffectiveLimit) scope)
+    {
+        var statusInfosBuilder = ImmutableArray.CreateBuilder<OgcStatusInfo>();
+        foreach (var job in scope.Items)
+        {
+            if (job.Spec.Kind != ExecutionJobKind.Geoprocessing)
+            {
+                continue;
+            }
+
+            var jobAuthDecision = await CheckJobReadAuthorizationAsync(context, gate, job)
+                .ConfigureAwait(false);
+            if (!jobAuthDecision.IsAllowed)
+            {
+                continue;
+            }
+
+            statusInfosBuilder.Add(OgcProcessesConversionHelpers.ToOgcStatusInfo(
+                job, ResolveOgcProcessId(job), scope.BaseUrl));
+            if (statusInfosBuilder.Count >= scope.EffectiveLimit)
+            {
+                break;
+            }
+        }
+
+        return statusInfosBuilder.ToImmutable();
+    }
+
+    private static Task<AccessDecision> CheckJobCollectionReadAuthorizationAsync(
+        HttpContext context,
+        OperatorApprovalGate gate)
+        => gate.CheckAuthorizationAsync(
+            context.User,
+            new OperatorAuthorizationRequest
+            {
+                ResourceType = OperatorResourceType.Job,
+                Operation = OperatorOperation.Read
+            },
+            context.RequestAborted);
 
     private static ImmutableArray<Link> BuildJobListLinks(string baseUrl, int effectiveLimit, string? nextCursor)
     {
@@ -255,15 +289,7 @@ internal static class JobEndpoints
             return JobNotFoundResult(jobId);
         }
 
-        authDecision = await gate.CheckAuthorizationAsync(
-            context.User,
-            new OperatorAuthorizationRequest
-            {
-                ResourceType = OperatorResourceType.Job,
-                ResourceId = job.OperationId,
-                Operation = OperatorOperation.Read
-            },
-            context.RequestAborted).ConfigureAwait(false);
+        authDecision = await CheckJobReadAuthorizationAsync(context, gate, job).ConfigureAwait(false);
         if (!authDecision.IsAllowed)
         {
             OgcProcessesLog.AuthorizationDenied(logger, OperatorResourceType.Job.ToString(), OperatorOperation.Read.ToString());
@@ -282,6 +308,20 @@ internal static class JobEndpoints
         return Results.Json(statusInfo, OgcProcessesJsonContext.Default.OgcStatusInfo, MediaTypes.Json);
     }
 
+    private static Task<AccessDecision> CheckJobReadAuthorizationAsync(
+        HttpContext context,
+        OperatorApprovalGate gate,
+        ExecutionJobRecord job)
+        => gate.CheckAuthorizationAsync(
+            context.User,
+            new OperatorAuthorizationRequest
+            {
+                ResourceType = OperatorResourceType.Job,
+                ResourceId = job.OperationId,
+                Operation = OperatorOperation.Read
+            },
+            context.RequestAborted);
+
     private static async Task<IResult> GetJobResults(
         string jobId,
         HttpContext context,
@@ -295,14 +335,8 @@ internal static class JobEndpoints
         activity?.SetTag(HonuaTelemetry.Tags.JobId, jobId);
 
         var gate = context.RequestServices.GetRequiredService<OperatorApprovalGate>();
-        var authDecision = await gate.CheckAuthorizationAsync(
-            context.User,
-            new OperatorAuthorizationRequest
-            {
-                ResourceType = OperatorResourceType.Job,
-                Operation = OperatorOperation.Read
-            },
-            context.RequestAborted).ConfigureAwait(false);
+        var authDecision = await CheckJobCollectionReadAuthorizationAsync(context, gate)
+            .ConfigureAwait(false);
         if (!authDecision.IsAllowed)
         {
             OgcProcessesLog.AuthorizationDenied(logger, OperatorResourceType.Job.ToString(), OperatorOperation.Read.ToString());
@@ -338,15 +372,8 @@ internal static class JobEndpoints
             return JobNotFoundResult(jobId);
         }
 
-        authDecision = await gate.CheckAuthorizationAsync(
-            context.User,
-            new OperatorAuthorizationRequest
-            {
-                ResourceType = OperatorResourceType.Job,
-                ResourceId = job.OperationId,
-                Operation = OperatorOperation.Read
-            },
-            context.RequestAborted).ConfigureAwait(false);
+        authDecision = await CheckJobReadAuthorizationAsync(context, gate, job)
+            .ConfigureAwait(false);
         if (!authDecision.IsAllowed)
         {
             OgcProcessesLog.AuthorizationDenied(logger, OperatorResourceType.Job.ToString(), OperatorOperation.Read.ToString());
@@ -392,6 +419,26 @@ internal static class JobEndpoints
         {
             OgcProcessesLog.JobNotFound(logger, jobId);
             return JobNotFoundResult(jobId);
+        }
+        catch (GeoprocessingAuthorizationException authEx)
+        {
+            OgcProcessesLog.AuthorizationDenied(logger, OperatorResourceType.Job.ToString(), OperatorOperation.Read.ToString());
+            return ProcessEndpoints.FormatOgcAuthError(authEx.RequiresAuthentication);
+        }
+        catch (GeoprocessingPreconditionFailedException)
+        {
+            OgcProcessesLog.JobResultsNotAvailable(logger, jobId, OgcProcessesConversionHelpers.ToOgcStatus(job.Status));
+            return Results.Json(
+                new OgcProcessError
+                {
+                    Type = "http://www.opengis.net/def/exceptions/ogcapi-processes-1/1.0/result-not-ready",
+                    Title = "Result not ready",
+                    Status = StatusCodes.Status404NotFound,
+                    Detail = $"Results for job '{jobId}' are not ready."
+                },
+                OgcProcessesJsonContext.Default.OgcProcessError,
+                MediaTypes.Json,
+                StatusCodes.Status404NotFound);
         }
         catch (GeoprocessingStoreUnavailableException storeEx)
         {

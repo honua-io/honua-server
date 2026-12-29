@@ -14,6 +14,11 @@ public static partial class ReleaseImageDigest
         RegexOptions.CultureInvariant)]
     private static partial Regex ImmutablePattern();
 
+    [GeneratedRegex(
+        @"^arn:aws(?:-[a-z0-9-]+)?:ecs:[a-z]{2}(?:-[a-z0-9-]+)+-\d+:\d{12}:task-definition/[A-Za-z0-9_-]{1,255}:\d+$",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex EcsTaskDefinitionArnPattern();
+
     public static bool IsImmutable(string? value) => TryParse(value, out _, out _);
 
     public static bool TryParse(string? value, out string repository, out string digest)
@@ -44,7 +49,6 @@ public static partial class ReleaseImageDigest
         }
 
         var text = value.Trim();
-        return text.StartsWith("arn:", StringComparison.Ordinal)
-            && text.Contains(":task-definition/", StringComparison.Ordinal);
+        return EcsTaskDefinitionArnPattern().IsMatch(text);
     }
 }

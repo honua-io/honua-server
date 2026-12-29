@@ -1,12 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
-using Honua.Geoprocessing;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Tiles;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -24,16 +27,23 @@ public static class TileExportRuntimeServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
 
         services.TryAddScoped<ITileExportJobService>(static sp => new TileExportJobService(
-            sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<IOptions<CloudStorageOptions>>(),
-            sp.GetRequiredService<ILogger<TileExportJobService>>(),
-            sp.GetService<IExecutionJobStore>(),
-            sp.GetService<IJobQueue>(),
-            sp.GetService<ICloudFileStorage>(),
-            sp.GetService<IExecutionAdmissionEvaluator>(),
-            sp.GetService<ExecutionAdmissionCoordinator>(),
-            sp.GetService<IOptions<RbacOptions>>(),
-            sp.GetService<ITenantContext>()));
+            new TileExportJobServiceDependencies
+            {
+                TimeProvider = sp.GetRequiredService<TimeProvider>(),
+                StorageOptions = sp.GetRequiredService<IOptions<CloudStorageOptions>>(),
+                Logger = sp.GetRequiredService<ILogger<TileExportJobService>>(),
+                JobStore = sp.GetService<IExecutionJobStore>(),
+                JobQueue = sp.GetService<IJobQueue>(),
+                Storage = sp.GetService<ICloudFileStorage>(),
+                AdmissionEvaluator = sp.GetService<IExecutionAdmissionEvaluator>(),
+                AdmissionCoordinator = sp.GetService<ExecutionAdmissionCoordinator>(),
+                RbacOptions = sp.GetService<IOptions<RbacOptions>>(),
+                TenantContext = sp.GetService<ITenantContext>(),
+                PrincipalMembershipSource = sp.GetService<IPrincipalMembershipSource>(),
+                SchemaContext = sp.GetService<ISchemaContext>(),
+                LayerAccessAuthorizer = sp.GetService<ILayerAccessAuthorizer>(),
+                MetadataGraphProvider = sp.GetService<IMetadataV2GraphProvider>(),
+            }));
 
         // One coordinator per process, shared with geoprocessing when that module is also
         // composed (TryAddSingleton). It takes the shared lease when a lease store is composed;

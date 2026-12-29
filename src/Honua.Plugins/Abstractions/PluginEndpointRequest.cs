@@ -12,4 +12,7 @@ public sealed record PluginEndpointRequest(
     ImmutableDictionary<string, string?> Query,
     ImmutableDictionary<string, string?> Headers,
     ReadOnlyMemory<byte> Body,
-    string? Actor);
+    string? Actor)
+{
+    public string? TenantId { get; init; }
+}

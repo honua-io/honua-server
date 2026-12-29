@@ -7,6 +7,7 @@ using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Plugins.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -16,22 +17,27 @@ internal sealed class PluginEditPipelineState
 {
     public PluginCircuitBreaker AfterHookBreaker { get; } = new();
 
+    public TimeSpan AfterHookTimeout { get; init; } = PluginEditPipeline.DefaultAfterHookTimeout;
+
     public int UnlicensedLogged;
 }
 
 internal sealed partial class PluginEditPipeline : IPluginEditPipeline
 {
+    internal static readonly TimeSpan DefaultAfterHookTimeout = TimeSpan.FromSeconds(10);
     private const string ValidateExtensionPoint = "validate";
     private const string FieldValidateExtensionPoint = "validate-field";
     private const string BeforeHookExtensionPoint = "before-hook";
     private const string AfterHookExtensionPoint = "after-hook";
 
-    private readonly IFeatureValidator[] _validators;
-    private readonly IFieldValidator[] _fieldValidators;
-    private readonly IEditHook[] _hooks;
+    private readonly Lazy<IFeatureValidator[]> _validators;
+    private readonly Lazy<IFieldValidator[]> _fieldValidators;
+    private readonly Lazy<IEditHook[]> _hooks;
+    private readonly bool _hasRegisteredPlugins;
     private readonly ILicenseEntitlementService _licensing;
     private readonly IAuditLog _auditLog;
     private readonly ILogger<PluginEditPipeline> _logger;
+    private readonly IOptionsMonitor<PluginOptions>? _optionsMonitor;
     private readonly bool _enabledByConfig;
     private readonly PluginEditPipelineState _state;
 
@@ -46,9 +52,13 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
         PluginEditPipelineState? state = null)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _validators = OrderByPluginId(validators);
-        _fieldValidators = OrderByPluginId(fieldValidators);
-        _hooks = OrderByPluginId(hooks);
+        var orderedValidators = OrderByPluginId(validators);
+        var orderedFieldValidators = OrderByPluginId(fieldValidators);
+        var orderedHooks = OrderByPluginId(hooks);
+        _validators = new Lazy<IFeatureValidator[]>(() => orderedValidators);
+        _fieldValidators = new Lazy<IFieldValidator[]>(() => orderedFieldValidators);
+        _hooks = new Lazy<IEditHook[]>(() => orderedHooks);
+        _hasRegisteredPlugins = orderedValidators.Length > 0 || orderedFieldValidators.Length > 0 || orderedHooks.Length > 0;
         _licensing = licensing ?? throw new ArgumentNullException(nameof(licensing));
         _auditLog = auditLog ?? throw new ArgumentNullException(nameof(auditLog));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -56,8 +66,32 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
         _state = state ?? new PluginEditPipelineState();
     }
 
-    public bool HasPlugins => _enabledByConfig
-        && (_validators.Length > 0 || _fieldValidators.Length > 0 || _hooks.Length > 0);
+    internal PluginEditPipeline(IServiceProvider services, int registeredPluginCount)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        _validators = new Lazy<IFeatureValidator[]>(
+            () => OrderByPluginId(services.GetServices<IFeatureValidator>()),
+            LazyThreadSafetyMode.ExecutionAndPublication);
+        _fieldValidators = new Lazy<IFieldValidator[]>(
+            () => OrderByPluginId(services.GetServices<IFieldValidator>()),
+            LazyThreadSafetyMode.ExecutionAndPublication);
+        _hooks = new Lazy<IEditHook[]>(
+            () => OrderByPluginId(services.GetServices<IEditHook>()),
+            LazyThreadSafetyMode.ExecutionAndPublication);
+        _hasRegisteredPlugins = registeredPluginCount > 0;
+        _licensing = services.GetRequiredService<ILicenseEntitlementService>();
+        _auditLog = services.GetRequiredService<IAuditLog>();
+        _logger = services.GetRequiredService<ILogger<PluginEditPipeline>>();
+        _optionsMonitor = services.GetService<IOptionsMonitor<PluginOptions>>();
+        _enabledByConfig = _optionsMonitor?.CurrentValue.Enabled
+            ?? services.GetService<IOptions<PluginOptions>>()?.Value.Enabled
+            ?? true;
+        _state = services.GetService<PluginEditPipelineState>() ?? new PluginEditPipelineState();
+    }
+
+    public bool HasPlugins => IsEnabledByConfig() && _hasRegisteredPlugins;
+
+    private bool IsEnabledByConfig() => _optionsMonitor?.CurrentValue.Enabled ?? _enabledByConfig;
 
     public async ValueTask<PluginEditOutcome> ValidateAndRunBeforeHooksAsync(
         EditHookContext context,
@@ -69,13 +103,16 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
             return PluginEditOutcome.Allowed;
         }
 
+        var validators = _validators.Value;
+        var fieldValidators = _fieldValidators.Value;
+        var hooks = _hooks.Value;
         var rejections = ImmutableArray.CreateBuilder<PluginEditRejection>();
 
         // Per-feature validators run over incoming features (creates/updates). Deletes carry no
         // inbound attributes for field-level rules, so validators do not see them.
         foreach (var item in context.Features)
         {
-            if (item.Kind == EditKind.Delete || (_validators.Length == 0 && _fieldValidators.Length == 0))
+            if (item.Kind == EditKind.Delete || (validators.Length == 0 && fieldValidators.Length == 0))
             {
                 continue;
             }
@@ -89,7 +126,7 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
                 context.Actor);
 
             var rejected = false;
-            foreach (var validator in _validators)
+            foreach (var validator in validators)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 using var measure = PluginMetrics.Measure(PluginIdOf(validator), ValidateExtensionPoint);
@@ -120,7 +157,7 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
             // attribute it governs; the first field rejection short-circuits the rest for this feature.
             if (!rejected)
             {
-                foreach (var fieldValidator in _fieldValidators)
+                foreach (var fieldValidator in fieldValidators)
                 {
                     if (!TryGetAttribute(item.Feature, fieldValidator.FieldName, out var value))
                     {
@@ -156,7 +193,7 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
 
         // Batch-level before hooks. A rejection here supersedes per-feature results and rejects
         // every feature in the batch.
-        foreach (var hook in _hooks)
+        foreach (var hook in hooks)
         {
             cancellationToken.ThrowIfCancellationRequested();
             EditHookResult hookResult;
@@ -196,54 +233,77 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
     public async ValueTask RunAfterHooksAsync(EditHookContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (!HasPlugins || _hooks.Length == 0 || !IsEntitled())
+        if (!HasPlugins || !IsEntitled())
         {
             return;
         }
 
-        foreach (var hook in _hooks)
+        foreach (var hook in _hooks.Value)
         {
-            var pluginId = PluginIdOf(hook);
-
-            // Skip after-hooks whose breaker is tripped open: a repeatedly-faulting after-hook is
-            // parked (auto-disabled) until the cooldown allows a half-open retry, so a misbehaving
-            // hook stops being invoked on every committed edit.
-            if (!_state.AfterHookBreaker.IsAllowed(pluginId))
-            {
-                continue;
-            }
-
-            using var measure = PluginMetrics.Measure(pluginId, AfterHookExtensionPoint);
-            try
-            {
-                await hook.OnAfterEditAsync(context, cancellationToken).ConfigureAwait(false);
-                if (_state.AfterHookBreaker.RecordSuccess(pluginId))
-                {
-                    Log.AfterHookRecovered(_logger, pluginId);
-                    await PluginExecutionAudit
-                        .RecordRecoveredAsync(_auditLog, pluginId, AfterHookExtensionPoint, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // After-hooks are best-effort: the edit is already committed. Never propagate.
-                measure.MarkFailed();
-                Log.AfterHookFailed(_logger, pluginId, context.ServiceId, context.LayerId, ex);
-                if (_state.AfterHookBreaker.RecordFailure(pluginId))
-                {
-                    Log.AfterHookAutoDisabled(_logger, pluginId);
-                    await PluginExecutionAudit
-                        .RecordAutoDisabledAsync(_auditLog, pluginId, AfterHookExtensionPoint, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-            }
+            await InvokeAfterHookAsync(hook, context, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    private async Task InvokeAfterHookAsync(
+        IEditHook hook,
+        EditHookContext context,
+        CancellationToken hostCancellation)
+    {
+        var pluginId = PluginIdOf(hook);
+        if (!_state.AfterHookBreaker.IsAllowed(pluginId))
+        {
+            return;
+        }
+
+        using var measure = PluginMetrics.Measure(pluginId, AfterHookExtensionPoint);
+        using var hookTimeout = CreateAfterHookTimeoutSource(hostCancellation);
+        try
+        {
+            await hook.OnAfterEditAsync(context, hookTimeout.Token).ConfigureAwait(false);
+            if (_state.AfterHookBreaker.RecordSuccess(pluginId))
+            {
+                Log.AfterHookRecovered(_logger, pluginId);
+                await PluginExecutionAudit
+                    .RecordRecoveredAsync(_auditLog, pluginId, AfterHookExtensionPoint, hostCancellation)
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (hostCancellation.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            measure.MarkFailed();
+            await HandleAfterHookFailureAsync(
+                new AfterHookFailure(pluginId, context, ex), hostCancellation).ConfigureAwait(false);
+        }
+    }
+
+    private CancellationTokenSource CreateAfterHookTimeoutSource(CancellationToken hostCancellation)
+    {
+        var source = CancellationTokenSource.CreateLinkedTokenSource(hostCancellation);
+        if (_state.AfterHookTimeout > TimeSpan.Zero && _state.AfterHookTimeout != Timeout.InfiniteTimeSpan)
+        {
+            source.CancelAfter(_state.AfterHookTimeout);
+        }
+
+        return source;
+    }
+
+    private async Task HandleAfterHookFailureAsync(AfterHookFailure failure, CancellationToken hostCancellation)
+    {
+        Log.AfterHookFailed(_logger, failure.PluginId, failure.Context.ServiceId, failure.Context.LayerId, failure.Exception);
+        if (_state.AfterHookBreaker.RecordFailure(failure.PluginId))
+        {
+            Log.AfterHookAutoDisabled(_logger, failure.PluginId);
+            await PluginExecutionAudit
+                .RecordAutoDisabledAsync(_auditLog, failure.PluginId, AfterHookExtensionPoint, hostCancellation)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private readonly record struct AfterHookFailure(string PluginId, EditHookContext Context, Exception Exception);
 
     private bool IsEntitled()
     {
@@ -254,7 +314,10 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
 
         if (Interlocked.Exchange(ref _state.UnlicensedLogged, 1) == 0)
         {
-            Log.PluginsUnlicensed(_logger, _validators.Length + _fieldValidators.Length + _hooks.Length);
+            var count = (_validators.IsValueCreated ? _validators.Value.Length : 0)
+                + (_fieldValidators.IsValueCreated ? _fieldValidators.Value.Length : 0)
+                + (_hooks.IsValueCreated ? _hooks.Value.Length : 0);
+            Log.PluginsUnlicensed(_logger, count > 0 ? count : 1);
         }
 
         return false;

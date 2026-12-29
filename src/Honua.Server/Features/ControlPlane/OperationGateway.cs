@@ -1171,7 +1171,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             && !string.IsNullOrWhiteSpace(request.AutonomyContext?.FindingId);
         return renewable
             ? await new FindingInvocation(factory).AcceptAsync(request.Kind, context, cancellationToken).ConfigureAwait(false)
-            : await factory.CreateAcceptedAsync(LegacyOperationIds.For(request.Kind), context, cancellationToken).ConfigureAwait(false);
+            : await factory.CreateAcceptedAsync(request.OperationId ?? LegacyOperationIds.For(request.Kind), context, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> TryRenewFinishedProposalAsync(

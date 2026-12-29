@@ -1,8 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Claims;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.AuditLog.Abstractions;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Authentication.ClientCertificates;
@@ -91,13 +94,17 @@ internal sealed partial class ClientCertificateEnforcementMiddleware(
             return;
         }
 
-        // Project the validated certificate principal so downstream surfaces that do not
-        // run RequireAuthorization (notably native gRPC services) still observe the
-        // mapped Honua identity. Later default authentication only overwrites this when
-        // it returns a Success result, so API key / OIDC auth can still take precedence.
+        // Project the validated certificate principal only when no explicit credential is present,
+        // so a failed explicit Bearer/API-key/session request cannot fall back to an ambient mTLS
+        // principal, and run claims transformation before exposing it to downstream surfaces.
         if (validation.Principal is not null)
         {
-            context.User = validation.Principal;
+            if (!HasExplicitRequestCredentials(context))
+            {
+                context.User = await TransformValidatedPrincipalAsync(context, validation.Principal)
+                    .ConfigureAwait(false);
+            }
+
             ClientCertificateAuthenticationLog.AuthenticationSucceeded(_logger, validation.ProfileId, validation.EnvironmentId);
             await ClientCertificateAudit.RecordAuthenticationAsync(
                 context,
@@ -108,6 +115,31 @@ internal sealed partial class ClientCertificateEnforcementMiddleware(
         }
 
         await _next(context).ConfigureAwait(false);
+    }
+
+    private static bool HasExplicitRequestCredentials(HttpContext context)
+        => ScopedJobAuthentication.HasCandidate(context)
+           || !string.IsNullOrEmpty(context.Request.Headers.Authorization.FirstOrDefault())
+           || context.Request.Headers.ContainsKey("X-API-Key")
+           || context.Request.Cookies.ContainsKey(AdminAuthSessionStore.AuthSessionCookieName);
+
+    private static async Task<ClaimsPrincipal> TransformValidatedPrincipalAsync(
+        HttpContext context,
+        ClaimsPrincipal principal)
+    {
+        var transformations = context.RequestServices?.GetServices<IClaimsTransformation>();
+        if (transformations is null)
+        {
+            return principal;
+        }
+
+        var current = principal;
+        foreach (var transformation in transformations)
+        {
+            current = await transformation.TransformAsync(current).ConfigureAwait(false);
+        }
+
+        return current;
     }
 
     private static void DisposeForwardedCertificate(HttpContext context)

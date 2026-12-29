@@ -373,8 +373,19 @@ internal sealed partial class SceneJobCoordinator : IDisposable
             schema.CurrentSchema = invocation.Entry.Schema;
         }
 
-        scope.ServiceProvider.GetRequiredService<SceneJobBudget>().Attach(invocation.Lease);
-        var result = await invocation.Work(scope.ServiceProvider, token).ConfigureAwait(false);
+        var budget = scope.ServiceProvider.GetRequiredService<SceneJobBudget>();
+        budget.Attach(invocation.Lease);
+        SceneJobExecutionResult result;
+        try
+        {
+            result = await invocation.Work(scope.ServiceProvider, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Coordinator closes invocation.Lease after recording the job's terminal state;
+            // detaching prevents scope disposal from releasing or closing it early as Cancelled.
+            budget.Detach();
+        }
         result = result with { ByteSize = result.ByteSize ?? invocation.Lease.OutputBytes };
 
         if (scope.ServiceProvider.GetService<OutputCacheInvalidationService>() is { } invalidator)

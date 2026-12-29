@@ -271,7 +271,7 @@ public sealed class MigrationBatchOrchestratorHardeningTests
         DependsOn = dependsOn
     };
 
-    private static MigrationBatchChildRecord SucceededChild(string batchId)
+    internal static MigrationBatchChildRecord SucceededChild(string batchId)
         => Child(batchId, "a") with
         {
             Status = MigrationBatchChildStatus.Succeeded,

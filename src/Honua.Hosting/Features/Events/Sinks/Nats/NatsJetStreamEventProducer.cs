@@ -29,11 +29,20 @@ internal sealed class NatsJetStreamEventProducer : INatsEventProducer
             // to the wire verbatim without an extra serialization layer.
             SerializerRegistry = NatsDefaultSerializerRegistry.Default,
             AuthOpts = BuildAuthOpts(value),
+            TlsOpts = BuildTlsOpts(value),
         };
 
         _connection = new NatsConnection(natsOpts);
         _jetStream = new NatsJSContext(_connection);
         _publishTimeout = TimeSpan.FromMilliseconds(value.PublishTimeoutMs);
+    }
+
+    private static NatsTlsOpts BuildTlsOpts(NatsFeatureChangeEventSinkOptions value)
+    {
+        var requireTls = NatsFeatureChangeEventSinkOptionsValidator.UsesCredentials(value)
+            || (!string.IsNullOrWhiteSpace(value.Url)
+                && NatsFeatureChangeEventSinkOptionsValidator.AllEndpointsUseTls(value.Url));
+        return requireTls ? new NatsTlsOpts { Mode = TlsMode.Require } : new NatsTlsOpts();
     }
 
     private static NatsAuthOpts BuildAuthOpts(NatsFeatureChangeEventSinkOptions value)

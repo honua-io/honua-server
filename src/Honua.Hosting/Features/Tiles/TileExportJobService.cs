@@ -3,14 +3,17 @@
 
 using System.Globalization;
 using System.Security.Claims;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
-using Honua.Geoprocessing;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Security;
@@ -42,6 +45,29 @@ internal sealed partial class TileExportJobService : ITileExportJobService
     private readonly ICloudFileStorage? _storage;
     private readonly IExecutionAdmissionEvaluator? _admissionEvaluator;
     private readonly ExecutionAdmissionCoordinator _admissionCoordinator;
+    private readonly IPrincipalMembershipSource? _principalMembershipSource;
+    private readonly ISchemaContext? _schemaContext;
+    private readonly ILayerAccessAuthorizer? _layerAccessAuthorizer;
+    private readonly IMetadataV2GraphProvider? _metadataGraphProvider;
+
+    public TileExportJobService(TileExportJobServiceDependencies dependencies)
+    {
+        ArgumentNullException.ThrowIfNull(dependencies);
+        _rbacOptions = dependencies.RbacOptions?.Value ?? new RbacOptions();
+        _tenantContext = dependencies.TenantContext;
+        _timeProvider = dependencies.TimeProvider;
+        _storageOptions = dependencies.StorageOptions;
+        _logger = dependencies.Logger;
+        _jobStore = dependencies.JobStore;
+        _jobQueue = dependencies.JobQueue;
+        _storage = dependencies.Storage;
+        _admissionEvaluator = dependencies.AdmissionEvaluator;
+        _admissionCoordinator = dependencies.AdmissionCoordinator ?? ExecutionAdmissionCoordinator.ProcessLocal;
+        _principalMembershipSource = dependencies.PrincipalMembershipSource;
+        _schemaContext = dependencies.SchemaContext;
+        _layerAccessAuthorizer = dependencies.LayerAccessAuthorizer;
+        _metadataGraphProvider = dependencies.MetadataGraphProvider;
+    }
 
     public TileExportJobService(
         TimeProvider timeProvider,
@@ -148,7 +174,7 @@ internal sealed partial class TileExportJobService : ITileExportJobService
         var jobStore = RequireJobStore();
         var principalId = JobOwnershipSecurity.ResolveOwner(principal)
             ?? throw new TileExportValidationException("A durable authenticated submitter identity is required for tile-export jobs.");
-        var submitter = JobSecurityContextCapture.Capture(principal, _rbacOptions, _tenantContext) with { PrincipalId = principalId };
+        var submitter = await CaptureSubmitterContextAsync(principal, principalId, cancellationToken).ConfigureAwait(false);
         var resolvedKey = string.IsNullOrWhiteSpace(idempotencyKey) ? null : idempotencyKey.Trim();
         var jobId = JobOwnershipSecurity.CreateJobId("te", resolvedKey, principalId, submitter.TenantId);
 
@@ -300,6 +326,8 @@ internal sealed partial class TileExportJobService : ITileExportJobService
         {
             throw new TileExportPreconditionFailedException("This tile-export job requires resubmission after the publication policy update.");
         }
+
+        await EnsureCurrentSourceAccessAsync(plan!, principal, cancellationToken).ConfigureAwait(false);
 
         if (_storage is null)
         {

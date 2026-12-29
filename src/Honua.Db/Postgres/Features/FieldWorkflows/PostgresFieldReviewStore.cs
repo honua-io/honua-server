@@ -214,17 +214,17 @@ internal sealed class PostgresFieldReviewStore : IFieldReviewStore
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
 
-        if (!await SubmissionExistsAsync(connection, transaction, submissionId, cancellationToken).ConfigureAwait(false))
+        if (!await LockSubmissionAsync((connection, transaction), submissionId, cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
 
-        // When an ETag is supplied and a review row already exists, enforce
-        // optimistic concurrency before applying the decision.
+        // Enforce optimistic concurrency before applying the decision; when no review row
+        // exists yet, any non-empty expected ETag is stale.
         if (!string.IsNullOrWhiteSpace(expectedETag))
         {
             var currentETag = await ReadCurrentETagAsync(connection, transaction, submissionId, cancellationToken).ConfigureAwait(false);
-            if (currentETag is not null && !string.Equals(currentETag, expectedETag, StringComparison.Ordinal))
+            if (currentETag is null || !string.Equals(currentETag, expectedETag, StringComparison.Ordinal))
             {
                 throw new FieldReviewConcurrencyException();
             }
@@ -438,6 +438,18 @@ internal sealed class PostgresFieldReviewStore : IFieldReviewStore
     {
         var sql = $"SELECT 1 FROM {_submissionsTable} WHERE submission_id = @submission_id";
         await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("submission_id", NpgsqlDbType.Uuid, submissionId);
+        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return result is not null;
+    }
+
+    private async Task<bool> LockSubmissionAsync(
+        (NpgsqlConnection Connection, NpgsqlTransaction Transaction) db,
+        Guid submissionId,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"SELECT 1 FROM {_submissionsTable} WHERE submission_id = @submission_id FOR UPDATE";
+        await using var command = new NpgsqlCommand(sql, db.Connection, db.Transaction);
         command.Parameters.AddWithValue("submission_id", NpgsqlDbType.Uuid, submissionId);
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return result is not null;

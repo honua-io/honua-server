@@ -61,9 +61,12 @@ public static class CfCoordinateAxisIndexer
             return false;
         }
 
-        if (reqLow is { } rl && reqHigh is { } rh && rl > rh)
+        if ((reqLow is { } rl && reqHigh is { } rh && rl > rh)
+            || (axis.Coordinates is not { Length: > 0 } && (!double.IsFinite(axis.Start) || (axis.Count > 1 && !double.IsFinite(axis.End)))))
         {
-            error = $"Subset bounds for axis '{axis.Name}' must satisfy low <= high.";
+            error = reqLow is { } rlCheck && reqHigh is { } rhCheck && rlCheck > rhCheck
+                ? $"Subset bounds for axis '{axis.Name}' must satisfy low <= high."
+                : $"The coverage axis '{axis.Name}' has non-finite bounds; subsetting is unavailable.";
             return false;
         }
 
@@ -142,17 +145,12 @@ public static class CfCoordinateAxisIndexer
 
         // Interval request. Map the requested coordinate bounds onto fractional
         // indices, then take ceil(low)/floor(high) in axis-index space.
-        double lowIndexFractional = 0;
-        if (reqLow is { } reqLowVal)
-        {
-            lowIndexFractional = (reqLowVal - axis.Start) / step;
-        }
-
-        double highIndexFractional = lastIndex;
-        if (reqHigh is { } reqHighVal)
-        {
-            highIndexFractional = (reqHighVal - axis.Start) / step;
-        }
+        double lowIndexFractional = reqLow is { } reqLowVal
+            ? FractionalIndex(reqLowVal, axis, step)
+            : 0;
+        double highIndexFractional = reqHigh is { } reqHighVal
+            ? FractionalIndex(reqHighVal, axis, step)
+            : lastIndex;
 
         // For a descending axis, increasing coordinate maps to decreasing index, so
         // the requested low coordinate corresponds to the high index and vice versa.
@@ -172,6 +170,19 @@ public static class CfCoordinateAxisIndexer
         lowInclusive = ClampToAxisIndex(lowBound, lastIndex);
         highInclusive = ClampToAxisIndex(highBound, lastIndex);
         return true;
+    }
+
+    private static double FractionalIndex(double value, ZarrAxis axis, double step)
+    {
+        var raw = (value - axis.Start) / step;
+        if (double.IsFinite(raw))
+        {
+            return raw;
+        }
+
+        var valueSign = value >= axis.Start ? 1 : -1;
+        var stepSign = step >= 0 ? 1 : -1;
+        return valueSign * stepSign > 0 ? axis.Count : -1d;
     }
 
     private static int ClampToAxisIndex(double value, int lastIndex)
@@ -194,6 +205,15 @@ public static class CfCoordinateAxisIndexer
         {
             error = $"The coverage axis '{axis.Name}' has an inconsistent coordinate array; subsetting is unavailable.";
             return false;
+        }
+
+        foreach (var c in coords)
+        {
+            if (!double.IsFinite(c))
+            {
+                error = $"The coverage axis '{axis.Name}' contains non-finite coordinate values; subsetting is unavailable.";
+                return false;
+            }
         }
 
         // Determine monotonic direction. A non-monotonic coordinate array is rejected

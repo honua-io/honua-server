@@ -375,7 +375,7 @@ internal static class GpxFormatReader
                 continue;
             }
 
-            var text = await point.ReadElementContentAsStringAsync();
+            var text = await ReadBoundedElevationAsync(point, cancellationToken);
             if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var elevation) ||
                 !double.IsFinite(elevation))
             {
@@ -386,6 +386,45 @@ internal static class GpxFormatReader
         }
 
         return coordinate;
+    }
+
+    private const int MaxElevationTextLength = 64;
+
+    private static async Task<string> ReadBoundedElevationAsync(XmlReader reader, CancellationToken cancellationToken)
+    {
+        if (reader.IsEmptyElement)
+        {
+            return string.Empty;
+        }
+
+        var startDepth = reader.Depth;
+        var builder = new StringBuilder();
+        while (await reader.ReadAsync())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == startDepth)
+            {
+                break;
+            }
+
+            if (reader.NodeType == XmlNodeType.Element)
+            {
+                throw new UnreadableGeometryException("a point elevation is not a number");
+            }
+
+            if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace)
+            {
+                var chunk = reader.Value;
+                if (chunk.Length > MaxElevationTextLength - builder.Length)
+                {
+                    throw new UnreadableGeometryException("a point elevation is not a number");
+                }
+
+                builder.Append(chunk);
+            }
+        }
+
+        return builder.ToString();
     }
 
 }

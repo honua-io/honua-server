@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Microsoft.Extensions.Logging;
@@ -19,6 +20,12 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
     private static readonly IReadOnlySet<string> NativeProfileSet =
         new HashSet<string>(StringComparer.Ordinal) { RuntimeProfiles.Native };
 
+    private static readonly FrozenSet<string> AllowedCompressions =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "NONE", "DEFLATE", "LZW", "ZSTD", "PACKBITS", "WEBP", "JPEG"
+        }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
     public IReadOnlySet<string> ProcessIds { get; } =
         new HashSet<string>(StringComparer.Ordinal) { HandledProcessId };
 
@@ -34,18 +41,14 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(context);
 
-        var parameters = job.Spec.Parameters;
-        var processId = GdalJobInputReader.ResolveProcessId(parameters);
-        if (!string.Equals(processId, HandledProcessId, StringComparison.Ordinal))
+        var validationError = ValidateProcessAndReportStart(job, context, cancellationToken);
+        if (validationError is not null)
         {
-            Log.UnsupportedProcessId(logger, job.OperationId, processId ?? "<none>");
-            return JobExecutionResult.Failed(
-                $"Process id '{processId ?? "<none>"}' is not handled by the {HandledProcessId} executor.");
+            return validationError;
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(5, "Parsing raster-format inputs", cancellationToken).ConfigureAwait(false);
-
+        var parameters = job.Spec.Parameters;
         var opts = options.CurrentValue;
 
         if (!GdalJobInputReader.TryGetInput(parameters, "targetFormat", out var targetFormatRaw))
@@ -67,6 +70,15 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
         {
             Log.InvalidInputs(logger, job.OperationId, sourceError);
             return JobExecutionResult.InvalidInput($"Invalid raster-format inputs: {sourceError}");
+        }
+
+        if (format.SupportsCompression
+            && GdalJobInputReader.TryGetInput(parameters, "compression", out var compressionRaw)
+            && !string.IsNullOrWhiteSpace(compressionRaw)
+            && !AllowedCompressions.Contains(compressionRaw.Trim()))
+        {
+            return JobExecutionResult.InvalidInput(
+                $"Invalid raster-format inputs: unsupported compression '{compressionRaw.Trim()}'.");
         }
 
         var workspace = GdalScratch.CreateWorkspace(opts.ScratchRoot, job.OperationId);
@@ -180,7 +192,7 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
             && !string.IsNullOrWhiteSpace(compression))
         {
             args.Add("-co");
-            args.Add($"COMPRESS={compression.Trim()}");
+            args.Add($"COMPRESS={compression.Trim().ToUpperInvariant()}");
         }
 
         return args;
@@ -211,6 +223,24 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
             }
         }
 
+        return null;
+    }
+
+    private JobExecutionResult? ValidateProcessAndReportStart(
+        ExecutionJobRecord job,
+        IJobExecutionContext context,
+        CancellationToken cancellationToken)
+    {
+        _ = context;
+        var processId = GdalJobInputReader.ResolveProcessId(job.Spec.Parameters);
+        if (!string.Equals(processId, HandledProcessId, StringComparison.Ordinal))
+        {
+            Log.UnsupportedProcessId(logger, job.OperationId, processId ?? "<none>");
+            return JobExecutionResult.Failed(
+                $"Process id '{processId ?? "<none>"}' is not handled by the {HandledProcessId} executor.");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
         return null;
     }
 

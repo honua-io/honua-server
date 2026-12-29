@@ -82,10 +82,17 @@ public sealed partial class StyleSuggestionService
             return BuildGeometryOnlySuggestion(resource, storageLayerId, geometryType, "no field scored above threshold", options.Edition);
         }
 
-        var (reason, classification) = await ClassifyFieldAsync(
-            storageLayerId, selectedProfile, options, cancellationToken).ConfigureAwait(false);
+        var preliminaryMethod = options.PreferredMethod ?? DetermineMethod(selectedProfile);
+        var palette = ResolvePalette(selectedProfile, preliminaryMethod, options);
+        var effectiveOptions = ClampOptionsToPalette(options, palette);
 
-        var palette = ResolvePalette(selectedProfile, classification.Method, options);
+        var (reason, classification) = await ClassifyFieldAsync(
+            storageLayerId, selectedProfile, effectiveOptions, cancellationToken).ConfigureAwait(false);
+
+        if (classification.Method != preliminaryMethod)
+        {
+            palette = ResolvePalette(selectedProfile, classification.Method, effectiveOptions);
+        }
 
         // Clamp classification to palette capacity to avoid repeating colors
         // (e.g. Viridis supports max 9 classes but classCount can reach 12).
@@ -290,6 +297,18 @@ public sealed partial class StyleSuggestionService
             ClassCount = breaks.Length + 1
         });
     }
+
+    private static StyleSuggestionOptions ClampOptionsToPalette(StyleSuggestionOptions options, ColorPalette palette)
+        => options.ClassCount <= palette.MaxClassCount
+            ? options
+            : new StyleSuggestionOptions
+            {
+                PreferredField = options.PreferredField,
+                PreferredMethod = options.PreferredMethod,
+                PreferredPalette = options.PreferredPalette,
+                ClassCount = palette.MaxClassCount,
+                Edition = options.Edition
+            };
 
     private static ClassificationResult ClampClassification(ClassificationResult classification, int maxClasses)
     {

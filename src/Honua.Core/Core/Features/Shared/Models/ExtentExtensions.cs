@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.Shared.Models;
@@ -78,16 +79,22 @@ public static class ExtentExtensions
                 sridSpan = sridSpan[(slashIndex + 1)..];
             }
 
-            if (int.TryParse(sridSpan, out srid))
+            if (int.TryParse(sridSpan, NumberStyles.None, CultureInfo.InvariantCulture, out srid) && srid > 0)
             {
                 return true;
             }
+            srid = default;
         }
 
         if (span.StartsWith("EPSG:", StringComparison.OrdinalIgnoreCase))
         {
             var sridSpan = span["EPSG:".Length..];
-            return int.TryParse(sridSpan, out srid);
+            if (int.TryParse(sridSpan, NumberStyles.None, CultureInfo.InvariantCulture, out srid) && srid > 0)
+            {
+                return true;
+            }
+            srid = default;
+            return false;
         }
 
         return false;

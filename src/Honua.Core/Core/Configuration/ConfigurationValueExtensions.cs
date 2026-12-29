@@ -56,7 +56,7 @@ public static class ConfigurationValueExtensions
         try
         {
             var converted = targetType.IsEnum
-                ? Enum.Parse(targetType, value, ignoreCase: true)
+                ? ParseDefinedEnum(targetType, value, key)
                 : Type.GetTypeCode(targetType) switch
                 {
                     TypeCode.Boolean => bool.Parse(value),
@@ -64,8 +64,8 @@ public static class ConfigurationValueExtensions
                     TypeCode.Int16 => short.Parse(value, NumberStyles.Integer, CultureInfo.InvariantCulture),
                     TypeCode.Int32 => int.Parse(value, NumberStyles.Integer, CultureInfo.InvariantCulture),
                     TypeCode.Int64 => long.Parse(value, NumberStyles.Integer, CultureInfo.InvariantCulture),
-                    TypeCode.Single => float.Parse(value, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture),
-                    TypeCode.Double => double.Parse(value, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture),
+                    TypeCode.Single => ParseFiniteSingle(value, key),
+                    TypeCode.Double => ParseFiniteDouble(value, key),
                     TypeCode.Decimal => decimal.Parse(value, NumberStyles.Number, CultureInfo.InvariantCulture),
                     TypeCode.DateTime => DateTime.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
                     _ when targetType == typeof(Guid) => Guid.Parse(value),
@@ -84,6 +84,42 @@ public static class ConfigurationValueExtensions
                 $"Configuration value '{key}' is not a valid {targetType.Name}: '{value}'.",
                 ex);
         }
+    }
+
+    private static object ParseDefinedEnum(Type targetType, string value, string key)
+    {
+        var parsed = Enum.Parse(targetType, value, ignoreCase: true);
+        if (!targetType.IsDefined(typeof(FlagsAttribute), inherit: false) && !Enum.IsDefined(targetType, parsed))
+        {
+            throw new InvalidOperationException(
+                $"Configuration value '{key}' is not a defined value of {targetType.Name}: '{value}'.");
+        }
+
+        return parsed;
+    }
+
+    private static float ParseFiniteSingle(string value, string key)
+    {
+        var parsed = float.Parse(value, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture);
+        if (!float.IsFinite(parsed))
+        {
+            throw new InvalidOperationException(
+                $"Configuration value '{key}' must be a finite Single: '{value}'.");
+        }
+
+        return parsed;
+    }
+
+    private static double ParseFiniteDouble(string value, string key)
+    {
+        var parsed = double.Parse(value, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture);
+        if (!double.IsFinite(parsed))
+        {
+            throw new InvalidOperationException(
+                $"Configuration value '{key}' must be a finite Double: '{value}'.");
+        }
+
+        return parsed;
     }
 
     private static Type GetTargetType<T>() => Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);

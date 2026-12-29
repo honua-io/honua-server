@@ -39,9 +39,9 @@ internal sealed class SamlAuthenticationOptionsValidator : IValidateOptions<Saml
             return ValidateOptionsResult.Fail("SAML is enabled but missing: " + string.Join(", ", missing) + ".");
         }
 
-        if (!IsAbsoluteHttpsUrlOrUnset(options.IdpSingleSignOnServiceUrl))
+        if (ValidateIdpUrls(options) is { } urlError)
         {
-            return ValidateOptionsResult.Fail(nameof(options.IdpSingleSignOnServiceUrl) + " must be an absolute https URL.");
+            return ValidateOptionsResult.Fail(urlError);
         }
 
         return options.AllowUnsolicitedResponses == false && string.IsNullOrWhiteSpace(options.IdpSingleSignOnServiceUrl)
@@ -49,6 +49,21 @@ internal sealed class SamlAuthenticationOptionsValidator : IValidateOptions<Saml
                 nameof(options.AllowUnsolicitedResponses) + " is false but no " + nameof(options.IdpSingleSignOnServiceUrl)
                 + " is set, so no sign-in could succeed.")
             : ValidateOptionsResult.Success;
+    }
+
+    private static string? ValidateIdpUrls(SamlAuthenticationOptions options)
+    {
+        if (!IsAbsoluteHttpsUrlOrUnset(options.IdpSingleSignOnServiceUrl))
+        {
+            return nameof(options.IdpSingleSignOnServiceUrl) + " must be an absolute https URL.";
+        }
+
+        if (!IsAbsoluteHttpsUrlOrUnset(options.IdpSingleLogoutServiceUrl))
+        {
+            return nameof(options.IdpSingleLogoutServiceUrl) + " must be an absolute https URL.";
+        }
+
+        return null;
     }
 
     private static bool IsAbsoluteHttpsUrlOrUnset(string? value)

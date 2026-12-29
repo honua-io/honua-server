@@ -57,12 +57,26 @@ internal sealed class WorkTaskService(
                 Limit = Limit(query["limit"]),
             },
             context.RequestAborted).ConfigureAwait(false);
-        var actor = AssetCommandHttp.ResolveTaskActor(context);
-        var visible = result.Items.Select(task => WithPermittedActions(task, actor)).ToList();
+        var visible = await FilterVisibleTasksAsync(context, result.Items).ConfigureAwait(false);
         AssetCommandHttp.ApplyNoStore(context.Response);
         return Results.Json(
             result with { Items = visible },
             AssetsJsonContext.Default.WorkTaskListResult);
+    }
+
+    private static async Task<List<WorkTask>> FilterVisibleTasksAsync(HttpContext context, IReadOnlyList<WorkTask> items)
+    {
+        var actor = AssetCommandHttp.ResolveTaskActor(context);
+        var visible = new List<WorkTask>(items.Count);
+        foreach (var task in items)
+        {
+            if (await WorkTaskAccess.IsAssetVisibleAsync(context, task).ConfigureAwait(false))
+            {
+                visible.Add(WithPermittedActions(task, actor));
+            }
+        }
+
+        return visible;
     }
 
     public async Task<IResult> GetAsync(HttpContext context, Guid taskId)
@@ -260,13 +274,18 @@ internal sealed class WorkTaskService(
         return WorkTaskNotes.Validate(request.Notes);
     }
 
-    // Tasks of a service the caller cannot edit are reported as missing, never as forbidden.
+    // Tasks of a service or RLS-filtered asset the caller cannot access are reported as missing, never as forbidden.
     private async Task<WorkTask?> FindVisibleAsync(HttpContext context, Guid taskId)
     {
         var task = await store.GetAsync(taskId, context.RequestAborted).ConfigureAwait(false);
-        return task is null || (await WorkTaskAccess.RequireAsync(context, task.ServiceId, task.ProfileId).ConfigureAwait(false)).Denied is not null
-            ? null
-            : task;
+        if (task is null
+            || (await WorkTaskAccess.RequireAsync(context, task.ServiceId, task.ProfileId).ConfigureAwait(false)).Denied is not null
+            || !await WorkTaskAccess.IsAssetVisibleAsync(context, task).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return task;
     }
 
     private static WorkTask WithPermittedActions(WorkTask task, WorkTaskActor actor)

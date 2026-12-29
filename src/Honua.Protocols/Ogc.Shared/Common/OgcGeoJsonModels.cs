@@ -88,11 +88,21 @@ public sealed class FeatureIdConverter : JsonConverter<object?>
         return reader.TokenType switch
         {
             JsonTokenType.Number when reader.TryGetInt64(out var longValue) => longValue,
-            JsonTokenType.Number => reader.GetDouble(),
+            JsonTokenType.Number => EnsureFiniteDouble(reader.GetDouble()),
             JsonTokenType.String => ReadStringId(ref reader),
             JsonTokenType.Null => null,
             _ => null
         };
+    }
+
+    private static double EnsureFiniteDouble(double value)
+    {
+        if (!double.IsFinite(value))
+        {
+            throw new JsonException("Feature identifier must be a finite number.");
+        }
+
+        return value;
     }
 
     public override void Write(Utf8JsonWriter writer, object? value, JsonSerializerOptions options)
@@ -109,7 +119,14 @@ public sealed class FeatureIdConverter : JsonConverter<object?>
                 writer.WriteNumberValue(i);
                 break;
             case double d:
-                writer.WriteNumberValue(d);
+                if (double.IsFinite(d))
+                {
+                    writer.WriteNumberValue(d);
+                }
+                else
+                {
+                    writer.WriteStringValue(d.ToString("R", CultureInfo.InvariantCulture));
+                }
                 break;
             case string s:
                 writer.WriteStringValue(s);

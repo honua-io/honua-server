@@ -41,7 +41,7 @@ internal sealed partial class TransitionObservingWorkflowOperationStore : IWorkf
         ArgumentNullException.ThrowIfNull(operation);
 
         await _inner.SetAsync(operation, ttl, cancellationToken).ConfigureAwait(false);
-        await RaiseClassifiedAsync(operation, cancellationToken).ConfigureAwait(false);
+        await RaiseClassifiedAsync(operation with { Version = operation.Version + 1 }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<bool> TrySetAsync(WorkflowOperationRecord operation, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
@@ -51,7 +51,7 @@ internal sealed partial class TransitionObservingWorkflowOperationStore : IWorkf
         var updated = await _inner.TrySetAsync(operation, ttl, cancellationToken).ConfigureAwait(false);
         if (updated)
         {
-            await RaiseClassifiedAsync(operation, cancellationToken).ConfigureAwait(false);
+            await RaiseClassifiedAsync(operation with { Version = operation.Version + 1 }, cancellationToken).ConfigureAwait(false);
         }
 
         return updated;

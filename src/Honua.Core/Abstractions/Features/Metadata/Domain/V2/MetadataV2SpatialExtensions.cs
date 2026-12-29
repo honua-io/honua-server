@@ -16,7 +16,7 @@ public static class MetadataV2SpatialExtensions
     // A service that declares no spatial reference uses that of its first resource which has one.
     public static int ResolveSrid(this MetadataV2Service? service, params IEnumerable<MetadataV2Object> resources)
         => service?.SpatialReference?.ResolveSrid()
-            ?? resources.Select(ReadSrid).FirstOrDefault(static srid => srid.HasValue)
+            ?? resources.Select(ReadSrid).FirstOrDefault(static srid => srid is > 0)
             ?? SpatialReference.WGS84.Wkid;
 
     // The SRID of the stored geometry column, which predicates compare against.

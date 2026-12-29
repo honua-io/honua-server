@@ -31,6 +31,7 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
 
     private volatile AuditIntegrityReport? _lastReport;
     private long _lastVerifiedAtTicks;
+    private int _consecutiveFailures;
 
     public AuditChainVerificationBackgroundService(
         IServiceScopeFactory scopeFactory,
@@ -43,6 +44,10 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
     }
 
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    internal int ConsecutiveFailures => Volatile.Read(ref _consecutiveFailures);
+
+    internal TimeSpan VerificationInterval => _options.Interval;
 
     public bool HasVerified => Interlocked.Read(ref _lastVerifiedAtTicks) != 0;
 
@@ -158,6 +163,7 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
         // retain the prior good/broken signal and retry on the next pass.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            Interlocked.Increment(ref _consecutiveFailures);
             LogVerificationFailed(_logger, ex);
         }
     }
@@ -167,7 +173,8 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
         ArgumentNullException.ThrowIfNull(report);
 
         _lastReport = report;
-        Interlocked.Exchange(ref _lastVerifiedAtTicks, DateTimeOffset.UtcNow.UtcTicks);
+        Interlocked.Exchange(ref _consecutiveFailures, 0);
+        Interlocked.Exchange(ref _lastVerifiedAtTicks, Clock.GetUtcNow().UtcTicks);
 
         // Intentional shared static state: _chainBrokenGauge backs the OpenTelemetry observable
         // gauge registered in the static constructor above, whose callback is a static lambda

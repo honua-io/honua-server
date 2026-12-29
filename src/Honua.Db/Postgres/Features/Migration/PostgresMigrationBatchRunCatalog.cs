@@ -12,7 +12,7 @@ using NpgsqlTypes;
 using Honua.Db.Postgres.Features.Infrastructure;
 namespace Honua.Db.Postgres.Features.Migration;
 
-internal sealed partial class PostgresMigrationBatchRunCatalog : IMigrationBatchRunCatalog
+internal sealed partial class PostgresMigrationBatchRunCatalog : IMigrationBatchRunCatalog, IMigrationBatchRelationshipClaimStore
 {
     private readonly NpgsqlDataSource _dataSource;
     private readonly ILogger<PostgresMigrationBatchRunCatalog> _logger;
@@ -316,6 +316,46 @@ internal sealed partial class PostgresMigrationBatchRunCatalog : IMigrationBatch
         }
 
         return ids;
+    }
+
+    public async Task<bool> TryClaimRelationshipApplyAsync(
+        string batchId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(batchId);
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        const string sql = """
+            UPDATE honua.migration_batch_runs
+            SET relationships_applied = TRUE
+            WHERE batch_id = @batchId
+              AND status = 'running'
+              AND relationships_applied = FALSE;
+            """;
+
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@batchId", batchId);
+        var affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return affected > 0;
+    }
+
+    public async Task ReleaseRelationshipApplyClaimAsync(
+        string batchId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(batchId);
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+        const string sql = """
+            UPDATE honua.migration_batch_runs
+            SET relationships_applied = FALSE
+            WHERE batch_id = @batchId
+              AND status = 'running';
+            """;
+
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@batchId", batchId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<MigrationBatchRunRecord?> GetInternalAsync(

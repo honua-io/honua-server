@@ -287,6 +287,7 @@ public sealed class FeatureServerAppendIdempotencyWave4Tests
             {
                 Metadata = new MetadataV2ObjectMetadata { Id = "bind-0", Name = "bind-0" },
                 ResourceId = "res-0",
+                Locator = "features",
                 StorageLayerId = 100,
                 Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
             };

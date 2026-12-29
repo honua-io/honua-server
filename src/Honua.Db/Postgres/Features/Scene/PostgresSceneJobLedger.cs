@@ -99,7 +99,7 @@ internal sealed partial class PostgresSceneJobLedger(
             run_ms = @run_ms,
             output_bytes = COALESCE(@remaining_bytes, output_bytes),
             output_objects = COALESCE(@remaining_objects, output_objects),
-            reclaimed_at = CASE WHEN @reclaimed THEN clock_timestamp() END
+            reclaimed_at = CASE WHEN @reclaimed THEN COALESCE(reclaimed_at, clock_timestamp()) ELSE reclaimed_at END
         WHERE job_id = @job_id AND closed_at IS NULL
         """;
 

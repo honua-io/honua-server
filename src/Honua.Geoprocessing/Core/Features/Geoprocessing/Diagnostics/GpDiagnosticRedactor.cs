@@ -137,7 +137,8 @@ internal static partial class GpDiagnosticRedactor
 
     private static byte[]? RedactJsonIfChanged(byte[] content)
     {
-        var span = content.AsSpan().TrimStart(" \t\r\n"u8);
+        var offset = content.AsSpan().StartsWith("\uFEFF"u8) ? 3 : 0;
+        var span = content.AsSpan(offset).TrimStart(" \t\r\n"u8);
         if (span.IsEmpty || (span[0] != (byte)'{' && span[0] != (byte)'['))
         {
             return null;
@@ -145,7 +146,7 @@ internal static partial class GpDiagnosticRedactor
 
         try
         {
-            using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 64 });
+            using var document = JsonDocument.Parse(content.AsMemory(offset), new JsonDocumentOptions { MaxDepth = 64 });
             using var buffer = new MemoryStream(content.Length);
             bool changed;
             using (var writer = new Utf8JsonWriter(buffer))
@@ -275,7 +276,7 @@ internal static partial class GpDiagnosticRedactor
     private static partial Regex DatabaseUri();
 
     [GeneratedRegex(
-        @"\bhttps?://[^/\s:@]+:[^/\s@]+@\S+",
+        @"\b(?:https?|ftps?|git\+https?)://[^/\s@]+@\S+|\bssh://(?:[^/\s:@]+:[^/\s@]+|(?!git@)[^/\s@]+)@\S+",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         100)]
     private static partial Regex HttpUserInfo();
@@ -302,7 +303,7 @@ internal static partial class GpDiagnosticRedactor
     private static partial Regex AwsAccessKey();
 
     [GeneratedRegex(
-        @"\b(password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key|authorization)\b\s*[:=]\s*(?:""[^""]*""|'[^']*'|[^\s,;}&]+)",
+        @"(?:[""']?)\b(password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key|authorization)\b(?:[""']?)\s*[:=]\s*(?:""[^""]*""|'[^']*'|[^\s,;}&]+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         100)]
     private static partial Regex NamedSecret();

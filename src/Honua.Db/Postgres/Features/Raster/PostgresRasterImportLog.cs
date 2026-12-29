@@ -9,43 +9,43 @@ namespace Honua.Db.Postgres.Features.Raster;
 internal static partial class PostgresRasterImportLog
 {
     [LoggerMessage(
-        EventId = 7820,
+        EventId = 7850,
         Level = LogLevel.Information,
         Message = "Starting raster import for layer {LayerId}: file={FileName}, format={Format}")]
     public static partial void ImportStarted(ILogger logger, int layerId, string fileName, SupportedRasterFormat format);
 
     [LoggerMessage(
-        EventId = 7821,
+        EventId = 7851,
         Level = LogLevel.Information,
         Message = "Raster ingested: id={RasterId}, {Width}x{Height}, {BandCount} bands, SRID={Srid}")]
     public static partial void RasterIngested(ILogger logger, long rasterId, int width, int height, int bandCount, int srid);
 
     [LoggerMessage(
-        EventId = 7822,
+        EventId = 7852,
         Level = LogLevel.Information,
         Message = "Statistics computed for raster {RasterId}: {BandCount} bands")]
     public static partial void StatisticsComputed(ILogger logger, long rasterId, int bandCount);
 
     [LoggerMessage(
-        EventId = 7823,
+        EventId = 7853,
         Level = LogLevel.Information,
         Message = "Tiles pre-generated for raster {RasterId}: {TileCount} tiles across {ZoomLevels} zoom levels")]
     public static partial void TilesPreGenerated(ILogger logger, long rasterId, int tileCount, int zoomLevels);
 
     [LoggerMessage(
-        EventId = 7824,
+        EventId = 7854,
         Level = LogLevel.Information,
         Message = "Raster import completed: id={RasterId}, layer={LayerId}, duration={DurationSeconds:F2}s")]
     public static partial void ImportCompleted(ILogger logger, long rasterId, int layerId, double durationSeconds);
 
     [LoggerMessage(
-        EventId = 7825,
+        EventId = 7855,
         Level = LogLevel.Error,
         Message = "Raster import failed for layer {LayerId}: file={FileName}")]
     public static partial void ImportFailed(ILogger logger, Exception ex, int layerId, string fileName);
 
     [LoggerMessage(
-        EventId = 7826,
+        EventId = 7856,
         Level = LogLevel.Warning,
         Message = "Raster import rejected for layer {LayerId}: incoming SRID={NewSrid}/bands={NewBandCount} does not match layer canonical SRID={ExpectedSrid}/bands={ExpectedBandCount}")]
     public static partial void HomogeneityRejected(
@@ -57,7 +57,7 @@ internal static partial class PostgresRasterImportLog
         int expectedBandCount);
 
     [LoggerMessage(
-        EventId = 7827,
+        EventId = 7857,
         Level = LogLevel.Information,
         Message = "Overview pyramids built for raster {RasterId}: {BuiltCount} of {RequestedCount} requested factors")]
     public static partial void OverviewsBuilt(ILogger logger, long rasterId, int builtCount, int requestedCount);

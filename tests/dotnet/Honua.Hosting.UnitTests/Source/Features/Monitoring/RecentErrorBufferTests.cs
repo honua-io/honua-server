@@ -29,4 +29,18 @@ public sealed class RecentErrorBufferTests
         var entry = buffer.Snapshot().Should().ContainSingle().Subject;
         entry.Path.Should().Be(expectedStoredPath);
     }
+
+    [UnitTheory]
+    [InlineData("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig", "eyJhbGciOiJIUzI1NiJ9")]
+    [InlineData("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz")]
+    [InlineData("Proxy-Authorization: Digest secret-digest-token", "secret-digest-token")]
+    [InlineData("Upstream rejected Bearer live-jwt-secret-123 during sync", "live-jwt-secret-123")]
+    [InlineData("Upstream rejected Basic dXNlcjpzZWNyZXQ= during sync", "dXNlcjpzZWNyZXQ=")]
+    public void Sanitize_RedactsAuthorizationSchemesAndStandaloneTokens(string input, string secret)
+    {
+        var sanitized = RecentErrorSanitizer.Sanitize(input);
+
+        sanitized.Should().NotContain(secret);
+        sanitized.Should().Contain("***");
+    }
 }

@@ -249,27 +249,32 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         CancellationToken cancellationToken)
     {
         var timeout = _options.Dispatch.DeliveryTimeout;
-        if (timeout <= TimeSpan.Zero)
-        {
-            return await target.Sink.DeliverAsync(target.Item, target.Event, cancellationToken).ConfigureAwait(false);
-        }
+        using var deliveryCts = timeout > TimeSpan.Zero
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : null;
+        deliveryCts?.CancelAfter(timeout);
 
-        using var deliveryCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deliveryCts.CancelAfter(timeout);
         try
         {
-            return await target.Sink.DeliverAsync(target.Item, target.Event, deliveryCts.Token).ConfigureAwait(false);
+            return await target.Sink.DeliverAsync(target.Item, target.Event, deliveryCts?.Token ?? cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (deliveryCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return new AlertDeliveryResult
-            {
-                Succeeded = false,
-                Retryable = true,
-                Error = "Alert delivery timed out."
-            };
+            throw;
+        }
+        catch (OperationCanceledException) when (deliveryCts is { IsCancellationRequested: true })
+        {
+            return TransientFailure("Alert delivery timed out.");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogFailed(_logger, target.Item.DispatchId, target.Item.ChannelType, exhausted: false, ex.GetType().Name);
+            return TransientFailure("Alert delivery failed unexpectedly.");
         }
     }
+
+    private static AlertDeliveryResult TransientFailure(string error)
+        => new() { Succeeded = false, Retryable = true, Error = error };
 
     private async Task ProcessItemAsync(
         DispatchServices services,

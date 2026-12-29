@@ -470,16 +470,15 @@ internal static class ConsoleAccessEndpoints
             return false;
         }
 
-        if (request is null || string.IsNullOrWhiteSpace(request.Name)
-            || request.Name.Trim().Length > MaxRoleNameLength)
+        if (request is null)
         {
             error = $"name must contain between 1 and {MaxRoleNameLength} characters.";
             return false;
         }
 
-        if (request.Description?.Length > MaxRoleDescriptionLength)
+        if (FindRoleWriteTextError(request) is { } textError)
         {
-            error = $"description must be at most {MaxRoleDescriptionLength} characters.";
+            error = textError;
             return false;
         }
 
@@ -529,15 +528,40 @@ internal static class ConsoleAccessEndpoints
         return true;
     }
 
+    private static string? FindRoleWriteTextError(ConsoleRoleWriteRequest? request)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Name)
+            || request.Name.Trim().Length > MaxRoleNameLength)
+        {
+            return $"name must contain between 1 and {MaxRoleNameLength} characters.";
+        }
+
+        if (request.Name.Any(char.IsControl))
+        {
+            return "name must not contain control characters.";
+        }
+
+        if (request.Description?.Length > MaxRoleDescriptionLength)
+        {
+            return $"description must be at most {MaxRoleDescriptionLength} characters.";
+        }
+
+        return request.Description is not null
+            && request.Description.Any(static c => char.IsControl(c) && c is not ('\t' or '\r' or '\n'))
+            ? "description must not contain control characters other than tabs and line breaks."
+            : null;
+    }
+
     private static bool TryNormalizeEnvironmentId(
         string environmentId,
         out string normalizedEnvironmentId,
         out string error)
     {
         normalizedEnvironmentId = environmentId?.Trim() ?? string.Empty;
-        if (normalizedEnvironmentId.Length is 0 or > MaxEnvironmentIdLength)
+        if (normalizedEnvironmentId.Length is 0 or > MaxEnvironmentIdLength
+            || !normalizedEnvironmentId.All(static character => char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-'))
         {
-            error = $"environmentId must contain between 1 and {MaxEnvironmentIdLength} characters.";
+            error = $"environmentId must contain 1 to {MaxEnvironmentIdLength} letters, digits, '.', '_' or '-'.";
             return false;
         }
 

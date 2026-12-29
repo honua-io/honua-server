@@ -166,9 +166,10 @@ internal sealed partial class HonuaSceneGrpcService : Proto.SceneService.SceneSe
 
         var authorized = await AuthorizeSceneAsync(request.SceneId, SceneGrpcTelemetry.ResolveSceneOperation, context)
             .ConfigureAwait(false);
+        var configuration = ResolveConfiguration(context);
         var baseUrl = ResolveSafeHttpBaseUrl(context);
         var grpcTargets = authorized.ThreeDTilesDeliveryPermitted
-            ? SceneGrpcTargetResolver.ResolveTargets(ResolveConfiguration(context))
+            ? SceneGrpcTargetResolver.ResolveTargets(configuration)
             : [];
         var response = SceneGrpcResolutionMapper.ToResolveSceneResponse(new SceneResolveProjectionInput
         {
@@ -179,6 +180,7 @@ internal sealed partial class HonuaSceneGrpcService : Proto.SceneService.SceneSe
             EditionEntitled = authorized.EditionEntitled,
             HttpSceneServingPermitted = authorized.HttpSceneServingPermitted,
             ThreeDTilesDeliveryPermitted = authorized.ThreeDTilesDeliveryPermitted,
+            AllowAccessSessionAffordance = SceneGrpcTargetResolver.HasExplicitPublicBaseUrl(configuration),
         });
 
         activity?.SetTag(SceneGrpcTelemetry.EndpointCountTag, response.Endpoints.Count);

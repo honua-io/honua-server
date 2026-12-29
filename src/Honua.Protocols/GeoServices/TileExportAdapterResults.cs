@@ -17,6 +17,8 @@ internal static class TileExportAdapterResults
             StandardErrorHelpers.CreateBadRequest(context, validation.Message),
         TileExportNotFoundException notFound =>
             StandardErrorHelpers.CreateNotFound(context, notFound.Message),
+        TileExportForbiddenException forbidden =>
+            StandardErrorHelpers.CreateForbidden(context, forbidden.Message),
         TileExportIdempotencyConflictException conflict =>
             StandardErrorHelpers.CreateBadRequest(context, conflict.Message),
         TileExportPreconditionFailedException precondition =>

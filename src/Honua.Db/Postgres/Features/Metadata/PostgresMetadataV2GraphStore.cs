@@ -322,7 +322,14 @@ internal sealed partial class PostgresMetadataV2GraphStore
             target.Graph,
             clearStaleEnvironmentRows: false,
             cancellationToken).ConfigureAwait(false);
-        await UpsertCurrentAsync(connection, transaction, revision, target.Etag, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await UpsertCurrentAsync(connection, transaction, revision, target.Etag, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (IsGlobalIdIntegrityFailure(ex))
+        {
+            throw new MetadataV2GlobalIdIntegrityException(ex);
+        }
         await PruneSnapshotsAsync(connection, transaction, revision, cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 

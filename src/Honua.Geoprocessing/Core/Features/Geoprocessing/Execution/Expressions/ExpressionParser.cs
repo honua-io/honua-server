@@ -51,7 +51,7 @@ internal sealed class ExpressionParser(IReadOnlyList<ExpressionToken> tokens)
         }
     }
 
-    private void ExitDepth() => _depth--;
+    private void ExitDepth(int count = 1) => _depth -= count;
 
     private ExpressionNode ParseTernary()
     {
@@ -72,73 +72,97 @@ internal sealed class ExpressionParser(IReadOnlyList<ExpressionToken> tokens)
     private ExpressionNode ParseLogicalOr()
     {
         var node = ParseLogicalAnd();
+        var chainDepth = 0;
         while (Current.Kind == ExpressionTokenKind.OrOr)
         {
             Advance();
+            EnterDepth();
+            chainDepth++;
             node = new BinaryNode(ExpressionTokenKind.OrOr, node, ParseLogicalAnd());
         }
 
+        ExitDepth(chainDepth);
         return node;
     }
 
     private ExpressionNode ParseLogicalAnd()
     {
         var node = ParseEquality();
+        var chainDepth = 0;
         while (Current.Kind == ExpressionTokenKind.AndAnd)
         {
             Advance();
+            EnterDepth();
+            chainDepth++;
             node = new BinaryNode(ExpressionTokenKind.AndAnd, node, ParseEquality());
         }
 
+        ExitDepth(chainDepth);
         return node;
     }
 
     private ExpressionNode ParseEquality()
     {
         var node = ParseComparison();
+        var chainDepth = 0;
         while (Current.Kind is ExpressionTokenKind.EqualEqual or ExpressionTokenKind.NotEqual)
         {
             var op = Advance().Kind;
+            EnterDepth();
+            chainDepth++;
             node = new BinaryNode(op, node, ParseComparison());
         }
 
+        ExitDepth(chainDepth);
         return node;
     }
 
     private ExpressionNode ParseComparison()
     {
         var node = ParseAdditive();
+        var chainDepth = 0;
         while (Current.Kind is ExpressionTokenKind.LessThan or ExpressionTokenKind.LessEqual
                or ExpressionTokenKind.GreaterThan or ExpressionTokenKind.GreaterEqual)
         {
             var op = Advance().Kind;
+            EnterDepth();
+            chainDepth++;
             node = new BinaryNode(op, node, ParseAdditive());
         }
 
+        ExitDepth(chainDepth);
         return node;
     }
 
     private ExpressionNode ParseAdditive()
     {
         var node = ParseMultiplicative();
+        var chainDepth = 0;
         while (Current.Kind is ExpressionTokenKind.Plus or ExpressionTokenKind.Minus)
         {
             var op = Advance().Kind;
+            EnterDepth();
+            chainDepth++;
             node = new BinaryNode(op, node, ParseMultiplicative());
         }
 
+        ExitDepth(chainDepth);
         return node;
     }
 
     private ExpressionNode ParseMultiplicative()
     {
         var node = ParseUnary();
+        var chainDepth = 0;
         while (Current.Kind is ExpressionTokenKind.Star or ExpressionTokenKind.Slash or ExpressionTokenKind.Percent)
         {
             var op = Advance().Kind;
+            EnterDepth();
+            chainDepth++;
             node = new BinaryNode(op, node, ParseUnary());
         }
 
+        ExitDepth(chainDepth);
         return node;
     }
 

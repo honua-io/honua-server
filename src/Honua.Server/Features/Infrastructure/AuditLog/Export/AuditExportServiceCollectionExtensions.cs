@@ -33,7 +33,9 @@ internal static class AuditExportServiceCollectionExtensions
         section.Bind(options);
 
         // Shared, inert-without-sinks infrastructure.
-        services.TryAddSingleton<InMemoryAuditDeadLetterStore>();
+        var deadLetterMaxBatches = section.GetValue("DeadLetterMaxBatches", InMemoryAuditDeadLetterStore.DefaultMaxBatches);
+        var deadLetterMaxEvents = section.GetValue("DeadLetterMaxEvents", InMemoryAuditDeadLetterStore.DefaultMaxEvents);
+        services.TryAddSingleton(_ => new InMemoryAuditDeadLetterStore(deadLetterMaxBatches, deadLetterMaxEvents));
         services.TryAddSingleton(_ => new AuditResidencyGuard(options.AllowedRegions));
         services.TryAddSingleton(sp => new AuditExportDispatcher(
             options.Dispatch,

@@ -549,7 +549,7 @@ internal sealed partial class TileOperationExecutionCore
         PublicExportDeliveryStatus result,
         CancellationToken cancellationToken)
     {
-        if (result.Status != PublicExportDeliveryStatus.Promoted)
+        if (result.Status is not (PublicExportDeliveryStatus.Promoted or PublicExportDeliveryStatus.PromotedUnreadable))
         {
             return result;
         }

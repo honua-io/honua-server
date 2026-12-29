@@ -26,6 +26,7 @@ using Honua.Core.Features.NlQuery.Services;
 using Honua.Core.Features.Query;
 using Honua.Core.Queries.Filters;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Security;
 
 namespace Honua.Ai.AnalysisContent;
 
@@ -106,6 +107,7 @@ internal sealed partial class AnalysisContentService(
                     Name = NormalizeName(command.Name),
                     Title = NormalizeOptional(command.Title),
                     OwnerId = actor,
+                    TenantId = ResolveTenantId(principal),
                     CurrentVersion = version.Version,
                     CurrentVersionId = version.VersionId,
                     CreatedAt = now,
@@ -427,10 +429,8 @@ internal sealed partial class AnalysisContentService(
                 await EnsureLayerAccessAsync(access.Principal, savedQuery.LayerId, cancellationToken).ConfigureAwait(false);
 
                 var snapshot = await metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-                if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(savedQuery.LayerId, out var resource))
-                {
-                    throw new AnalysisContentNotFoundException($"Layer '{savedQuery.LayerId}' was not found.");
-                }
+                var resource = ResolveFeatureResource(snapshot, savedQuery.LayerId)
+                    ?? throw new AnalysisContentNotFoundException($"Layer '{savedQuery.LayerId}' was not found.");
 
                 var previewLimit = ResolveLimit(limit ?? savedQuery.PreviewLimit, DefaultPreviewLimit, MaxPreviewLimit);
                 QueryFilter? filter = null;
@@ -1367,6 +1367,30 @@ internal sealed partial class AnalysisContentService(
 
     private static string? NormalizeOptional(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static MetadataV2Object? ResolveFeatureResource(MetadataV2GraphSnapshot snapshot, int layerId)
+    {
+        if (snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var indexed)
+            && indexed.Type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table)
+        {
+            return indexed;
+        }
+
+        foreach (var binding in snapshot.Graph.StorageBindings)
+        {
+            if (binding.StorageLayerId == layerId
+                && snapshot.Index.ResourcesById.TryGetValue(binding.ObjectId, out var candidate)
+                && candidate.Type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table)
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? ResolveTenantId(ClaimsPrincipal principal)
+        => CanonicalSecurityActor.FindStampedValue(principal, CanonicalSecurityActor.EffectiveTenantClaim);
 
     private static string? ResolveActor(ClaimsPrincipal principal)
         => principal.Identity?.Name

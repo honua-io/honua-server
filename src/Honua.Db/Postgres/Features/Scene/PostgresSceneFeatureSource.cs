@@ -27,7 +27,6 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
     private readonly ILogger<PostgresSceneFeatureSource> _logger;
     private readonly IFilterExpressionService? _filterExpressionService;
     private string _featuresTable = DatabaseSchema.GetFeaturesTableName();
-    private SqlFragment? _boundPermanentFilter;
     private string? _documentStoreKeyField;
 
     public PostgresSceneFeatureSource(
@@ -53,7 +52,8 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
         ArgumentNullException.ThrowIfNull(layer);
         ArgumentNullException.ThrowIfNull(includeAttributes);
         var resource = layer.Resource;
-        _documentStoreKeyField = layer.StorageBinding.FindDocumentStoreKeyField(resource)?.Name;
+        var documentStoreKeyField = layer.StorageBinding.FindDocumentStoreKeyField(resource)?.Name;
+        _documentStoreKeyField = documentStoreKeyField;
 
         var attributeFields = ResolveAttributeFields(resource, includeAttributes);
         if (IsSourceBacked(layer))
@@ -86,19 +86,23 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
                 .Append(" AS \"a_").Append(i.ToString(CultureInfo.InvariantCulture)).Append('"');
         }
 
-        _boundPermanentFilter = ResolveCombinedPermanentFilter(layer);
+        var boundPermanentFilter = ResolveCombinedPermanentFilter(layer);
         var sql = $"""
             SELECT {selectColumns}
             FROM {qualifiedTable}
             WHERE {DatabaseSchema.LayerIdColumn} = @layer_id
               AND {DatabaseSchema.ObjectIdColumn} > @last_key
-              {(_boundPermanentFilter is null ? string.Empty : "AND (" + _boundPermanentFilter.Sql + ")")}
+              {(boundPermanentFilter is null ? string.Empty : "AND (" + boundPermanentFilter.Sql + ")")}
             ORDER BY {DatabaseSchema.ObjectIdColumn} ASC
             LIMIT {PageSize}
             """;
 
         var lastKey = long.MinValue;
         var hasMore = true;
+
+        var batchTemplate = CreateManagedBatchQuery(
+            new ManagedBatchSeed(sql, layer.StorageLayerId, attributeFields),
+            (boundPermanentFilter, documentStoreKeyField));
 
         while (hasMore)
         {
@@ -109,7 +113,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
             // treat a partial feature list as complete.
             cancellationToken.ThrowIfCancellationRequested();
 
-            var batch = await ReadBatchAsync(sql, layer.StorageLayerId, lastKey, attributeFields, cancellationToken).ConfigureAwait(false);
+            var batch = await ReadBatchAsync(batchTemplate with { LastKey = lastKey }, cancellationToken).ConfigureAwait(false);
             if (batch.RawRowCount == 0)
             {
                 break;
@@ -164,29 +168,54 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
 
     internal readonly record struct SceneBatch(List<SceneFeature> Features, int RawRowCount, long LastObjectId);
 
+    private readonly record struct ManagedBatchSeed(
+        string Sql,
+        int LayerId,
+        List<MetadataV2Field> AttributeFields);
+
+    private static ManagedBatchQuery CreateManagedBatchQuery(
+        ManagedBatchSeed seed,
+        (SqlFragment? PermanentFilter, string? DocumentStoreKeyField) context)
+        => new()
+        {
+            Sql = seed.Sql,
+            LayerId = seed.LayerId,
+            LastKey = long.MinValue,
+            AttributeFields = seed.AttributeFields,
+            PermanentFilter = context.PermanentFilter,
+            DocumentStoreKeyField = context.DocumentStoreKeyField
+        };
+
+    private readonly record struct ManagedBatchQuery
+    {
+        public required string Sql { get; init; }
+        public required int LayerId { get; init; }
+        public required long LastKey { get; init; }
+        public required List<MetadataV2Field> AttributeFields { get; init; }
+        public SqlFragment? PermanentFilter { get; init; }
+        public string? DocumentStoreKeyField { get; init; }
+    }
+
     private async Task<SceneBatch> ReadBatchAsync(
-        string sql,
-        int layerId,
-        long lastKey,
-        List<MetadataV2Field> attributeFields,
+        ManagedBatchQuery query,
         CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.Parameters.Add(new NpgsqlParameter("@layer_id", layerId));
-        command.Parameters.Add(new NpgsqlParameter("@last_key", lastKey));
-        AddFragmentParameters(command, _boundPermanentFilter);
+        command.CommandText = query.Sql;
+        command.Parameters.Add(new NpgsqlParameter("@layer_id", query.LayerId));
+        command.Parameters.Add(new NpgsqlParameter("@last_key", query.LastKey));
+        AddFragmentParameters(command, query.PermanentFilter);
         // Pass attribute field names as JSON-path parameters so the SQL itself
         // never interpolates field names (defense in depth — fields come from
         // the trusted catalog, but parameter binding keeps the contract
         // explicit and avoids surprises if a field name ever escapes the
         // existing catalog validation).
-        for (var i = 0; i < attributeFields.Count; i++)
+        for (var i = 0; i < query.AttributeFields.Count; i++)
         {
             command.Parameters.Add(new NpgsqlParameter(
                 $"@attr_{i.ToString(CultureInfo.InvariantCulture)}",
-                attributeFields[i].Name));
+                query.AttributeFields[i].Name));
         }
 
         NpgsqlDataReader reader;
@@ -201,7 +230,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
 
         await using (reader)
         {
-            return await ReadBatchRowsAsync(reader, lastKey, attributeFields, _documentStoreKeyField, cancellationToken).ConfigureAwait(false);
+            return await ReadBatchRowsAsync(reader, query.LastKey, query.AttributeFields, query.DocumentStoreKeyField, cancellationToken).ConfigureAwait(false);
         }
     }
 

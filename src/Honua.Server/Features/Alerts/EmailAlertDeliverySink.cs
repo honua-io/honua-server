@@ -9,6 +9,7 @@ using System.Text;
 using Honua.Alerts.Ops;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
+using Honua.Core.Features.Security.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Alerts;
@@ -16,12 +17,17 @@ namespace Honua.Alerts;
 internal sealed partial class EmailAlertDeliverySink : IAlertDeliverySink
 {
     private readonly AlertDeliveryOptions _options;
+    private readonly ISecretProvider? _secretProvider;
     private readonly ILogger<EmailAlertDeliverySink>? _logger;
 
-    public EmailAlertDeliverySink(IOptions<AlertDeliveryOptions> options, ILogger<EmailAlertDeliverySink>? logger = null)
+    public EmailAlertDeliverySink(
+        IOptions<AlertDeliveryOptions> options,
+        ILogger<EmailAlertDeliverySink>? logger = null,
+        ISecretProvider? secretProvider = null)
     {
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _logger = logger;
+        _secretProvider = secretProvider;
     }
 
     public AlertChannelType ChannelType => AlertChannelType.Email;
@@ -81,7 +87,14 @@ internal sealed partial class EmailAlertDeliverySink : IAlertDeliverySink
 
             if (!string.IsNullOrWhiteSpace(emailOptions.Username))
             {
-                client.Credentials = new NetworkCredential(emailOptions.Username, emailOptions.Password);
+                var passwordResolution = await ResolveSmtpPasswordAsync(emailOptions.Password, cancellationToken)
+                    .ConfigureAwait(false);
+                if (passwordResolution.Failure is { } secretFailure)
+                {
+                    return secretFailure;
+                }
+
+                client.Credentials = new NetworkCredential(emailOptions.Username, passwordResolution.Value);
             }
 
             await client.SendMailAsync(message, cancellationToken).ConfigureAwait(false);
@@ -165,6 +178,42 @@ internal sealed partial class EmailAlertDeliverySink : IAlertDeliverySink
             ? sanitized
             : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     }
+
+    private async Task<SecretResolution> ResolveSmtpPasswordAsync(string? configured, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(configured) || _secretProvider is null || !_secretProvider.IsSecretReference(configured))
+        {
+            return new SecretResolution(configured, null);
+        }
+
+        string? resolved;
+        try
+        {
+            resolved = await _secretProvider.GetSecretAsync(configured, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new SecretResolution(null, UnresolvedPassword());
+        }
+
+        return string.IsNullOrWhiteSpace(resolved)
+            ? new SecretResolution(null, UnresolvedPassword())
+            : new SecretResolution(resolved, null);
+    }
+
+    private static AlertDeliveryResult UnresolvedPassword()
+        => new()
+        {
+            Succeeded = false,
+            Retryable = true,
+            Error = "Email SMTP password secret could not be resolved."
+        };
+
+    private readonly record struct SecretResolution(string? Value, AlertDeliveryResult? Failure);
 
     internal readonly record struct EmailAlertContent(string Subject, string Body, string? RuleHeader);
 

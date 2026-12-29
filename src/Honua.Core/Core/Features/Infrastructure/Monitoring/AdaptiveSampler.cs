@@ -28,7 +28,7 @@ public sealed partial class AdaptiveSampler : IDisposable
     private readonly MLSamplingDecisionEngine _mlEngine;
     private readonly ConcurrentDictionary<string, OperationPattern> _operationPatterns;
 
-    private const int MaxOperationPatterns = 1000;
+    internal const int MaxOperationPatterns = 1000;
 
     public AdaptiveSampler(
         IOptions<AdaptiveSamplingOptions> options,
@@ -41,7 +41,7 @@ public sealed partial class AdaptiveSampler : IDisposable
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _smartSamplingRules = smartSamplingRules;
 
-        Volatile.Write(ref _currentSamplingRate, _options.BaseSamplingRate);
+        Volatile.Write(ref _currentSamplingRate, SanitizeRate(_options.BaseSamplingRate, 1.0));
 
         // Initialize ML-based intelligence components
         _patternTracker = new HistoricalPatternTracker(_logger);
@@ -186,6 +186,11 @@ public sealed partial class AdaptiveSampler : IDisposable
                     errorRate);
             }
 
+            if (!double.IsFinite(mlEnhancedRate))
+            {
+                mlEnhancedRate = SanitizeRate(currentRate, _options.BaseSamplingRate);
+            }
+
             Volatile.Write(ref _currentSamplingRate, mlEnhancedRate);
         }
         // Intentional broad catch: this runs as a background Timer callback with no caller to
@@ -219,28 +224,50 @@ public sealed partial class AdaptiveSampler : IDisposable
 
     private double CalculateSystemLoad(SystemMetrics metrics)
     {
-        var cpuLoad = Math.Max(0, (metrics.CpuUsagePercentage - 20) / _options.Load.CpuThreshold);
-        var memoryLoad = Math.Max(0, (metrics.MemoryUsagePercentage - 30) / _options.Load.MemoryThreshold);
-        var requestLoad = Math.Max(0, (metrics.ActiveRequests - 10.0) / _options.Load.ActiveRequestThreshold);
-        var latencyLoad = Math.Max(0, (metrics.AverageResponseTimeMs - 100) / _options.Load.ResponseTimeThresholdMs);
+        var cpuLoad = NormalizedLoad(metrics.CpuUsagePercentage, 20.0, _options.Load.CpuThreshold);
+        var memoryLoad = NormalizedLoad(metrics.MemoryUsagePercentage, 30.0, _options.Load.MemoryThreshold);
+        var requestLoad = NormalizedLoad(metrics.ActiveRequests, 10.0, _options.Load.ActiveRequestThreshold);
+        var latencyLoad = NormalizedLoad(metrics.AverageResponseTimeMs, 100.0, _options.Load.ResponseTimeThresholdMs);
 
         // Weighted average of load factors
-        return Math.Min(1.0, (cpuLoad * 0.3 + memoryLoad * 0.2 + requestLoad * 0.3 + latencyLoad * 0.2));
+        var weighted = (cpuLoad * 0.3) + (memoryLoad * 0.2) + (requestLoad * 0.3) + (latencyLoad * 0.2);
+        return double.IsFinite(weighted) ? Math.Min(1.0, weighted) : 0.0;
     }
+
+    private static double NormalizedLoad(double value, double baseline, double threshold)
+        => threshold > 0 && double.IsFinite(threshold) && double.IsFinite(value)
+            ? Math.Max(0, (value - baseline) / threshold)
+            : 0.0;
 
     private double CalculateErrorFactor(double errorRate)
     {
-        if (errorRate < _options.Error.ErrorRateThreshold)
+        var threshold = _options.Error.ErrorRateThreshold;
+        if (threshold <= 0 || !double.IsFinite(threshold) || !double.IsFinite(errorRate) || errorRate < threshold)
         {
             return 1.0; // No error boost
         }
 
         // Linear scaling from threshold to multiplier
-        var excessErrorRate = errorRate - _options.Error.ErrorRateThreshold;
-        var boostFactor = 1.0 + (excessErrorRate / _options.Error.ErrorRateThreshold) *
+        var excessErrorRate = errorRate - threshold;
+        var boostFactor = 1.0 + (excessErrorRate / threshold) *
             (_options.Error.ErrorMultiplier - 1.0);
 
-        return Math.Min(boostFactor, _options.Error.ErrorMultiplier);
+        return double.IsFinite(boostFactor)
+            ? Math.Min(boostFactor, _options.Error.ErrorMultiplier)
+            : _options.Error.ErrorMultiplier;
+    }
+
+    private double SanitizeRate(double rate, double fallback)
+    {
+        var candidate = double.IsFinite(rate) ? rate : fallback;
+        var min = double.IsFinite(_options.MinSamplingRate) ? _options.MinSamplingRate : 0.0;
+        var max = double.IsFinite(_options.MaxSamplingRate) ? _options.MaxSamplingRate : 1.0;
+        if (min > max)
+        {
+            (min, max) = (max, min);
+        }
+
+        return double.IsFinite(candidate) ? Math.Clamp(candidate, min, max) : min;
     }
 
     private double CalculateEffectiveSamplingRate(OperationImportance importance)
@@ -321,7 +348,7 @@ public sealed partial class AdaptiveSampler : IDisposable
         var mlEnhancedRate = traditionalRate * (1.0 + mlAdjustment);
 
         // Clamp to configured bounds
-        return Math.Clamp(mlEnhancedRate, _options.MinSamplingRate, _options.MaxSamplingRate);
+        return SanitizeRate(mlEnhancedRate, traditionalRate);
     }
 
     private void UpdateMLComponents(SystemMetrics metrics, double errorRate, double currentRate)
@@ -791,12 +818,15 @@ internal sealed class PredictiveLoadForecaster : IDisposable
         var now = DateTime.UtcNow;
         var futureTimestamp = now.AddMinutes(5); // 5-minute prediction
 
+        var rawRequests = _requestPredictor.Predict();
         var prediction = new PredictedLoad
         {
             PredictionTime = futureTimestamp,
             PredictedCpuUsage = _cpuPredictor.Predict(),
             PredictedMemoryUsage = _memoryPredictor.Predict(),
-            PredictedActiveRequests = (int)_requestPredictor.Predict(),
+            PredictedActiveRequests = double.IsFinite(rawRequests)
+                ? (int)Math.Clamp(rawRequests, 0.0, int.MaxValue)
+                : 0,
             Confidence = CalculatePredictionConfidence()
         };
         Volatile.Write(ref _cachedPrediction, prediction);
@@ -889,10 +919,14 @@ internal sealed class MLSamplingDecisionEngine : IDisposable
             _smartDecisions.TryDequeue(out _);
         }
 
-        // Update operation success rates
-        _operationSuccessRates.AddOrUpdate(record.OperationName,
-            record.Confidence,
-            (_, existing) => (existing + record.Confidence) / 2.0);
+        // Update operation success rates within the same cardinality bound as operation patterns.
+        if (_operationSuccessRates.ContainsKey(record.OperationName)
+            || _operationSuccessRates.Count < AdaptiveSampler.MaxOperationPatterns)
+        {
+            _operationSuccessRates.AddOrUpdate(record.OperationName,
+                record.Confidence,
+                (_, existing) => (existing + record.Confidence) / 2.0);
+        }
     }
 
     public void TriggerLearning(List<OperationPattern> patterns)
@@ -959,9 +993,9 @@ internal sealed class MLSamplingDecisionEngine : IDisposable
 
 internal sealed class LinearRegression
 {
-    private double _slope;
-    private double _intercept;
-    private int _dataPoints;
+    private sealed record Snapshot(double Slope, double Intercept, int DataPoints);
+
+    private Snapshot _snapshot = new(0.0, 0.0, 0);
 
     public void Update(double[] x, double[] y)
     {
@@ -976,14 +1010,17 @@ internal sealed class LinearRegression
         var denominator = n * sumX2 - sumX * sumX;
         if (Math.Abs(denominator) < 1e-10) return;
 
-        _slope = (n * sumXY - sumX * sumY) / denominator;
-        _intercept = (sumY - _slope * sumX) / n;
-        _dataPoints = n;
+        var slope = (n * sumXY - sumX * sumY) / denominator;
+        var intercept = (sumY - slope * sumX) / n;
+        if (!double.IsFinite(slope) || !double.IsFinite(intercept)) return;
+
+        Volatile.Write(ref _snapshot, new Snapshot(slope, intercept, n));
     }
 
     public double Predict()
     {
-        return _intercept + _slope * _dataPoints;
+        var snapshot = Volatile.Read(ref _snapshot);
+        return snapshot.Intercept + (snapshot.Slope * snapshot.DataPoints);
     }
 }
 

@@ -377,6 +377,7 @@ internal static partial class DeployControlEndpoints
                 parseError);
         }
 
+        const int MaxDeployOperationsPage = 10_000;
         var page = pageValue ?? 1;
         var pageSize = pageSizeValue ?? 50;
         if (page < 1 || pageSize < 1)
@@ -385,6 +386,14 @@ internal static partial class DeployControlEndpoints
                 StatusCodes.Status400BadRequest,
                 ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
                 "'page' and 'pageSize' must be greater than or equal to 1.");
+        }
+
+        if (page > MaxDeployOperationsPage)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                StatusCodes.Status400BadRequest,
+                ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
+                $"'page' must be less than or equal to {MaxDeployOperationsPage}.");
         }
 
         try

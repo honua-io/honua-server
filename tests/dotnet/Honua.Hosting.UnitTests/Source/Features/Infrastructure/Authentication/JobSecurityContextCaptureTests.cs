@@ -813,6 +813,47 @@ public sealed class JobSecurityContextCaptureTests
     }
 
     [UnitTest]
+    public void Restore_UnscopedSubmitter_StampsFrameworkBindingToPreventApproverTenantSubstitution()
+    {
+        var submitter = BuildPrincipal(("sub", "unscoped-user"), (ClaimTypes.Role, "viewer"));
+        var captured = JobSecurityContextCapture.Capture(submitter, new RbacOptions());
+        var restored = JobSecurityContextCapture.Restore(captured);
+
+        CanonicalSecurityActor.FindStampedValue(restored, CanonicalSecurityActor.CanonicalActorClaim)
+            .Should().Be("unscoped-user");
+        LayerAccessAuthorizer.ResolveAuthorizationTenantId(restored, ambientTenantId: "approver-tenant")
+            .Should().BeNull("an unscoped restored submitter must never inherit the approver's ambient tenant");
+    }
+
+    [UnitTest]
+    public void Capture_ThenRestore_RestampsFrameworkOwnerProvenanceAndDropsForgedClaims()
+    {
+        var identity = new ClaimsIdentity(
+            [
+                new Claim("sub", "user-42"),
+                CanonicalSecurityActor.CreateStampedClaim(OwnerIdentityScope.OwnerClaim, "idp-abc|user-42"),
+                CanonicalSecurityActor.CreateStampedClaim(OwnerIdentityScope.SubjectIssuerClaim, "https://idp.example"),
+                new Claim(JobSecurityContextClaimTypes.ActiveSchema, "forged_schema"),
+            ],
+            "Test");
+        var captured = JobSecurityContextCapture.Capture(new ClaimsPrincipal(identity), new RbacOptions());
+        var restored = JobSecurityContextCapture.Restore(captured);
+
+        CanonicalSecurityActor.FindStampedValue(restored, OwnerIdentityScope.OwnerClaim).Should().Be("idp-abc|user-42");
+        CanonicalSecurityActor.FindStampedValue(restored, OwnerIdentityScope.SubjectIssuerClaim).Should().Be("https://idp.example");
+        captured.Claims.Should().NotContain(c => c.Type == JobSecurityContextClaimTypes.ActiveSchema);
+
+        var forged = BuildPrincipal(
+            ("sub", "user-42"),
+            (OwnerIdentityScope.OwnerClaim, "forged|owner"),
+            (OwnerIdentityScope.SubjectIssuerClaim, "https://evil.example"));
+        var capturedForged = JobSecurityContextCapture.Capture(forged, new RbacOptions());
+        var restoredForged = JobSecurityContextCapture.Restore(capturedForged);
+        CanonicalSecurityActor.FindStampedValue(restoredForged, OwnerIdentityScope.OwnerClaim).Should().BeNull();
+        CanonicalSecurityActor.FindStampedValue(restoredForged, OwnerIdentityScope.SubjectIssuerClaim).Should().BeNull();
+    }
+
+    [UnitTest]
     public void Capture_NonRoleClaims_AreStillBounded()
     {
         // The bloat guard the budget exists for must survive the exemption: descriptive claims

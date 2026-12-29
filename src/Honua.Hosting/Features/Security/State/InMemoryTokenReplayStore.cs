@@ -4,15 +4,32 @@
 namespace Honua.Infrastructure.Security;
 
 // For a host with no system database, which is one process by definition, and for tests.
-internal sealed class InMemoryTokenReplayStore(TimeProvider? timeProvider = null) : ITokenReplayStore
+internal sealed class InMemoryTokenReplayStore : ITokenReplayStore
 {
+    internal const int DefaultMaxEntries = 50_000;
     private static readonly TimeSpan SweepCooldown = TimeSpan.FromMilliseconds(50);
 
     private readonly Dictionary<string, Registration> _registrations = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
-    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+    private readonly TimeProvider _timeProvider;
+    private readonly int _maxEntries;
     private DateTimeOffset _earliestExpiry = DateTimeOffset.MaxValue;
     private DateTimeOffset _nextSweepAt = DateTimeOffset.MinValue;
+
+    public InMemoryTokenReplayStore(TimeProvider? timeProvider = null)
+        : this(timeProvider, DefaultMaxEntries)
+    {
+    }
+
+    private InMemoryTokenReplayStore(TimeProvider? timeProvider, int maxEntries)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEntries);
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _maxEntries = maxEntries;
+    }
+
+    internal static InMemoryTokenReplayStore CreateWithCapacity(TimeProvider? timeProvider, int maxEntries)
+        => new(timeProvider, maxEntries);
 
     internal int Count
     {
@@ -58,6 +75,7 @@ internal sealed class InMemoryTokenReplayStore(TimeProvider? timeProvider = null
                 return new TokenReplayRegistrationOutcome(Registered: false, existing.Marker);
             }
 
+            EnsureCapacityLocked(now);
             var expiresAt = now.Add(request.Lifetime);
             _registrations[request.ReplayKey] = new Registration(request.Marker, expiresAt);
             if (expiresAt < _earliestExpiry)
@@ -69,6 +87,36 @@ internal sealed class InMemoryTokenReplayStore(TimeProvider? timeProvider = null
         }
     }
 
+    private void EnsureCapacityLocked(DateTimeOffset now)
+    {
+        if (_registrations.Count < _maxEntries)
+        {
+            return;
+        }
+
+        SweepExpiredLocked(now);
+        while (_registrations.Count >= _maxEntries)
+        {
+            string? oldestKey = null;
+            var oldestExpiry = DateTimeOffset.MaxValue;
+            foreach (var (key, registration) in _registrations)
+            {
+                if (oldestKey is null || registration.ExpiresAt < oldestExpiry)
+                {
+                    oldestKey = key;
+                    oldestExpiry = registration.ExpiresAt;
+                }
+            }
+
+            if (oldestKey is null)
+            {
+                break;
+            }
+
+            _registrations.Remove(oldestKey);
+        }
+    }
+
     private void PruneExpiredIfDue(DateTimeOffset now)
     {
         if (now < _earliestExpiry || now < _nextSweepAt)
@@ -76,6 +124,11 @@ internal sealed class InMemoryTokenReplayStore(TimeProvider? timeProvider = null
             return;
         }
 
+        SweepExpiredLocked(now);
+    }
+
+    private void SweepExpiredLocked(DateTimeOffset now)
+    {
         List<string>? expired = null;
         var minLive = DateTimeOffset.MaxValue;
         foreach (var (key, registration) in _registrations)

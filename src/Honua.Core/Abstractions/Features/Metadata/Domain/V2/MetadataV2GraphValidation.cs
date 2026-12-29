@@ -18,6 +18,7 @@ public static partial class MetadataV2GraphValidator
             .Select(connection => DataStoreProviderPolicy.StoreProfileRefusalFor(connection.Provider)).OfType<string>());
         var entityIds = new HashSet<string>(StringComparer.Ordinal);
 
+        AddEntityIds(errors, entityIds, "catalog", graph.Catalogs.Select(catalog => catalog.Metadata.Id));
         AddEntityIds(errors, entityIds, "folder", graph.Folders.Select(folder => folder.Metadata.Id));
         AddEntityIds(errors, entityIds, "resource", graph.Resources.Select(resource => resource.Metadata.Id));
         AddEntityIds(errors, entityIds, "connection", graph.Connections.Select(connection => connection.Metadata.Id));
@@ -28,6 +29,9 @@ public static partial class MetadataV2GraphValidator
             graph.StorageBindings.Select(storageBinding => storageBinding.Metadata.Id));
         AddEntityIds(errors, entityIds, "service", graph.Services.Select(service => service.Metadata.Id));
         AddEntityIds(errors, entityIds, "publication", graph.Publications.Select(publication => publication.Metadata.Id));
+        AddEntityIds(errors, entityIds, "projection profile", graph.ProjectionProfiles.Select(profile => profile.Metadata.Id));
+        AddEntityIds(errors, entityIds, "policy", graph.Policies.Select(policy => policy.Metadata.Id));
+        AddEntityIds(errors, entityIds, "role", graph.Roles.Select(role => role.Metadata.Id));
 
         var resourcesById = ToUniqueDictionary(
             graph.Resources,
@@ -41,16 +45,21 @@ public static partial class MetadataV2GraphValidator
         var publicationsById = ToUniqueDictionary(
             graph.Publications,
             publication => publication.Metadata.Id);
+        var policyIds = graph.Policies
+            .Select(policy => policy.Metadata.Id)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .ToHashSet(StringComparer.Ordinal);
 
         ValidateStorageBindings(errors, graph.StorageBindings, resourceIds, connectionIds);
         ValidateResources(errors, graph.Resources, storageBindingsById);
+        ValidatePolicyReferences(errors, graph, policyIds);
         ValidateCompositeRelationships(errors, resourcesById);
         ValidatePublications(errors, graph.Publications, resourcesById, storageBindingsById, serviceIds);
         ValidateUnboundPublicationLayerIndexes(errors, graph, resourcesById);
         ValidateServices(errors, graph.Services, publicationsById);
         ValidatePublicationPrimary(errors, graph.Publications);
         ValidateObjectMetadataUniversals(errors, graph);
-        ValidateStyleResources(errors, graph);
+        ValidateStyleResources(errors, graph, storageBindingsById);
 
         return new MetadataV2GraphValidationResult(errors.Count == 0, errors);
     }
@@ -71,7 +80,7 @@ public static partial class MetadataV2GraphValidator
                 errors.Add($"resource '{resource.Metadata.Id}' has composite relationships and cannot enable editing until ownership edits are supported.");
             }
 
-            foreach (var relationship in resource.Relationships.Where(static relationship => relationship.Composite))
+            foreach (var relationship in resource.Relationships.Where(static relationship => relationship is not null && relationship.Composite))
             {
                 if (!resourcesById.TryGetValue(relationship.RelatedResourceId, out var related))
                 {
@@ -190,13 +199,16 @@ public static partial class MetadataV2GraphValidator
                 }
             }
 
+            ValidatePrimaryStorageBinding(errors, resource, storageBindingsById);
             ValidateResourceStorageLayerId(errors, resource, storageBindingIds, storageBindingsById);
             ValidateResourceSpatial(errors, resource);
             ValidateResourceTemporal(errors, resource);
+            ValidatePermanentFilter(errors, $"resource '{resource.Metadata.Id}'", resource.PermanentFilter);
             ValidateResourceSchemaFields(errors, resource);
             ValidateResourceDisplayEditing(errors, resource);
             ValidateResourceSubtypes(errors, resource);
             ValidateResourceAttributeRules(errors, resource);
+            ValidateResourceContingentValueGroups(errors, resource);
             ValidateResourceExtrusion(errors, resource);
             ValidateResourceSymbology3D(errors, resource);
         }
@@ -223,6 +235,11 @@ public static partial class MetadataV2GraphValidator
         // never receives an override for an attribute the layer does not expose.
         foreach (var subtype in subtypes.Subtypes)
         {
+            if (subtype?.FieldOverrides is null)
+            {
+                continue;
+            }
+
             foreach (var fieldName in subtype.FieldOverrides.Keys)
             {
                 EnsureFieldDeclared(errors, resource, fieldName, "subtypes.subtypes.fieldOverrides");
@@ -241,6 +258,12 @@ public static partial class MetadataV2GraphValidator
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var rule in rules)
         {
+            if (rule is null)
+            {
+                errors.Add($"resource '{resource.Metadata.Id}' attributeRules must not contain null entries.");
+                continue;
+            }
+
             if (string.IsNullOrWhiteSpace(rule.Name))
             {
                 errors.Add($"resource '{resource.Metadata.Id}' attributeRules.name is required.");
@@ -311,25 +334,22 @@ public static partial class MetadataV2GraphValidator
 
         if (resource.Editing is { } editing)
         {
-            if (!string.IsNullOrWhiteSpace(editing.GlobalIdField))
+            ValidateEditingField(errors, resource, new(editing.GlobalIdField, "editing.globalIdField"));
+            ValidateEditingField(errors, resource, new(editing.CreatorField, "editing.creatorField"));
+            ValidateEditingField(errors, resource, new(editing.CreatedAtField, "editing.createdAtField"));
+            ValidateEditingField(errors, resource, new(editing.EditorField, "editing.editorField"));
+            ValidateEditingField(errors, resource, new(editing.UpdatedAtField, "editing.updatedAtField"));
+        }
+
+        if (resource.OwnerEditPolicy is { Enabled: true } ownerEdit)
+        {
+            if (string.IsNullOrWhiteSpace(ownerEdit.OwnerField))
             {
-                EnsureFieldDeclared(errors, resource, editing.GlobalIdField, "editing.globalIdField");
+                errors.Add($"resource '{resource.Metadata.Id}' ownerEditPolicy.ownerField is required when enabled.");
             }
-            if (!string.IsNullOrWhiteSpace(editing.CreatorField))
+            else
             {
-                EnsureFieldDeclared(errors, resource, editing.CreatorField, "editing.creatorField");
-            }
-            if (!string.IsNullOrWhiteSpace(editing.CreatedAtField))
-            {
-                EnsureFieldDeclared(errors, resource, editing.CreatedAtField, "editing.createdAtField");
-            }
-            if (!string.IsNullOrWhiteSpace(editing.EditorField))
-            {
-                EnsureFieldDeclared(errors, resource, editing.EditorField, "editing.editorField");
-            }
-            if (!string.IsNullOrWhiteSpace(editing.UpdatedAtField))
-            {
-                EnsureFieldDeclared(errors, resource, editing.UpdatedAtField, "editing.updatedAtField");
+                EnsureFieldDeclared(errors, resource, ownerEdit.OwnerField, "ownerEditPolicy.ownerField");
             }
         }
     }
@@ -359,7 +379,8 @@ public static partial class MetadataV2GraphValidator
     {
         if (resource.Type is not (MetadataV2ObjectType.FeatureDataset
             or MetadataV2ObjectType.RasterDataset
-            or MetadataV2ObjectType.TileDataset))
+            or MetadataV2ObjectType.TileDataset
+            or MetadataV2ObjectType.Table))
         {
             return;
         }
@@ -417,6 +438,7 @@ public static partial class MetadataV2GraphValidator
 
         ValidateTemporalField(errors, resource, temporal.StartTimeField, "startTimeField", required: false);
         ValidateTemporalField(errors, resource, temporal.EndTimeField, "endTimeField", required: false);
+        EnsureFieldDeclared(errors, resource, temporal.TrackIdField, "temporal.trackIdField");
     }
 
     private static void ValidateTemporalField(
@@ -453,7 +475,7 @@ public static partial class MetadataV2GraphValidator
 
         foreach (var field in resource.SchemaFields)
         {
-            if (string.IsNullOrWhiteSpace(field.Name))
+            if (field is null || string.IsNullOrWhiteSpace(field.Name))
             {
                 errors.Add($"resource '{resource.Metadata.Id}' has a schema field with empty name.");
                 continue;
@@ -531,6 +553,15 @@ public static partial class MetadataV2GraphValidator
                     $"publication '{publication.Metadata.Id}' references missing service '{publication.ServiceId}'.");
             }
 
+            ValidatePermanentFilter(errors, $"publication '{publication.Metadata.Id}'", publication.PermanentFilter);
+
+            if (hasResource && MetadataV2RelationshipEditPolicy.RequiresReadOnly(resource!) &&
+                DeclaresEditCapability(publication.Capabilities))
+            {
+                errors.Add(
+                    $"publication '{publication.Metadata.Id}' cannot declare edit capabilities because resource '{resource!.Metadata.Id}' has composite relationships.");
+            }
+
             if (publication.StorageBindingId is null)
             {
                 continue;
@@ -587,7 +618,8 @@ public static partial class MetadataV2GraphValidator
                 || !resourcesById.TryGetValue(publication.ResourceId, out var resource)
                 || resource.Type is not (MetadataV2ObjectType.FeatureDataset
                     or MetadataV2ObjectType.RasterDataset
-                    or MetadataV2ObjectType.TileDataset)
+                    or MetadataV2ObjectType.TileDataset
+                    or MetadataV2ObjectType.Table)
                 || boundResourceIds.Contains(resource.Metadata.Id)
                 || !storageOwners.TryGetValue(layerIndex, out var ownerResourceId)
                 || string.Equals(ownerResourceId, resource.Metadata.Id, StringComparison.Ordinal))
@@ -610,68 +642,8 @@ public static partial class MetadataV2GraphValidator
         "3d-tiles-styling",
     };
 
-    private static void ValidateStyleResources(List<string> errors, MetadataV2Graph graph)
-    {
-        var styleResources = graph.Resources
-            .Where(r => r.Type == MetadataV2ObjectType.Style)
-            .ToDictionary(r => r.Metadata.Id, StringComparer.Ordinal);
-
-        foreach (var resource in graph.Resources)
-        {
-            // StyleResourceIds entries must reference declared Resources of Type=Style.
-            for (var i = 0; i < resource.StyleResourceIds.Count; i++)
-            {
-                var styleId = resource.StyleResourceIds[i];
-                if (string.IsNullOrWhiteSpace(styleId))
-                {
-                    errors.Add(
-                        $"resource '{resource.Metadata.Id}' styleResourceIds[{i}] is empty.");
-                    continue;
-                }
-                if (!styleResources.ContainsKey(styleId))
-                {
-                    errors.Add(
-                        $"resource '{resource.Metadata.Id}' styleResourceIds[{i}] '{styleId}' is not a declared resource of type Style.");
-                }
-            }
-
-            // Resources with Type=Style MUST have Style.Encodings non-empty.
-            if (resource.Type == MetadataV2ObjectType.Style)
-            {
-                var style = resource.Style;
-                if (style is null || style.Encodings.Count == 0)
-                {
-                    errors.Add(
-                        $"resource '{resource.Metadata.Id}' is type Style but has no style.encodings.");
-                }
-                else
-                {
-                    for (var i = 0; i < style.Encodings.Count; i++)
-                    {
-                        var encoding = style.Encodings[i];
-                        var hasBody = !string.IsNullOrEmpty(encoding.Body);
-                        var hasBinding = !string.IsNullOrEmpty(encoding.StorageBindingId);
-                        if (hasBody == hasBinding)
-                        {
-                            errors.Add(
-                                $"resource '{resource.Metadata.Id}' style.encodings[{i}] must set exactly one of body or storageBindingId.");
-                        }
-
-                        if (string.IsNullOrWhiteSpace(encoding.Encoding))
-                        {
-                            errors.Add(
-                                $"resource '{resource.Metadata.Id}' style.encodings[{i}].encoding is required.");
-                        }
-                        else if (!CanonicalStyleEncodings.Contains(encoding.Encoding) && !encoding.Encoding.StartsWith("x-", StringComparison.Ordinal))
-                        {
-                            errors.Add(
-                                $"resource '{resource.Metadata.Id}' style.encodings[{i}].encoding '{encoding.Encoding}' is not a canonical value (mapbox-style, sld-1.0.0, sld-1.1.0, esri-drawing-info, esri-image-renderer, 3d-tiles-styling) and is not prefixed with 'x-'.");
-                        }
-                    }
-                }
-            }
-        }
-    }
+    private static string NonCanonicalStyleEncodingMessage(string resourceId, int index, string encoding)
+        => $"resource '{resourceId}' style.encodings[{index}].encoding '{encoding}' is not a canonical value (mapbox-style, sld-1.0.0, sld-1.1.0, esri-drawing-info, esri-image-renderer, 3d-tiles-styling) and is not prefixed with 'x-'.";
 
     private static void ValidateObjectMetadataUniversals(List<string> errors, MetadataV2Graph graph)
     {
@@ -710,6 +682,7 @@ public static partial class MetadataV2GraphValidator
         {
             ValidateOneMetadata(errors, new($"publication '{p.Metadata.Id}'", MetadataV2CustomFieldKinds.Layer, schemas), p.Metadata);
         }
+        ValidateGovernanceMetadataUniversals(errors, graph, schemas);
     }
 
     private readonly record struct MetadataOwner(
@@ -749,6 +722,11 @@ public static partial class MetadataV2GraphValidator
         for (var i = 0; i < links.Count; i++)
         {
             var link = links[i];
+            if (link is null)
+            {
+                errors.Add($"{prefix}links[{i}] is required.");
+                continue;
+            }
             if (string.IsNullOrWhiteSpace(link.Href))
             {
                 errors.Add($"{prefix}links[{i}].href is required.");

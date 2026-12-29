@@ -31,9 +31,15 @@ public static class TenantOwnership
             return true;
         }
 
+        var normalizedRequestTenant = Normalize(requestTenantId);
+        if (normalizedRequestTenant is null)
+        {
+            return false;
+        }
+
         return string.Equals(
             ResolveOwnerTenant(recordTenantId, options),
-            Normalize(requestTenantId),
+            normalizedRequestTenant,
             StringComparison.Ordinal);
     }
 
@@ -65,8 +71,8 @@ public static class TenantOwnership
         return new TenantScopeFilter(
             tenantId,
             // Records with no recorded tenant belong to the default tenant, so they are only
-            // enumerable by a request that resolved to that same default.
-            string.Equals(tenantId, Normalize(options.DefaultTenantId), StringComparison.Ordinal));
+            // enumerable by a request that resolved to that same non-null default.
+            tenantId is not null && string.Equals(tenantId, Normalize(options.DefaultTenantId), StringComparison.Ordinal));
     }
 }
 

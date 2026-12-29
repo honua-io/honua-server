@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Net;
 using Amazon.Lambda.Model;
 using Amazon.Runtime;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -104,6 +105,7 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
         var region = ResolveRegion(spec.Parameters);
         var serviceUrl = ResolveServiceUrl(spec.Parameters);
 
+        var aliasUpdateAttempted = false;
         try
         {
             var aliasState = await aliasClient.GetAliasAsync(functionName, aliasName, region, serviceUrl, cancellationToken).ConfigureAwait(false);
@@ -114,6 +116,7 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
                 !string.IsNullOrWhiteSpace(currentStableVersion) &&
                 !string.Equals(currentStableVersion, spec.DesiredRevision, StringComparison.Ordinal))
             {
+                aliasUpdateAttempted = true;
                 await aliasClient.UpdateAliasAsync(
                         functionName,
                         aliasName,
@@ -130,6 +133,7 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
             else if (!string.Equals(aliasState.FunctionVersion, spec.DesiredRevision, StringComparison.Ordinal) ||
                      aliasState.AdditionalVersionWeights.Count > 0)
             {
+                aliasUpdateAttempted = true;
                 await aliasClient.UpdateAliasAsync(
                         functionName,
                         aliasName,
@@ -155,10 +159,14 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
         catch (Exception ex) when (ex is AmazonServiceException or AmazonClientException)
         {
             Log.AwsCallFailed(logger, operation.OperationId, spec.TargetId, ex.Message);
+            var isAmbiguousTransientMutation = aliasUpdateAttempted && IsTransientAwsError(ex);
             return new DeploySubmissionResult
             {
-                Status = WorkflowOperationStatus.Failed,
-                Message = "Lambda alias update failed due to a transient AWS error. Check the deploy controller logs for details."
+                Status = isAmbiguousTransientMutation ? WorkflowOperationStatus.Reconciling : WorkflowOperationStatus.Failed,
+                ProviderOperationId = isAmbiguousTransientMutation ? $"{functionName}:{aliasName}" : null,
+                Message = isAmbiguousTransientMutation
+                    ? "Lambda alias update encountered a transient AWS error after submission; reconciliation will observe the alias state."
+                    : "Lambda alias update failed due to a transient AWS error. Check the deploy controller logs for details."
             };
         }
     }
@@ -218,9 +226,15 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
                 };
             }
 
+            var baselineVersion = !string.IsNullOrWhiteSpace(spec.CurrentRevision)
+                ? spec.CurrentRevision
+                : operation.ObservedState;
+            var matchesBaseline = !string.IsNullOrWhiteSpace(baselineVersion)
+                ? string.Equals(aliasState.FunctionVersion, baselineVersion, StringComparison.Ordinal)
+                : !string.IsNullOrWhiteSpace(aliasState.FunctionVersion) &&
+                  !string.Equals(aliasState.FunctionVersion, spec.DesiredRevision, StringComparison.Ordinal);
             if (desiredWeightFraction.HasValue &&
-                !string.IsNullOrWhiteSpace(spec.CurrentRevision) &&
-                string.Equals(aliasState.FunctionVersion, spec.CurrentRevision, StringComparison.Ordinal) &&
+                matchesBaseline &&
                 routesDesiredRevision &&
                 Math.Abs(currentCanaryWeight - desiredWeightFraction.Value) <= 0.0001d)
             {
@@ -230,7 +244,7 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
                     ProviderOperationId = aliasState.AliasArn ?? operation.ProviderOperationId,
                     ObservedRevision = aliasState.FunctionVersion,
                     PromotionRecommended = true,
-                    Message = $"Lambda alias '{aliasName}' is holding stable version '{spec.CurrentRevision}' while routing {Math.Round(currentCanaryWeight * 100, 3):0.###}% of traffic to canary version '{spec.DesiredRevision}'."
+                    Message = $"Lambda alias '{aliasName}' is holding stable version '{aliasState.FunctionVersion}' while routing {Math.Round(currentCanaryWeight * 100, 3):0.###}% of traffic to canary version '{spec.DesiredRevision}'."
                 };
             }
 
@@ -454,7 +468,7 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
             return false;
         }
 
-        if (parsedPercentage <= 0 || parsedPercentage >= 100)
+        if (!double.IsFinite(parsedPercentage) || parsedPercentage <= 0 || parsedPercentage >= 100)
         {
             fraction = null;
             error = "AWS Lambda canary weight must be greater than 0 and less than 100 percent.";
@@ -465,6 +479,13 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
         error = null;
         return true;
     }
+
+    private static bool IsTransientAwsError(Exception ex)
+        => ex is AmazonClientException
+            || (ex is AmazonServiceException serviceEx &&
+                (serviceEx.StatusCode == (HttpStatusCode)429 ||
+                 (int)serviceEx.StatusCode >= 500 ||
+                 serviceEx.StatusCode == 0));
 
     private static partial class Log
     {

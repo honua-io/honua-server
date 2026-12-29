@@ -283,10 +283,18 @@ internal static class SpatialJoinSupport
         return double.IsFinite(meters) ? meters : double.PositiveInfinity;
     }
 
+    internal readonly record struct NearestGroundSearchOptions(
+        double MaxDistanceMeters = 0d,
+        MatchBudget? Budget = null,
+        CancellationToken CancellationToken = default);
+
     // The index ranks in degrees, which do not order ground distance, so the planar nearest only
     // bounds the search: its ellipsoidal distance, turned into degrees with the shortest degree of
     // latitude and the shortest degree of longitude in the band, encloses every closer feature.
     internal static IFeature? NearestOnGround(STRtree<IFeature> index, NtsGeometry geometry, double maxDistanceMeters = 0d)
+        => NearestOnGround(index, geometry, new NearestGroundSearchOptions(maxDistanceMeters));
+
+    internal static IFeature? NearestOnGround(STRtree<IFeature> index, NtsGeometry geometry, NearestGroundSearchOptions options)
     {
         var planar = index.NearestNeighbour(geometry.EnvelopeInternal, new Feature(geometry, null), FeatureDistance.Instance);
         if (planar?.Geometry is not { IsEmpty: false } planarGeometry)
@@ -300,15 +308,43 @@ internal static class SpatialJoinSupport
             return planar;
         }
 
-        if (maxDistanceMeters > 0d)
+        if (options.MaxDistanceMeters > 0d)
         {
-            reachMeters = Math.Min(reachMeters, maxDistanceMeters);
+            reachMeters = Math.Min(reachMeters, options.MaxDistanceMeters);
         }
 
         var search = ExpandGroundEnvelope(geometry.EnvelopeInternal, reachMeters);
-        return QueryWrapped(index, search)
-            .Where(candidate => candidate.Geometry is { IsEmpty: false })
-            .MinBy(candidate => GeodesicDistanceMeters(geometry, candidate.Geometry));
+        return FindNearestInEnvelope(QueryWrapped(index, search), geometry, options);
+    }
+
+    private static IFeature? FindNearestInEnvelope(
+        IEnumerable<IFeature> candidates,
+        NtsGeometry geometry,
+        NearestGroundSearchOptions options)
+    {
+        var budget = options.Budget ?? new MatchBudget(DefaultMaxCarriedMatchValues);
+        IFeature? best = null;
+        var bestDistance = double.PositiveInfinity;
+        foreach (var candidate in candidates)
+        {
+            options.CancellationToken.ThrowIfCancellationRequested();
+            budget.ChargeCandidate();
+            if (candidate.Geometry is not { IsEmpty: false } candidateGeometry)
+            {
+                continue;
+            }
+
+            var distance = GeodesicDistanceMeters(geometry, candidateGeometry);
+            if (!double.IsFinite(distance) || distance >= bestDistance)
+            {
+                continue;
+            }
+
+            bestDistance = distance;
+            best = candidate;
+        }
+
+        return best;
     }
 
     private static NtsEnvelope ExpandGroundEnvelope(NtsEnvelope source, double reachMeters)

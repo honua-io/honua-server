@@ -162,6 +162,21 @@ public sealed class PluginFeatureEditHooksTests
     }
 
     [UnitTest]
+    public async Task RunAfter_ClientDisconnect_DoesNotCancelPostCommitHooks()
+    {
+        var pipeline = new RecordingPipeline();
+        var batch = FeatureEditBatch.Create(deletes: [12]);
+        var result = FeatureEditResult.Success(0, 0, 1, deleteResults: [EditOperationResult.Success(12)]);
+        using var disconnected = new CancellationTokenSource();
+        await disconnected.CancelAsync();
+
+        await Hooks(pipeline).RunAfterAsync(Scope, new FeatureEditOutcome(batch, result), disconnected.Token);
+
+        pipeline.AfterContexts.Should().ContainSingle();
+        pipeline.LastAfterToken.IsCancellationRequested.Should().BeFalse();
+    }
+
+    [UnitTest]
     public void AddHonuaPlugins_ReplacesTheNoOpHooksAnEditProtocolRegistered()
     {
         var services = new ServiceCollection();
@@ -204,6 +219,8 @@ public sealed class PluginFeatureEditHooksTests
 
         public List<EditHookContext> AfterContexts { get; } = [];
 
+        public CancellationToken LastAfterToken { get; private set; }
+
         public ValueTask<PluginEditOutcome> ValidateAndRunBeforeHooksAsync(EditHookContext context, CancellationToken cancellationToken)
         {
             BeforeContexts.Add(context);
@@ -212,6 +229,7 @@ public sealed class PluginFeatureEditHooksTests
 
         public ValueTask RunAfterHooksAsync(EditHookContext context, CancellationToken cancellationToken)
         {
+            LastAfterToken = cancellationToken;
             AfterContexts.Add(context);
             return AfterFailure is null ? ValueTask.CompletedTask : ValueTask.FromException(AfterFailure);
         }

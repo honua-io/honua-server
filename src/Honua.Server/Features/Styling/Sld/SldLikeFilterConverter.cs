@@ -40,7 +40,7 @@ internal static class SldLikeFilterConverter
         }
 
         return hasSingle
-            ? BuildFixedLengthLike(tokens, operands)
+            ? BuildFixedLengthLike(tokens, operands, context)
             : BuildWildcardLike(tokens, operands, context);
     }
 
@@ -97,8 +97,18 @@ internal static class SldLikeFilterConverter
         buffer.Clear();
     }
 
-    private static MapLibreExpression BuildFixedLengthLike(List<LikeToken> tokens, LikeExpressionOperands operands)
+    private static MapLibreExpression? BuildFixedLengthLike(
+        List<LikeToken> tokens,
+        LikeExpressionOperands operands,
+        SldDiagnosticContext context)
     {
+        var literalCount = tokens.Count(static token => token.Kind == LikeTokenKind.Literal);
+        if (literalCount > MaxLikeSegments)
+        {
+            context.Warn("PropertyIsLike", $"PropertyIsLike pattern has more than {MaxLikeSegments} literal segments; rule omitted.");
+            return null;
+        }
+
         var conditions = new List<MapLibreExpression> { new("all"), operands.NonNull };
         var offset = 0;
 

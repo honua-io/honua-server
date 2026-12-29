@@ -75,7 +75,7 @@ internal sealed partial class GdalRasterClipJobExecutor(
         {
             boundary = new WKBReader { HandleSRID = true }.Read(boundaryWkb);
         }
-        catch (ParseException ex)
+        catch (Exception ex) when (ex is ParseException or EndOfStreamException or IOException or ArgumentException)
         {
             Log.BoundaryParseFailed(logger, job.OperationId, ex);
             return JobExecutionResult.InvalidInput("Invalid clip inputs: boundary WKB could not be parsed.");

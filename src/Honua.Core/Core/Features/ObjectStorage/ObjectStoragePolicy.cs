@@ -67,6 +67,11 @@ public static partial class ObjectStoragePolicy
             return string.Empty;
         }
 
+        if (candidate.Contains("//", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
         var withSlash = candidate.EndsWith('/') ? candidate : candidate + "/";
 
         // The prefix becomes an IAM resource, where '*', '?' and '${' are wildcards or variables.
@@ -78,6 +83,7 @@ public static partial class ObjectStoragePolicy
     {
         ArgumentNullException.ThrowIfNull(connectionPrefix);
         return key is not null
+            && (connectionPrefix.Length == 0 || connectionPrefix.EndsWith('/'))
             && IsSafePath(key)
             && key.StartsWith(connectionPrefix, StringComparison.Ordinal)
             && key.Length > connectionPrefix.Length;
@@ -121,14 +127,14 @@ public static partial class ObjectStoragePolicy
             return false;
         }
 
-        var segments = path.TrimEnd('/').Split('/');
+        var segments = path.Split('/');
         return segments.All(static segment => segment.Length > 0 && segment != ".");
     }
 
-    [GeneratedRegex("^[a-z0-9][a-z0-9.-]*[a-z0-9]$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[a-z0-9][a-z0-9.-]*[a-z0-9]\z", RegexOptions.CultureInvariant)]
     private static partial Regex BucketCharacters();
 
-    [GeneratedRegex(@"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\z", RegexOptions.CultureInvariant)]
     private static partial Regex IpShaped();
 
     [GeneratedRegex(@"\Aarn:aws:iam::\d{12}:role/(?:[A-Za-z0-9+=,.@_-]+/)*honua-connection-[A-Za-z0-9+=,.@_-]{1,47}\z", RegexOptions.CultureInvariant)]

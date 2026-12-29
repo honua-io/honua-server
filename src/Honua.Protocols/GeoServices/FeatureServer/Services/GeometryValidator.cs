@@ -43,35 +43,11 @@ internal sealed partial class GeometryValidator : IGeometryValidator
         var errors = new List<ValidationIssue>();
         var warnings = new List<ValidationIssue>();
 
-        // Validate point geometry
-        if (geoServicesGeometry.X.HasValue || geoServicesGeometry.Y.HasValue)
+        if (!ValidateGeoServicesMembers(geoServicesGeometry, errors, warnings))
         {
-            ValidatePointCoordinates(geoServicesGeometry, errors);
-        }
-
-        // Validate envelope geometry
-        if (geoServicesGeometry.Xmin.HasValue || geoServicesGeometry.Ymin.HasValue ||
-            geoServicesGeometry.Xmax.HasValue || geoServicesGeometry.Ymax.HasValue)
-        {
-            ValidateEnvelopeCoordinates(geoServicesGeometry, errors);
-        }
-
-        // Validate multipoint geometry
-        if (geoServicesGeometry.Points != null)
-        {
-            ValidateMultiPointCoordinates(geoServicesGeometry.Points, errors, warnings);
-        }
-
-        // Validate path (linestring) geometry
-        if (geoServicesGeometry.Paths != null)
-        {
-            ValidatePathCoordinates(geoServicesGeometry.Paths, errors, warnings);
-        }
-
-        // Validate ring (polygon) geometry
-        if (geoServicesGeometry.Rings != null)
-        {
-            ValidateRingCoordinates(geoServicesGeometry.Rings, errors, warnings);
+            errors.Add(new ValidationIssue(
+                ValidationErrorCode.MissingCoordinates,
+                "Geometry must define at least one coordinate property"));
         }
 
         if (errors.Count > 0)
@@ -89,6 +65,46 @@ internal sealed partial class GeometryValidator : IGeometryValidator
             IsValid = true,
             Warnings = warnings.ToImmutableList()
         };
+    }
+
+    private bool ValidateGeoServicesMembers(
+        GeoServicesGeometry geometry,
+        List<ValidationIssue> errors,
+        List<ValidationIssue> warnings)
+    {
+        var hasGeometry = false;
+        if (geometry.X.HasValue || geometry.Y.HasValue)
+        {
+            hasGeometry = true;
+            ValidatePointCoordinates(geometry, errors);
+        }
+
+        if (geometry.Xmin.HasValue || geometry.Ymin.HasValue ||
+            geometry.Xmax.HasValue || geometry.Ymax.HasValue)
+        {
+            hasGeometry = true;
+            ValidateEnvelopeCoordinates(geometry, errors);
+        }
+
+        if (geometry.Points != null)
+        {
+            hasGeometry = true;
+            ValidateMultiPointCoordinates(geometry.Points, errors, warnings);
+        }
+
+        if (geometry.Paths != null)
+        {
+            hasGeometry = true;
+            ValidatePathCoordinates(geometry.Paths, errors, warnings);
+        }
+
+        if (geometry.Rings != null)
+        {
+            hasGeometry = true;
+            ValidateRingCoordinates(geometry.Rings, errors, warnings);
+        }
+
+        return hasGeometry || geometry.CurvePaths != null || geometry.CurveRings != null;
     }
 
     public GeometryValidationResult ValidateWkb(byte[]? wkb) => _binary.ValidateWkb(wkb);
@@ -118,6 +134,11 @@ internal sealed partial class GeometryValidator : IGeometryValidator
         if (geometry.Z.HasValue)
         {
             ValidateSingleCoordinate(geometry.Z.Value, "Z", errors);
+        }
+
+        if (geometry.M.HasValue)
+        {
+            ValidateSingleCoordinate(geometry.M.Value, "M", errors);
         }
     }
 
@@ -174,6 +195,7 @@ internal sealed partial class GeometryValidator : IGeometryValidator
 
             ValidateSingleCoordinate(point[0], $"Point[{i}].X", errors);
             ValidateSingleCoordinate(point[1], $"Point[{i}].Y", errors);
+            ValidateExtraOrdinates(point, $"Point[{i}]", errors);
         }
     }
 
@@ -203,18 +225,24 @@ internal sealed partial class GeometryValidator : IGeometryValidator
                 continue;
             }
 
-            for (var j = 0; j < path.Length; j++)
-            {
-                var point = path[j];
-                if (point.Length < 2)
-                {
-                    errors.Add(new ValidationIssue(ValidationErrorCode.MissingCoordinates, $"Path[{i}][{j}] requires at least 2 coordinates"));
-                    continue;
-                }
+            ValidateCoordinateSequence(path, $"Path[{i}]", errors);
+        }
+    }
 
-                ValidateSingleCoordinate(point[0], $"Path[{i}][{j}].X", errors);
-                ValidateSingleCoordinate(point[1], $"Path[{i}][{j}].Y", errors);
+    private static void ValidateCoordinateSequence(double[][] points, string prefix, List<ValidationIssue> errors)
+    {
+        for (var j = 0; j < points.Length; j++)
+        {
+            var point = points[j];
+            if (point.Length < 2)
+            {
+                errors.Add(new ValidationIssue(ValidationErrorCode.MissingCoordinates, $"{prefix}[{j}] requires at least 2 coordinates"));
+                continue;
             }
+
+            ValidateSingleCoordinate(point[0], $"{prefix}[{j}].X", errors);
+            ValidateSingleCoordinate(point[1], $"{prefix}[{j}].Y", errors);
+            ValidateExtraOrdinates(point, $"{prefix}[{j}]", errors);
         }
     }
 
@@ -263,6 +291,7 @@ internal sealed partial class GeometryValidator : IGeometryValidator
 
                 ValidateSingleCoordinate(point[0], $"Ring[{i}][{j}].X", errors);
                 ValidateSingleCoordinate(point[1], $"Ring[{i}][{j}].Y", errors);
+                ValidateExtraOrdinates(point, $"Ring[{i}][{j}]", errors);
             }
 
             // Check ring closure
@@ -273,6 +302,18 @@ internal sealed partial class GeometryValidator : IGeometryValidator
                  Math.Abs(first[1] - last[1]) > _options.RingClosureTolerance))
             {
                 warnings.Add(new ValidationIssue(ValidationErrorCode.UnclosedRing, $"Ring {i} is not closed, will be auto-closed"));
+            }
+        }
+    }
+
+    private static void ValidateExtraOrdinates(double[] point, string label, List<ValidationIssue> errors)
+    {
+        for (var k = 2; k < point.Length; k++)
+        {
+            if (double.IsInfinity(point[k]))
+            {
+                var axis = k == 2 ? "Z" : k == 3 ? "M" : $"Ordinate[{k}]";
+                errors.Add(new ValidationIssue(ValidationErrorCode.InvalidCoordinates, $"{label}.{axis} is Infinity"));
             }
         }
     }

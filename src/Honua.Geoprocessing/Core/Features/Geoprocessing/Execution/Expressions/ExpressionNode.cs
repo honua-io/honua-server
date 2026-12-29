@@ -41,20 +41,47 @@ internal sealed class UnaryNode(ExpressionTokenKind op, ExpressionNode operand) 
 
 internal sealed class BinaryNode(ExpressionTokenKind op, ExpressionNode left, ExpressionNode right) : ExpressionNode
 {
+    public ExpressionTokenKind Op { get; } = op;
+
+    public ExpressionNode Left { get; } = left;
+
+    public ExpressionNode Right { get; } = right;
+
     public override object? Evaluate(IExpressionContext context)
     {
-        // Short-circuiting logical operators.
-        switch (op)
+        // Unwind left-skewed binary chains iteratively so flat expressions never overflow the stack.
+        var tail = new Stack<BinaryNode>();
+        ExpressionNode current = this;
+        while (current is BinaryNode binary)
         {
-            case ExpressionTokenKind.AndAnd:
-                return ExpressionValues.ToBool(left.Evaluate(context)) && ExpressionValues.ToBool(right.Evaluate(context));
-            case ExpressionTokenKind.OrOr:
-                return ExpressionValues.ToBool(left.Evaluate(context)) || ExpressionValues.ToBool(right.Evaluate(context));
+            tail.Push(binary);
+            current = binary.Left;
         }
 
-        var l = left.Evaluate(context);
-        var r = right.Evaluate(context);
+        var acc = current.Evaluate(context);
+        while (tail.Count > 0)
+        {
+            var binary = tail.Pop();
+            acc = binary.EvaluateStep(acc, context);
+        }
 
+        return acc;
+    }
+
+    private object? EvaluateStep(object? leftValue, IExpressionContext context)
+        => Op switch
+        {
+            ExpressionTokenKind.AndAnd => ExpressionValues.ToBool(leftValue) && ExpressionValues.ToBool(Right.Evaluate(context)),
+            ExpressionTokenKind.OrOr => ExpressionValues.ToBool(leftValue) || ExpressionValues.ToBool(Right.Evaluate(context)),
+            ExpressionTokenKind.EqualEqual or ExpressionTokenKind.NotEqual
+                or ExpressionTokenKind.LessThan or ExpressionTokenKind.LessEqual
+                or ExpressionTokenKind.GreaterThan or ExpressionTokenKind.GreaterEqual =>
+                ApplyComparison(Op, leftValue, Right.Evaluate(context)),
+            _ => ApplyArithmetic(Op, leftValue, Right.Evaluate(context)),
+        };
+
+    private static object ApplyArithmetic(ExpressionTokenKind op, object? l, object? r)
+    {
         switch (op)
         {
             case ExpressionTokenKind.Plus:
@@ -98,22 +125,22 @@ internal sealed class BinaryNode(ExpressionTokenKind op, ExpressionNode left, Ex
 
                     return ExpressionValues.ToNumber(l) % divisor;
                 }
-            case ExpressionTokenKind.EqualEqual:
-                return ExpressionValues.AreEqual(l, r);
-            case ExpressionTokenKind.NotEqual:
-                return !ExpressionValues.AreEqual(l, r);
-            case ExpressionTokenKind.LessThan:
-                return ExpressionValues.TryCompare(l, r) < 0;
-            case ExpressionTokenKind.LessEqual:
-                return ExpressionValues.TryCompare(l, r) <= 0;
-            case ExpressionTokenKind.GreaterThan:
-                return ExpressionValues.TryCompare(l, r) > 0;
-            case ExpressionTokenKind.GreaterEqual:
-                return ExpressionValues.TryCompare(l, r) >= 0;
             default:
                 throw new ExpressionEvaluationException($"unsupported binary operator '{op}'");
         }
     }
+
+    private static bool ApplyComparison(ExpressionTokenKind op, object? l, object? r)
+        => op switch
+        {
+            ExpressionTokenKind.EqualEqual => ExpressionValues.AreEqual(l, r),
+            ExpressionTokenKind.NotEqual => !ExpressionValues.AreEqual(l, r),
+            ExpressionTokenKind.LessThan => ExpressionValues.TryCompare(l, r) < 0,
+            ExpressionTokenKind.LessEqual => ExpressionValues.TryCompare(l, r) <= 0,
+            ExpressionTokenKind.GreaterThan => ExpressionValues.TryCompare(l, r) > 0,
+            ExpressionTokenKind.GreaterEqual => ExpressionValues.TryCompare(l, r) >= 0,
+            _ => throw new ExpressionEvaluationException($"unsupported binary operator '{op}'"),
+        };
 }
 
 internal sealed class ConditionalNode(ExpressionNode condition, ExpressionNode whenTrue, ExpressionNode whenFalse) : ExpressionNode

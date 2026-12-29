@@ -19,6 +19,8 @@ internal enum ArgoRolloutPhase
     Degraded
 }
 
+internal sealed record ArgoRolloutContainer(string Name, string? Image, int Index = -1);
+
 internal sealed record ArgoRolloutState
 {
     public required string Name { get; init; }
@@ -38,6 +40,27 @@ internal sealed record ArgoRolloutState
     public string? StableRevisionHash { get; init; }
 
     public string? PodTemplateImage { get; init; }
+
+    public IReadOnlyList<ArgoRolloutContainer> Containers { get; init; } = [];
+
+    internal string? ResolveContainerImage(string containerName)
+        => Containers.Count > 0
+            ? Containers.FirstOrDefault(container =>
+                string.Equals(container.Name, containerName, StringComparison.Ordinal))?.Image
+            : PodTemplateImage;
+
+    internal int FindContainerIndex(string containerName)
+    {
+        for (var i = 0; i < Containers.Count; i++)
+        {
+            if (string.Equals(Containers[i].Name, containerName, StringComparison.Ordinal))
+            {
+                return Containers[i].Index >= 0 ? Containers[i].Index : i;
+            }
+        }
+
+        return -1;
+    }
 }
 
 internal interface IArgoRolloutsClient
@@ -70,7 +93,7 @@ internal sealed partial class ArgoRolloutsClient(
     KubernetesApiRequestFactory requestFactory,
     ILogger<ArgoRolloutsClient> logger) : IArgoRolloutsClient
 {
-    private const string StrategicMergePatchContentType = "application/strategic-merge-patch+json";
+    private const string JsonPatchContentType = "application/json-patch+json";
     private const string MergePatchContentType = "application/merge-patch+json";
 
     public async Task<ArgoRolloutState?> GetRolloutAsync(
@@ -118,13 +141,21 @@ internal sealed partial class ArgoRolloutsClient(
         ArgumentException.ThrowIfNullOrWhiteSpace(containerName);
         ArgumentException.ThrowIfNullOrWhiteSpace(image);
 
-        var patch = ArgoRolloutsPatchSerializer.SerializeSetImage(containerName, image);
+        var existing = await GetRolloutAsync(@namespace, name, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"Argo Rollout '{name}' was not found in namespace '{@namespace}'.");
+        var containerIndex = existing.FindContainerIndex(containerName);
+        if (containerIndex < 0)
+        {
+            throw new InvalidOperationException($"Container '{containerName}' was not found in Argo Rollout '{name}'.");
+        }
+
+        var patch = ArgoRolloutsPatchSerializer.SerializeSetImageJsonPatch(containerIndex, containerName, image);
         return await PatchRolloutAsync(
                 @namespace,
                 name,
                 BuildRolloutPath(@namespace, name),
                 patch,
-                StrategicMergePatchContentType,
+                JsonPatchContentType,
                 "set Rollout image",
                 cancellationToken)
             .ConfigureAwait(false);
@@ -256,29 +287,24 @@ internal static class ArgoRolloutsPatchSerializer
 {
     private static readonly JsonWriterOptions WriterOptions = new() { Indented = false };
 
-    public static byte[] SerializeSetImage(string containerName, string image)
+    public static byte[] SerializeSetImageJsonPatch(int containerIndex, string containerName, string image)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(containerIndex);
         using var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
         {
-            writer.WriteStartObject();
-            writer.WritePropertyName("spec");
-            writer.WriteStartObject();
-            writer.WritePropertyName("template");
-            writer.WriteStartObject();
-            writer.WritePropertyName("spec");
-            writer.WriteStartObject();
-            writer.WritePropertyName("containers");
             writer.WriteStartArray();
             writer.WriteStartObject();
-            writer.WriteString("name", containerName);
-            writer.WriteString("image", image);
+            writer.WriteString("op", "test");
+            writer.WriteString("path", $"/spec/template/spec/containers/{containerIndex}/name");
+            writer.WriteString("value", containerName);
+            writer.WriteEndObject();
+            writer.WriteStartObject();
+            writer.WriteString("op", "replace");
+            writer.WriteString("path", $"/spec/template/spec/containers/{containerIndex}/image");
+            writer.WriteString("value", image);
             writer.WriteEndObject();
             writer.WriteEndArray();
-            writer.WriteEndObject();
-            writer.WriteEndObject();
-            writer.WriteEndObject();
-            writer.WriteEndObject();
         }
 
         return buffer.ToArray();
@@ -394,7 +420,8 @@ internal static class ArgoRolloutsPatchSerializer
             canaryWeight = ParseCanaryWeight(status);
         }
 
-        var podTemplateImage = ParsePodTemplateImage(root);
+        var containers = ParseContainers(root);
+        var podTemplateImage = containers.FirstOrDefault(c => c.Image is not null)?.Image;
 
         return new ArgoRolloutState
         {
@@ -406,7 +433,8 @@ internal static class ArgoRolloutsPatchSerializer
             IsAborted = isAborted,
             CurrentPodHash = currentPodHash,
             StableRevisionHash = stableRevisionHash,
-            PodTemplateImage = podTemplateImage
+            PodTemplateImage = podTemplateImage,
+            Containers = containers
         };
     }
 
@@ -448,36 +476,53 @@ internal static class ArgoRolloutsPatchSerializer
         return null;
     }
 
-    private static string? ParsePodTemplateImage(JsonElement root)
+    private static ArgoRolloutContainer[] ParseContainers(JsonElement root)
     {
-        if (!root.TryGetProperty("spec", out var spec) || spec.ValueKind != JsonValueKind.Object)
+        if (FindContainersArray(root) is not { } containers)
+        {
+            return [];
+        }
+
+        var result = new List<ArgoRolloutContainer>();
+        var rawIndex = 0;
+        foreach (var container in containers.EnumerateArray())
+        {
+            if (ParseContainerEntry(container, rawIndex) is { } entry)
+            {
+                result.Add(entry);
+            }
+            rawIndex++;
+        }
+
+        return [.. result];
+    }
+
+    private static JsonElement? FindContainersArray(JsonElement root)
+        => root.TryGetProperty("spec", out var spec) && spec.ValueKind == JsonValueKind.Object
+            && spec.TryGetProperty("template", out var template) && template.ValueKind == JsonValueKind.Object
+            && template.TryGetProperty("spec", out var templateSpec) && templateSpec.ValueKind == JsonValueKind.Object
+            && templateSpec.TryGetProperty("containers", out var containers) && containers.ValueKind == JsonValueKind.Array
+            ? containers
+            : null;
+
+    private static ArgoRolloutContainer? ParseContainerEntry(JsonElement container, int rawIndex)
+    {
+        if (container.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
 
-        if (!spec.TryGetProperty("template", out var template) || template.ValueKind != JsonValueKind.Object)
+        var name = container.TryGetProperty("name", out var nameElement) && nameElement.ValueKind == JsonValueKind.String
+            ? nameElement.GetString()
+            : null;
+        if (string.IsNullOrEmpty(name))
         {
             return null;
         }
 
-        if (!template.TryGetProperty("spec", out var templateSpec) || templateSpec.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        if (!templateSpec.TryGetProperty("containers", out var containers) ||
-            containers.ValueKind != JsonValueKind.Array)
-        {
-            return null;
-        }
-
-        return containers.EnumerateArray()
-            .Select(container =>
-                container.ValueKind == JsonValueKind.Object &&
-                container.TryGetProperty("image", out var imageElement) &&
-                imageElement.ValueKind == JsonValueKind.String
-                    ? imageElement.GetString()
-                    : null)
-            .FirstOrDefault(image => image is not null);
+        var image = container.TryGetProperty("image", out var imageElement) && imageElement.ValueKind == JsonValueKind.String
+            ? imageElement.GetString()
+            : null;
+        return new ArgoRolloutContainer(name, image, rawIndex);
     }
 }

@@ -25,7 +25,11 @@ internal static class FieldExportEndpoints
             .HasApiVersion(1, 0)
             .WithTags("Admin", "FieldWorkflows")
             .RequireAdminAuthorization()
-            .RequirePlatformAdminAuthority();
+            .RequirePlatformAdminAuthority()
+            .AddEndpointFilter(static (invocationContext, next) =>
+                AdminDataReadAuthority.RequireEveryLayer(invocationContext.HttpContext) is { } denied
+                    ? ValueTask.FromResult<object?>(denied)
+                    : next(invocationContext));
 
         admin.MapPost("", HandleCreate)
             .WithName("CreateFieldExport")

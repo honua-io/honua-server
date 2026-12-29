@@ -3,6 +3,7 @@
 
 using Honua.Core.Configuration;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -70,26 +71,43 @@ internal static class ExportAdminEndpoints
     {
         var services = context.RequestServices;
         var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var tiles = services.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles;
-        var resolved = ExportCreateDefaults.Resolve(request, snapshot, new ExportZoomBounds(tiles.MinTileZoom, tiles.MaxTileZoom));
-        if (resolved.Problem is { } problem)
+        var sourcePlan = ExportCreateDefaults.ResolveSource(request, snapshot);
+        if (sourcePlan.Problem is { } sourceProblem)
         {
-            return Failure(problem, resolved.StatusCode);
+            return Failure(sourceProblem, sourcePlan.StatusCode);
         }
 
-        var accessError = await ExportAdminTenantAuthorization.AuthorizeCreateAsync(context, resolved.Source!, cancellationToken)
+        var accessError = await ExportAdminTenantAuthorization.AuthorizeCreateAsync(context, sourcePlan.Source!, cancellationToken)
             .ConfigureAwait(false);
         if (accessError is not null)
         {
             return accessError;
         }
 
-        var catalog = services.GetRequiredService<ExportCatalog>();
-        var claim = new ExportIdClaim(catalog, request, new ExportLayerOwnership(resolved.Source!, snapshot))
+        var tiles = services.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles;
+        var resolved = ExportCreateDefaults.FinalizePlan(
+            request,
+            new ExportCreateTarget(snapshot, sourcePlan.Source!, new ExportZoomBounds(tiles.MinTileZoom, tiles.MaxTileZoom)));
+        if (resolved.Problem is { } problem)
+        {
+            return Failure(problem, resolved.StatusCode);
+        }
+
+        return await ClaimAndSubmitCreateAsync(context, (request, snapshot, resolved), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> ClaimAndSubmitCreateAsync(
+        HttpContext context,
+        (ExportCreateRequest Request, MetadataV2GraphSnapshot Snapshot, ExportCreatePlan Resolved) plan,
+        CancellationToken cancellationToken)
+    {
+        var catalog = context.RequestServices.GetRequiredService<ExportCatalog>();
+        var claim = new ExportIdClaim(catalog, plan.Request, new ExportLayerOwnership(plan.Resolved.Source!, plan.Snapshot))
         {
             IsVisible = await ExportAdminTenantAuthorization.CreateVisibilityFilterAsync(context, cancellationToken).ConfigureAwait(false),
         };
-        resolved = await ClaimExportIdAsync(claim, resolved, cancellationToken).ConfigureAwait(false);
+        var resolved = await ClaimExportIdAsync(claim, plan.Resolved, cancellationToken).ConfigureAwait(false);
         if (resolved.Problem is { } claimProblem)
         {
             return Failure(claimProblem, resolved.StatusCode);

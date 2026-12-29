@@ -18,6 +18,7 @@ internal sealed class WorkflowEventTriggerBackgroundService(
     TimeProvider clock,
     ILogger<WorkflowEventTriggerBackgroundService> logger) : BackgroundService
 {
+    private const string EmptyObjectStoreBaselineMarker = "0000-01-01T00:00:00.0000000Z|";
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan TriggerClaimRetention = TimeSpan.FromHours(24);
 
@@ -157,15 +158,16 @@ internal sealed class WorkflowEventTriggerBackgroundService(
         }
 
         var newest = await objectStoreProbe.ProbeNewestAsync(config, cancellationToken).ConfigureAwait(false);
-        if (newest is not { } result)
-        {
-            // Empty store/prefix — nothing to fire.
-            return;
-        }
-
         var cursorMarker = await definitionStore
             .GetTriggerCursorAsync(definition.WorkflowId, WorkflowTriggerCursors.ObjectStoreCursorKind, cancellationToken)
             .ConfigureAwait(false);
+
+        if (newest is not { } result)
+        {
+            await SeedEmptyStoreBaselineIfMissingAsync(definition.WorkflowId, cursorMarker, cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
 
         // First observation seeds the cursor without firing so an already-present backlog of objects
         // does not stampede a run on first deployment. Only objects that land after the seed fire.
@@ -204,6 +206,18 @@ internal sealed class WorkflowEventTriggerBackgroundService(
             OrchestrationLog.ObjectStoreTriggerFired(logger, definition.WorkflowId, result.Key);
         }
     }
+
+    private Task SeedEmptyStoreBaselineIfMissingAsync(
+        string workflowId,
+        string? cursorMarker,
+        CancellationToken cancellationToken)
+        => cursorMarker is null
+            ? definitionStore.SetTriggerCursorAsync(
+                workflowId,
+                WorkflowTriggerCursors.ObjectStoreCursorKind,
+                EmptyObjectStoreBaselineMarker,
+                cancellationToken)
+            : Task.CompletedTask;
 
     private async Task<bool> FireAsync(
         WorkflowDefinition definition,
