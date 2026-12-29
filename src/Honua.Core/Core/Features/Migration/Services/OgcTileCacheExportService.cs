@@ -153,8 +153,7 @@ public sealed partial class OgcTileCacheExportService
                     continue;
                 }
 
-                var layerResource = inventory.Resources.FirstOrDefault(resource =>
-                    string.Equals(resource.Id, layerEntry.SourceId, StringComparison.Ordinal));
+                var layerResource = ResolveLayerResource(inventory, layerEntry);
                 if (layerResource == null)
                 {
                     continue;
@@ -631,6 +630,16 @@ public sealed partial class OgcTileCacheExportService
         var builder = new UriBuilder(serviceUri) { Query = query };
         return builder.Uri;
     }
+
+    private static MigrationInventoryResource? ResolveLayerResource(
+        MigrationSourceInventoryArtifact inventory,
+        MigrationManifestPlanEntry layerEntry)
+        => inventory.Resources.FirstOrDefault(resource =>
+               string.Equals(resource.Id, layerEntry.SourceId, StringComparison.Ordinal) &&
+               (string.IsNullOrWhiteSpace(layerEntry.Name) ||
+                string.Equals(resource.Name, layerEntry.Name, StringComparison.Ordinal)))
+           ?? inventory.Resources.FirstOrDefault(resource =>
+               string.Equals(resource.Id, layerEntry.SourceId, StringComparison.Ordinal));
 
     private static IReadOnlySet<string>? ToOrdinalSet(string[]? values)
     {
