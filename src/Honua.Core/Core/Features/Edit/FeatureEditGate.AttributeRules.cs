@@ -97,7 +97,11 @@ public static partial class FeatureEditGate
         var effectiveSubtypeDomainFields = subtypeIsReplaced || IsStoredSubtypeHidden(resource, row, result)
             ? FrozenSet<string>.Empty
             : subtypeDomainFields;
-        var options = new AttributeValidationOptions { SubtypeDomainFields = effectiveSubtypeDomainFields };
+        var options = new AttributeValidationOptions
+        {
+            SubtypeDomainFields = effectiveSubtypeDomainFields,
+            Coercion = ExactValueCoercion.CanonicalText,
+        };
         var calculated = result.CalculatedFields
             .Where(field => trackingFields is null || !trackingFields.Contains(field))
             .Distinct(StringComparer.OrdinalIgnoreCase)

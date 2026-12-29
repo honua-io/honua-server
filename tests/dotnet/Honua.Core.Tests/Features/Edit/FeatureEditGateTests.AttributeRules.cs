@@ -279,6 +279,64 @@ public sealed partial class FeatureEditGateTests
             .Should().Contain(error => error.Contains("cannot target the global ID field", StringComparison.Ordinal));
     }
 
+    [UnitTest]
+    public void AttributeRules_DecimalCalculation_CoercesNumericResultToCanonicalText()
+    {
+        var resource = DecimalCalculationResource("$feature.price * $feature.qty");
+        var feature = Feature.Create(
+            0,
+            null,
+            ImmutableDictionary<string, object?>.Empty
+                .Add("price", 12.5d)
+                .Add("qty", 3));
+        var batch = FeatureEditBatch.Create(creates: [feature]);
+
+        var prepared = FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(resource, Scope, batch));
+
+        prepared.Rejections.Should().BeEmpty();
+        prepared.Batch.Creates.Should().ContainSingle()
+            .Which.Attributes["total"].Should().Be("37.5");
+    }
+
+    [UnitTheory]
+    [InlineData("return 1234567.89;")]
+    [InlineData("return 1.234;")]
+    public void AttributeRules_DecimalCalculationExceedingPrecisionOrScale_RejectsRow(string expression)
+    {
+        var resource = DecimalCalculationResource(expression);
+        var feature = Feature.Create(0, null, ImmutableDictionary<string, object?>.Empty);
+        var batch = FeatureEditBatch.Create(creates: [feature]);
+
+        var prepared = FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(resource, Scope, batch));
+
+        prepared.Rejections.Should().ContainSingle()
+            .Which.Message.Should().Contain("precision or scale");
+    }
+
+    private static MetadataV2Object DecimalCalculationResource(string expression)
+        => Rules(CalculateSize() with
+        {
+            Name = "total",
+            FieldName = "total",
+            ScriptExpression = expression,
+        }) with
+        {
+            SchemaFields =
+            [
+                new() { Name = "price", Type = MetadataV2FieldType.Double, Nullable = true },
+                new() { Name = "qty", Type = MetadataV2FieldType.Integer, Nullable = true },
+                new()
+                {
+                    Name = "total",
+                    Type = MetadataV2FieldType.Decimal,
+                    Precision = 8,
+                    Scale = 2,
+                    Nullable = false,
+                },
+            ],
+            ContingentValueGroups = [],
+        };
+
     private static MetadataV2AttributeRule CalculateSize() => new()
     {
         Name = "size",
