@@ -351,6 +351,55 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
         }
     }
 
+    [Fact]
+    public async Task ImportLayerAsync_EmptyPointGeometries_DoNotTriggerGeometryUnconvertedBlockingDifference()
+    {
+        var schemaName = await _fixture.CreateIsolatedSchemaAsync("EmptyPointFidelity");
+        var logger = new RecordingImportLogger();
+        _serviceLogger = logger;
+        var handler = new AttachmentFeatureServerHandler
+        {
+            HasAttachments = false,
+            FeatureCount = 3,
+            FeaturesJson = """
+                {"features":[
+                  {"attributes":{"OBJECTID":1,"Name":"Valid"},"geometry":{"x":-157.1,"y":21.3}},
+                  {"attributes":{"OBJECTID":2,"Name":"NaNPoint"},"geometry":{"x":"NaN","y":"NaN"}},
+                  {"attributes":{"OBJECTID":3,"Name":"NullPoint"},"geometry":{"x":null,"y":null}}
+                ],"exceededTransferLimit":false,"spatialReference":{"wkid":4326}}
+                """
+        };
+        var service = CreateService(handler, new RecordingAttachmentStore(), new StubLayerPublishingService(42), targetSchema: schemaName);
+
+        try
+        {
+            var result = await service.ImportLayerAsync(new GeoservicesImportRequest
+            {
+                ServiceUrl = "https://example.com/arcgis/rest/services/Inspections/FeatureServer",
+                LayerId = 0,
+                TableName = "empty_points_tbl",
+                TargetSchema = schemaName,
+                TargetSrid = 4326,
+                BatchSize = 10,
+                RequestTimeoutSeconds = 5,
+                MaxRetries = 0,
+                AutoPublish = false,
+                ImportAttachments = false
+            });
+
+            result.Success.Should().BeTrue();
+            result.NeedsReview.Should().BeFalse();
+            result.FeatureCount.Should().Be(3);
+            result.FidelityDifferences.Should().NotContain(d => d.Code == MigrationFidelityDifferenceCodes.GeometryUnconverted);
+            logger.Entries.Should().NotContain(e => e.EventId.Id == 7830);
+        }
+        finally
+        {
+            _serviceLogger = NullLogger<GeoservicesImportService>.Instance;
+            await _fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private GeoservicesImportService CreateService(
         HttpMessageHandler handler,
         IAttachmentStore attachmentStore,

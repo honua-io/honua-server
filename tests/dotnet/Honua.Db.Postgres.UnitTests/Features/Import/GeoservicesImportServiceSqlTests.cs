@@ -445,6 +445,60 @@ public sealed class GeoservicesImportServiceSqlTests
             .And.Contain("SQLSTATE 22003");
     }
 
+    [Theory]
+    [InlineData("""{"x":"NaN","y":"NaN"}""", false)]
+    [InlineData("""{"x":null,"y":null}""", false)]
+    [InlineData("""{"x":"NaN","y":"NaN","z":"NaN"}""", true)]
+    [InlineData("""{"x":null,"y":null,"z":null}""", true)]
+    public void SetFeatureParameters_EmptyPointPayload_TreatsGeometryAsAbsentWithoutConversionLoss(
+        string geometryJson,
+        bool layerHasZ)
+    {
+        var logger = new RecordingServiceLogger();
+        var layer = new GeoservicesLayerInfo
+        {
+            Id = 11,
+            Name = "EmptyPoints",
+            GeometryType = "esriGeometryPoint",
+            HasZ = layerHasZ,
+            Fields = [new GeoservicesFieldInfo { Name = "OBJECTID", Type = "esriFieldTypeOID" }]
+        };
+        using var geomDoc = JsonDocument.Parse(geometryJson);
+        var feature = new GeoServicesSourceFeature { Geometry = geomDoc.RootElement };
+
+        var outcome = InvokeSetFeatureParameters(logger, layer, feature);
+
+        outcome.GeometryAbsent.Should().BeTrue();
+        outcome.GeometryUnconverted.Should().BeFalse();
+        outcome.HigherDimension.Should().BeFalse();
+        outcome.GeomParam.Should().Be(DBNull.Value);
+        logger.Entries.Should().NotContain(entry => entry.EventId.Id == 7830);
+    }
+
+    [Theory]
+    [InlineData("""{}""")]
+    [InlineData("""{"x":"NaN","y":10}""")]
+    public void SetFeatureParameters_MalformedGeometryPayload_StillRecordsGeometryUnconverted(string geometryJson)
+    {
+        var logger = new RecordingServiceLogger();
+        var layer = new GeoservicesLayerInfo
+        {
+            Id = 12,
+            Name = "MalformedPoints",
+            GeometryType = "esriGeometryPoint",
+            Fields = [new GeoservicesFieldInfo { Name = "OBJECTID", Type = "esriFieldTypeOID" }]
+        };
+        using var geomDoc = JsonDocument.Parse(geometryJson);
+        var feature = new GeoServicesSourceFeature { Geometry = geomDoc.RootElement };
+
+        var outcome = InvokeSetFeatureParameters(logger, layer, feature);
+
+        outcome.GeometryAbsent.Should().BeFalse();
+        outcome.GeometryUnconverted.Should().BeTrue();
+        outcome.GeomParam.Should().Be(DBNull.Value);
+        logger.Entries.Should().Contain(entry => entry.EventId.Id == 7830);
+    }
+
     private static (bool GeometryAbsent, bool GeometryUnconverted, bool HigherDimension, object? GeomParam) InvokeSetFeatureParameters(
         ILogger<GeoservicesImportService> logger,
         GeoservicesLayerInfo layer,

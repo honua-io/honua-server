@@ -318,7 +318,7 @@ internal sealed partial class GeoservicesImportService
             return (false, false, false);
         }
 
-        if (!feature.Geometry.HasValue)
+        if (!feature.Geometry.HasValue || IsEmptyPointGeometry(feature.Geometry.Value))
         {
             cmd.Parameters["geom"].Value = DBNull.Value;
             return (true, false, false);

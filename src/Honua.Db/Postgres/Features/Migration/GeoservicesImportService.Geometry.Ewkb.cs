@@ -63,6 +63,13 @@ internal sealed partial class GeoservicesImportService
         }
     }
 
+    internal static bool IsEmptyPointGeometry(JsonElement geometry)
+        => geometry.ValueKind == JsonValueKind.Object
+           && geometry.TryGetProperty("x", out var x)
+           && geometry.TryGetProperty("y", out var y)
+           && TryReadNaNOrNull(x)
+           && TryReadNaNOrNull(y);
+
     private static NtsGeometry? ReadShape(
         JsonElement geometry,
         GeometryFactory factory,
@@ -70,7 +77,9 @@ internal sealed partial class GeoservicesImportService
     {
         if (geometry.TryGetProperty("x", out _) && geometry.TryGetProperty("y", out _))
         {
-            return factory.CreatePoint(BuildPointCoordinate(geometry, dimensions));
+            return IsEmptyPointGeometry(geometry)
+                ? null
+                : factory.CreatePoint(BuildPointCoordinate(geometry, dimensions));
         }
 
         var hasRings = geometry.TryGetProperty("rings", out var rings);
