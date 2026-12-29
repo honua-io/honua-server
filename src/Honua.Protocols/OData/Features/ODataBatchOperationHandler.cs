@@ -128,8 +128,8 @@ internal sealed partial class ODataBatchOperationHandler(
             {
                 var boundary = $"batchresponse_{Guid.NewGuid():N}";
                 var payload = new ODataMultipartBatchResponseWriter(ODataProtocolHeaders.GetResponseVersion(context))
-                    .Write(response, boundary);
-                return Results.Text(payload, $"multipart/mixed;boundary={boundary}");
+                    .WriteBytes(response, boundary);
+                return Results.Bytes(payload, $"multipart/mixed;boundary={boundary}");
             }
 
             return Results.Json(response, ODataJsonContext.Default.ODataBatchResponse,
