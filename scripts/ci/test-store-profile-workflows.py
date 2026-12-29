@@ -555,7 +555,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         jobs = workflow('store-image-size.yml')['jobs']
         self.assertNotIn('measure-arm64', jobs, 'ARM64 measurement must reuse the parameterized measure matrix')
         job = jobs['measure']
-        self.assertEqual(job['continue-on-error'], "${{ matrix.compilation == 'aot' && matrix.arch != 'arm64' }}")
+        self.assertNotIn('continue-on-error', job)
         self.assertIn('matrix.arch', job['env']['IMAGE'])
         arm64_leg = next(
             row for row in job['strategy']['matrix']['include']
@@ -569,6 +569,16 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertEqual(build['with']['platforms'], '${{ matrix.platform }}')
         smoke = next(step for step in job['steps'] if step.get('name') == 'Smoke import format support and rendering')
         self.assertIn('smoke-serving-formats.sh "$IMAGE"', smoke['run'])
+
+    def test_store_measurement_does_not_mask_amd64_aot_failures(self):
+        job = workflow('store-image-size.yml')['jobs']['measure']
+        amd64_aot_leg = next(
+            row for row in job['strategy']['matrix']['include']
+            if row.get('arch') == 'amd64' and row.get('compilation') == 'aot'
+        )
+        self.assertEqual(amd64_aot_leg['profile'], 'postgis')
+        self.assertEqual(amd64_aot_leg['dockerfile'], 'docker/Dockerfile.aot')
+        self.assertNotIn('continue-on-error', job)
 
     def test_nightly_jit_tag_mapping_uses_existing_architecture_tags(self):
         job = workflow('nightly-container-build.yml')['jobs']['manifest-jit']
