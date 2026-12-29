@@ -334,9 +334,12 @@ internal sealed partial class PostgresRasterStore
         return backfilled.Count == 0 ? persisted : UnionRangesByBand(persisted.Concat(backfilled));
     }
 
+    internal const string AggregatePixelTypeSql =
+        "COALESCE(MAX(CASE WHEN UPPER(rd.pixel_type) IN ('32BF', '64BF') THEN rd.pixel_type END), MAX(rd.pixel_type))";
+
     private string ReadPersistedLayerRangeSql() => $"""
         SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value), NULL::double precision, NULL::double precision,
-               NULL::bigint, NULL::bigint
+               NULL::bigint, NULL::bigint, {AggregatePixelTypeSql}
         FROM {_rasterStatisticsTable} rs
         INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
         WHERE rd.layer_id = @layerId
@@ -398,8 +401,7 @@ internal sealed partial class PostgresRasterStore
 
     private string ReadPersistedSourceRangeSql() => $"""
         SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value), NULL::double precision, NULL::double precision,
-               NULL::bigint, NULL::bigint,
-               COALESCE(MAX(CASE WHEN UPPER(rd.pixel_type) IN ('32BF', '64BF') THEN rd.pixel_type END), MAX(rd.pixel_type))
+               NULL::bigint, NULL::bigint, {AggregatePixelTypeSql}
         FROM {_rasterStatisticsTable} rs
         INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
         WHERE rd.layer_id = @layerId

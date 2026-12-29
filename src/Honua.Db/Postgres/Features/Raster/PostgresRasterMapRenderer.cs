@@ -161,7 +161,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
         };
 
     private string ReadDisplayStretchBoundsSql() => $"""
-        SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value)
+        SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value), {PostgresRasterStore.AggregatePixelTypeSql}
         FROM {_rasterStatisticsTable} rs
         INNER JOIN {_tables.RasterData} rd ON rd.id = rs.raster_data_id
         WHERE rd.layer_id = ANY(@layerIds)
@@ -186,7 +186,13 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
             {
                 if (!reader.IsDBNull(1) && !reader.IsDBNull(2))
                 {
-                    stats.Add(new RasterStatistics { Band = reader.GetInt32(0), MinValue = reader.GetDouble(1), MaxValue = reader.GetDouble(2) });
+                    stats.Add(new RasterStatistics
+                    {
+                        Band = reader.GetInt32(0),
+                        MinValue = reader.GetDouble(1),
+                        MaxValue = reader.GetDouble(2),
+                        PixelType = reader.FieldCount > 3 && !reader.IsDBNull(3) ? reader.GetString(3) : null
+                    });
                 }
             }
 
