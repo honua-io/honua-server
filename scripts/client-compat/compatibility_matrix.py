@@ -49,13 +49,20 @@ def gh(*args: str) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
 
 
+def run_artifacts(run_id: int) -> list[dict]:
+    pages = json.loads(gh("api", "--paginate", "--slurp",
+                          f"repos/{REPOSITORY}/actions/runs/{run_id}/artifacts?per_page=100"))
+    if not isinstance(pages, list):
+        raise ValueError(f"artifact catalog for run {run_id} must be a list of pages")
+    return [artifact for page in pages for artifact in page["artifacts"]]
+
+
 def newest_run(source: dict) -> dict | None:
     runs = json.loads(gh("run", "list", "-R", REPOSITORY, "-w", source["workflow"], "-b", "trunk", "-L", "60",
                          "--json", "databaseId,displayTitle,status,headSha,createdAt,url"))
     for run in runs:
         if run["status"] == "completed" and run["displayTitle"].startswith(source["runTitlePrefix"]):
-            artifacts = json.loads(gh("api", f"repos/{REPOSITORY}/actions/runs/{run['databaseId']}/artifacts?per_page=100"))
-            names = [a["name"] for a in artifacts["artifacts"]
+            names = [a["name"] for a in run_artifacts(run["databaseId"])
                      if source["artifactPattern"] in a["name"] and not a["expired"]]
             if names:
                 return {**run, "artifacts": sorted(names)}
