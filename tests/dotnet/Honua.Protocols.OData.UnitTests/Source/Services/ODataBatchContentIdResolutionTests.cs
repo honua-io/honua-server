@@ -165,6 +165,90 @@ public sealed class ODataBatchContentIdResolutionTests
         published.Should().Contain(evt => evt.Operation == "delete" && evt.LayerId == 1 && evt.ObjectId == 7, body);
     }
 
+    [UnitTest]
+    public async Task HandleBatchRequestAsync_AtomicContentIdPatch_PreservesOmittedCreateAttributes()
+    {
+        var capturedBatches = new List<FeatureEditBatch>();
+        var (provider, operationHandler) = CreateAtomicContentIdHarness(capturedBatches);
+        await using var _ = provider;
+
+        const string batchJson = """
+            {"requests":[
+              {"id":"c1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","body":{"name":"Alice","code":"A1"}},
+              {"id":"u1","atomicityGroup":"g1","method":"PATCH","url":"$c1","body":{"name":"Bob"}}
+            ]}
+            """;
+        var context = CreateBatchHttpContext(provider, batchJson);
+
+        var result = await operationHandler.HandleBatchRequestAsync(context, CancellationToken.None);
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, body);
+        using var doc = JsonDocument.Parse(body);
+        var responses = doc.RootElement.GetProperty("responses").EnumerateArray().ToList();
+        responses.Should().ContainSingle(r => r.GetProperty("id").GetString() == "c1" && r.GetProperty("status").GetInt32() == 201, body);
+        responses.Should().ContainSingle(r => r.GetProperty("id").GetString() == "u1" && r.GetProperty("status").GetInt32() == 204, body);
+
+        var created = capturedBatches.Should().ContainSingle().Subject.Creates.Should().ContainSingle().Subject;
+        created.Attributes.Should().ContainKey("name").WhoseValue.Should().Be("Bob");
+        created.Attributes.Should().ContainKey("code").WhoseValue.Should().Be("A1");
+    }
+
+    private static (ServiceProvider Provider, ODataBatchOperationHandler Handler) CreateAtomicContentIdHarness(
+        List<FeatureEditBatch> capturedBatches)
+    {
+        var graphProvider = new TestMetadataV2GraphBuilder()
+            .AddResource("res-1", "cities", MetadataV2ObjectType.FeatureDataset,
+                fields:
+                [
+                    new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+                    new MetadataV2Field { Name = "code", Type = MetadataV2FieldType.String }
+                ])
+            .AddStorageBinding("bind-1", "res-1", "honua.features", storageLayerId: 1)
+            .AddService("svc-1", "test", protocols: [ServiceProtocols.OData])
+            .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 1, storageBindingId: "bind-1", isPrimary: true)
+            .BuildProvider();
+
+        var writer = new SequentialFeatureWriter(
+            capturedBatches,
+            FeatureEditResult.Success(1, 0, 0, [7], [EditOperationResult.Success(7)]));
+        var reader = Substitute.For<IFeatureReader, IManagedFeatureWriteSupport>();
+        ((IManagedFeatureWriteSupport)reader).SupportsManagedWritesAsync(default, default).ReturnsForAnyArgs(true);
+        var publisher = Substitute.For<IFeatureChangeEventPublisher>();
+        publisher.PublishAsync(Arg.Any<FeatureChangeEventRequest>(), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+
+        return CreateBatchHarness(new TestHarnessDependencies
+        {
+            GraphProvider = graphProvider,
+            Reader = reader,
+            Writer = writer,
+            Publisher = publisher
+        });
+    }
+
+    private static (ServiceProvider Provider, ODataBatchOperationHandler Handler) CreateBatchHarness(
+        TestHarnessDependencies harness)
+    {
+        var provider = BuildODataServiceProvider(harness);
+        var deps = new ODataBatchDependencies(
+            harness.Reader,
+            harness.Writer,
+            Substitute.For<IGeometryService>(),
+            new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
+            Substitute.For<ICrsRegistry>(),
+            new EditLimits(),
+            new ODataValidationService(
+                new CommonQueryValidator(Options.Create(new LimitsOptions())),
+                Options.Create(new ODataOptions())),
+            new ETagService(),
+            new ODataEditParameterAdapter(NullLogger<ODataEditParameterAdapter>.Instance),
+            new EditProcessor(NullLogger<EditProcessor>.Instance),
+            new FeatureMutationEventService(harness.Publisher));
+        return (provider, new ODataBatchOperationHandler(deps, NullLogger<ODataBatchOperationHandler>.Instance));
+    }
+
     private static (ServiceProvider Provider, ODataBatchOperationHandler Handler) CreateDependentDeleteHarness(
         List<FeatureChangeEventRequest> published)
     {
@@ -188,28 +272,13 @@ public sealed class ODataBatchContentIdResolutionTests
         publisher.PublishAsync(Arg.Do<FeatureChangeEventRequest>(published.Add), Arg.Any<CancellationToken>())
             .Returns(Task.CompletedTask);
 
-        var provider = BuildODataServiceProvider(new TestHarnessDependencies
+        return CreateBatchHarness(new TestHarnessDependencies
         {
             GraphProvider = graphProvider,
             Reader = reader,
             Writer = writer,
             Publisher = publisher
         });
-        var deps = new ODataBatchDependencies(
-            reader,
-            writer,
-            Substitute.For<IGeometryService>(),
-            new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
-            Substitute.For<ICrsRegistry>(),
-            new EditLimits(),
-            new ODataValidationService(
-                new CommonQueryValidator(Options.Create(new LimitsOptions())),
-                Options.Create(new ODataOptions())),
-            new ETagService(),
-            new ODataEditParameterAdapter(NullLogger<ODataEditParameterAdapter>.Instance),
-            new EditProcessor(NullLogger<EditProcessor>.Instance),
-            new FeatureMutationEventService(publisher));
-        return (provider, new ODataBatchOperationHandler(deps, NullLogger<ODataBatchOperationHandler>.Instance));
     }
 
     private sealed class TestHarnessDependencies
@@ -288,9 +357,20 @@ public sealed class ODataBatchContentIdResolutionTests
         return context;
     }
 
-    private sealed class SequentialFeatureWriter(params FeatureEditResult[] results) : IFeatureWriter
+    private sealed class SequentialFeatureWriter : IFeatureWriter
     {
+        private readonly FeatureEditResult[] _results;
+        private readonly List<FeatureEditBatch>? _capturedBatches;
         private int _index;
+
+        public SequentialFeatureWriter(params FeatureEditResult[] results)
+            => _results = results;
+
+        public SequentialFeatureWriter(List<FeatureEditBatch> capturedBatches, params FeatureEditResult[] results)
+        {
+            _capturedBatches = capturedBatches;
+            _results = results;
+        }
 
         public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
@@ -299,6 +379,9 @@ public sealed class ODataBatchContentIdResolutionTests
         public Task<bool> DeleteAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default)
-            => Task.FromResult(results[_index++]);
+        {
+            _capturedBatches?.Add(editBatch);
+            return Task.FromResult(_results[_index++]);
+        }
     }
 }
