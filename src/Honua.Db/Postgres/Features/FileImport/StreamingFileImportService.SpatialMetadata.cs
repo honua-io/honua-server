@@ -304,15 +304,8 @@ internal sealed partial class StreamingFileImportService
         // The import lock does not stop other writers. This table lock waits for them, so the check below sees their rows.
         await ImportTableOwnership.AssertExistingOwnedAsync(connection, target.Schema, target.Table, cancellationToken);
         var qualified = $"{SqlIdentifier.QuoteIdentifier(target.Schema)}.{SqlIdentifier.QuoteIdentifier(target.Table)}";
-        await using (var hasRows = new NpgsqlCommand($"SELECT EXISTS (SELECT 1 FROM {qualified} LIMIT 1)", connection, transaction))
-        {
-            if (await hasRows.ExecuteScalarAsync(cancellationToken) is true)
-            {
-                return false;
-            }
-        }
-
-        if (!await TryDropWithoutDependentsAsync(transaction, qualified, cancellationToken))
+        if (await HasRowsAsync(transaction, qualified, cancellationToken)
+            || !await TryDropWithoutDependentsAsync(transaction, qualified, cancellationToken))
         {
             return false;
         }
@@ -320,6 +313,14 @@ internal sealed partial class StreamingFileImportService
         await ImportedDatasetSpatialMetadata.DeleteAsync(
             transaction, (_schemaConfiguration.MetadataSchema, target.Schema, target.Table), cancellationToken);
         return true;
+    }
+
+    private static async Task<bool> HasRowsAsync(
+        NpgsqlTransaction transaction, string qualifiedTable, CancellationToken cancellationToken)
+    {
+        await using var hasRows = new NpgsqlCommand(
+            $"SELECT EXISTS (SELECT 1 FROM {qualifiedTable} LIMIT 1)", transaction.Connection, transaction);
+        return await hasRows.ExecuteScalarAsync(cancellationToken) is true;
     }
 
     private static async Task<bool> TryDropWithoutDependentsAsync(
