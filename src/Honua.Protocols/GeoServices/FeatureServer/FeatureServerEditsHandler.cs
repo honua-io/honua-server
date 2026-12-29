@@ -387,7 +387,10 @@ internal sealed partial class FeatureServerEditsHandler(
                     .ConfigureAwait(false);
                 if (editContext.HasValidationErrors && request.RollbackOnFailure)
                 {
-                    return CreateRollbackResponse(editContext, serviceId, layerId);
+                    var rollbackResponse = BuildRollbackResponse(editContext);
+                    RecordApplyEditsCompletion(new ApplyEditsCompletion(scope, serviceId, layerId, rollbackResponse, FeatureCount: 0));
+                    return Results.Json(rollbackResponse, FeatureServerJsonContext.Default.ApplyEditsResponse,
+                        contentType: "application/json");
                 }
 
                 editResult = await handler.ExecuteEdits(
@@ -446,13 +449,12 @@ internal sealed partial class FeatureServerEditsHandler(
 
             // Build and return final response
             var featureCount = editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount;
-            scope.SetSuccess(featureCount);
             // The edit moment travels with the response that is recorded for the key, so a replayed
             // retry reports when the edits were originally applied. The endpoint emits it only when
             // returnEditMoment=true.
             var finalResponse = BuildFinalResponse(editContext, editResult);
             finalResponse.EditMoment = editContext.EditMoment ?? CurrentEditMoment(httpContext);
-            FeatureServerLog.ApplyEditsCompleted(_logger, serviceId, layerId, finalResponse.Success);
+            RecordApplyEditsCompletion(new ApplyEditsCompletion(scope, serviceId, layerId, finalResponse, featureCount));
 
             // Record the response for at-most-once replay only when the edit actually committed
             // rows. A fully-failed/no-op request is intentionally not recorded so a genuine retry is
@@ -1342,7 +1344,7 @@ internal sealed partial class FeatureServerEditsHandler(
         return result;
     }
 
-    private IResult CreateRollbackResponse(EditOperationContext context, string serviceId, int layerId)
+    private static ApplyEditsResponse BuildRollbackResponse(EditOperationContext context)
     {
         var rollbackError = new EditError
         {
@@ -1357,18 +1359,13 @@ internal sealed partial class FeatureServerEditsHandler(
         ApplyRollbackResults(context.DeleteResults, context.DeleteIndexes, context.DeleteResponseObjectIds, rollbackError);
         FeatureServerGlobalIdEdits.ApplyResponseGlobalIds(context.DeleteResults, context.DeleteIndexes, context.DeleteResponseGlobalIds);
 
-        var response = new ApplyEditsResponse
+        return new ApplyEditsResponse
         {
             AddResults = FinalizeResults(context.AddResults) ?? [],
             UpdateResults = FinalizeResults(context.UpdateResults) ?? [],
             DeleteResults = FinalizeResults(context.DeleteResults) ?? [],
             Success = false
         };
-
-        FeatureServerLog.ApplyEditsCompleted(_logger, serviceId, layerId, false);
-
-        return Results.Json(response, FeatureServerJsonContext.Default.ApplyEditsResponse,
-            contentType: "application/json");
     }
 
     private static ApplyEditsResponse BuildFinalResponse(EditOperationContext context, FeatureEditResult editResult)
@@ -1389,82 +1386,6 @@ internal sealed partial class FeatureServerEditsHandler(
             DeleteResults = finalDeleteResults,
             Success = allSuccess
         };
-    }
-
-    private async Task PublishFeatureChangeEventsAsync(
-        string serviceId,
-        int layerId,
-        EditOperationContext context,
-        CancellationToken cancellationToken)
-    {
-        var requestId = _httpContextAccessor.HttpContext?.TraceIdentifier ?? "unknown";
-
-        for (var i = 0; i < context.CreateFeatures.Count; i++)
-        {
-            var resultIndex = context.CreateIndexes[i];
-            var result = context.AddResults?[resultIndex];
-            if (result is not { Success: true, ObjectId: { } objectId })
-            {
-                continue;
-            }
-
-            var eventObjectId = context.CreateEventObjectIds.Count > i
-                ? context.CreateEventObjectIds[i] ?? objectId
-                : objectId;
-            await _mutationEventService.PublishAsync(
-                _httpContextAccessor.HttpContext!,
-                layerId,
-                eventObjectId,
-                "create",
-                HonuaTelemetry.Protocols.FeatureServer,
-                cancellationToken,
-                mutationFeature: context.CreateFeatures[i],
-                serviceId: serviceId,
-                requestId: requestId).ConfigureAwait(false);
-        }
-
-        for (var i = 0; i < context.UpdateFeatures.Count; i++)
-        {
-            var resultIndex = context.UpdateIndexes[i];
-            var result = context.UpdateResults?[resultIndex];
-            if (result is not { Success: true })
-            {
-                continue;
-            }
-
-            await _mutationEventService.PublishAsync(
-                _httpContextAccessor.HttpContext!,
-                layerId,
-                context.UpdateFeatures[i].Id,
-                "update",
-                HonuaTelemetry.Protocols.FeatureServer,
-                cancellationToken,
-                mutationFeature: context.UpdateFeatures[i],
-                serviceId: serviceId,
-                requestId: requestId).ConfigureAwait(false);
-        }
-
-        for (var i = 0; i < context.DeleteIndexes.Count; i++)
-        {
-            var resultIndex = context.DeleteIndexes[i];
-            var result = context.DeleteResults?[resultIndex];
-            if (result is not { Success: true })
-            {
-                continue;
-            }
-
-            var deleteFeature = context.DeleteFeatures.Count > i ? context.DeleteFeatures[i] : null;
-            await _mutationEventService.PublishAsync(
-                _httpContextAccessor.HttpContext!,
-                layerId,
-                context.DeleteIds[i],
-                "delete",
-                HonuaTelemetry.Protocols.FeatureServer,
-                cancellationToken,
-                mutationFeature: deleteFeature,
-                serviceId: serviceId,
-                requestId: requestId).ConfigureAwait(false);
-        }
     }
 
     private async Task ApplyPluginEditPipelineAsync(
@@ -2907,8 +2828,10 @@ internal sealed partial class FeatureServerEditsHandler(
         postCommitCts.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
+            var eventTarget = new PostCommitEventTarget(
+                serviceId, layerId, resource.ReadSrid(), _httpContextAccessor.HttpContext?.TraceIdentifier ?? "unknown");
             await _mutationEventService.InvalidateLayerAsync(serviceId, layerId, postCommitCts.Token);
-            await PublishFeatureChangeEventsAsync(serviceId, layerId, context, postCommitCts.Token);
+            await PublishFeatureChangeEventsAsync(eventTarget, context, postCommitCts.Token);
             await RunPluginAfterHooksAsync(serviceId, layerId, resource, context, postCommitCts.Token)
                 .ConfigureAwait(false);
         }
