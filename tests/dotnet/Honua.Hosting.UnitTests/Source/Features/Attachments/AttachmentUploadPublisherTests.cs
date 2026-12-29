@@ -48,13 +48,17 @@ public sealed class AttachmentUploadPublisherTests
     [UnitTest]
     public async Task PublishAsync_ExistingContentTooLarge_StopsAfterExpectedLength()
     {
-        var (publisher, session, cloud, _) = Create("field note"u8.ToArray());
+        var expectedBytes = "field note"u8.ToArray();
+        var (publisher, session, cloud, _) = Create(expectedBytes);
+        var stream = new CountingReadStream(new byte[100000]);
         cloud.DownloadAsync(AttachmentUploadObjectKey.ForSession(session.SessionId), default)
-            .Returns(Task.FromResult<Stream?>(new MemoryStream(new byte[100000])));
+            .Returns(Task.FromResult<Stream?>(stream));
 
         var action = () => publisher.PublishAsync(session);
 
-        await action.Should().ThrowAsync<AttachmentUploadException>();
+        (await action.Should().ThrowAsync<AttachmentUploadException>())
+            .Which.Failure.Should().Be(AttachmentUploadFailure.InvalidContent);
+        stream.TotalBytesRead.Should().Be(expectedBytes.Length + 1);
     }
 
     [UnitTest]
@@ -165,5 +169,69 @@ public sealed class AttachmentUploadPublisherTests
         cloud.UploadIfMatchAsync(default!, default, default).ReturnsForAnyArgs(UploadResult.CreateFailure("Conflict"));
         var verifier = new AttachmentUploadContentVerifier(store, Options.Create(new FileUploadSecurityOptions()));
         return (new AttachmentUploadPublisher(store, verifier, cloud), session, cloud, store);
+    }
+
+    private sealed class CountingReadStream(byte[] buffer) : Stream
+    {
+        private readonly MemoryStream _inner = new(buffer, writable: false);
+
+        public long TotalBytesRead { get; private set; }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => _inner.Length;
+
+        public override long Position
+        {
+            get => _inner.Position;
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var read = _inner.Read(buffer, offset, count);
+            TotalBytesRead += read;
+            return read;
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            var read = _inner.Read(buffer);
+            TotalBytesRead += read;
+            return read;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var read = _inner.Read(buffer.Span);
+            TotalBytesRead += read;
+            return ValueTask.FromResult(read);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            var read = _inner.Read(buffer, offset, count);
+            TotalBytesRead += read;
+            return Task.FromResult(read);
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
     }
 }
