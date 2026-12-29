@@ -25,6 +25,7 @@ internal sealed class AnalyticsDensityReportTemplate : IAnalysisReportTemplate
 
         var sections = new List<AnalysisReportSection>();
         sections.AddRange(TemplateBuildHelpers.BuildHeader(package));
+        sections.AddRange(TemplateBuildHelpers.BuildErrorsSection(package));
 
         var mode = TemplateBuildHelpers.FirstArtifactMetadata(package, "mode") ?? "Not recorded";
         var cellSize = TemplateBuildHelpers.TryGetMetadataDouble(package, "cellSizeMeters")
@@ -102,7 +103,9 @@ internal sealed class AnalyticsDensityReportTemplate : IAnalysisReportTemplate
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(mode, cellSize, binCount, maxBinValue)
+            DeterministicText = package.Status == GeoprocessingWorkflowStatus.Completed
+                ? BuildDeterministicSummary(mode, cellSize, binCount, maxBinValue)
+                : TemplateBuildHelpers.BuildIncompleteSummary("Density analysis", package)
         };
 
         return new AnalysisReportDraft

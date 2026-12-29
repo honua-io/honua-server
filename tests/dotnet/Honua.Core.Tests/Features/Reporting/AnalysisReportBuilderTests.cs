@@ -86,6 +86,10 @@ public sealed class AnalysisReportBuilderTests
     }
 
     [UnitTheory]
+    [InlineData("analytics.buffer-aggregate", GeoprocessingWorkflowStatus.Failed)]
+    [InlineData("analytics.buffer-aggregate", GeoprocessingWorkflowStatus.Cancelled)]
+    [InlineData("analytics.density", GeoprocessingWorkflowStatus.Failed)]
+    [InlineData("analytics.density", GeoprocessingWorkflowStatus.Cancelled)]
     [InlineData("generalization.dissolve", GeoprocessingWorkflowStatus.Failed)]
     [InlineData("generalization.dissolve", GeoprocessingWorkflowStatus.Cancelled)]
     [InlineData("surface.slope", GeoprocessingWorkflowStatus.Failed)]
@@ -118,6 +122,8 @@ public sealed class AnalysisReportBuilderTests
         summary.Should().Contain(status.ToString());
         summary.Should().NotContain("completed", "incomplete runs must not claim completion");
         summary.Should().NotContain("was computed", "incomplete slope runs must not claim slope was computed");
+        summary.Should().NotContain("This run applied", "incomplete buffer runs must not claim success");
+        summary.Should().NotContain("Density binning ran", "incomplete density runs must not claim success");
         if (status == GeoprocessingWorkflowStatus.Failed)
         {
             report.Sections.OfType<TableSection>()
