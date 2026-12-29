@@ -330,12 +330,6 @@ public sealed partial class OgcTileCacheExportService
             MaxZoom = request.MaxZoom
         };
 
-        string? targetTileCacheId = null;
-        if (!request.DryRun)
-        {
-            targetTileCacheId = await _sink.EnsureTileCacheAsync(descriptor, cancellationToken).ConfigureAwait(false);
-        }
-
         var serviceUri = new Uri(request.ServiceUrl, UriKind.Absolute);
         var linkedUrlPolicy = new MigrationLinkedUrlPolicy(request.AllowUnsafeLocalUrls, request.AllowedServiceHostSuffixes);
         var (sampleMinCol, _, sampleMinRow, _) = ResolveWindow(request.Window, request.MinZoom, zoomZeroColumnCount);
@@ -357,7 +351,7 @@ public sealed partial class OgcTileCacheExportService
             {
                 LayerIdentifier = layerResource.Name,
                 TileMatrixSetIdentifier = descriptor.TileMatrixSetIdentifier,
-                TargetTileCacheId = targetTileCacheId,
+                TargetTileCacheId = null,
                 MinZoom = request.MinZoom,
                 MaxZoom = request.MaxZoom,
                 TilesPersisted = 0,
@@ -367,6 +361,12 @@ public sealed partial class OgcTileCacheExportService
                 Code = ImportCompatibilityCodes.OgcWmtsTileCacheFetchFailed,
                 Warnings = [.. warnings]
             };
+        }
+
+        string? targetTileCacheId = null;
+        if (!request.DryRun)
+        {
+            targetTileCacheId = await _sink.EnsureTileCacheAsync(descriptor, cancellationToken).ConfigureAwait(false);
         }
 
         var inserted = 0;
@@ -626,8 +626,21 @@ public sealed partial class OgcTileCacheExportService
             }
         }
 
-        var query = string.Create(CultureInfo.InvariantCulture,
-            $"service=WMTS&version=1.0.0&request=GetTile&layer={Uri.EscapeDataString(layerIdentifier)}&style={Uri.EscapeDataString(styleIdentifier)}&tilematrixset={Uri.EscapeDataString(tileMatrixSetIdentifier)}&tilematrix={z}&tilerow={y}&tilecol={x}&format={Uri.EscapeDataString(tileFormat)}");
+        var query = MigrationSourceUrls.BuildQuery(
+            serviceUri.Query,
+            new Dictionary<string, string?>
+            {
+                ["service"] = "WMTS",
+                ["version"] = "1.0.0",
+                ["request"] = "GetTile",
+                ["layer"] = layerIdentifier,
+                ["style"] = styleIdentifier,
+                ["tilematrixset"] = tileMatrixSetIdentifier,
+                ["tilematrix"] = z.ToString(CultureInfo.InvariantCulture),
+                ["tilerow"] = y.ToString(CultureInfo.InvariantCulture),
+                ["tilecol"] = x.ToString(CultureInfo.InvariantCulture),
+                ["format"] = tileFormat
+            });
         var builder = new UriBuilder(serviceUri) { Query = query };
         return builder.Uri;
     }
