@@ -56,18 +56,19 @@ internal static class RasterGridFrameSql
         => $"({rasterSrid} IN (0, {windowSrid}) OR {windowSrid} = 0 OR {rasterSrid} IN ({DatumTransformSql.GeographicSridListLiteral}))";
 
     // Projects a raster footprint into targetSrid, splitting at the antimeridian when a densified
-    // projected footprint wraps across +-180 degrees.
+    // projected footprint wraps across +-180 degrees and clipping latitudes before Web Mercator transforms.
     internal static string FootprintInCrs(string footprintExpression, string targetSridExpression)
         => $"""
             (SELECT CASE
-                 WHEN w IS NULL THEN ST_Transform(d, t)
-                 WHEN t = gs THEN w
+                 WHEN ST_SRID(d) = t THEN d
                  WHEN t = 3857 THEN ST_Transform(
-                     ST_CollectionExtract(ST_Intersection(w, {DatumTransformSql.BuildWebMercatorClipEnvelope(4326)}), 3),
+                     ST_CollectionExtract(ST_Intersection(COALESCE(w, g), {DatumTransformSql.BuildWebMercatorClipEnvelope(4326)}), 3),
                      3857)
+                 WHEN t = gs THEN COALESCE(w, g)
+                 WHEN w IS NULL THEN ST_Transform(d, t)
                  ELSE ST_Transform(w, t)
              END
-             FROM (SELECT d, t, gs,
+             FROM (SELECT d, t, gs, g,
                           CASE WHEN ST_XMax(g) - ST_XMin(g) > 180 AND ST_XMax(s) - ST_XMin(s) <= 180
                                THEN ST_WrapX(s, 180.0, -360.0) END AS w
                    FROM (SELECT d, t, gs, g, ST_ShiftLongitude(g) AS s
