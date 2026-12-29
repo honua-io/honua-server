@@ -28,6 +28,11 @@ internal static class ODataV2Lookups
         var visible = new List<ResolvedODataPublication>(publications.Length);
         foreach (var publication in publications)
         {
+            if (!publication.Publication.IsAdvertised())
+            {
+                continue;
+            }
+
             if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
                     context,
                     publication.Resource,

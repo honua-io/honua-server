@@ -60,7 +60,7 @@ internal static partial class GeoservicesCatalogEndpoints
 
             var visibleResources = new List<MetadataV2Object>();
             foreach (var resource in snapshot.PublicationsForService(service.Metadata.Id)
-                .Where(snapshot.IsRoutable)
+                .Where(snapshot.IsAdvertisedAndRoutable)
                 .Where(publication => TenantScopeHelpers.IsPublicationVisible(
                     context, publication, snapshot.ResolveResource(publication), service))
                 .Select(snapshot.ResolveResource)

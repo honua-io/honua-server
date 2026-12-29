@@ -173,18 +173,9 @@ internal static class GeometryServiceRequestParser
         }
 
         var pointParts = raw.Split(',', StringSplitOptions.TrimEntries);
-        if (pointParts.Length == 2 &&
-            double.TryParse(pointParts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var pointX) &&
-            double.TryParse(pointParts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var pointY) &&
-            double.IsFinite(pointX) && double.IsFinite(pointY))
+        if (TryParsePointList(pointParts, new GeometryArrayBounds(maxGeometryCount, maxGeometryJsonLength)) is { } pointListResult)
         {
-            var pointJson = FormattableString.Invariant($"{{\"x\":{pointX:R},\"y\":{pointY:R}}}");
-            if (pointJson.Length > maxGeometryJsonLength)
-            {
-                return ([], "esriGeometryPoint", $"Geometry at index 0 exceeds the maximum size of {maxGeometryJsonLength} characters.");
-            }
-
-            return ([pointJson], "esriGeometryPoint", null);
+            return pointListResult;
         }
 
         try
@@ -226,6 +217,61 @@ internal static class GeometryServiceRequestParser
     }
 
     private readonly record struct GeometryArrayBounds(int MaxCount, int MaxJsonLength);
+
+    private static (string[] GeometryJsonStrings, string? GeometryType, string? Error)? TryParsePointList(
+        string[] pointParts,
+        GeometryArrayBounds bounds)
+    {
+        if (pointParts.Length < 2 || pointParts.Length % 2 != 0)
+        {
+            return null;
+        }
+
+        var pointCount = pointParts.Length / 2;
+        var parsedPoints = new (double X, double Y)[pointCount];
+        for (var i = 0; i < pointCount; i++)
+        {
+            if (ParseFiniteDouble(pointParts[i * 2]) is not { } x ||
+                ParseFiniteDouble(pointParts[(i * 2) + 1]) is not { } y)
+            {
+                return null;
+            }
+
+            parsedPoints[i] = (x, y);
+        }
+
+        return FormatPointList(parsedPoints, bounds);
+    }
+
+    private static double? ParseFiniteDouble(string value)
+        => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result)
+            && double.IsFinite(result)
+            ? result
+            : null;
+
+    private static (string[] GeometryJsonStrings, string? GeometryType, string? Error) FormatPointList(
+        (double X, double Y)[] points,
+        GeometryArrayBounds bounds)
+    {
+        if (points.Length > bounds.MaxCount)
+        {
+            return ([], "esriGeometryPoint", $"Parameter 'geometries' exceeds the maximum of {bounds.MaxCount} geometries.");
+        }
+
+        var geometries = new string[points.Length];
+        for (var i = 0; i < points.Length; i++)
+        {
+            var pointJson = FormattableString.Invariant($"{{\"x\":{points[i].X:R},\"y\":{points[i].Y:R}}}");
+            if (pointJson.Length > bounds.MaxJsonLength)
+            {
+                return ([], "esriGeometryPoint", $"Geometry at index {i} exceeds the maximum size of {bounds.MaxJsonLength} characters.");
+            }
+
+            geometries[i] = pointJson;
+        }
+
+        return (geometries, "esriGeometryPoint", null);
+    }
 
     private static (string[] GeometryJsonStrings, string? GeometryType, string? Error) ExtractGeometryArray(
         JsonElement geomArray,

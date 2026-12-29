@@ -321,11 +321,14 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
             new long[] { 1, 3, 5 }
         };
 
+        // esriTimeRelationOverlaps returns every feature overlapping the window with both ends
+        // included (end >= queryStart AND start <= queryEnd), including features 2 and 4 that
+        // span across the query window.
         yield return new object[]
         {
             "2023-12-15T00:00:00Z,2024-02-15T00:00:00Z",
             "esriTimeRelationOverlaps",
-            new long[] { 1, 3 }
+            new long[] { 1, 2, 3, 4 }
         };
 
         // Desktop GSR clients send start/end-relative esriTimeRelation

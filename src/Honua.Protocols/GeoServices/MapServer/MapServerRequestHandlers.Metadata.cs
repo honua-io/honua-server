@@ -83,7 +83,10 @@ internal static partial class MapServerEndpoints
             {
                 return publicationSelectionError;
             }
-            var (service, snapshot, publishedLayers) = selection!;
+            var (service, snapshot, allPublishedLayers) = selection!;
+            var publishedLayers = allPublishedLayers
+                .Where(static layer => layer.Publication.IsAdvertised())
+                .ToArray();
             var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
 
             var (accessibleLayers, accessError) = await AccessPolicyHelpers.FilterAccessibleResourcesAsync(

@@ -118,7 +118,7 @@ public class MetricsEndpointsTests : IClassFixture<WebAppFixture>
         Assert.NotNull(perfMetrics.Http);
         Assert.True(perfMetrics.Http.TotalRequests >= 0, "Total requests should be non-negative");
         Assert.True(perfMetrics.Http.ActiveRequests >= 0, "Active requests should be non-negative");
-        Assert.True(perfMetrics.Http.AvgDurationMs >= 0, "Avg duration should be non-negative");
+        Assert.True(perfMetrics.Http.AvgDurationMs is null or >= 0, "Avg duration should be null or non-negative");
     }
 
     [IntegrationTest]

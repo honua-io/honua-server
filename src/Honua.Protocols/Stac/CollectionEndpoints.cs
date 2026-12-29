@@ -120,9 +120,11 @@ internal static class CollectionEndpoints
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);
             var stacBase = $"{baseUrl}/stac";
 
-            var visible = await WithCallerSchemasAsync(context,
-                await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, cancellationToken).ConfigureAwait(false),
-                cancellationToken).ConfigureAwait(false);
+            var visible = (await WithCallerSchemasAsync(context,
+                    await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, cancellationToken).ConfigureAwait(false),
+                    cancellationToken).ConfigureAwait(false))
+                .Where(static item => item.Publication.IsAdvertised())
+                .ToArray();
 
             var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(
                 context,

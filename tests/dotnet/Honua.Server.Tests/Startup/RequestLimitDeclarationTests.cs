@@ -79,6 +79,7 @@ public sealed class RequestLimitDeclarationTests : IDisposable
         "POST /api/v{version:apiVersion}/admin/auth/providers/{providerKey}/token",
         "POST /api/v{version:apiVersion}/console/share/embed/{token}/redeem",
         "POST /api/v{version:apiVersion}/embed/analytics",
+        "POST /api/v{version:apiVersion}/routing/route",
         "POST /api/v{version:apiVersion}/routing/travel-time-areas",
         "POST /csp-violation-report",
         "POST /elevation/{datasetId}/line-of-sight",
