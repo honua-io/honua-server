@@ -30,23 +30,49 @@ internal static class ODataUtilityService
 
     public const string ParquetContentType = "application/vnd.apache.parquet";
 
-    private static readonly FrozenSet<string> _allowedFormats = new[]
+    private static readonly FrozenSet<string> _allowedFormats = BuildAllowedFormats();
+
+    private static FrozenSet<string> BuildAllowedFormats()
+    {
+        string[] mediaTypes = ["json", "application/json"];
+        string[] metadataParams = ["metadata=minimal", "metadata=none", "odata.metadata=minimal", "odata.metadata=none"];
+        string[] ieeeParams = ["IEEE754Compatible=true", "IEEE754Compatible=false"];
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "json",
-            "application/json",
-            "json;metadata=minimal",
-            "json;metadata=none",
-            "json;odata.metadata=minimal",
-            "json;odata.metadata=none",
-            "application/json;metadata=minimal",
-            "application/json;metadata=none",
-            "application/json;odata.metadata=minimal",
-            "application/json;odata.metadata=none",
             "parquet",
             "geoparquet",
             ParquetContentType
+        };
+
+        foreach (var mediaType in mediaTypes)
+        {
+            allowed.Add(mediaType);
+            AddFormatCombinations(allowed, mediaType, (metadataParams, ieeeParams));
         }
-        .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+        return allowed.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static void AddFormatCombinations(
+        HashSet<string> allowed,
+        string mediaType,
+        (string[] Metadata, string[] Ieee) parameters)
+    {
+        foreach (var meta in parameters.Metadata)
+        {
+            allowed.Add($"{mediaType};{meta}");
+        }
+
+        foreach (var ieee in parameters.Ieee)
+        {
+            allowed.Add($"{mediaType};{ieee}");
+            foreach (var meta in parameters.Metadata)
+            {
+                allowed.Add($"{mediaType};{meta};{ieee}");
+                allowed.Add($"{mediaType};{ieee};{meta}");
+            }
+        }
+    }
 
     private static readonly FrozenSet<string> _parquetFormats = new[]
         {
@@ -651,7 +677,7 @@ internal static class ODataUtilityService
                 continue;
             }
 
-            if (IsKeyProperty(key) || fields.Contains(key))
+            if (IsKeyProperty(key) || fields.Contains(key) || ODataDynamicPropertyTypes.IsAnnotationOf(key, fields))
             {
                 filtered[key] = value;
             }
