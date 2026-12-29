@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Cryptography;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Attachments.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -62,7 +63,7 @@ internal sealed class AttachmentUploadPublisher(
         await using var existing = await storage.DownloadAsync(objectKey, cancellationToken).ConfigureAwait(false);
         if (existing is null)
         {
-            throw new IOException("Attachment storage is unavailable.");
+            throw new ServiceUnavailableException("Attachment storage is unavailable.");
         }
         await VerifyExistingContentAsync(existing, session.Request, cancellationToken).ConfigureAwait(false);
         return objectKey;

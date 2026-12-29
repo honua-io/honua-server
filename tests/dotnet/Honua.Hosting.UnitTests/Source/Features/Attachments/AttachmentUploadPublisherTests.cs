@@ -3,6 +3,7 @@
 
 using System.Security.Cryptography;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Attachments.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -59,6 +60,18 @@ public sealed class AttachmentUploadPublisherTests
         (await action.Should().ThrowAsync<AttachmentUploadException>())
             .Which.Failure.Should().Be(AttachmentUploadFailure.InvalidContent);
         stream.TotalBytesRead.Should().Be(expectedBytes.Length + 1);
+    }
+
+    [UnitTest]
+    public async Task PublishAsync_ConditionalCreateFailsAndDownloadReturnsNull_ThrowsServiceUnavailableException()
+    {
+        var (publisher, session, cloud, _) = Create("field note"u8.ToArray());
+        cloud.DownloadAsync(AttachmentUploadObjectKey.ForSession(session.SessionId), default)
+            .Returns(Task.FromResult<Stream?>(null));
+
+        var action = () => publisher.PublishAsync(session);
+
+        await action.Should().ThrowAsync<ServiceUnavailableException>();
     }
 
     [UnitTest]
