@@ -139,6 +139,83 @@ public sealed class ODataAtomicBatchHardeningTests
         payload.Should().Contain("\"status\":400").And.Contain("code").And.NotContain("Unknown Content-ID");
     }
 
+    [UnitTest]
+    public async Task AtomicBatch_FailedCreateWithContentIdFollowUp_Returns424ForFollowUp()
+    {
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Rollback(createResults: [EditOperationResult.Failure("insert failed")]));
+        const string batchJson = """
+        {"requests":[
+          {"id":"c1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"ok"}}},
+          {"id":"u1","atomicityGroup":"g1","method":"PATCH","url":"$c1","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"updated"}}}
+        ]}
+        """;
+
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        { Writer = writer, LayerIndex = 1, StorageLayerId = 1, ExistingId = 5, BatchJson = batchJson });
+
+        var statuses = doc.RootElement.GetProperty("responses").EnumerateArray()
+            .ToDictionary(r => r.GetProperty("id").GetString()!, r => r.GetProperty("status").GetInt32());
+        statuses.Should().ContainKey("c1").WhoseValue.Should().Be(400);
+        statuses.Should().ContainKey("u1").WhoseValue.Should().Be(StatusCodes.Status424FailedDependency);
+    }
+
+    [UnitTest]
+    public async Task AtomicBatch_RolledBackGroupWithCreatedThenDeletedFeature_DoesNotReport201Or204()
+    {
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Rollback(updateResults: [EditOperationResult.PreconditionFailed(5)]));
+        const string batchJson = """
+        {"requests":[
+          {"id":"c1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"temp"}}},
+          {"id":"d1","atomicityGroup":"g1","method":"DELETE","url":"$c1"},
+          {"id":"u1","atomicityGroup":"g1","method":"PATCH","url":"Layers(1)/Features(5)","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"conflict"}}}
+        ]}
+        """;
+
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        { Writer = writer, LayerIndex = 1, StorageLayerId = 1, ExistingId = 5, BatchJson = batchJson });
+
+        var statuses = doc.RootElement.GetProperty("responses").EnumerateArray()
+            .ToDictionary(r => r.GetProperty("id").GetString()!, r => r.GetProperty("status").GetInt32());
+        statuses.Values.Should().NotContain(201).And.NotContain(204);
+        statuses["c1"].Should().Be(StatusCodes.Status424FailedDependency);
+        statuses["d1"].Should().Be(StatusCodes.Status424FailedDependency);
+        statuses["u1"].Should().Be(StatusCodes.Status409Conflict);
+    }
+
+    [UnitTest]
+    public async Task AtomicBatch_Ieee754CompatibleStringEncodedBigInteger_IsParsedAndAccepted()
+    {
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Success(1, 0, 0, [7], [EditOperationResult.Success(7)]));
+        const string batchJson = """
+        {"requests":[
+          {"id":"c1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json;IEEE754Compatible=true"},"body":{"Attributes":{"name":"ok","big":"9007199254740993"}}}
+        ]}
+        """;
+
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        {
+            Writer = writer,
+            LayerIndex = 1,
+            StorageLayerId = 1,
+            ExistingId = 5,
+            BatchJson = batchJson,
+            Fields =
+            [
+                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Editable = true, Nullable = false },
+                new MetadataV2Field { Name = "big", Type = MetadataV2FieldType.BigInteger, Editable = true, Nullable = true }
+            ]
+        });
+
+        var responses = doc.RootElement.GetProperty("responses");
+        responses.GetArrayLength().Should().Be(1, doc.RootElement.ToString());
+        responses[0].GetProperty("status").GetInt32().Should().Be(201, doc.RootElement.ToString());
+        writer.Calls.Should().ContainSingle();
+        writer.Calls[0].Batch.Creates[0].Attributes["big"].Should().Be(9007199254740993L);
+    }
+
     private sealed class AtomicBatchSetup
     {
         public required RecordingFeatureWriter Writer { get; init; }

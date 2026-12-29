@@ -179,7 +179,12 @@ internal sealed partial class ODataBatchHandler
                             var requestGeometryChanged = TryGetGeometrySpecified(request.Body);
                             try
                             {
-                                parsedFeature = await CreateFeatureFromBodyAsync(request.Body, layer, cancellationToken: cancellationToken);
+                                parsedFeature = await CreateFeatureFromBodyAsync(
+                                    new BatchFeatureBodyInput(request.Body, layer)
+                                    {
+                                        NumberEncoding = ResolveRequestNumberEncoding(request.Headers)
+                                    },
+                                    cancellationToken);
                             }
                             catch (ArgumentException)
                             {
@@ -293,11 +298,13 @@ internal sealed partial class ODataBatchHandler
                             try
                             {
                                 parsedFeature = await CreateFeatureFromBodyAsync(
-                                    request.Body,
-                                    layer,
-                                    objectId.Value,
-                                    mergeExisting,
-                                    cancellationToken: cancellationToken);
+                                    new BatchFeatureBodyInput(request.Body, layer)
+                                    {
+                                        ObjectId = objectId.Value,
+                                        Existing = mergeExisting,
+                                        NumberEncoding = ResolveRequestNumberEncoding(request.Headers)
+                                    },
+                                    cancellationToken);
                             }
                             catch (ArgumentException)
                             {

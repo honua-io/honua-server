@@ -163,10 +163,12 @@ internal sealed partial class ODataBatchHandler
         try
         {
             updated = await CreateFeatureFromBodyAsync(
-                item.Request.Body!,
-                item.Layer,
-                existing: edit.IsPatch ? edit.Current : null,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                new BatchFeatureBodyInput(item.Request.Body!, item.Layer)
+                {
+                    Existing = edit.IsPatch ? edit.Current : null,
+                    NumberEncoding = ResolveRequestNumberEncoding(item.Request.Headers)
+                },
+                cancellationToken).ConfigureAwait(false);
         }
         catch (ArgumentException)
         {
