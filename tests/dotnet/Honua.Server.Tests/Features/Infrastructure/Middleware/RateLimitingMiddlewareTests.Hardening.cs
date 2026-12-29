@@ -1,14 +1,21 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.RateLimiting.Abstractions;
 using Honua.Core.Features.RateLimiting.Domain;
 using Honua.Infrastructure.RateLimiting;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Middleware;
@@ -83,6 +90,70 @@ public sealed partial class RateLimitingMiddlewareTests
         nextCalls.Should().Be(4);
     }
 
+    [UnitTest]
+    public async Task InvokeAsync_SharedStoreFailure_Returns503AndLogsRefusalNotAllowing()
+    {
+        var dataSource = NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Database=test;Username=test");
+        await dataSource.DisposeAsync();
+        var store = new PostgresRateLimitCounterStore(new JobStoreDatabase(dataSource));
+        var logger = new RecordingLogger<RateLimitingMiddleware>();
+        var middleware = new RateLimitingMiddleware(
+            next: context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status200OK;
+                return Task.CompletedTask;
+            },
+            new RateLimitingDependencies
+            {
+                PolicyStore = Substitute.For<IRateLimitPolicyStore>(),
+                Options = Options.Create(new RateLimitingOptions { Enabled = true, GlobalRequestsPerMinute = 10 }),
+                Logger = logger,
+                TimeProvider = new FrozenTimeProvider(new DateTimeOffset(2026, 11, 24, 12, 0, 10, TimeSpan.Zero)),
+                PostgresCounterStore = store,
+            });
+
+        var context = CreateContext("198.51.100.162");
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        logger.Messages.Should().ContainSingle();
+        logger.Messages.Single().Should().NotContainEquivalentOf("allowing request");
+        logger.Messages.Single().Should().Contain("503");
+    }
+
+    [UnitTheory]
+    [InlineData("RateLimiting:General:GlobalRequestsPerMinute", "0")]
+    [InlineData("RateLimiting:Throttles:PasswordSignInPerMinute", "0")]
+    public async Task AddRateLimiting_InvalidOptions_FailsAtHostStartup(string key, string value)
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [key] = value,
+        });
+        builder.Services.AddRateLimiting(builder.Configuration);
+        using var host = builder.Build();
+
+        var act = () => host.StartAsync();
+
+        await act.Should().ThrowAsync<OptionsValidationException>();
+    }
+
+    [UnitTheory]
+    [InlineData("QueryRequestsPerMinute", 100001)]
+    [InlineData("UploadRequestsPerMinute", 10001)]
+    [InlineData("MetadataRequestsPerMinute", 100001)]
+    public void RateLimitingOptionsValidator_AboveUpperBound_FailsValidation(string propertyName, int value)
+    {
+        var options = new RateLimitingOptions();
+        typeof(RateLimitingOptions).GetProperty(propertyName)!.SetValue(options, value);
+        var validator = new RateLimitingOptionsValidator();
+
+        var result = validator.Validate(name: null, options);
+
+        result.Failed.Should().BeTrue();
+    }
+
     private static RateLimitingMiddleware CreateIsolatedMiddleware(RateLimitingOptions options, Action? onNext = null)
         => new(
             next: context =>
@@ -101,11 +172,42 @@ public sealed partial class RateLimitingMiddlewareTests
             });
 
     private static async Task<int> InvokeCategoryRequestAsync(RateLimitingMiddleware middleware, string method, string path)
+        => (await InvokeCategoryContextAsync(middleware, method, path)).Response.StatusCode;
+
+    private static async Task<HttpContext> InvokeCategoryContextAsync(
+        RateLimitingMiddleware middleware, string method, string pathAndQuery)
     {
         var context = CreateContext("198.51.100.161", httpMethod: method);
-        context.Request.Path = path;
+        var queryStart = pathAndQuery.IndexOf('?', StringComparison.Ordinal);
+        if (queryStart >= 0)
+        {
+            context.Request.Path = pathAndQuery[..queryStart];
+            context.Request.QueryString = new QueryString(pathAndQuery[queryStart..]);
+        }
+        else
+        {
+            context.Request.Path = pathAndQuery;
+        }
+
         await middleware.InvokeAsync(context);
-        return context.Response.StatusCode;
+        return context;
+    }
+
+    private sealed class RecordingLogger<T> : ILogger<T>
+    {
+        public ConcurrentQueue<string> Messages { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Messages.Enqueue(formatter(state, exception));
     }
 
     private sealed class FrozenTimeProvider(DateTimeOffset utcNow) : TimeProvider
