@@ -62,12 +62,48 @@ internal sealed record TravelTimeAreaResponseItem
     public JsonElement? Geometry { get; init; }
 }
 
+internal sealed record RouteRequestBody
+{
+    public TravelTimeAreaOrigin[]? Stops { get; init; }
+
+    public string? TravelMode { get; init; }
+}
+
+internal sealed record RouteResponse
+{
+    public required bool Solved { get; init; }
+
+    public string? TravelMode { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public JsonElement? Geometry { get; init; }
+
+    public required double TotalLengthMeters { get; init; }
+
+    public required double TotalTimeMinutes { get; init; }
+
+    public required RouteDirectionStepResponse[] Directions { get; init; }
+}
+
+internal sealed record RouteDirectionStepResponse
+{
+    public required string Text { get; init; }
+
+    public required double LengthMeters { get; init; }
+
+    public required double TimeMinutes { get; init; }
+
+    public required string ManeuverType { get; init; }
+}
+
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(RoutingDescriptionResponse))]
 [JsonSerializable(typeof(TravelTimeAreasRequestBody))]
 [JsonSerializable(typeof(TravelTimeAreasResponse))]
+[JsonSerializable(typeof(RouteRequestBody))]
+[JsonSerializable(typeof(RouteResponse))]
 internal sealed partial class TravelTimeAreaJsonContext : JsonSerializerContext
 {
 }

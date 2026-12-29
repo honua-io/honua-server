@@ -67,6 +67,30 @@ public sealed class GeometryServiceRequestParserTests
     }
 
     [Trait("Tier", "Fast")]
+    [Fact]
+    public void ParseGeometries_ShortFormPointList_ParsesAllPairs()
+    {
+        var (geometries, geometryType, error) = GeometryServiceRequestParser.ParseGeometries("-122.5,37.5,-121.25,38.0", 10, 10_000);
+
+        error.Should().BeNull();
+        geometryType.Should().Be("esriGeometryPoint");
+        geometries.Should().Equal(
+            """{"x":-122.5,"y":37.5}""",
+            """{"x":-121.25,"y":38}""");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void ParseGeometries_ShortFormPointListExceedingMaxCount_ReturnsError()
+    {
+        var (geometries, geometryType, error) = GeometryServiceRequestParser.ParseGeometries("1,2,3,4,5,6", 2, 10_000);
+
+        geometries.Should().BeEmpty();
+        geometryType.Should().Be("esriGeometryPoint");
+        error.Should().Contain("maximum of 2");
+    }
+
+    [Trait("Tier", "Fast")]
     [Theory]
     [InlineData("""{"geometryType":"esriGeometryPoint","geometries":[{"x":0,"y":0,"spatialReference":{"wkt":"PROJCRS[\"WGS 84 / UTM zone 29N\",AREA[\"Côte D'Ivoire\"],REMARK[\"a; b\"],ID[\"EPSG\",32629]]"}}]}""")]
     [InlineData("""{"geometryType":"esriGeometryPoint","geometries":[{"x":0,"y":0,"spatialReference":{"wkt":"PROJECTEDCRS[\"ETRS89 / UTM zone 32N\",ID[\"EPSG\",25832]]"}}]}""")]

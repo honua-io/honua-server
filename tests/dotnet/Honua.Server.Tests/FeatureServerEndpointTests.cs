@@ -1304,7 +1304,7 @@ public sealed partial class FeatureServerEndpointTests
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query?returnIdsOnly=true")]
-    public async Task QueryFeatures_WithReturnIdsOnly_DoesNotIncludeExceededTransferLimit()
+    public async Task QueryFeatures_WithReturnIdsOnly_HonorsResultRecordCountAndReportsExceededTransferLimit()
     {
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query?returnIdsOnly=true&resultRecordCount=1");
@@ -1317,12 +1317,19 @@ public sealed partial class FeatureServerEndpointTests
 
         queryResponse.Should().NotBeNull();
         queryResponse!.ObjectIds.Should().NotBeNull();
-        queryResponse.ObjectIds!.Should().HaveCount(5);
+        queryResponse.ObjectIds!.Should().HaveCount(1);
 
         using var jsonDoc = JsonDocument.Parse(content);
         jsonDoc.RootElement.TryGetProperty("features", out _).Should().BeFalse();
-        // returnIdsOnly is not a FeatureSet; exceededTransferLimit is not part of this shape.
-        jsonDoc.RootElement.TryGetProperty("exceededTransferLimit", out _).Should().BeFalse();
+        jsonDoc.RootElement.TryGetProperty("exceededTransferLimit", out var exceeded).Should().BeTrue();
+        exceeded.GetBoolean().Should().BeTrue();
+
+        var tailResponse = await _fixture.Client.GetAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query?returnIdsOnly=true&resultOffset=4&resultRecordCount=2");
+        tailResponse.Be200Ok();
+        using var tailDoc = JsonDocument.Parse(await tailResponse.Content.ReadAsStringAsync());
+        tailDoc.RootElement.GetProperty("objectIds").GetArrayLength().Should().Be(1);
+        tailDoc.RootElement.GetProperty("exceededTransferLimit").GetBoolean().Should().BeFalse();
     }
 
     [IntegrationTest]

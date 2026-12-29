@@ -25,9 +25,15 @@ public interface ICatalogActivationWatchStore
 
     Task<IReadOnlyList<CatalogActivationWatch>> ReadRecentRollbacksAsync(CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<CatalogActivationWatch>> ReadRecentUnjudgedAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<CatalogActivationWatch>>([]);
+
     Task<CatalogRollbackOutcome> TryRollbackAsync(CatalogRollbackRequest request, CancellationToken cancellationToken = default);
 
     Task ExpireAsync(long activationId, CancellationToken cancellationToken = default);
+
+    Task ExpireInsufficientTrafficAsync(long activationId, string reason, CancellationToken cancellationToken = default)
+        => ExpireAsync(activationId, cancellationToken);
 
     Task CompletePurgeAsync(long activationId, CancellationToken cancellationToken = default);
 }

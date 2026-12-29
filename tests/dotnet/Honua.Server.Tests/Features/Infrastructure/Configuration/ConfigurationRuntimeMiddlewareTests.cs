@@ -9,7 +9,9 @@ using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Configuration;
 
@@ -83,5 +85,50 @@ public sealed class ConfigurationRuntimeMiddlewareTests
 
         context.Response.StatusCode.Should().Be(expectedStatus);
         resolutions.Should().Be(expectedResolutions);
+    }
+
+    [UnitTest]
+    public async Task HandleRefreshFailureAsync_TransientDatabaseOutage_ReturnsStableCodeRetryAfterAndLogsTransitionsOnce()
+    {
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var outage = new ConfigurationRuntimeMiddleware.DatabaseOutageState();
+        var transient = new NpgsqlException("connection refused", new System.Net.Sockets.SocketException());
+
+        await using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var first = CreateJsonContext("/api/v1/admin/metadata", provider);
+        await ConfigurationRuntimeMiddleware.HandleRefreshFailureAsync(first, logger, (transient, outage));
+        var second = CreateJsonContext("/api/v1/admin/metadata", provider);
+        await ConfigurationRuntimeMiddleware.HandleRefreshFailureAsync(second, logger, (transient, outage));
+        ConfigurationRuntimeMiddleware.RecordDatabaseRecovered(logger, outage);
+        ConfigurationRuntimeMiddleware.RecordDatabaseRecovered(logger, outage);
+
+        first.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        first.Response.Headers.RetryAfter.ToString().Should().NotBeNullOrWhiteSpace();
+        first.Response.Headers["honua-error-code"].ToString().Should().Be(
+            Honua.Core.Features.Infrastructure.Backpressure.BackpressureMetadata.ConfigurationDatabaseUnavailableCode);
+        ReadBody(first).Should().Contain("cannot read its configuration from the database");
+        var messages = logger.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(c => c.GetArguments()[2]?.ToString() ?? string.Empty)
+            .ToArray();
+        messages.Count(m => m.Contains("outage started", StringComparison.Ordinal)).Should().Be(1);
+        messages.Count(m => m.Contains("outage ended", StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    private static DefaultHttpContext CreateJsonContext(string path, IServiceProvider requestServices)
+    {
+        var context = new DefaultHttpContext { RequestServices = requestServices };
+        context.Request.Path = path;
+        context.Request.Headers.Accept = "application/json";
+        context.Response.Body = new MemoryStream();
+        return context;
+    }
+
+    private static string ReadBody(DefaultHttpContext context)
+    {
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body);
+        return reader.ReadToEnd();
     }
 }

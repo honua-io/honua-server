@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json.Serialization;
 using Honua.Core.Features.Infrastructure.Monitoring;
 
 namespace Honua.Infrastructure.Monitoring;
@@ -77,21 +78,25 @@ public sealed class HttpRequestMetrics
 
     public required int ActiveRequests { get; init; }
 
-    // Average duration of timed serving-plane requests (excludes long-lived streams and WebSockets).
-    public required double AvgDurationMs { get; init; }
+    // Average duration of timed serving-plane requests; null until enough requests were measured.
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required double? AvgDurationMs { get; init; }
 
-    // Maximum duration of timed serving-plane requests (excludes long-lived streams and WebSockets).
-    public required double MaxDurationMs { get; init; }
+    // Maximum duration of timed serving-plane requests; null until enough requests were measured.
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required double? MaxDurationMs { get; init; }
 
-    // 95th-percentile duration across the last 512 timed serving-plane requests.
-    public required double P95DurationMs { get; init; }
+    // 95th-percentile duration across the last 512 timed serving-plane requests; null until enough requests were measured.
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required double? P95DurationMs { get; init; }
 
     public required long SlowRequests { get; init; }
 
     public required double SlowRequestThresholdMs { get; init; }
 
-    // Fraction of serving-plane requests ending in a server error (including failed gRPC statuses).
-    public required double ServerErrorRate { get; init; }
+    // Fraction of serving-plane requests ending in a server error (including failed gRPC statuses); null until enough requests were measured, 0 means none failed.
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required double? ServerErrorRate { get; init; }
 }
 
 public sealed class DatabaseOperationMetrics

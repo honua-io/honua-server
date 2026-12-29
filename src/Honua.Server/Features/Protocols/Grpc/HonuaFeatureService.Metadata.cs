@@ -163,7 +163,8 @@ internal sealed partial class HonuaFeatureService
     {
         var layers = new List<GrpcLayerContext>();
         foreach (var publication in ServedLayers(service, snapshot, context)
-                     .OrderBy(publication => publication.LayerIndex))
+                     .Where(static publication => publication.IsAdvertised())
+                     .OrderBy(static publication => publication.LayerIndex))
         {
             var resource = snapshot.ResolveResource(publication)!;
             var storageId = snapshot.ResolveStorageLayerId(publication, resource);

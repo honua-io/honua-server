@@ -6,6 +6,7 @@ using FluentAssertions;
 using FluentAssertions.Execution;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Metadata.Services;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
@@ -423,6 +424,9 @@ public sealed class PortalItemProjectorTests
         claims.AddRange(roles.Select(static r => new Claim(ClaimTypes.Role, r)));
         return new ClaimsPrincipal(new ClaimsIdentity(claims, authenticationType: "Test"));
     }
+
+    internal static PublishedMetadataProjection CreateTestProjection()
+        => new(new FakeAccessPolicyEvaluator(), new FakePortalReadAuthorizer());
 
     private sealed class FakePortalReadAuthorizer : IPortalResourceReadAuthorizer
     {
