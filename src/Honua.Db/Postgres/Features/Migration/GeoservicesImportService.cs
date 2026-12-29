@@ -396,6 +396,10 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
             "Reconciliation gate routed import of table {TableName} to NeedsReview: {Reason}")]
         public static partial void ReconciliationGateBlocked(ILogger logger, string tableName, string reason);
 
+        [LoggerMessage(7841, LogLevel.Warning,
+            "Reconciliation gate could not run for table {TableName}; import completed without a reconciliation verdict")]
+        public static partial void ReconciliationGateUnavailable(ILogger logger, string tableName, Exception exception);
+
         [LoggerMessage(7842, LogLevel.Warning,
             "Migration fidelity difference on table {TableName}: [{Code}/{Severity}] {Summary}")]
         public static partial void FidelityDifference(

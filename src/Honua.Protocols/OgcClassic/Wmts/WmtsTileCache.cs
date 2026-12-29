@@ -46,6 +46,7 @@ internal sealed record WmtsTileCacheKeyRequest
     public VerticalSelection? VerticalSelection { get; init; }
     public GridGeometry? CustomGridGeometry { get; init; }
     public string SqlQueryParamsFingerprint { get; init; } = string.Empty;
+    public bool BypassCache { get; init; }
 }
 
 internal sealed record WmtsTileCacheReadRequest
