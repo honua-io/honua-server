@@ -9,6 +9,7 @@ using Honua.Core.Features.Raster.Domain;
 using Honua.Scene.Terrain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 
 namespace Honua.Server.Tests.Features.Protocols.Terrain;
 
@@ -198,6 +199,82 @@ public sealed class QuantizedMeshTerrainEndpointTests : IAsyncLifetime
             .Which.Should().Contain("{z}/{x}/{y}.terrain");
         json.RootElement.GetProperty("scheme").GetString().Should().Be("tms");
         json.RootElement.GetProperty("projection").GetString().Should().Be("EPSG:4326");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /terrain/{datasetId}/{z}/{x}/{y}.png")]
+    public async Task GetTerrainRgbTile_WithPolarGeographicDem_ClipsToWebMercatorAndReturnsTile()
+    {
+        var polarSeed = new RasterSeed(
+            Name: "polar-4326-dem",
+            Width: 4,
+            Height: 2,
+            UpperLeftX: -180,
+            UpperLeftY: 90,
+            ScaleX: 90,
+            ScaleY: -90,
+            Value: 150,
+            AcquisitionDate: RasterIntegrationTestData.WestAcquisition,
+            CreatedAt: RasterIntegrationTestData.WestAcquisition,
+            Srid: 4326);
+        await using var heldRasters = await RasterIntegrationTestData.HoldLayerRastersAsync(_fixture, WebAppFixture.TestLayerId, polarSeed);
+
+        var response = await _fixture.Client.GetAsync("/terrain/0/0/0/0.png");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        (await response.Content.ReadAsByteArrayAsync()).Should().NotBeEmpty();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /terrain/{datasetId}/{z}/{x}/{y}.terrain")]
+    public async Task GetTerrainQuantizedMeshTile_WithWideProjectedDemCurvedEdge_SamplesNorthernCurvedStrip()
+    {
+        var utmSeed = new RasterSeed(
+            Name: "utm32n-wide-dem",
+            Width: 6,
+            Height: 1,
+            UpperLeftX: 200_000,
+            UpperLeftY: 5_000_000,
+            ScaleX: 100_000,
+            ScaleY: -50_000,
+            Value: 320,
+            AcquisitionDate: RasterIntegrationTestData.WestAcquisition,
+            CreatedAt: RasterIntegrationTestData.WestAcquisition,
+            Srid: 32632);
+        await using var heldRasters = await RasterIntegrationTestData.HoldLayerRastersAsync(_fixture, WebAppFixture.TestLayerId, utmSeed);
+
+        var tile = await ReadMeshAsync("/terrain/0/13/8601/6149.terrain");
+
+        tile.Header.MaximumHeight.Should().BeApproximately(320f, 0.5f);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /terrain/{datasetId}/{z}/{x}/{y}.terrain")]
+    public async Task GetTerrainQuantizedMeshTile_WithAntimeridianProjectedDem_SamplesBothSidesOfAntimeridian()
+    {
+        var antimeridianSeed = new RasterSeed(
+            Name: "utm60n-antimeridian-dem",
+            Width: 4,
+            Height: 2,
+            UpperLeftX: 700_000,
+            UpperLeftY: 5_050_000,
+            ScaleX: 20_000,
+            ScaleY: -50_000,
+            Value: 410,
+            AcquisitionDate: RasterIntegrationTestData.WestAcquisition,
+            CreatedAt: RasterIntegrationTestData.WestAcquisition,
+            Srid: 32660);
+        await using var heldRasters = await RasterIntegrationTestData.HoldLayerRastersAsync(_fixture, WebAppFixture.TestLayerId, antimeridianSeed);
+
+        var eastSideTile = await ReadMeshAsync("/terrain/0/10/2047/768.terrain");
+        var westSideTile = await ReadMeshAsync("/terrain/0/10/0/768.terrain");
+
+        eastSideTile.Header.MaximumHeight.Should().BeApproximately(410f, 0.5f);
+        westSideTile.Header.MaximumHeight.Should().BeApproximately(410f, 0.5f);
     }
 
     private async Task AssertCrsRefusedAsync(string path)

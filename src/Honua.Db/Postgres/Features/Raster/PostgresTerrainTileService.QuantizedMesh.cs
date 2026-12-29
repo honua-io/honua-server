@@ -185,7 +185,7 @@ internal sealed partial class PostgresTerrainTileService
               AND (
                   (srid = 4326 AND ST_Intersects(convex_hull, tb.geom_4326))
                   OR (srid = 3857 AND tb.geom_3857 IS NOT NULL AND ST_Intersects(convex_hull, tb.geom_3857))
-                  OR (srid NOT IN (4326, 3857) AND ST_Intersects(ST_Transform(convex_hull, 4326), tb.geom_4326))
+                  OR (srid NOT IN (4326, 3857) AND ST_Intersects({RasterGridFrameSql.FootprintInCrs("convex_hull", "4326")}, tb.geom_4326))
               )
             ORDER BY COALESCE(acquisition_date, created_at) DESC, created_at DESC, id DESC
             """;
@@ -222,7 +222,7 @@ internal sealed partial class PostgresTerrainTileService
                 ["gx", "gy"],
                 GeographicPointInRasterCrs)
     {
-        HullEnvelopeExpression = "CASE WHEN r.srid IN (4326, 3857) THEN NULL ELSE ST_Envelope(ST_Transform(r.convex_hull, 4326)) END"
+        HullEnvelopeExpression = $"CASE WHEN r.srid IN (4326, 3857) THEN NULL ELSE {RasterGridFrameSql.FootprintInCrs("r.convex_hull", "4326")} END"
     })}
             SELECT p.gx,
                    p.gy,
