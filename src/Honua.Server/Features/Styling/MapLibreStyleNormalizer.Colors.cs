@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Honua.Infrastructure.Rendering;
 
 namespace Honua.Server.Features.Styling;
 
