@@ -39,7 +39,7 @@ using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.Servic
 
 namespace Honua.Protocols.OgcClassic.UnitTests.Wfs20;
 
-public sealed class Wfs20TransactionRegressionTests
+public sealed partial class Wfs20TransactionRegressionTests
 {
     [UnitTest]
     public async Task ExecutePreparedEditAsync_LockRejectedFirstOp_AlignsGeometryChangedFlagsOnRemainingOps()

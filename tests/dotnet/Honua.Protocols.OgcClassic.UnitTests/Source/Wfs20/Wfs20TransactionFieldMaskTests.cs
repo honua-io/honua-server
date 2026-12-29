@@ -38,7 +38,7 @@ namespace Honua.Protocols.OgcClassic.UnitTests.Wfs20;
 
 [Protocol(TestProtocols.Wfs20)]
 [Operation(Operations.Security)]
-public sealed class Wfs20TransactionFieldMaskTests
+public sealed partial class Wfs20TransactionFieldMaskTests
 {
     private const string ServiceName = "cities";
     private const string LayerName = "cities";
