@@ -535,6 +535,13 @@ internal sealed partial class ODataQueryService
             return string.Equals(leftString, rightString, StringComparison.Ordinal);
         }
 
+        if ((left is ODataDecimalText || right is ODataDecimalText) &&
+            ToDecimalText(left) is { } leftDecimal &&
+            ToDecimalText(right) is { } rightDecimal)
+        {
+            return leftDecimal.CompareTo(rightDecimal) == 0;
+        }
+
         if (IsNumber(left) && IsNumber(right))
         {
             return Math.Abs(ToNumber(left) - ToNumber(right)) < 0.0000001;
@@ -553,6 +560,13 @@ internal sealed partial class ODataQueryService
         if (left == null || right == null)
         {
             throw new ArgumentException("Cannot compare null values.");
+        }
+
+        if ((left is ODataDecimalText || right is ODataDecimalText) &&
+            ToDecimalText(left) is { } leftDecimal &&
+            ToDecimalText(right) is { } rightDecimal)
+        {
+            return leftDecimal.CompareTo(rightDecimal);
         }
 
         if (IsNumber(left) && IsNumber(right))
@@ -598,13 +612,38 @@ internal sealed partial class ODataQueryService
             float f => f,
             double d => d,
             decimal m => (double)m,
+            ODataDecimalText dt when double.TryParse(dt.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedDecimal) => parsedDecimal,
             string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
             _ => throw new ArgumentException($"Unsupported numeric value '{value}'.")
         };
     }
 
     private static bool IsNumber(object value)
-        => value is int or long or float or double or decimal;
+        => value is int or long or float or double or decimal or ODataDecimalText;
+
+    private static ODataDecimalText? ToDecimalText(object value)
+    {
+        if (value is ODataDecimalText exact)
+        {
+            return exact;
+        }
+
+        return FormatExactNumber(value) is { } formatted
+            ? ODataDecimalText.Parse(formatted)
+            : null;
+    }
+
+    private static string? FormatExactNumber(object value) => value switch
+    {
+        decimal m => m.ToString(CultureInfo.InvariantCulture),
+        int i => i.ToString(CultureInfo.InvariantCulture),
+        long l => l.ToString(CultureInfo.InvariantCulture),
+        double d when double.IsFinite(d) && decimal.TryParse(d.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out var dec)
+            => dec.ToString(CultureInfo.InvariantCulture),
+        float f when float.IsFinite(f) && decimal.TryParse(f.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out var dec)
+            => dec.ToString(CultureInfo.InvariantCulture),
+        _ => null
+    };
 
     private static bool TryGetDateTimeOffset(object value, out DateTimeOffset dateTimeOffset)
     {
