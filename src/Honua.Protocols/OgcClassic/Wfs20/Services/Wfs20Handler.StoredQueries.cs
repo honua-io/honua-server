@@ -581,7 +581,7 @@ internal sealed partial class Wfs20Handler
         var (resolvedFilter, filterError) = TryResolveManagedStoredQueryFilter(definition, context);
         if (filterError is not null)
         {
-            return Wfs20ErrorResults.CreateBadRequest(context, "InvalidParameterValue", filterError, "filter");
+            return filterError;
         }
         if (RejectCqlOnFilteredStoredQuery(context, definition.Id, resolvedFilter) is { } cqlConflict)
         {
@@ -637,7 +637,7 @@ internal sealed partial class Wfs20Handler
     }
 
 
-    private static (string? Filter, string? Error) TryResolveManagedStoredQueryFilter(
+    private static (string? Filter, IResult? Error) TryResolveManagedStoredQueryFilter(
         StoredQueryDefinition definition, HttpContext context)
     {
         if (string.IsNullOrWhiteSpace(definition.FilterXml))
@@ -646,6 +646,15 @@ internal sealed partial class Wfs20Handler
         }
 
         var values = CollectStoredQueryParameterValues(definition, context);
+        if (FindFirstMissingPlaceholderParameter(definition.FilterXml, definition.Parameters, values) is { } missing)
+        {
+            return (null, Wfs20ErrorResults.CreateBadRequest(
+                context,
+                "MissingParameterValue",
+                $"Missing required stored query parameter '{missing}'.",
+                missing));
+        }
+
         if (values.Count == 0)
         {
             return (definition.FilterXml, null);
@@ -653,7 +662,11 @@ internal sealed partial class Wfs20Handler
 
         return TryReplacePlaceholdersSinglePass(definition.FilterXml, values) is { } expanded
             ? (expanded, null)
-            : (null, $"Expanded stored query filter exceeds the maximum length of {MaxExpandedStoredQueryFilterLength} characters.");
+            : (null, Wfs20ErrorResults.CreateBadRequest(
+                context,
+                "InvalidParameterValue",
+                $"Expanded stored query filter exceeds the maximum length of {MaxExpandedStoredQueryFilterLength} characters.",
+                "filter"));
     }
 
     private static Dictionary<string, string> CollectStoredQueryParameterValues(
