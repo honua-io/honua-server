@@ -202,6 +202,14 @@ internal static partial class Wfs20DispatcherEndpoint
                 "Invalid WFS XML request body.",
                 "request");
         }
+        catch (ArgumentException ex)
+        {
+            Wfs20DispatcherLog.DescribeFeatureTypeValidationFailed(logger, ex);
+            var legacyVersion = ResolveLegacyVersionForEarlyError(context);
+            return legacyVersion is not null
+                ? Wfs20Handler.CreateLegacyWfsException(legacyVersion, "InvalidParameterValue", ex.Message, "typeName")
+                : Wfs20ErrorResults.CreateBadRequest(context, "InvalidParameterValue", ex.Message, "typeNames");
+        }
         catch (RequestBodyTooLargeException ex)
         {
             return StandardErrorHelpers.CreatePayloadTooLarge(context, ex.Message);
@@ -1008,6 +1016,20 @@ internal static partial class Wfs20DispatcherEndpoint
         return null;
     }
 
+    private static string? ResolveLegacyVersionForEarlyError(HttpContext context)
+    {
+        if (context.Items.TryGetValue(RequestParameterValuesItemKey, out var raw) &&
+            raw is IReadOnlyDictionary<string, string> values &&
+            values.TryGetValue(Wfs20Utilities.ParameterNames.Version, out var parsedVersion) &&
+            IsLegacyWfsVersion(parsedVersion))
+        {
+            return parsedVersion.Trim();
+        }
+
+        var queryVersion = Wfs20Utilities.GetQueryValue(context.Request.Query, Wfs20Utilities.ParameterNames.Version);
+        return IsLegacyWfsVersion(queryVersion) ? queryVersion!.Trim() : null;
+    }
+
     private static string? GetLegacyVersionForMalformedRequest(WfsRequestParameters parameters)
     {
         var version = parameters.Get(Wfs20Utilities.ParameterNames.Version);
@@ -1204,8 +1226,8 @@ internal static partial class Wfs20DispatcherEndpoint
 
         if (!isPost)
         {
-            BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
+            BindKvpTypeNames(values);
             return new WfsRequestParameters(query, values);
         }
 
@@ -1224,21 +1246,22 @@ internal static partial class Wfs20DispatcherEndpoint
                 values[key] = value?.Trim() ?? string.Empty;
             }
 
-            BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
+            BindKvpTypeNames(values);
             return new WfsRequestParameters(query, values);
         }
 
         var document = await WfsXmlRequestBody.ReadAsync(context, cancellationToken).ConfigureAwait(false);
         if (document is null)
         {
-            BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
+            BindKvpTypeNames(values);
             return new WfsRequestParameters(query, values);
         }
 
         var root = document.Root ?? throw new InvalidDataException("Invalid WFS XML request body.");
         context.Items[ParsedXmlDocumentItemKey] = document;
+        context.Items[RequestParameterValuesItemKey] = values;
         var storedQueryParameters = ApplyXmlParameters(context, root, values);
         StoreParsedXmlParameters(context, values, storedQueryParameters);
         return new WfsRequestParameters(query, values);
@@ -1292,13 +1315,9 @@ internal static partial class Wfs20DispatcherEndpoint
             var parsedQueries = ParseXmlQueries(queries);
             context.Items[ParsedXmlQueriesItemKey] = parsedQueries;
 
-            var queryTypeNames = queries
-                .SelectMany(query => query.Attributes()
-                    .Where(attribute =>
-                        string.Equals(attribute.Name.LocalName, "typeNames", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(attribute.Name.LocalName, "typeName", StringComparison.OrdinalIgnoreCase))
-                    .Select(attribute => NormalizeXmlTypeNames(query, attribute.Value) ?? string.Empty))
-                .Where(value => value.Length > 0)
+            var queryTypeNames = parsedQueries
+                .Select(query => query.TypeNames)
+                .Where(value => !string.IsNullOrWhiteSpace(value))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
             if (queryTypeNames.Length > 0)
@@ -1498,10 +1517,15 @@ internal static partial class Wfs20DispatcherEndpoint
             return null;
         }
 
-        var namespaceOfPrefix = WfsTypeNameBinding.InScopeOf(query);
-        return string.Join(",", typeNames
-            .Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(typeName => WfsTypeNameBinding.Bind(typeName, namespaceOfPrefix)));
+        var bound = WfsTypeNameBinding.BindList(typeNames, WfsTypeNameBinding.InScopeOf(query));
+        if (string.IsNullOrWhiteSpace(bound))
+        {
+            return null;
+        }
+
+        return string.Join(
+            ",",
+            bound.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
     }
 
     private static void BindKvpTypeNames(Dictionary<string, string> values)
