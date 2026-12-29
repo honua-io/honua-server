@@ -45,7 +45,7 @@ internal sealed partial class GeoservicesImportService
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                Log.AttachmentQueryBatchFailed(_logger, request.LayerId, objectIdMap.Count, ex);
+                Log.AttachmentLegacyCheckFailed(_logger, request.LayerId, publishedLayerId, ex);
                 warnings.Add("Attachment ownership could not be verified; copying was skipped to preserve the existing set.");
                 return new AttachmentCopyOutcome { TargetUnverified = true };
             }
@@ -254,7 +254,7 @@ internal sealed partial class GeoservicesImportService
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 targetUnverified = true;
-                Log.AttachmentQueryBatchFailed(_logger, request.LayerId, objectIdMap.Count, ex);
+                Log.AttachmentReconciliationFailed(_logger, request.LayerId, publishedLayerId, ex);
                 warnings.Add("Imported attachment reconciliation failed; prior attachments may remain and fidelity requires review.");
             }
         }

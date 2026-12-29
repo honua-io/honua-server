@@ -299,7 +299,7 @@ internal sealed partial class GeoservicesImportService
             return (true, false, false);
         }
 
-        var higherDimension = HasHigherDimensionCoordinates(feature.Geometry.Value);
+        var higherDimension = !shape.Layer.HasZ && HasHigherDimensionCoordinates(feature.Geometry.Value);
         var ewkb = ConvertGsrGeometryToEwkb(
             feature.Geometry.Value,
             new GeometryDimensions { HasZ = shape.Layer.HasZ, HasM = shape.Layer.HasM },

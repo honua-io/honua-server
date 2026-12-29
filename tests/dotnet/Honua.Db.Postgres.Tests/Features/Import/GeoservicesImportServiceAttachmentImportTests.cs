@@ -16,6 +16,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.TestKit;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -27,6 +28,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
     // Each test owns a migrated database, so the honua attachment family and its cleanup ledgers hold
     // only that test's rows.
     private readonly PostgresFixture _fixture = new();
+    private ILogger<GeoservicesImportService> _serviceLogger = NullLogger<GeoservicesImportService>.Instance;
 
     public Task InitializeAsync() => _fixture.InitializePrivateDatabaseAsync(nameof(GeoservicesImportServiceAttachmentImportTests));
 
@@ -182,6 +184,112 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
         }
     }
 
+    [Theory]
+    [InlineData("legacy", 7850)]
+    [InlineData("reconcile", 7851)]
+    public async Task ImportLayerAsync_WhenLocalAttachmentStoreFails_LogsLocalEventsInsteadOfRemoteBatchEvent(
+        string phase,
+        int expectedEventId)
+    {
+        var schemaName = await _fixture.CreateIsolatedSchemaAsync($"AttachmentLocalLog_{phase}");
+        var logger = new RecordingImportLogger();
+        _serviceLogger = logger;
+        var handler = new AttachmentFeatureServerHandler();
+        var attachmentStore = new RecordingAttachmentStore
+        {
+            FailLegacyCheck = phase == "legacy",
+            FailCompleteImport = phase == "reconcile"
+        };
+        var service = CreateService(handler, attachmentStore, new StubLayerPublishingService(42), targetSchema: schemaName);
+
+        try
+        {
+            var result = await service.ImportLayerAsync(new GeoservicesImportRequest
+            {
+                ServiceUrl = "https://example.com/arcgis/rest/services/Inspections/FeatureServer",
+                LayerId = 0,
+                TableName = $"local_att_{phase}",
+                TargetSchema = schemaName,
+                TargetSrid = 4326,
+                BatchSize = 10,
+                RequestTimeoutSeconds = 5,
+                MaxRetries = 0,
+                AutoPublish = true,
+                ServiceName = "default"
+            });
+
+            result.NeedsReview.Should().BeTrue();
+            logger.Entries.Should().NotContain(e => e.EventId.Id == 7838);
+            logger.Entries.Should().Contain(e =>
+                e.Level == LogLevel.Warning
+                && e.Exception != null
+                && e.EventId.Id == expectedEventId);
+        }
+        finally
+        {
+            _serviceLogger = NullLogger<GeoservicesImportService>.Instance;
+            await _fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImportLayerAsync_ZEnabledLayer_LogsHigherDimensionDropWarningOnlyFor2DImport(bool hasZ)
+    {
+        var schemaName = await _fixture.CreateIsolatedSchemaAsync(hasZ ? "ImportHasZTrue" : "ImportHasZFalse");
+        var logger = new RecordingImportLogger();
+        _serviceLogger = logger;
+        var handler = new AttachmentFeatureServerHandler
+        {
+            HasAttachments = false,
+            FeatureCount = 1,
+            LayerInfoJson = $$"""
+                {"id":0,"name":"Elevations","geometryType":"esriGeometryPoint","hasZ":{{(hasZ ? "true" : "false")}},
+                 "maxRecordCount":10,"hasAttachments":false,
+                 "fields":[{"name":"OBJECTID","type":"esriFieldTypeOID","nullable":false},
+                           {"name":"Name","type":"esriFieldTypeString","nullable":true}]}
+                """,
+            FeaturesJson = """
+                {"features":[{"attributes":{"OBJECTID":1,"Name":"Peak"},"geometry":{"x":-157.1,"y":21.3,"z":12.5}}],
+                 "exceededTransferLimit":false,"spatialReference":{"wkid":4326}}
+                """
+        };
+        var service = CreateService(handler, new RecordingAttachmentStore(), new StubLayerPublishingService(42), targetSchema: schemaName);
+
+        try
+        {
+            var result = await service.ImportLayerAsync(new GeoservicesImportRequest
+            {
+                ServiceUrl = "https://example.com/arcgis/rest/services/Inspections/FeatureServer",
+                LayerId = 0,
+                TableName = "elevations_tbl",
+                TargetSchema = schemaName,
+                TargetSrid = 4326,
+                BatchSize = 10,
+                RequestTimeoutSeconds = 5,
+                MaxRetries = 0,
+                AutoPublish = false,
+                ImportAttachments = false
+            });
+
+            result.Success.Should().BeTrue();
+            if (hasZ)
+            {
+                logger.Entries.Should().NotContain(e => e.EventId.Id == 7831);
+            }
+            else
+            {
+                logger.Entries.Should().Contain(e => e.EventId.Id == 7831);
+            }
+        }
+        finally
+        {
+            _serviceLogger = NullLogger<GeoservicesImportService>.Instance;
+            await _fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private GeoservicesImportService CreateService(
         HttpMessageHandler handler,
         IAttachmentStore attachmentStore,
@@ -206,7 +314,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
             new FixtureConnectionProvider(_fixture),
             crsRegistry.Object,
             new GeoServicesConstructCapabilityRegistry(GeoServicesConstructCapabilityRegistry.BuiltInDescriptors),
-            NullLogger<GeoservicesImportService>.Instance,
+            _serviceLogger,
             new GeoservicesLayerPublicationService(
                 NullLogger<GeoservicesLayerPublicationService>.Instance,
                 layerPublishingService: publishingService),
@@ -216,8 +324,13 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
 
     private sealed class RecordingAttachmentStore : IAttachmentStore, IImportedAttachmentStore
     {
+        public bool FailLegacyCheck { get; set; }
+        public bool FailCompleteImport { get; set; }
+
         public Task<bool> HasLegacyAttachmentsAsync(int layerId, CancellationToken cancellationToken)
-            => Task.FromResult(false);
+            => FailLegacyCheck
+                ? Task.FromException<bool>(new InvalidOperationException("Local legacy attachment check failed."))
+                : Task.FromResult(false);
 
         public Task<Honua.Core.Features.Attachments.Domain.Attachment> UploadImportedAsync(
             int layerId, long featureId, string source, long sourceParentId, long sourceAttachmentId,
@@ -226,7 +339,9 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
             => UploadAsync(layerId, featureId, filename, contentType, content, keywords, cancellationToken);
 
         public Task<bool> CompleteImportAsync(int layerId, Guid generation, CancellationToken cancellationToken)
-            => Task.FromResult(false);
+            => FailCompleteImport
+                ? Task.FromException<bool>(new InvalidOperationException("Local attachment reconciliation failed."))
+                : Task.FromResult(false);
 
         public Task RemapImportedAttachmentsAsync(
             int layerId,
@@ -401,6 +516,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
         public long? FailedDownload { get; set; } = failAttachmentId;
         public bool FailInventory { get; set; }
         public bool HasAttachments { get; set; } = true;
+        public string? LayerInfoJson { get; set; }
         public string? InventoryJson { get; set; }
         public string? FeaturesJson { get; set; }
         public int FeatureCount { get; set; } = 2;
@@ -466,6 +582,11 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
                       ]
                     }
                     """));
+            }
+
+            if (pathAndQuery.EndsWith("/0?f=json", StringComparison.Ordinal) && LayerInfoJson != null)
+            {
+                return Task.FromResult(JsonResponse(LayerInfoJson));
             }
 
             if (pathAndQuery.EndsWith("/0?f=json", StringComparison.Ordinal) && !HasAttachments)
@@ -565,5 +686,24 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
             Func<Task> operation,
             CancellationToken cancellationToken = default)
             => operation();
+    }
+
+    private sealed record RecordedImportLog(LogLevel Level, EventId EventId, string Message, Exception? Exception);
+
+    private sealed class RecordingImportLogger : ILogger<GeoservicesImportService>
+    {
+        public List<RecordedImportLog> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Entries.Add(new RecordedImportLog(logLevel, eventId, formatter(state, exception), exception));
     }
 }

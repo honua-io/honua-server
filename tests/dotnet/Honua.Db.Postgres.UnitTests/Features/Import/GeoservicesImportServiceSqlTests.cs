@@ -1,16 +1,24 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data;
+using System.Data.Common;
 using System.Reflection;
 using System.Text.Json;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -328,5 +336,105 @@ public sealed class GeoservicesImportServiceSqlTests
         var converted = method!.Invoke(null, [document.RootElement, "esriFieldTypeDate"]);
 
         converted.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void SetFeatureParameters_PointWithZ_FlagsHigherDimensionOnlyFor2DImport(
+        bool layerHasZ,
+        bool expectedHigherDimension)
+    {
+        var logger = new RecordingServiceLogger();
+        var layer = new GeoservicesLayerInfo
+        {
+            Id = 10,
+            Name = "ElevationPoints",
+            GeometryType = "esriGeometryPoint",
+            HasZ = layerHasZ,
+            Fields = [new GeoservicesFieldInfo { Name = "OBJECTID", Type = "esriFieldTypeOID" }]
+        };
+        using var geomDoc = JsonDocument.Parse("""{"x": -157.1, "y": 21.3, "z": 12.5}""");
+        var feature = new GeoServicesSourceFeature { Geometry = geomDoc.RootElement };
+
+        var outcome = InvokeSetFeatureParameters(logger, layer, feature);
+
+        outcome.GeometryAbsent.Should().BeFalse();
+        outcome.GeometryUnconverted.Should().BeFalse();
+        outcome.HigherDimension.Should().Be(expectedHigherDimension);
+        outcome.GeomParam.Should().BeOfType<byte[]>();
+    }
+
+    private static (bool GeometryAbsent, bool GeometryUnconverted, bool HigherDimension, object? GeomParam) InvokeSetFeatureParameters(
+        ILogger<GeoservicesImportService> logger,
+        GeoservicesLayerInfo layer,
+        GeoServicesSourceFeature feature)
+    {
+        using var httpClient = new HttpClient(new UnusedHttpHandler());
+        var service = new GeoservicesImportService(
+            new GeoServicesRestClient(httpClient, NullLogger<GeoServicesRestClient>.Instance),
+            new UnusedConnectionProvider(),
+            new UnusedCrsRegistry(),
+            new GeoServicesConstructCapabilityRegistry(GeoServicesConstructCapabilityRegistry.BuiltInDescriptors),
+            logger,
+            new GeoservicesLayerPublicationService(NullLogger<GeoservicesLayerPublicationService>.Instance));
+
+        using var cmd = new NpgsqlCommand();
+        cmd.Parameters.Add("geom", NpgsqlDbType.Bytea).Value = DBNull.Value;
+        var shapeType = typeof(GeoservicesImportService).GetNestedType("FeatureRowShape", BindingFlags.NonPublic)!;
+        var shape = Activator.CreateInstance(shapeType, Array.Empty<GeoservicesFieldInfo>(), layer, "test_table")!;
+        shapeType.GetProperty("TargetSrid")!.SetValue(shape, 4326);
+
+        var method = typeof(GeoservicesImportService).GetMethod(
+            "SetFeatureParameters",
+            BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var (absent, unconverted, higherDimension) = ((bool, bool, bool))method.Invoke(service, [cmd, feature, shape])!;
+        return (absent, unconverted, higherDimension, cmd.Parameters["geom"].Value);
+    }
+
+    private sealed record RecordedLogEntry(LogLevel Level, EventId EventId, string Message, Exception? Exception);
+
+    private sealed class RecordingServiceLogger : ILogger<GeoservicesImportService>
+    {
+        public List<RecordedLogEntry> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Entries.Add(new RecordedLogEntry(logLevel, eventId, formatter(state, exception), exception));
+    }
+
+    private sealed class UnusedHttpHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class UnusedConnectionProvider : IAdoNetDatabaseConnectionProvider
+    {
+        public string GetConnectionString() => "Host=localhost;Database=unused";
+        public Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<(DbConnection Connection, DbTransaction Transaction)> OpenTransactionAsync(
+            IsolationLevel isolationLevel = IsolationLevel.RepeatableRead, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<T> ExecuteWithDeadlockRetryAsync<T>(Func<Task<T>> operation, CancellationToken cancellationToken = default) => operation();
+        public Task ExecuteWithDeadlockRetryAsync(Func<Task> operation, CancellationToken cancellationToken = default) => operation();
+    }
+
+    private sealed class UnusedCrsRegistry : ICrsRegistry
+    {
+        public ValueTask<CrsDefinition?> ResolveAsync(string? crsIdentifier, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<CrsDefinition?>(null);
+        public ValueTask<CrsDefinition?> ResolveBySridAsync(int srid, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<CrsDefinition?>(null);
+        public ValueTask<bool> IsSridSupportedAsync(int srid, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(true);
     }
 }
