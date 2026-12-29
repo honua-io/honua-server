@@ -265,6 +265,9 @@ public sealed class ImageServerExportTilesCogTests
     {
         ConfigureNonCogLockedRasters();
         ConfigureArchiveUpload(_ => { });
+        var licensing = Substitute.For<ILicenseEntitlementService>();
+        licensing.CheckEntitlement("raster.temporal-mosaic").Returns(new LicenseEntitlementDecision(
+            "raster.temporal-mosaic", true, default, default, RequiredEdition: null, UpgradeMessage: string.Empty));
         var handler = new ImageServerExportTilesHandler(
             _graphProvider, _rasterStore, NullLogger<ImageServerExportTilesHandler>.Instance, _storage);
 
@@ -277,7 +280,8 @@ public sealed class ImageServerExportTilesCogTests
             ["mosaicRule"] = """{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[101]}""",
         };
 
-        var result = await handler.ExportTilesAsync(CreateContext(), 1, values, CancellationToken.None);
+        var result = await handler.ExportTilesAsync(
+            CreateContext(services => services.AddSingleton(licensing)), 1, values, CancellationToken.None);
 
         result.Should().BeOfType<JsonHttpResult<ImageServerExportTilesResponse>>().Which.Value!.TileCount.Should().Be(1);
         await _rasterStore.Received().QueryRastersAsync(
