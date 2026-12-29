@@ -35,13 +35,13 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     public async Task ApplyEdits_AllRowFailure_MarksActivityErrorAndLogsWarningWithCause()
     {
-        var logs = new RecordingLoggerProvider();
+        var (logProvider, logger) = CreateRecordingLogger();
         var activities = new ConcurrentBag<Activity>();
         using var listener = CaptureApplyEditsActivities(activities);
 
         var fixture = new WebAppFixture()
             .WithTestLicense(HonuaEdition.Pro)
-            .ConfigureWebHost(builder => builder.ConfigureLogging(logging => logging.AddProvider(logs)));
+            .ConfigureWebHost(builder => builder.ConfigureLogging(logging => logging.AddProvider(logProvider)));
         await RunWithFixtureAsync(fixture, async app =>
         {
             using var content = new StringContent(
@@ -52,9 +52,8 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
             response.Be200Ok();
 
             activities.Should().Contain(activity => activity.Status == ActivityStatusCode.Error);
-            var expectedCode = GeoServicesEditErrorCodes.NotFound.ToString(CultureInfo.InvariantCulture);
-            logs.Entries.Should().Contain(entry =>
-                entry.Level == LogLevel.Warning && entry.Message.Contains(expectedCode, StringComparison.Ordinal));
+            HasWarningContaining(logger, GeoServicesEditErrorCodes.NotFound.ToString(CultureInfo.InvariantCulture))
+                .Should().BeTrue();
         });
     }
 
@@ -62,13 +61,13 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     public async Task ApplyEdits_ValidationRollback_MarksActivityErrorAndLogsWarningWithCause()
     {
-        var logs = new RecordingLoggerProvider();
+        var (logProvider, logger) = CreateRecordingLogger();
         var activities = new ConcurrentBag<Activity>();
         using var listener = CaptureApplyEditsActivities(activities);
 
         var fixture = new WebAppFixture()
             .WithTestLicense(HonuaEdition.Pro)
-            .ConfigureWebHost(builder => builder.ConfigureLogging(logging => logging.AddProvider(logs)));
+            .ConfigureWebHost(builder => builder.ConfigureLogging(logging => logging.AddProvider(logProvider)));
         await RunWithFixtureAsync(fixture, async app =>
         {
             using var content = new StringContent(
@@ -79,9 +78,8 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
             response.Be200Ok();
 
             activities.Should().Contain(activity => activity.Status == ActivityStatusCode.Error);
-            var expectedCode = GeoServicesEditErrorCodes.InvalidObjectId.ToString(CultureInfo.InvariantCulture);
-            logs.Entries.Should().Contain(entry =>
-                entry.Level == LogLevel.Warning && entry.Message.Contains(expectedCode, StringComparison.Ordinal));
+            HasWarningContaining(logger, GeoServicesEditErrorCodes.InvalidObjectId.ToString(CultureInfo.InvariantCulture))
+                .Should().BeTrue();
         });
     }
 
@@ -119,6 +117,21 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
                 e.Operation == "update" && !e.GeometryChanged);
         });
     }
+
+    private static (ILoggerProvider Provider, ILogger Logger) CreateRecordingLogger()
+    {
+        var provider = Substitute.For<ILoggerProvider>();
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        provider.CreateLogger(Arg.Any<string>()).Returns(logger);
+        return (provider, logger);
+    }
+
+    private static bool HasWarningContaining(ILogger logger, string expectedFragment)
+        => logger.ReceivedCalls().Any(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log)
+            && call.GetArguments() is [LogLevel.Warning, _, { } state, ..]
+            && (state.ToString()?.Contains(expectedFragment, StringComparison.Ordinal) == true));
 
     private static async Task RunWithFixtureAsync(WebAppFixture fixture, Func<WebAppFixture, Task> test)
     {
@@ -170,31 +183,5 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
         var response = await fixture.Client.PostAsync($"/rest/services/{ServiceId}/FeatureServer/{LayerId}/applyEdits", content);
         response.Be200Ok();
-    }
-
-    private sealed record LogRecord(LogLevel Level, string Message);
-
-    private sealed class RecordingLoggerProvider : ILoggerProvider
-    {
-        public ConcurrentBag<LogRecord> Entries { get; } = [];
-
-        public ILogger CreateLogger(string categoryName) => new RecordingLogger(Entries);
-
-        public void Dispose() { }
-    }
-
-    private sealed class RecordingLogger(ConcurrentBag<LogRecord> entries) : ILogger
-    {
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => entries.Add(new LogRecord(logLevel, formatter(state, exception)));
     }
 }

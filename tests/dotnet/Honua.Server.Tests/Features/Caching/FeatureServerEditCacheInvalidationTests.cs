@@ -277,21 +277,14 @@ public sealed class FeatureServerEditResilienceTests
         publisher.PublishAsync(Arg.Any<FeatureChangeEventRequest>(), Arg.Any<CancellationToken>())
             .Returns(call => { events.Add(call.Arg<FeatureChangeEventRequest>()); return Task.CompletedTask; });
 
-        var pluginPipeline = Substitute.For<IPluginEditPipeline>();
-        pluginPipeline.HasPlugins.Returns(true);
-        pluginPipeline.ValidateAndRunBeforeHooksAsync(Arg.Any<EditHookContext>(), Arg.Any<CancellationToken>())
-            .Returns(ValueTask.FromResult(PluginEditOutcome.Allowed));
-        pluginPipeline.RunAfterHooksAsync(Arg.Any<EditHookContext>(), Arg.Any<CancellationToken>())
-            .Returns(_ => { afterHooksCalled++; return ValueTask.CompletedTask; });
-
         var fixture = CreateCachedFixture()
             .ConfigureWebHost(builder => builder.ConfigureServices(services =>
                 services.AddSingleton<IStartupFilter>(new RequestAbortedOverrideFilter(requestAbortedCts.Token))))
             .ReplaceService<IFeatureReader>(featureStore)
             .ReplaceService<IFeatureWriter>(featureStore)
-            .ReplaceService<IOutputCacheStore>(new CancellingOutputCacheStore(requestAbortedCts))
+            .ReplaceService<IOutputCacheStore>(CreateCancellingCacheStore(requestAbortedCts))
             .ReplaceService<IFeatureChangeEventPublisher>(publisher)
-            .ReplaceService<IPluginEditPipeline>(pluginPipeline);
+            .ReplaceService<IPluginEditPipeline>(CreateRecordingPluginPipeline(() => afterHooksCalled++));
         fixture.UseInMemoryFeatureProvider(featureStore);
 
         await RunWithFixtureAsync(fixture, async app =>
@@ -304,6 +297,30 @@ public sealed class FeatureServerEditResilienceTests
             events.Should().ContainSingle(e => e.Operation == "create");
             afterHooksCalled.Should().Be(1);
         });
+    }
+
+    private static IOutputCacheStore CreateCancellingCacheStore(CancellationTokenSource requestAbortedCts)
+    {
+        var cacheStore = Substitute.For<IOutputCacheStore>();
+        cacheStore.EvictByTagAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                requestAbortedCts.Cancel();
+                call.Arg<CancellationToken>().ThrowIfCancellationRequested();
+                return ValueTask.CompletedTask;
+            });
+        return cacheStore;
+    }
+
+    private static IPluginEditPipeline CreateRecordingPluginPipeline(Action onAfterHook)
+    {
+        var pluginPipeline = Substitute.For<IPluginEditPipeline>();
+        pluginPipeline.HasPlugins.Returns(true);
+        pluginPipeline.ValidateAndRunBeforeHooksAsync(Arg.Any<EditHookContext>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(PluginEditOutcome.Allowed));
+        pluginPipeline.RunAfterHooksAsync(Arg.Any<EditHookContext>(), Arg.Any<CancellationToken>())
+            .Returns(_ => { onAfterHook(); return ValueTask.CompletedTask; });
+        return pluginPipeline;
     }
 
     private static async Task RunWithFixtureAsync(WebAppFixture fixture, Func<WebAppFixture, Task> test)
@@ -348,20 +365,5 @@ public sealed class FeatureServerEditResilienceTests
             });
             next(app);
         };
-    }
-
-    private sealed class CancellingOutputCacheStore(CancellationTokenSource requestCts) : IOutputCacheStore
-    {
-        public ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken)
-        {
-            requestCts.Cancel();
-            cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.CompletedTask;
-        }
-
-        public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken) => ValueTask.FromResult<byte[]?>(null);
-
-        public ValueTask SetAsync(string key, byte[] value, string[]? tags, TimeSpan validFor, CancellationToken cancellationToken)
-            => ValueTask.CompletedTask;
     }
 }

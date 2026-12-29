@@ -165,14 +165,8 @@ internal sealed partial class OgcFeaturesCrudHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
+        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex) || ExceptionMapper.IsRetryableServiceUnavailable(ex))
         {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
-        }
-        catch (Exception ex) when (ExceptionMapper.IsRetryableServiceUnavailable(ex))
-        {
-            Log.CreateFeatureFailed(_logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
@@ -326,14 +320,8 @@ internal sealed partial class OgcFeaturesCrudHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
+        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex) || ExceptionMapper.IsRetryableServiceUnavailable(ex))
         {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
-        }
-        catch (Exception ex) when (ExceptionMapper.IsRetryableServiceUnavailable(ex))
-        {
-            Log.DeleteFeatureFailed(_logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }

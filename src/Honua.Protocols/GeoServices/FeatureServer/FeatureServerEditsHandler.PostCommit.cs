@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.ServiceDefaults;
 
@@ -10,18 +11,66 @@ internal sealed partial class FeatureServerEditsHandler
 {
     private static readonly TimeSpan PostCommitSideEffectTimeout = TimeSpan.FromSeconds(10);
 
-    private readonly record struct ApplyEditsCompletion(
-        HonuaTelemetryScope Scope,
-        string ServiceId,
-        int LayerId,
-        ApplyEditsResponse Response,
-        int FeatureCount);
+    private readonly record struct ApplyEditsCompletion
+    {
+        public required HonuaTelemetryScope Scope { get; init; }
+        public required string ServiceId { get; init; }
+        public required int LayerId { get; init; }
+        public required ApplyEditsResponse Response { get; init; }
+        public required int FeatureCount { get; init; }
+    }
 
-    private readonly record struct PostCommitEventTarget(
-        string ServiceId,
-        int LayerId,
-        int? LayerSrid,
-        string RequestId);
+    private readonly record struct PostCommitEventTarget
+    {
+        public required string ServiceId { get; init; }
+        public required int LayerId { get; init; }
+        public required int? LayerSrid { get; init; }
+        public required string RequestId { get; init; }
+    }
+
+    private readonly record struct PostCommitDispatch
+    {
+        public required string ServiceId { get; init; }
+        public required int LayerId { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required EditOperationContext Context { get; init; }
+        public required bool CommittedRows { get; init; }
+        public required bool MayHaveCommitted { get; init; }
+        public AmbientFeatureEditTransaction? AmbientTransaction { get; init; }
+    }
+
+    private Task DispatchPostCommitAsync(in PostCommitDispatch dispatch)
+    {
+        if (dispatch.CommittedRows)
+        {
+            if (dispatch.AmbientTransaction is null)
+            {
+                return RunPostCommitSideEffectsAsync(dispatch.ServiceId, dispatch.LayerId, dispatch.Resource, dispatch.Context);
+            }
+
+            var targetServiceId = dispatch.ServiceId;
+            var targetLayerId = dispatch.LayerId;
+            var committedContext = dispatch.Context;
+            var committedResource = dispatch.Resource;
+            dispatch.AmbientTransaction.InvalidatedLayers.Add((targetServiceId, targetLayerId));
+            dispatch.AmbientTransaction.AfterCommit.Add(_ =>
+                RunPostCommitSideEffectsAsync(targetServiceId, targetLayerId, committedResource, committedContext));
+            return Task.CompletedTask;
+        }
+
+        if (!dispatch.MayHaveCommitted)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (dispatch.AmbientTransaction is null)
+        {
+            return InvalidateLayerAfterUnknownCommitAsync(dispatch.ServiceId, dispatch.LayerId);
+        }
+
+        dispatch.AmbientTransaction.InvalidatedLayers.Add((dispatch.ServiceId, dispatch.LayerId));
+        return Task.CompletedTask;
+    }
 
     private void RecordApplyEditsCompletion(in ApplyEditsCompletion completion)
     {

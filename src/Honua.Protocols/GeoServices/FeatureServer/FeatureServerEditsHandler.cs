@@ -388,7 +388,10 @@ internal sealed partial class FeatureServerEditsHandler(
                 if (editContext.HasValidationErrors && request.RollbackOnFailure)
                 {
                     var rollbackResponse = BuildRollbackResponse(editContext);
-                    RecordApplyEditsCompletion(new ApplyEditsCompletion(scope, serviceId, layerId, rollbackResponse, FeatureCount: 0));
+                    RecordApplyEditsCompletion(new ApplyEditsCompletion
+                    {
+                        Scope = scope, ServiceId = serviceId, LayerId = layerId, Response = rollbackResponse, FeatureCount = 0
+                    });
                     return Results.Json(rollbackResponse, FeatureServerJsonContext.Default.ApplyEditsResponse,
                         contentType: "application/json");
                 }
@@ -425,27 +428,16 @@ internal sealed partial class FeatureServerEditsHandler(
             // provider's explicit commit-outcome signal as well as successful counts.
             writeOutcome.MayHaveCommitted = editResult.MayHaveCommitted;
 
-            if (editCommittedRows && ambientTransaction is null)
+            await handler.DispatchPostCommitAsync(new PostCommitDispatch
             {
-                await handler.RunPostCommitSideEffectsAsync(
-                    serviceId, layerId, resource, editContext).ConfigureAwait(false);
-            }
-            else if (editCommittedRows)
-            {
-                var committedContext = editContext;
-                var committedResource = resource;
-                ambientTransaction!.InvalidatedLayers.Add((serviceId, layerId));
-                ambientTransaction.AfterCommit.Add(_ =>
-                    handler.RunPostCommitSideEffectsAsync(serviceId, layerId, committedResource, committedContext));
-            }
-            else if (editResult.MayHaveCommitted && ambientTransaction is null)
-            {
-                await handler.InvalidateLayerAfterUnknownCommitAsync(serviceId, layerId).ConfigureAwait(false);
-            }
-            else if (editResult.MayHaveCommitted)
-            {
-                ambientTransaction!.InvalidatedLayers.Add((serviceId, layerId));
-            }
+                ServiceId = serviceId,
+                LayerId = layerId,
+                Resource = resource,
+                Context = editContext,
+                CommittedRows = editCommittedRows,
+                MayHaveCommitted = editResult.MayHaveCommitted,
+                AmbientTransaction = ambientTransaction
+            }).ConfigureAwait(false);
 
             // Build and return final response
             var featureCount = editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount;
@@ -454,7 +446,10 @@ internal sealed partial class FeatureServerEditsHandler(
             // returnEditMoment=true.
             var finalResponse = BuildFinalResponse(editContext, editResult);
             finalResponse.EditMoment = editContext.EditMoment ?? CurrentEditMoment(httpContext);
-            RecordApplyEditsCompletion(new ApplyEditsCompletion(scope, serviceId, layerId, finalResponse, featureCount));
+            RecordApplyEditsCompletion(new ApplyEditsCompletion
+            {
+                Scope = scope, ServiceId = serviceId, LayerId = layerId, Response = finalResponse, FeatureCount = featureCount
+            });
 
             // Record the response for at-most-once replay only when the edit actually committed
             // rows. A fully-failed/no-op request is intentionally not recorded so a genuine retry is
@@ -2826,8 +2821,13 @@ internal sealed partial class FeatureServerEditsHandler(
         using var postCommitCts = new CancellationTokenSource(PostCommitSideEffectTimeout);
         try
         {
-            var eventTarget = new PostCommitEventTarget(
-                serviceId, layerId, resource.ReadSrid(), _httpContextAccessor.HttpContext?.TraceIdentifier ?? "unknown");
+            var eventTarget = new PostCommitEventTarget
+            {
+                ServiceId = serviceId,
+                LayerId = layerId,
+                LayerSrid = resource.ReadSrid(),
+                RequestId = _httpContextAccessor.HttpContext?.TraceIdentifier ?? "unknown"
+            };
             await _mutationEventService.InvalidateLayerAsync(serviceId, layerId, postCommitCts.Token);
             await PublishFeatureChangeEventsAsync(eventTarget, context, postCommitCts.Token);
             await RunPluginAfterHooksAsync(serviceId, layerId, resource, context, postCommitCts.Token)
