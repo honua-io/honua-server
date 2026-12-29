@@ -179,4 +179,32 @@ public sealed class FeatureServerQueryAttachmentsFilterTests : IClassFixture<Fea
         result.Should().NotBeNull();
         result!.AttachmentGroups.Should().BeEmpty();
     }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryAttachments)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryAttachments")]
+    public async Task QueryAttachments_WithOrAndParenthesesDefinitionExpression_ReturnsMatchingAttachments()
+    {
+        var matching = await QueryAsync(
+            "definitionExpression=" + Uri.EscapeDataString("(category = 'sample' OR category = 'test') AND objectid = 1"));
+        matching.AttachmentInfos.Should().HaveCount(2);
+
+        var excluded = await QueryAsync(
+            "definitionExpression=" + Uri.EscapeDataString("(category = 'sample' OR category = 'other')"));
+        excluded.AttachmentGroups.Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryAttachments)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryAttachments")]
+    public async Task QueryAttachments_WithSqlFunctionDefinitionExpression_ReturnsMatchingAttachments()
+    {
+        var matching = await QueryAsync(
+            "definitionExpression=" + Uri.EscapeDataString("UPPER(name) = 'TEST FEATURE'"));
+        matching.AttachmentInfos.Should().HaveCount(2);
+
+        var excluded = await QueryAsync(
+            "definitionExpression=" + Uri.EscapeDataString("UPPER(name) = 'NO MATCH'"));
+        excluded.AttachmentGroups.Should().BeEmpty();
+    }
 }

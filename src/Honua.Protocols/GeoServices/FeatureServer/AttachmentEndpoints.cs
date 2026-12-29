@@ -210,19 +210,23 @@ internal static partial class AttachmentEndpoints
         // Resolve it through the shared filter-expression pipeline so the SQL is safely
         // parameterised and schema-validated before being sent to the feature reader.
         var definitionExpression = GetFirst(values, "definitionExpression", "definitionexpression");
+        SqlFragment? definitionSqlFilter = null;
         if (!string.IsNullOrWhiteSpace(definitionExpression))
         {
             var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
             // The caller's view of the layer: a masked field reads as an undeclared one, and a refused layer is refused.
             var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
                 context, resource.Value.Resource, cancellationToken).ConfigureAwait(false);
-            if (!GeoServicesWhereClause.Translate(filterService, callerResource, definitionExpression).IsSuccess)
+            var translation = GeoServicesWhereClause.Translate(filterService, callerResource, definitionExpression);
+            if (!translation.IsSuccess)
             {
                 await RouteValidationHelpers.WriteValidationErrorAsync(
                     context,
                     "definitionExpression is not a valid WHERE clause for this layer.");
                 return;
             }
+
+            definitionSqlFilter = translation.SqlFilter;
         }
 
         // Apply published-source visibility even when no definitionExpression was
@@ -252,7 +256,7 @@ internal static partial class AttachmentEndpoints
             resource.Value.Reader,
             layerId,
             storageIdsByPublic.Values.Distinct().ToArray(),
-            definitionExpression,
+            new AttachmentParentFilter(definitionExpression, definitionSqlFilter),
             cancellationToken).ConfigureAwait(false);
         var visibleByPublic = VisibleAttachmentStorageIds(featureIds, storageIdsByPublic, visibleStorageIds);
 
