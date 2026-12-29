@@ -25,7 +25,7 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_GetCapabilities_UpdateSequenceReflectsCatalogRevisionChanges()
     {
         var provider = new MutableRevisionMetadataProvider(
-            BuildUpdateSequenceSnapshot(revision: 1, includeSecondLayer: false));
+            BuildUpdateSequenceSnapshot(revision: 1, "a"));
         await using var fixture = new WebAppFixture()
             .WithTestLicense(HonuaEdition.Pro)
             .ReplaceService<IMetadataV2GraphProvider>(provider)
@@ -43,7 +43,7 @@ public sealed partial class Wfs20EndpointsTests
         currentResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest, currentBody);
         currentBody.Should().Contain("exceptionCode=\"CurrentUpdateSequence\"");
 
-        provider.SetSnapshot(BuildUpdateSequenceSnapshot(revision: 2, includeSecondLayer: true));
+        provider.SetSnapshot(BuildUpdateSequenceSnapshot(revision: 2, "a", "b"));
 
         var updatedXml = await GetCapabilitiesOkAsync(
             fixture,
@@ -52,7 +52,7 @@ public sealed partial class Wfs20EndpointsTests
         updatedSeq.Should().Be("2");
         updatedXml.Should().Contain("update_seq_a").And.Contain("update_seq_b");
 
-        provider.SetSnapshot(BuildUpdateSequenceSnapshot(revision: 3, includeSecondLayer: false));
+        provider.SetSnapshot(BuildUpdateSequenceSnapshot(revision: 3, "a"));
 
         var removedXml = await GetCapabilitiesOkAsync(
             fixture,
@@ -76,14 +76,13 @@ public sealed partial class Wfs20EndpointsTests
         return value!;
     }
 
-    private static MetadataV2GraphSnapshot BuildUpdateSequenceSnapshot(long revision, bool includeSecondLayer)
+    private static MetadataV2GraphSnapshot BuildUpdateSequenceSnapshot(long revision, params string[] layerSuffixes)
     {
         var builder = new TestMetadataV2GraphBuilder()
             .AddService("svc-update-seq", "updateseq", protocols: [MetadataV2ServiceProtocols.Wfs20]);
-        AddUpdateSequenceLayer(builder, "a", 101);
-        if (includeSecondLayer)
+        for (var i = 0; i < layerSuffixes.Length; i++)
         {
-            AddUpdateSequenceLayer(builder, "b", 102);
+            AddUpdateSequenceLayer(builder, layerSuffixes[i], 101 + i);
         }
 
         var graph = builder.Build() with { Revision = revision };
