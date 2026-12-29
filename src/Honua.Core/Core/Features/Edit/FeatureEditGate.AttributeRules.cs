@@ -3,6 +3,7 @@
 
 using System.Collections.Frozen;
 using System.Collections.Immutable;
+using System.Globalization;
 using Honua.Core.Features.AttributeRules;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -97,15 +98,15 @@ public static partial class FeatureEditGate
         var effectiveSubtypeDomainFields = subtypeIsReplaced || IsStoredSubtypeHidden(resource, row, result)
             ? FrozenSet<string>.Empty
             : subtypeDomainFields;
-        var options = new AttributeValidationOptions
-        {
-            SubtypeDomainFields = effectiveSubtypeDomainFields,
-            Coercion = ExactValueCoercion.CanonicalText,
-        };
+        var options = new AttributeValidationOptions { SubtypeDomainFields = effectiveSubtypeDomainFields };
+        var fieldsByName = CompiledResourceFieldIndex.For(resource).FieldsByName;
         var calculated = result.CalculatedFields
             .Where(field => trackingFields is null || !trackingFields.Contains(field))
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(field => field, field => result.Attributes[field], StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(
+                field => field,
+                field => CoerceCalculatedValue(fieldsByName, field, result.Attributes[field]),
+                StringComparer.OrdinalIgnoreCase);
         // Server-derived writes may target non-editable fields, but still obey their schema.
         var calculatedValidation = FeatureAttributeValidator.Validate(resource, calculated, options);
         if (!calculatedValidation.IsValid || subtypeIsReplaced)
@@ -116,6 +117,42 @@ public static partial class FeatureEditGate
         var retainedValidation = ValidateFieldsLosingSubtypeDomain(new FallbackDomainCheck(check, row, result), subtypeDomainFields, options);
         return retainedValidation.IsValid ? calculatedValidation : retainedValidation;
     }
+
+    private static object? CoerceCalculatedValue(
+        FrozenDictionary<string, MetadataV2Field> fieldsByName,
+        string fieldName,
+        object? value)
+        => fieldsByName.TryGetValue(fieldName, out var field) && field.Type == MetadataV2FieldType.Decimal
+            ? FormatCalculatedDecimal(value) ?? value
+            : value;
+
+    // Rule arithmetic runs in binary double; converting through decimal rounds binary noise
+    // at 15 significant digits (7 for float) before exact precision and scale checks run.
+    private static string? FormatCalculatedDecimal(object? value)
+    {
+        try
+        {
+            return value switch
+            {
+                decimal number => number.ToString(CultureInfo.InvariantCulture),
+                long number => number.ToString(CultureInfo.InvariantCulture),
+                int number => number.ToString(CultureInfo.InvariantCulture),
+                short number => number.ToString(CultureInfo.InvariantCulture),
+                double number when double.IsFinite(number) => FormatConvertedDecimal((decimal)number, number),
+                float number when float.IsFinite(number) => FormatConvertedDecimal((decimal)number, number),
+                _ => null,
+            };
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
+    }
+
+    private static string? FormatConvertedDecimal(decimal converted, double source)
+        => Math.Abs(source) > 0d && converted == 0m
+            ? null
+            : converted.ToString(CultureInfo.InvariantCulture);
 
     private readonly record struct FallbackDomainCheck(
         FeatureEditCheck Check,
