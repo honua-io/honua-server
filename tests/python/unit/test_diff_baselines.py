@@ -131,6 +131,105 @@ def test_a_lane_that_skips_more_than_its_allowance_fails():
             "unlisted: 2 skipped case(s), allowance 0"]
 
 
+def _run_diff(root: Path, expected_pairs_path: Path, extra_args: list[str]) -> object:
+    import json
+    import subprocess
+
+    baselines = root / "baselines"
+    current = root / "current"
+    baselines.mkdir(exist_ok=True)
+    current.mkdir(exist_ok=True)
+    envelope = {
+        "client_lane": "gdal",
+        "protocol": "wfs",
+        "results": [{"test_case_id": "CERT-CONN-01", "status": "pass"}],
+    }
+    (baselines / "gdal-wfs.cert.json").write_text(json.dumps(envelope))
+    (current / "gdal-wfs.cert.json").write_text(json.dumps(envelope))
+    return subprocess.run(
+        [
+            sys.executable, str(SCRIPT),
+            "--baselines", str(baselines),
+            "--current", str(current),
+            "--expected-pairs", str(expected_pairs_path),
+            "--gap-report", str(root / "gap.md"),
+            *extra_args,
+        ],
+        capture_output=True, text=True, check=False,
+    )
+
+
+def test_strict_mode_fails_on_missing_or_unreadable_expected_pairs_manifest():
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        missing = _run_diff(root, root / "does-not-exist.json", ["--strict"])
+        assert missing.returncode != 0
+        assert "::error::" in missing.stderr
+
+        unreadable_dir = root / "not-a-file"
+        unreadable_dir.mkdir()
+        unreadable = _run_diff(root, unreadable_dir, ["--strict"])
+        assert unreadable.returncode != 0
+        assert "::error::" in unreadable.stderr
+
+
+def test_strict_mode_fails_on_invalid_json_expected_pairs_manifest():
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        manifest = root / "expected-pairs.json"
+        manifest.write_text("{not valid json")
+        result = _run_diff(root, manifest, ["--strict"])
+        assert result.returncode != 0
+        assert "::error::" in result.stderr
+
+
+def test_strict_mode_fails_on_malformed_expected_pairs_structure_or_entries():
+    import json
+    import tempfile
+
+    bad_payloads = [
+        [],
+        {},
+        {"expected_pairs": "not-a-list"},
+        {"expected_pairs": ["not-an-object"]},
+        {"expected_pairs": [{"client_lane": "gdal"}]},
+        {"expected_pairs": [{"client_lane": "   ", "protocol": "wfs"}]},
+        {"expected_pairs": [{"client_lane": 123, "protocol": "wfs"}]},
+    ]
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        manifest = root / "expected-pairs.json"
+        for payload in bad_payloads:
+            manifest.write_text(json.dumps(payload))
+            result = _run_diff(root, manifest, ["--strict"])
+            assert result.returncode != 0, f"expected strict failure for payload {payload!r}"
+            assert "::error::" in result.stderr
+
+
+def test_non_strict_mode_tolerates_missing_or_invalid_expected_pairs_manifest():
+    import json
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        missing = _run_diff(root, root / "does-not-exist.json", [])
+        assert missing.returncode == 0, missing.stderr
+
+        manifest = root / "expected-pairs.json"
+        manifest.write_text("{not valid json")
+        invalid = _run_diff(root, manifest, [])
+        assert invalid.returncode == 0, invalid.stderr
+        assert "::warning::" in invalid.stderr
+
+        manifest.write_text(json.dumps({"expected_pairs": []}))
+        empty_strict = _run_diff(root, manifest, ["--strict"])
+        assert empty_strict.returncode == 0, empty_strict.stderr
+
+
 if __name__ == "__main__":
     import unittest
     suite = unittest.TestSuite(unittest.FunctionTestCase(value) for name, value in list(globals().items())

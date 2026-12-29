@@ -258,22 +258,45 @@ SECTION_ORDER = [
 ]
 
 
+def parse_expected_pairs(path: Path) -> list[tuple[str, str]]:
+    """Read and validate the expected-pairs manifest, raising ValueError on defects."""
+    if not path.exists():
+        raise ValueError(f"Expected-pairs manifest not found: {path}")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Could not read expected-pairs manifest {path}: {exc}") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("expected_pairs"), list):
+        raise ValueError(
+            f"Expected-pairs manifest {path} must be a JSON object with an 'expected_pairs' list"
+        )
+    pairs: list[tuple[str, str]] = []
+    for index, entry in enumerate(payload["expected_pairs"]):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Malformed expected_pairs entry #{index} in {path}: expected JSON object")
+        lane = entry.get("client_lane")
+        protocol = entry.get("protocol")
+        if (
+            not isinstance(lane, str) or not lane.strip()
+            or not isinstance(protocol, str) or not protocol.strip()
+        ):
+            raise ValueError(
+                f"Malformed expected_pairs entry #{index} in {path}: "
+                "client_lane and protocol must be non-empty strings"
+            )
+        pairs.append((lane.strip(), protocol.strip()))
+    return pairs
+
+
 def load_expected_pairs(path: Path) -> list[tuple[str, str]]:
-    """Read the expected-pairs manifest. Missing manifest -> empty list (no gate)."""
+    """Read the expected-pairs manifest for non-strict runs; warn and return [] on defects."""
     if not path.exists():
         return []
     try:
-        payload = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
-        print(f"::warning::Could not read expected-pairs manifest {path}: {exc}", file=sys.stderr)
+        return parse_expected_pairs(path)
+    except ValueError as exc:
+        print(f"::warning::{exc}", file=sys.stderr)
         return []
-    pairs: list[tuple[str, str]] = []
-    for entry in payload.get("expected_pairs", []):
-        lane = entry.get("client_lane")
-        protocol = entry.get("protocol")
-        if lane and protocol:
-            pairs.append((lane, protocol))
-    return pairs
 
 
 def write_gap_report(
@@ -442,7 +465,14 @@ def main() -> int:
 
     baselines = index_envelopes(baselines_dir)
     current = index_envelopes(current_dir)
-    expected_pairs = load_expected_pairs(expected_pairs_path)
+    if args.strict:
+        try:
+            expected_pairs = parse_expected_pairs(expected_pairs_path)
+        except ValueError as exc:
+            print(f"::error::{exc}", file=sys.stderr)
+            return 1
+    else:
+        expected_pairs = load_expected_pairs(expected_pairs_path)
 
     if args.client_lanes:
         wanted = {lane.strip() for lane in args.client_lanes.split(",") if lane.strip()}
