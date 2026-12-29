@@ -145,7 +145,38 @@ internal sealed partial class McpOpsObservabilityReader(
         ArgumentNullException.ThrowIfNull(argument);
         await EnsureAdminReadAsync(principal, cancellationToken).ConfigureAwait(false);
 
-        var filter = new OperateEventFilter
+        var filter = BuildOperateEventFilter(argument);
+        var page = await _operateEvents.ListAsync(filter, cancellationToken).ConfigureAwait(false);
+        var response = new OperateEventPageResponse
+        {
+            Items = page.Items.Select(OperateEventResponseMapper.Map).ToArray(),
+            PartialResult = page.PartialResult,
+            NextCursor = page.NextCursor,
+            SourceErrors = page.SourceErrors?.ToDictionary(
+                pair => pair.Key.ToString().ToLowerInvariant(),
+                pair => pair.Value),
+            EvidencePosture = BuildEventPosture(
+                EvidencePostureVocabulary.SourceIds.OperateEvents,
+                "operate-event-feed",
+                argument.From,
+                argument.To,
+                page.Items.Select(item => item.OccurredAt),
+                page.Truncated || page.NextCursor is not null,
+                page.PartialResult),
+        };
+
+        return Serialize(response, ObservabilityJsonContext.Default.OperateEventPageResponse);
+    }
+
+    private static OperateEventFilter BuildOperateEventFilter(McpOperateEventsArgument argument)
+    {
+        var cursor = Clean(argument.Cursor);
+        if (!OperateEventCursor.IsValid(cursor))
+        {
+            throw new GeoprocessingValidationException("'cursor' is invalid.");
+        }
+
+        return new OperateEventFilter
         {
             From = argument.From,
             To = argument.To,
@@ -153,21 +184,9 @@ internal sealed partial class McpOpsObservabilityReader(
             CorrelationId = Clean(argument.CorrelationId),
             OperationId = Clean(argument.OperationId),
             ReleaseId = Clean(argument.ReleaseId),
-            PageSize = ClampPageSize(argument.PageSize)
+            PageSize = ClampPageSize(argument.PageSize),
+            Cursor = cursor,
         };
-
-        var page = await _operateEvents.ListAsync(filter, cancellationToken).ConfigureAwait(false);
-        var response = new OperateEventPageResponse
-        {
-            Items = page.Items.Select(OperateEventResponseMapper.Map).ToArray(),
-            PartialResult = page.PartialResult,
-            SourceErrors = page.SourceErrors?.ToDictionary(
-                pair => pair.Key.ToString().ToLowerInvariant(),
-                pair => pair.Value),
-            EvidencePosture = BuildEventPosture(EvidencePostureVocabulary.SourceIds.OperateEvents, "operate-event-feed", argument.From, argument.To, page.Items.Select(item => item.OccurredAt), page.Truncated, page.PartialResult),
-        };
-
-        return Serialize(response, ObservabilityJsonContext.Default.OperateEventPageResponse);
     }
 
     private async Task EnsureOpsReadAsync(ClaimsPrincipal principal, CancellationToken cancellationToken)

@@ -266,6 +266,85 @@ public sealed class McpOpsObservabilityReaderTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task ListOperateEvents_WhenFeedReturnsNextCursor_SerializesNextCursorAndMarksHasMore()
+    {
+        var sampleEvent = new OperateEvent
+        {
+            EventId = "release:2026.07.01",
+            Kind = OperateEventKind.Release,
+            Severity = OperateEventSeverity.Notice,
+            OccurredAt = DateTimeOffset.UtcNow,
+            Title = "Release promoted",
+        };
+        var nextCursor = OperateEventCursor.BuildNext([sampleEvent], previous: null)!;
+        var operateEvents = Substitute.For<IOperateEventFeed>();
+        operateEvents.ListAsync(Arg.Any<OperateEventFilter>(), Arg.Any<CancellationToken>())
+            .Returns(new OperateEventPage
+            {
+                Items = [sampleEvent],
+                Truncated = true,
+                NextCursor = nextCursor,
+            });
+        using var services = CreateServices();
+        var reader = CreateReader(operateEvents: operateEvents, services: services);
+
+        var result = await reader.ListOperateEventsAsync(
+            CreatePrincipal(),
+            new McpOperateEventsArgument { PageSize = 1 },
+            CancellationToken.None);
+
+        result.TryGetProperty("nextCursor", out var returnedCursor).Should().BeTrue();
+        returnedCursor.GetString().Should().Be(nextCursor);
+        var coverage = result.GetProperty("evidencePosture").GetProperty("sources")[0].GetProperty("coverage");
+        coverage.GetProperty("hasMore").GetBoolean().Should().BeTrue();
+        McpOpsObservabilitySchemas.OperateEventsInputSchema
+            .GetProperty("properties").TryGetProperty("cursor", out _).Should().BeTrue();
+        McpOpsObservabilitySchemas.OperateEventsOutputSchema
+            .GetProperty("properties").TryGetProperty("nextCursor", out _).Should().BeTrue();
+        JsonSchemaShape.Violations(McpOpsObservabilitySchemas.OperateEventsOutputSchema, result).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ListOperateEvents_ForwardsCursorAndRejectsInvalidCursor()
+    {
+        var sampleEvent = new OperateEvent
+        {
+            EventId = "release:2026.07.01",
+            Kind = OperateEventKind.Release,
+            Severity = OperateEventSeverity.Notice,
+            OccurredAt = DateTimeOffset.UtcNow,
+            Title = "Release promoted",
+        };
+        var validCursor = OperateEventCursor.BuildNext([sampleEvent], previous: null)!;
+        var operateEvents = Substitute.For<IOperateEventFeed>();
+        OperateEventFilter? capturedFilter = null;
+        operateEvents.ListAsync(Arg.Any<OperateEventFilter>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                capturedFilter = call.Arg<OperateEventFilter>();
+                return new OperateEventPage { Items = [] };
+            });
+        using var services = CreateServices();
+        var reader = CreateReader(operateEvents: operateEvents, services: services);
+
+        await reader.ListOperateEventsAsync(
+            CreatePrincipal(),
+            new McpOperateEventsArgument { Cursor = $" {validCursor} " },
+            CancellationToken.None);
+
+        capturedFilter.Should().NotBeNull();
+        capturedFilter!.Cursor.Should().Be(validCursor);
+
+        var invalid = () => reader.ListOperateEventsAsync(
+            CreatePrincipal(),
+            new McpOperateEventsArgument { Cursor = "not-a-valid-cursor" },
+            CancellationToken.None);
+        await invalid.Should().ThrowAsync<GeoprocessingValidationException>();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task GetOpsFindings_OpenEpisode_ReportsWhenTheFindingWasFirstSeen()
     {
         var firstSeen = DateTimeOffset.Parse("2026-12-08T09:00:00Z", CultureInfo.InvariantCulture);
