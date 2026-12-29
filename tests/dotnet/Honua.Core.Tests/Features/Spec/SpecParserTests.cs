@@ -328,4 +328,83 @@ public sealed class SpecParserTests
 
         act.Should().Throw<FormatException>();
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_TrailingCommentWithoutHeader_AttachesToTrailingSidecar()
+    {
+        const string text = """
+            grammar "v1.0"
+            source a { type = "layer", ref = "x" }
+            # trailing note
+            """;
+
+        var result = Parse(text);
+
+        result.Diagnostics.Should().BeEmpty();
+        result.Document!.Comments.Should().ContainKey("/meta/comments/trailing#0")
+            .WhoseValue.Should().Be("trailing note");
+        result.Document.Comments.Keys.Should().NotContain(k => k.StartsWith("/grammar", StringComparison.Ordinal));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_MultipleCommentsBeforeSingleSection_AllAttachToThatSection()
+    {
+        const string text = """
+            grammar "v1.0"
+            # first source note
+            # second source note
+            source a { type = "layer", ref = "x" }
+            output o { expr = @a }
+            """;
+
+        var result = Parse(text);
+
+        result.Diagnostics.Should().BeEmpty();
+        result.Document!.Comments.Should().ContainKey("/sources/0#0")
+            .WhoseValue.Should().Be("first source note");
+        result.Document.Comments.Should().ContainKey("/sources/0#1")
+            .WhoseValue.Should().Be("second source note");
+        result.Document.Comments.Should().HaveCount(2);
+    }
+
+    [UnitTheory]
+    [InlineData("POINT(10 @foo 20)")]
+    [InlineData("POINT(10 \"bad\" 20)")]
+    public void Parse_WellKnownGeometryWithUnexpectedToken_ReportsSyntaxError(string wktLiteral)
+    {
+        var text = $$"""
+            grammar "v1.0"
+            source a { type = "layer", ref = "x" }
+            scope {
+              target = @a
+              where  = {{wktLiteral}}
+            }
+            """;
+
+        var result = Parse(text);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Diagnostics.Should().Contain(d =>
+            d.Severity == SpecDiagnosticSeverity.Error &&
+            d.Code == SpecDiagnosticCode.SyntaxError);
+        result.Document!.Scopes.Single().Where.Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData("""source s { type = raster, ref = "x" }""")]
+    [InlineData("""map { layers = [alpha] }""")]
+    [InlineData("""output o { expr = unquoted_value }""")]
+    public void Parse_UnquotedBarewordOutsideComputeOp_ReportsParseError(string section)
+    {
+        var text = $"grammar \"v1.0\"\n{section}";
+
+        var result = Parse(text);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Diagnostics.Should().Contain(d =>
+            d.Severity == SpecDiagnosticSeverity.Error &&
+            d.Code == SpecDiagnosticCode.ParseError);
+    }
 }
