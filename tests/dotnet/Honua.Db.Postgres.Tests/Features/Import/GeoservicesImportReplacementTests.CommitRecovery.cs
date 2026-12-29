@@ -153,6 +153,9 @@ public sealed partial class GeoservicesImportReplacementTests
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch
         {
+            nameof(ILayerPublishingService.RequireImportCanBePublishedAsync) => Task.CompletedTask,
+            nameof(ILayerPublishingService.RequireImportedTableCanBePublishedAsync) => Task.CompletedTask,
+            nameof(ILayerPublishingService.RequirePublishedLayersAccessibleAsync) => Task.CompletedTask,
             nameof(ILayerPublishingService.PublishLayerAsync) => HandlePublish(),
             nameof(ILayerPublishingService.RewritePublishedLayerFieldsAsync) => HandleRewrite(args!),
             nameof(ILayerPublishingService.RefreshMaterializedFeaturesForSourceTableAsync) => HandleRefresh(args!),
@@ -162,15 +165,31 @@ public sealed partial class GeoservicesImportReplacementTests
 
         private Task<PublishedLayerSummary> HandlePublish()
         {
-            _onPublish?.Invoke();
-            throw new LayerPublishingException(LayerPublishingErrorKind.Conflict, "Already published.", 27);
+            try
+            {
+                _onPublish?.Invoke();
+                return Task.FromException<PublishedLayerSummary>(
+                    new LayerPublishingException(LayerPublishingErrorKind.Conflict, "Already published.", 27));
+            }
+            catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+            {
+                return Task.FromCanceled<PublishedLayerSummary>(ex.CancellationToken);
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException<PublishedLayerSummary>(ex);
+            }
         }
 
         private Task<PublishedLayerSummary?> HandleRewrite(object?[] args)
         {
             var token = (CancellationToken)args[3]!;
             RewriteObservedCancelableToken = token.CanBeCanceled;
-            token.ThrowIfCancellationRequested();
+            if (token.IsCancellationRequested)
+            {
+                return Task.FromCanceled<PublishedLayerSummary?>(token);
+            }
+
             var request = (LayerPublishRequest)args[2]!;
             return Task.FromResult<PublishedLayerSummary?>(new PublishedLayerSummary
             {
@@ -179,7 +198,7 @@ public sealed partial class GeoservicesImportReplacementTests
                 Schema = request.Schema,
                 Table = request.Table,
                 GeometryType = request.GeometryType ?? "POINT",
-                Srid = request.Srid,
+                Srid = request.Srid ?? 4326,
                 ServiceName = request.ServiceName ?? "planning",
                 Enabled = true
             });
