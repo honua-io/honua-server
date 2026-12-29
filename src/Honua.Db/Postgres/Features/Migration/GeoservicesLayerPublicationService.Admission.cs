@@ -109,6 +109,7 @@ internal sealed partial class GeoservicesLayerPublicationService
 
         try
         {
+            await RemapReplacedTableAttachmentsAsync(replaced, CancellationToken.None).ConfigureAwait(false);
             await RefreshReplacedTableAsync(replaced, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

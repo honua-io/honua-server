@@ -29,7 +29,7 @@ internal sealed partial class StreamingFileImportService
         await RequireServableRowsAsync(transaction, promotion, cancellationToken);
         var stagedKeyIndex = await IndexStagedKeyAsync(transaction, promotion, cancellationToken);
         var replacedTable = promotion.ExpectedIdentity is null ? null
-            : await ImportAddedColumns.ReadBeforeAppendAsync(transaction.Connection!, contract.Live, cancellationToken);
+            : await ImportAddedColumns.ReadBeforeReplaceAsync(transaction.Connection!, contract.Live, cancellationToken);
         var familyViews = await SwapIntoTargetAsync(transaction, promotion, cancellationToken);
         if (stagedKeyIndex is not null)
         {

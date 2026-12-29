@@ -22,12 +22,32 @@ internal static class ImportAddedColumns
         NpgsqlConnection connection, PublishedImportLayers.Table table, CancellationToken cancellationToken)
         => new(table, await ReadColumnNamesAsync(connection, table, cancellationToken).ConfigureAwait(false));
 
+    // The new table starts without marks. A column still marked here has not become a field yet, so it counts as added.
+    public static async Task<AppendedTable> ReadBeforeReplaceAsync(
+        NpgsqlConnection connection, PublishedImportLayers.Table table, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT column_name::text FROM information_schema.columns
+            WHERE table_schema = @schema AND table_name = @table
+              AND NOT COALESCE(starts_with(
+                  col_description(format('%I.%I', table_schema, table_name)::regclass, ordinal_position::int), @marker), false)
+            """, connection);
+        command.Parameters.AddWithValue("@marker", Marker);
+        return new(table, await ReadColumnNamesAsync(command, table, cancellationToken).ConfigureAwait(false));
+    }
+
     private static async Task<IReadOnlySet<string>> ReadColumnNamesAsync(
         NpgsqlConnection connection, PublishedImportLayers.Table table, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
             "SELECT column_name::text FROM information_schema.columns WHERE table_schema = @schema AND table_name = @table",
             connection);
+        return await ReadColumnNamesAsync(command, table, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlySet<string>> ReadColumnNamesAsync(
+        NpgsqlCommand command, PublishedImportLayers.Table table, CancellationToken cancellationToken)
+    {
         command.Parameters.AddWithValue("@schema", table.Schema);
         command.Parameters.AddWithValue("@table", table.Name);
         var names = new HashSet<string>(StringComparer.Ordinal);
