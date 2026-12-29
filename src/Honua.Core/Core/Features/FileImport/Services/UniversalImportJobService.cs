@@ -242,7 +242,11 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                 if (currentProgress != null)
                 {
                     var updatedProgress = currentProgress with { Status = ImportStatus.Processing };
-                    await TryAdvanceProgressAsync(updatedProgress, currentProgress).ConfigureAwait(false);
+                    if (!await TryAdvanceProgressAsync(updatedProgress, currentProgress).ConfigureAwait(false))
+                    {
+                        status = "cancelled";
+                        return;
+                    }
                 }
 
                 UniversalImportJobLog.JobStarted(_logger, jobId, state.TableName, state.Format, state.FileSize);
@@ -382,10 +386,11 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
         }
         catch (OperationCanceledException)
         {
-            activity?.SetTag("honua.import.outcome", "cancelled");
+            var licenseExpired = licenseCancellation.IsCancellationRequested;
+            activity?.SetTag("honua.import.outcome", licenseExpired ? "failed" : "cancelled");
             if (_jobs.TryGetValue(jobId, out var state))
             {
-                status = "cancelled";
+                status = licenseExpired ? "failed" : "cancelled";
                 if (progressWriter != null)
                 {
                     await progressWriter.CloseAndDrainAsync().ConfigureAwait(false);
@@ -395,20 +400,28 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
                 failedFeatures = currentProgress?.FailedFeatures;
                 if (currentProgress != null && !_leaseLost.ContainsKey(jobId))
                 {
-                    var cancelledProgress = IsInterrupting && !licenseCancellation.IsCancellationRequested
+                    var cancelledProgress = IsInterrupting && !licenseExpired
                         ? AsInterrupted(currentProgress)
                         : currentProgress with
                         {
-                            Status = licenseCancellation.IsCancellationRequested ? ImportStatus.Failed : ImportStatus.Cancelled,
-                            ErrorMessage = licenseCancellation.IsCancellationRequested ? "license expired" : currentProgress.ErrorMessage,
-                            CurrentPhase = licenseCancellation.IsCancellationRequested ? "Failed: license expired; partial import is incomplete" : "Cancelled",
+                            Status = licenseExpired ? ImportStatus.Failed : ImportStatus.Cancelled,
+                            ErrorMessage = licenseExpired ? "license expired" : currentProgress.ErrorMessage,
+                            CurrentPhase = licenseExpired ? "Failed: license expired; partial import is incomplete" : "Cancelled",
                             CompletedAt = DateTimeOffset.UtcNow
                         };
                     await TryAdvanceProgressAsync(cancelledProgress, currentProgress).ConfigureAwait(false);
                 }
 
-                UniversalImportJobLog.JobCancelled(_logger, jobId, state.TableName, state.Format, state.FileSize,
-                    stopwatch.Elapsed.TotalMilliseconds);
+                if (licenseExpired)
+                {
+                    UniversalImportJobLog.JobFailed(_logger, jobId, state.TableName, state.Format, state.FileSize,
+                        "license expired", stopwatch.Elapsed.TotalMilliseconds);
+                }
+                else
+                {
+                    UniversalImportJobLog.JobCancelled(_logger, jobId, state.TableName, state.Format, state.FileSize,
+                        stopwatch.Elapsed.TotalMilliseconds);
+                }
             }
         }
         // Intentional broad catch: ProcessJobAsync runs fire-and-forget with no caller to

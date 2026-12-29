@@ -173,6 +173,7 @@ internal sealed partial class UniversalImportJobService
         var claim = Leases?.ClaimFor(next.JobId);
         if (Leases is not null && claim is null)
         {
+            await StopLostJobAsync(next.JobId).ConfigureAwait(false);
             return false;
         }
 
