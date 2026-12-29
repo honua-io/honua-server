@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from .conftest import EvidenceCollector, OgrResult
+from .discovery_helpers import assert_positive_feature_count
 
 
 @pytest.mark.integration
@@ -74,10 +75,7 @@ class TestOapifDiscovery:
         )
         result.assert_success("ogrinfo feature count check failed")
 
-        # GDAL reports "Feature Count: N" in summary output
-        assert "Feature Count" in result.stdout, (
-            f"No feature count in schema output:\n{result.stdout}"
-        )
+        assert_positive_feature_count(result.stdout, "OAPIF")
         evidence_collector.record(
             "test_feature_count", "oapif", "feature_count", "pass",
         )

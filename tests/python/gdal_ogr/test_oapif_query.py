@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from .conftest import EvidenceCollector, OgrResult
+from .query_oracles import exact_rows, source_subset
 
 
 @pytest.mark.integration
@@ -64,26 +65,31 @@ class TestOapifQuery:
             "test_attribute_query", "oapif", "attribute_query", "pass",
         )
 
-    def test_spatial_query_bbox(
-        self,
-        oapif_dsn: str,
-        ogr_run,
-        test_collection_id: str,
-        evidence_collector: EvidenceCollector,
-    ):
+    def test_spatial_query_bbox(self, request: pytest.FixtureRequest, ogr_run):
         """ogr2ogr -spat filters features by bounding box."""
-        # Broad bbox covering San Francisco test data area
+        http_client: httpx.Client = request.getfixturevalue("http_client")
+        oapif_dsn: str = request.getfixturevalue("oapif_dsn")
+        test_collection_id: str = request.getfixturevalue("test_collection_id")
+        evidence_collector: EvidenceCollector = request.getfixturevalue("evidence_collector")
+
+        baseline = http_client.get(
+            f"/ogc/features/collections/{test_collection_id}/items",
+            params={"limit": 100},
+        )
+        assert baseline.status_code == 200, baseline.text
+        expected, bounds = source_subset(baseline.json(), test_collection_id)
+
         result: OgrResult = ogr_run(
             [
                 "ogr2ogr", "-f", "GeoJSON",
                 "/vsistdout/", oapif_dsn, test_collection_id,
-                "-spat", "-123.0", "37.0", "-122.0", "38.5",
+                "-spat", *map(str, bounds),
             ],
         )
         result.assert_success("spatial bbox query failed")
 
         data = json.loads(result.stdout)
-        assert len(data["features"]) > 0, "Spatial query returned no features"
+        exact_rows(data, expected, test_collection_id, bounds=bounds)
         evidence_collector.record(
             "test_spatial_query_bbox", "oapif", "spatial_query", "pass",
         )
