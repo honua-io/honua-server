@@ -538,6 +538,18 @@ public sealed class ODataErrorHandlingTests : IClassFixture<ODataProHost>, IAsyn
         await AssertODataErrorAsync(response, "ResourceNotFound");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("GET /odata/Features({layerId},{objectId})?$select=nmae")]
+    public async Task GetFeature_UnknownSelectField_ReturnsBadRequest()
+    {
+        var response = await _client.GetAsync($"/odata/Features({TestLayerId},1)?$select=nmae");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        await AssertODataErrorAsync(response, "InvalidQueryOption");
+        (await GetODataErrorMessageAsync(response)).Should().Contain("Unknown field in $select: nmae");
+    }
+
     #endregion
 
     #region Type Mismatch Errors

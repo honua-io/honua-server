@@ -104,6 +104,12 @@ internal sealed class ODataCrudHandler(
                 context, "Forbidden", ex.Message, StatusCodes.Status403Forbidden);
         }
 
+        if (ValidateSingleFeatureSelect(select, resource) is { } selectError)
+        {
+            return ODataUtilityService.CreateODataError(
+                context, "InvalidQueryOption", selectError, StatusCodes.Status400BadRequest);
+        }
+
         var storageLayerId = ODataV2Lookups.ResolveStorageLayerId(
             layerValidation.Snapshot!, layerValidation.Publication, resource)
             ?? throw new InvalidOperationException("The layer storage binding is not configured.");
@@ -160,6 +166,25 @@ internal sealed class ODataCrudHandler(
         }
 
         return ODataUtilityService.CreateResultFromCrudResult(context, result, format);
+    }
+
+    private static string? ValidateSingleFeatureSelect(string? select, MetadataV2Object resource)
+    {
+        var fields = ODataUtilityService.ParseSelect(select);
+        if (fields is null)
+        {
+            return null;
+        }
+
+        var visibleFields = resource.VisibleSchemaFields()
+            .Select(static field => field.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var unknownField = fields.FirstOrDefault(field =>
+            !ODataUtilityService.IsKeyProperty(field) &&
+            !field.Equals("Geometry", StringComparison.OrdinalIgnoreCase) &&
+            !visibleFields.Contains(field));
+
+        return unknownField is null ? null : $"Unknown field in $select: {unknownField}";
     }
 
     public async Task<IResult> HandleGetFeatureReferenceAsync(

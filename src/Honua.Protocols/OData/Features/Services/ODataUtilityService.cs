@@ -515,7 +515,7 @@ internal static class ODataUtilityService
     {
         if (!crudResult.IsSuccess)
         {
-            var code = MapODataCode(crudResult.StatusCode);
+            var code = ProtocolRequestClassifier.MapODataCode(crudResult.StatusCode);
             return CreateODataError(context, code, crudResult.ErrorMessage ?? "An error occurred", crudResult.StatusCode);
         }
 
@@ -743,21 +743,6 @@ internal static class ODataUtilityService
         var sanitizedId = SanitizeIdentifier(relationshipId);
         return $"{sanitizedName}_r{sanitizedId}";
     }
-
-    private static string MapODataCode(int statusCode) => statusCode switch
-    {
-        StatusCodes.Status400BadRequest => "BadRequest",
-        StatusCodes.Status401Unauthorized => "Unauthorized",
-        StatusCodes.Status403Forbidden => "Forbidden",
-        StatusCodes.Status404NotFound => "ResourceNotFound",
-        StatusCodes.Status408RequestTimeout => "RequestTimeout",
-        StatusCodes.Status413PayloadTooLarge => "PayloadTooLarge",
-        StatusCodes.Status429TooManyRequests => "TooManyRequests",
-        StatusCodes.Status412PreconditionFailed => "PreconditionFailed",
-        StatusCodes.Status500InternalServerError => "InternalServerError",
-        StatusCodes.Status503ServiceUnavailable => "ServiceUnavailable",
-        _ => "Error"
-    };
 
     public static bool MethodSupportsBody(string method)
     {
