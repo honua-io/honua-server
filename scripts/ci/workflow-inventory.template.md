@@ -847,9 +847,10 @@ disjoint method ownership with unchanged source triggers and budgets.
 ### Layer publishing shared application fixture
 
 The `Server Features Admin Layer Publishing` shard selects 48 named
-`LayerPublishingIntegrationTests` methods through an exact-name filter, with a
-27-minute test timeout. The class's remaining 19 methods run in
-`Server Features Admin Runtime Operations` through its complementary filter.
+`LayerPublishingIntegrationTests` methods through an exact-name filter, with an
+8-minute test timeout. The class's other methods run in
+`Server Features Admin Layer Publishing 2`, and `Server Features Admin Runtime
+Operations` owns every other root Admin class through its complementary filter.
 Each shard process builds its own instance of the shared class fixture.
 
 ### WPS endpoint fixture lifetime
@@ -2055,7 +2056,7 @@ Features Admin Operations Endpoints); `ScimProvisioningEndpointsTests`,
 Features Identity); `ServiceSettingsAttachmentAuthoringTests`,
 `OpsIncidentEndpointsTests`, `AgentSettingsApprovalTests`,
 `ProcessLocalAdminStoreGuardEndpointTests` and `ExpiredGeoprocessingResultsTests`
-(Server Features Admin Integrations and Automation 4). Their shared-table writes
+(Server Features Admin Integrations and Automation 4 and 5). Their shared-table writes
 use names, ids or keys unique to the class, and their assertions are scoped to
 them. The audit also rechecked the classes above and `AdminAuthEndpointsTests`
 against the shared tables and found no collision.
@@ -2769,6 +2770,16 @@ The Caching, File Storage, Styling and Infrastructure shard includes the watchdo
 startup retry integration test. The test advances an injected clock through the
 five-second retry delay, verifies the second suspend attempt succeeds, and
 checks that the reconciliation task has no exception.
+
+### Shards split for the build host
+
+Six shards ran past 80% of their 8-minute test limit on the build host, where one
+busy test process is limited by the speed of a single core. Each is now two shards,
+divided by test class: Server Features Miscellaneous 8 and 9, Admin Runtime Operations
+and Admin Layer Publishing 2, Caching File Storage Styling and Infrastructure and its
+second part, Analytics Studio Export and Reporting 3 and 4, Admin Integrations and
+Automation 4 and 5, and Core and Cloud Contracts 3 and 5. Time limits, triggers and
+required check names are unchanged. The first shard of each pair owns new classes.
 
 ### Tile Export Durable Recovery
 
