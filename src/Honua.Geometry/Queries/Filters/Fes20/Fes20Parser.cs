@@ -45,17 +45,46 @@ public static class Fes20Parser
                 RootElementReason);
         }
 
-        var firstChild = filterElement.Elements().FirstOrDefault();
-        if (firstChild == null)
+        var children = filterElement.Elements().ToArray();
+        if (children.Length == 0)
         {
             throw Fes20ParseException.Reportable("Filter element must contain at least one child element");
         }
 
-        ValidateExpressionDepth(firstChild, depth: 1);
-        var expression = ParseExpression(firstChild, defaultSrid);
+        var expression = children.Length == 1
+            ? ParseSingleFilterChild(children[0], defaultSrid)
+            : ParseMultipleFilterChildren(children);
         EnsureWithinGuard(() => FilterParserGuard.EnsureExpressionTree(expression));
         return expression;
     }
+
+    private static FilterExpression ParseSingleFilterChild(XElement child, int defaultSrid)
+    {
+        ValidateExpressionDepth(child, depth: 1);
+        return ParseExpression(child, defaultSrid);
+    }
+
+    private static FilterExpression ParseMultipleFilterChildren(XElement[] children)
+    {
+        if (!children.All(IsResourceIdElement))
+        {
+            throw Fes20ParseException.Reportable(
+                "Filter element must contain exactly 1 predicate child element or only ResourceId elements");
+        }
+
+        EnsureWithinGuard(() => FilterParserGuard.EnsureLogicalOperandCount(children.Length));
+
+        FilterExpression result = ParseResourceId(children[0]);
+        for (var i = 1; i < children.Length; i++)
+        {
+            result = new BinaryExpression(result, BinaryOperator.Or, ParseResourceId(children[i]));
+        }
+
+        return result;
+    }
+
+    private static bool IsResourceIdElement(XElement element)
+        => element.Name.NamespaceUri() == FesNamespace && element.Name.LocalName == "ResourceId";
 
     // Surfaces shared guard failures as the parser's own exception type so every
     // rejection from this parser maps to the same response.
@@ -232,13 +261,13 @@ public static class Fes20Parser
 
     private static UnaryExpression ParseNot(XElement element, int defaultSrid)
     {
-        var child = element.Elements().FirstOrDefault();
-        if (child == null)
+        var children = element.Elements().ToArray();
+        if (children.Length != 1)
         {
             throw Fes20ParseException.Reportable("Not element must contain exactly 1 child element");
         }
 
-        return new UnaryExpression(UnaryOperator.Not, ParseExpression(child, defaultSrid));
+        return new UnaryExpression(UnaryOperator.Not, ParseExpression(children[0], defaultSrid));
     }
 
     private static BinaryExpression ParseComparison(XElement element, BinaryOperator op, int defaultSrid)
@@ -314,13 +343,13 @@ public static class Fes20Parser
 
     private static UnaryExpression ParseIsNull(XElement element, int defaultSrid)
     {
-        var child = element.Elements().FirstOrDefault();
-        if (child == null)
+        var children = element.Elements().ToArray();
+        if (children.Length != 1)
         {
-            throw Fes20ParseException.Reportable("PropertyIsNull element must contain exactly 1 child element");
+            throw Fes20ParseException.Reportable($"{DescribeElementName(element.Name)} element must contain exactly 1 child element");
         }
 
-        var property = ParseExpression(child, defaultSrid);
+        var property = ParseExpression(children[0], defaultSrid);
         return new UnaryExpression(UnaryOperator.IsNull, property);
     }
 
