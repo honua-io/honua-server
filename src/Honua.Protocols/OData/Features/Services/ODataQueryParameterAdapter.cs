@@ -355,36 +355,46 @@ internal sealed class ODataQueryParameterAdapter(
 
         if (!string.IsNullOrWhiteSpace(expand))
         {
-            foreach (var segment in ODataContextSelection.SplitTopLevel(expand))
-            {
-                var trimmed = segment.Trim();
-                var optionIndex = trimmed.IndexOf('(');
-                var name = optionIndex < 0 ? trimmed : trimmed[..optionIndex].Trim();
-                if (name.Length > 0)
-                {
-                    allowed.Add(name);
-                }
-            }
+            AddExpandedVirtualSelections(expand, allowed);
         }
 
         if (!string.IsNullOrWhiteSpace(compute))
         {
-            foreach (var segment in compute.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                var aliasIndex = segment.LastIndexOf(" as ", StringComparison.OrdinalIgnoreCase);
-                if (aliasIndex < 0)
-                {
-                    continue;
-                }
-
-                var alias = segment[(aliasIndex + 4)..].Trim();
-                if (!string.IsNullOrWhiteSpace(alias))
-                {
-                    allowed.Add(alias);
-                }
-            }
+            AddComputedVirtualSelections(compute, allowed);
         }
 
         return allowed;
+    }
+
+    private static void AddExpandedVirtualSelections(string expand, HashSet<string> allowed)
+    {
+        foreach (var segment in ODataContextSelection.SplitTopLevel(expand))
+        {
+            var trimmed = segment.Trim();
+            var optionIndex = trimmed.IndexOf('(');
+            var name = optionIndex < 0 ? trimmed : trimmed[..optionIndex].Trim();
+            if (name.Length > 0)
+            {
+                allowed.Add(name);
+            }
+        }
+    }
+
+    private static void AddComputedVirtualSelections(string compute, HashSet<string> allowed)
+    {
+        foreach (var segment in compute.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var aliasIndex = segment.LastIndexOf(" as ", StringComparison.OrdinalIgnoreCase);
+            if (aliasIndex < 0)
+            {
+                continue;
+            }
+
+            var alias = segment[(aliasIndex + 4)..].Trim();
+            if (!string.IsNullOrWhiteSpace(alias))
+            {
+                allowed.Add(alias);
+            }
+        }
     }
 }
