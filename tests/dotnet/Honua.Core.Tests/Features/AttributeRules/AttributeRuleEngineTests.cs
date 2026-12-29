@@ -348,6 +348,118 @@ public sealed class AttributeRuleEngineTests
         numericStillEqual.Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("$feature.end_date >= $feature.start_date", "2026-05-01T00:00:00Z", "2026-05-02T00:00:00Z")]
+    [InlineData("$feature.end_date >= $feature.start_date", "2026-05-02T00:00:00Z", "2026-05-02T00:00:00Z")]
+    [InlineData("$feature.end_date > $feature.start_date", "2026-05-02T00:00:00Z", "2026-05-02T00:00:00.1Z")]
+    [InlineData("$feature.end_date <= $feature.start_date", "2026-05-02T02:00:00+02:00", "2026-05-02T00:00:00Z")]
+    [InlineData("$feature.end_date >= $feature.start_date", "2026-05-02T02:00:00+02:00", "2026-05-02T00:00:00Z")]
+    [InlineData("$feature.end_date >= $feature.start_date", "2026-05-01", "2026-05-02")]
+    [InlineData("$feature.end_date <= $feature.start_date", "2026-05-02", "2026-05-02")]
+    public void Apply_ConstraintRule_AcceptsValidCanonicalDateAndTimestampOrder(
+        string expression,
+        string startDate,
+        string endDate)
+    {
+        var resource = ResourceWithRules(new MetadataV2AttributeRule
+        {
+            Name = "EndAfterStart",
+            Type = MetadataV2AttributeRuleType.Constraint,
+            ScriptExpression = expression,
+            ErrorMessage = "End date must satisfy ordering constraint"
+        });
+        var attrs = Attributes(("start_date", startDate), ("end_date", endDate));
+
+        AttributeRuleExpression.Evaluate(expression, attrs, expectBoolean: true)
+            .Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+        AttributeRuleEngine.Apply(resource, attrs, AttributeRuleEditEvent.Insert)
+            .IsValid.Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("$feature.end_date >= $feature.start_date", "2026-05-03T00:00:00Z", "2026-05-02T00:00:00Z")]
+    [InlineData("$feature.end_date < $feature.start_date", "2026-05-02T00:00:00Z", "2026-05-02T00:00:00.1Z")]
+    [InlineData("$feature.end_date > $feature.start_date", "2026-05-02T02:00:00+02:00", "2026-05-02T00:00:00Z")]
+    [InlineData("$feature.end_date < $feature.start_date", "2026-05-01", "2026-05-02")]
+    [InlineData("$feature.end_date > $feature.start_date", "2026-05-02", "2026-05-01")]
+    public void Apply_ConstraintRule_RejectsViolatedCanonicalDateAndTimestampOrder(
+        string expression,
+        string startDate,
+        string endDate)
+    {
+        var resource = ResourceWithRules(new MetadataV2AttributeRule
+        {
+            Name = "EndAfterStart",
+            Type = MetadataV2AttributeRuleType.Constraint,
+            ScriptExpression = expression,
+            ErrorMessage = "End date must satisfy ordering constraint"
+        });
+        var attrs = Attributes(("start_date", startDate), ("end_date", endDate));
+
+        AttributeRuleExpression.Evaluate(expression, attrs, expectBoolean: true)
+            .Status.Should().Be(AttributeRuleExpressionStatus.Violated);
+        AttributeRuleEngine.Apply(resource, attrs, AttributeRuleEditEvent.Insert)
+            .IsValid.Should().BeFalse();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Apply_ConstraintRule_OrdersClrAndJsonTemporalsByInstant()
+    {
+        var equalOffsets = AttributeRuleExpression.Evaluate(
+            "$feature.a == $feature.b",
+            Attributes(("a", "2026-05-02T00:00:00Z"), ("b", "2026-05-02T02:00:00+02:00")),
+            expectBoolean: true);
+        equalOffsets.Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+
+        var clrTemporals = AttributeRuleExpression.Evaluate(
+            "$feature.end_date > $feature.start_date",
+            Attributes(
+                ("start_date", new DateOnly(2026, 5, 1)),
+                ("end_date", new DateTimeOffset(2026, 5, 2, 0, 0, 0, TimeSpan.Zero))),
+            expectBoolean: true);
+        clrTemporals.Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+
+        var jsonDates = AttributeRuleExpression.Evaluate(
+            "$feature.end_date >= $feature.start_date",
+            Attributes(
+                ("start_date", System.Text.Json.JsonElement.Parse("\"2026-05-01T00:00:00Z\"")),
+                ("end_date", System.Text.Json.JsonElement.Parse("\"2026-05-02T00:00:00Z\""))),
+            expectBoolean: true);
+        jsonDates.Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Apply_ConstraintRule_OrdersTextOrdinallyAndFailsClosedOnNullOrMismatch()
+    {
+        var ordinalText = AttributeRuleExpression.Evaluate(
+            "$feature.code > 'alpha'",
+            Attributes(("code", "beta")),
+            expectBoolean: true);
+        ordinalText.Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+
+        var ordinalNumericText = AttributeRuleExpression.Evaluate(
+            "$feature.code < '2'",
+            Attributes(("code", "10")),
+            expectBoolean: true);
+        ordinalNumericText.Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+
+        var nullOperand = AttributeRuleExpression.Evaluate(
+            "$feature.end_date >= $feature.start_date",
+            Attributes(("start_date", "2026-05-01T00:00:00Z"), ("end_date", null)),
+            expectBoolean: true);
+        nullOperand.Status.Should().Be(AttributeRuleExpressionStatus.EvaluationError);
+
+        var mismatchedTypes = AttributeRuleExpression.Evaluate(
+            "$feature.end_date >= 5",
+            Attributes(("end_date", "2026-05-01T00:00:00Z")),
+            expectBoolean: true);
+        mismatchedTypes.Status.Should().Be(AttributeRuleExpressionStatus.EvaluationError);
+    }
+
     private static MetadataV2Object ResourceWithRules(params MetadataV2AttributeRule[] rules)
         => new()
         {

@@ -103,6 +103,32 @@ public static class AttributeRuleExpression
         return trimmed;
     }
 
+    private static readonly string[] IsoTemporalFormats =
+    [
+        "yyyy'-'MM'-'dd", "yyyy'-'MM'-'dd'T'HH':'mm':'ssK", "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'fFFFFFFK",
+        "yyyy'-'MM'-'dd'T'HH':'mm':'ss", "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'fFFFFFF"
+    ];
+
+    private static DateTimeOffset? TryParseTemporalInstant(object? value) => value switch
+    {
+        DateTimeOffset offset => offset.ToUniversalTime(),
+        DateTime dt => new DateTimeOffset(
+            dt.Kind == DateTimeKind.Local ? dt.ToUniversalTime() : DateTime.SpecifyKind(dt, DateTimeKind.Utc),
+            TimeSpan.Zero),
+        DateOnly d => new DateTimeOffset(d.Year, d.Month, d.Day, 0, 0, 0, TimeSpan.Zero),
+        string text => TryParseIsoTemporalText(text),
+        System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } el =>
+            TryParseIsoTemporalText(el.GetString()),
+        _ => null
+    };
+
+    private static DateTimeOffset? TryParseIsoTemporalText(string? text)
+        => text is not null && text.Length >= 10 && DateTimeOffset.TryParseExact(
+                text, IsoTemporalFormats, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
+            ? parsed
+            : null;
+
     internal static decimal? TryParseDecimal(object? value) => value switch
     {
         decimal m => m,
@@ -810,6 +836,11 @@ public static class AttributeRuleExpression
                 return op == "==" ? equal : !equal;
             }
 
+            if (TryCompareTemporalOrText(left, right) is { } comparison)
+            {
+                return EvaluateOrder(comparison, op);
+            }
+
             if (TryParseDecimal(left) is { } ld && TryParseDecimal(right) is { } rd)
             {
                 return EvaluateOrder(ld.CompareTo(rd), op);
@@ -828,6 +859,13 @@ public static class AttributeRuleExpression
             return EvaluateOrder(l.CompareTo(r), op);
         }
 
+        private static int? TryCompareTemporalOrText(object? left, object? right)
+            => TryParseTemporalInstant(left) is { } lt && TryParseTemporalInstant(right) is { } rt
+                ? lt.CompareTo(rt)
+                : IsTextValue(left) && IsTextValue(right)
+                    ? string.CompareOrdinal(AsString(left), AsString(right))
+                    : null;
+
         private object? EvaluateOrder(int comparison, string op) => op switch
         {
             "<" => comparison < 0,
@@ -845,6 +883,11 @@ public static class AttributeRuleExpression
             if (left is null || right is null)
             {
                 return left is null && right is null;
+            }
+
+            if (TryParseTemporalInstant(left) is { } lt && TryParseTemporalInstant(right) is { } rt)
+            {
+                return lt == rt;
             }
 
             if (IsTextValue(left) && IsTextValue(right))
