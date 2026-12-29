@@ -80,7 +80,7 @@ public static class ZarrTileSlicePlanner
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(request.MaxOutputBytes);
 
         var metadata = request.Metadata;
-        if (metadata.Srid <= 0)
+        if (metadata.Srid <= 0 || !HasDeclaredExtent(metadata.Extent))
         {
             return new ZarrTileSlicePlanResult(null, "The coverage is not georeferenced; tile rendering requires a declared CRS and extent.");
         }
@@ -107,6 +107,15 @@ public static class ZarrTileSlicePlanner
 
         return PlanAgainstArray(request, effectiveMetadata, (array, selectedLevel?.AssetPath));
     }
+
+    private static bool HasDeclaredExtent(RasterExtent extent)
+        => double.IsFinite(extent.XMin)
+           && double.IsFinite(extent.YMin)
+           && double.IsFinite(extent.XMax)
+           && double.IsFinite(extent.YMax)
+           && extent.XMax > extent.XMin
+           && extent.YMax > extent.YMin
+           && extent.Srid is not <= 0;
 
     private readonly record struct GridWindow
     {

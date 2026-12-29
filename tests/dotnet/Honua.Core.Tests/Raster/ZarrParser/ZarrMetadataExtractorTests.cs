@@ -442,6 +442,82 @@ public class ZarrMetadataExtractorTests
         requestedKeys.Should().NotContain(k => k.Contains("/temp/zarr.json", StringComparison.Ordinal));
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("""{"crs":"EPSG:4326"}""")]
+    [InlineData("""{"crs":"GEOGCS[\"WGS 84\"]"}""")]
+    public async Task ReadMetadataAsync_V2RootCrsWithoutExtent_RunsCfGeoreferencing(string rootAttrsJson)
+    {
+        const string root = "stores/cf-with-root-crs";
+        var objects = BuildV2CfLatLonStore(root, rootAttrsJson);
+
+        var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(
+            new InMemoryZarrRangeReader(objects), "bucket", root);
+
+        metadata.Srid.Should().Be(4326);
+        metadata.PrimaryVariable.Should().Be("temperature");
+        metadata.SpatialXDimension.Should().Be("lon");
+        metadata.SpatialYDimension.Should().Be("lat");
+        metadata.Extent.XMin.Should().BeApproximately(-122.525, 1e-9);
+        metadata.Extent.XMax.Should().BeApproximately(-122.325, 1e-9);
+        metadata.Extent.YMin.Should().BeApproximately(37.675, 1e-9);
+        metadata.Extent.YMax.Should().BeApproximately(37.875, 1e-9);
+        metadata.Extent.Srid.Should().Be(4326);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadMetadataAsync_V2RootCrsWithoutExtentOrCfCoordinates_DoesNotPairSridWithPixelFallback()
+    {
+        var objects = ZarrFixtureBuilder.BuildGroupedZlib(
+            root: "stores/crs-only",
+            rows: 8,
+            cols: 12,
+            chunkRows: 4,
+            chunkCols: 4,
+            sample: (r, c) => r + c,
+            srid: 4326,
+            xMin: -180,
+            yMin: -90,
+            xMax: 180,
+            yMax: 90);
+        objects["stores/crs-only/.zattrs"] = """{"variables":["temperature"],"crs":"EPSG:4326"}"""u8.ToArray();
+
+        var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(
+            new InMemoryZarrRangeReader(objects), "bucket", "stores/crs-only");
+
+        metadata.Srid.Should().Be(0);
+        metadata.Extent.Srid.Should().Be(0);
+    }
+
+    private static Dictionary<string, byte[]> BuildV2CfLatLonStore(string root, string rootAttrsJson)
+    {
+        static byte[] Float64(params double[] values) => values.SelectMany(BitConverter.GetBytes).ToArray();
+
+        return new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            [root + "/.zgroup"] = """{"zarr_format":2}"""u8.ToArray(),
+            [root + "/.zattrs"] = Encoding.UTF8.GetBytes(rootAttrsJson),
+            [root + "/.zmetadata"] = Encoding.UTF8.GetBytes(
+                """
+                {
+                  "zarr_consolidated_format": 1,
+                  "metadata": {
+                    ".zgroup": { "zarr_format": 2 },
+                    "lat/.zarray": { "chunks": [4], "compressor": null, "dtype": "<f8", "fill_value": null, "filters": null, "order": "C", "shape": [4], "zarr_format": 2 },
+                    "lat/.zattrs": { "standard_name": "latitude", "units": "degrees_north", "_ARRAY_DIMENSIONS": ["lat"] },
+                    "lon/.zarray": { "chunks": [4], "compressor": null, "dtype": "<f8", "fill_value": null, "filters": null, "order": "C", "shape": [4], "zarr_format": 2 },
+                    "lon/.zattrs": { "standard_name": "longitude", "units": "degrees_east", "_ARRAY_DIMENSIONS": ["lon"] },
+                    "temperature/.zarray": { "chunks": [4, 4], "compressor": null, "dtype": "<f4", "fill_value": null, "filters": null, "order": "C", "shape": [4, 4], "zarr_format": 2 },
+                    "temperature/.zattrs": { "_ARRAY_DIMENSIONS": ["lat", "lon"] }
+                  }
+                }
+                """),
+            [root + "/lat/0"] = Float64(37.70, 37.75, 37.80, 37.85),
+            [root + "/lon/0"] = Float64(-122.50, -122.45, -122.40, -122.35),
+        };
+    }
+
     private static ICloudRangeReader CreateTrackingRangeReader(InMemoryZarrRangeReader inner, List<string> requestedKeys)
     {
         var reader = Substitute.For<ICloudRangeReader>();

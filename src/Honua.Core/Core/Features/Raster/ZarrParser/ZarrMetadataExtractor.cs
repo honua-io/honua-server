@@ -22,9 +22,6 @@ public sealed class ZarrMetadataExtractor
     private const int MaxMetadataBytes = 16 * 1024 * 1024;
     private const int MaxVariables = 64;
 
-    private static readonly string[] HonuaGeoreferencingAttributes =
-        ["crs_wkid", "crs", "extent", "primary_variable", "x_dimension", "y_dimension", "t_dimension"];
-
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Retains the injected instance API after removing its single-implementation interface.")]
     public async Task<ZarrStoreMetadata> ReadMetadataAsync(
         ICloudRangeReader reader,
@@ -95,10 +92,10 @@ public sealed class ZarrMetadataExtractor
         var arrays = await ZarrConsolidatedMetadataReader.ReadV2ArraysAsync(readContext, variables, cancellationToken).ConfigureAwait(false);
         if (arrays.Count == 0) throw new InvalidDataException("Zarr store contains no arrays.");
 
-        var hasHonuaGeoreferencing = DeclaresHonuaGeoreferencing(docs.Attrs);
-        ValidateV2Contract(hasHonuaGeoreferencing ? arrays : DataArraysRequiringValidation(arrays));
+        var hasRootGeoreferencing = HasRootGeoreferencing(docs.Attrs);
+        ValidateV2Contract(hasRootGeoreferencing ? arrays : DataArraysRequiringValidation(arrays));
         var metadata = BuildStandardStoreMetadata(arrays[0].ZarrFormat, docs.Attrs, arrays);
-        return hasHonuaGeoreferencing
+        return hasRootGeoreferencing
             ? metadata
             : await ZarrCfGeoreferencing.ApplyAsync(
                     new ZarrCfScan(target.Reader, target.Bucket, target.NormalizedRoot) { Consolidated = docs.Consolidated },
@@ -113,9 +110,10 @@ public sealed class ZarrMetadataExtractor
         return new ZarrStoreMetadata(format, srid, extent, arrays.ToArray(), primary, xDim, yDim, tDim, temporal, axes);
     }
 
-    private static bool DeclaresHonuaGeoreferencing(JsonElement? attributes)
+    private static bool HasRootGeoreferencing(JsonElement? attributes)
         => attributes is { ValueKind: JsonValueKind.Object } root
-            && HonuaGeoreferencingAttributes.Any(name => root.TryGetProperty(name, out _));
+            && ResolveRootSrid(root) is not null
+            && ResolveRootExtent(root) is not null;
 
     private static string NormalizeRootPath(string rootPath)
     {
@@ -757,9 +755,8 @@ public sealed class ZarrMetadataExtractor
     private static (int Srid, RasterExtent Extent, string? PrimaryVariable, string? XDim, string? YDim, string? TDim, TemporalExtent? Temporal, ZarrAxis[] Axes)
         ResolveStoreGeoreferencing(JsonElement? attrsElement, List<ZarrArrayMetadata> arrays)
     {
-        var srid = 0;
-        double xMin = 0, yMin = 0, xMax = 0, yMax = 0;
-        bool hasExtent = false;
+        int? parsedSrid = null;
+        (double XMin, double YMin, double XMax, double YMax)? parsedExtent = null;
         string? primary = null;
         string? xDim = null;
         string? yDim = null;
@@ -769,37 +766,8 @@ public sealed class ZarrMetadataExtractor
 
         if (attrsElement is { ValueKind: JsonValueKind.Object } root)
         {
-            if (root.TryGetProperty("crs_wkid", out var crsEl) && crsEl.ValueKind == JsonValueKind.Number && crsEl.TryGetInt32(out var crsValue))
-            {
-                srid = crsValue;
-            }
-            else if (root.TryGetProperty("crs", out var crsStringEl) && crsStringEl.ValueKind == JsonValueKind.String &&
-                     TryParseEpsg(crsStringEl.GetString(), out var parsedSrid))
-            {
-                srid = parsedSrid;
-            }
-
-            if (root.TryGetProperty("extent", out var extentEl) && extentEl.ValueKind == JsonValueKind.Array)
-            {
-                var coords = new List<double>();
-                coords.AddRange(extentEl.EnumerateArray()
-                    .Select(entry =>
-                        entry.ValueKind == JsonValueKind.Number &&
-                        entry.TryGetDouble(out var value)
-                            ? (double?)value
-                            : null)
-                    .Where(value => value.HasValue)
-                    .Select(value => value.GetValueOrDefault()));
-                if (coords.Count == 4)
-                {
-                    xMin = coords[0];
-                    yMin = coords[1];
-                    xMax = coords[2];
-                    yMax = coords[3];
-                    hasExtent = true;
-                }
-            }
-
+            parsedSrid = ResolveRootSrid(root);
+            parsedExtent = ResolveRootExtent(root);
             primary = ReadOptionalString(root, "primary_variable");
             xDim = ReadOptionalString(root, "x_dimension");
             yDim = ReadOptionalString(root, "y_dimension");
@@ -813,16 +781,63 @@ public sealed class ZarrMetadataExtractor
             primary = arrays[0].Name;
         }
 
+        // Never pair a non-zero SRID with the pixel-size fallback extent.
+        var srid = parsedExtent is not null && parsedSrid is > 0 ? parsedSrid.Value : 0;
         var extent = new RasterExtent
         {
-            XMin = hasExtent ? xMin : 0,
-            YMin = hasExtent ? yMin : 0,
-            XMax = hasExtent ? xMax : (arrays.Count > 0 && arrays[0].Shape.Length >= 1 ? arrays[0].Shape[^1] : 0),
-            YMax = hasExtent ? yMax : (arrays.Count > 0 && arrays[0].Shape.Length >= 2 ? arrays[0].Shape[^2] : 0),
+            XMin = parsedExtent?.XMin ?? 0,
+            YMin = parsedExtent?.YMin ?? 0,
+            XMax = parsedExtent?.XMax ?? (arrays.Count > 0 && arrays[0].Shape.Length >= 1 ? arrays[0].Shape[^1] : 0),
+            YMax = parsedExtent?.YMax ?? (arrays.Count > 0 && arrays[0].Shape.Length >= 2 ? arrays[0].Shape[^2] : 0),
             Srid = srid
         };
 
         return (srid, extent, primary, xDim, yDim, tDim, temporal, axes);
+    }
+
+    private static int? ResolveRootSrid(JsonElement root)
+    {
+        if (root.TryGetProperty("crs_wkid", out var crsEl)
+            && crsEl.ValueKind == JsonValueKind.Number
+            && crsEl.TryGetInt32(out var crsValue)
+            && crsValue > 0)
+        {
+            return crsValue;
+        }
+
+        if (root.TryGetProperty("crs", out var crsStringEl)
+            && crsStringEl.ValueKind == JsonValueKind.String
+            && TryParseEpsg(crsStringEl.GetString(), out var parsedSrid))
+        {
+            return parsedSrid;
+        }
+
+        return null;
+    }
+
+    private static (double XMin, double YMin, double XMax, double YMax)? ResolveRootExtent(JsonElement root)
+    {
+        if (!root.TryGetProperty("extent", out var extentEl) || extentEl.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var coords = new List<double>(4);
+        foreach (var entry in extentEl.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Number || !entry.TryGetDouble(out var value) || !double.IsFinite(value))
+            {
+                return null;
+            }
+            coords.Add(value);
+        }
+
+        if (coords.Count != 4 || coords[2] <= coords[0] || coords[3] <= coords[1])
+        {
+            return null;
+        }
+
+        return (coords[0], coords[1], coords[2], coords[3]);
     }
 
     internal static (string? TemporalDimension, TemporalExtent? Temporal, ZarrAxis[] Axes) ResolveTemporalAndAdditionalAxes(
