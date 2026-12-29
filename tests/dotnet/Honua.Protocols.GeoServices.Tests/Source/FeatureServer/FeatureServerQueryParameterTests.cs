@@ -1161,7 +1161,7 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query",
             payloadContent);
 
-        await response.AssertGeoServicesErrorAsync(415, 500);
+        await response.AssertGeoServicesErrorAsync(415);
         var content = await response.Content.ReadAsStringAsync();
         content.Should().Contain("Unsupported Media Type");
     }
@@ -1687,7 +1687,11 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-        content.Should().Contain("features");
+        using var doc = JsonDocument.Parse(content);
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {content}");
+        doc.RootElement.TryGetProperty("features", out var features).Should().BeTrue(content);
+        features.ValueKind.Should().Be(JsonValueKind.Array);
+        features.GetArrayLength().Should().Be(0);
     }
 
     // a moderate resultOffset below the threshold (< MaxRecordCount * 10) with
