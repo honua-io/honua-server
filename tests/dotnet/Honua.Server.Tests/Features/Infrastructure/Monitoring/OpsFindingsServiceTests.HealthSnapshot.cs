@@ -7,6 +7,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Monitoring;
+using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
@@ -162,7 +163,7 @@ public sealed partial class OpsFindingsServiceTests
         return jobStore;
     }
 
-    private static IOpsHealthRollupStore RunningReplicas(params string[] replicaIds)
+    internal static IOpsHealthRollupStore RunningReplicas(params string[] replicaIds)
     {
         var store = Substitute.For<IOpsHealthRollupStore>();
         store.ReadRecentLatencyAsync(Arg.Any<DateTimeOffset>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns([]);
@@ -196,7 +197,7 @@ public sealed partial class OpsFindingsServiceTests
     private static EvidenceSourceEnvelope Source(OpsHealthSnapshotResponse snapshot, string sourceId)
         => Assert.Single(snapshot.EvidencePosture!.Sources, source => source.SourceId == sourceId);
 
-    private static HealthCheckService HealthChecks(string name, HealthStatus status)
+    internal static HealthCheckService HealthChecks(string name, HealthStatus status)
     {
         var checks = Substitute.For<HealthCheckService>();
         checks.CheckHealthAsync(Arg.Any<Func<HealthCheckRegistration, bool>?>(), Arg.Any<CancellationToken>())
@@ -205,7 +206,7 @@ public sealed partial class OpsFindingsServiceTests
         return checks;
     }
 
-    private static Task<OpsHealthSnapshotResponse> ReadHealthSnapshotAsync(
+    internal static Task<OpsHealthSnapshotResponse> ReadHealthSnapshotAsync(
         IExecutionJobStore? jobStore,
         HealthCheckService healthCheckService,
         IOpsHealthRollupStore? rollupStore = null)
@@ -219,4 +220,72 @@ public sealed partial class OpsFindingsServiceTests
             TimeProvider.System,
             new OpsGpQueueReader(NullLogger<OpsGpQueueReader>.Instance, jobStore),
             rollupStore: rollupStore).GetAsync());
+}
+
+[Collection("HonuaTelemetry")]
+[Protocol(TestProtocols.TestQuality)]
+public sealed class OpsHealthSnapshotLatencyMergeTests
+{
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task GetAsync_SkewedLocalAndPeerLatencySketches_MergesDistributionInsteadOfWeightedAverage()
+    {
+        const string Protocol = "ogc-sketch-merge";
+        var localDurations = Enumerable.Repeat(10d, 100).ToArray();
+        var peerDurations = Enumerable.Repeat(5000d, 10).ToArray();
+        var peerDistribution = LatencyDistribution.FromDurations(peerDurations);
+        var expectedMerged = LatencyDistribution.FromDurations(localDurations).Merge(peerDistribution);
+        var store = CreatePeerLatencyStore(Protocol, peerDurations.Length, peerDistribution);
+
+        HonuaTelemetry.ConfigureServingLatency(TimeSpan.FromMinutes(5), 4096);
+        try
+        {
+            foreach (var duration in localDurations)
+            {
+                HonuaTelemetry.RecordServingLatencySample(Protocol, statusCode: 200, durationMs: duration);
+            }
+
+            var snapshot = await OpsFindingsServiceTests.ReadHealthSnapshotAsync(
+                jobStore: null,
+                OpsFindingsServiceTests.HealthChecks("postgres", HealthStatus.Healthy),
+                store);
+
+            var merged = Assert.Single(snapshot.ServingLatency.Protocols, item => item.Protocol == Protocol);
+            Assert.Equal(localDurations.Length + peerDurations.Length, merged.RequestCount);
+            Assert.Equal(expectedMerged.Quantile(0.50), merged.P50Ms);
+            Assert.Equal(expectedMerged.Quantile(0.95), merged.P95Ms);
+            Assert.Equal(expectedMerged.Quantile(0.99), merged.P99Ms);
+            Assert.Equal(5000, merged.MaxMs);
+        }
+        finally
+        {
+            HonuaTelemetry.ConfigureServingLatency(TimeSpan.FromMinutes(5), 4096);
+        }
+    }
+
+    private static IOpsHealthRollupStore CreatePeerLatencyStore(
+        string protocol,
+        int requestCount,
+        LatencyDistribution distribution)
+    {
+        var store = OpsFindingsServiceTests.RunningReplicas(new OpsHealthRollupOptions().ResolveReplicaId(), "slow-peer");
+        store.ReadRecentLatencyAsync(Arg.Any<DateTimeOffset>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns([new OpsHealthLatencyRow
+            {
+                ReplicaId = "slow-peer",
+                BucketStart = DateTimeOffset.UtcNow,
+                Point = new OpsHealthLatencyPoint
+                {
+                    Protocol = protocol,
+                    RequestCount = requestCount,
+                    ErrorCount = 0,
+                    P50Ms = 5000,
+                    P95Ms = 5000,
+                    P99Ms = 5000,
+                    MaxMs = 5000,
+                    Distribution = distribution,
+                },
+            }]);
+        return store;
+    }
 }

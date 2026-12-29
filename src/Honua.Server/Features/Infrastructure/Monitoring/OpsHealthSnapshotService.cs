@@ -299,21 +299,9 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
 
         // Seed the per-protocol accumulator with this replica's live points.
         var local = new Dictionary<string, List<OpsHealthLatencyPoint>>(StringComparer.Ordinal);
-        foreach (var protocol in snapshot.Protocols)
+        foreach (var point in OpsHealthRollupSampler.BuildLatencyPoints(snapshot))
         {
-            local[protocol.Protocol] = new List<OpsHealthLatencyPoint>
-            {
-                new()
-                {
-                    Protocol = protocol.Protocol,
-                    RequestCount = protocol.RequestCount,
-                    ErrorCount = protocol.ErrorCount,
-                    P50Ms = protocol.P50Ms,
-                    P95Ms = protocol.P95Ms,
-                    P99Ms = protocol.P99Ms,
-                    MaxMs = protocol.MaxMs,
-                },
-            };
+            local[point.Protocol] = [point];
         }
 
         var clusterReplicaCount = 1;
