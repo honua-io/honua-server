@@ -208,12 +208,6 @@ public sealed partial class Wfs20EndpointsTests
                 },
                 _ => resource
             })],
-            Services = [.. graph.Services.Select(service => service with
-            {
-                Publications = [.. service.Publications.Select(pub => pub.ResourceId == "res-layer-0"
-                    ? pub with { ServiceLocalId = "Other" }
-                    : pub)]
-            })],
         });
     }
 

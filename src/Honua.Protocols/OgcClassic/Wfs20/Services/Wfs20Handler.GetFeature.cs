@@ -607,7 +607,7 @@ internal sealed partial class Wfs20Handler
         MultiQueryRequest request,
         CancellationToken cancellationToken)
     {
-        var xmlQueries = request.XmlQueries;
+        var xmlQueries = request.Queries;
         var firstFesFilter = xmlQueries.FirstOrDefault(q => !string.IsNullOrWhiteSpace(q.Filter))?.Filter;
         var perQueryCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(
             WfsCqlFilterHelper.Current, firstFesFilter, xmlQueries.Count);
