@@ -54,8 +54,8 @@ public sealed partial class Wfs20EndpointsTests
     {
         await using var fixture = await StartIsolatedApplicationAsync();
         RemoveCategoryFromLayer1(fixture);
-        await InsertPointFeatureAsync(fixture, WebAppFixture.TestLayerId, "MultiQuerySortA", "alpha");
-        await InsertPointFeatureAsync(fixture, 1, "MultiQuerySortB", null);
+        await InsertPointFeatureAsync(fixture, WebAppFixture.TestLayerId, """{"name":"MultiQuerySortA","category":"alpha"}""");
+        await InsertPointFeatureAsync(fixture, 1, """{"name":"MultiQuerySortB"}""");
 
         using var requestContent = new StringContent(BuildMultiQuerySortAndSrsXml(), Encoding.UTF8, "application/xml");
         using var response = await fixture.Client.PostAsync("/wfs", requestContent);
@@ -121,19 +121,16 @@ public sealed partial class Wfs20EndpointsTests
         });
     }
 
-    private static async Task InsertPointFeatureAsync(WebAppFixture fixture, int layerId, string name, string? category)
+    private static async Task InsertPointFeatureAsync(WebAppFixture fixture, int layerId, string attributesJson)
     {
         await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO features (layer_id, geometry, attributes)
-            VALUES (@layerId, ST_SetSRID(ST_MakePoint(-122.4, 37.8), 4326),
-                    CASE WHEN @category IS NULL THEN jsonb_build_object('name', @name)
-                         ELSE jsonb_build_object('name', @name, 'category', @category) END);
+            VALUES (@layerId, ST_SetSRID(ST_MakePoint(-122.4, 37.8), 4326), @attrs::jsonb);
             """;
         command.Parameters.AddWithValue("layerId", layerId);
-        command.Parameters.AddWithValue("name", name);
-        command.Parameters.AddWithValue("category", (object?)category ?? DBNull.Value);
+        command.Parameters.AddWithValue("attrs", attributesJson);
         await command.ExecuteNonQueryAsync();
     }
 }
