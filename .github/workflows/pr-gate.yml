@@ -137,11 +137,19 @@ jobs:
     if: always() && !cancelled() && (needs.runner-select.result == 'success' || github.event.pull_request.draft == true)
     name: PR Gate / ${{ matrix.check }}
     needs: runner-select
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || matrix.format != 'true' && needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
-    # Format and all analyzer partitions run on the build host's heavy pool
-    # whenever runner-select proves the host is online; forks, drafts, and
-    # offline-host runs fall back to ubuntu-latest.
+    # Bound Roslyn/MSBuild threads and GC heap inside 8-vCPU / 16 GiB self-hosted
+    # cgroups so runners on the 128-vCPU host never spawn 128 workers and OOM.
+    # Full-solution `dotnet format` (`matrix.format == 'true'`) stays hosted.
+    env:
+      DOTNET_PROCESSOR_COUNT: '4'
+      DOTNET_CLI_USE_MSBUILD_SERVER: 'false'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_GCHeapHardLimitPercent: '65'
+    # All analyzer partitions run on the build host's heavy pool whenever
+    # runner-select proves the host is online; Format, forks, drafts, and
+    # offline-host runs stay on ubuntu-latest.
     strategy:
       fail-fast: false
       matrix:
@@ -239,6 +247,11 @@ jobs:
     # online; forks and offline-host runs fall back to ubuntu-latest.
     runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
+    env:
+      DOTNET_PROCESSOR_COUNT: '4'
+      DOTNET_CLI_USE_MSBUILD_SERVER: 'false'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_GCHeapHardLimitPercent: '65'
     # Architecture and unit-fast compile their own roots in parallel with the
     # producer. server-fast and server-governance are fast-server-tests.
     strategy:
@@ -347,6 +360,11 @@ jobs:
     needs: [runner-select, server-test-producer, flake-quarantine]
     runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
+    env:
+      DOTNET_PROCESSOR_COUNT: '4'
+      DOTNET_CLI_USE_MSBUILD_SERVER: 'false'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_GCHeapHardLimitPercent: '65'
     strategy:
       fail-fast: false
       matrix:

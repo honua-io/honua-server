@@ -275,7 +275,7 @@ PR_GATE_LIGHT_JOBS = PR_GATE_CONTROL_JOBS | PR_GATE_LIGHT_ONLY_JOBS | {"format"}
 FORMAT_HEAVY_RUNNER = (
     "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk'"
     " && inputs.qualify_build && fromJSON('{\"group\":\"honua-server-gate\",\"labels\":[\"honua-build\"]}')"
-    " || needs.runner-select.outputs.heavy_ready == 'true' && " + TRUSTED_HEAVY_RUNNER
+    " || matrix.format != 'true' && needs.runner-select.outputs.heavy_ready == 'true' && " + TRUSTED_HEAVY_RUNNER
     + " || 'ubuntu-latest' }}"
 )
 CONTROL_LIGHT_RUNNER = (
@@ -317,8 +317,8 @@ class PrGateRunnerRoutingTests(unittest.TestCase):
                 self.assertIsNone(job.get("if"))
 
     def test_early_checks_require_fresh_heavy_proof_and_never_trust_forks(self):
-        probe = JS_HELPERS + """const {expression, light, heavy, fork, selected, ready, draft, partition} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-const matrix = {'analyzer-partition': partition, 'analyzer-test-partition': 'server', 'test-group': 'architecture'};
+        probe = JS_HELPERS + """const {expression, light, heavy, fork, selected, ready, draft, partition, isFormat} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const matrix = {'analyzer-partition': partition, 'analyzer-test-partition': 'server', 'test-group': 'architecture', format: isFormat};
 const inputs = {qualify_build: false};
 const github = {event_name: 'pull_request', ref: 'refs/pull/1/merge', repository: 'owner/repo', event: {pull_request: {draft, head: {repo: {full_name: fork ? 'fork/repo' : 'owner/repo'}}}}};
 const needs = {'runner-select': {outputs: {runner: selected, heavy_ready: ready}}};
@@ -337,8 +337,11 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
             [False, True],
             ["all", "source", "tests"],
         ):
+            is_format = "true" if partition == "all" else "false"
             if name == "runner-select":
                 expected = light_pool if light and not fork else "ubuntu-latest"
+            elif name == "format" and is_format == "true":
+                expected = "ubuntu-latest"
             else:
                 expected = heavy_pool if ready == "true" and heavy and not fork else "ubuntu-latest"
             runner = self.jobs[name]["runs-on"]
@@ -347,7 +350,7 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
             context = {
                 "expression": bracket_contexts(expression),
                 "selected": selected, "ready": ready, "light": light, "heavy": heavy,
-                "fork": fork, "draft": draft, "partition": partition,
+                "fork": fork, "draft": draft, "partition": partition, "isFormat": is_format,
             }
             with self.subTest(job=name, ready=ready, light=bool(light), heavy=bool(heavy), fork=fork, partition=partition):
                 self.assertEqual(self.evaluate_routing(probe, context), expected)
@@ -384,8 +387,8 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
         self.assertIs(qualification["default"], False)
 
     def test_format_honors_trunk_qualify_override_and_heavy_ready_with_fork_guard(self):
-        probe = JS_HELPERS + """const {expression, event, ref, qualify, ready, heavy, fork, partition} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-const matrix = {'analyzer-partition': partition, 'analyzer-test-partition': 'other'};
+        probe = JS_HELPERS + """const {expression, event, ref, qualify, ready, heavy, fork, partition, isFormat} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const matrix = {'analyzer-partition': partition, 'analyzer-test-partition': 'other', format: isFormat};
 const needs = {'runner-select': {outputs: {heavy_ready: ready}}};
 const inputs = {qualify_build: qualify};
 const github = {event_name: event, ref, repository: 'owner/repo', event: {}};
@@ -401,16 +404,17 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
             ["refs/heads/trunk", "refs/heads/feature", "refs/tags/trunk"],
             [True, False], ["true", "false"], ["", json.dumps(heavy_pool)], [True, False], ["all", "source", "tests"],
         ):
+            is_format = "true" if partition == "all" else "false"
             trusted = event not in {"pull_request", "workflow_run"} or not fork
             if event == "workflow_dispatch" and ref == "refs/heads/trunk" and qualify:
                 expected = qualify_pool
-            elif ready == "true" and heavy and trusted:
+            elif is_format != "true" and ready == "true" and heavy and trusted:
                 expected = heavy_pool
             else:
                 expected = "ubuntu-latest"
             context = {"expression": bracket_contexts(self.jobs["format"]["runs-on"][3:-2].strip()),
                        "event": event, "ref": ref, "qualify": qualify, "ready": ready,
-                       "heavy": heavy, "fork": fork, "partition": partition}
+                       "heavy": heavy, "fork": fork, "partition": partition, "isFormat": is_format}
             with self.subTest(event=event, ref=ref, qualify=qualify, ready=ready, heavy=bool(heavy), fork=fork, partition=partition):
                 self.assertEqual(self.evaluate_routing(probe, context), expected)
 
@@ -493,6 +497,13 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, need
         cleanup = next(step for step in steps if step.get("name") == "Free disk space")
         self.assertTrue(cleanup["if"].endswith(" && runner.environment == 'github-hosted'"))
         self.assertIn("sudo", cleanup["run"])
+        for name in ("format", "fast-tests", "fast-server-tests"):
+            with self.subTest(job=name):
+                env = self.jobs[name]["env"]
+                self.assertEqual(env["DOTNET_PROCESSOR_COUNT"], "4")
+                self.assertEqual(env["DOTNET_CLI_USE_MSBUILD_SERVER"], "false")
+                self.assertEqual(env["MSBUILDDISABLENODEREUSE"], "1")
+                self.assertEqual(env["DOTNET_GCHeapHardLimitPercent"], "65")
 
     def test_heavy_proof_flows_through_existing_dependencies(self):
         self.assertEqual(self.jobs["runner-select"]["outputs"]["heavy_ready"],
