@@ -215,6 +215,14 @@ public sealed class ODataAdvancedFeaturesTests : IClassFixture<ODataProHost>, IA
 
         var responses = document.RootElement.GetProperty("responses");
         responses.GetArrayLength().Should().Be(2);
+
+        responses[0].GetProperty("id").GetString().Should().Be("1");
+        responses[0].GetProperty("status").GetInt32().Should().Be(200);
+        responses[0].GetProperty("body").GetProperty("ObjectId").GetInt64().Should().Be(1);
+
+        responses[1].GetProperty("id").GetString().Should().Be("2");
+        responses[1].GetProperty("status").GetInt32().Should().Be(200);
+        responses[1].GetProperty("body").GetProperty("ObjectId").GetInt64().Should().Be(2);
     }
 
     [IntegrationTest]
@@ -517,8 +525,8 @@ public sealed class ODataAdvancedFeaturesTests : IClassFixture<ODataProHost>, IA
         var item = batchResponses[0];
         item.GetProperty("status").GetInt32().Should().Be(200);
         var body = item.GetProperty("body");
-        body.GetProperty("value").GetArrayLength().Should().BeLessThanOrEqualTo(2);
-        body.TryGetProperty("@odata.count", out _).Should().BeTrue();
+        body.GetProperty("value").GetArrayLength().Should().Be(2);
+        body.GetProperty("@odata.count").GetInt64().Should().Be(15);
     }
 
     [IntegrationTest]

@@ -37,7 +37,7 @@ public sealed class ODataLimitsEnforcementTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Pagination)]
     [Endpoint("GET /odata/Features({layerId})?$top={max+1}")]
-    public async Task Features_WithTopExceedingMaxRecordCount_ReturnsClampedPage()
+    public async Task Features_WithTopExceedingMaxRecordCount_ReturnsPageClampedToMaxPageSize()
     {
         var limits = _fixture.GetService<IOptions<LimitsOptions>>().Value;
         var odataOptions = _fixture.GetService<IOptions<ODataOptions>>().Value;
