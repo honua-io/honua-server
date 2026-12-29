@@ -715,7 +715,7 @@ All issue forms now require acceptance criteria, affected repos, gate-tier impac
 
 Five composite actions were added to `.github/actions/` for shared CI setup and evidence handling:
 
-- `setup-dotnet-ci` — .NET SDK, NuGet cache, opt-in host NuGet fallback folder *(active)*
+- `setup-dotnet-ci` — .NET SDK, NuGet cache, opt-in host NuGet fallback folder, `DOTNET_PROCESSOR_COUNT` from the runner's CPU quota on self-hosted runners *(active)*
 - `setup-node-ci` — Node.js setup, npm cache *(future: SDK workflows)*
 - `setup-python-ci` — Python setup, pip cache *(future: conformance/script workflows)*
 - `upload-ci-evidence` — artifact upload with standard naming and tier-based retention *(active)*
@@ -1293,7 +1293,8 @@ the four-CPU hosted runner where run 43742167308 passed in 19 minutes.
 Authenticating that feed for the pull request lane is a separate follow-up.
 This is a resource repair, with no query, source, build-mode, timeout or gate
 reduction. A subsequent live CodeQL pass and peak-memory measurement are still
-needed to verify it.
+needed to verify it. Only the weekly and manual scans can use the heavy pool; the pull
+request and push lane always runs hosted.
 
 ### Evaluated test analyzer build roots
 
