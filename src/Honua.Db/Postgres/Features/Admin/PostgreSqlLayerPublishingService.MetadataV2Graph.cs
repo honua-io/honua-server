@@ -19,6 +19,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Infrastructure;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 using Npgsql;
@@ -1586,7 +1587,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             Srid = srid,
             Crs = $"EPSG:{srid.ToString(CultureInfo.InvariantCulture)}",
-            IsGeographic = srid == 4326
+            IsGeographic = GeographicSridClassifier.IsGeographicSrid(srid)
         };
 
     private static MetadataV2Status ActiveReadyStatus(DateTimeOffset now)

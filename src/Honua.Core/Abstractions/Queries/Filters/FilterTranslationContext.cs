@@ -60,8 +60,8 @@ public readonly struct FilterTranslationContext
         }
 
         var srid = resource.ReadStorageSrid() ?? SpatialReference.WGS84.Wkid;
-        var isGeographic = (resource.Spatial?.StorageCrs ?? resource.Spatial?.SpatialReference)?.IsGeographic
-            ?? GeographicSridClassifier.IsGeographicSrid(srid);
+        var isGeographic = ((resource.Spatial?.StorageCrs ?? resource.Spatial?.SpatialReference)?.IsGeographic ?? false)
+            || GeographicSridClassifier.IsGeographicSrid(srid);
 
         return new FilterTranslationContext(
             fields,

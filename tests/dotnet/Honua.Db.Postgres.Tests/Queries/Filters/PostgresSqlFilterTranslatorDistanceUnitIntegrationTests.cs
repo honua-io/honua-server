@@ -62,6 +62,106 @@ public sealed class PostgresSqlFilterTranslatorDistanceUnitIntegrationTests(Post
         ids.Should().Equal(1);
     }
 
+    [Theory]
+    [InlineData("DWithin", new long[] { 1 })]
+    [InlineData("Beyond", new long[] { 2 })]
+    public async Task FesDistanceOnSirgas2000Layer_MeasuresMetersNotDegrees(
+        string operation, long[] expected)
+    {
+        const int sirgas2000Srid = 4674;
+        var filter = Fes20Parser.ParseFilter(
+            System.Xml.Linq.XElement.Parse(FormattableString.Invariant($"""
+                <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
+                  <fes:{operation}>
+                    <fes:ValueReference>geom</fes:ValueReference>
+                    <gml:Point srsName="urn:ogc:def:crs:EPSG::4674"><gml:pos>-15.8 -47.9</gml:pos></gml:Point>
+                    <fes:Distance uom="m">1000</fes:Distance>
+                  </fes:{operation}>
+                </fes:Filter>
+                """)),
+            sirgas2000Srid);
+
+        var ids = await SelectSirgasAsync(filter, sirgas2000Srid);
+
+        ids.Should().Equal(expected);
+    }
+
+    private async Task<long[]> SelectSirgasAsync(FilterExpression filter, int srid)
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("FesDistanceSirgas");
+        try
+        {
+            await fixture.ExecuteAsync($"""
+                CREATE TABLE {schema}.features (objectid bigint PRIMARY KEY, geom geometry(Point, {srid}));
+                INSERT INTO {schema}.features VALUES
+                    (1, ST_SetSRID(ST_MakePoint(-47.9, -15.804), {srid})),
+                    (2, ST_SetSRID(ST_MakePoint(-47.9, -15.85), {srid}));
+                """);
+
+            var context = FilterTranslationContext.FromResource(CreateSirgasResource(srid));
+            var fragment = new PostgresSqlFilterTranslator(geometryColumn: "geom").Translate(filter, context);
+            return await ExecuteIdsAsync(schema, fragment);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static MetadataV2Object CreateSirgasResource(int srid) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "res-sirgas-layer", Name = "SirgasParcels" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        Spatial = new MetadataV2ObjectSpatial
+        {
+            SpatialReference = new MetadataV2SpatialReference
+            {
+                Srid = srid,
+                Crs = $"EPSG:{srid}",
+                IsGeographic = false,
+            },
+            GeometryType = MetadataV2GeometryType.Point,
+            PrimaryGeometryField = "geom",
+        },
+        SchemaFields =
+        [
+            new MetadataV2Field
+            {
+                Name = "objectid",
+                Type = MetadataV2FieldType.BigInteger,
+                Nullable = false,
+                SemanticRoles = ["id.primary"],
+            },
+            new MetadataV2Field
+            {
+                Name = "geom",
+                Type = MetadataV2FieldType.Geometry,
+                Nullable = false,
+                SemanticRoles = ["geometry.primary"],
+            },
+        ],
+    };
+
+    private async Task<long[]> ExecuteIdsAsync(string schema, SqlFragment fragment)
+    {
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT objectid FROM {schema}.features WHERE {fragment.Sql} ORDER BY objectid";
+        for (var i = 0; i < fragment.Parameters.Count; i++)
+        {
+            command.Parameters.AddWithValue($"p{i}", fragment.Parameters[i]!);
+        }
+
+        var ids = new List<long>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            ids.Add(reader.GetInt64(0));
+        }
+
+        return [.. ids];
+    }
+
     private async Task<long[]> SelectAsync(FilterExpression filter)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("FesDistanceUnits");
@@ -86,23 +186,7 @@ public sealed class PostgresSqlFilterTranslatorDistanceUnitIntegrationTests(Post
                 resourceName: "parcels",
                 isGeographic: false);
             var fragment = new PostgresSqlFilterTranslator(geometryColumn: "geom").Translate(filter, context);
-
-            await using var connection = await fixture.DataSource.OpenConnectionAsync();
-            await using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT objectid FROM {schema}.features WHERE {fragment.Sql} ORDER BY objectid";
-            for (var i = 0; i < fragment.Parameters.Count; i++)
-            {
-                command.Parameters.AddWithValue($"p{i}", fragment.Parameters[i]!);
-            }
-
-            var ids = new List<long>();
-            await using var reader = await command.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
-            {
-                ids.Add(reader.GetInt64(0));
-            }
-
-            return [.. ids];
+            return await ExecuteIdsAsync(schema, fragment);
         }
         finally
         {
