@@ -960,12 +960,9 @@ public sealed class SpecParser : ISpecParser
                 state.Advance();
                 if (depth == 0)
                 {
-                    if (hasUnexpectedToken)
-                    {
-                        return null;
-                    }
-
-                    return ParseCollectedWkt(state, buffer.ToString(), SpanFrom(startSpan, token.Span));
+                    return hasUnexpectedToken
+                        ? null
+                        : ParseCollectedWkt(state, buffer.ToString(), SpanFrom(startSpan, token.Span));
                 }
 
                 continue;
@@ -992,21 +989,20 @@ public sealed class SpecParser : ISpecParser
 
     private static bool TryAppendWktToken(System.Text.StringBuilder buffer, SpecToken token)
     {
-        switch (token.Type)
+        var appended = token.Type switch
         {
-            case SpecTokenType.Identifier:
-            case SpecTokenType.Number:
-                buffer.Append(' ').Append(token.Text);
-                return true;
-            case SpecTokenType.Comma:
-                buffer.Append(',');
-                return true;
-            case SpecTokenType.Dot:
-                buffer.Append('.');
-                return true;
-            default:
-                return false;
+            SpecTokenType.Identifier or SpecTokenType.Number => $" {token.Text}",
+            SpecTokenType.Comma => ",",
+            SpecTokenType.Dot => ".",
+            _ => null
+        };
+        if (appended is null)
+        {
+            return false;
         }
+
+        buffer.Append(appended);
+        return true;
     }
 
     private static GeometryLiteral? ParseCollectedWkt(ParserState state, string wkt, SourceSpan span)
@@ -1095,12 +1091,9 @@ public sealed class SpecParser : ISpecParser
         for (var i = 0; i < comments.Count; i++)
         {
             var targetPointer = ParseCommentOffset(comments[i].LocationKey) is int commentOffset
-                ? FindNextSectionPointer(sectionPointers, commentOffset)
+                ? sectionPointers.FirstOrDefault(section => section.Offset > commentOffset).Pointer
                 : null;
-            var key = targetPointer is not null
-                ? $"{targetPointer}#{i}"
-                : $"/meta/comments/trailing#{i}";
-            builder[key] = comments[i].Text;
+            builder[targetPointer is not null ? $"{targetPointer}#{i}" : $"/meta/comments/trailing#{i}"] = comments[i].Text;
         }
 
         return builder.ToImmutable();
@@ -1114,7 +1107,6 @@ public sealed class SpecParser : ISpecParser
         var scopeIndex = 0;
         var computeIndex = 0;
         var outputIndex = 0;
-
         foreach (var (section, offset) in sectionOrder)
         {
             var path = section switch
@@ -1125,7 +1117,6 @@ public sealed class SpecParser : ISpecParser
                 _ when section.StartsWith("output:", StringComparison.Ordinal) => $"/outputs/{outputIndex++}",
                 _ => SectionToJsonPointer(section)
             };
-
             if (path is not null)
             {
                 pointers.Add((path, offset));
@@ -1135,34 +1126,10 @@ public sealed class SpecParser : ISpecParser
         return pointers;
     }
 
-    private static string? FindNextSectionPointer(
-        IReadOnlyList<(string Pointer, int Offset)> sectionPointers,
-        int commentOffset)
-    {
-        foreach (var (pointer, offset) in sectionPointers)
-        {
-            if (offset > commentOffset)
-            {
-                return pointer;
-            }
-        }
-
-        return null;
-    }
-
     private static int? ParseCommentOffset(string locationKey)
     {
-        var lastSeparator = locationKey.LastIndexOf(':');
-        if (lastSeparator < 0 || lastSeparator == locationKey.Length - 1)
-        {
-            return null;
-        }
-
-        return int.TryParse(
-            locationKey.AsSpan(lastSeparator + 1),
-            NumberStyles.None,
-            CultureInfo.InvariantCulture,
-            out var offset)
+        var sep = locationKey.LastIndexOf(':');
+        return sep >= 0 && int.TryParse(locationKey.AsSpan(sep + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var offset)
             ? offset
             : null;
     }
@@ -1253,11 +1220,7 @@ public sealed class SpecParser : ISpecParser
         }
     }
 
-    private enum BarewordMode
-    {
-        Disallow,
-        Allow
-    }
+    private enum BarewordMode { Disallow, Allow }
 
     internal sealed record ReferenceLikeIdentifier(SourceSpan Span, string Name) : SpecExpression(Span);
 }
