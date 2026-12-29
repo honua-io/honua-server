@@ -193,7 +193,6 @@ if op == "get-function":
     if query == "Code.ResolvedImageUri": emit(image)
     if query == "Configuration.FunctionArn": emit("arn:offline:ephemeral")
     variables = {"ConnectionStrings__DefaultConnection": "aws:secretsmanager:offline-db",
-                 "ConnectionStrings__redis": "aws:secretsmanager:offline-redis",
                  "HONUA_ADMIN_PASSWORD": os.environ.get("STUB_ADMIN_REFERENCE", "aws:secretsmanager:offline-admin"), "HONUA_SKIP_MIGRATIONS": "false",
                  # The scratch-layer write is a Pro surface, so a certifiable standing function
                  # carries a signed license envelope and the key that verifies its signature.
@@ -202,8 +201,12 @@ if op == "get-function":
     if fail == "unlicensed-edits":
         variables.pop("Licensing__LicenseContentSecretRef")
         variables.pop("Licensing__TrustedKeys__honuademo2026q2")
-    if fail == "missing-redis" or fail == "alias-missing-redis" and arg("--qualifier") == "live":
-        variables.pop("ConnectionStrings__redis")
+    if fail == "alias-missing-db" and arg("--qualifier") == "live":
+        variables.pop("ConnectionStrings__DefaultConnection")
+    if fail == "test-environment" or fail == "alias-test-environment" and arg("--qualifier") == "live":
+        variables["ASPNETCORE_ENVIRONMENT"] = "Test"
+    if fail == "dotnet-test-environment":
+        variables["DOTNET_ENVIRONMENT"] = "Test"
     if fail == "skip-config": variables["HONUA_SKIP_MIGRATIONS"] = "true"
     if fail == "missing-db": variables.pop("ConnectionStrings__DefaultConnection")
     if fail == "missing-admin-key": variables.pop("HONUA_ADMIN_PASSWORD")
@@ -267,9 +270,9 @@ if op == "list-versions-by-function": emit({"Versions":[{"Version":v,"Descriptio
 # The create answers that are HTTP 200, well-formed, and carry no top-level `error`: the whole
 # class run 31 (34381748849) failed inside with nothing in the job log but
 # "Create assertion failed". The test that drives them names each one with its expectation.
-CREATE_SILENT_FAILURES = ("create-rolled-back", "create-writer-error", "create-object-id-string",
-                          "create-object-id-missing", "create-no-results", "create-envelope-false",
-                          "create-results-null", "create-slot-null")
+CREATE_SILENT_FAILURES = ("create-rolled-back", "create-writer-error", "create-writer-error-redaction",
+                          "create-object-id-string", "create-object-id-missing", "create-no-results",
+                          "create-envelope-false", "create-results-null", "create-slot-null")
 
 
 def geoservices_entitlement_refusal(fail):
@@ -429,6 +432,14 @@ elif route.endswith("/addFeatures"):
         elif fail == "create-writer-error":
             body = {"addResults":[{"success":False,
                                    "error":{"code":1006, "description":"Invalid attributes."}}]}
+        elif fail == "create-writer-error-redaction":
+            body = {"addResults":[
+                {"success":False,
+                 "error":{"code":1006, "description":"prefix " + "x" * 250 + " tail"}},
+                {"success":False,
+                 "error":{"code":1006,
+                          "description":"leaked offline-sensitive-canary " + "y" * 250}},
+            ]}
         # A slot that succeeded and carried no usable identity: `objectId` of the wrong JSON type,
         # which fails the assertion exactly as a refusal does and reads identically without the
         # diagnostic. The row did land, so the lane's cleanup still has one to remove.
@@ -1355,15 +1366,17 @@ class LambdaPreviewLaneContractTests(unittest.TestCase):
                 self.assertFalse(state["row"], failure)
 
     def test_the_create_diagnostic_is_bounded_and_redacted_like_every_other(self):
-        """A diagnostic that echoes a server document is only safe while it stays bounded and passes
-        through the same redaction as the rest. The description is server-authored free text, so it
-        is the one field a leaked credential could ride out on."""
-        result, _, _, _ = self.run_lane("create-writer-error")
+        result, receipt, _, _ = self.run_lane("create-writer-error-redaction")
+        self.assertNotEqual(0, result.returncode)
         diagnosis = [line for line in result.stderr.splitlines() if line.startswith("serving-create:")]
         self.assertEqual(1, len(diagnosis), result.stderr)
-        # run_lane already refuses either runtime key anywhere in stdout, stderr or the receipt;
-        # this pins the bound the redaction cap gives the echoed document.
         self.assertLess(len(diagnosis[0]), 1024, diagnosis[0])
+        slots = receipt["serving"]["create"]["addResults"]["results"]
+        self.assertEqual(2, len(slots))
+        self.assertEqual(200, len(slots[0]["errorDescription"]))
+        self.assertTrue(slots[0]["errorDescription"].startswith("prefix "))
+        self.assertNotIn("tail", slots[0]["errorDescription"])
+        self.assertEqual("[redacted]", slots[1]["errorDescription"])
 
     def test_a_deployment_wide_license_block_is_never_read_as_an_edit_entitlement(self):
         """402 has two owners on this lane. `LicenseOperationMiddleware` refuses every data route of
@@ -1731,13 +1744,26 @@ class LambdaPreviewLaneContractTests(unittest.TestCase):
         self.assertIn("mints its own scoped `read:layers` principal per run", documentation)
         self.assertIn("serving-403:", documentation)
 
-    def test_mint_requires_shared_redis_and_cross_target_key_visibility(self):
-        for failure in ("missing-redis", "alias-missing-redis", "local-key-store"):
+    def test_mint_requires_shared_postgres_and_cross_target_key_visibility(self):
+        result, receipt, _, _ = self.run_lane()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("minted", receipt["serving"]["deniedKey"]["source"])
+        self.assertTrue(receipt["serving"]["deniedKey"]["sharedStoreVerified"])
+
+        cases = (
+            ("missing-db", "Cert PostGIS connection is missing"),
+            ("alias-missing-db", "shared PostgreSQL"),
+            ("test-environment", "shared PostgreSQL"),
+            ("alias-test-environment", "shared PostgreSQL"),
+            ("dotnet-test-environment", "shared PostgreSQL"),
+            ("local-key-store", "shared PostgreSQL"),
+        )
+        for failure, expected_message in cases:
             with self.subTest(failure=failure):
                 result, receipt, state, _ = self.run_lane(failure)
                 self.assertNotEqual(0, result.returncode)
                 self.assertNotEqual("pass", receipt.get("result"))
-                self.assertIn("shared Redis", result.stderr)
+                self.assertIn(expected_message, result.stderr)
                 self.assertFalse(state["function"] or state["logs"] or state["row"])
                 if failure == "local-key-store":
                     self.assertFalse(receipt["serving"]["deniedKey"]["sharedStoreVerified"])

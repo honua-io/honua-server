@@ -39,11 +39,12 @@ FEATURESERVER_EDIT_OPERATIONS = ("/addFeatures", "/updateFeatures", "/deleteFeat
 # The entitlement refusal is HTTP 402, and the GeoServices formatter carries that status
 # through as the body code (StandardErrorResponseFormatter). Either is the same denial.
 PAYMENT_REQUIRED = 402
-# The authorization assertion needs a principal that authenticates and holds no admin rights. An
-# API key lives in Redis (or process-local memory), so losing its store turns a bootstrap key's 403 into a 401,
-# and a 401 certifies a missing credential rather than authorization. The lane therefore mints its
-# own scoped principal for the run and revokes it at teardown. The bootstrap secret remains an
-# optional override for one release so existing bootstraps keep working.
+# The authorization assertion needs a principal that authenticates and holds no admin rights.
+# Server-managed API keys live in PostgreSQL (PostgresAdminApiKeyStore), so losing that store turns
+# a bootstrap key's 403 into a 401, and a 401 certifies a missing credential rather than
+# authorization. The lane therefore mints its own scoped principal for the run and revokes it at
+# teardown. The bootstrap secret remains an optional override for one release so existing bootstraps
+# keep working.
 DENIED_KEY_VARIABLE = "HONUA_LAMBDA_CERT_DENIED_KEY"
 DENIED_KEY_PERMISSIONS = ["read:layers"]
 # An abandoned credential is a standing one: this bound retires the minted key anyway if the run
@@ -106,6 +107,24 @@ def inputs():
     return function, alias
 
 
+def env_value(variables, *names):
+    lookup = {name.lower(): ("" if value is None else str(value).strip()) for name, value in variables.items()}
+    for name in names:
+        value = lookup.get(name.lower(), "")
+        if value:
+            return value
+    return ""
+
+
+def require_shared_postgres_key_store(candidate_variables, alias_variables):
+    for target_variables in (candidate_variables, alias_variables):
+        require(env_value(target_variables, "ConnectionStrings__DefaultConnection"),
+                "Per-run denial keys require shared PostgreSQL configuration on candidate and standing alias")
+        host_environment = env_value(target_variables, "ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT")
+        require(host_environment.lower() != "test",
+                "Per-run denial keys require a non-Test host for shared PostgreSQL API-key storage")
+
+
 def prepare(directory):
     function, alias = inputs()
     current = config(function)
@@ -114,14 +133,12 @@ def prepare(directory):
     require(cfg["Architectures"] == [os.environ["HONUA_LAMBDA_ARCHITECTURE"]], "Standing architecture mismatch")
     variables = cfg["Environment"]["Variables"]
     require(variables.get("HONUA_SKIP_MIGRATIONS", "false").lower() == "false", "Standing function skips migrations: noProof")
-    require(variables.get("ConnectionStrings__DefaultConnection"), "Cert PostGIS connection is missing")
+    require(env_value(variables, "ConnectionStrings__DefaultConnection"), "Cert PostGIS connection is missing")
     if not use_denied_key_override():
-        # Configuration alone cannot prove the Redis multiplexer was selected at runtime. After
-        # minting, certify also requires the standing alias to see the candidate's exact key record.
-        for target_variables in (variables, config(function, alias)["Configuration"]["Environment"]["Variables"]):
-            require(any(str(value).strip() for name, value in target_variables.items()
-                        if name.lower() in ("connectionstrings__redis", "aspire__stackexchange__redis__connectionstring")),
-                    "Per-run denial keys require shared Redis configuration on candidate and standing alias")
+        # Configuration alone cannot prove both targets point at the same database. After minting,
+        # certify also requires the standing alias to see the candidate's exact key record.
+        require_shared_postgres_key_store(
+            variables, config(function, alias)["Configuration"]["Environment"]["Variables"])
     # Authentication is cloned, not supplied: the lane never injects a credential of its own, so a
     # standing environment without this variable can only answer every administrative assertion with
     # 401. Refuse by name before anything is mirrored or created, rather than after the deploy.
@@ -830,7 +847,7 @@ def verify_shared_denied_key(target, record):
             and effective.get("id") == _denied["id"] and effective.get("name") == _denied["name"]
             and effective.get("status") == "active" and effective.get("canAuthenticate") is True
             and effective.get("permissions") == DENIED_KEY_PERMISSIONS,
-            "Standing alias cannot see the minted denial principal: require a shared Redis-backed API-key store")
+            "Standing alias cannot see the minted denial principal: require a shared PostgreSQL API-key store")
     record["sharedStoreVerified"] = True
 
 
