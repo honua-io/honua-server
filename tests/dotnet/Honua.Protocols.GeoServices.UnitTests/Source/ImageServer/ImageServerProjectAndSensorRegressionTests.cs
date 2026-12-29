@@ -180,4 +180,55 @@ public sealed class ImageServerProjectAndSensorRegressionTests
         result.Should().BeAssignableTo<IStatusCodeHttpResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
     }
+
+    [UnitTheory]
+    [InlineData("""
+        {
+            "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
+            "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
+            "sampNumCoeff": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "sampDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "lineNumCoeff": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+        }
+        """, 10d, 10d)]
+    [InlineData("""
+        {
+            "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
+            "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
+            "sampNumCoeff": [0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "sampDenCoeff": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "lineNumCoeff": [0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+        }
+        """, 0.5d, 0.5d)]
+    [InlineData("""
+        {
+            "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
+            "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
+            "sampNumCoeff": [0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "sampDenCoeff": [1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0],
+            "lineNumCoeff": [0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+        }
+        """, 10d, 0d)]
+    public async Task ProjectHandler_UnconvergedOrSingularRpcInversion_ReturnsBadRequest(
+        string rpcJson,
+        double sample,
+        double line)
+    {
+        var metadata = new RasterSensorMetadata { RasterDataId = 1, RpcJson = rpcJson };
+        var handler = ImageServerProjectTestFixtures.CreateWgs84ProjectHandler(
+            ImageServerProjectTestFixtures.CreateMeasureStore(srid: 4326, metadata));
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["transformation"] = "image",
+            ["outSR"] = "4326",
+            ["geometries"] = $$"""{"geometryType":"esriGeometryPoint","geometries":[{"x":{{sample}},"y":{{line}}}]}""",
+        };
+
+        var result = await handler.ProjectAsync(new DefaultHttpContext(), 1, values, CancellationToken.None);
+        result.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+    }
 }

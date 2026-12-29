@@ -292,7 +292,12 @@ internal sealed class ImageServerProjectHandler
                     return StandardErrorHelpers.CreateBadRequest(context, error);
                 }
 
-                var (longitude, latitude) = rpcModel.ImageToGround(sample, line);
+                if (rpcModel.TryImageToGround(sample, line) is not var (longitude, latitude))
+                {
+                    const string error = "Image-space coordinate could not be projected using the raster RPC model.";
+                    ImageServerLog.InvalidProjectParameters(_logger, layerId, error);
+                    return StandardErrorHelpers.CreateBadRequest(context, error);
+                }
 
                 var outX = longitude;
                 var outY = latitude;

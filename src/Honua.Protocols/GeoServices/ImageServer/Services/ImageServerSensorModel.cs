@@ -503,11 +503,10 @@ internal readonly record struct RpcModel(
 {
     public const int PolynomialTermCount = 20;
 
-    private static readonly double[] UnitDenominator =
-    [
-        1d, 0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d,
-        0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d
-    ];
+    private const int MaxNewtonIterations = 15;
+    private const double ResidualTolerance = 1e-9;
+    private const double StepTolerance = 1e-12;
+    private const double DeterminantTolerance = 1e-15;
 
     public bool HasPolynomialCoefficients =>
         LineNumCoeff is { Length: PolynomialTermCount } &&
@@ -516,87 +515,172 @@ internal readonly record struct RpcModel(
         SampDenCoeff is { Length: PolynomialTermCount };
 
     public (double Longitude, double Latitude) ImageToGround(double sample, double line, double? height = null)
+        => TryImageToGround(sample, line, height)
+            ?? throw new InvalidOperationException("RPC image-to-ground inversion failed to converge.");
+
+    public (double Longitude, double Latitude)? TryImageToGround(double sample, double line, double? height = null)
     {
+        if (!double.IsFinite(sample) || !double.IsFinite(line) || (height.HasValue && !double.IsFinite(height.Value)))
+        {
+            return null;
+        }
+
         var normalizedSample = (sample - SampleOffset) / SampleScale;
         var normalizedLine = (line - LineOffset) / LineScale;
+        if (!double.IsFinite(normalizedSample) || !double.IsFinite(normalizedLine))
+        {
+            return null;
+        }
 
         if (!HasPolynomialCoefficients)
         {
             var longitude = (normalizedSample * LongitudeScale) + LongitudeOffset;
             var latitude = (-normalizedLine * LatitudeScale) + LatitudeOffset;
-            return (longitude, latitude);
+            return double.IsFinite(longitude) && double.IsFinite(latitude) ? (longitude, latitude) : null;
         }
 
         var normalizedHeight = height.HasValue && !NumericTolerance.IsEffectivelyZero(HeightScale)
             ? (height.Value - HeightOffset) / HeightScale
             : 0d;
-
-        var lineDen = LineDenCoeff is { Length: PolynomialTermCount } ld ? ld : UnitDenominator;
-        var sampDen = SampDenCoeff is { Length: PolynomialTermCount } sd ? sd : UnitDenominator;
-
-        // 2D Newton-Raphson inversion of the RPC00B rational cubic polynomials.
-        var l = 0d;
-        var p = 0d;
-        for (var iteration = 0; iteration < 15; iteration++)
+        if (!double.IsFinite(normalizedHeight))
         {
-            var (sampRatio, dSampDl, dSampDp) = EvaluateRatioAndPartials(SampNumCoeff!, sampDen, l, p, normalizedHeight);
-            var (lineRatio, dLineDl, dLineDp) = EvaluateRatioAndPartials(LineNumCoeff!, lineDen, l, p, normalizedHeight);
-
-            var errSamp = sampRatio - normalizedSample;
-            var errLine = lineRatio - normalizedLine;
-            if (Math.Abs(errSamp) + Math.Abs(errLine) < 1e-12)
-            {
-                break;
-            }
-
-            var det = (dSampDl * dLineDp) - (dSampDp * dLineDl);
-            if (Math.Abs(det) < 1e-15)
-            {
-                break;
-            }
-
-            var dl = ((dLineDp * errSamp) - (dSampDp * errLine)) / det;
-            var dp = ((-dLineDl * errSamp) + (dSampDl * errLine)) / det;
-            l -= dl;
-            p -= dp;
-
-            if (Math.Abs(dl) + Math.Abs(dp) < 1e-12)
-            {
-                break;
-            }
+            return null;
         }
 
-        return ((l * LongitudeScale) + LongitudeOffset, (p * LatitudeScale) + LatitudeOffset);
+        return InvertPolynomial(normalizedSample, normalizedLine, normalizedHeight);
     }
 
     public (double Sample, double Line) GroundToImage(double longitude, double latitude, double? height = null)
+        => TryGroundToImage(longitude, latitude, height)
+            ?? throw new InvalidOperationException("RPC ground-to-image evaluation encountered a degenerate denominator or non-finite result.");
+
+    public (double Sample, double Line)? TryGroundToImage(double longitude, double latitude, double? height = null)
     {
+        if (!double.IsFinite(longitude) || !double.IsFinite(latitude) || (height.HasValue && !double.IsFinite(height.Value)))
+        {
+            return null;
+        }
+
         var normalizedLongitude = (longitude - LongitudeOffset) / LongitudeScale;
         var normalizedLatitude = (latitude - LatitudeOffset) / LatitudeScale;
+        if (!double.IsFinite(normalizedLongitude) || !double.IsFinite(normalizedLatitude))
+        {
+            return null;
+        }
 
         if (!HasPolynomialCoefficients)
         {
             var sample = (normalizedLongitude * SampleScale) + SampleOffset;
             var line = (-normalizedLatitude * LineScale) + LineOffset;
-            return (sample, line);
+            return double.IsFinite(sample) && double.IsFinite(line) ? (sample, line) : null;
         }
 
         var normalizedHeight = height.HasValue && !NumericTolerance.IsEffectivelyZero(HeightScale)
             ? (height.Value - HeightOffset) / HeightScale
             : 0d;
 
-        var lineDen = LineDenCoeff is { Length: PolynomialTermCount } ld ? ld : UnitDenominator;
-        var sampDen = SampDenCoeff is { Length: PolynomialTermCount } sd ? sd : UnitDenominator;
-
         var sampNumVal = EvaluatePolynomial(SampNumCoeff!, normalizedLongitude, normalizedLatitude, normalizedHeight);
-        var sampDenVal = EvaluatePolynomial(sampDen, normalizedLongitude, normalizedLatitude, normalizedHeight);
+        var sampDenVal = EvaluatePolynomial(SampDenCoeff!, normalizedLongitude, normalizedLatitude, normalizedHeight);
         var lineNumVal = EvaluatePolynomial(LineNumCoeff!, normalizedLongitude, normalizedLatitude, normalizedHeight);
-        var lineDenVal = EvaluatePolynomial(lineDen, normalizedLongitude, normalizedLatitude, normalizedHeight);
+        var lineDenVal = EvaluatePolynomial(LineDenCoeff!, normalizedLongitude, normalizedLatitude, normalizedHeight);
+        if (NumericTolerance.IsEffectivelyZero(sampDenVal) || NumericTolerance.IsEffectivelyZero(lineDenVal))
+        {
+            return null;
+        }
 
-        var normalizedSamp = NumericTolerance.IsEffectivelyZero(sampDenVal) ? sampNumVal : sampNumVal / sampDenVal;
-        var normalizedLn = NumericTolerance.IsEffectivelyZero(lineDenVal) ? lineNumVal : lineNumVal / lineDenVal;
+        var sampleResult = ((sampNumVal / sampDenVal) * SampleScale) + SampleOffset;
+        var lineResult = ((lineNumVal / lineDenVal) * LineScale) + LineOffset;
+        return double.IsFinite(sampleResult) && double.IsFinite(lineResult) ? (sampleResult, lineResult) : null;
+    }
 
-        return ((normalizedSamp * SampleScale) + SampleOffset, (normalizedLn * LineScale) + LineOffset);
+    private (double Longitude, double Latitude)? InvertPolynomial(
+        double normalizedSample,
+        double normalizedLine,
+        double normalizedHeight)
+    {
+        var l = 0d;
+        var p = 0d;
+        var converged = false;
+
+        for (var iteration = 0; iteration < MaxNewtonIterations; iteration++)
+        {
+            if (ComputeNewtonStep(new(l, p, normalizedHeight), normalizedSample, normalizedLine) is not { } step)
+            {
+                return null;
+            }
+
+            if (step.Converged)
+            {
+                converged = true;
+                break;
+            }
+
+            l -= step.Dl;
+            p -= step.Dp;
+            if (!double.IsFinite(l) || !double.IsFinite(p))
+            {
+                return null;
+            }
+
+            if (Math.Abs(step.Dl) + Math.Abs(step.Dp) < StepTolerance)
+            {
+                break;
+            }
+        }
+
+        if (!converged && !HasConvergedResidual(new(l, p, normalizedHeight), normalizedSample, normalizedLine))
+        {
+            return null;
+        }
+
+        var longitude = (l * LongitudeScale) + LongitudeOffset;
+        var latitude = (p * LatitudeScale) + LatitudeOffset;
+        return double.IsFinite(longitude) && double.IsFinite(latitude) ? (longitude, latitude) : null;
+    }
+
+    private NewtonStep? ComputeNewtonStep(NormalizedPoint point, double normalizedSample, double normalizedLine)
+    {
+        if (TryEvaluateRatioAndPartials(SampNumCoeff!, SampDenCoeff!, point) is not { } samp
+            || TryEvaluateRatioAndPartials(LineNumCoeff!, LineDenCoeff!, point) is not { } ln)
+        {
+            return null;
+        }
+
+        var errSamp = samp.Ratio - normalizedSample;
+        var errLine = ln.Ratio - normalizedLine;
+        if (!double.IsFinite(errSamp) || !double.IsFinite(errLine))
+        {
+            return null;
+        }
+
+        if (Math.Abs(errSamp) + Math.Abs(errLine) < ResidualTolerance)
+        {
+            return new NewtonStep(0d, 0d, Converged: true);
+        }
+
+        var det = (samp.DRatioDl * ln.DRatioDp) - (samp.DRatioDp * ln.DRatioDl);
+        if (!double.IsFinite(det) || Math.Abs(det) < DeterminantTolerance)
+        {
+            return null;
+        }
+
+        var dl = ((ln.DRatioDp * errSamp) - (samp.DRatioDp * errLine)) / det;
+        var dp = ((-ln.DRatioDl * errSamp) + (samp.DRatioDl * errLine)) / det;
+        return double.IsFinite(dl) && double.IsFinite(dp)
+            ? new NewtonStep(dl, dp, Converged: false)
+            : null;
+    }
+
+    private bool HasConvergedResidual(NormalizedPoint point, double normalizedSample, double normalizedLine)
+    {
+        if (TryEvaluateRatioAndPartials(SampNumCoeff!, SampDenCoeff!, point) is not { } samp
+            || TryEvaluateRatioAndPartials(LineNumCoeff!, LineDenCoeff!, point) is not { } ln)
+        {
+            return false;
+        }
+
+        var residual = Math.Abs(samp.Ratio - normalizedSample) + Math.Abs(ln.Ratio - normalizedLine);
+        return double.IsFinite(residual) && residual < ResidualTolerance;
     }
 
     // Standard NITF RPC00B 20-term cubic polynomial in normalized (L=longitude, P=latitude, H=height).
@@ -663,18 +747,16 @@ internal readonly record struct RpcModel(
         return (val, dl, dp);
     }
 
-    private static (double Ratio, double DRatioDl, double DRatioDp) EvaluateRatioAndPartials(
+    private static (double Ratio, double DRatioDl, double DRatioDp)? TryEvaluateRatioAndPartials(
         double[] numCoeff,
         double[] denCoeff,
-        double l,
-        double p,
-        double h)
+        NormalizedPoint point)
     {
-        var (num, dNumDl, dNumDp) = EvaluatePolynomialWithPartials(numCoeff, l, p, h);
-        var (den, dDenDl, dDenDp) = EvaluatePolynomialWithPartials(denCoeff, l, p, h);
-        if (NumericTolerance.IsEffectivelyZero(den))
+        var (num, dNumDl, dNumDp) = EvaluatePolynomialWithPartials(numCoeff, point.L, point.P, point.H);
+        var (den, dDenDl, dDenDp) = EvaluatePolynomialWithPartials(denCoeff, point.L, point.P, point.H);
+        if (!double.IsFinite(num) || !double.IsFinite(den) || NumericTolerance.IsEffectivelyZero(den))
         {
-            return (num, dNumDl, dNumDp);
+            return null;
         }
 
         var invDen = 1d / den;
@@ -682,6 +764,12 @@ internal readonly record struct RpcModel(
         var ratio = num * invDen;
         var dRatioDl = ((dNumDl * den) - (num * dDenDl)) * invDenSq;
         var dRatioDp = ((dNumDp * den) - (num * dDenDp)) * invDenSq;
-        return (ratio, dRatioDl, dRatioDp);
+        return double.IsFinite(ratio) && double.IsFinite(dRatioDl) && double.IsFinite(dRatioDp)
+            ? (ratio, dRatioDl, dRatioDp)
+            : null;
     }
+
+    private readonly record struct NormalizedPoint(double L, double P, double H);
+
+    private readonly record struct NewtonStep(double Dl, double Dp, bool Converged);
 }
