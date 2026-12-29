@@ -24,7 +24,7 @@ import httpx
 from shared.geoservices import assert_geoservices_error
 
 if TYPE_CHECKING:
-    from shared.postgis import PostGISFixture
+    from shared.postgis import TestDataBuilder
 
 CENTROID_POLYGON_WKT = (
     "POLYGON((-122.4194 37.7749, -122.4094 37.7749, "
@@ -52,10 +52,43 @@ def _iter_gsr_coordinates(geometry: dict) -> list[tuple[float, float]]:
     return [(pt[0], pt[1]) for part in parts for pt in part]
 
 
-def _seed_polygon_centroid_layer(
-    postgis: PostGISFixture, schema: str, service_id: str, layer_id: int
-) -> None:
-    with postgis.get_connection(schema) as conn:
+class _PolygonCentroidLayer:
+    def __init__(self, test_data: TestDataBuilder, service_id: str, layer_id: int) -> None:
+        self._fixture = test_data.fixture
+        self._schema = test_data.schema
+        self._service_id = service_id
+        self._layer_id = layer_id
+
+    @property
+    def layer_url(self) -> str:
+        return f"/rest/services/{self._service_id}/FeatureServer/{self._layer_id}"
+
+    def seed(self) -> None:
+        with self._fixture.get_connection(self._schema) as conn:
+            self._insert_catalog_rows(conn)
+            self._insert_polygon_row(conn)
+            conn.commit()
+        self._fixture.seed_metadata_v2_snapshot(schema=self._schema)
+
+    def cleanup(self) -> None:
+        with self._fixture.get_connection(self._schema) as conn:
+            conn.execute("DELETE FROM honua.features WHERE layer_id = %s;", (self._layer_id,))
+            conn.execute(
+                "DELETE FROM honua.service_layers WHERE service_name = %s AND layer_id = %s;",
+                (self._service_id, self._layer_id),
+            )
+            conn.execute("DELETE FROM honua.layer_fields WHERE layer_id = %s;", (self._layer_id,))
+            conn.execute("DELETE FROM honua.layers WHERE layer_id = %s;", (self._layer_id,))
+            conn.commit()
+        self._fixture.seed_metadata_v2_snapshot(schema=self._schema)
+
+    def wait_until_present(self, http_client: httpx.Client) -> None:
+        self._poll_layer_visibility(http_client, lambda present: present, "present")
+
+    def wait_until_absent(self, http_client: httpx.Client) -> None:
+        self._poll_layer_visibility(http_client, lambda present: not present, "absent")
+
+    def _insert_catalog_rows(self, conn) -> None:
         conn.execute(
             """
             INSERT INTO honua.layers (
@@ -69,7 +102,7 @@ def _seed_polygon_centroid_layer(
             )
             ON CONFLICT (layer_id) DO NOTHING;
             """,
-            (layer_id,),
+            (self._layer_id,),
         )
         conn.execute(
             """
@@ -82,7 +115,7 @@ def _seed_polygon_centroid_layer(
                 (%s, 'geometry', 'Geometry', 2, NULL, true, NULL, 'Geometry')
             ON CONFLICT (layer_id, field_name) DO NOTHING;
             """,
-            (layer_id, layer_id, layer_id),
+            (self._layer_id, self._layer_id, self._layer_id),
         )
         conn.execute(
             """
@@ -90,51 +123,39 @@ def _seed_polygon_centroid_layer(
             VALUES (%s, %s, 1)
             ON CONFLICT (service_name, layer_id) DO NOTHING;
             """,
-            (service_id, layer_id),
+            (self._service_id, self._layer_id),
         )
+
+    def _insert_polygon_row(self, conn) -> None:
         conn.execute(
             """
             INSERT INTO honua.features (layer_id, geometry, attributes)
             VALUES (%s, ST_SetSRID(ST_GeomFromText(%s), 4326), %s::jsonb);
             """,
-            (layer_id, CENTROID_POLYGON_WKT, json.dumps({"name": "centroid_polygon"})),
+            (self._layer_id, CENTROID_POLYGON_WKT, json.dumps({"name": "centroid_polygon"})),
         )
-        conn.commit()
-    postgis.seed_metadata_v2_snapshot(schema=schema)
+
+    def _poll_layer_visibility(self, http_client: httpx.Client, predicate, label: str) -> None:
+        deadline = time.monotonic() + METADATA_POLL_TIMEOUT_SECONDS
+        while True:
+            resp = http_client.get(self.layer_url, params={"f": "json"})
+            if predicate(resp.status_code == 200 and "error" not in resp.json()):
+                return
+            if time.monotonic() >= deadline:
+                raise AssertionError(
+                    f"Timed out waiting for layer {self._layer_id} to be {label}: {resp.text[:200]}"
+                )
+            time.sleep(0.2)
 
 
-def _cleanup_polygon_centroid_layer(
-    postgis: PostGISFixture, schema: str, service_id: str, layer_id: int
-) -> None:
-    with postgis.get_connection(schema) as conn:
-        conn.execute("DELETE FROM honua.features WHERE layer_id = %s;", (layer_id,))
-        conn.execute(
-            "DELETE FROM honua.service_layers WHERE service_name = %s AND layer_id = %s;",
-            (service_id, layer_id),
-        )
-        conn.execute("DELETE FROM honua.layer_fields WHERE layer_id = %s;", (layer_id,))
-        conn.execute("DELETE FROM honua.layers WHERE layer_id = %s;", (layer_id,))
-        conn.commit()
-    postgis.seed_metadata_v2_snapshot(schema=schema)
-
-
-def _wait_for_layer_state(
-    http_client: httpx.Client, service_id: str, layer_id: int, *, expect_present: bool
-) -> None:
-    deadline = time.monotonic() + METADATA_POLL_TIMEOUT_SECONDS
-    while True:
-        resp = http_client.get(
-            f"/rest/services/{service_id}/FeatureServer/{layer_id}",
-            params={"f": "json"},
-        )
-        is_present = resp.status_code == 200 and "error" not in resp.json()
-        if is_present == expect_present:
-            return
-        if time.monotonic() >= deadline:
-            raise AssertionError(
-                f"Timed out waiting for layer {layer_id} present={expect_present}: {resp.text[:200]}"
-            )
-        time.sleep(0.2)
+@pytest.fixture
+def polygon_centroid_layer(test_data: TestDataBuilder, test_service_id: str, test_layer_id: int):
+    layer = _PolygonCentroidLayer(test_data, test_service_id, test_layer_id + 500)
+    layer.seed()
+    try:
+        yield layer
+    finally:
+        layer.cleanup()
 
 
 class TestQueryOrderBy:
@@ -334,18 +355,13 @@ class TestQuerySpecialOutputs:
     def test_query_return_centroid(
         self,
         http_client: httpx.Client,
-        postgis: PostGISFixture,
-        schema: str,
-        test_service_id: str,
-        test_layer_id: int,
+        polygon_centroid_layer: _PolygonCentroidLayer,
     ):
         """Query a polygon layer with returnCentroid=true and verify centroid coordinates."""
-        polygon_layer_id = test_layer_id + 500
-        _seed_polygon_centroid_layer(postgis, schema, test_service_id, polygon_layer_id)
         try:
-            _wait_for_layer_state(http_client, test_service_id, polygon_layer_id, expect_present=True)
+            polygon_centroid_layer.wait_until_present(http_client)
             response = http_client.get(
-                f"/rest/services/{test_service_id}/FeatureServer/{polygon_layer_id}/query",
+                f"{polygon_centroid_layer.layer_url}/query",
                 params={
                     "where": "1=1",
                     "returnGeometry": "true",
@@ -360,8 +376,8 @@ class TestQuerySpecialOutputs:
             assert centroid.get("x") == pytest.approx(CENTROID_EXPECTED_X, abs=1e-4), centroid
             assert centroid.get("y") == pytest.approx(CENTROID_EXPECTED_Y, abs=1e-4), centroid
         finally:
-            _cleanup_polygon_centroid_layer(postgis, schema, test_service_id, polygon_layer_id)
-            _wait_for_layer_state(http_client, test_service_id, polygon_layer_id, expect_present=False)
+            polygon_centroid_layer.cleanup()
+            polygon_centroid_layer.wait_until_absent(http_client)
 
     @pytest.mark.integration
     @pytest.mark.featureserver

@@ -39,6 +39,40 @@ def _extract_object_id(attributes: dict) -> int:
     raise AssertionError(f"Feature attributes missing object ID: {attributes}")
 
 
+def _assert_object_ids_absent(
+    http_client: httpx.Client, layer_url: str, object_ids: list[int]
+) -> None:
+    id_list = ",".join(str(oid) for oid in object_ids)
+    response = http_client.get(
+        f"{layer_url}/query",
+        params={"where": f"OBJECTID IN ({id_list})", "returnGeometry": "false", "f": "json"},
+    )
+    data = assert_geoservices_feature_set(response)
+    assert data["features"] == [], data
+
+
+def _assert_persisted_names(
+    http_client: httpx.Client, layer_url: str, expected_names: dict[int, str]
+) -> None:
+    id_list = ",".join(str(oid) for oid in expected_names)
+    response = http_client.get(
+        f"{layer_url}/query",
+        params={
+            "where": f"OBJECTID IN ({id_list})",
+            "outFields": "OBJECTID,name",
+            "returnGeometry": "false",
+            "f": "json",
+        },
+    )
+    data = assert_geoservices_feature_set(response)
+    persisted = {
+        _extract_object_id(feature["attributes"]): feature["attributes"].get("name")
+        for feature in data["features"]
+    }
+    expected = {oid: name for oid, name in expected_names.items() if name is not None}
+    assert persisted == expected, data
+
+
 def assert_single_add_succeeded(response: httpx.Response) -> None:
     assert response.status_code == 200, response.text
     add_results = response.json()["addResults"]
@@ -367,24 +401,14 @@ class TestApplyEditsDelete:
         assert len(object_ids) == 3, add_data
 
         # Delete all features
+        layer_url = f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}"
         response = http_client.post(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
+            f"{layer_url}/applyEdits",
             data={"deletes": json.dumps(object_ids), "f": "json"},
         )
         assert response.status_code == 200, response.text
         _assert_edit_results_succeeded(response.json(), "deleteResults", expected_count=3)
-
-        object_id_list = ",".join(str(oid) for oid in object_ids)
-        verify_response = http_client.get(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
-            params={
-                "where": f"OBJECTID IN ({object_id_list})",
-                "returnGeometry": "false",
-                "f": "json",
-            },
-        )
-        verify_data = assert_geoservices_feature_set(verify_response)
-        assert verify_data["features"] == [], verify_data
+        _assert_object_ids_absent(http_client, layer_url, object_ids)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -419,65 +443,42 @@ class TestApplyEditsCombined:
         geometry_generator: GeometryGenerator,
     ):
         """Perform add, update, and delete in a single request."""
-        # First create features to work with
-        point1 = geometry_generator.point("update_target", lon=-122.41)
-        point2 = geometry_generator.point("delete_target", lon=-122.42)
-
+        layer_url = f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}"
         setup_adds = [
-            {"geometry": point1.to_gsr_json(), "attributes": {"name": "Update Target"}},
-            {"geometry": point2.to_gsr_json(), "attributes": {"name": "Delete Target"}},
+            {"geometry": geometry_generator.point("update_target", lon=-122.41).to_gsr_json(), "attributes": {"name": "Update Target"}},
+            {"geometry": geometry_generator.point("delete_target", lon=-122.42).to_gsr_json(), "attributes": {"name": "Delete Target"}},
         ]
-
         setup_response = http_client.post(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
+            f"{layer_url}/applyEdits",
             data={"adds": json.dumps(setup_adds), "f": "json"},
         )
         assert setup_response.status_code == 200, setup_response.text
-        setup_data = setup_response.json()
-        add_results = _assert_edit_results_succeeded(setup_data, "addResults", expected_count=2)
-        update_id = add_results[0].get("objectId")
-        delete_id = add_results[1].get("objectId")
-        assert update_id is not None and delete_id is not None, setup_data
+        add_results = _assert_edit_results_succeeded(setup_response.json(), "addResults", expected_count=2)
+        update_id, delete_id = add_results[0].get("objectId"), add_results[1].get("objectId")
+        assert update_id is not None and delete_id is not None, add_results
 
-        # Combined operation: add new, update one, delete one
         new_point = geometry_generator.point("new_feature", lon=-122.43)
         combined_response = http_client.post(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
+            f"{layer_url}/applyEdits",
             data={
-                "adds": json.dumps([
-                    {"geometry": new_point.to_gsr_json(), "attributes": {"name": "New Feature"}}
-                ]),
-                "updates": json.dumps([
-                    {"attributes": {"OBJECTID": update_id, "name": "Updated"}}
-                ]),
+                "adds": json.dumps([{"geometry": new_point.to_gsr_json(), "attributes": {"name": "New Feature"}}]),
+                "updates": json.dumps([{"attributes": {"OBJECTID": update_id, "name": "Updated"}}]),
                 "deletes": json.dumps([delete_id]),
                 "f": "json",
             },
         )
         assert combined_response.status_code == 200, combined_response.text
         data = combined_response.json()
-
         combined_adds = _assert_edit_results_succeeded(data, "addResults", expected_count=1)
         _assert_edit_results_succeeded(data, "updateResults", expected_count=1)
         _assert_edit_results_succeeded(data, "deleteResults", expected_count=1)
         added_id = combined_adds[0].get("objectId")
         assert added_id is not None, data
-
-        verify_response = http_client.get(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
-            params={
-                "where": f"OBJECTID IN ({added_id}, {update_id}, {delete_id})",
-                "outFields": "OBJECTID,name",
-                "returnGeometry": "false",
-                "f": "json",
-            },
+        _assert_persisted_names(
+            http_client,
+            layer_url,
+            {added_id: "New Feature", update_id: "Updated", delete_id: None},
         )
-        verify_data = assert_geoservices_feature_set(verify_response)
-        persisted = {
-            _extract_object_id(feature["attributes"]): feature["attributes"].get("name")
-            for feature in verify_data["features"]
-        }
-        assert persisted == {added_id: "New Feature", update_id: "Updated"}, verify_data
 
 
 class TestApplyEditsErrors:
