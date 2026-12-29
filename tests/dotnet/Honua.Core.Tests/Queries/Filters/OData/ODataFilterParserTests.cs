@@ -1010,10 +1010,42 @@ public class ODataFilterParserTests
     [InlineData("\U00020000/\U00010400")]
     public void Parse_UnicodeIdentifiersWithCombiningMarksAndSupplementaryRunes_Succeeds(string identifier)
     {
-        var result = _parser.Parse($"{identifier} eq 'x'");
-
-        var binary = result.Should().BeOfType<BinaryExpression>().Subject;
+        var binary = _parser.Parse($"{identifier} eq 'x'").Should().BeOfType<BinaryExpression>().Subject;
         binary.Operator.Should().Be(BinaryOperator.Equal);
         binary.Left.Should().BeOfType<PropertyReference>().Which.PropertyName.Should().Be(identifier);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_InOperatorWithNullLiteral_MatchesNullRowsAndExcludesOnNegation()
+    {
+        var (inWithNull, notInWithNull) = (_parser.Parse("A in (1, null)"), _parser.Parse("not (A in (1, null))"));
+        var (onlyNull, notOnlyNull) = (_parser.Parse("A in (null)"), _parser.Parse("not (A in (null))"));
+        inWithNull.Should().BeOfType<BinaryExpression>().Which.Operator.Should().Be(BinaryOperator.Or);
+        onlyNull.Should().BeOfType<UnaryExpression>().Which.Operator.Should().Be(UnaryOperator.IsNull);
+        foreach (var (value, inExpected, nullExpected) in new (int?, bool, bool)[] { (1, true, false), (2, false, false), (null, true, true) })
+        {
+            var props = new Dictionary<string, JsonElement> { ["A"] = JsonSerializer.SerializeToElement(value) };
+            InMemoryFilterEvaluator.Evaluate(inWithNull, props).Should().Be(inExpected);
+            InMemoryFilterEvaluator.Evaluate(notInWithNull, props).Should().Be(!inExpected);
+            InMemoryFilterEvaluator.Evaluate(onlyNull, props).Should().Be(nullExpected);
+            InMemoryFilterEvaluator.Evaluate(notOnlyNull, props).Should().Be(!nullExpected);
+        }
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_InOperatorWithPropertyOperand_UsesNullSafeEquality()
+    {
+        var (inProp, notInProp) = (_parser.Parse("A in (B)"), _parser.Parse("not (A in (B))"));
+        var (inMixed, notInMixed) = (_parser.Parse("A in (1, B)"), _parser.Parse("not (A in (1, B))"));
+        foreach (var (left, right, equal) in new (int?, int?, bool)[] { (null, null, true), (null, 1, false), (1, null, false), (1, 1, true), (1, 2, false) })
+        {
+            var props = new Dictionary<string, JsonElement> { ["A"] = JsonSerializer.SerializeToElement(left), ["B"] = JsonSerializer.SerializeToElement(right) };
+            InMemoryFilterEvaluator.Evaluate(inProp, props).Should().Be(equal);
+            InMemoryFilterEvaluator.Evaluate(notInProp, props).Should().Be(!equal);
+            InMemoryFilterEvaluator.Evaluate(inMixed, props).Should().Be(left == 1 || equal);
+            InMemoryFilterEvaluator.Evaluate(notInMixed, props).Should().Be(left != 1 && !equal);
+        }
     }
 }

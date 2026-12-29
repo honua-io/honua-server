@@ -165,7 +165,7 @@ public sealed class ODataFilterParser
             }
 
             Consume(ODataFilterTokenType.RightParen, "Expected ')' after value list");
-            return new BinaryExpression(left, BinaryOperator.In, new ValueList(values));
+            return NormalizeInExpression(left, values, inPos);
         }
 
         return left;
@@ -992,6 +992,45 @@ public sealed class ODataFilterParser
 
     private static FilterExpression RewriteNegatedIn(BinaryExpression membership)
         => ODataNegatedInRewriter.Rewrite(membership, new ODataNegatedInRules(IsNonNullValue, BuildNullSafeNotEqual));
+
+    private static FilterExpression NormalizeInExpression(
+        FilterExpression left,
+        List<FilterExpression> values,
+        int position)
+    {
+        if (values.Count == 0)
+        {
+            return new BinaryExpression(left, BinaryOperator.In, new ValueList(values));
+        }
+
+        var hasNull = false;
+        var literals = new List<FilterExpression>(values.Count);
+        var dynamicValues = new List<FilterExpression>();
+        foreach (var value in values)
+        {
+            if (value is Literal { Type: LiteralType.Null }) hasNull = true;
+            else if (IsNonNullValue(value)) literals.Add(value);
+            else dynamicValues.Add(value);
+        }
+
+        FilterExpression? combined = literals.Count > 0
+            ? new BinaryExpression(left, BinaryOperator.In, new ValueList(literals))
+            : null;
+        if (hasNull)
+        {
+            combined = CombineOr(combined, new UnaryExpression(UnaryOperator.IsNull, left));
+        }
+
+        foreach (var value in dynamicValues)
+        {
+            combined = CombineOr(combined, NormalizeComparison(left, BinaryOperator.Equal, value, position));
+        }
+
+        return combined!;
+    }
+
+    private static FilterExpression CombineOr(FilterExpression? existing, FilterExpression next)
+        => existing is null ? next : new BinaryExpression(existing, BinaryOperator.Or, next);
 
     private static FilterExpression NormalizeComparison(FilterExpression left, BinaryOperator op, FilterExpression right, int position)
     {
