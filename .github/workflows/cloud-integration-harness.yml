@@ -191,25 +191,11 @@ jobs:
           path: artifacts/test-results/
           retention-days: 14
 
-  runner-select:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    uses: ./.github/workflows/advisory-runner-select.yml
-    permissions:
-      contents: read
-      id-token: write
-    with:
-      hosted-runner: ubuntu-latest
-    secrets:
-      wake-role: ${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}
-
   local-substrate:
-    needs: runner-select
     name: Local Substrate (local process + migration gate)
     # Drafts wait; converted_to_draft cancels an in-flight PR run through the concurrency group.
-    if: >-
-      always() && !cancelled() &&
-      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    runs-on: ${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     # The only container is the Testcontainers PostgreSQL: the deploy workflow store uses the
     # migrated system database (PostgresDatabaseMigrationRunner).
@@ -218,14 +204,6 @@ jobs:
     # real PostgresDatabaseMigrationRunner over a Testcontainers Postgres. FREE (no cloud secrets),
     # plain ubuntu runner with Docker. Every test [SkippableFact]-skips when Docker is absent.
     steps:
-      - name: Use the job's own temp directory
-        timeout-minutes: 1
-        run: |
-          {
-            echo "TMPDIR=${RUNNER_TEMP}"
-            echo "TEMP=${RUNNER_TEMP}"
-            echo "TMP=${RUNNER_TEMP}"
-          } >> "${GITHUB_ENV}"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup .NET

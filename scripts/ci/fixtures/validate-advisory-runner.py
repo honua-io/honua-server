@@ -314,8 +314,7 @@ esac
         cases = [('codeql.yml', 'analyze', 'ubuntu-latest'),
                  ('store-image-size.yml', 'measure', 'ubuntu-24.04'),
                  ('serving-image-boundary.yml', 'build-and-verify', 'ubuntu-latest'),
-                 ('ai-admission-contract.yml', 'contract', 'ubuntu-latest'),
-                 ('cloud-integration-harness.yml', 'local-substrate', 'ubuntu-latest')]
+                 ('ai-admission-contract.yml', 'contract', 'ubuntu-latest')]
         for name, job_name, hosted in cases:
             with self.subTest(workflow=name):
                 workflow = yaml.safe_load((ROOT / '.github/workflows' / name).read_text())
