@@ -11,6 +11,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Security.Admission;
 using Honua.Db.Postgres.Features.Security.Admission;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Honua.TestKit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -325,9 +326,9 @@ public sealed partial class PostgresAiExecutionAdmissionStoreTests(PostgresFixtu
     [IntegrationTest]
     public async Task TryAcquireAndIsCurrent_PolicyParseFailureAndDatabaseFailure_EmitWarningLogsWithContext()
     {
-        var logs = new RecordingLoggerProvider();
+        var logs = new RecordingLogger<PostgresAiExecutionAdmissionStore>();
         var services = new ServiceCollection();
-        services.AddLogging(builder => builder.AddProvider(logs));
+        services.AddSingleton<ILogger<PostgresAiExecutionAdmissionStore>>(logs);
         await using var serviceProvider = services.BuildServiceProvider();
 
         var source = NpgsqlDataSource.Create(fixture.ConnectionString);
@@ -338,24 +339,44 @@ public sealed partial class PostgresAiExecutionAdmissionStoreTests(PostgresFixtu
         await InitializeAndResumeAsync(store, new AiAdmissionPolicy());
         var reservation = (await store.TryAcquireAsync(Context(), Guid.NewGuid(), CancellationToken.None)).Reservation!;
 
+        await AssertPolicyParseFailureLogsAsync(store, reservation, logs);
+        await AssertDatabaseFailureLogsAsync(serviceProvider, reservation, logs);
+    }
+
+    private async Task AssertPolicyParseFailureLogsAsync(
+        PostgresAiExecutionAdmissionStore store,
+        AiAdmissionReservation reservation,
+        RecordingLogger<PostgresAiExecutionAdmissionStore> logs)
+    {
         await ExecuteAsync($"UPDATE \"{_schema}\".ai_execution_policies SET policy_json = '\"not-a-policy\"'::jsonb");
         var parseAttemptId = Guid.NewGuid();
         (await store.TryAcquireAsync(Context(), parseAttemptId, CancellationToken.None)).Code.Should().Be("invalid_policy");
         (await store.IsCurrentAsync(reservation, CancellationToken.None)).Should().BeFalse();
 
-        logs.Entries.Should().Contain(entry =>
-            entry.Level >= LogLevel.Warning
-            && entry.Exception is JsonException
-            && entry.Message.Contains("deployment", StringComparison.Ordinal)
-            && entry.Message.Contains(parseAttemptId.ToString(), StringComparison.Ordinal));
-        logs.Entries.Should().Contain(entry =>
-            entry.Level >= LogLevel.Warning
-            && entry.Exception is JsonException
-            && entry.Message.Contains("deployment", StringComparison.Ordinal)
-            && entry.Message.Contains(reservation.AttemptId.ToString(), StringComparison.Ordinal));
+        AssertFailureLogged(logs, parseAttemptId, typeof(JsonException));
+        AssertFailureLogged(logs, reservation.AttemptId, typeof(JsonException));
+        logs.Clear();
+    }
 
-        logs.Entries.Clear();
+    private async Task AssertDatabaseFailureLogsAsync(
+        IServiceProvider serviceProvider,
+        AiAdmissionReservation reservation,
+        RecordingLogger<PostgresAiExecutionAdmissionStore> logs)
+    {
+        await using var unavailableSource = CreateUnreachableDataSource();
+        var unavailable = ActivatorUtilities.CreateInstance<PostgresAiExecutionAdmissionStore>(
+            serviceProvider, new TestConnections(unavailableSource), _schema);
 
+        var dbAttemptId = Guid.NewGuid();
+        (await unavailable.TryAcquireAsync(Context(), dbAttemptId, CancellationToken.None)).Code.Should().Be("unavailable");
+        (await unavailable.IsCurrentAsync(reservation, CancellationToken.None)).Should().BeFalse();
+
+        AssertFailureLogged(logs, dbAttemptId, typeof(DbException), typeof(TimeoutException));
+        AssertFailureLogged(logs, reservation.AttemptId, typeof(DbException), typeof(TimeoutException));
+    }
+
+    private NpgsqlDataSource CreateUnreachableDataSource()
+    {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -367,52 +388,20 @@ public sealed partial class PostgresAiExecutionAdmissionStoreTests(PostgresFixtu
             Pooling = false
         };
         listener.Stop();
-        await using var unavailableSource = NpgsqlDataSource.Create(config.ConnectionString);
-        var unavailable = ActivatorUtilities.CreateInstance<PostgresAiExecutionAdmissionStore>(
-            serviceProvider, new TestConnections(unavailableSource), _schema);
-
-        var dbAttemptId = Guid.NewGuid();
-        (await unavailable.TryAcquireAsync(Context(), dbAttemptId, CancellationToken.None)).Code.Should().Be("unavailable");
-        (await unavailable.IsCurrentAsync(reservation, CancellationToken.None)).Should().BeFalse();
-
-        logs.Entries.Should().Contain(entry =>
-            entry.Level >= LogLevel.Warning
-            && entry.Exception is DbException or TimeoutException
-            && entry.Message.Contains("deployment", StringComparison.Ordinal)
-            && entry.Message.Contains(dbAttemptId.ToString(), StringComparison.Ordinal));
-        logs.Entries.Should().Contain(entry =>
-            entry.Level >= LogLevel.Warning
-            && entry.Exception is DbException or TimeoutException
-            && entry.Message.Contains("deployment", StringComparison.Ordinal)
-            && entry.Message.Contains(reservation.AttemptId.ToString(), StringComparison.Ordinal));
+        return NpgsqlDataSource.Create(config.ConnectionString);
     }
 
-    private sealed class RecordingLoggerProvider : ILoggerProvider
+    private static void AssertFailureLogged(
+        RecordingLogger<PostgresAiExecutionAdmissionStore> logs,
+        Guid attemptId,
+        params Type[] exceptionTypes)
     {
-        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
-
-        public ILogger CreateLogger(string categoryName) => new RecordingLogger(Entries);
-
-        public void Dispose()
-        {
-        }
-
-        private sealed class RecordingLogger(List<(LogLevel Level, string Message, Exception? Exception)> entries) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter)
-            {
-                entries.Add((logLevel, formatter(state, exception), exception));
-            }
-        }
+        logs.Entries.Should().Contain(entry =>
+            entry.Level >= LogLevel.Warning
+            && entry.Exception is not null
+            && exceptionTypes.Any(type => type.IsInstanceOfType(entry.Exception))
+            && entry.Message.Contains("deployment", StringComparison.Ordinal)
+            && entry.Message.Contains(attemptId.ToString(), StringComparison.Ordinal));
     }
 
     private PostgresAiExecutionAdmissionStore Store()
