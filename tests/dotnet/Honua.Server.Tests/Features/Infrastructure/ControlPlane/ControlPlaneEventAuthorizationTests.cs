@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
@@ -90,7 +91,7 @@ public sealed class ControlPlaneEventAuthorizationTests
         result.Should().BeNull("Bearer authorization header must be accepted alongside the named header");
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:cp-token")]
     [InlineData("vault:secret/data/control-plane")]
     [InlineData("env:HONUA_TEST_MISSING_CP_TOKEN_XYZ")]
@@ -105,7 +106,7 @@ public sealed class ControlPlaneEventAuthorizationTests
         StatusOf(result!).Should().Be(StatusCodes.Status503ServiceUnavailable);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task CheckAuthorizationAsync_ResolvesSecretReferenceViaSecretProvider_AndRejectsLiteralReference()
     {
         const string reference = "aws:secretsmanager:control-plane-event-token";
@@ -126,7 +127,7 @@ public sealed class ControlPlaneEventAuthorizationTests
         resolvedResult.Should().BeNull();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task CheckAuthorizationAsync_SecretProviderFailure_FailsClosedWith503()
     {
         const string reference = "aws:secretsmanager:control-plane-event-token";
@@ -143,7 +144,7 @@ public sealed class ControlPlaneEventAuthorizationTests
         StatusOf(result!).Should().Be(StatusCodes.Status503ServiceUnavailable);
     }
 
-    [Fact]
+    [UnitTest]
     public void CheckAuthorization_EnvSecretReference_ResolvesFromEnvironment()
     {
         var envName = $"HONUA_TEST_CP_EVENT_TOKEN_{Guid.NewGuid():N}";

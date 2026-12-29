@@ -44,9 +44,9 @@ public sealed class ZarrPublicationScopeTests
         var graph = new MetadataV2Graph
         {
             Resources = [new() { Metadata = new() { Id = "res-b", Name = "b", Tenant = "tenant-b" }, Status = active, Type = MetadataV2ObjectType.RasterDataset }],
-            StorageBindings = [new() { Metadata = new() { Id = "bind-b", Name = "bind-b", Tenant = "tenant-b" }, Status = active, ResourceId = "res-b", StorageLayerId = 42, StorageType = MetadataV2StorageType.Zarr }],
+            StorageBindings = [new() { Metadata = new() { Id = "bind-b", Name = "bind-b", Tenant = "tenant-b" }, Status = active, ObjectId = "res-b", StorageLayerId = 42, StorageType = MetadataV2StorageType.Zarr }],
             Services = [new() { Metadata = new() { Id = "svc-b", Name = "svc-b", Tenant = "tenant-b" }, Status = active }],
-            Publications = [new() { Metadata = new() { Id = "pub-b", Tenant = "tenant-b" }, Status = active, ServiceId = "svc-b", ResourceId = "res-b", StorageBindingId = "bind-b", LayerIndex = 0 }],
+            Publications = [new() { Metadata = new() { Id = "pub-b", Tenant = "tenant-b" }, Status = active, ServiceId = "svc-b", ObjectId = "res-b", StorageBindingId = "bind-b", LayerIndex = 0 }],
         };
         var provider = new TestMetadataV2GraphProvider(graph);
 

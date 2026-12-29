@@ -203,8 +203,8 @@ public sealed class ZarrTileServiceAuthorizationTests
             ],
             StorageBindings =
             [
-                new() { Metadata = new() { Id = "bind-a", Name = "bind-a", Tenant = "tenant-a" }, Status = active, ResourceId = "res-a", StorageLayerId = SharedLayerIndex, StorageType = MetadataV2StorageType.Zarr },
-                new() { Metadata = new() { Id = "bind-b", Name = "bind-b", Tenant = "tenant-b" }, Status = active, ResourceId = "res-b", StorageLayerId = 99, StorageType = MetadataV2StorageType.Zarr }
+                new() { Metadata = new() { Id = "bind-a", Name = "bind-a", Tenant = "tenant-a" }, Status = active, ObjectId = "res-a", StorageLayerId = SharedLayerIndex, StorageType = MetadataV2StorageType.Zarr },
+                new() { Metadata = new() { Id = "bind-b", Name = "bind-b", Tenant = "tenant-b" }, Status = active, ObjectId = "res-b", StorageLayerId = 99, StorageType = MetadataV2StorageType.Zarr }
             ],
             Services =
             [
@@ -213,8 +213,8 @@ public sealed class ZarrTileServiceAuthorizationTests
             ],
             Publications =
             [
-                new() { Metadata = new() { Id = PublicPublicationId, Tenant = "tenant-a" }, Status = active, ServiceId = "svc-a", ResourceId = "res-a", StorageBindingId = "bind-a", LayerIndex = SharedLayerIndex },
-                new() { Metadata = new() { Id = PrivatePublicationId, Tenant = "tenant-b" }, Status = active, ServiceId = "svc-b", ResourceId = "res-b", StorageBindingId = "bind-b", LayerIndex = SharedLayerIndex }
+                new() { Metadata = new() { Id = PublicPublicationId, Tenant = "tenant-a" }, Status = active, ServiceId = "svc-a", ObjectId = "res-a", StorageBindingId = "bind-a", LayerIndex = SharedLayerIndex },
+                new() { Metadata = new() { Id = PrivatePublicationId, Tenant = "tenant-b" }, Status = active, ServiceId = "svc-b", ObjectId = "res-b", StorageBindingId = "bind-b", LayerIndex = SharedLayerIndex }
             ]
         };
     }
