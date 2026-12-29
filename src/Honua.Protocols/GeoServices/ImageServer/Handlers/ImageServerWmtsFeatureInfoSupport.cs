@@ -94,7 +94,11 @@ internal static class ImageServerWmtsFeatureInfoSupport
 
         var cog = await ImageServerCogIdentify.TryReadAsync(
             context,
-            new ImageServerCogIdentifyRequest(new(snapshot, resolved.Publication, []), request.WorldX, request.WorldY) { Srid = request.LocationSrid },
+            new ImageServerCogIdentifyRequest(new(snapshot, resolved.Publication, []), request.WorldX, request.WorldY)
+            {
+                Srid = request.LocationSrid,
+                LockRasterIds = mosaicRule.RestrictedRasterIds,
+            },
             cancellationToken).ConfigureAwait(false);
         return cog?.Refusal is { } cogRefusal ? (null, cogRefusal) : (cog?.Pixel, null);
     }
