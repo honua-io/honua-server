@@ -163,7 +163,9 @@ internal sealed partial class HonuaFeatureService
     {
         var layers = new List<GrpcLayerContext>();
         foreach (var publication in snapshot.PublicationsForService(service.Metadata.Id)
-                     .Where(publication => publication.LayerIndex.HasValue && snapshot.IsRoutable(publication, GrpcProtocolName))
+                     .Where(publication => publication.LayerIndex.HasValue
+                         && publication.IsAdvertised()
+                         && snapshot.IsRoutable(publication, GrpcProtocolName))
                      .DistinctBy(publication => publication.LayerIndex)
                      .OrderBy(publication => publication.LayerIndex))
         {

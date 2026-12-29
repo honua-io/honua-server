@@ -423,13 +423,20 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
             return candidate;
         }
 
+        var dimensionFullName = dimension.TryGetProperty("full_name", out var dimName) && dimName.ValueKind == JsonValueKind.String
+            ? dimName.GetString()
+            : null;
         foreach (var variable in indexing.EnumerateObject())
         {
-            if (variable.Value.ValueKind == JsonValueKind.Object &&
-                (isYAxis || IsCfYAxis(variable.Value)) &&
-                variable.Value.TryGetProperty("full_name", out var name) && name.ValueKind == JsonValueKind.String)
+            if (variable.Value.ValueKind == JsonValueKind.Object && (isYAxis || IsCfYAxis(variable.Value)))
             {
-                return name.GetString();
+                if (variable.Value.TryGetProperty("full_name", out var name) && name.ValueKind == JsonValueKind.String)
+                {
+                    return name.GetString();
+                }
+
+                // GDAL 3.8 omits full_name on indexing_variable entries and carries it on the parent dimension.
+                return !string.IsNullOrEmpty(dimensionFullName) ? dimensionFullName : "/" + variable.Name;
             }
         }
 
@@ -473,11 +480,34 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
                 standardName.GetString() is "latitude" or "projection_y_coordinate");
     }
 
-    private static async Task<GdalCommandResult?> RunConvertAsync(
+    private async Task<GdalCommandResult?> RunConvertAsync(
         ConvertRequest request,
         CancellationToken cancellationToken)
     {
         var args = new List<string> { "--overwrite", "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", request.VsiIn, request.VsiOut };
+        var result = await RunMdimTranslateOnceAsync(request, args, cancellationToken).ConfigureAwait(false);
+        if (result is not { Succeeded: false }
+            || !result.StandardError.Contains("Unknown option name '--overwrite'", StringComparison.OrdinalIgnoreCase))
+        {
+            return result;
+        }
+
+        // GDAL 3.8 does not support --overwrite on gdalmdimtranslate; clear any prior local output dir and retry.
+        if (!IsRemoteVsi(request.VsiOut) && Directory.Exists(request.VsiOut))
+        {
+            GdalScratch.TryCleanup(request.VsiOut, logger);
+        }
+
+        RasterExecutionRecorder.Current?.ForgetToolFailure();
+        var retryArgs = new List<string> { "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", request.VsiIn, request.VsiOut };
+        return await RunMdimTranslateOnceAsync(request, retryArgs, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<GdalCommandResult?> RunMdimTranslateOnceAsync(
+        ConvertRequest request,
+        List<string> args,
+        CancellationToken cancellationToken)
+    {
         try
         {
             await GdalCommandLog.LogCommandAsync(request.Context, "gdalmdimtranslate", args, request.Workspace, cancellationToken).ConfigureAwait(false);

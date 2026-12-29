@@ -443,10 +443,11 @@ internal static partial class OgcRecordsEndpoints
                         context, snapshot, snapshot.Index.PublicationsByResource[resource.Metadata.Id])
                     .Where(snapshot.IsRoutable)
                     .ToArray();
-                var primary = publications.FirstOrDefault(p => p.IsPrimary) ?? publications.FirstOrDefault();
+                var primary = publications.FirstOrDefault(p => p.IsPrimary)
+                    ?? publications.FirstOrDefault(static p => p.IsAdvertised());
                 return (Resource: resource, Primary: primary);
             })
-            .Where(item => item.Primary is not null)
+            .Where(item => item.Primary is not null && item.Primary.IsAdvertised())
             .OrderBy(item => item.Primary!.Metadata.Id, StringComparer.Ordinal);
         var resourceRecordIds = new HashSet<string>(StringComparer.Ordinal);
         var recordPublications = new Dictionary<string, MetadataV2Layer>(StringComparer.Ordinal);
@@ -492,7 +493,7 @@ internal static partial class OgcRecordsEndpoints
                 .SelectMany(service => TenantScopeHelpers.FilterVisiblePublications(
                         context, snapshot, snapshot.Index.PublicationsByService[service.Metadata.Id])
                     .Select(p => (Service: service, Publication: p, Resource: snapshot.ResolveResource(p))))
-                .Where(t => snapshot.IsRoutable(t.Publication))
+                .Where(t => snapshot.IsAdvertisedAndRoutable(t.Publication))
                 .OrderBy(t => snapshot.ResolveStorageLayerId(t.Publication) ?? int.MaxValue))
             {
                 // honua-allow: HN0006b Local helper GetVisibleResourceAsync calls CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync in the same condition.

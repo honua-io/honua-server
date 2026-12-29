@@ -113,6 +113,99 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
             .And.Contain(" ELSE FALSE END");
     }
 
+    [UnitTest]
+    public void BuildTileSql_OmittedAttributesWithSeparateObjectId_EmitsPublishedObjectId()
+    {
+        var sql = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = new MvtTileBudgetStep(2, 0d, true), Visibility = ObjectIdVisibility.Visible });
+
+        sql.Should().Contain("\"objectid\"::bigint AS objectid");
+        sql.Should().NotContain("\"gid\"::bigint AS objectid");
+        sql.Should().Contain("SELECT \"gid\", \"geom\", \"objectid\"");
+    }
+
+    [UnitTest]
+    public void BuildTileSql_ThinnedPointSampleWithSeparateObjectId_EmitsPublishedObjectId()
+    {
+        var sql = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = MvtTileBudgetStep.DensePoint, Visibility = ObjectIdVisibility.Visible, StorageSrid = 3857 });
+
+        sql.Should().Contain("_pick.objectid");
+        sql.Should().Contain("\"objectid\"::bigint AS objectid");
+        sql.Should().Contain("DISTINCT ON (_pick._honua_row_key)");
+        sql.Should().NotContain("\"gid\"::bigint AS objectid");
+        sql.Should().NotContain("\n                    _pick._honua_row_key,");
+    }
+
+    [UnitTest]
+    public void BuildTileSql_ThinnedPointGridWithSeparateObjectId_EmitsPublishedObjectId()
+    {
+        var sql = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = MvtTileBudgetStep.DensePoint, Visibility = ObjectIdVisibility.Visible, StorageSrid = 3760, Zoom = 0 });
+
+        sql.Should().Contain("_mvt.objectid");
+        sql.Should().Contain("\"objectid\"::bigint AS objectid");
+        sql.Should().Contain("hashint8(_mvt._honua_row_key), _mvt._honua_row_key");
+        sql.Should().NotContain("\"gid\"::bigint AS objectid");
+        sql.Should().NotContain("\n                    _mvt._honua_row_key,");
+    }
+
+    [UnitTest]
+    public void BuildTileSql_HiddenOrMaskedObjectId_OmitsObjectIdFromEveryTileShape()
+    {
+        var omittedHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = new MvtTileBudgetStep(2, 0d, true), Visibility = ObjectIdVisibility.Hidden });
+        var pointSampleMasked = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = MvtTileBudgetStep.DensePoint, Visibility = ObjectIdVisibility.Visible, MaskedFields = ["objectid"] });
+        var pointGridHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = MvtTileBudgetStep.DensePoint, Visibility = ObjectIdVisibility.Hidden, StorageSrid = 3760, Zoom = 0 });
+        var fullHidden = BuildTileSqlWithCustomObjectId(new TileSqlCase { Step = MvtTileBudgetStep.Full, Visibility = ObjectIdVisibility.Hidden });
+
+        omittedHidden.Should().NotContain("AS objectid");
+        pointSampleMasked.Should().NotContain("AS objectid").And.NotContain("_pick.objectid");
+        pointGridHidden.Should().NotContain("AS objectid").And.NotContain("_mvt.objectid");
+        fullHidden.Should().NotContain("AS objectid").And.NotContain("\"objectid\"");
+    }
+
+    private enum ObjectIdVisibility
+    {
+        Visible,
+        Hidden
+    }
+
+    private sealed record TileSqlCase
+    {
+        public required MvtTileBudgetStep Step { get; init; }
+        public required ObjectIdVisibility Visibility { get; init; }
+        public int StorageSrid { get; init; } = 3857;
+        public string[]? MaskedFields { get; init; }
+        public int Zoom { get; init; } = 5;
+    }
+
+    private static string BuildTileSqlWithCustomObjectId(TileSqlCase tileCase)
+    {
+        var resource = CreateResource(
+        [
+            new MetadataV2Field { Name = "gid", Type = MetadataV2FieldType.BigInteger },
+            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Hidden = tileCase.Visibility == ObjectIdVisibility.Hidden },
+            new MetadataV2Field { Name = "label", Type = MetadataV2FieldType.String },
+        ]);
+        var pool = new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>());
+        var mapping = new FeatureStorageMapping(
+            TableName: "secure_features", PrimaryKeyColumn: "gid", GeometryColumn: "geom",
+            AttributesColumn: null, StorageSrid: tileCase.StorageSrid);
+        var reader = new PostgresStorageMappedFeatureReader(Substitute.For<IAdoNetDatabaseConnectionProvider>(), pool, resource, mapping, null, null, new(null, null, null, null));
+        var query = new FeatureQuery { SpatialReferenceSrid = 3857, EnforcedMaskedFields = tileCase.MaskedFields is null ? null : [.. tileCase.MaskedFields] };
+        var tileRequest = new MvtTileRequest
+        {
+            LayerId = 1,
+            X = 0,
+            Y = 0,
+            Z = tileCase.Zoom,
+            Query = query,
+            TileOptions = new TileOptions { SimplifyZoom = 10, TileBuffer = 64, TileExtent = 4096 },
+            TileLimits = new TileLimits { MaxFeaturesPerTile = 100 }
+        };
+        var spec = typeof(PostgresStorageMappedFeatureReader)
+            .GetMethod("ResolveTileBuildSpec", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(reader, [tileRequest, query])!;
+        return typeof(PostgresStorageMappedFeatureReader)
+            .GetMethod("BuildMvtTileSql", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(reader, [spec, tileCase.Step])!.ToString()!;
+    }
+
     private static string BuildFullTileSql(TileLimits limits, int storageSrid = 3857, int zoom = 5)
     {
         var reader = CreateReader(CreateResource([]), storageSrid: storageSrid);

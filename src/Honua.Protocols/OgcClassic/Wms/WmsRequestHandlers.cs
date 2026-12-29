@@ -182,17 +182,19 @@ internal static partial class WmsRequestHandlers
                 }
 
                 OgcClassicLog.WmsRequested(logger, serviceId, "GetCapabilities");
+                var advertisedAccessible = accessibleLayers.Where(static l => l.Publication.IsAdvertised()).ToArray();
+                var advertisedChallenge = challengeLayers.Where(static l => l.Publication.IsAdvertised()).ToArray();
                 var cacheKey = CapabilitiesDocumentCacheHelper.BuildWmsKey(
                     new WmsCapabilitiesCacheRequest { Context = context, SnapshotEtag = snapshot.Etag, ServiceId = svcDef.Metadata.Id, Version = capabilitiesVersion },
-                    Array.ConvertAll(accessibleLayers, static l => new CachedLayerIdentity(l.StorageLayerId, l.Resource, l.Publication)),
-                    Array.ConvertAll(challengeLayers, static l => new CachedLayerIdentity(l.StorageLayerId, l.Resource, l.Publication)));
+                    Array.ConvertAll(advertisedAccessible, static l => new CachedLayerIdentity(l.StorageLayerId, l.Resource, l.Publication)),
+                    Array.ConvertAll(advertisedChallenge, static l => new CachedLayerIdentity(l.StorageLayerId, l.Resource, l.Publication)));
                 return await CapabilitiesDocumentCacheHelper.GetOrBuildAsync(context, cacheKey, async () =>
                 {
                     var metadataService = svcDef with { Metadata = PublishedMetadataProjection.ForCapabilities(snapshot.Graph, svcDef) };
                     var capabilities = PooledTextBuilder.Rent();
                     try
                     {
-                        await BuildWmsCapabilities(capabilities, context, metadataService, new(accessibleLayers, challengeLayers), capabilitiesVersion).ConfigureAwait(false);
+                        await BuildWmsCapabilities(capabilities, context, metadataService, new(advertisedAccessible, advertisedChallenge), capabilitiesVersion).ConfigureAwait(false);
                         return PooledTextBuilder.ToUtf8Result(capabilities, GetWmsCapabilitiesUtf8ContentType(capabilitiesVersion));
                     }
                     finally

@@ -19,6 +19,7 @@ public static class PortalServiceCollectionExtensions
             _ => new GeoServicesConstructCapabilityRegistry(GeoServicesConstructCapabilityRegistry.BuiltInDescriptors));
         services.TryAddSingleton<IPortalItemProjector, PortalItemProjector>();
         services.TryAddSingleton<PublishedMetadataProjection>();
+        services.TryAddSingleton<PublicCatalogQueryService>();
         return services;
     }
 }

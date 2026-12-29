@@ -153,10 +153,11 @@ apply_time_budget = time_budget.apply_time_budget
 
 CONTRACT = "honua.pr-gate-affected-shards/v1"
 FULL_SHARDS_REASON = "cross_cutting_full_shards"
-# Cap concurrent hosted shard jobs when a PR Gate run selects every shard so
-# the shared org pool keeps capacity for other PRs and the trailing trunk run.
-FULL_SELECTION_SERVER_MAX_PARALLEL = 10
-FULL_SELECTION_OTHER_MAX_PARALLEL = 6
+# GitHub Actions max-parallel counts queued and in-progress matrix jobs together.
+# Size both matrices high enough that EC2 honua-heavy shards queued behind the
+# 8-runner pool do not head-of-line block ubuntu-latest overflow shards.
+FULL_SELECTION_SERVER_MAX_PARALLEL = 32
+FULL_SELECTION_OTHER_MAX_PARALLEL = 24
 FULL_SHARD_PATHS_KEY = "full_shard_paths"
 DEFAULT_CAP = 6
 SPLIT_CHILD_SUFFIX = re.compile(r" \d+$")
@@ -806,13 +807,16 @@ def partition_producer_matrices(
 
 
 def place_heavy_shards(include: list[dict[str, Any]], slowdown: float) -> list[dict[str, Any]]:
-    """Mark heavy-pool shards per producer lane; each lane starts when its own producer ends."""
+    """Mark build-host pool placement per producer lane; each lane starts when its own producer ends."""
     early, held = partition_producer_matrices(include)
-    marks = {}
+    marks: dict[int, tuple[bool, str]] = {}
     for lane in (early, held):
         for entry, placed in zip(lane, time_budget.place_heavy(lane, slowdown)):
-            marks[id(entry)] = placed["heavy"]
-    return [{**entry, "heavy": marks[id(entry)]} for entry in include]
+            marks[id(entry)] = (placed["heavy"], placed["runner_pool"])
+    return [
+        {**entry, "heavy": marks[id(entry)][0], "runner_pool": marks[id(entry)][1]}
+        for entry in include
+    ]
 
 
 def matrix_include(result: dict[str, Any], config: dict[str, Any]) -> list[dict[str, Any]]:
