@@ -47,6 +47,14 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/api/v1/tiles/pmtiles/abcdef", HonuaTelemetry.Protocols.PMTiles)]
     [InlineData("/api/v1/routing/route", HonuaTelemetry.Protocols.NAServer)]
     [InlineData("/api/v1/routing/travel-time-areas", HonuaTelemetry.Protocols.NAServer)]
+    [InlineData("/sta/v1.1/Things", HonuaTelemetry.Protocols.SensorThings)]
+    [InlineData("/sta/v1.1/Observations", HonuaTelemetry.Protocols.SensorThings)]
+    [InlineData("/edr", "OGC-EDR")]
+    [InlineData("/edr/collections/weather/position", "OGC-EDR")]
+    [InlineData("/edr/collections/weather/cube", "OGC-EDR")]
+    [InlineData("/rest/services/world/GeocodeServer", "GeocodeServer")]
+    [InlineData("/rest/services/world/GeocodeServer/findAddressCandidates", "GeocodeServer")]
+    [InlineData("/rest/services/GeocodeServer/reverseGeocode", "GeocodeServer")]
     public void ResolveProtocol_KnownSurface_ReturnsExpectedProtocol(string path, string expectedProtocol)
     {
         RequestTelemetryClassifier.ResolveProtocol(new PathString(path)).Should().Be(expectedProtocol);
@@ -65,6 +73,10 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/collectionsx")]
     [InlineData("/odatax")]
     [InlineData("/stacx")]
+    [InlineData("/stax")]
+    [InlineData("/status")]
+    [InlineData("/edrx")]
+    [InlineData("/rest/services/world/GeocodeServerx")]
     public void ResolveProtocol_PrefixWithoutSegmentBoundary_ReturnsNull(string path)
     {
         RequestTelemetryClassifier.ResolveProtocol(new PathString(path)).Should().BeNull();
@@ -174,6 +186,20 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/ogc/geovolumes/openapi.json", "api")]
     [InlineData("/ogc/geovolumes/collections", "collections")]
     [InlineData("/ogc/geovolumes/collections/city", "collection")]
+    [InlineData("/sta/v1.1", "service_document")]
+    [InlineData("/sta/v1.1/Things", "query")]
+    [InlineData("/edr", "landing")]
+    [InlineData("/edr/conformance", "conformance")]
+    [InlineData("/edr/openapi.json", "api")]
+    [InlineData("/edr/collections", "collections")]
+    [InlineData("/edr/collections/weather", "collection")]
+    [InlineData("/edr/collections/weather/position", "position")]
+    [InlineData("/edr/collections/weather/cube", "cube")]
+    [InlineData("/rest/services/world/GeocodeServer", "metadata")]
+    [InlineData("/rest/services/world/GeocodeServer/findAddressCandidates", "findAddressCandidates")]
+    [InlineData("/rest/services/world/GeocodeServer/reverseGeocode", "reverseGeocode")]
+    [InlineData("/rest/services/world/GeocodeServer/suggest", "suggest")]
+    [InlineData("/rest/services/world/GeocodeServer/geocodeAddresses", "geocodeAddresses")]
     public void ResolveOperation_KnownSurface_ReturnsExpectedOperation(string path, string expectedOperation)
     {
         var context = new DefaultHttpContext();
@@ -296,5 +322,15 @@ public sealed class RequestTelemetryClassifierTests
         context.Items[RequestTelemetryClassifier.OperationItemKey] = "wfs.transaction";
 
         RequestTelemetryClassifier.ResolveOperation(context).Should().Be("wfs.transaction");
+    }
+
+    [UnitTest]
+    public void ResolveOperation_SensorThingsPostObservation_ReturnsCreate()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/sta/v1.1/Observations";
+
+        RequestTelemetryClassifier.ResolveOperation(context).Should().Be("create");
     }
 }

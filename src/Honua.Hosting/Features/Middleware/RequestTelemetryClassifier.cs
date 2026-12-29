@@ -17,6 +17,8 @@ internal static class RequestTelemetryClassifier
     private const string HostedScenePathPrefix = "/scenes";
     private const string HostedSceneProtocol = "Scene-3DTiles";
     private const string OpenUsdProtocol = "openusd";
+    private const string OgcEdrProtocol = "OGC-EDR";
+    private const string GeocodeServerProtocol = "GeocodeServer";
 
     // The gRPC status is captured inside gRPC-Web because those trailers are gone before the outer latency recorder runs.
     internal const string GrpcStatusItemKey = "__honua.telemetry.grpc-status";
@@ -119,6 +121,16 @@ internal static class RequestTelemetryClassifier
             return HonuaTelemetry.Protocols.Stac;
         }
 
+        if (StartsWithPathSegment(value, "/sta"))
+        {
+            return HonuaTelemetry.Protocols.SensorThings;
+        }
+
+        if (StartsWithPathSegment(value, "/edr"))
+        {
+            return OgcEdrProtocol;
+        }
+
         if (value.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
             value.EndsWith("/wmts", StringComparison.OrdinalIgnoreCase))
         {
@@ -177,6 +189,11 @@ internal static class RequestTelemetryClassifier
         if (value.Contains("/GPServer", StringComparison.OrdinalIgnoreCase))
         {
             return HonuaTelemetry.Protocols.GPServer;
+        }
+
+        if (ContainsPathSegment(value, "/GeocodeServer"))
+        {
+            return GeocodeServerProtocol;
         }
 
         if (value.Contains("/ImageServer", StringComparison.OrdinalIgnoreCase))
@@ -658,6 +675,21 @@ internal static class RequestTelemetryClassifier
             return ResolveStacOperation(path, method);
         }
 
+        if (StartsWithPathSegment(path, "/sta"))
+        {
+            return ResolveSensorThingsOperation(path, method);
+        }
+
+        if (StartsWithPathSegment(path, "/edr"))
+        {
+            return ResolveOgcEdrOperation(path);
+        }
+
+        if (ContainsPathSegment(path, "/GeocodeServer"))
+        {
+            return ResolveGeocodeServerOperation(path);
+        }
+
         if (StartsWithPathSegment(path, "/odata"))
         {
             if (string.Equals(path, "/odata", StringComparison.OrdinalIgnoreCase))
@@ -1042,6 +1074,18 @@ internal static class RequestTelemetryClassifier
                 path[prefix.Length] == '/');
     }
 
+    private static bool ContainsPathSegment(string path, string segment)
+    {
+        var index = path.IndexOf(segment, StringComparison.OrdinalIgnoreCase);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        var end = index + segment.Length;
+        return end == path.Length || path[end] == '/';
+    }
+
     private static string ResolvePrintingToolsOperation(string path)
     {
         if (path.Contains("/Get Layout Templates Info Task/execute", StringComparison.OrdinalIgnoreCase))
@@ -1327,5 +1371,68 @@ internal static class RequestTelemetryClassifier
         return trimmed.Contains("/collections/", StringComparison.OrdinalIgnoreCase)
             ? "collection"
             : "geovolumes";
+    }
+
+    private static string ResolveSensorThingsOperation(string path, string method)
+    {
+        var remaining = path.Length > 4 ? path[4..].Trim('/') : string.Empty;
+        var segmentCount = remaining.Length == 0
+            ? 0
+            : remaining.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
+        if (segmentCount < 2)
+        {
+            return "service_document";
+        }
+
+        return ResolveFeatureMethodOperation(method, "query");
+    }
+
+    private static string ResolveOgcEdrOperation(string path)
+    {
+        var trimmed = path.TrimEnd('/');
+        if (ResolveOgcCommonMetadataOperation(trimmed, "/edr") is { } commonOperation)
+        {
+            return commonOperation;
+        }
+
+        if (trimmed.EndsWith("/position", StringComparison.OrdinalIgnoreCase))
+        {
+            return "position";
+        }
+
+        if (trimmed.EndsWith("/cube", StringComparison.OrdinalIgnoreCase))
+        {
+            return "cube";
+        }
+
+        return trimmed.Contains("/collections/", StringComparison.OrdinalIgnoreCase)
+            ? "collection"
+            : "edr";
+    }
+
+    private static string ResolveGeocodeServerOperation(string path)
+    {
+        var trimmed = path.TrimEnd('/');
+        if (trimmed.EndsWith("/findAddressCandidates", StringComparison.OrdinalIgnoreCase))
+        {
+            return "findAddressCandidates";
+        }
+
+        if (trimmed.EndsWith("/reverseGeocode", StringComparison.OrdinalIgnoreCase))
+        {
+            return "reverseGeocode";
+        }
+
+        if (trimmed.EndsWith("/suggest", StringComparison.OrdinalIgnoreCase))
+        {
+            return "suggest";
+        }
+
+        if (trimmed.EndsWith("/geocodeAddresses", StringComparison.OrdinalIgnoreCase))
+        {
+            return "geocodeAddresses";
+        }
+
+        return "metadata";
     }
 }
