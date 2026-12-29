@@ -1109,4 +1109,24 @@ public class ExpressionEvaluatorTests
         ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""[">=", 5, 5]"""), _emptyProps, _noZoom)
             .Should().Be(true);
     }
+
+    [UnitTest]
+    public void Evaluate_VariadicArithmetic_FoldsAllOperandsLeftToRight()
+    {
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["+", 1, 2, 3]"""), _emptyProps, _noZoom)
+            .Should().BeOfType<double>().Which.Should().Be(6.0);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["*", 2, 3, 4]"""), _emptyProps, _noZoom)
+            .Should().BeOfType<double>().Which.Should().Be(24.0);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["-", 10, 3, 2]"""), _emptyProps, _noZoom)
+            .Should().BeOfType<double>().Which.Should().Be(5.0);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["/", 24, 2, 3]"""), _emptyProps, _noZoom)
+            .Should().BeOfType<double>().Which.Should().Be(4.0);
+
+        var props = Props(("a", 1.5), ("b", 2.5), ("c", 4.0));
+        ExpressionEvaluator.Evaluate(
+                MapLibreExpressionParser.Parse("""["+", ["get", "a"], ["get", "b"], ["get", "c"]]"""),
+                props,
+                _noZoom)
+            .Should().BeOfType<double>().Which.Should().Be(8.0);
+    }
 }

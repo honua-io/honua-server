@@ -712,9 +712,14 @@ internal static partial class ExpressionEvaluator
             return 0.0;
         }
 
-        var left = ConvertToFloat(Evaluate(array[1], properties, zoom), 0f);
-        var right = ConvertToFloat(Evaluate(array[2], properties, zoom), 0f);
-        return op(left, right);
+        var result = ConvertToDouble(Evaluate(array[1], properties, zoom), 0d);
+        for (int i = 2; i < array.Length; i++)
+        {
+            var next = ConvertToDouble(Evaluate(array[i], properties, zoom), 0d);
+            result = op(result, next);
+        }
+
+        return result;
     }
 
     private static bool CompareEqual(object? a, object? b) =>
