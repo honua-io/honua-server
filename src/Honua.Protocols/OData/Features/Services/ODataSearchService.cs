@@ -34,6 +34,7 @@ internal sealed record ODataSearchRequest(
     public string? OrderBy { get; init; }
     public string? Select { get; init; }
     public string? Expand { get; init; }
+    public string? Format { get; init; }
     public BoundingBox? Bbox { get; init; }
     public HttpContext? Context { get; init; }
 }
@@ -186,7 +187,8 @@ internal sealed partial class ODataSearchService
             cancellationToken).ConfigureAwait(false);
 
         var hiddenFields = resource.HiddenSchemaFieldNames();
-        var propertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, format: null)
+        var includeContext = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, request.Format);
+        var propertyTypes = includeContext
             ? ODataDynamicPropertyTypes.From(resource)
             : ODataDynamicPropertyTypes.None;
 
@@ -208,12 +210,12 @@ internal sealed partial class ODataSearchService
         if (!string.IsNullOrWhiteSpace(expand))
         {
             var objectIds = result.Items.Select(feature => feature.Id).ToArray();
-            var expanded = await ProcessExpandAsync(
-                expand,
-                resource,
-                resolvedLayer.StorageLayerId,
-                objectIds,
-                context,
+            var expanded = await ProcessExpandCoreAsync(
+                new ExpandExecutionInput(expand, resource, resolvedLayer.StorageLayerId, objectIds)
+                {
+                    Context = context,
+                    Format = request.Format
+                },
                 cancellationToken).ConfigureAwait(false);
 
             foreach (var featureData in featuresData)
@@ -255,16 +257,19 @@ internal sealed partial class ODataSearchService
                 orderby,
                 count,
                 expand,
+                format: request.Format,
                 search: searchExpression);
         }
 
         return new ODataSearchResult
         {
-            Context = ODataUtilityService.BuildContextUrl(
-                baseUrl,
-                "Features",
-                select: select,
-                expand: ResolveEffectiveExpandForContext(expand, resource)),
+            Context = includeContext
+                ? ODataUtilityService.BuildContextUrl(
+                    baseUrl,
+                    "Features",
+                    select: select,
+                    expand: ResolveEffectiveExpandForContext(expand, resource))
+                : null,
             Count = totalCount,
             Value = selected,
             NextLink = nextLink
@@ -643,15 +648,39 @@ internal sealed partial class ODataSearchService
             cancellationToken)
             .ConfigureAwait(false);
 
+    private sealed record ExpandExecutionInput(
+        string Expand,
+        MetadataV2Object Resource,
+        int SourceStorageLayerId,
+        long[] ObjectIds)
+    {
+        public HttpContext? Context { get; init; }
+        public string? Format { get; init; }
+    }
+
     [RequiresPublishedLayerScope]
-    public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
+    public Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
         string expand,
         MetadataV2Object resource,
         int sourceStorageLayerId,
         long[] objectIds,
         HttpContext? context,
         CancellationToken cancellationToken = default)
+        => ProcessExpandCoreAsync(
+            new ExpandExecutionInput(expand, resource, sourceStorageLayerId, objectIds)
+            {
+                Context = context,
+                Format = context is null ? null : ODataRequestValidation.GetQueryValue(context.Request.Query, "$format")
+            },
+            cancellationToken);
+
+    private async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandCoreAsync(
+        ExpandExecutionInput input,
+        CancellationToken cancellationToken)
     {
+        var (expand, resource, sourceStorageLayerId, objectIds) = input;
+        var context = input.Context;
+        var format = input.Format;
         ArgumentNullException.ThrowIfNull(resource);
         var visibleResource = context is not null
             ? await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false)
@@ -747,7 +776,7 @@ internal sealed partial class ODataSearchService
                     RequestedIds = requestedIds,
                     AxisOrder = relatedAxisOrder,
                     HiddenFields = relatedHiddenFields,
-                    PropertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, format: null)
+                    PropertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, format)
                         ? ODataDynamicPropertyTypes.From(related.Resource)
                         : ODataDynamicPropertyTypes.None
                 },

@@ -354,6 +354,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                         OrderBy = orderby,
                         Select = select,
                         Expand = expand,
+                        Format = format,
                         Bbox = bboxFilter,
                         Context = context
                     },
