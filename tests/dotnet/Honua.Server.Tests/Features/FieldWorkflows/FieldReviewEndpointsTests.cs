@@ -153,6 +153,7 @@ public sealed class FieldReviewEndpointsTests : IAsyncLifetime
             FieldReviewJsonContext.Default.FieldReviewDecisionRequest);
         using var secondResponse = await _fixture.Client.PostAsync(path, secondContent);
         secondResponse.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await secondResponse.Content.ReadAsStringAsync()).Should().Contain("If-Match");
 
         var detail = await GetJsonAsync(
             $"/api/v1/admin/field-workflows/submissions/{submissionId}",

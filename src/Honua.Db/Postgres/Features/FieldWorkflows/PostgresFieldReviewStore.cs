@@ -219,7 +219,6 @@ internal sealed class PostgresFieldReviewStore : IFieldReviewStore
             return null;
         }
 
-        // Validate If-Match optimistic concurrency for the review row.
         var current = await ReadCurrentReviewConcurrencyStateAsync(
                 connection, transaction, submissionId, cancellationToken)
             .ConfigureAwait(false);
