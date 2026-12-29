@@ -239,11 +239,17 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         };
 
         var coverages = new List<OgcCoverageDescription>();
-        if (root.TryGetProperty("collections", out var collections) &&
+        if (root.ValueKind == JsonValueKind.Object &&
+            root.TryGetProperty("collections", out var collections) &&
             collections.ValueKind == JsonValueKind.Array)
         {
             foreach (var collection in collections.EnumerateArray())
             {
+                if (collection.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
                 var id = ReadJsonString(collection, "id");
                 if (string.IsNullOrWhiteSpace(id))
                 {
@@ -1555,7 +1561,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
 
     private static string? ReadJsonString(JsonElement element, string propertyName)
     {
-        if (!element.TryGetProperty(propertyName, out var property))
+        if (element.ValueKind != JsonValueKind.Object ||
+            !element.TryGetProperty(propertyName, out var property))
         {
             return null;
         }
@@ -1567,7 +1574,18 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
 
     private static OgcCoverageCrsMetadata[] ReadOgcApiCoverageCrs(JsonElement collection)
     {
+        if (collection.ValueKind != JsonValueKind.Object)
+        {
+            return [];
+        }
+
         var values = new List<OgcCoverageCrsMetadata>();
+        var storageCrs = ReadJsonString(collection, "storageCrs");
+        if (!string.IsNullOrWhiteSpace(storageCrs))
+        {
+            values.Add(new OgcCoverageCrsMetadata { Role = "native", Crs = storageCrs });
+        }
+
         if (collection.TryGetProperty("crs", out var crs) && crs.ValueKind == JsonValueKind.Array)
         {
             foreach (var value in crs.EnumerateArray()
@@ -1581,7 +1599,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         var extentCrs = TryReadNestedString(collection, "extent", "spatial", "crs");
         if (!string.IsNullOrWhiteSpace(extentCrs))
         {
-            values.Add(new OgcCoverageCrsMetadata { Role = "native", Crs = extentCrs });
+            values.Add(new OgcCoverageCrsMetadata { Role = "extent", Crs = extentCrs });
         }
 
         return values
@@ -1594,8 +1612,11 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
 
     private static OgcCoverageAxisMetadata[] ReadOgcApiCoverageAxes(JsonElement collection)
     {
-        if (!collection.TryGetProperty("extent", out var extent) ||
+        if (collection.ValueKind != JsonValueKind.Object ||
+            !collection.TryGetProperty("extent", out var extent) ||
+            extent.ValueKind != JsonValueKind.Object ||
             !extent.TryGetProperty("spatial", out var spatial) ||
+            spatial.ValueKind != JsonValueKind.Object ||
             !spatial.TryGetProperty("bbox", out var bbox) ||
             bbox.ValueKind != JsonValueKind.Array ||
             bbox.GetArrayLength() == 0)
@@ -1659,8 +1680,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         var resolved = path.Aggregate(
             (JsonElement?)element,
             (current, segment) =>
-                current.HasValue &&
-                current.Value.TryGetProperty(segment, out var child)
+                current is { ValueKind: JsonValueKind.Object } obj &&
+                obj.TryGetProperty(segment, out var child)
                     ? child
                     : null);
 
