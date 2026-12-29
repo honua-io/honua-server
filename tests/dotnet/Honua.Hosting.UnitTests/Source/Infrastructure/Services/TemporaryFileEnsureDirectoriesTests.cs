@@ -17,12 +17,7 @@ public sealed class TemporaryFileEnsureDirectoriesTests
         var root = Path.Join(Path.GetTempPath(), $"honua-temp-ensure-{Guid.NewGuid():N}");
         try
         {
-            var services = new ServiceCollection();
-            services.AddHttpContextAccessor();
-            services.AddLogging();
-            services.Configure<TemporaryFileOptions>(options => options.StorageDirectory = root);
-            services.AddSingleton<FileSystemTemporaryFileService>();
-            using var provider = services.BuildServiceProvider();
+            using var provider = CreateProvider(root);
 
             Directory.Exists(root).Should().BeFalse();
 
@@ -37,5 +32,35 @@ public sealed class TemporaryFileEnsureDirectoriesTests
                 Directory.Delete(root, recursive: true);
             }
         }
+    }
+
+    [UnitTest]
+    public void EnsureTempDirectories_StorageDirectoryCannotBeCreated_LetsTheServerStartAndStillRefusesTheDirectory()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            using var provider = CreateProvider(Path.Join(file, "storage"));
+
+            var ensure = () => TemporaryFileCleanupService.EnsureTempDirectories(provider);
+            var use = () => provider.GetRequiredService<FileSystemTemporaryFileService>();
+
+            ensure.Should().NotThrow();
+            use.Should().Throw<IOException>();
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    private static ServiceProvider CreateProvider(string storageDirectory)
+    {
+        var services = new ServiceCollection();
+        services.AddHttpContextAccessor();
+        services.AddLogging();
+        services.Configure<TemporaryFileOptions>(options => options.StorageDirectory = storageDirectory);
+        services.AddSingleton<FileSystemTemporaryFileService>();
+        return services.BuildServiceProvider();
     }
 }
