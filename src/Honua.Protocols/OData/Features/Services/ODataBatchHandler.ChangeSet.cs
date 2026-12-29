@@ -497,6 +497,7 @@ internal sealed partial class ODataBatchHandler
         }
 
         var pendingDeletedResponses = new List<ODataBatchResponseItem>();
+        var anyLayerRolledBack = false;
         // Process writes in a batch with rollback on failure
         try
         {
@@ -637,7 +638,11 @@ internal sealed partial class ODataBatchHandler
                     cancellationToken: cancellationToken).ConfigureAwait(false);
                 using var atomicOutboxScope = Honua.Core.Features.Infrastructure.Events.Outbox.FeatureMutationOutboxScope.BeginIfNotNull(atomicOutboxScopeData);
                 var result = await _featureWriter.ApplyEditsAsync(layer.StorageLayerId, batch, cancellationToken);
-                if (!result.WasRolledBack)
+                if (result.WasRolledBack)
+                {
+                    anyLayerRolledBack = true;
+                }
+                else
                 {
                     await ODataFeatureEditGate.RunAfterAsync(gate, result).ConfigureAwait(false);
                 }
@@ -759,7 +764,10 @@ internal sealed partial class ODataBatchHandler
                 }
             }
 
-            responses.AddRange(pendingDeletedResponses);
+            if (!anyLayerRolledBack && responses.All(static response => response.Status < 400))
+            {
+                responses.AddRange(pendingDeletedResponses);
+            }
         }
         catch (ResourceAccessDeniedException)
         {
@@ -805,7 +813,26 @@ internal sealed partial class ODataBatchHandler
             }
         }
 
+        AppendMissingAtomicDependencyResponses(requests, responses);
         return responses.ToImmutableArray();
+    }
+
+    private static void AppendMissingAtomicDependencyResponses(
+        ImmutableArray<ODataBatchRequestItem> requests,
+        List<ODataBatchResponseItem> responses)
+    {
+        var answered = responses.Select(static r => r.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var request in requests)
+        {
+            if (answered.Add(request.Id))
+            {
+                responses.Add(CreateErrorResponse(
+                    request.Id,
+                    StatusCodes.Status424FailedDependency,
+                    "DependencyFailed",
+                    "Request depends on a failed request in the atomic group."));
+            }
+        }
     }
 
     private static async Task<string?> EvaluateBatchFeatureLockAsync(
