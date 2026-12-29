@@ -141,4 +141,126 @@ public sealed class ODataApplyPipelineTests
         Assert.Equal("west", row["REGION"]);
         Assert.Equal(3.5m, Convert.ToDecimal(row["total"], System.Globalization.CultureInfo.InvariantCulture));
     }
+
+    [Fact]
+    public async Task ProcessAggregationAsync_LayerIdPseudoField_ResolvesPublicLayerId()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var items = ImmutableArray.Create(
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "a")),
+            Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("name", "b")));
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(2, items));
+        var handler = CreateHandler(reader);
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }]
+        };
+
+        var grouped = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "groupby((layerid))") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+        var summed = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "aggregate(layerid with sum as total)") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+
+        var groupRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(grouped.Value));
+        Assert.Equal(7, groupRow["layerid"]);
+        var sumRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(summed.Value));
+        Assert.Equal(14d, Convert.ToDouble(sumRow["total"], System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public async Task ProcessAggregationAsync_LayerWithStoredLayerIdColumn_UsesPublicLayerIdConsistently()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var items = ImmutableArray.Create(
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("layerid", 100)),
+            Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("layerid", 200)));
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(2, items));
+        reader.QueryStatisticsAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(ImmutableArray.Create<IReadOnlyDictionary<string, object?>>(
+                new Dictionary<string, object?> { ["agg_0"] = 300d }));
+        var handler = CreateHandler(reader);
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "layerid", Type = MetadataV2FieldType.Integer }]
+        };
+
+        var summed = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "aggregate(layerid with sum as total)") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+        var distinct = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "aggregate(layerid with countdistinct as n)") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+        var grouped = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "groupby((layerid))") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+
+        var sumRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(summed.Value));
+        Assert.Equal(14d, Convert.ToDouble(sumRow["total"], System.Globalization.CultureInfo.InvariantCulture));
+        var distinctRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(distinct.Value));
+        Assert.Equal(1L, Convert.ToInt64(distinctRow["n"], System.Globalization.CultureInfo.InvariantCulture));
+        var groupRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(grouped.Value));
+        Assert.Equal(7, groupRow["layerid"]);
+        await reader.DidNotReceiveWithAnyArgs().QueryStatisticsAsync(default, default, default);
+    }
+
+    [Fact]
+    public async Task ProcessAggregationAsync_LayerIdPseudoField_StreamingAndComputeResolvePublicLayerId()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var items = ImmutableArray.Create(
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "a")),
+            Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("name", "b")));
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(2, items));
+        var streamingStore = Substitute.For<IStreamingFeatureStore>();
+        streamingStore.StreamFeaturesAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ToAsyncEnumerable(items));
+        var handler = CreateHandler(reader, streamingStore);
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }]
+        };
+
+        var grouped = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "groupby((layerid))") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+        var summed = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "aggregate(layerid with sum as total)") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+        var computed = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "compute(LayerId add 1 as nextLayer)") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+
+        var groupRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(grouped.Value));
+        Assert.Equal(7, groupRow["layerid"]);
+        var sumRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(summed.Value));
+        Assert.Equal(14d, Convert.ToDouble(sumRow["total"], System.Globalization.CultureInfo.InvariantCulture));
+        var computedRow = Assert.IsType<Dictionary<string, object?>>(computed.Value[0]);
+        Assert.Equal(8d, Convert.ToDouble(computedRow["nextLayer"], System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static ODataAggregationHandler CreateHandler(
+        IFeatureReader reader,
+        IStreamingFeatureStore? streamingFeatureStore = null)
+    {
+        var queryService = new ODataQueryService(
+            new FilterExpressionService(Substitute.For<IFilterExpressionTranslator>()),
+            Substitute.For<IQueryParameterAdapter<ODataQueryParameters>>(),
+            Substitute.For<IQueryProcessor>());
+        return new ODataAggregationHandler(reader, streamingFeatureStore, queryService);
+    }
+
+    private static async IAsyncEnumerable<Feature> ToAsyncEnumerable(ImmutableArray<Feature> items)
+    {
+        foreach (var item in items)
+        {
+            yield return item;
+        }
+
+        await Task.CompletedTask;
+    }
 }

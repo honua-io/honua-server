@@ -15,7 +15,7 @@ namespace Honua.Protocols.OData.Services;
 internal static class ODataApplyFieldRules
 {
     private const string GeometryPseudoField = "geometry";
-    private const string LayerIdPseudoField = "layerid";
+    internal const string LayerIdPseudoField = "layerid";
 
     private static readonly FrozenSet<string> _numericFunctions =
         new[] { "sum", "avg", "average", "min", "max" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
