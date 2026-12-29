@@ -206,6 +206,7 @@ internal sealed partial class GeoservicesLayerPublicationService
         }
         catch (LayerPublishingException ex)
         {
+            Log.AutoPublishFailed(_logger, request.TableName, request.ServiceName!, ex);
             warnings.Add(PublicationFailureReason(request, ex, "AutoPublish was requested, but publishing did not complete."));
             return null;
         }

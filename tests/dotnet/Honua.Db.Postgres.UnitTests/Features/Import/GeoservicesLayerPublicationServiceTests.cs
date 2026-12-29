@@ -8,6 +8,7 @@ using Honua.Core.Features.Attachments.Domain;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.Db.Postgres.Features.Migration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -603,6 +604,107 @@ public sealed class GeoservicesLayerPublicationServiceTests
             => throw new NotSupportedException();
 
         public Task<bool> CompleteImportAsync(int layerId, Guid generation, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task TryPublishImportedLayerAsync_LayerPublishingExceptionWithoutTarget_LogsAutoPublishFailed()
+    {
+        var failure = new LayerPublishingException(LayerPublishingErrorKind.Unprocessable, "Column mapping invalid.");
+        var logger = new RecordingLogger<GeoservicesLayerPublicationService>();
+        var publishing = new ThrowingLayerPublishingService(failure);
+        var sut = new GeoservicesLayerPublicationService(logger, publishing);
+        var warnings = new List<string>();
+
+        var result = await sut.TryPublishImportedLayerAsync(
+            new GeoservicesImportRequest
+            {
+                ServiceUrl = "https://example.com/rest/services/Planning/FeatureServer",
+                LayerId = 0,
+                TableName = "parcels",
+                ServiceName = "planning",
+                AutoPublish = true
+            },
+            "honua_data",
+            new GeoservicesLayerInfo { Id = 0, Name = "Parcels", Fields = [] },
+            warnings,
+            null,
+            "job-1",
+            DateTimeOffset.UtcNow,
+            1,
+            "Host=unused",
+            CancellationToken.None);
+
+        result.Should().BeNull();
+        warnings.Should().ContainSingle().Which.Should().Be("AutoPublish was requested, but publishing did not complete.");
+        logger.Entries.Should().ContainSingle(entry =>
+            entry.Level == LogLevel.Warning
+            && entry.EventId.Id == 7832
+            && ReferenceEquals(entry.Exception, failure));
+    }
+
+    private sealed class RecordingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, EventId EventId, Exception? Exception, string Message)> Entries { get; } = [];
+
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Entries.Add((logLevel, eventId, exception, formatter(state, exception)));
+
+        private sealed class NullScope : IDisposable
+        {
+            public static readonly NullScope Instance = new();
+
+            public void Dispose()
+            {
+            }
+        }
+    }
+
+    private sealed class ThrowingLayerPublishingService(Exception failure) : ILayerPublishingService
+    {
+        public Task<PublishedLayerSummary> PublishLayerAsync(
+            string connectionString, LayerPublishRequest request, CancellationToken cancellationToken = default)
+            => Task.FromException<PublishedLayerSummary>(failure);
+
+        public Task<IReadOnlyList<PublishedLayerSummary>> ListPublishedLayersAsync(
+            string connectionString, string serviceName, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<PublishedLayerSummary?> LinkExistingLayerToServiceAsync(
+            string connectionString, int layerId, string serviceName, bool enabled, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<TablePublishValidationResult> ValidateTableForPublishAsync(
+            string connectionString, TablePublishValidationRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<PublishedLayerSummary?> SetLayerEnabledAsync(
+            string connectionString, int layerId, string? serviceName, bool enabled, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<PublishedLayerSummary>> SetServiceLayersEnabledAsync(
+            string connectionString, string serviceName, bool enabled, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<LayerExtentRefreshResult?> RefreshLayerExtentsAsync(
+            string connectionString, string serviceName, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
+            string connectionString, int layerId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RefreshMaterializedFeaturesForSourceTableAsync(
+            string connectionString, string? schema, string table, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
     }
 }
