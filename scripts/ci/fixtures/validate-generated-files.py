@@ -131,6 +131,9 @@ class GeneratedGraphFreshness(unittest.TestCase):
                     (ci / name).write_text('exit 0\n')
                 for name in ('verify-admin-operation-parity.py', 'generate-capability-matrix.py'):
                     (ci / name).write_text('pass\n')
+                fixtures = ci / 'fixtures'
+                fixtures.mkdir()
+                (fixtures / 'generate_agent_notes.py').write_text('pass\n')
                 client_compat = repo / 'scripts/client-compat'
                 client_compat.mkdir(parents=True)
                 (client_compat / 'compatibility_matrix.py').write_text('pass\n')
@@ -267,6 +270,18 @@ class GeneratedFilesContracts(unittest.TestCase):
         self.assertIn('verify-admin-operation-parity.py', generator)
         self.assertIn('generate-admin-operation-parity-exports.sh "$@" --no-build --no-restore', generator)
         self.assertIn('generate-geoservices-parity.sh "$@" --no-build --no-restore', generator)
+
+    def test_agent_notes_regeneration_follows_capability_matrix(self):
+        generator = (ROOT / 'scripts/ci/regenerate-generated-files.sh').read_text()
+        self.assertLess(generator.index('generate-capability-matrix.py'),
+                        generator.index('fixtures/generate_agent_notes.py --write-published'))
+        self.assertLess(generator.index('fixtures/generate_agent_notes.py --write-published'),
+                        generator.index('generate-okf-graph.py'))
+        paths = subprocess.check_output(
+            ['bash', '-c', 'source scripts/ci/generated-files.sh; printf "%s\\n" "${GENERATED_FILES[@]}"'],
+            cwd=ROOT, text=True).splitlines()
+        self.assertIn('docs/reference/agent-notes/operations.v1.json', paths)
+        self.assertIn('docs/reference/agent-notes/operations.md', paths)
 
     def test_operation_join_uses_fresh_catalog_in_required_pr_architecture(self):
         action = (ROOT / '.github/actions/lean-gate/action.yml').read_text()
