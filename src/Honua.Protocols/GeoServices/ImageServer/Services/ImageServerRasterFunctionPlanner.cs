@@ -49,25 +49,31 @@ internal sealed class ImageServerRasterFunctionException : Exception
     }
 }
 
+internal readonly record struct RasterFunctionDescriptor(string Name, string Description);
+
 internal sealed class ImageServerRasterFunctionPlanner
 {
     public const int MaxChainDepth = 8;
 
-    private static readonly HashSet<string> SupportedFunctions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Identity",
-        "Stretch",
-        "Colormap",
-        "Clip",
-        "ExtractBand",
-        "BandArithmetic",
-        "Hillshade",
-        "Slope",
-        "Aspect",
-    };
+    internal static readonly RasterFunctionDescriptor[] SupportedFunctionDescriptors =
+    [
+        new("Identity", "Passes the source raster through unchanged."),
+        new("Stretch", "Applies a stretch (esriRasterStretchType) to enhance contrast."),
+        new("Colormap", "Maps single-band pixel values to RGBA using explicit [value, r, g, b] stops, a named ColorrampName, or an inline algorithmic/multipart Colorramp object."),
+        new("Clip", "Clips the raster to a clipping geometry or extent."),
+        new("ExtractBand", "Selects and reorders output bands by 0-based band index (BandIds)."),
+        new("BandArithmetic", "Derives an analytic band from two source bands: Method 1 (NDVI), 2 (SAVI) or 18 (NDWI), with 1-based BandIndexes such as \"4 3\"."),
+        new("Hillshade", "Computes shaded relief from elevation using sun azimuth, altitude, and z-factor."),
+        new("Slope", "Computes terrain slope from elevation in degrees or percent rise."),
+        new("Aspect", "Computes terrain aspect (downslope compass direction) from elevation."),
+    ];
+
+    internal static readonly HashSet<string> SupportedFunctions = new(
+        SupportedFunctionDescriptors.Select(static d => d.Name),
+        StringComparer.OrdinalIgnoreCase);
 
     private static readonly string SupportedFunctionsText =
-        "Identity, Stretch, Colormap, Clip, ExtractBand, BandArithmetic, Hillshade, Slope, Aspect.";
+        string.Join(", ", SupportedFunctionDescriptors.Select(static d => d.Name)) + ".";
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Retains the instance API used by dependency-injected consumers.")]
     public RasterFunctionPlan Plan(RasterFunctionDocument document)
