@@ -31,6 +31,30 @@ class ImmutableTagsTests(unittest.TestCase):
         layout.start()
         self.addCleanup(layout.stop)
 
+    def query(self, *results):
+        digest = 'sha256:' + 'a' * 64
+        runs = [subprocess.CompletedProcess([], bool(error), '' if error else digest, error) for error in results]
+        with patch.object(self.module.subprocess, 'run', side_effect=runs) as run, \
+             patch.object(self.module.time, 'sleep') as sleep, contextlib.redirect_stderr(io.StringIO()):
+            try:
+                outcome = self.module.inspect('docker.io/honua/server:tag')
+            except RuntimeError as error:
+                outcome = str(error)
+        return outcome, run.call_count, [call.args[0] for call in sleep.call_args_list]
+
+    def test_a_throttled_registry_is_asked_again(self):
+        throttled = 'failed to do request: HEAD manifest: 429 Too Many Requests'
+        self.assertEqual(self.query(throttled, throttled, ''), ('sha256:' + 'a' * 64, 3, [10, 20]))
+        outcome, attempts, waits = self.query(*[throttled] * 4)
+        self.assertIn(throttled, outcome)
+        self.assertEqual((attempts, waits), (4, [10, 20, 40]))
+
+    def test_an_absent_tag_or_a_refused_login_is_asked_once(self):
+        self.assertEqual(self.query('docker.io/honua/server:tag: not found'), (None, 1, []))
+        outcome, attempts, waits = self.query('unexpected status: 401 Unauthorized')
+        self.assertIn('401', outcome)
+        self.assertEqual((attempts, waits), (1, []))
+
     def test_legacy_candidate_does_not_require_full_variant_tags(self):
         with patch.object(self.module, 'supports_full_variant', return_value=False), patch.object(
             self.module, 'inspect', side_effect=lambda reference: None if '-full' in reference else 'sha256:' + 'a' * 64
@@ -237,6 +261,7 @@ class ImmutableTagsTests(unittest.TestCase):
 
     def test_every_platform_must_report_requested_version(self):
         with patch.object(self.module.subprocess, 'run') as run:
+            run.return_value.returncode = 0
             run.return_value.stdout = json.dumps({
                 'linux/amd64': {'config': {'Labels': {self.module.VERSION_LABEL: '2026.1.0-rc.2'}}},
                 'linux/arm64': {'config': {'Labels': {}}}})
