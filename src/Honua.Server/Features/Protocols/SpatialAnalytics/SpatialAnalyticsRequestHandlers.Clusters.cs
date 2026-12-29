@@ -152,28 +152,10 @@ internal static partial class SpatialAnalyticsRequestHandlers
 
         activity?.SetTag("cluster.algorithm", algorithm.ToString());
 
-        // Eps (DBSCAN distance, in meters by default).
-        double? eps = null;
-        var epsStr = GetValueString(values, SpatialAnalyticsParameters.Eps);
-        if (!string.IsNullOrWhiteSpace(epsStr))
+        var (distanceUnit, eps, epsError) = ParseClusterDistanceParameters(context, values, analyticsLimits.MaxDbscanEpsMeters);
+        if (epsError is not null)
         {
-            if (!double.TryParse(epsStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var epsValue) ||
-                double.IsNaN(epsValue) || double.IsInfinity(epsValue) ||
-                epsValue <= ClusterQuery.MinEps)
-            {
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    "Invalid eps",
-                    ["eps must be a positive number."]);
-            }
-
-            if (epsValue > analyticsLimits.MaxDbscanEpsMeters)
-            {
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    "Invalid eps",
-                    [$"eps must not exceed {analyticsLimits.MaxDbscanEpsMeters} meters."]);
-            }
-
-            eps = epsValue;
+            return epsError;
         }
 
         // MinPoints (DBSCAN cluster floor).
@@ -291,7 +273,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
             Eps = eps,
             MinPoints = minPoints,
             K = k,
-            DistanceUnit = DistanceUnit.Meters,
+            DistanceUnit = distanceUnit,
             ReturnHullPerCluster = returnHull,
             OutStatistics = outStatistics,
             MaxInputFeatures = analyticsLimits.MaxInputFeatures,
@@ -374,5 +356,60 @@ internal static partial class SpatialAnalyticsRequestHandlers
         };
 
         return WriteAnalyticsResponse(response);
+    }
+
+    private static (DistanceUnit Unit, double? Eps, IResult? Error) ParseClusterDistanceParameters(
+        HttpContext context,
+        IReadOnlyDictionary<string, StringValues> values,
+        double maxEpsMeters)
+    {
+        var distanceUnit = ParseClusterDistanceUnit(GetValueString(values, SpatialAnalyticsParameters.DistanceUnit));
+        if (distanceUnit is null)
+        {
+            return (DistanceUnit.Meters, null, StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid distanceUnit",
+                ["distanceUnit must be one of: meters, kilometers, feet, miles."]));
+        }
+
+        var epsStr = GetValueString(values, SpatialAnalyticsParameters.Eps);
+        if (string.IsNullOrWhiteSpace(epsStr))
+        {
+            return (distanceUnit.Value, null, null);
+        }
+
+        if (!double.TryParse(epsStr, NumberStyles.Float, CultureInfo.InvariantCulture, out var epsValue)
+            || double.IsNaN(epsValue) || double.IsInfinity(epsValue)
+            || epsValue <= ClusterQuery.MinEps)
+        {
+            return (distanceUnit.Value, null, StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid eps",
+                ["eps must be a positive number."]));
+        }
+
+        if (ConvertDistanceToMeters(epsValue, distanceUnit.Value) > maxEpsMeters)
+        {
+            return (distanceUnit.Value, null, StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid eps",
+                [$"eps must not exceed {maxEpsMeters} meters (in the supplied unit)."]));
+        }
+
+        return (distanceUnit.Value, epsValue, null);
+    }
+
+    private static DistanceUnit? ParseClusterDistanceUnit(string? unitStr)
+    {
+        if (string.IsNullOrWhiteSpace(unitStr))
+        {
+            return DistanceUnit.Meters;
+        }
+
+        return unitStr.ToLowerInvariant() switch
+        {
+            "meters" or "meter" or "m" => DistanceUnit.Meters,
+            "kilometers" or "kilometer" or "km" => DistanceUnit.Kilometers,
+            "feet" or "foot" or "ft" => DistanceUnit.Feet,
+            "miles" or "mile" or "mi" => DistanceUnit.Miles,
+            _ => null,
+        };
     }
 }

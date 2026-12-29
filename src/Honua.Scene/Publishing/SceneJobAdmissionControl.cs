@@ -27,6 +27,7 @@ internal sealed partial class SceneJobAdmissionControl(
 
     public async Task<SceneJobLease> AdmitAsync(SceneJobSource source, CancellationToken cancellationToken)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(source.Bytes);
         var lease = new SceneJobLease(this, source);
         ReserveInstanceCapacity(source);
         try

@@ -84,7 +84,7 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
     private readonly OidcConfigurationManagerCache _configurationManagerCache;
     private readonly IOidcRuntimeProviderSource? _runtimeProviders;
     private readonly ITokenReplayStore? _replays;
-    private readonly JsonWebTokenHandler _handler = new();
+    private readonly JsonWebTokenHandler _handler = new() { MapInboundClaims = false };
 
     // A null catalog validates only the providers named in options, and the singleton cache exists so JWKS is not fetched on every check.
     public OidcPortalCredentialVerifier(

@@ -5,6 +5,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Core.Features.Guardrails.Domain;
 
@@ -17,10 +18,11 @@ public static class ApprovalSummaryText
     public static string Quote(string? value)
     {
         var bounded = value is { Length: > MaxValueLength } ? string.Concat(value.AsSpan(0, BoundaryBefore(value)), "…") : value ?? string.Empty;
+        var sanitized = OutputText.ForText(bounded);
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
         {
-            writer.WriteStringValue(bounded);
+            writer.WriteStringValue(sanitized);
         }
 
         return Encoding.UTF8.GetString(buffer.WrittenSpan);

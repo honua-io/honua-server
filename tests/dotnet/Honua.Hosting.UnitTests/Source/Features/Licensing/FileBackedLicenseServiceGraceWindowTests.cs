@@ -275,6 +275,41 @@ public sealed class FileBackedLicenseServiceGraceWindowTests
         }
     }
 
+    [UnitTest]
+    public async Task ClockRollback_BeyondTolerance_FailsClosedAndCancelsOperations()
+    {
+        var clock = new RollbackTestClock(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        var valid = LicenseTestSupport.CreateSignedLicenseWithOptions(
+            HonuaEdition.Pro,
+            new SignedLicenseTestOptions
+            {
+                IssuedAt = clock.GetUtcNow().AddHours(-2),
+                ExpiresAt = clock.GetUtcNow().AddDays(10),
+            });
+        var resolver = new MutableSecretResolver(Encoding.UTF8.GetString(valid.LicenseData));
+
+        using var service = CreateService(new LicenseTestServiceSpec
+        {
+            Options = CreateProSecretOptions(valid.PublicKeySetting, graceHours: 24),
+            Clock = clock,
+            Resolver = resolver,
+        });
+
+        await service.StartAsync(CancellationToken.None);
+        try
+        {
+            var token = service.OperationCancellation;
+            clock.MoveBack(TimeSpan.FromHours(2));
+            await service.RevalidateAsync(CancellationToken.None);
+
+            AssertHardFailedState(service, LicenseValidationState.Malformed, token);
+        }
+        finally
+        {
+            await service.StopAsync(CancellationToken.None);
+        }
+    }
+
     private static void AssertActiveGraceStatus(
         FileBackedLicenseService service,
         TransitionClock clock,
@@ -313,5 +348,14 @@ public sealed class FileBackedLicenseServiceGraceWindowTests
         snapshot.ValidationState.Should().Be(expectedState);
         service.IsBlocked.Should().BeTrue();
         originalToken.IsCancellationRequested.Should().BeTrue();
+    }
+
+    private sealed class RollbackTestClock(DateTimeOffset startUtc) : TimeProvider
+    {
+        private DateTimeOffset _now = startUtc;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void MoveBack(TimeSpan delta) => _now -= delta;
     }
 }

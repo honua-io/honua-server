@@ -70,10 +70,16 @@ internal static partial class GPServerEndpoints
             };
 
             var page = await jobService.ListJobsAsync(filter, context.User, ct);
+            var requiredProtocol = ResolveRequiredProtocol(context);
 
             var jobs = new List<GPJobListItem>(page.Items.Count);
             foreach (var job in page.Items)
             {
+                if (!IsJobProtocolMatch(job, requiredProtocol))
+                {
+                    continue;
+                }
+
                 jobs.Add(new GPJobListItem
                 {
                     JobId = job.OperationId,
@@ -331,7 +337,7 @@ internal static partial class GPServerEndpoints
         }
     }
 
-    private static IResult? ValidateJobBinding(
+    internal static IResult? ValidateJobBinding(
         HttpContext context, ILogger logger, ExecutionJobRecord job,
         string serviceId, string taskName)
     {
@@ -350,7 +356,8 @@ internal static partial class GPServerEndpoints
         }
 
         if (string.Equals(storedService, serviceId, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(storedTask, taskName, StringComparison.OrdinalIgnoreCase))
+            string.Equals(storedTask, taskName, StringComparison.OrdinalIgnoreCase) &&
+            IsJobProtocolMatch(job, ResolveRequiredProtocol(context)))
         {
             return null;
         }
@@ -361,4 +368,25 @@ internal static partial class GPServerEndpoints
                 $"Job '{job.OperationId}' does not belong to task '{taskName}' on this service."),
             "Job binding mismatch");
     }
+
+    private static bool IsJobProtocolMatch(ExecutionJobRecord job, string requiredProtocol)
+    {
+        var storedProtocol = job.Spec.Parameters.GetValueOrDefault("submittedVia");
+        var effectiveProtocol = string.IsNullOrWhiteSpace(storedProtocol) ? ProtocolName : storedProtocol;
+        if (string.Equals(effectiveProtocol, requiredProtocol, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Async routing web tools expose /NAServer/{taskName}/... as an alias over the same
+        // durable GPServer job runtime; ValidateServiceAsync enforces the requested protocol gate.
+        var storedTask = job.Spec.Parameters.GetValueOrDefault(GeoprocessingProtocolMetadataKeys.GPServerTaskName);
+        return RoutingAsyncWebTools.IsTask(storedTask)
+            && IsGeoServicesJobProtocol(effectiveProtocol)
+            && IsGeoServicesJobProtocol(requiredProtocol);
+    }
+
+    private static bool IsGeoServicesJobProtocol(string protocol)
+        => string.Equals(protocol, ProtocolName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(protocol, "NAServer", StringComparison.OrdinalIgnoreCase);
 }

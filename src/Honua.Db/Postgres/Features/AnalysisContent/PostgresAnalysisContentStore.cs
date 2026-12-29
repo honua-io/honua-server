@@ -8,6 +8,7 @@ using Honua.Core.Features.AnalysisContent.Abstractions;
 using Honua.Core.Features.AnalysisContent.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.MultiTenancy;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 using NpgsqlTypes;
@@ -17,20 +18,25 @@ namespace Honua.Db.Postgres.Features.AnalysisContent;
 internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
 {
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
+    private readonly ITenantContext? _tenantContext;
     private readonly string _itemsTable;
     private readonly string _versionsTable;
     private readonly string _artifactsTable;
 
     public PostgresAnalysisContentStore(
         IAdoNetDatabaseConnectionProvider connectionProvider,
-        string? schemaName = null)
+        string? schemaName = null,
+        ITenantContext? tenantContext = null)
     {
         ArgumentNullException.ThrowIfNull(connectionProvider);
         _connectionProvider = connectionProvider;
+        _tenantContext = tenantContext;
         _itemsTable = SchemaSearchPath.QualifyTable("analysis_content_items", schemaName);
         _versionsTable = SchemaSearchPath.QualifyTable("analysis_content_versions", schemaName);
         _artifactsTable = SchemaSearchPath.QualifyTable("analysis_result_artifacts", schemaName);
     }
+
+    private string? CurrentTenantId => TenantOwnership.Normalize(_tenantContext?.TenantId);
 
     public Task<AnalysisContentItem> CreateItemAsync(
         AnalysisContentItem item,
@@ -41,6 +47,7 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
             ArgumentNullException.ThrowIfNull(item);
             ArgumentNullException.ThrowIfNull(version);
             AnalysisContentRasterSourcePolicy.EnsureRasterSourcesCanPersist(version);
+            var effectiveItem = item with { TenantId = ResolveWriteTenant(item.TenantId) };
 
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken)
                 .ConfigureAwait(false);
@@ -48,10 +55,10 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
 
             try
             {
-                await InsertItemAsync(connection, transaction, item, cancellationToken).ConfigureAwait(false);
+                await InsertItemAsync(connection, transaction, effectiveItem, cancellationToken).ConfigureAwait(false);
                 await InsertVersionAsync(connection, transaction, version, cancellationToken).ConfigureAwait(false);
                 await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-                return item;
+                return effectiveItem;
             }
             catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
             {
@@ -67,18 +74,21 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
         CancellationToken cancellationToken = default)
         => TranslateStoreFailuresAsync(async () =>
         {
+            var tenantId = CurrentTenantId;
+            var tenantFilter = tenantId is not null ? " AND tenant_id = @tenant_id" : string.Empty;
             var sql = $"""
                 SELECT item_id, kind, name, title, owner_id, visibility, current_version,
                        current_version_id, lifecycle, created_at, updated_at, created_by,
                        tenant_id
                 FROM {_itemsTable}
-                WHERE item_id = @item_id
+                WHERE item_id = @item_id{tenantFilter}
                 """;
 
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken)
                 .ConfigureAwait(false);
             await using var command = new NpgsqlCommand(sql, connection);
             command.Parameters.AddWithValue("@item_id", itemId);
+            AddTenantParameter(command, tenantId);
 
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
@@ -129,17 +139,19 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
         CancellationToken cancellationToken = default)
         => TranslateStoreFailuresAsync(async () =>
         {
+            var tenantId = CurrentTenantId;
+            var tenantFilter = BuildVersionTenantFilter(tenantId);
             var sql = version.HasValue
                 ? $"""
-                   SELECT version_body
-                   FROM {_versionsTable}
-                   WHERE item_id = @item_id AND version = @version
+                   SELECT v.version_body
+                   FROM {_versionsTable} v
+                   WHERE v.item_id = @item_id AND v.version = @version{tenantFilter}
                    """
                 : $"""
-                   SELECT version_body
-                   FROM {_versionsTable}
-                   WHERE item_id = @item_id
-                   ORDER BY version DESC
+                   SELECT v.version_body
+                   FROM {_versionsTable} v
+                   WHERE v.item_id = @item_id{tenantFilter}
+                   ORDER BY v.version DESC
                    LIMIT 1
                    """;
 
@@ -152,6 +164,8 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
                 command.Parameters.AddWithValue("@version", version.Value);
             }
 
+            AddTenantParameter(command, tenantId);
+
             var payload = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
             return string.IsNullOrWhiteSpace(payload)
                 ? null
@@ -163,17 +177,20 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
         CancellationToken cancellationToken = default)
         => TranslateStoreFailuresAsync<IReadOnlyList<AnalysisContentVersion>>(async () =>
         {
+            var tenantId = CurrentTenantId;
+            var tenantFilter = BuildVersionTenantFilter(tenantId);
             var sql = $"""
-                SELECT version_body
-                FROM {_versionsTable}
-                WHERE item_id = @item_id
-                ORDER BY version ASC
+                SELECT v.version_body
+                FROM {_versionsTable} v
+                WHERE v.item_id = @item_id{tenantFilter}
+                ORDER BY v.version ASC
                 """;
 
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken)
                 .ConfigureAwait(false);
             await using var command = new NpgsqlCommand(sql, connection);
             command.Parameters.AddWithValue("@item_id", itemId);
+            AddTenantParameter(command, tenantId);
 
             var versions = new List<AnalysisContentVersion>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -261,8 +278,10 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
         {
             ArgumentNullException.ThrowIfNull(query);
 
+            var tenantId = CurrentTenantId;
             var lifecycle = (query.Lifecycle ?? AnalysisContentLifecycle.Active).ToString();
             var kindFilter = query.Kind.HasValue ? " AND kind = @kind" : string.Empty;
+            var tenantFilter = tenantId is not null ? " AND tenant_id = @tenant_id" : string.Empty;
             var kind = query.Kind?.ToString();
 
             // Stable order: most-recently-updated first, then by item_id. Backed by
@@ -273,7 +292,7 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
                        current_version_id, lifecycle, created_at, updated_at, created_by,
                        tenant_id, COUNT(*) OVER () AS total_count
                 FROM {_itemsTable}
-                WHERE lifecycle = @lifecycle{kindFilter}
+                WHERE lifecycle = @lifecycle{kindFilter}{tenantFilter}
                 ORDER BY updated_at DESC, item_id ASC
                 LIMIT @limit OFFSET @offset
                 """;
@@ -287,6 +306,7 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
                 command.Parameters.AddWithValue("@kind", kind);
             }
 
+            AddTenantParameter(command, tenantId);
             command.Parameters.AddWithValue("@limit", query.Limit);
             command.Parameters.AddWithValue("@offset", query.Offset);
 
@@ -310,7 +330,7 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
             // the full filtered count regardless of the page window).
             if (!sawRow)
             {
-                totalCount = await CountItemsAsync(connection, lifecycle, kindFilter, kind, cancellationToken)
+                totalCount = await CountItemsAsync(connection, (lifecycle, kindFilter, kind), tenantId, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -323,24 +343,25 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
 
     private async Task<long> CountItemsAsync(
         NpgsqlConnection connection,
-        string lifecycle,
-        string kindFilter,
-        string? kind,
+        (string Lifecycle, string KindFilter, string? Kind) filter,
+        string? tenantId,
         CancellationToken cancellationToken)
     {
+        var tenantFilter = tenantId is not null ? " AND tenant_id = @tenant_id" : string.Empty;
         var sql = $"""
             SELECT COUNT(*)
             FROM {_itemsTable}
-            WHERE lifecycle = @lifecycle{kindFilter}
+            WHERE lifecycle = @lifecycle{filter.KindFilter}{tenantFilter}
             """;
 
         await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("@lifecycle", lifecycle);
-        if (kind is not null)
+        command.Parameters.AddWithValue("@lifecycle", filter.Lifecycle);
+        if (filter.Kind is not null)
         {
-            command.Parameters.AddWithValue("@kind", kind);
+            command.Parameters.AddWithValue("@kind", filter.Kind);
         }
 
+        AddTenantParameter(command, tenantId);
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return result is long count ? count : 0L;
     }
@@ -373,8 +394,15 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
                     artifact_body = EXCLUDED.artifact_body
                 """;
 
+            var tenantId = CurrentTenantId;
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken)
                 .ConfigureAwait(false);
+            if (tenantId is not null)
+            {
+                await EnsureArtifactWriteTenantAsync(connection, (artifact.ArtifactId, artifact.SourceItemId, tenantId), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             await using var command = new NpgsqlCommand(sql, connection);
             command.Parameters.AddWithValue("@artifact_id", artifact.ArtifactId);
             command.Parameters.AddWithValue("@result_package_id", artifact.ResultPackageId);
@@ -397,17 +425,20 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
         CancellationToken cancellationToken = default)
         => TranslateStoreFailuresAsync(async () =>
         {
+            var tenantId = CurrentTenantId;
+            var tenantFilter = BuildArtifactTenantFilter(tenantId);
             var sql = $"""
-                SELECT artifact_body
-                FROM {_artifactsTable}
-                WHERE artifact_id = @artifact_id
-                  AND (expires_at IS NULL OR expires_at > NOW())
+                SELECT a.artifact_body
+                FROM {_artifactsTable} a
+                WHERE a.artifact_id = @artifact_id
+                  AND (a.expires_at IS NULL OR a.expires_at > NOW()){tenantFilter}
                 """;
 
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken)
                 .ConfigureAwait(false);
             await using var command = new NpgsqlCommand(sql, connection);
             command.Parameters.AddWithValue("@artifact_id", artifactId);
+            AddTenantParameter(command, tenantId);
 
             var payload = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
             return string.IsNullOrWhiteSpace(payload)
@@ -420,18 +451,21 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
         CancellationToken cancellationToken = default)
         => TranslateStoreFailuresAsync<IReadOnlyList<ResultArtifactRecord>>(async () =>
         {
+            var tenantId = CurrentTenantId;
+            var tenantFilter = BuildArtifactTenantFilter(tenantId);
             var sql = $"""
-                SELECT artifact_body
-                FROM {_artifactsTable}
-                WHERE job_id = @job_id
-                  AND (expires_at IS NULL OR expires_at > NOW())
-                ORDER BY created_at ASC, artifact_id ASC
+                SELECT a.artifact_body
+                FROM {_artifactsTable} a
+                WHERE a.job_id = @job_id
+                  AND (a.expires_at IS NULL OR a.expires_at > NOW()){tenantFilter}
+                ORDER BY a.created_at ASC, a.artifact_id ASC
                 """;
 
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken)
                 .ConfigureAwait(false);
             await using var command = new NpgsqlCommand(sql, connection);
             command.Parameters.AddWithValue("@job_id", jobId);
+            AddTenantParameter(command, tenantId);
 
             var artifacts = new List<ResultArtifactRecord>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -520,7 +554,8 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
         command.Parameters.AddWithValue("@name", item.Name);
         command.Parameters.AddWithValue("@title", (object?)item.Title ?? DBNull.Value);
         command.Parameters.AddWithValue("@owner_id", (object?)item.OwnerId ?? DBNull.Value);
-        command.Parameters.AddWithValue("@tenant_id", (object?)TenantOwnership.Normalize(item.TenantId) ?? DBNull.Value);
+        var effectiveTenant = ResolveWriteTenant(item.TenantId);
+        command.Parameters.AddWithValue("@tenant_id", (object?)effectiveTenant ?? DBNull.Value);
         command.Parameters.AddWithValue("@visibility", item.Visibility);
         command.Parameters.AddWithValue("@current_version", item.CurrentVersion);
         command.Parameters.AddWithValue("@current_version_id", item.CurrentVersionId);
@@ -565,17 +600,81 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
         string itemId,
         CancellationToken cancellationToken)
     {
+        var tenantId = CurrentTenantId;
+        var tenantFilter = tenantId is not null ? " AND tenant_id = @tenant_id" : string.Empty;
         var sql = $"""
             SELECT 1
             FROM {_itemsTable}
-            WHERE item_id = @item_id
+            WHERE item_id = @item_id{tenantFilter}
             FOR UPDATE
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("@item_id", itemId);
+        AddTenantParameter(command, tenantId);
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return result is not null;
+    }
+
+    private string? ResolveWriteTenant(string? itemTenantId)
+    {
+        var explicitTenant = TenantOwnership.Normalize(itemTenantId);
+        var currentTenant = CurrentTenantId;
+        if (currentTenant is not null && explicitTenant is not null
+            && !string.Equals(explicitTenant, currentTenant, StringComparison.Ordinal))
+        {
+            throw new AnalysisContentStoreValidationException(
+                "Analysis content item tenant does not match the active tenant context.",
+                "tenant_mismatch");
+        }
+
+        return explicitTenant ?? currentTenant;
+    }
+
+    private async Task EnsureArtifactWriteTenantAsync(
+        NpgsqlConnection connection,
+        (string ArtifactId, string SourceItemId, string TenantId) target,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            SELECT
+                EXISTS (SELECT 1 FROM {_itemsTable} i WHERE i.item_id = @source_item_id AND i.tenant_id = @tenant_id),
+                EXISTS (
+                    SELECT 1 FROM {_artifactsTable} a
+                    WHERE a.artifact_id = @artifact_id
+                      AND NOT EXISTS (SELECT 1 FROM {_itemsTable} i WHERE i.item_id = a.source_item_id AND i.tenant_id = @tenant_id)
+                )
+            """;
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@artifact_id", target.ArtifactId);
+        command.Parameters.AddWithValue("@source_item_id", target.SourceItemId);
+        command.Parameters.AddWithValue("@tenant_id", target.TenantId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (!reader.GetBoolean(0) || reader.GetBoolean(1))
+        {
+            throw new AnalysisContentStoreValidationException(
+                "Analysis content artifact does not belong to the active tenant context.",
+                "tenant_mismatch");
+        }
+    }
+
+    private string BuildArtifactTenantFilter(string? tenantId)
+        => tenantId is null
+            ? string.Empty
+            : $" AND EXISTS (SELECT 1 FROM {_itemsTable} i WHERE i.item_id = a.source_item_id AND i.tenant_id = @tenant_id)";
+
+    private string BuildVersionTenantFilter(string? tenantId)
+        => tenantId is null
+            ? string.Empty
+            : $" AND EXISTS (SELECT 1 FROM {_itemsTable} i WHERE i.item_id = v.item_id AND i.tenant_id = @tenant_id)";
+
+    private static void AddTenantParameter(NpgsqlCommand command, string? tenantId)
+    {
+        if (tenantId is not null)
+        {
+            command.Parameters.AddWithValue("@tenant_id", tenantId);
+        }
     }
 
     private async Task UpdateCurrentVersionAsync(

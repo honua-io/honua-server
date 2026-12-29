@@ -716,7 +716,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             var fields = ExtractFields(schema, featureTypeName);
             return (fields.Length > 0, fields, fields.Length > 0 ? string.Empty : "DescribeFeatureType returned no importable field metadata.");
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Xml.XmlException)
+        catch (Exception ex) when (ex is HttpRequestException or System.Xml.XmlException ||
+                                   ex is TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             return (false, [], ToSafeDescribeFeatureTypeFailureReason(ex));
         }
@@ -740,7 +741,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             var document = RemoteXmlDocumentParser.Parse(coverageXml, LoadOptions.None);
             return BuildCoverageDescription(coverageId, document, serviceFormats);
         }
-        catch (Exception ex) when (IsRecoverableDescribeCoverageException(ex))
+        catch (Exception ex) when (IsRecoverableDescribeCoverageException(ex, cancellationToken))
         {
             return new OgcCoverageDescription
             {
@@ -895,8 +896,9 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         return formats.Length == 0 ? serviceFormats : formats;
     }
 
-    private static bool IsRecoverableDescribeCoverageException(Exception exception)
-        => exception is HttpRequestException or TaskCanceledException or System.Xml.XmlException;
+    private static bool IsRecoverableDescribeCoverageException(Exception exception, CancellationToken cancellationToken)
+        => exception is HttpRequestException or System.Xml.XmlException
+           || (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested);
 
     private static string ToSafeScanFailureReason(Exception exception)
         => exception switch

@@ -73,7 +73,7 @@ internal sealed partial class PostgresWorkflowOperationStore
 
         var page = Math.Max(1, query.Page);
         var pageSize = Math.Clamp(query.PageSize <= 0 ? DefaultPageSize : query.PageSize, 1, MaxPageSize);
-        var skip = (page - 1) * pageSize;
+        var skip = ((long)page - 1) * pageSize;
         const string Filter = "(@kind::text IS NULL OR kind = @kind) AND (@status::text IS NULL OR status = @status)";
 
         var (totalCount, items) = await _database.ExecuteAsync(
@@ -88,7 +88,7 @@ internal sealed partial class PostgresWorkflowOperationStore
                     """,
                     query);
                 pageCommand.Parameters.Add(new NpgsqlParameter("page_size", NpgsqlDbType.Integer) { Value = pageSize });
-                pageCommand.Parameters.Add(new NpgsqlParameter("skip", NpgsqlDbType.Integer) { Value = skip });
+                pageCommand.Parameters.Add(new NpgsqlParameter("skip", NpgsqlDbType.Bigint) { Value = skip });
                 batch.BatchCommands.Add(pageCommand);
 
                 await using var reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false);

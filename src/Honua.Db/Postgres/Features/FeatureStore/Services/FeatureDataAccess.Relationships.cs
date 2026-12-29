@@ -145,7 +145,7 @@ internal sealed partial class FeatureDataAccess
         paramIndex = nextParamIndex;
         sql.Append(" ORDER BY ").Append(orderBy);
 
-        if (query.Limit is int pageLimit && pageLimit > 0)
+        if (query.Limit is int pageLimit && pageLimit >= 0)
         {
             sql.Append(CultureInfo.InvariantCulture, $" LIMIT ${paramIndex++}");
             parameters.Add(RelatedQuery.ProbeLimit(pageLimit)!.Value);
@@ -158,9 +158,10 @@ internal sealed partial class FeatureDataAccess
         }
 
         await using var command = CreateSafeCommand(connection, sql.ToString());
+        command.Transaction = connection.Transaction;
         foreach (var parameter in parameters)
         {
-            command.Parameters.AddWithValue(parameter);
+            command.Parameters.AddWithValue(NormalizeParameterValue(parameter));
         }
         ApplyCommandTimeout(command, _queryTimeoutSeconds);
 
@@ -231,7 +232,7 @@ internal sealed partial class FeatureDataAccess
     }
 
     private async Task<Dictionary<string, List<long>>> GetOriginForeignKeyValuesAsync(
-        NpgsqlConnection connection,
+        NpgsqlConnectionLease connection,
         int layerId,
         RelatedQuery query,
         string originForeignKeyField,
@@ -279,6 +280,7 @@ internal sealed partial class FeatureDataAccess
         }
 
         await using var command = CreateSafeCommand(connection, sql);
+        command.Transaction = connection.Transaction;
         command.Parameters.AddWithValue(layerId);
         command.Parameters.AddWithValue(query.ObjectIds);
         if (!originKeyIsObjectId)
@@ -288,7 +290,7 @@ internal sealed partial class FeatureDataAccess
 
         foreach (var parameter in enforcedParameters)
         {
-            command.Parameters.AddWithValue(parameter);
+            command.Parameters.AddWithValue(NormalizeParameterValue(parameter));
         }
 
         ApplyCommandTimeout(command, _queryTimeoutSeconds);

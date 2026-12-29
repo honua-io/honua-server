@@ -28,6 +28,9 @@ public sealed record ConsolePublicLinkToken
 
     [JsonPropertyName("isExpired")]
     public bool IsExpired { get; init; }
+
+    public override string ToString()
+        => $"ConsolePublicLinkToken {{ TokenId = {TokenId}, Token = [REDACTED], ItemId = {ItemId}, CreatedAt = {CreatedAt}, ExpiresAt = {ExpiresAt}, CreatedById = {CreatedById}, IsExpired = {IsExpired} }}";
 }
 
 // The embed token value is disclosed only in the mint response.
@@ -56,4 +59,7 @@ public sealed record ConsoleEmbedToken
 
     [JsonPropertyName("isExpired")]
     public bool IsExpired { get; init; }
+
+    public override string ToString()
+        => $"ConsoleEmbedToken {{ TokenId = {TokenId}, Token = [REDACTED], ItemId = {ItemId}, Audience = {Audience}, CreatedAt = {CreatedAt}, ExpiresAt = {ExpiresAt}, CreatedById = {CreatedById}, IsExpired = {IsExpired} }}";
 }

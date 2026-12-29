@@ -14,6 +14,12 @@ public static class MetadataV2FolderMutations
     public static MetadataV2Graph Update(MetadataV2Graph graph, MetadataV2Folder folder)
     {
         ValidateName(folder.Metadata.Name);
+        var existing = graph.Folders.FirstOrDefault(f => f.Metadata.Id == folder.Metadata.Id);
+        if (existing is { Deleted: true })
+        {
+            throw new MetadataV2FolderConflictException($"Folder '{existing.Metadata.Name}' is deleted and cannot be updated.");
+        }
+
         var candidate = graph with
         {
             Folders = graph.Folders.Select(f => f.Metadata.Id == folder.Metadata.Id ? folder : f).ToArray()

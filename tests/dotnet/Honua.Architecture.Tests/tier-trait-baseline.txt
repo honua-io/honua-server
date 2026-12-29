@@ -349,7 +349,6 @@ Honua.Server.Tests:Honua.Server.Tests.Features.Infrastructure.ControlPlane.ArgoR
 Honua.Server.Tests:Honua.Server.Tests.Features.Infrastructure.ControlPlane.ArgoRolloutsPatchSerializerTests.PatchBodies_AreValidUtf8Json`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Infrastructure.ControlPlane.ArgoRolloutsPatchSerializerTests.SerializeAbortStatus_SetsAbortTrue`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Infrastructure.ControlPlane.ArgoRolloutsPatchSerializerTests.SerializeClearPauseStatus_NullsPauseConditionsAndClearsAbort`0()
-Honua.Server.Tests:Honua.Server.Tests.Features.Infrastructure.ControlPlane.ArgoRolloutsPatchSerializerTests.SerializeSetImage_KeysByContainerName`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Infrastructure.ControlPlane.ArgoRolloutsPatchSerializerTests.SerializeUnpauseSpec_SetsPausedFalse`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Infrastructure.ControlPlane.AwsAlbActionMutatorTests.RebuildActionsWithUpdatedWeights_NoForwardAction_Throws`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Infrastructure.ControlPlane.AwsAlbActionMutatorTests.RebuildActionsWithUpdatedWeights_PreservesSiblingActionOrdering`0()

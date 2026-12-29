@@ -115,23 +115,8 @@ internal static class ComposeExecutorCommand
         }
 
         using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-        try
+        if (!BindRestrictedSocket(listener, socketPath))
         {
-            listener.Bind(new UnixDomainSocketEndPoint(socketPath));
-            listener.Listen(8);
-            if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
-            {
-                WriteFailure(ComposeExecutorCodes.ExecutorUnconfigured, "The executor socket requires a Unix host.");
-                return 1;
-            }
-
-            File.SetUnixFileMode(
-                socketPath,
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.GroupWrite);
-        }
-        catch (SocketException)
-        {
-            WriteFailure(ComposeExecutorCodes.ExecutorUnconfigured, "The executor socket could not be bound.");
             return 1;
         }
 
@@ -305,6 +290,65 @@ internal static class ComposeExecutorCommand
         }
 
         return null;
+    }
+
+    private static bool BindRestrictedSocket(Socket listener, string socketPath)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+        {
+            WriteFailure(ComposeExecutorCodes.ExecutorUnconfigured, "The executor socket requires a Unix host.");
+            return false;
+        }
+
+        var directory = Path.GetDirectoryName(socketPath)!;
+        var stagedDir = Path.Join(directory, ".ce" + Guid.NewGuid().ToString("N")[..6]);
+        try
+        {
+            BindStagedUnixSocket(listener, stagedDir, socketPath);
+            return true;
+        }
+        catch (SocketException)
+        {
+            WriteFailure(ComposeExecutorCodes.ExecutorUnconfigured, "The executor socket could not be bound.");
+            return false;
+        }
+        finally
+        {
+            CleanupStagingDirectory(stagedDir);
+        }
+    }
+
+    private static void BindStagedUnixSocket(Socket listener, string stagedDir, string socketPath)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        var stagedSocket = Path.Join(stagedDir, "s");
+        const UnixFileMode dirMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        const UnixFileMode socketMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.GroupWrite;
+        Directory.CreateDirectory(stagedDir);
+        File.SetUnixFileMode(stagedDir, dirMode);
+        listener.Bind(new UnixDomainSocketEndPoint(stagedSocket));
+        File.SetUnixFileMode(stagedSocket, socketMode);
+        File.Move(stagedSocket, socketPath, overwrite: true);
+        listener.Listen(8);
+    }
+
+    private static void CleanupStagingDirectory(string stagedDir)
+    {
+        try
+        {
+            if (Directory.Exists(stagedDir))
+            {
+                Directory.Delete(stagedDir, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // Best-effort cleanup of the private staging directory.
+        }
     }
 
     private static void WriteFailure(string code, string message)

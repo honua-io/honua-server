@@ -667,10 +667,11 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
             // O(targets · log dataset) rather than a full O(targets × dataset) scan that
             // would effectively hang on an ordinary large reference dataset.
             var nearestIndex = SpatialJoinSupport.BuildIndex(joinFeatures, cancellationToken);
+            var nearest = new NearestAnnotationContext(nearestIndex, plan.CarryFields, nearestBudget);
             foreach (var target in targets)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                output.Add(AnnotateNearest(target, nearestIndex, plan.CarryFields, nearestBudget));
+                output.Add(AnnotateNearest(target, nearest, cancellationToken));
             }
 
             return output;
@@ -694,24 +695,30 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         return output;
     }
 
+    private readonly record struct NearestAnnotationContext(
+        STRtree<IFeature> Index,
+        IReadOnlyList<string> CarryFields,
+        SpatialJoinSupport.MatchBudget Budget);
+
     // nearest-neighbor: annotate the target with the single closest dataset
     // feature's carried attributes plus NEAR_DIST in geodesic metres, the unit of the
     // within-distance threshold. JOIN_COUNT is 1 when a neighbour exists and 0 otherwise
     // so the output stays shape-compatible with the join methods.
     private static Feature AnnotateNearest(
         IFeature target,
-        STRtree<IFeature> nearestIndex,
-        IReadOnlyList<string> carryFields,
-        SpatialJoinSupport.MatchBudget budget)
+        NearestAnnotationContext nearest,
+        CancellationToken cancellationToken)
     {
         var attributes = OverlayExecutorSupport.CopyAttributes(target);
 
         IFeature? nearestFeature = null;
         var bestDistance = double.PositiveInfinity;
         var geometry = target.Geometry;
-        if (geometry is not null && !geometry.IsEmpty && nearestIndex.Count > 0)
+        if (geometry is not null && !geometry.IsEmpty && nearest.Index.Count > 0)
         {
-            nearestFeature = SpatialJoinSupport.NearestOnGround(nearestIndex, geometry);
+            var search = new SpatialJoinSupport.NearestGroundSearchOptions(
+                Budget: nearest.Budget, CancellationToken: cancellationToken);
+            nearestFeature = SpatialJoinSupport.NearestOnGround(nearest.Index, geometry, search);
             if (nearestFeature is not null)
             {
                 bestDistance = SpatialJoinSupport.GeodesicDistanceMeters(geometry, nearestFeature.Geometry);
@@ -720,13 +727,13 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
 
         if (nearestFeature is not null)
         {
-            budget.Charge(carryFields.Count);
+            nearest.Budget.Charge(nearest.CarryFields.Count);
         }
 
         // Carried attributes FIRST, computed fields after — same collision rule as the join
         // path: a dataset carrying JOIN_COUNT or NEAR_DIST must not overwrite the values this
         // method promises.
-        foreach (var field in carryFields)
+        foreach (var field in nearest.CarryFields)
         {
             OverlayExecutorSupport.Upsert(
                 attributes,

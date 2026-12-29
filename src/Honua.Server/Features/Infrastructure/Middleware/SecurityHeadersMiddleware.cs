@@ -208,7 +208,9 @@ internal sealed class SecurityHeadersMiddleware
                 break;
 
             case CspPolicyType.Custom:
-                builder = new ContentSecurityPolicyBuilder(config.AllowDevelopmentFeatures);
+                builder = config.AllowDevelopmentFeatures
+                    ? ContentSecurityPolicyBuilder.EmptyForDevelopment()
+                    : ContentSecurityPolicyBuilder.Empty();
 
                 // For custom type, start with no defaults and only use provided directives
                 if (config.CustomDirectives != null)
@@ -229,12 +231,12 @@ internal sealed class SecurityHeadersMiddleware
         // Apply configuration customizations
         if (config.TrustedTileServers.Length > 0)
         {
-            builder.AllowTileServers(config.TrustedTileServers);
+            builder.AllowExplicitTileServers(config.TrustedTileServers);
         }
 
         if (config.TrustedCdns.Length > 0)
         {
-            builder.AllowMappingCdns(config.TrustedCdns);
+            builder.AllowExplicitMappingCdns(config.TrustedCdns);
         }
 
         if (config.TrustedGeospatialApis.Length > 0)

@@ -29,6 +29,8 @@ internal static partial class ControlPlaneLambdaEventEndpoint
 
     private const string ExpectedBatchSource = "aws.batch";
     private const string ExpectedBatchDetailType = "Batch Job State Change";
+    private const int MaxEventBodyBytes = 256 * 1024;
+    private const int MaxBatchJobIdLength = 256;
 
     internal sealed class ControlPlaneLambdaEventEndpointLog;
 
@@ -160,7 +162,7 @@ internal static partial class ControlPlaneLambdaEventEndpoint
             throw;
         }
 #pragma warning disable CA1031 // The adapter needs a diagnosable answer for any handler failure.
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
 #pragma warning restore CA1031
         {
             var exceptionType = exception.GetType().FullName ?? exception.GetType().Name;
@@ -179,17 +181,25 @@ internal static partial class ControlPlaneLambdaEventEndpoint
         ILogger logger,
         CancellationToken cancellationToken)
     {
-        using var document = await ReadJsonAsync(context.Request, cancellationToken).ConfigureAwait(false);
-        var providerOperationId = ExtractBatchJobId(document);
-        if (providerOperationId is null)
+        var (document, tooLarge) = await ReadBoundedJsonAsync(context.Request, cancellationToken).ConfigureAwait(false);
+        if (tooLarge)
         {
-            LogBatchEventIgnored(logger);
-            return Ok(BatchEventHandler, "ignored", null);
+            return PayloadTooLargeProblem();
         }
 
-        LogReconcilingBatchJob(logger, providerOperationId);
-        await targets.ReconcileBatchJobAsync(providerOperationId, cancellationToken).ConfigureAwait(false);
-        return Ok(BatchEventHandler, "ran", providerOperationId);
+        using (document)
+        {
+            var providerOperationId = ExtractBatchJobId(document);
+            if (providerOperationId is null)
+            {
+                LogBatchEventIgnored(logger);
+                return Ok(BatchEventHandler, "ignored", null);
+            }
+
+            LogReconcilingBatchJob(logger, providerOperationId);
+            await targets.ReconcileBatchJobAsync(providerOperationId, cancellationToken).ConfigureAwait(false);
+            return Ok(BatchEventHandler, "ran", providerOperationId);
+        }
     }
 
     private static async Task<IResult> RunBackstopAsync(
@@ -209,15 +219,19 @@ internal static partial class ControlPlaneLambdaEventEndpoint
         ILogger logger,
         CancellationToken cancellationToken)
     {
-        using var document = await ReadJsonAsync(context.Request, cancellationToken).ConfigureAwait(false);
-        var kindName = ReadString(document?.RootElement, "kind");
+        var (document, tooLarge) = await ReadBoundedJsonAsync(context.Request, cancellationToken).ConfigureAwait(false);
+        if (tooLarge)
+        {
+            return PayloadTooLargeProblem();
+        }
+
+        var kindName = ReadScheduledTickKind(document);
         if (string.IsNullOrWhiteSpace(kindName))
         {
             return Problem(StatusCodes.Status400BadRequest, "scheduled_tick_kind_required", "A tick 'kind' is required.");
         }
 
-        if (!Enum.TryParse<ScheduledTickKind>(kindName, ignoreCase: true, out var kind)
-            || !Enum.IsDefined(kind))
+        if (!Enum.TryParse<ScheduledTickKind>(kindName, ignoreCase: true, out var kind) || !Enum.IsDefined(kind))
         {
             return Problem(StatusCodes.Status400BadRequest, "scheduled_tick_kind_unknown", $"Unknown tick kind '{kindName}'.");
         }
@@ -229,7 +243,6 @@ internal static partial class ControlPlaneLambdaEventEndpoint
         }
         catch (ArgumentOutOfRangeException)
         {
-            // Same contract as the scheduled-tick endpoint: the owning feature is disabled here.
             return Problem(
                 StatusCodes.Status503ServiceUnavailable,
                 "scheduled_tick_kind_unavailable",
@@ -238,6 +251,20 @@ internal static partial class ControlPlaneLambdaEventEndpoint
 
         return Ok(ScheduledTickHandler, "ran", kind.ToString());
     }
+
+    private static string? ReadScheduledTickKind(JsonDocument? document)
+    {
+        using (document)
+        {
+            return ReadString(document?.RootElement, "kind");
+        }
+    }
+
+    private static IResult PayloadTooLargeProblem()
+        => Problem(
+            StatusCodes.Status413PayloadTooLarge,
+            "control_plane_lambda_event_too_large",
+            $"Control-plane event payload exceeds the {MaxEventBodyBytes}-byte limit.");
 
     internal static string? CanonicalHandler(string selector)
     {
@@ -279,15 +306,8 @@ internal static partial class ControlPlaneLambdaEventEndpoint
         }
 
         var root = document.RootElement;
-        var source = ReadString(root, "source");
-        if (!string.IsNullOrEmpty(source) && !string.Equals(source, ExpectedBatchSource, StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        var detailType = ReadString(root, "detail-type");
-        if (!string.IsNullOrEmpty(detailType)
-            && !string.Equals(detailType, ExpectedBatchDetailType, StringComparison.Ordinal))
+        if (!MatchesOptionalStringProperty(root, "source", ExpectedBatchSource) ||
+            !MatchesOptionalStringProperty(root, "detail-type", ExpectedBatchDetailType))
         {
             return null;
         }
@@ -298,7 +318,24 @@ internal static partial class ControlPlaneLambdaEventEndpoint
         }
 
         var jobId = ReadString(detail, "jobId");
-        return string.IsNullOrWhiteSpace(jobId) ? null : jobId;
+        if (string.IsNullOrWhiteSpace(jobId) || jobId.Length > MaxBatchJobIdLength ||
+            jobId.Any(char.IsControl))
+        {
+            return null;
+        }
+
+        return jobId;
+    }
+
+    private static bool MatchesOptionalStringProperty(JsonElement root, string propertyName, string expected)
+    {
+        if (!root.TryGetProperty(propertyName, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        return value.ValueKind == JsonValueKind.String
+            && string.Equals(value.GetString(), expected, StringComparison.Ordinal);
     }
 
     private static bool IsHandler(string selector, string handler)
@@ -308,15 +345,60 @@ internal static partial class ControlPlaneLambdaEventEndpoint
         => address is not null
            && IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address);
 
-    private static async Task<JsonDocument?> ReadJsonAsync(HttpRequest request, CancellationToken cancellationToken)
+    private static async Task<(JsonDocument? Document, bool TooLarge)> ReadBoundedJsonAsync(
+        HttpRequest request,
+        CancellationToken cancellationToken)
     {
+        using var buffer = new MemoryStream();
+        if (await ReadBoundedBodyAsync(request, buffer, cancellationToken).ConfigureAwait(false))
+        {
+            return (null, true);
+        }
+
+        if (buffer.Length == 0)
+        {
+            return (null, false);
+        }
+
+        buffer.Position = 0;
         try
         {
-            return await JsonDocument.ParseAsync(request.Body, default, cancellationToken).ConfigureAwait(false);
+            var document = await JsonDocument.ParseAsync(buffer, default, cancellationToken).ConfigureAwait(false);
+            return (document, false);
         }
         catch (JsonException)
         {
-            return null;
+            return (null, false);
+        }
+    }
+
+    private static async Task<bool> ReadBoundedBodyAsync(
+        HttpRequest request,
+        MemoryStream buffer,
+        CancellationToken cancellationToken)
+    {
+        if (request.ContentLength is > MaxEventBodyBytes)
+        {
+            return true;
+        }
+
+        var chunk = new byte[Math.Min(16 * 1024, MaxEventBodyBytes + 1)];
+        var totalRead = 0;
+        while (true)
+        {
+            var read = await request.Body.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return false;
+            }
+
+            totalRead += read;
+            if (totalRead > MaxEventBodyBytes)
+            {
+                return true;
+            }
+
+            buffer.Write(chunk, 0, read);
         }
     }
 
@@ -430,14 +512,41 @@ internal sealed class ControlPlaneLambdaEventTargets(
             ? options.Value.StaleThreshold
             : TimeSpan.FromSeconds(90);
 
-        // An event-handler host does not host either backstop timer (Program.cs), so this invocation
-        // is the only thing that sweeps execution jobs and deploy/metadata/coordinated operations.
-        await services.GetRequiredService<ExecutionJobBackstopSweepService>()
-            .SweepOnceAsync(staleThreshold, cancellationToken)
-            .ConfigureAwait(false);
-        await services.GetRequiredService<WorkflowOperationBackstopSweepService>()
-            .SweepOnceAsync(staleThreshold, cancellationToken)
-            .ConfigureAwait(false);
+        // Run both sweeps independently so a failure in one cannot starve the other.
+        var executionFailure = await TryRunSweepAsync(() => services
+            .GetRequiredService<ExecutionJobBackstopSweepService>()
+            .SweepOnceAsync(staleThreshold, cancellationToken)).ConfigureAwait(false);
+        var workflowFailure = await TryRunSweepAsync(() => services
+            .GetRequiredService<WorkflowOperationBackstopSweepService>()
+            .SweepOnceAsync(staleThreshold, cancellationToken)).ConfigureAwait(false);
+
+        if (executionFailure is not null && workflowFailure is not null)
+        {
+            throw new AggregateException("Both control-plane backstop sweeps failed.", executionFailure, workflowFailure);
+        }
+
+        if (executionFailure is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(executionFailure).Throw();
+        }
+
+        if (workflowFailure is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(workflowFailure).Throw();
+        }
+    }
+
+    private static async Task<Exception?> TryRunSweepAsync(Func<Task> sweep)
+    {
+        try
+        {
+            await sweep().ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+        {
+            return ex;
+        }
     }
 
     public async Task RunScheduledTickAsync(ScheduledTickKind kind, CancellationToken cancellationToken)

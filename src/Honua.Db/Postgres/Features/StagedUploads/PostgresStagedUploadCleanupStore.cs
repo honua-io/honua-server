@@ -71,7 +71,7 @@ internal sealed class PostgresStagedUploadCleanupStore(StagedUploadDatabase data
 
     public Task<IReadOnlyList<Guid>> ListPurgeableAsync(CancellationToken cancellationToken = default)
         => ListAsync(
-            $"SELECT session_id FROM {database.Sessions} WHERE purge_after <= clock_timestamp() ORDER BY purge_after LIMIT @limit",
+            $"SELECT session_id FROM {database.Sessions} WHERE purge_after <= clock_timestamp() AND NOT cleanup_pending ORDER BY purge_after LIMIT @limit",
             static reader => reader.GetGuid(0),
             cancellationToken);
 
@@ -79,7 +79,7 @@ internal sealed class PostgresStagedUploadCleanupStore(StagedUploadDatabase data
         => database.ReadAsync(async query =>
         {
             await using var command = query.Command(
-                $"DELETE FROM {database.Sessions} WHERE session_id = @session AND purge_after <= clock_timestamp()");
+                $"DELETE FROM {database.Sessions} WHERE session_id = @session AND purge_after <= clock_timestamp() AND NOT cleanup_pending");
             command.Parameters.AddWithValue("session", sessionId);
             return await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
         }, cancellationToken);

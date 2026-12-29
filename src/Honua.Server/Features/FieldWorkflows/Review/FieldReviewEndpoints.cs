@@ -25,7 +25,11 @@ internal static class FieldReviewEndpoints
             .HasApiVersion(1, 0)
             .WithTags("Admin", "FieldWorkflows")
             .RequireAdminAuthorization()
-            .RequirePlatformAdminAuthority();
+            .RequirePlatformAdminAuthority()
+            .AddEndpointFilter(static (invocationContext, next) =>
+                AdminDataReadAuthority.RequireEveryLayer(invocationContext.HttpContext) is { } denied
+                    ? ValueTask.FromResult<object?>(denied)
+                    : next(invocationContext));
 
         admin.MapGet("", HandleList)
             .WithName("ListFieldSubmissions")

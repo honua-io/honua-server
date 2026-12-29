@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Stac;
 
 namespace Honua.Protocols.Stac.Services;
@@ -55,6 +56,14 @@ internal static class StacItemIdWhereBuilder
             UnboundAttributeNames(resource).Select(static name =>
                 $"attributes->>'{name.Replace("'", "''", StringComparison.Ordinal)}' = @p0"));
 
+    private static readonly HashSet<string> ReservedWhereKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "select", "from", "where", "and", "or", "not", "in", "is", "null", "true", "false",
+        "like", "between", "order", "group", "by", "having", "limit", "offset", "as", "on",
+        "join", "union", "all", "distinct", "case", "when", "then", "else", "end", "table",
+        "user", "index", "key", "check", "default"
+    };
+
     public static bool TryBuildFieldMatch(
         MetadataV2Field field,
         ImmutableArray<string> itemIds,
@@ -71,9 +80,45 @@ internal static class StacItemIdWhereBuilder
             return false;
         }
 
+        var columnRef = FormatWhereIdentifier(field.Name);
         where = literals.Length == 1
-            ? $"{field.Name} = {literals[0]}"
-            : $"{field.Name} IN ({string.Join(", ", literals)})";
+            ? $"{columnRef} = {literals[0]}"
+            : $"{columnRef} IN ({string.Join(", ", literals)})";
+        return true;
+    }
+
+    private static string FormatWhereIdentifier(string fieldName)
+    {
+        if (IsSimpleUnquotedIdentifier(fieldName) && !ReservedWhereKeywords.Contains(fieldName))
+        {
+            return fieldName;
+        }
+
+        return SqlIdentifier.QuoteIdentifier(fieldName);
+    }
+
+    private static bool IsSimpleUnquotedIdentifier(string name)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            return false;
+        }
+
+        var first = name[0];
+        if (!((first is >= 'a' and <= 'z') || (first is >= 'A' and <= 'Z') || first == '_'))
+        {
+            return false;
+        }
+
+        for (var i = 1; i < name.Length; i++)
+        {
+            var ch = name[i];
+            if (!((ch is >= 'a' and <= 'z') || (ch is >= 'A' and <= 'Z') || (ch is >= '0' and <= '9') || ch == '_'))
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 

@@ -8,6 +8,7 @@ using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Mvc;
 
@@ -18,6 +19,7 @@ internal static class AlertOpsAdminEndpoints
     public static void MapAlertOpsAdminEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/alerts")
+            .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .AddEndpointFilter<AlertAdminIsolationFilter>()
             .WithApiVersionSet()
             .HasApiVersion(1, 0)

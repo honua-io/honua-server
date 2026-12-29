@@ -54,6 +54,7 @@ internal static class AnalysisReportEndpoints
             var report = await reportService
                 .GetReportAsync(jobId, httpContext.User, cancellationToken)
                 .ConfigureAwait(false);
+            ApplyNoStoreHeaders(httpContext.Response);
             return Results.Json(report, ReportingJsonContext.Default.AnalysisReport);
         }
         catch (Exception ex) when (TryMapException(ex, httpContext, out var problem))
@@ -88,6 +89,12 @@ internal static class AnalysisReportEndpoints
                 .GetRenderedAsync(jobId, resolvedFormat.Value, httpContext.User, cancellationToken)
                 .ConfigureAwait(false);
 
+            ApplyNoStoreHeaders(httpContext.Response);
+            if (resolvedFormat.Value == AnalysisReportFormat.Html)
+            {
+                httpContext.Response.Headers.ContentSecurityPolicy = "sandbox";
+            }
+
             var contentType = resolvedFormat.Value == AnalysisReportFormat.Html
                 ? "text/html; charset=utf-8"
                 : "text/markdown; charset=utf-8";
@@ -104,6 +111,12 @@ internal static class AnalysisReportEndpoints
         {
             return problem;
         }
+    }
+
+    private static void ApplyNoStoreHeaders(HttpResponse response)
+    {
+        response.Headers.CacheControl = "no-store";
+        response.Headers.Pragma = "no-cache";
     }
 
     private static AnalysisReportFormat? ParseFormat(string? format) => format?.ToLowerInvariant() switch

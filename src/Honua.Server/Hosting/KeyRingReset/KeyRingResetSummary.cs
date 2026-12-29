@@ -10,6 +10,8 @@ internal sealed record KeyRingResetOutcome(string Code, int ExitCode)
 {
     internal static readonly KeyRingResetOutcome Completed = new("completed", 0);
 
+    internal static readonly KeyRingResetOutcome CompletedWithoutAudit = new("completed_without_audit", 1);
+
     internal static readonly KeyRingResetOutcome Failed = new("failed", 1);
 
     internal static readonly KeyRingResetOutcome Refused = new("refused", 2);
@@ -59,7 +61,9 @@ internal sealed class KeyRingResetSummary
     {
         Outcome = outcome;
         Message = message;
-        ReentryChecklist = outcome == KeyRingResetOutcome.Completed ? DefaultReentryChecklist : [];
+        ReentryChecklist = outcome == KeyRingResetOutcome.Completed || outcome == KeyRingResetOutcome.CompletedWithoutAudit
+            ? DefaultReentryChecklist
+            : [];
     }
 
     public string ToJson()

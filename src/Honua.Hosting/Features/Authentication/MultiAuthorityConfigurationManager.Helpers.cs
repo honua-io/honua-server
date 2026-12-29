@@ -356,7 +356,7 @@ internal sealed partial class MultiAuthorityConfigurationManager
             ?? ((policy & DiscoveryEndpointPolicy.AllowPrivateNetworks) != 0
                 ? OidcBackchannelHttpHandler.GetSharedClientAllowingPrivateNetworks()
                 : OidcBackchannelHttpHandler.GetSharedPublicOnlyClient());
-        var retriever = new HttpDocumentRetriever(httpClient) { RequireHttps = requireHttps };
+        var retriever = new BoundedHttpDocumentRetriever(httpClient) { RequireHttps = requireHttps };
 
         return authorities
             .Where(static definition => !string.IsNullOrWhiteSpace(definition.Authority))
@@ -372,6 +372,37 @@ internal sealed partial class MultiAuthorityConfigurationManager
                 };
             })
             .ToArray();
+    }
+
+    internal sealed class BoundedHttpDocumentRetriever(HttpClient httpClient) : IDocumentRetriever
+    {
+        public bool RequireHttps { get; init; } = true;
+
+        public async Task<string> GetDocumentAsync(string address, CancellationToken cancel)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(address);
+            if (!Uri.TryCreate(address, UriKind.Absolute, out var uri))
+            {
+                throw new ArgumentException($"The address '{address}' is not a valid absolute URI.", nameof(address));
+            }
+
+            var isHttps = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+            var isHttp = string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase);
+            if (!isHttps && (RequireHttps || !isHttp))
+            {
+                throw new ArgumentException($"The address '{address}' must use HTTPS.", nameof(address));
+            }
+
+            using var response = await httpClient
+                .GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancel)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+
+            var body = await OidcBackchannelHttpHandler
+                .ReadBoundedBytesAsync(response.Content, OidcBackchannelHttpHandler.MaxMetadataDocumentBytes, cancel)
+                .ConfigureAwait(false);
+            return Encoding.UTF8.GetString(body);
+        }
     }
 
     private static AuthoritySource[] CreateSeededSources(

@@ -8,7 +8,12 @@ using Npgsql;
 
 namespace Honua.Infrastructure.Monitoring;
 
-internal sealed record OpsAutonomySettingsChange(OpsAutonomySettings Settings, string ChangedBy, string? Reason);
+internal sealed record OpsAutonomySettingsChange(OpsAutonomySettings Settings, string ChangedBy, string? Reason)
+{
+    public bool ConfigKillSwitchEnabled { get; init; }
+}
+
+internal sealed class OpsAutonomyKillSwitchLockedException(string message) : InvalidOperationException(message);
 
 internal sealed class OpsAutonomySettingsWriter(
     NpgsqlDataSource dataSource,
@@ -29,8 +34,16 @@ internal sealed class OpsAutonomySettingsWriter(
             return settings;
         }, cancellationToken);
 
-    internal Task<OpsAutonomySettings> SetAsync(OpsAutonomySettingsChange change, CancellationToken cancellationToken)
-        => WithLockAsync(async () =>
+    internal async Task<OpsAutonomySettings> SetAsync(OpsAutonomySettingsChange change, CancellationToken cancellationToken)
+    {
+        if (!change.Settings.KillSwitchEnabled && change.ConfigKillSwitchEnabled)
+        {
+            await SuspendDetachedAsync().ConfigureAwait(false);
+            throw new OpsAutonomyKillSwitchLockedException(
+                "The autonomy kill switch is locked on by deployment configuration and cannot be cleared via the API.");
+        }
+
+        return await WithLockAsync(async () =>
         {
             if (!change.Settings.KillSwitchEnabled)
             {
@@ -56,7 +69,8 @@ internal sealed class OpsAutonomySettingsWriter(
             }
 
             return settings;
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
+    }
 
     private async Task SuspendDetachedAsync()
     {

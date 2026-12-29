@@ -76,10 +76,6 @@ public static class StartupDatabaseResilience
             return false;
         }
 
-        // AggregateException fans out to multiple inner failures; treat the group as transient only
-        // when every leaf is transient (a single permanent failure makes the whole thing fatal).
-        // Check at every level of traversal so a wrapped AggregateException cannot hide a permanent
-        // sibling behind its first inner exception.
         for (var current = exception; current is not null; current = current.InnerException)
         {
             if (current is AggregateException aggregate && aggregate.InnerExceptions.Count > 0)
@@ -87,6 +83,19 @@ public static class StartupDatabaseResilience
                 return aggregate.InnerExceptions.All(IsTransientConnectivityError);
             }
 
+            if (current is TimeoutException)
+            {
+                return true;
+            }
+
+            if (IsPostgresException(current))
+            {
+                return IsTransientSqlState(TryReadSqlState(current));
+            }
+        }
+
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
             if (IsTransientSingle(current))
             {
                 return true;
@@ -163,7 +172,12 @@ public static class StartupDatabaseResilience
         if (IsBareNpgsqlException(exception))
         {
             var sqlState = TryReadSqlState(exception);
-            return !string.IsNullOrEmpty(sqlState) ? IsTransientSqlState(sqlState) : true;
+            if (!string.IsNullOrEmpty(sqlState))
+            {
+                return IsTransientSqlState(sqlState);
+            }
+
+            return exception is DbException dbException && dbException.IsTransient;
         }
 
         return false;

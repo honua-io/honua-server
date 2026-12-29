@@ -245,4 +245,25 @@ public sealed class GpxFormatReaderTests
 
         await act.Should().ThrowAsync<XmlException>();
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_OversizedTrackElevation_ReportsUnreadableFeature()
+    {
+        var elevation = new string('1', 256);
+        var gpx = $"""
+            <?xml version="1.0"?>
+            <gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+            <trk><trkseg>
+              <trkpt lat="10.0" lon="20.0"><ele>{elevation}</ele></trkpt>
+            </trkseg></trk>
+            </gpx>
+            """;
+
+        var features = await ReadAsync(gpx);
+
+        features.Should().ContainSingle()
+            .Which.Should().BeOfType<UnreadableSourceFeature>()
+            .Which.Reason.Should().Contain("elevation");
+    }
 }

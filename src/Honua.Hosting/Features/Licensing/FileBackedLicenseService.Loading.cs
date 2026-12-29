@@ -172,9 +172,9 @@ internal sealed partial class FileBackedLicenseService
         LicenseLoadContext context,
         CancellationToken cancellationToken)
     {
-        if (overrideResult.Snapshot.ValidationState == LicenseValidationState.Expired &&
-            overrideResult.Snapshot.IssuedAt is { } expiredIssuedAt &&
-            await TryAdoptNewerConfiguredRenewalAsync(context, expiredIssuedAt, cancellationToken)
+        if (overrideResult.Snapshot.ValidationState is LicenseValidationState.Expired or LicenseValidationState.Revoked &&
+            overrideResult.Snapshot.IssuedAt is { } supersededIssuedAt &&
+            await TryAdoptNewerConfiguredRenewalAsync(context, supersededIssuedAt, cancellationToken)
                 .ConfigureAwait(false))
         {
             return;

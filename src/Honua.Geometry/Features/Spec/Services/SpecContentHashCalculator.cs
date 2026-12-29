@@ -10,8 +10,8 @@ namespace Honua.Core.Features.Spec.Services;
 
 internal static class SpecContentHashCalculator
 {
-    private const char Separator = ''; // ASCII unit separator
-    private const char ItemSeparator = ''; // ASCII record separator
+    private const char UnitSeparator = '\x1F';
+    private const char RecordSeparator = '\x1E';
 
     public static string Compute(
         string grammarVersion,
@@ -25,11 +25,11 @@ internal static class SpecContentHashCalculator
         ArgumentNullException.ThrowIfNull(inputHashes);
 
         var builder = new StringBuilder(256);
-        builder.Append(grammarVersion).Append(Separator);
-        builder.Append(processFamilyVersion).Append(Separator);
-        builder.Append(node.Id).Append(Separator);
-        builder.Append(node.Kind).Append(Separator);
-        builder.Append(node.Op ?? string.Empty).Append(Separator);
+        AppendFramed(builder, grammarVersion);
+        AppendFramed(builder, processFamilyVersion);
+        AppendFramed(builder, node.Id);
+        AppendFramed(builder, node.Kind.ToString());
+        AppendFramed(builder, node.Op ?? string.Empty);
 
         // Canonical fragment participates when provided. Fall back to
         // deterministic serialisation of Parameters + SourcePins + Inputs so
@@ -40,22 +40,25 @@ internal static class SpecContentHashCalculator
         // scalar literals are not silently dropped.
         if (!string.IsNullOrEmpty(node.CanonicalFragment))
         {
-            builder.Append(node.CanonicalFragment).Append(Separator);
+            builder.Append('F');
+            AppendFramed(builder, node.CanonicalFragment);
         }
         else
         {
+            builder.Append('P');
             AppendSortedPairs(builder, node.Parameters);
-            builder.Append(Separator);
+            builder.Append('S');
             AppendSortedPairs(builder, node.SourcePins);
-            builder.Append(Separator);
+            builder.Append('I');
             AppendSortedInputs(builder, node.Inputs, inputHashes);
-            builder.Append(Separator);
         }
 
         // Sort input hashes by key for deterministic ordering.
+        builder.Append('H').Append(inputHashes.Count).Append(RecordSeparator);
         foreach (var key in inputHashes.Keys.OrderBy(k => k, StringComparer.Ordinal))
         {
-            builder.Append(key).Append('=').Append(inputHashes[key]).Append(ItemSeparator);
+            AppendFramed(builder, key);
+            AppendFramed(builder, inputHashes[key]);
         }
 
         var buffer = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetMaxByteCount(builder.Length));
@@ -72,11 +75,16 @@ internal static class SpecContentHashCalculator
         }
     }
 
+    private static void AppendFramed(StringBuilder builder, string value)
+        => builder.Append(value.Length).Append(':').Append(value).Append(UnitSeparator);
+
     private static void AppendSortedPairs(StringBuilder builder, IReadOnlyDictionary<string, string> pairs)
     {
+        builder.Append(pairs.Count).Append(RecordSeparator);
         foreach (var key in pairs.Keys.OrderBy(k => k, StringComparer.Ordinal))
         {
-            builder.Append(key).Append('=').Append(pairs[key]).Append(ItemSeparator);
+            AppendFramed(builder, key);
+            AppendFramed(builder, pairs[key]);
         }
     }
 
@@ -90,17 +98,21 @@ internal static class SpecContentHashCalculator
         // collide with a resolved reference.
         //   'R' -> @node reference resolved to an upstream content hash
         //   'L' -> scalar literal preserved verbatim
+        builder.Append(inputs.Count).Append(RecordSeparator);
         foreach (var key in inputs.Keys.OrderBy(k => k, StringComparer.Ordinal))
         {
+            AppendFramed(builder, key);
             var value = inputs[key];
             if (value.Length >= 2 && value[0] == '@' &&
                 inputHashes.TryGetValue(value[1..], out var resolved))
             {
-                builder.Append(key).Append('=').Append('R').Append(':').Append(resolved).Append(ItemSeparator);
+                builder.Append('R');
+                AppendFramed(builder, resolved);
             }
             else
             {
-                builder.Append(key).Append('=').Append('L').Append(':').Append(value).Append(ItemSeparator);
+                builder.Append('L');
+                AppendFramed(builder, value);
             }
         }
     }

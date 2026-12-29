@@ -14,47 +14,122 @@ internal static class ExecutionLogEntryBounds
     public const int MaxEntryBytes = 4096;
     public const int MaxEventIdLength = 160;
 
+    private const int MaxMetadataEntries = 32;
+    private const int MaxMetadataKeyOrValueLength = 128;
+    private const int MaxMessageLength = 384;
+
+    private static readonly string[] CanonicalEventKeys =
+    [
+        "honua.event.v",
+        "honua.event.kind",
+        "honua.event.seq",
+        "honua.event.attempt",
+        "honua.event.status",
+        "honua.event.exitCode"
+    ];
+
     public static string SerializeBounded(ExecutionLogEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        // Bound inputs before serialization so an oversized message/metadata cannot allocate
-        // another copy of an arbitrarily large caller payload at this storage boundary.
-        var metadata = entry.Metadata?.Take(32).ToDictionary(
-            pair => pair.Key, pair => pair.Value[..Math.Min(pair.Value.Length, 128)], StringComparer.Ordinal);
-        var truncated = entry.Message.Length > 384 || entry.Phase?.Length > 128 ||
-            entry.Metadata is { Count: > 32 } || entry.Metadata?.Any(pair => pair.Key.Length > 128 || pair.Value.Length > 128) == true;
-        if (metadata is not null)
-        {
-            foreach (var keyToRemove in metadata.Keys.Where(key => key.Length > 128).ToArray())
-            {
-                metadata.Remove(keyToRemove);
-            }
-        }
+        var message = entry.Message ?? string.Empty;
+        var phase = entry.Phase;
+        var (metadata, metadataTruncated) = BoundMetadata(entry.Metadata);
+        var truncated = message.Length > MaxMessageLength || phase?.Length > MaxMetadataKeyOrValueLength || metadataTruncated;
         if (truncated)
         {
             metadata ??= new Dictionary<string, string>(StringComparer.Ordinal);
             metadata["honua.log.truncated"] = "true";
         }
+
         var bounded = entry with
         {
-            Message = entry.Message[..Math.Min(entry.Message.Length, 384)],
-            Phase = entry.Phase is null ? null : entry.Phase[..Math.Min(entry.Phase.Length, 128)],
+            Message = message[..Math.Min(message.Length, MaxMessageLength)],
+            Phase = phase is null ? null : phase[..Math.Min(phase.Length, MaxMetadataKeyOrValueLength)],
             Metadata = metadata
         };
         var payload = JsonSerializer.Serialize(bounded, ControlPlaneJsonContext.Default.ExecutionLogEntry);
         if (Encoding.UTF8.GetByteCount(payload) > MaxEntryBytes)
         {
-            // Keep canonical event identity/status even when arbitrary metadata exceeds the
-            // byte budget. Oversized messages must never erase a terminal event's meaning.
-            var canonical = metadata?.Where(pair => pair.Key is "honua.event.v" or "honua.event.kind" or
-                    "honua.event.seq" or "honua.event.attempt" or "honua.event.status" or "honua.event.exitCode")
-                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
-                ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            var canonical = ExtractCanonicalEventMetadata(metadata);
             canonical["honua.log.truncated"] = "true";
-            bounded = bounded with { Message = "Execution log payload omitted: 4 KiB entry limit exceeded.", Phase = null, Metadata = canonical };
+            bounded = bounded with
+            {
+                Message = "Execution log payload omitted: 4 KiB entry limit exceeded.",
+                Phase = null,
+                Metadata = canonical
+            };
             payload = JsonSerializer.Serialize(bounded, ControlPlaneJsonContext.Default.ExecutionLogEntry);
         }
 
         return payload;
+    }
+
+    private static (Dictionary<string, string>? Metadata, bool Truncated) BoundMetadata(
+        IReadOnlyDictionary<string, string>? source)
+    {
+        if (source is null)
+        {
+            return (null, false);
+        }
+
+        var bounded = new Dictionary<string, string>(StringComparer.Ordinal);
+        var truncated = source.Count > MaxMetadataEntries;
+
+        // Always retain canonical event keys before filling remaining slots with arbitrary keys.
+        foreach (var key in CanonicalEventKeys)
+        {
+            if (source.TryGetValue(key, out var rawValue))
+            {
+                var safeValue = rawValue ?? string.Empty;
+                truncated |= safeValue.Length > MaxMetadataKeyOrValueLength;
+                bounded[key] = safeValue[..Math.Min(safeValue.Length, MaxMetadataKeyOrValueLength)];
+            }
+        }
+
+        foreach (var pair in source)
+        {
+            if (pair.Key is null || pair.Key.Length > MaxMetadataKeyOrValueLength)
+            {
+                truncated = true;
+                continue;
+            }
+
+            if (bounded.ContainsKey(pair.Key))
+            {
+                continue;
+            }
+
+            if (bounded.Count >= MaxMetadataEntries)
+            {
+                truncated = true;
+                break;
+            }
+
+            var safeValue = pair.Value ?? string.Empty;
+            truncated |= safeValue.Length > MaxMetadataKeyOrValueLength;
+            bounded[pair.Key] = safeValue[..Math.Min(safeValue.Length, MaxMetadataKeyOrValueLength)];
+        }
+
+        return (bounded, truncated);
+    }
+
+    private static Dictionary<string, string> ExtractCanonicalEventMetadata(
+        Dictionary<string, string>? metadata)
+    {
+        var canonical = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (metadata is null)
+        {
+            return canonical;
+        }
+
+        foreach (var key in CanonicalEventKeys)
+        {
+            if (metadata.TryGetValue(key, out var value))
+            {
+                canonical[key] = value;
+            }
+        }
+
+        return canonical;
     }
 }

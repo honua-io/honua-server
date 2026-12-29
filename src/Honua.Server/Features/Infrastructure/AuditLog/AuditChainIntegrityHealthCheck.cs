@@ -58,11 +58,55 @@ internal sealed class AuditChainIntegrityHealthCheck : IHealthCheck
     }
 
     private HealthCheckResult Describe(string verification, IReadOnlyDictionary<string, object>? data = null)
-        => _publication.DescribeProblem() is { } problem
-            ? HealthCheckResult.Degraded(
+    {
+        if (_publication.DescribeProblem() is { } problem)
+        {
+            return HealthCheckResult.Degraded(
                 $"{verification} {problem} Check that the server can read and write the audit chain folder in its file storage; see the server log.",
-                data: data)
-            : HealthCheckResult.Healthy(verification, data);
+                data: data);
+        }
+
+        if (DescribeVerificationStaleness(data) is { } degraded)
+        {
+            return degraded;
+        }
+
+        return HealthCheckResult.Healthy(verification, data);
+    }
+
+    private HealthCheckResult? DescribeVerificationStaleness(IReadOnlyDictionary<string, object>? data)
+    {
+        if (_signal is not AuditChainVerificationBackgroundService service)
+        {
+            return null;
+        }
+
+        var failures = service.ConsecutiveFailures;
+        if (failures > 0)
+        {
+            var enriched = CopyData(data);
+            enriched["consecutive_failures"] = failures;
+            return HealthCheckResult.Degraded(
+                $"Scheduled audit hash-chain verification has failed {failures} consecutive time(s); retaining the previous result.",
+                data: enriched);
+        }
+
+        if (service.LastVerifiedAt is { } lastVerified
+            && service.VerificationInterval > TimeSpan.Zero
+            && service.Clock.GetUtcNow() - lastVerified > service.VerificationInterval * 2)
+        {
+            return HealthCheckResult.Degraded(
+                "Scheduled audit hash-chain verification is stale.",
+                data: data);
+        }
+
+        return null;
+    }
+
+    private static Dictionary<string, object> CopyData(IReadOnlyDictionary<string, object>? data)
+        => data is null
+            ? new Dictionary<string, object>(StringComparer.Ordinal)
+            : new Dictionary<string, object>(data, StringComparer.Ordinal);
 
     private static string DescribeVerified(AuditIntegrityReport? report) => report?.AnchorStatus switch
     {

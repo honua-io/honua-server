@@ -96,9 +96,10 @@ internal sealed partial class StreamingFileImportService
             }
 
             var value = sourceName is null ? null : feature.Attributes[sourceName];
-            NoteRepeat(Convert.ToString(value, CultureInfo.InvariantCulture), sourceRow);
+            var textValue = value is null or DBNull ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
+            NoteRepeat(textValue, sourceRow);
             MoveOwnAliasValue(feature.Attributes);
-            feature.Attributes.Add(_alias, value);
+            feature.Attributes.Add(_alias, textValue);
             // Reserve the identity alias before the optional attribute promotion cap.
             inference.ObserveText(_alias);
         }

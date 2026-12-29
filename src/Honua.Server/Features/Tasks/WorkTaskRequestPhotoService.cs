@@ -267,9 +267,14 @@ internal sealed class WorkTaskRequestPhotoService(
     private async Task<WorkTask?> FindVisibleTaskAsync(HttpContext context, Guid taskId)
     {
         var task = await stores.Tasks.GetAsync(taskId, context.RequestAborted).ConfigureAwait(false);
-        return task is null || (await WorkTaskAccess.RequireAsync(context, task.ServiceId, task.ProfileId).ConfigureAwait(false)).Denied is not null
-            ? null
-            : task;
+        if (task is null
+            || (await WorkTaskAccess.RequireAsync(context, task.ServiceId, task.ProfileId).ConfigureAwait(false)).Denied is not null
+            || !await WorkTaskAccess.IsAssetVisibleAsync(context, task).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return task;
     }
 
     private WorkTaskRequestPhoto BuildCandidate(

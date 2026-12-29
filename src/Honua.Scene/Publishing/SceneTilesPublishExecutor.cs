@@ -140,6 +140,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             var resource = source.Resource;
             activity?.SetTag(HonuaTelemetry.Tags.LayerId, source.StorageLayerId);
 
+            RefuseUnenforcedScope(source);
             await RefuseReaderSpecificPoliciesAsync(resource, cancellationToken).ConfigureAwait(false);
 
             if (resource.ReadSrid() is not > 0)

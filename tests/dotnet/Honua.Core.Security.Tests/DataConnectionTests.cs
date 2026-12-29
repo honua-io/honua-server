@@ -188,9 +188,46 @@ public sealed class DataConnectionTests
         using var document = JsonDocument.Parse(json);
 
         Assert.False(document.RootElement.TryGetProperty(nameof(DataConnection.ConnectionString), out _));
-        Assert.True(document.RootElement.TryGetProperty(nameof(DataConnection.EncryptedConnectionString), out _));
+        Assert.False(document.RootElement.TryGetProperty(nameof(DataConnection.EncryptedConnectionString), out _));
+        Assert.False(document.RootElement.TryGetProperty(nameof(DataConnection.ConnectionStringEncrypted), out _));
         Assert.DoesNotContain("Password=secret", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("secret-token", json, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("SecretRef", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Trait("Tier", "Fast")]
+    [SecurityTest]
+    [Fact]
+    public void Validate_MissingCredentials_ReturnsFalse()
+    {
+        var encryptedWithoutBlob = new DataConnection
+        {
+            Name = "analytics",
+            Host = "db.example.com",
+            Port = 5432,
+            DatabaseName = "analytics",
+            Username = "app",
+            IsEncrypted = true,
+            EncryptedConnectionString = [],
+            SslRequired = true,
+            SslMode = SslMode.Require
+        };
+
+        var externalWithoutSecret = new DataConnection
+        {
+            Name = "analytics",
+            Host = "db.example.com",
+            Port = 5432,
+            DatabaseName = "analytics",
+            Username = "app",
+            IsEncrypted = false,
+            SecretRef = null,
+            SecretType = null,
+            SslRequired = true,
+            SslMode = SslMode.Require
+        };
+
+        Assert.False(encryptedWithoutBlob.Validate());
+        Assert.False(externalWithoutSecret.Validate());
     }
 }

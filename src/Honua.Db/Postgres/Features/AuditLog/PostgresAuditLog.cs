@@ -64,7 +64,7 @@ internal sealed class PostgresAuditLog : IAuditLog
             var auditIds = await WriteChainedAsync([auditEvent], cancellationToken).ConfigureAwait(false);
             return auditIds[0];
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // Honour cooperative cancellation; do not log, the caller is shutting down.
             throw;
@@ -94,7 +94,7 @@ internal sealed class PostgresAuditLog : IAuditLog
             await WriteChainedAsync(auditEvents, cancellationToken).ConfigureAwait(false);
             return;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }

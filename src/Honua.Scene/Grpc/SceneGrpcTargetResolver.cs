@@ -121,6 +121,15 @@ internal static class SceneGrpcTargetResolver
         };
     }
 
+    public static bool HasExplicitPublicBaseUrl(IConfiguration? configuration)
+    {
+        var configuredRaw = GetFirstNonEmpty(
+            configuration?[PublicBaseUrlConfigKey],
+            configuration?[PublicBaseUrlEnvKey],
+            Environment.GetEnvironmentVariable(PublicBaseUrlEnvKey));
+        return NormalizeCredentialFreeHttpBaseUrl(configuredRaw) is not null;
+    }
+
     public static string? ResolveSafeHttpBaseUrl(HttpContext? httpContext, IConfiguration? configuration)
     {
         var configuredRaw = GetFirstNonEmpty(

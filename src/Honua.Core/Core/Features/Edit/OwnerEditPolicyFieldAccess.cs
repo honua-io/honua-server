@@ -247,7 +247,7 @@ public static class OwnerEditPolicyFieldAccess
                         updates.Add(Failure(reason, operation.Feature?.Id));
                         break;
                     case FeatureEditOperationKind.Delete:
-                        deletes.Add(Failure(reason, operation.ObjectId));
+                        deletes.Add(Failure(reason, operation.ObjectId ?? operation.Feature?.Id));
                         break;
                 }
             }
@@ -296,7 +296,7 @@ public static class OwnerEditPolicyFieldAccess
                     case FeatureEditOperationKind.Update when operation.Feature is { } updated:
                         ids.Add(updated.Id);
                         break;
-                    case FeatureEditOperationKind.Delete when operation.ObjectId is { } deleted:
+                    case FeatureEditOperationKind.Delete when (operation.ObjectId ?? operation.Feature?.Id) is { } deleted:
                         ids.Add(deleted);
                         break;
                 }
@@ -333,19 +333,13 @@ public static class OwnerEditPolicyFieldAccess
                 var denial = operation.Kind switch
                 {
                     FeatureEditOperationKind.Create => AuthorizeInsert(policy, principal),
-                    FeatureEditOperationKind.Update => AuthorizeExisting(
-                        policy,
-                        principal,
-                        owners,
-                        AttributeRuleEditEvent.Update,
-                        operation.Feature?.Id ?? 0,
-                        operation.Feature?.Attributes),
+                    FeatureEditOperationKind.Update => AuthorizeUpdate(policy, principal, (owners, operation.Feature)),
                     FeatureEditOperationKind.Delete => AuthorizeExisting(
                         policy,
                         principal,
                         owners,
                         AttributeRuleEditEvent.Delete,
-                        operation.ObjectId ?? 0,
+                        operation.ObjectId ?? operation.Feature?.Id ?? 0,
                         attributes: null),
                     _ => "Edit not permitted."
                 };
@@ -372,13 +366,7 @@ public static class OwnerEditPolicyFieldAccess
         {
             foreach (var feature in batch.Updates)
             {
-                var denial = AuthorizeExisting(
-                    policy,
-                    principal,
-                    owners,
-                    AttributeRuleEditEvent.Update,
-                    feature.Id,
-                    feature.Attributes);
+                var denial = AuthorizeUpdate(policy, principal, (owners, feature));
                 if (denial is not null)
                 {
                     return denial;
@@ -411,6 +399,40 @@ public static class OwnerEditPolicyFieldAccess
     {
         var decision = Decide(policy, AttributeRuleEditEvent.Insert, principal, snapshot: null);
         return decision.IsAllowed ? null : decision.Reason ?? "Edit not permitted.";
+    }
+
+    private static string? AuthorizeUpdate(
+        MetadataV2OwnerEditPolicy policy,
+        EditPrincipal principal,
+        (IReadOnlyDictionary<long, OwnerFieldSnapshot> Owners, Feature? Feature) target)
+    {
+        var (owners, feature) = target;
+        var denial = AuthorizeExisting(
+            policy,
+            principal,
+            owners,
+            AttributeRuleEditEvent.Update,
+            feature?.Id ?? 0,
+            feature?.Attributes);
+        if (denial is not null || principal.IsAdmin || feature is not { } value)
+        {
+            return denial;
+        }
+
+        var hasRemoval = ContainsOwnerField(value.ExplicitAttributeRemovals, policy.OwnerField);
+        if (!hasRemoval)
+        {
+            return null;
+        }
+
+        var storedOwner = owners.TryGetValue(value.Id, out var found) ? found.Owner : null;
+        return RejectsOwnerReassignment(
+            ownerFieldPresent: true,
+            replacesAllAttributes: false,
+            submittedOwner: null,
+            storedOwner: storedOwner)
+            ? OwnerReassignmentDeniedReason
+            : null;
     }
 
     private static string? AuthorizeExisting(
@@ -566,17 +588,53 @@ public static class OwnerEditPolicyFieldAccess
         string ownerField,
         IReadOnlyDictionary<long, OwnerFieldSnapshot> owners)
     {
-        if (TryGetOwner(feature.Attributes, ownerField, out _))
+        var updated = StripOwnerRemoval(feature, ownerField);
+        if (TryGetOwner(updated.Attributes, ownerField, out _))
+        {
+            return updated;
+        }
+
+        if (!owners.TryGetValue(updated.Id, out var snapshot) || !snapshot.Visible)
+        {
+            return updated;
+        }
+
+        return SetOwner(updated, ownerField, snapshot.Owner, replaceExisting: false);
+    }
+
+    private static Feature StripOwnerRemoval(Feature feature, string ownerField)
+    {
+        if (!ContainsOwnerField(feature.ExplicitAttributeRemovals, ownerField))
         {
             return feature;
         }
 
-        if (!owners.TryGetValue(feature.Id, out var snapshot) || !snapshot.Visible)
+        return feature with
         {
-            return feature;
+            ExplicitAttributeRemovals =
+            [
+                .. feature.ExplicitAttributeRemovals.Where(
+                    name => !name.Equals(ownerField, StringComparison.OrdinalIgnoreCase))
+            ]
+        };
+    }
+
+    private static bool ContainsOwnerField(ImmutableArray<string> fieldNames, string ownerField)
+    {
+        if (fieldNames.IsDefaultOrEmpty)
+        {
+            return false;
         }
 
-        return SetOwner(feature, ownerField, snapshot.Owner, replaceExisting: false);
+        foreach (var name in fieldNames)
+        {
+            if (name.Equals(ownerField, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static Feature SetOwner(Feature feature, string ownerField, object? owner, bool replaceExisting)

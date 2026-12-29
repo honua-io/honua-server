@@ -419,14 +419,17 @@ internal static class OpsObservabilityEndpoints
         return await UpdateAutonomySettingsAsync(request, context, store).ConfigureAwait(false);
     }
 
-    private static async Task<IResult> UpdateAutonomySettingsAsync(
+    internal static async Task<IResult> UpdateAutonomySettingsAsync(
         OpsAutonomySettingsUpdateRequest request,
         HttpContext context,
         IOpsAutonomyPolicyStore store)
     {
-        var change = new OpsAutonomySettingsChange(
-            new OpsAutonomySettings { KillSwitchEnabled = request.KillSwitchEnabled!.Value },
-            context.GetUserIdentity(), request.Reason);
+        var change = BuildAutonomyChange(request, context);
+        if (await EnforceConfigKillSwitchLockAsync(change, context).ConfigureAwait(false) is { } locked)
+        {
+            return locked;
+        }
+
         var writer = context.RequestServices.GetService<OpsAutonomySettingsWriter>();
         try
         {
@@ -435,6 +438,10 @@ internal static class OpsObservabilityEndpoints
                     context.RequestAborted).ConfigureAwait(false)
                 : await writer.SetAsync(change, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(MapSettings(settings), OpsObservabilityJsonContext.Default.OpsAutonomySettingsResponse);
+        }
+        catch (OpsAutonomyKillSwitchLockedException exception)
+        {
+            return ConflictProblem(exception.Message);
         }
         catch (NpgsqlException) when (writer is null)
         {
@@ -449,6 +456,41 @@ internal static class OpsObservabilityEndpoints
                 "The autonomy control update could not be completed. The stop may be partially applied; retry the requested setting.");
         }
     }
+
+    private static async Task<IResult?> EnforceConfigKillSwitchLockAsync(
+        OpsAutonomySettingsChange change,
+        HttpContext context)
+    {
+        if (change.Settings.KillSwitchEnabled || !change.ConfigKillSwitchEnabled)
+        {
+            return null;
+        }
+
+        if (context.RequestServices.GetService<IOpsWatchdogKillSwitch>() is { } watchdog)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await watchdog.SuspendAsync(timeout.Token).ConfigureAwait(false);
+        }
+
+        return ConflictProblem(
+            "The autonomy kill switch is locked on by deployment configuration and cannot be cleared via the API.");
+    }
+
+    private static IResult ConflictProblem(string detail)
+        => ProblemDetailsHelpers.CreateAdminProblem(
+            StatusCodes.Status409Conflict,
+            ProblemDetailsHelpers.GetTitle(StatusCodes.Status409Conflict),
+            detail);
+
+    private static OpsAutonomySettingsChange BuildAutonomyChange(
+        OpsAutonomySettingsUpdateRequest request,
+        HttpContext context) => new(
+            new OpsAutonomySettings { KillSwitchEnabled = request.KillSwitchEnabled!.Value },
+            context.GetUserIdentity(), request.Reason)
+        {
+            ConfigKillSwitchEnabled = context.RequestServices
+                .GetService<IOptionsMonitor<OpsAutonomyOptions>>()?.CurrentValue.KillSwitchEnabled == true
+        };
 
     private static IOpsAutonomyPolicyStore? ResolveAutonomyStore(HttpContext context)
         => context.RequestServices.GetService<IOpsAutonomyPolicyStore>();

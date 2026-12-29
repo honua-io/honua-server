@@ -462,6 +462,10 @@ internal static partial class FeatureStreamEndpoints
         {
             sessionManager.DisconnectSession(session.SessionId);
         }
+        catch (UnauthorizedAccessException)
+        {
+            sessionManager.RemoveSession(session.SessionId, FeatureStreamDisconnectReason.PolicyRevoked);
+        }
         catch (Exception ex) when (ex is WebSocketException or IOException or ObjectDisposedException)
         {
             FeatureStreamLog.WebSocketReceiveEnded(logger, ex, session.SessionId);
@@ -691,6 +695,10 @@ internal static partial class FeatureStreamEndpoints
         catch (FeatureStreamReplayWindowGapException)
         {
             sessionManager.DisconnectSession(session.SessionId);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            sessionManager.RemoveSession(session.SessionId, FeatureStreamDisconnectReason.PolicyRevoked);
         }
         catch (WebSocketException)
         {

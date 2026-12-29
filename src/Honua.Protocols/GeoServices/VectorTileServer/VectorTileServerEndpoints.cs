@@ -123,21 +123,23 @@ internal static partial class VectorTileServerEndpoints
                 return accessError;
             }
 
+            var servedPublications = await WithoutRefusedLayersAsync(
+                context, visiblePublications, cancellationToken).ConfigureAwait(false);
             var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
             var transformService = context.RequestServices.GetService<ICoordinateTransformService>()
                 ?? new WellKnownCoordinateTransformService();
             var response = await BuildMetadataResponseAsync(
                 service,
-                visiblePublications,
+                servedPublications,
                 limitsOptions.Tiles.MaxTileZoom,
                 transformService,
                 cancellationToken).ConfigureAwait(false);
             var generation = await TileGeneration.AdvertiseAsync(
-                context, GenerationTarget(snapshot, NameTileLayers(visiblePublications)), cancellationToken).ConfigureAwait(false);
+                context, GenerationTarget(snapshot, NameTileLayers(servedPublications)), cancellationToken).ConfigureAwait(false);
             response = response with { Tiles = [TileGeneration.Address(VectorTileServerMetadataResponse.RelativeTileTemplate, generation)] };
 
             stopwatch.Stop();
-            scope.SetSuccess(visiblePublications.Length);
+            scope.SetSuccess(servedPublications.Count);
             scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
 
             return Results.Json(response, VectorTileServerJsonContext.Default.VectorTileServerMetadataResponse, contentType: JsonContentType);

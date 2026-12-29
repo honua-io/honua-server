@@ -21,7 +21,7 @@ public static class WorkflowDefinitionValidator
             failures.Add("Workflow name is required.");
         }
 
-        if (definition.Steps.Count == 0)
+        if (definition.Steps is null || definition.Steps.Count == 0)
         {
             failures.Add("Workflow must contain at least one step.");
             return failures;
@@ -30,96 +30,20 @@ public static class WorkflowDefinitionValidator
         var stepIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var step in definition.Steps)
         {
-            if (string.IsNullOrWhiteSpace(step.StepId))
-            {
-                failures.Add("Every step must declare a non-empty step identifier.");
-                continue;
-            }
-
-            if (!stepIds.Add(step.StepId))
-            {
-                failures.Add($"Duplicate step identifier '{step.StepId}'.");
-            }
-
-            if (step.Plan is null)
-            {
-                failures.Add($"Step '{step.StepId}' must declare a canonical analysis plan.");
-            }
-            else
-            {
-                if (string.IsNullOrWhiteSpace(step.Plan.PlanId))
-                {
-                    failures.Add($"Step '{step.StepId}' plan must declare a plan identifier.");
-                }
-
-                if (step.Plan.Steps.Count == 0)
-                {
-                    failures.Add($"Step '{step.StepId}' plan must contain at least one analysis step.");
-                }
-            }
-
-            failures.AddRange(WorkflowStepExecutionValidator.Validate(step)
-                .Values.Select(message => $"Step '{step.StepId}' {message}"));
-
-            if (!string.IsNullOrWhiteSpace(step.StepId) &&
-                step.StepId.Contains(WorkflowDefinitionExpander.IterationSeparator, StringComparison.Ordinal))
-            {
-                failures.Add($"Step '{step.StepId}' identifier must not contain the reserved iteration separator '{WorkflowDefinitionExpander.IterationSeparator}'.");
-            }
+            ValidateStepDefinition(step, stepIds, failures);
         }
 
         var forEachStepIds = new HashSet<string>(
             definition.Steps
-                .Where(s => s.ForEach is not null && !string.IsNullOrWhiteSpace(s.StepId))
+                .Where(s => s is { ForEach: not null } && !string.IsNullOrWhiteSpace(s.StepId))
                 .Select(s => s.StepId),
             StringComparer.Ordinal);
 
         foreach (var step in definition.Steps)
         {
-            foreach (var dependency in step.DependsOn)
+            if (step is not null)
             {
-                if (!stepIds.Contains(dependency))
-                {
-                    failures.Add($"Step '{step.StepId}' depends on unknown step '{dependency}'.");
-                }
-            }
-
-            foreach (var binding in step.InputBindings)
-            {
-                if (string.IsNullOrWhiteSpace(binding.SourceStepId) ||
-                    !stepIds.Contains(binding.SourceStepId))
-                {
-                    failures.Add($"Step '{step.StepId}' binding references unknown source step '{binding.SourceStepId}'.");
-                }
-                else if (!step.DependsOn.Contains(binding.SourceStepId, StringComparer.Ordinal))
-                {
-                    failures.Add($"Step '{step.StepId}' binding references source step '{binding.SourceStepId}' which is not declared in DependsOn. Binding sources must be explicit dependencies so execution ordering and cycle detection cover all data edges.");
-                }
-                else if (step.FailureDependsOn.Contains(binding.SourceStepId, StringComparer.Ordinal))
-                {
-                    failures.Add($"Step '{step.StepId}' cannot bind artifacts from failure dependency '{binding.SourceStepId}'.");
-                }
-                else if (forEachStepIds.Contains(binding.SourceStepId))
-                {
-                    failures.Add($"Step '{step.StepId}' binding may not read from ForEach step '{binding.SourceStepId}'; binding from an iteration's aggregate output is not supported.");
-                }
-
-                if (string.IsNullOrWhiteSpace(binding.TargetInputKey))
-                {
-                    failures.Add($"Step '{step.StepId}' binding is missing a target input key.");
-                }
-
-                if (string.IsNullOrWhiteSpace(binding.SourceArtifactSelector))
-                {
-                    failures.Add($"Step '{step.StepId}' binding is missing an artifact selector.");
-                }
-            }
-
-            failures.AddRange(WorkflowStepExecutionValidator.ValidateReferences(step, step.DependsOn, (stepIds, forEachStepIds))
-                .Values.Select(message => $"Step '{step.StepId}' {message}"));
-            if (step.FailureDependsOn.Any(source => !step.DependsOn.Contains(source, StringComparer.Ordinal)))
-            {
-                failures.Add($"Step '{step.StepId}' failure dependencies must be declared in DependsOn.");
+                ValidateStepLinks(step, (stepIds, forEachStepIds), failures);
             }
         }
 
@@ -266,5 +190,124 @@ public static class WorkflowDefinitionValidator
         }
 
         return false;
+    }
+
+    private static void ValidateStepDefinition(
+        WorkflowStepDefinition? step,
+        HashSet<string> stepIds,
+        List<string> failures)
+    {
+        if (step is null)
+        {
+            failures.Add("Every step must be non-null.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(step.StepId))
+        {
+            failures.Add("Every step must declare a non-empty step identifier.");
+            return;
+        }
+
+        if (!stepIds.Add(step.StepId))
+        {
+            failures.Add($"Duplicate step identifier '{step.StepId}'.");
+        }
+
+        ValidateStepPlan(step, failures);
+        failures.AddRange(WorkflowStepExecutionValidator.Validate(step)
+            .Values.Select(message => $"Step '{step.StepId}' {message}"));
+
+        if (step.StepId.Contains(WorkflowDefinitionExpander.IterationSeparator, StringComparison.Ordinal))
+        {
+            failures.Add($"Step '{step.StepId}' identifier must not contain the reserved iteration separator '{WorkflowDefinitionExpander.IterationSeparator}'.");
+        }
+    }
+
+    private static void ValidateStepPlan(WorkflowStepDefinition step, List<string> failures)
+    {
+        if (step.Plan is null)
+        {
+            failures.Add($"Step '{step.StepId}' must declare a canonical analysis plan.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(step.Plan.PlanId))
+        {
+            failures.Add($"Step '{step.StepId}' plan must declare a plan identifier.");
+        }
+
+        if (step.Plan.Steps.Count == 0)
+        {
+            failures.Add($"Step '{step.StepId}' plan must contain at least one analysis step.");
+        }
+    }
+
+    private static void ValidateStepLinks(
+        WorkflowStepDefinition step,
+        (HashSet<string> StepIds, HashSet<string> ForEachStepIds) context,
+        List<string> failures)
+    {
+        var dependsOn = step.DependsOn ?? [];
+        var failureDependsOn = step.FailureDependsOn ?? [];
+        foreach (var dependency in dependsOn)
+        {
+            if (dependency is null || !context.StepIds.Contains(dependency))
+            {
+                failures.Add($"Step '{step.StepId}' depends on unknown step '{dependency}'.");
+            }
+        }
+
+        foreach (var binding in step.InputBindings ?? [])
+        {
+            ValidateInputBinding((step, binding), (dependsOn, failureDependsOn, context.StepIds, context.ForEachStepIds), failures);
+        }
+
+        failures.AddRange(WorkflowStepExecutionValidator.ValidateReferences(step, dependsOn, context)
+            .Values.Select(message => $"Step '{step.StepId}' {message}"));
+        if (failureDependsOn.Any(source => source is null || !dependsOn.Contains(source, StringComparer.Ordinal)))
+        {
+            failures.Add($"Step '{step.StepId}' failure dependencies must be declared in DependsOn.");
+        }
+    }
+
+    private static void ValidateInputBinding(
+        (WorkflowStepDefinition Step, StepInputBinding? Binding) pair,
+        (IReadOnlyList<string> DependsOn, IReadOnlyList<string> FailureDependsOn, HashSet<string> StepIds, HashSet<string> ForEachStepIds) context,
+        List<string> failures)
+    {
+        var (step, binding) = pair;
+        if (binding is null)
+        {
+            failures.Add($"Step '{step.StepId}' contains a null input binding.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(binding.SourceStepId) || !context.StepIds.Contains(binding.SourceStepId))
+        {
+            failures.Add($"Step '{step.StepId}' binding references unknown source step '{binding.SourceStepId}'.");
+        }
+        else if (!context.DependsOn.Contains(binding.SourceStepId, StringComparer.Ordinal))
+        {
+            failures.Add($"Step '{step.StepId}' binding references source step '{binding.SourceStepId}' which is not declared in DependsOn. Binding sources must be explicit dependencies so execution ordering and cycle detection cover all data edges.");
+        }
+        else if (context.FailureDependsOn.Contains(binding.SourceStepId, StringComparer.Ordinal))
+        {
+            failures.Add($"Step '{step.StepId}' cannot bind artifacts from failure dependency '{binding.SourceStepId}'.");
+        }
+        else if (context.ForEachStepIds.Contains(binding.SourceStepId))
+        {
+            failures.Add($"Step '{step.StepId}' binding may not read from ForEach step '{binding.SourceStepId}'; binding from an iteration's aggregate output is not supported.");
+        }
+
+        if (string.IsNullOrWhiteSpace(binding.TargetInputKey))
+        {
+            failures.Add($"Step '{step.StepId}' binding is missing a target input key.");
+        }
+
+        if (string.IsNullOrWhiteSpace(binding.SourceArtifactSelector))
+        {
+            failures.Add($"Step '{step.StepId}' binding is missing an artifact selector.");
+        }
     }
 }

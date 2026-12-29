@@ -3,11 +3,65 @@
 
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Abstractions;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Migration;
 
 internal sealed partial class PostgresMigrationCatalogWriter
 {
+    private const string CompositeRelationshipConflictMessage =
+        "The existing SQL relationship does not match the reviewed composite mapping. " +
+        "Related layer, role, name, and join fields must agree before this mapping can be accepted.";
+
+    internal enum ExistingRelationshipCheck
+    {
+        Absent,
+        Matches,
+        Conflicts,
+    }
+
+    internal static bool ExistingRelationshipRowMatches(
+        (int RelatedLayerId, string Role, string OriginKey, string DestinationKey, string Name) existing,
+        MigrationRelationshipApplyRequest request)
+    {
+        var relationshipId = ResolveRelationshipId(request);
+        var expectedName = string.IsNullOrWhiteSpace(request.Name)
+            ? $"rel-{relationshipId.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+            : request.Name!;
+        return existing.RelatedLayerId == request.RelatedLayerId
+            && string.Equals(NormalizeRelationshipRole(existing.Role),
+                NormalizeRelationshipRole(request.Role), StringComparison.Ordinal)
+            && string.Equals(existing.OriginKey, request.OriginKeyField, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(existing.DestinationKey, request.DestinationKeyField, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(existing.Name, expectedName, StringComparison.Ordinal);
+    }
+
+    private static async Task<ExistingRelationshipCheck> InspectExistingRelationshipAsync(
+        NpgsqlConnection connection,
+        MigrationRelationshipApplyRequest request,
+        CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT related_layer_id, relationship_type, origin_foreign_key, destination_foreign_key, name
+            FROM honua.relationships
+            WHERE layer_id = @layerId AND relationship_id = @relationshipId;
+            """;
+        var relationshipId = ResolveRelationshipId(request);
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@layerId", request.OriginLayerId);
+        command.Parameters.AddWithValue("@relationshipId", relationshipId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return ExistingRelationshipCheck.Absent;
+        }
+
+        var row = (reader.GetInt32(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4));
+        return ExistingRelationshipRowMatches(row, request)
+            ? ExistingRelationshipCheck.Matches
+            : ExistingRelationshipCheck.Conflicts;
+    }
+
     private static bool RetainsCompositeOwnership(
         (MetadataV2Relationship Existing, MigrationRelationshipApplyRequest Request) pair,
         ServiceRelationshipIdAllocator.RelationshipAllocationRequest allocation,

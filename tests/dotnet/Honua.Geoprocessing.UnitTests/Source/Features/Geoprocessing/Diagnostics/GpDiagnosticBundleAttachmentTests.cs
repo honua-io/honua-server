@@ -343,6 +343,52 @@ public sealed class GpDiagnosticBundleAttachmentTests
             ]
         };
 
+    [Fact]
+    public void RedactContent_BomPrefixedJson_RedactsSensitiveKeys()
+    {
+        var bomJson = Encoding.UTF8.GetPreamble()
+            .Concat(Encoding.UTF8.GetBytes("""{"password":"top-secret-password","ok":true}"""))
+            .ToArray();
+
+        var (redacted, applied) = GpDiagnosticRedactor.RedactContent(bomJson);
+
+        applied.Should().BeTrue();
+        Encoding.UTF8.GetString(redacted).Should().NotContain("top-secret-password");
+        Encoding.UTF8.GetString(redacted).Should().Contain("[REDACTED]");
+    }
+
+    [Fact]
+    public void RedactProse_SingleTokenPatUrl_IsRedacted()
+    {
+        var redacted = GpDiagnosticRedactor.RedactProse("clone https://ghp_secretTokenValue@github.com/org/repo.git");
+
+        redacted.Should().NotContain("ghp_secretTokenValue");
+        redacted.Should().Contain("[REDACTED_CONNECTION]");
+    }
+
+    [Fact]
+    public void WithEvidence_SensitiveAttributeEndingInEquals_IsFullyRedacted()
+    {
+        var draft = CleanDraft() with
+        {
+            Events =
+            [
+                new GpDiagnosticEventDraft
+                {
+                    Timestamp = new DateTimeOffset(2026, 10, 27, 18, 0, 0, TimeSpan.Zero),
+                    Level = "error",
+                    Message = "auth failed",
+                    Attributes = [new GpDiagnosticAttributeDraft { Name = "api_token", Value = "c2VjcmV0dmFsdWU=" }]
+                }
+            ]
+        };
+
+        var document = GpDiagnosticBundleDocument.Parse(MinimalBundle).WithEvidence(draft, export: null);
+        var json = document.ToJson();
+
+        json.Should().NotContain("c2VjcmV0dmFsdWU=");
+    }
+
     private static void AssertSecretsAbsent(string json)
     {
         json.Should().NotContain(Secret);

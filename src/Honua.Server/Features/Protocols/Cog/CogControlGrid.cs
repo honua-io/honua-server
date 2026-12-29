@@ -88,6 +88,14 @@ internal sealed record CogControlGridCell
 
     public (double X, double Y) Interpolate(double x, double y)
     {
+        if (!(Bounds.MaxX > Bounds.MinX)
+            || !(Bounds.MaxY > Bounds.MinY)
+            || !double.IsFinite(x)
+            || !double.IsFinite(y))
+        {
+            return (double.NaN, double.NaN);
+        }
+
         const int max = 16;
         var u = Math.Clamp((x - Bounds.MinX) / (Bounds.MaxX - Bounds.MinX), 0.0, 1.0) * max;
         var v = Math.Clamp((Bounds.MaxY - y) / (Bounds.MaxY - Bounds.MinY), 0.0, 1.0) * max;
@@ -112,6 +120,11 @@ internal sealed record CogControlGridCell
         var centerY = 0.5 * (Bounds.MinY + Bounds.MaxY);
         var stepX = Math.Min(outputPixelSizeX, 0.25 * (Bounds.MaxX - Bounds.MinX));
         var stepY = Math.Min(outputPixelSizeY, 0.25 * (Bounds.MaxY - Bounds.MinY));
+        if (!(stepX > 0.0) || !(stepY > 0.0) || !double.IsFinite(stepX) || !double.IsFinite(stepY))
+        {
+            return double.NaN;
+        }
+
         var center = Interpolate(centerX, centerY);
         var right = Interpolate(centerX + stepX, centerY);
         var below = Interpolate(centerX, centerY - stepY);

@@ -123,7 +123,9 @@ internal static class ImageServerMultidimensionalDefinition
         var parsed = new List<double>(valuesElement.GetArrayLength());
         foreach (var value in valuesElement.EnumerateArray())
         {
-            if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var numeric))
+            if (value.ValueKind == JsonValueKind.Number &&
+                value.TryGetDouble(out var numeric) &&
+                double.IsFinite(numeric))
             {
                 parsed.Add(numeric);
                 continue;

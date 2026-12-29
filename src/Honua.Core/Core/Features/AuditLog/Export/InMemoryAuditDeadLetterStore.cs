@@ -16,11 +16,53 @@ public sealed record DeadLetteredAuditBatch
     public required DateTimeOffset FailedAt { get; init; }
 }
 
-// A failed forward must not drop events; the full batch is kept so an operator can replay it.
+// A failed forward must not drop events; recent batches are kept within bounded limits so an operator can replay them.
 public sealed class InMemoryAuditDeadLetterStore
 {
+    public const int DefaultMaxBatches = 1_000;
+
+    public const int DefaultMaxEvents = 50_000;
+
     private readonly object _gate = new();
-    private readonly List<DeadLetteredAuditBatch> _batches = [];
+    private readonly Queue<DeadLetteredAuditBatch> _batches = new();
+    private readonly int _maxBatches;
+    private readonly int _maxEvents;
+    private long _eventCount;
+    private long _droppedBatchCount;
+    private long _droppedEventCount;
+
+    public InMemoryAuditDeadLetterStore()
+        : this(DefaultMaxBatches, DefaultMaxEvents)
+    {
+    }
+
+    public InMemoryAuditDeadLetterStore(int maxBatches, int maxEvents)
+    {
+        _maxBatches = maxBatches > 0 ? maxBatches : DefaultMaxBatches;
+        _maxEvents = maxEvents > 0 ? maxEvents : DefaultMaxEvents;
+    }
+
+    public long DroppedBatchCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _droppedBatchCount;
+            }
+        }
+    }
+
+    public long DroppedEventCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _droppedEventCount;
+            }
+        }
+    }
 
     public Task StoreAsync(IReadOnlyList<AuditEvent> events, string sinkType, string error, CancellationToken ct)
     {
@@ -37,7 +79,15 @@ public sealed class InMemoryAuditDeadLetterStore
 
         lock (_gate)
         {
-            _batches.Add(batch);
+            _batches.Enqueue(batch);
+            _eventCount += batch.Events.Count;
+            while (_batches.Count > _maxBatches || _eventCount > _maxEvents)
+            {
+                var dropped = _batches.Dequeue();
+                _eventCount -= dropped.Events.Count;
+                _droppedBatchCount++;
+                _droppedEventCount += dropped.Events.Count;
+            }
         }
 
         return Task.CompletedTask;

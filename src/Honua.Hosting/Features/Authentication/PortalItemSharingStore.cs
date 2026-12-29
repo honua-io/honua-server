@@ -109,27 +109,29 @@ internal sealed class InMemoryPortalItemSharingStore : IPortalItemSharingStore
         ArgumentException.ThrowIfNullOrWhiteSpace(itemId);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!_shares.TryGetValue(itemId, out var existing))
+        var remove = NormalizeGroups(request.GroupIds);
+        while (_shares.TryGetValue(itemId, out var existing))
         {
-            return Task.FromResult(PortalItemShareState.None);
+            var groups = existing.GroupIds
+                .Where(g => !remove.Contains(g, StringComparer.OrdinalIgnoreCase))
+                .ToList();
+
+            var updated = existing with
+            {
+                // Revoking everyone also revokes org when org was only implied by everyone;
+                // an explicit org share is preserved unless org is unshared too.
+                Everyone = existing.Everyone && !request.Everyone,
+                Org = existing.Org && !request.Org && !request.Everyone,
+                GroupIds = groups.AsReadOnly(),
+            };
+
+            if (_shares.TryUpdate(itemId, updated, existing))
+            {
+                return Task.FromResult(updated);
+            }
         }
 
-        var remove = NormalizeGroups(request.GroupIds);
-        var groups = existing.GroupIds
-            .Where(g => !remove.Contains(g, StringComparer.OrdinalIgnoreCase))
-            .ToList();
-
-        var updated = existing with
-        {
-            // Revoking everyone also revokes org when org was only implied by everyone;
-            // an explicit org share is preserved unless org is unshared too.
-            Everyone = existing.Everyone && !request.Everyone,
-            Org = existing.Org && !request.Org && !request.Everyone,
-            GroupIds = groups.AsReadOnly(),
-        };
-
-        _shares[itemId] = updated;
-        return Task.FromResult(updated);
+        return Task.FromResult(PortalItemShareState.None);
     }
 
     public bool IsVisibleTo(PortalItemShareState state, bool isAuthenticated, IReadOnlyCollection<string> memberGroupIds)

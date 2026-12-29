@@ -345,6 +345,11 @@ internal static partial class FeatureStreamEndpoints
                     linkedCts.Token).ConfigureAwait(false);
                 return;
             }
+            catch (UnauthorizedAccessException)
+            {
+                sessionManager.RemoveSession(session.SessionId, FeatureStreamDisconnectReason.PolicyRevoked);
+                return;
+            }
             catch (IOException)
             {
                 return; // Client disconnected during replay.
@@ -613,6 +618,10 @@ internal static partial class FeatureStreamEndpoints
             await RecoverSseReplayGapAsync(
                 new SseReplayRecovery(deps, logger, context) { Session = session, Filter = subscriptionFilter, Mode = mode },
                 linkedCts.Token).ConfigureAwait(false);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            sessionManager.RemoveSession(session.SessionId, FeatureStreamDisconnectReason.PolicyRevoked);
         }
         catch (IOException)
         {

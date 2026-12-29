@@ -34,7 +34,8 @@ public static class SpatialReferenceExtensions
 
         const string epsgUriPrefix = "http://www.opengis.net/def/crs/EPSG/0/";
         if (normalized.StartsWith(epsgUriPrefix, StringComparison.Ordinal) &&
-            int.TryParse(normalized.AsSpan(epsgUriPrefix.Length), out var epsgCode))
+            int.TryParse(normalized.AsSpan(epsgUriPrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var epsgCode) &&
+            epsgCode > 0)
         {
             return SpatialReference.Create(epsgCode);
         }

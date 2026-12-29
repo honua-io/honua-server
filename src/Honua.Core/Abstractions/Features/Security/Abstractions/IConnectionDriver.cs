@@ -49,7 +49,11 @@ public sealed record ConnectionTarget(
     string Database,
     string Username,
     string Password,
-    SslMode SslMode);
+    SslMode SslMode)
+{
+    public override string ToString()
+        => $"ConnectionTarget {{ Host = {Host}, Port = {Port}, Database = {Database}, Username = {Username}, Password = [REDACTED], SslMode = {SslMode} }}";
+}
 
 public interface IConnectionDriverRegistry
 {

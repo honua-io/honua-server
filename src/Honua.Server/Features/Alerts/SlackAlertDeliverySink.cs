@@ -155,15 +155,15 @@ internal sealed partial class SlackAlertDeliverySink : IAlertDeliverySink
         string color)
     {
         var text = new StringBuilder();
-        text.Append("*Severity:* ").Append(alertEvent.Severity).Append("\n*Source:* ").Append(ops.Source);
+        text.Append("*Severity:* ").Append(alertEvent.Severity).Append("\n*Source:* ").Append(EscapeMrkdwn(ops.Source));
         AppendOpsDetails(text, ops);
 
-        var titlePrefix = string.IsNullOrWhiteSpace(ops.InstallName) ? string.Empty : $"{ops.InstallName} - ";
+        var titlePrefix = string.IsNullOrWhiteSpace(ops.InstallName) ? string.Empty : $"{EscapeMrkdwn(ops.InstallName)} - ";
         return new SlackAlertAttachment
         {
             Color = color,
             Fallback = OpsNotificationPresentation.Subject(ops),
-            Title = $"{OpsNotificationPresentation.SeverityEmoji(alertEvent.Severity)} {titlePrefix}{ops.Title}",
+            Title = $"{OpsNotificationPresentation.SeverityEmoji(alertEvent.Severity)} {titlePrefix}{EscapeMrkdwn(ops.Title)}",
             Text = text.ToString(),
             Footer = "Honua Ops",
             Timestamp = alertEvent.OccurredAt.ToUnixTimeSeconds()
@@ -174,7 +174,7 @@ internal sealed partial class SlackAlertDeliverySink : IAlertDeliverySink
     {
         if (!string.IsNullOrWhiteSpace(ops.InstallName))
         {
-            text.Append("\n*Instance:* ").Append(ops.InstallName);
+            text.Append("\n*Instance:* ").Append(EscapeMrkdwn(ops.InstallName));
         }
 
         if (ops.OpenSince is { } openSince)
@@ -184,24 +184,24 @@ internal sealed partial class SlackAlertDeliverySink : IAlertDeliverySink
 
         if (!string.IsNullOrWhiteSpace(ops.Body))
         {
-            text.Append('\n').Append(ops.Body);
+            text.Append('\n').Append(EscapeMrkdwn(ops.Body));
         }
 
         if (!string.IsNullOrWhiteSpace(ops.WhatToDo))
         {
-            text.Append("\n*What to do:* ").Append(ops.WhatToDo);
+            text.Append("\n*What to do:* ").Append(EscapeMrkdwn(ops.WhatToDo));
         }
 
         AppendOpsConsoleLine(text, ops);
         if (!string.IsNullOrWhiteSpace(ops.ReminderGuidance))
         {
-            text.Append("\n*Reminders:* ").Append(ops.ReminderGuidance);
+            text.Append("\n*Reminders:* ").Append(EscapeMrkdwn(ops.ReminderGuidance));
         }
 
         var attributes = OpsNotificationPresentation.FormatAttributes(ops.Attributes, "\n");
         if (attributes.Length > 0)
         {
-            text.Append('\n').Append(attributes);
+            text.Append('\n').Append(EscapeMrkdwn(attributes));
         }
     }
 
@@ -209,13 +209,19 @@ internal sealed partial class SlackAlertDeliverySink : IAlertDeliverySink
     {
         if (!string.IsNullOrWhiteSpace(ops.ConsoleUrl))
         {
-            text.Append("\n*Open ").Append(ops.ConsolePage ?? "the Honua Console").Append(":* <").Append(ops.ConsoleUrl).Append('>');
+            text.Append("\n*Open ").Append(EscapeMrkdwn(ops.ConsolePage ?? "the Honua Console")).Append(":* <").Append(ops.ConsoleUrl).Append('>');
         }
         else if (!string.IsNullOrWhiteSpace(ops.ConsolePage))
         {
-            text.Append("\n*Where to look:* sign in to the Honua Console and open ").Append(ops.ConsolePage).Append('.');
+            text.Append("\n*Where to look:* sign in to the Honua Console and open ").Append(EscapeMrkdwn(ops.ConsolePage)).Append('.');
         }
     }
+
+    private static string EscapeMrkdwn(string value)
+        => value
+            .Replace("&", "&amp;", StringComparison.Ordinal)
+            .Replace("<", "&lt;", StringComparison.Ordinal)
+            .Replace(">", "&gt;", StringComparison.Ordinal);
 
     [LoggerMessage(EventId = 9442, Level = LogLevel.Warning, Message = "Slack alert delivery failed for event {DedupeKey}.")]
     private static partial void LogDeliveryFailed(ILogger logger, string dedupeKey, Exception exception);

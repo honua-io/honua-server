@@ -9,6 +9,8 @@ namespace Honua.Infrastructure.Licensing;
 internal sealed partial class FileBackedLicenseService
 {
     private LicenseSnapshot? _lastVerifiedSignedSnapshot;
+    private DateTimeOffset? _lastVerifiedUtc;
+    private long? _lastVerifiedTimestamp;
 
     internal LicenseOptions CurrentOptions => _optionsMonitor?.CurrentValue ?? _options.Value;
 
@@ -53,16 +55,16 @@ internal sealed partial class FileBackedLicenseService
 
         var options = CurrentOptions;
         var graceWindow = options.GetEffectiveGraceWindow();
-        var now = _timeProvider.GetUtcNow();
+        var (effectiveNow, _) = EvaluateMonotonicNowLocked(_timeProvider.GetUtcNow());
         if (graceWindow <= TimeSpan.Zero ||
             options.IsLicenseRevoked(_lastVerifiedSignedSnapshot.LicenseId) ||
-            IsSignedLicenseExpired(_lastVerifiedSignedSnapshot, now))
+            IsSignedLicenseExpired(_lastVerifiedSignedSnapshot, effectiveNow))
         {
             return new GraceFaultOutcome(GraceFaultDisposition.NotEligible, null);
         }
 
-        var transition = new GraceTransition(reason, ResolveGraceDeadlineLocked(graceWindow, now), now);
-        return now >= transition.Deadline
+        var transition = new GraceTransition(reason, ResolveGraceDeadlineLocked(graceWindow, effectiveNow), effectiveNow);
+        return effectiveNow >= transition.Deadline
             ? ExpireGraceOnFaultLocked(transition)
             : EnterOrMaintainGraceLocked(transition);
     }
@@ -202,6 +204,65 @@ internal sealed partial class FileBackedLicenseService
         };
     }
 
+    private static readonly TimeSpan ClockJitterTolerance = TimeSpan.FromSeconds(5);
+
+    private (DateTimeOffset EffectiveNow, TimeSpan BackwardSkew) EvaluateMonotonicNowLocked(DateTimeOffset wallNow)
+    {
+        if (_lastVerifiedUtc is not { } anchorUtc || _lastVerifiedTimestamp is not { } anchorTimestamp)
+        {
+            return (wallNow, TimeSpan.Zero);
+        }
+
+        var elapsed = _timeProvider.GetElapsedTime(anchorTimestamp);
+        if (elapsed < TimeSpan.Zero)
+        {
+            elapsed = TimeSpan.Zero;
+        }
+
+        var minimumNow = anchorUtc + elapsed;
+        if (wallNow >= minimumNow)
+        {
+            return (wallNow, TimeSpan.Zero);
+        }
+
+        var backwardSkew = minimumNow - wallNow;
+        return wallNow >= anchorUtc && backwardSkew <= ClockJitterTolerance
+            ? (wallNow, TimeSpan.Zero)
+            : (minimumNow, backwardSkew);
+    }
+
+    private static TimeSpan ResolveClockRollbackHardLimit(LicenseOptions options)
+    {
+        var minorTolerance = options.GetMinorClockSkewGraceTolerance();
+        return minorTolerance > IssuedAtClockSkew ? minorTolerance : IssuedAtClockSkew;
+    }
+
+    private SnapshotTransitionResult ApplyClockRollbackFaultLocked(LicenseSnapshot current)
+    {
+        var malformed = CreateSnapshot(
+            current.Edition,
+            isValid: false,
+            LicenseValidationState.Malformed,
+            NextSnapshotVersion(),
+            new SignedLicensePayload
+            {
+                LicenseId = current.LicenseId,
+                LicensedTo = current.LicensedTo,
+                IssuedAt = current.IssuedAt,
+                ExpiresAt = current.ExpiresAt,
+            },
+            current.KeyId) with
+        {
+            LastVerifiedAt = current.LastVerifiedAt,
+        };
+        _snapshot = malformed;
+        _lastVerifiedSignedSnapshot = null;
+        var cancellationToCancel = ScheduleOperationCancellationLocked();
+        _expiryTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        LicenseRuntimeLog.LicenseMalformed(_logger, "clock-rollback");
+        return new SnapshotTransitionResult(malformed, null, cancellationToCancel);
+    }
+
     private LicenseAlertEvent? RecordVerifiedOrFailedStateLocked(
         LicenseSnapshot previous,
         LicenseSnapshot current,
@@ -210,6 +271,9 @@ internal sealed partial class FileBackedLicenseService
         if (current.IsValid && !current.InGracePeriod && current.KeyId is not null)
         {
             _lastVerifiedSignedSnapshot = current;
+            var (effectiveNow, _) = EvaluateMonotonicNowLocked(now);
+            _lastVerifiedUtc = effectiveNow;
+            _lastVerifiedTimestamp = _timeProvider.GetTimestamp();
         }
         else if (!current.IsValid)
         {

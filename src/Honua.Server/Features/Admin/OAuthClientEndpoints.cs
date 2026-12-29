@@ -254,7 +254,7 @@ internal static partial class OAuthClientEndpoints
 
         if (request.RedirectUris is not null && request.RedirectUris.Any(uri => !IsValidRedirectUri(uri)))
         {
-            validationMessage = "Validation failed: redirectUris must be absolute HTTP(S) URIs without control characters or fragments";
+            validationMessage = "Validation failed: redirectUris must be absolute HTTPS URIs (or HTTP on loopback) without control characters or fragments";
             return false;
         }
 
@@ -295,7 +295,7 @@ internal static partial class OAuthClientEndpoints
         return null;
     }
 
-    private static bool IsValidRedirectUri(string? value)
+    internal static bool IsValidRedirectUri(string? value)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Any(char.IsControl))
         {
@@ -307,7 +307,9 @@ internal static partial class OAuthClientEndpoints
             return false;
         }
 
-        return (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
+        var schemeAllowed = uri.Scheme == Uri.UriSchemeHttps
+            || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback);
+        return schemeAllowed
             && string.IsNullOrEmpty(uri.Fragment)
             && string.IsNullOrEmpty(uri.UserInfo);
     }

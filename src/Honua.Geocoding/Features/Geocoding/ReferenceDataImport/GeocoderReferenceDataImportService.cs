@@ -558,6 +558,35 @@ internal sealed partial class GeocoderReferenceDataImportService(
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+        await EnsureSearchTextTrigramIndexAsync((connection, transaction), (qualifiedTable, table), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task EnsureSearchTextTrigramIndexAsync(
+        (NpgsqlConnection Connection, NpgsqlTransaction Transaction) db,
+        (string QualifiedTable, string Table) target,
+        CancellationToken cancellationToken)
+    {
+        await using var probe = new NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm')",
+            db.Connection,
+            db.Transaction);
+        if (await probe.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
+        {
+            return;
+        }
+
+        // Keep the full index name within PostgreSQL's 63-byte NAMEDATALEN-1 limit.
+        const string suffix = "_search_text_trgm";
+        var trgmIndexName = "ix_" + (target.Table.Length > 34
+            ? target.Table[..34] + "_" + StableSuffix(target.Table)
+            : target.Table) + suffix;
+        var createIndexSql =
+            $"CREATE INDEX IF NOT EXISTS {SqlIdentifier.QuoteIdentifier(trgmIndexName)} " +
+            $"ON {target.QualifiedTable} USING gin (search_text gin_trgm_ops);";
+        await using var createIndex = new NpgsqlCommand(createIndexSql, db.Connection, db.Transaction);
+        _ = await createIndex.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<int> FlushBatchAsync(

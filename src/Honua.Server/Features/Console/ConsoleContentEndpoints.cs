@@ -19,6 +19,8 @@ internal static class ConsoleContentEndpoints
 
     // The page size is capped so an admin request cannot take an unbounded page.
     private const int MaxListLimit = 1_000;
+    private const int MaxTagCount = 50;
+    private const int MaxTagLength = 128;
 
     internal sealed class ConsoleContentEndpointsLog;
 
@@ -288,6 +290,11 @@ internal static class ConsoleContentEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure(provenanceError));
             }
 
+            if (ValidateTagsError(request.Tags) is { } tagsError)
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(tagsError));
+            }
+
             var item = ConsoleContentMapper.FromCreateRequest(request, context.User);
             var stored = await store.CreateAsync(item, context.RequestAborted).ConfigureAwait(false);
             var withActions = await ConsoleContentMapper.WithComputedActionsAsync(stored, evaluator, context.User, context.RequestAborted).ConfigureAwait(false);
@@ -413,6 +420,11 @@ internal static class ConsoleContentEndpoints
                     $"visibility '{(int)request.Visibility.Value}' is not a defined Console visibility scope."));
             }
 
+            if (ValidateTagsError(request.Tags) is { } tagsError)
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(tagsError));
+            }
+
             var stored = await store.GetAsync(id, context.RequestAborted).ConfigureAwait(false);
             if (stored is null)
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Console content item not found."));
@@ -494,7 +506,46 @@ internal static class ConsoleContentEndpoints
             return teamScopeError;
         }
 
+        if (ValidateTagsError(request.Tags) is { } tagsError)
+        {
+            return tagsError;
+        }
+
         return TryValidateProvenance(request.Provenance, out var provenanceError) ? null : provenanceError;
+    }
+
+    internal static string? ValidateTagsError(IReadOnlyList<string>? tags)
+    {
+        if (tags is null || tags.Count == 0)
+        {
+            return null;
+        }
+
+        if (tags.Count > MaxTagCount)
+        {
+            return $"tags must contain at most {MaxTagCount} entries.";
+        }
+
+        for (var i = 0; i < tags.Count; i++)
+        {
+            var tag = tags[i];
+            if (string.IsNullOrWhiteSpace(tag))
+            {
+                return $"tags[{i}] must be a non-empty string.";
+            }
+
+            if (tag.Length > MaxTagLength)
+            {
+                return $"tags[{i}] must be at most {MaxTagLength} characters.";
+            }
+
+            if (tag.Any(char.IsControl))
+            {
+                return $"tags[{i}] must not contain control characters.";
+            }
+        }
+
+        return null;
     }
 
     private static async Task<Results<Ok<ApiResponse<object>>, NotFound<ApiResponse<object>>, ProblemHttpResult>> HandleDelete(

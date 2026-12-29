@@ -63,7 +63,7 @@ internal sealed partial class FeatureDataAccess
                     new RowSecurityContext(connection, transaction, new(tableName, layerId, (versionId, objectId))), cancellationToken)
                 .ConfigureAwait(false))
             {
-                await transaction.RollbackAsync(RowSecurityWriteCheckSavepoint, CancellationToken.None).ConfigureAwait(false);
+                await TryRollbackSavepointAsync(transaction, RowSecurityWriteCheckSavepoint).ConfigureAwait(false);
                 throw new RowSecurityWriteCheckFailedException(objectId);
             }
 
@@ -74,9 +74,22 @@ internal sealed partial class FeatureDataAccess
         {
             // A failed statement aborts the PostgreSQL transaction until the savepoint is
             // rolled back. Undo the row (or the aborted statement) so later slots in a
-            // partial batch can still run.
-            await transaction.RollbackAsync(RowSecurityWriteCheckSavepoint, CancellationToken.None).ConfigureAwait(false);
+            // partial batch can still run without masking the original exception.
+            await TryRollbackSavepointAsync(transaction, RowSecurityWriteCheckSavepoint).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    private async Task TryRollbackSavepointAsync(NpgsqlTransaction transaction, string savepoint)
+    {
+        try
+        {
+            await transaction.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
+            await transaction.ReleaseAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception rollbackEx) when (rollbackEx is not OutOfMemoryException)
+        {
+            Log.SavepointRollbackFailed(_logger, savepoint, rollbackEx);
         }
     }
 

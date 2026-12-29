@@ -60,7 +60,8 @@ public readonly struct FilterTranslationContext
         }
 
         var srid = resource.ReadStorageSrid() ?? SpatialReference.WGS84.Wkid;
-        var isGeographic = (resource.Spatial?.StorageCrs ?? resource.Spatial?.SpatialReference)?.IsGeographic ?? false;
+        var isGeographic = (resource.Spatial?.StorageCrs ?? resource.Spatial?.SpatialReference)?.IsGeographic
+            ?? GeographicSridClassifier.IsGeographicSrid(srid);
 
         return new FilterTranslationContext(
             fields,
@@ -116,6 +117,11 @@ public readonly struct FilterTranslationContext
     public ContextField? TryGetField(string fieldName)
     {
         ArgumentNullException.ThrowIfNull(fieldName);
+        if (Fields is null)
+        {
+            return null;
+        }
+
         for (var i = 0; i < Fields.Count; i++)
         {
             if (string.Equals(Fields[i].Name, fieldName, StringComparison.OrdinalIgnoreCase))

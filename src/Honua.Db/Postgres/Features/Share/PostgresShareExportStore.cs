@@ -8,21 +8,28 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Share.Abstractions;
 using Honua.Core.Features.Share.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Share;
 
-internal sealed class PostgresShareExportStore : IShareExportStore
+internal sealed partial class PostgresShareExportStore : IShareExportStore
 {
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
+    private readonly ILogger<PostgresShareExportStore> _logger;
     private readonly string _definitionsTable;
     private readonly string _runsTable;
 
-    public PostgresShareExportStore(IAdoNetDatabaseConnectionProvider connectionProvider, string? schemaName = null)
+    public PostgresShareExportStore(
+        IAdoNetDatabaseConnectionProvider connectionProvider,
+        string? schemaName = null,
+        ILogger<PostgresShareExportStore>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(connectionProvider);
         _connectionProvider = connectionProvider;
+        _logger = logger ?? NullLogger<PostgresShareExportStore>.Instance;
         _definitionsTable = SchemaSearchPath.QualifyTable("share_export_definitions", schemaName);
         _runsTable = SchemaSearchPath.QualifyTable("share_export_runs", schemaName);
     }
@@ -32,6 +39,7 @@ internal sealed class PostgresShareExportStore : IShareExportStore
         CancellationToken cancellationToken = default)
         => TranslateStoreFailuresAsync(async () =>
         {
+            var parsedCursor = DecodeCursorOrThrow(query.Cursor, nameof(query));
             var limit = Math.Clamp(query.Limit, 1, 200);
             var sql = new StringBuilder($"""
                 SELECT export_id, resource_id, service_name, layer_id, display_name,
@@ -76,11 +84,11 @@ internal sealed class PostgresShareExportStore : IShareExportStore
                 command.Parameters.AddWithValue("@schedule_state", query.ScheduleState.Value.ToString());
             }
 
-            if (ShareCursor.TryDecode(query.Cursor, out var cursorTimestamp, out var cursorId))
+            if (parsedCursor is { } cursorValue)
             {
                 sql.AppendLine("AND (updated_at, export_id) < (@cursor_timestamp, @cursor_id)");
-                command.Parameters.AddWithValue("@cursor_timestamp", cursorTimestamp);
-                command.Parameters.AddWithValue("@cursor_id", cursorId);
+                command.Parameters.AddWithValue("@cursor_timestamp", cursorValue.Timestamp);
+                command.Parameters.AddWithValue("@cursor_id", cursorValue.Id);
             }
 
             sql.AppendLine("ORDER BY updated_at DESC, export_id DESC");
@@ -234,49 +242,56 @@ internal sealed class PostgresShareExportStore : IShareExportStore
 
             try
             {
-                var insertSql = $"""
-                    INSERT INTO {_runsTable}
-                        (run_id, export_id, trigger_kind, status, job_run_id, triggered_at,
-                         started_at, completed_at, target_summary, result_artifacts, last_error)
-                    VALUES
-                        (@run_id, @export_id, @trigger_kind, @status, @job_run_id, @triggered_at,
-                         @started_at, @completed_at, @target_summary, @result_artifacts, @last_error)
-                    """;
-                await using (var insert = new NpgsqlCommand(insertSql, connection.Connection, transaction))
-                {
-                    AddRunParameters(insert, run);
-                    await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                }
-
-                var updateSql = $"""
-                    UPDATE {_definitionsTable}
-                    SET last_run_at = GREATEST(COALESCE(last_run_at, @triggered_at), @triggered_at),
-                        updated_at = GREATEST(updated_at, @triggered_at)
-                    WHERE export_id = @export_id
-                    """;
-                await using (var update = new NpgsqlCommand(updateSql, connection.Connection, transaction))
-                {
-                    update.Parameters.AddWithValue("@export_id", run.ExportId);
-                    update.Parameters.AddWithValue("@triggered_at", run.TriggeredAt);
-                    await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                }
-
+                await InsertRunAndTouchDefinitionAsync(
+                        (connection.Connection, transaction), run, cancellationToken)
+                    .ConfigureAwait(false);
                 await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
                 return run;
             }
             catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
             {
-                await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                await TryRollbackAsync(transaction).ConfigureAwait(false);
+
                 throw new ShareExportStoreConflictException(
                     "Share export run conflicts with an existing record.",
                     ex);
             }
             catch
             {
-                await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                await TryRollbackAsync(transaction).ConfigureAwait(false);
+
                 throw;
             }
         });
+
+    private async Task InsertRunAndTouchDefinitionAsync(
+        (NpgsqlConnection Connection, NpgsqlTransaction Transaction) tx,
+        ShareExportRun run,
+        CancellationToken cancellationToken)
+    {
+        var insertSql = $"""
+            INSERT INTO {_runsTable}
+                (run_id, export_id, trigger_kind, status, job_run_id, triggered_at,
+                 started_at, completed_at, target_summary, result_artifacts, last_error)
+            VALUES
+                (@run_id, @export_id, @trigger_kind, @status, @job_run_id, @triggered_at,
+                 @started_at, @completed_at, @target_summary, @result_artifacts, @last_error)
+            """;
+        await using var insert = new NpgsqlCommand(insertSql, tx.Connection, tx.Transaction);
+        AddRunParameters(insert, run);
+        await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+        var updateSql = $"""
+            UPDATE {_definitionsTable}
+            SET last_run_at = GREATEST(COALESCE(last_run_at, @triggered_at), @triggered_at),
+                updated_at = GREATEST(updated_at, @triggered_at)
+            WHERE export_id = @export_id
+            """;
+        await using var update = new NpgsqlCommand(updateSql, tx.Connection, tx.Transaction);
+        update.Parameters.AddWithValue("@export_id", run.ExportId);
+        update.Parameters.AddWithValue("@triggered_at", run.TriggeredAt);
+        await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     public Task<ShareExportRun?> UpdateRunAsync(
         ShareExportRun run,
@@ -325,6 +340,7 @@ internal sealed class PostgresShareExportStore : IShareExportStore
         CancellationToken cancellationToken = default)
         => TranslateStoreFailuresAsync(async () =>
         {
+            var parsedCursor = DecodeCursorOrThrow(cursor, nameof(cursor));
             var effectiveLimit = Math.Clamp(limit, 1, 200);
             var sql = new StringBuilder($"""
                 SELECT run_id, export_id, trigger_kind, status, job_run_id, triggered_at,
@@ -339,11 +355,11 @@ internal sealed class PostgresShareExportStore : IShareExportStore
             await using var command = new NpgsqlCommand { Connection = connection.Connection };
             command.Parameters.AddWithValue("@export_id", exportId);
 
-            if (ShareCursor.TryDecode(cursor, out var cursorTimestamp, out var cursorId))
+            if (parsedCursor is { } cursorValue)
             {
                 sql.AppendLine("AND (triggered_at, run_id) < (@cursor_timestamp, @cursor_id)");
-                command.Parameters.AddWithValue("@cursor_timestamp", cursorTimestamp);
-                command.Parameters.AddWithValue("@cursor_id", cursorId);
+                command.Parameters.AddWithValue("@cursor_timestamp", cursorValue.Timestamp);
+                command.Parameters.AddWithValue("@cursor_id", cursorValue.Id);
             }
 
             sql.AppendLine("ORDER BY triggered_at DESC, run_id DESC");
@@ -432,6 +448,21 @@ internal sealed class PostgresShareExportStore : IShareExportStore
         command.Parameters.AddWithValue("@last_error", (object?)run.LastError ?? DBNull.Value);
     }
 
+    private static (DateTimeOffset Timestamp, string Id)? DecodeCursorOrThrow(string? cursor, string paramName)
+    {
+        if (string.IsNullOrWhiteSpace(cursor))
+        {
+            return null;
+        }
+
+        if (!ShareCursor.TryDecode(cursor, out var cursorTimestamp, out var cursorId))
+        {
+            throw new ArgumentException("Share export cursor is invalid or malformed.", paramName);
+        }
+
+        return (cursorTimestamp, cursorId);
+    }
+
     private static ShareExportDefinition ReadDefinition(NpgsqlDataReader reader)
     {
         var configJson = reader.GetString(7);
@@ -475,6 +506,29 @@ internal sealed class PostgresShareExportStore : IShareExportStore
             ResultArtifacts = reader.GetFieldValue<string[]>(9),
             LastError = reader.IsDBNull(10) ? null : reader.GetString(10)
         };
+
+    private async Task TryRollbackAsync(NpgsqlTransaction transaction)
+    {
+        if (transaction.Connection is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogShareExportRollbackFailed(_logger, ex);
+        }
+    }
+
+    [LoggerMessage(
+        EventId = 7859,
+        Level = LogLevel.Debug,
+        Message = "Best-effort rollback of share export transaction failed after an earlier error")]
+    private static partial void LogShareExportRollbackFailed(ILogger logger, Exception exception);
 
     private static async Task<T> TranslateStoreFailuresAsync<T>(Func<Task<T>> action)
     {

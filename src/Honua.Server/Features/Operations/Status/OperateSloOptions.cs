@@ -35,9 +35,9 @@ internal sealed class OperateSloOptionsValidator : IValidateOptions<OperateSloOp
 
         var failures = new List<string>();
         var availability = options.Availability;
-        if (availability.Target is < 0d or > 1d)
+        if (availability.Target is { } target && (!double.IsFinite(target) || target is < 0d or > 1d))
         {
-            failures.Add("Availability.Target must be between 0 and 1.");
+            failures.Add("Availability.Target must be a finite number between 0 and 1.");
         }
 
         if (availability.RollingWindowSeconds is < 1 or > MaxRollingWindowSeconds)

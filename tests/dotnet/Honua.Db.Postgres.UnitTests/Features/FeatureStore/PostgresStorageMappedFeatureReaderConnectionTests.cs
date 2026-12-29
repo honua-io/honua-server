@@ -229,9 +229,10 @@ public sealed class PostgresStorageMappedFeatureReaderConnectionTests
 
         var resolved = await ResolveBoundConnectionStringAsync(connection, null, secrets, validator);
 
-        await validator.Received(1).ValidateConnectionStringAsync(connection, secretConnectionString, Arg.Any<CancellationToken>());
+        var expectedConnectionString = $"{secretConnectionString};SSL Mode=Require";
+        await validator.Received(1).ValidateConnectionStringAsync(connection, expectedConnectionString, Arg.Any<CancellationToken>());
 
-        resolved.Should().Be(secretConnectionString);
+        resolved.Should().Be(expectedConnectionString);
     }
 
     [Fact]

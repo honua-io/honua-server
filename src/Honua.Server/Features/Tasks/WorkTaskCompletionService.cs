@@ -22,9 +22,8 @@ internal sealed class WorkTaskCompletionService(
         }
 
         var configurationGeneration = await generation.GetGenerationAsync(context.RequestAborted).ConfigureAwait(false);
-        var task = await tasks.GetAsync(taskId, context.RequestAborted).ConfigureAwait(false);
-        if (task is null ||
-            (await WorkTaskAccess.RequireAsync(context, task.ServiceId, task.ProfileId).ConfigureAwait(false)).Denied is not null)
+        var task = await FindVisibleTaskAsync(context, taskId).ConfigureAwait(false);
+        if (task is null)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, "The task was not found.");
         }
@@ -52,6 +51,18 @@ internal sealed class WorkTaskCompletionService(
         }
 
         return result;
+    }
+
+    private async Task<WorkTask?> FindVisibleTaskAsync(HttpContext context, Guid taskId)
+    {
+        var task = await tasks.GetAsync(taskId, context.RequestAborted).ConfigureAwait(false);
+        if (task is null
+            || (await WorkTaskAccess.RequireAsync(context, task.ServiceId, task.ProfileId).ConfigureAwait(false)).Denied is not null)
+        {
+            return null;
+        }
+
+        return task;
     }
 
     private static IResult Forbidden(HttpContext context) => AssetCommandHttp.ToResult(

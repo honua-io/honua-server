@@ -7,7 +7,7 @@ using Honua.Core.Features.Console.Domain;
 namespace Honua.Server.Features.Console.Services;
 
 internal sealed class ConsoleDependencyClosureValidator(
-    IConsoleContentStore contentStore,
+    ProjectedConsoleContentStore contentStore,
     IConsoleShareStore shareStore,
     ILogger<ConsoleDependencyClosureValidator> logger) : IConsoleDependencyClosureValidator
 {
@@ -34,6 +34,7 @@ internal sealed class ConsoleDependencyClosureValidator(
         var visited = new HashSet<string>(StringComparer.Ordinal) { root.Id };
         var conflicts = new List<ConsoleShareDependencyConflict>();
         var reported = new HashSet<string>(StringComparer.Ordinal);
+        var reportedDepthCaps = new HashSet<string>(StringComparer.Ordinal);
         var frontier = new Queue<(ConsoleContentItem Item, int Depth)>();
         frontier.Enqueue((root, 0));
 
@@ -42,18 +43,13 @@ internal sealed class ConsoleDependencyClosureValidator(
             var (current, depth) = frontier.Dequeue();
             if (depth >= cap)
             {
-                ConsoleShareEndpointsLog.DependencyClosureDepthCapped(logger, itemId, cap);
+                AddDepthCapConflict(current, (itemId, cap), (conflicts, reportedDepthCaps));
                 continue;
             }
 
             foreach (var reference in current.Provenance)
             {
-                if (reference is null || string.IsNullOrWhiteSpace(reference.ItemId))
-                {
-                    continue;
-                }
-
-                if (!visited.Add(reference.ItemId))
+                if (reference is null || string.IsNullOrWhiteSpace(reference.ItemId) || !visited.Add(reference.ItemId))
                 {
                     continue;
                 }
@@ -61,14 +57,11 @@ internal sealed class ConsoleDependencyClosureValidator(
                 var dependency = await contentStore.GetAsync(reference.ItemId, cancellationToken).ConfigureAwait(false);
                 if (dependency is null)
                 {
-                    // Dangling / external provenance edge — not a Console-owned
-                    // dependency, so it carries no share tier to enforce.
                     continue;
                 }
 
                 var dependencyState = await shareStore.GetAsync(dependency.Id, cancellationToken).ConfigureAwait(false);
-                if (!IsCompatible(dependency, dependencyState, targetTier, out var reason)
-                    && reported.Add(dependency.Id))
+                if (!IsCompatible(dependency, dependencyState, targetTier, out var reason) && reported.Add(dependency.Id))
                 {
                     conflicts.Add(new ConsoleShareDependencyConflict
                     {
@@ -86,6 +79,26 @@ internal sealed class ConsoleDependencyClosureValidator(
         return conflicts;
     }
 
+    private void AddDepthCapConflict(
+        ConsoleContentItem current,
+        (string ItemId, int Cap) limit,
+        (List<ConsoleShareDependencyConflict> Conflicts, HashSet<string> Reported) state)
+    {
+        if (current.Provenance.Count == 0 || !state.Reported.Add(current.Id))
+        {
+            return;
+        }
+
+        ConsoleShareEndpointsLog.DependencyClosureDepthCapped(logger, limit.ItemId, limit.Cap);
+        state.Conflicts.Add(new ConsoleShareDependencyConflict
+        {
+            ItemId = current.Id,
+            ItemType = current.ItemType,
+            ItemName = current.Name,
+            BlockingReason = $"dependency closure exceeds maximum depth of {limit.Cap}; remaining dependencies cannot be verified",
+        });
+    }
+
     private static bool IsCompatible(
         ConsoleContentItem dependency,
         ConsoleShareState? dependencyState,
@@ -97,31 +110,32 @@ internal sealed class ConsoleDependencyClosureValidator(
         switch (targetTier)
         {
             case ConsoleShareAccessTier.PublicIndexed:
-                if (dependency.Visibility == ConsoleVisibility.Public)
+                if (effectiveTier == ConsoleShareAccessTier.PublicIndexed)
                 {
                     blockingReason = string.Empty;
                     return true;
                 }
-                blockingReason = $"dependency visibility is '{VisibilityName(dependency.Visibility)}'; public-indexed sharing requires public dependencies";
+                blockingReason = $"dependency effective share tier is '{TierName(effectiveTier)}'; public-indexed sharing requires public-indexed dependencies";
                 return false;
 
             case ConsoleShareAccessTier.PublicLink:
-                if (dependency.Visibility == ConsoleVisibility.Public
-                    || effectiveTier is ConsoleShareAccessTier.PublicLink or ConsoleShareAccessTier.PublicIndexed)
+                if (effectiveTier is ConsoleShareAccessTier.PublicLink or ConsoleShareAccessTier.PublicIndexed)
                 {
                     blockingReason = string.Empty;
                     return true;
                 }
-                blockingReason = $"dependency visibility is '{VisibilityName(dependency.Visibility)}' and it has no public-link access";
+                blockingReason = $"dependency effective share tier is '{TierName(effectiveTier)}' and it has no public-link access";
                 return false;
 
             case ConsoleShareAccessTier.Organization:
-                if (dependency.Visibility is ConsoleVisibility.Organization or ConsoleVisibility.Public)
+                if (effectiveTier is ConsoleShareAccessTier.Organization
+                    or ConsoleShareAccessTier.PublicLink
+                    or ConsoleShareAccessTier.PublicIndexed)
                 {
                     blockingReason = string.Empty;
                     return true;
                 }
-                blockingReason = $"dependency visibility is '{VisibilityName(dependency.Visibility)}'; organization sharing requires organization or public dependencies";
+                blockingReason = $"dependency effective share tier is '{TierName(effectiveTier)}'; organization sharing requires organization or public dependencies";
                 return false;
 
             default:
@@ -130,12 +144,12 @@ internal sealed class ConsoleDependencyClosureValidator(
         }
     }
 
-    private static string VisibilityName(ConsoleVisibility visibility) => visibility switch
+    private static string TierName(ConsoleShareAccessTier tier) => tier switch
     {
-        ConsoleVisibility.Personal => "personal",
-        ConsoleVisibility.Team => "team",
-        ConsoleVisibility.Organization => "organization",
-        ConsoleVisibility.Public => "public",
+        ConsoleShareAccessTier.Private => "private",
+        ConsoleShareAccessTier.Organization => "organization",
+        ConsoleShareAccessTier.PublicLink => "public-link",
+        ConsoleShareAccessTier.PublicIndexed => "public-indexed",
         _ => "unknown",
     };
 }

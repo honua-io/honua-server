@@ -8,6 +8,7 @@ namespace Honua.Core.Features.FileImport.Services;
 internal static class CsvRecordSampler
 {
     private const int DelimiterProbeRecordCount = 5;
+    private const int MaxPrefetchedBytesMultiplier = DelimiterProbeRecordCount + 1;
     private const int MaxDelimiterProbePhysicalLines = 64;
     private static readonly char[] _candidateDelimiters = [',', '\t', ';', '|'];
 
@@ -16,7 +17,9 @@ internal static class CsvRecordSampler
         CancellationToken cancellationToken)
     {
         var maxRecordSizeBytes = GetMaxRecordSizeBytes(lineReader.MaxRecordBytes);
+        var maxPrefetchedBytes = GetMaxPrefetchedBytes(lineReader.MaxRecordBytes);
         var sampleLines = new List<string>(DelimiterProbeRecordCount + 1);
+        long prefetchedBytes = 0;
         var targetCount = DelimiterProbeRecordCount;
 
         while (sampleLines.Count < targetCount)
@@ -41,10 +44,25 @@ internal static class CsvRecordSampler
                 targetCount++;
             }
 
-            sampleLines.Add(line);
+            var lineBytes = (long)Encoding.UTF8.GetByteCount(line);
+            prefetchedBytes = AppendBoundedSampleLine(sampleLines, line, (prefetchedBytes + lineBytes, maxPrefetchedBytes));
         }
 
         return new BufferedTextLineReader(lineReader, sampleLines);
+    }
+
+    private static long AppendBoundedSampleLine(
+        List<string> sampleLines,
+        string line,
+        (long NextBytes, long MaxBytes) budget)
+    {
+        if (budget.NextBytes > budget.MaxBytes)
+        {
+            throw CreatePrefetchSizeLimitException(budget.MaxBytes);
+        }
+
+        sampleLines.Add(line);
+        return budget.NextBytes;
     }
 
     internal static async Task<List<string>> ReadBufferedRecordsAsync(
@@ -222,6 +240,14 @@ internal static class CsvRecordSampler
     internal static long GetMaxRecordSizeBytes(long configuredMaxBytes)
         => configuredMaxBytes > 0 ? configuredMaxBytes : CsvFormatReader.MaxRecordSizeBytes;
 
+    internal static long GetMaxPrefetchedBytes(long configuredMaxBytes)
+    {
+        var maxRecordBytes = GetMaxRecordSizeBytes(configuredMaxBytes);
+        return maxRecordBytes > long.MaxValue / MaxPrefetchedBytesMultiplier
+            ? long.MaxValue
+            : maxRecordBytes * MaxPrefetchedBytesMultiplier;
+    }
+
     private enum SampleCompletion
     {
         Complete,
@@ -362,8 +388,13 @@ internal static class CsvRecordSampler
             + unclosedPenalty;
     }
 
-    private static InvalidOperationException CreateRecordSizeLimitException(long maxRecordSizeBytes)
+    internal static InvalidOperationException CreateRecordSizeLimitException(long maxRecordSizeBytes)
         => new(
             $"CSV record exceeds maximum size limit of {maxRecordSizeBytes:N0} bytes. "
             + "This may indicate malformed CSV with unbalanced quotes or an exceptionally large record.");
+
+    internal static InvalidOperationException CreatePrefetchSizeLimitException(long maxPrefetchedBytes)
+        => new(
+            $"CSV sample prefetch exceeds maximum aggregate size limit of {maxPrefetchedBytes:N0} bytes. "
+            + "This may indicate malformed CSV with unbalanced quotes or excessively large header/sample lines.");
 }

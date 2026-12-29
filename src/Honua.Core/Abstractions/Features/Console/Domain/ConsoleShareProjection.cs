@@ -29,8 +29,16 @@ public sealed record ConsoleShareProjection
     [JsonPropertyName("publicLinkEnabled")]
     public bool PublicLinkEnabled { get; init; }
 
+    private readonly IReadOnlyList<ConsolePublicLinkToken> _publicLinkTokens = Array.Empty<ConsolePublicLinkToken>();
+
     [JsonPropertyName("publicLinkTokens")]
-    public IReadOnlyList<ConsolePublicLinkToken> PublicLinkTokens { get; init; } = Array.Empty<ConsolePublicLinkToken>();
+    public IReadOnlyList<ConsolePublicLinkToken> PublicLinkTokens
+    {
+        get => _publicLinkTokens;
+        init => _publicLinkTokens = value is null
+            ? Array.Empty<ConsolePublicLinkToken>()
+            : value.Select(static token => token.Token is null ? token : token with { Token = null }).ToArray();
+    }
 
     [JsonPropertyName("embedEnabled")]
     public bool EmbedEnabled { get; init; }

@@ -6,6 +6,7 @@ using System.Reflection;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Plugins.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Plugins;
@@ -17,10 +18,26 @@ internal sealed class FeatureOutputFormatRegistry : IFeatureOutputFormatRegistry
         new[] { "csv", "shapefile", "gpkg", "geojson", "json", "pbf" }
             .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    private readonly FrozenDictionary<string, IFeatureOutputFormat> _formats;
-    private readonly PluginOutputFormatDescriptor[] _advertised;
+    private readonly IServiceProvider? _services;
+    private readonly IOptionsMonitor<PluginOptions>? _optionsMonitor;
+    private readonly object _loadLock = new();
+    private FrozenDictionary<string, IFeatureOutputFormat>? _formats;
+    private PluginOutputFormatDescriptor[]? _advertised;
     private readonly ILicenseEntitlementService _licensing;
     private readonly bool _enabledByConfig;
+
+    internal FeatureOutputFormatRegistry(IServiceProvider services)
+    {
+        _services = services ?? throw new ArgumentNullException(nameof(services));
+        _optionsMonitor = services.GetService<IOptionsMonitor<PluginOptions>>();
+        _licensing = services.GetRequiredService<ILicenseEntitlementService>();
+        _enabledByConfig = (_optionsMonitor?.CurrentValue
+            ?? services.GetService<IOptions<PluginOptions>>()?.Value)?.Enabled ?? true;
+        if (IsEnabledAndLicensed)
+        {
+            EnsureLoaded();
+        }
+    }
 
     public FeatureOutputFormatRegistry(
         IEnumerable<IFeatureOutputFormat> formats,
@@ -31,7 +48,50 @@ internal sealed class FeatureOutputFormatRegistry : IFeatureOutputFormatRegistry
         ArgumentNullException.ThrowIfNull(options);
         _licensing = licensing ?? throw new ArgumentNullException(nameof(licensing));
         _enabledByConfig = options.Value.Enabled;
+        (_formats, _advertised) = BuildIndex(formats);
+    }
 
+    public bool HasFormats => IsEnabledAndLicensed && EnsureLoaded().Formats.Count > 0;
+
+    public IReadOnlyCollection<PluginOutputFormatDescriptor> AdvertisedFormats
+        => IsEnabledAndLicensed ? EnsureLoaded().Advertised : [];
+
+    public bool TryGetFormat(string formatId, out IFeatureOutputFormat? format)
+    {
+        format = null;
+        if (string.IsNullOrWhiteSpace(formatId) || !IsEnabledAndLicensed)
+        {
+            return false;
+        }
+
+        return EnsureLoaded().Formats.TryGetValue(formatId, out format);
+    }
+
+    private bool IsEnabledAndLicensed
+        => (_optionsMonitor?.CurrentValue.Enabled ?? _enabledByConfig)
+           && _licensing.CheckEntitlement(FeatureCatalog.PluginSdkKey).IsActive;
+
+    private (FrozenDictionary<string, IFeatureOutputFormat> Formats, PluginOutputFormatDescriptor[] Advertised) EnsureLoaded()
+    {
+        if (_formats is { } formats && _advertised is { } advertised)
+        {
+            return (formats, advertised);
+        }
+
+        lock (_loadLock)
+        {
+            if (_formats is null || _advertised is null)
+            {
+                (_formats, _advertised) = BuildIndex(_services!.GetServices<IFeatureOutputFormat>());
+            }
+
+            return (_formats, _advertised);
+        }
+    }
+
+    private static (FrozenDictionary<string, IFeatureOutputFormat> Formats, PluginOutputFormatDescriptor[] Advertised) BuildIndex(
+        IEnumerable<IFeatureOutputFormat> formats)
+    {
         var map = new Dictionary<string, IFeatureOutputFormat>(StringComparer.OrdinalIgnoreCase);
         foreach (var format in formats)
         {
@@ -56,29 +116,12 @@ internal sealed class FeatureOutputFormatRegistry : IFeatureOutputFormatRegistry
             }
         }
 
-        _formats = map.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
-        _advertised = _formats.Values
+        var frozen = map.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+        var descriptors = frozen.Values
             .Select(f => new PluginOutputFormatDescriptor(f.FormatId, f.MediaType, f.FileExtension, PluginIdOf(f)))
             .ToArray();
+        return (frozen, descriptors);
     }
-
-    public bool HasFormats => _enabledByConfig && _formats.Count > 0 && IsLicensed;
-
-    public IReadOnlyCollection<PluginOutputFormatDescriptor> AdvertisedFormats
-        => HasFormats ? _advertised : [];
-
-    public bool TryGetFormat(string formatId, out IFeatureOutputFormat? format)
-    {
-        format = null;
-        if (string.IsNullOrWhiteSpace(formatId) || !HasFormats)
-        {
-            return false;
-        }
-
-        return _formats.TryGetValue(formatId, out format);
-    }
-
-    private bool IsLicensed => _licensing.CheckEntitlement(FeatureCatalog.PluginSdkKey).IsActive;
 
     private static string PluginIdOf(object instance)
     {

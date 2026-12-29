@@ -24,9 +24,10 @@ internal sealed partial class FeatureDataAccess
         var (sql, parameters) = RelatedPageSqlBuilder.Build(request, _tableName, geometry);
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = CreateSafeCommand(connection, sql);
+        command.Transaction = connection.Transaction;
         foreach (var parameter in parameters)
         {
-            command.Parameters.AddWithValue(parameter);
+            command.Parameters.AddWithValue(NormalizeParameterValue(parameter));
         }
         ApplyCommandTimeout(command, _queryTimeoutSeconds);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

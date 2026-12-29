@@ -234,10 +234,20 @@ internal sealed class HostValidationMiddleware(
     {
         if (hostEntry.StartsWith("*.", StringComparison.Ordinal))
         {
-            return hostEntry[2..].Length > 0 ? hostEntry : null;
+            var suffix = hostEntry[2..];
+            if (suffix.Length == 0)
+            {
+                return null;
+            }
+
+            return Uri.TryCreate($"http://{suffix}", UriKind.Absolute, out var wildcardUri)
+                && !string.IsNullOrWhiteSpace(wildcardUri.Host)
+                ? $"*.{wildcardUri.Host}"
+                : null;
         }
 
-        if (Uri.TryCreate(hostEntry, UriKind.Absolute, out var uri))
+        if (hostEntry.Contains("://", StringComparison.Ordinal)
+            && Uri.TryCreate(hostEntry, UriKind.Absolute, out var uri))
         {
             return string.IsNullOrWhiteSpace(uri.Host) ? null : uri.Host;
         }

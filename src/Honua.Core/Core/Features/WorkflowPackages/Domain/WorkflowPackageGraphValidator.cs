@@ -40,6 +40,12 @@ public static class WorkflowPackageGraphValidator
         var nodeIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in graph.Nodes)
         {
+            if (node is null)
+            {
+                failures.Add(NullElementFailure("NULL_NODE", "Every workflow node must be non-null.", "graph.nodes[]"));
+                continue;
+            }
+
             if (string.IsNullOrWhiteSpace(node.NodeId))
             {
                 failures.Add(new WorkflowPackageValidationFailure
@@ -98,7 +104,7 @@ public static class WorkflowPackageGraphValidator
             var wiredInputs = WiredInputPorts(graph, node.NodeId);
             failures.AddRange(definition.ParameterSchemas
                 .Where(parameter => parameter.Required
-                    && !node.Parameters.ContainsKey(parameter.Name)
+                    && (node.Parameters is null || !node.Parameters.ContainsKey(parameter.Name))
                     && !wiredInputs.Contains(parameter.Name))
                 .Select(parameter => new WorkflowPackageValidationFailure
                 {
@@ -110,53 +116,7 @@ public static class WorkflowPackageGraphValidator
 
         foreach (var edge in graph.Edges)
         {
-            if (string.IsNullOrWhiteSpace(edge.SourceNodeId))
-            {
-                failures.Add(new WorkflowPackageValidationFailure
-                {
-                    Code = "EMPTY_EDGE_SOURCE",
-                    Message = "Workflow edge sourceNodeId is required.",
-                    FieldPath = "graph.edges[].sourceNodeId"
-                });
-            }
-            else if (!nodeIds.Contains(edge.SourceNodeId))
-            {
-                failures.Add(new WorkflowPackageValidationFailure
-                {
-                    Code = "UNKNOWN_EDGE_SOURCE",
-                    Message = $"Workflow edge references unknown source node '{edge.SourceNodeId}'.",
-                    FieldPath = "graph.edges[].sourceNodeId"
-                });
-            }
-
-            if (string.IsNullOrWhiteSpace(edge.TargetNodeId))
-            {
-                failures.Add(new WorkflowPackageValidationFailure
-                {
-                    Code = "EMPTY_EDGE_TARGET",
-                    Message = "Workflow edge targetNodeId is required.",
-                    FieldPath = "graph.edges[].targetNodeId"
-                });
-            }
-            else if (!nodeIds.Contains(edge.TargetNodeId))
-            {
-                failures.Add(new WorkflowPackageValidationFailure
-                {
-                    Code = "UNKNOWN_EDGE_TARGET",
-                    Message = $"Workflow edge references unknown target node '{edge.TargetNodeId}'.",
-                    FieldPath = "graph.edges[].targetNodeId"
-                });
-            }
-
-            if (string.Equals(edge.SourceNodeId, edge.TargetNodeId, StringComparison.Ordinal))
-            {
-                failures.Add(new WorkflowPackageValidationFailure
-                {
-                    Code = "SELF_EDGE",
-                    Message = $"Workflow edge on node '{edge.SourceNodeId}' cannot target the same node.",
-                    FieldPath = "graph.edges"
-                });
-            }
+            ValidateGraphEdge(edge, nodeIds, failures);
         }
 
         ValidateOrchestrationEdges(graph, failures);
@@ -179,7 +139,8 @@ public static class WorkflowPackageGraphValidator
 
     private static void ValidateOrchestrationEdges(WorkflowGraph graph, List<WorkflowPackageValidationFailure> failures)
     {
-        foreach (var pair in graph.Edges.GroupBy(edge => (edge.SourceNodeId, edge.TargetNodeId)))
+        var nonNullEdges = graph.Edges.Where(static edge => edge is not null).ToArray();
+        foreach (var pair in nonNullEdges.GroupBy(edge => (edge.SourceNodeId, edge.TargetNodeId)))
         {
             if (pair.Any(edge => edge.Kind == WorkflowEdgeKind.Failure) && pair.Any(edge => edge.Kind != WorkflowEdgeKind.Failure))
             {
@@ -191,7 +152,7 @@ public static class WorkflowPackageGraphValidator
                 });
             }
         }
-        foreach (var edge in graph.Edges.Where(edge => !Enum.IsDefined(edge.Kind)
+        foreach (var edge in nonNullEdges.Where(edge => !Enum.IsDefined(edge.Kind)
             || edge.Kind == WorkflowEdgeKind.Failure && !string.IsNullOrWhiteSpace(edge.TargetPort)))
         {
             failures.Add(new WorkflowPackageValidationFailure
@@ -203,52 +164,83 @@ public static class WorkflowPackageGraphValidator
         }
     }
 
+    private static void ValidateGraphEdge(
+        WorkflowEdge? edge,
+        HashSet<string> nodeIds,
+        List<WorkflowPackageValidationFailure> failures)
+    {
+        if (edge is null)
+        {
+            failures.Add(NullElementFailure("NULL_EDGE", "Every workflow edge must be non-null.", "graph.edges[]"));
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(edge.SourceNodeId))
+            failures.Add(NullElementFailure("EMPTY_EDGE_SOURCE", "Workflow edge sourceNodeId is required.", "graph.edges[].sourceNodeId"));
+        else if (!nodeIds.Contains(edge.SourceNodeId))
+            failures.Add(NullElementFailure("UNKNOWN_EDGE_SOURCE", $"Workflow edge references unknown source node '{edge.SourceNodeId}'.", "graph.edges[].sourceNodeId"));
+
+        if (string.IsNullOrWhiteSpace(edge.TargetNodeId))
+            failures.Add(NullElementFailure("EMPTY_EDGE_TARGET", "Workflow edge targetNodeId is required.", "graph.edges[].targetNodeId"));
+        else if (!nodeIds.Contains(edge.TargetNodeId))
+            failures.Add(NullElementFailure("UNKNOWN_EDGE_TARGET", $"Workflow edge references unknown target node '{edge.TargetNodeId}'.", "graph.edges[].targetNodeId"));
+
+        if (!string.IsNullOrWhiteSpace(edge.SourceNodeId) && string.Equals(edge.SourceNodeId, edge.TargetNodeId, StringComparison.Ordinal))
+            failures.Add(NullElementFailure("SELF_EDGE", $"Workflow edge on node '{edge.SourceNodeId}' cannot target the same node.", "graph.edges"));
+    }
+
+    private static WorkflowPackageValidationFailure NullElementFailure(string code, string message, string fieldPath)
+        => new() { Code = code, Message = message, FieldPath = fieldPath };
+
     private static void ValidateOrchestrationRules(
         WorkflowGraph graph,
         HashSet<string> nodeIds,
         List<WorkflowPackageValidationFailure> failures)
     {
-        var forEachNodeIds = graph.Nodes.Where(node => node.ForEach is not null)
-            .Select(node => node.NodeId).ToHashSet(StringComparer.Ordinal);
+        var nonNullEdges = graph.Edges.Where(static edge => edge is not null).ToArray();
+        var forEachNodeIds = graph.Nodes
+            .Where(static node => node is { ForEach: not null } && !string.IsNullOrWhiteSpace(node.NodeId))
+            .Select(static node => node.NodeId)
+            .ToHashSet(StringComparer.Ordinal);
         foreach (var node in graph.Nodes)
         {
-            var dependencies = graph.Edges.Where(edge => edge.TargetNodeId == node.NodeId)
-                .Select(edge => edge.SourceNodeId).Distinct(StringComparer.Ordinal).ToArray();
-            var executionFailures = WorkflowStepExecutionValidator.Validate(node)
-                .Concat(WorkflowStepExecutionValidator.ValidateReferences(node, dependencies, (nodeIds, forEachNodeIds)));
-            foreach (var failure in executionFailures)
+            if (node is not null)
             {
-                failures.Add(new WorkflowPackageValidationFailure
-                {
-                    Code = "INVALID_EXECUTION_SETTING",
-                    Message = $"Node '{node.NodeId}': {failure.Value}",
-                    FieldPath = $"graph.nodes[{node.NodeId}].{failure.Key}"
-                });
-            }
-            if (node.NodeId?.Contains(WorkflowDefinitionExpander.IterationSeparator, StringComparison.Ordinal) == true)
-            {
-                failures.Add(new WorkflowPackageValidationFailure
-                {
-                    Code = "RESERVED_NODE_ID",
-                    Message = $"Node id must not contain '{WorkflowDefinitionExpander.IterationSeparator}'.",
-                    FieldPath = $"graph.nodes[{node.NodeId}].nodeId"
-                });
-            }
-            foreach (var edge in graph.Edges.Where(edge => edge.Kind == WorkflowEdgeKind.Data && edge.TargetNodeId == node.NodeId && forEachNodeIds.Contains(edge.SourceNodeId) && !string.IsNullOrWhiteSpace(edge.TargetPort)))
-            {
-                failures.Add(new WorkflowPackageValidationFailure
-                {
-                    Code = "UNSUPPORTED_ITERATION_BINDING",
-                    Message = $"Node '{node.NodeId}' cannot bind aggregate output from ForEach node '{edge.SourceNodeId}'.",
-                    FieldPath = "graph.edges"
-                });
+                ValidateNodeOrchestration(node, (nonNullEdges, nodeIds, forEachNodeIds), failures);
             }
         }
     }
 
+    private static void ValidateNodeOrchestration(
+        WorkflowNode node,
+        (WorkflowEdge[] Edges, HashSet<string> NodeIds, HashSet<string> ForEachNodeIds) context,
+        List<WorkflowPackageValidationFailure> failures)
+    {
+        var dependencies = context.Edges
+            .Where(edge => edge.SourceNodeId is not null && edge.TargetNodeId == node.NodeId)
+            .Select(edge => edge.SourceNodeId)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var executionFailures = WorkflowStepExecutionValidator.Validate(node)
+            .Concat(WorkflowStepExecutionValidator.ValidateReferences(node, dependencies, (context.NodeIds, context.ForEachNodeIds)));
+        foreach (var failure in executionFailures)
+            failures.Add(NullElementFailure("INVALID_EXECUTION_SETTING", $"Node '{node.NodeId}': {failure.Value}", $"graph.nodes[{node.NodeId}].{failure.Key}"));
+
+        if (node.NodeId?.Contains(WorkflowDefinitionExpander.IterationSeparator, StringComparison.Ordinal) == true)
+            failures.Add(NullElementFailure("RESERVED_NODE_ID", $"Node id must not contain '{WorkflowDefinitionExpander.IterationSeparator}'.", $"graph.nodes[{node.NodeId}].nodeId"));
+
+        foreach (var edge in context.Edges.Where(edge => edge.Kind == WorkflowEdgeKind.Data
+            && edge.TargetNodeId == node.NodeId
+            && edge.SourceNodeId is not null
+            && context.ForEachNodeIds.Contains(edge.SourceNodeId)
+            && !string.IsNullOrWhiteSpace(edge.TargetPort)))
+            failures.Add(NullElementFailure("UNSUPPORTED_ITERATION_BINDING", $"Node '{node.NodeId}' cannot bind aggregate output from ForEach node '{edge.SourceNodeId}'.", "graph.edges"));
+    }
+
     private static HashSet<string> WiredInputPorts(WorkflowGraph graph, string nodeId)
         => graph.Edges
-            .Where(edge => edge.Kind == WorkflowEdgeKind.Data
+            .Where(edge => edge is not null
+                && edge.Kind == WorkflowEdgeKind.Data
                 && !string.IsNullOrWhiteSpace(edge.TargetPort)
                 && string.Equals(edge.TargetNodeId, nodeId, StringComparison.Ordinal))
             .Select(edge => edge.TargetPort!.Trim())
@@ -256,16 +248,21 @@ public static class WorkflowPackageGraphValidator
 
     private static bool HasCycle(WorkflowGraph graph)
     {
-        var adjacency = graph.Nodes.ToDictionary(
-            node => node.NodeId,
-            _ => new List<string>(),
-            StringComparer.Ordinal);
+        var adjacency = graph.Nodes
+            .Where(static node => node is not null && !string.IsNullOrWhiteSpace(node.NodeId))
+            .ToDictionary(
+                node => node.NodeId,
+                _ => new List<string>(),
+                StringComparer.Ordinal);
 
         var edgeIndex = 0;
         while (edgeIndex < graph.Edges.Count)
         {
             var edge = graph.Edges[edgeIndex];
-            if (adjacency.TryGetValue(edge.SourceNodeId, out var targets) &&
+            if (edge is not null &&
+                edge.SourceNodeId is not null &&
+                edge.TargetNodeId is not null &&
+                adjacency.TryGetValue(edge.SourceNodeId, out var targets) &&
                 adjacency.ContainsKey(edge.TargetNodeId))
             {
                 targets.Add(edge.TargetNodeId);
