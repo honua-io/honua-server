@@ -211,9 +211,9 @@ public static partial class GdalInfoCoverageEnricher
 
             if (units is not null && units.Contains(" since ", StringComparison.OrdinalIgnoreCase))
             {
-                if (temporal is null && TryDecodeCfTime(units, values.Min(), values.Max(), out var start, out var end))
+                if (temporal is null && DecodeCfTimeValues(units, values) is { } instants)
                 {
-                    temporal = new TemporalExtent(start, end, values.Count);
+                    temporal = TemporalExtent.FromStoredInstants(instants);
                 }
             }
             else if (vertical is null)
@@ -245,9 +245,9 @@ public static partial class GdalInfoCoverageEnricher
             {
                 if (temporal is null &&
                     samples.Numeric.Count > 0 &&
-                    TryDecodeCfTime(samples.Unit, samples.Numeric.Min(), samples.Numeric.Max(), out var start, out var end))
+                    DecodeCfTimeValues(samples.Unit, samples.Numeric) is { } instants)
                 {
-                    temporal = new TemporalExtent(start, end, samples.Numeric.Count);
+                    temporal = TemporalExtent.FromStoredInstants(instants);
                 }
 
                 continue;
@@ -256,7 +256,7 @@ public static partial class GdalInfoCoverageEnricher
             if (samples.Dates.Count > 0 && temporal is null)
             {
                 var ordered = samples.Dates.Order().ToArray();
-                temporal = new TemporalExtent(ordered[0], ordered[^1], ordered.Length);
+                temporal = TemporalExtent.FromStoredInstants(ordered);
                 continue;
             }
 
@@ -456,21 +456,8 @@ public static partial class GdalInfoCoverageEnricher
         start = default;
         end = default;
 
-        var sinceIndex = units.IndexOf(" since ", StringComparison.OrdinalIgnoreCase);
-        if (sinceIndex < 0)
-        {
-            return false;
-        }
-
-        var unit = units[..sinceIndex].Trim();
-        var epochText = units[(sinceIndex + " since ".Length)..].Trim();
-
-        if (!TryParseEpoch(epochText, out var epoch) || !TryUnitToSeconds(unit, out var secondsPerUnit))
-        {
-            return false;
-        }
-
-        if (TryAddCfSeconds(epoch, min * secondsPerUnit) is not { } decodedStart
+        if (ParseCfTimeScale(units) is not var (epoch, secondsPerUnit)
+            || TryAddCfSeconds(epoch, min * secondsPerUnit) is not { } decodedStart
             || TryAddCfSeconds(epoch, max * secondsPerUnit) is not { } decodedEnd)
         {
             return false;
@@ -479,6 +466,42 @@ public static partial class GdalInfoCoverageEnricher
         start = decodedStart;
         end = decodedEnd;
         return true;
+    }
+
+    private static DateTimeOffset[]? DecodeCfTimeValues(string units, IReadOnlyList<double> values)
+    {
+        if (values.Count == 0 || ParseCfTimeScale(units) is not var (epoch, secondsPerUnit))
+        {
+            return null;
+        }
+
+        var decoded = new DateTimeOffset[values.Count];
+        for (var i = 0; i < values.Count; i++)
+        {
+            if (TryAddCfSeconds(epoch, values[i] * secondsPerUnit) is not { } instant)
+            {
+                return null;
+            }
+
+            decoded[i] = instant;
+        }
+
+        return decoded;
+    }
+
+    private static (DateTimeOffset Epoch, double SecondsPerUnit)? ParseCfTimeScale(string units)
+    {
+        var sinceIndex = units.IndexOf(" since ", StringComparison.OrdinalIgnoreCase);
+        if (sinceIndex < 0)
+        {
+            return null;
+        }
+
+        var unit = units[..sinceIndex].Trim();
+        var epochText = units[(sinceIndex + " since ".Length)..].Trim();
+        return TryParseEpoch(epochText, out var epoch) && TryUnitToSeconds(unit, out var secondsPerUnit)
+            ? (epoch, secondsPerUnit)
+            : null;
     }
 
     private static DateTimeOffset? TryAddCfSeconds(DateTimeOffset epoch, double offsetSeconds)

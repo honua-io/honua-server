@@ -191,4 +191,75 @@ public sealed class GdalInfoCoverageEnricherTests
 
         statistics.Should().Be(new CoverageSampleStatistics(Minimum: 250, Maximum: 265, Mean: 260, StandardDeviation: 2));
     }
+
+    [UnitTest]
+    public void Enrich_IrregularCfTimeValues_PreservesStoredInstants()
+    {
+        const string irregularJson = """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{time}",
+                  "time#units": "days since 2000-01-01 00:00:00",
+                  "NETCDF_DIM_time_VALUES": "{0,7305,7671}"
+                }
+              }
+            }
+            """;
+
+        var temporal = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), irregularJson).Temporal;
+
+        temporal.Should().NotBeNull();
+        temporal!.Start.Should().Be(new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        temporal.End.Should().Be(new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        temporal.StepCount.Should().Be(3);
+        temporal.StoredInstants.Should().Equal(
+            new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero));
+    }
+
+    [UnitTest]
+    public void Enrich_IrregularBandCfTimeValues_PreservesStoredInstants()
+    {
+        const string bandJson = """
+            {
+              "bands": [
+                { "metadata": { "": { "DIM_time_VALUE": "0", "DIM_time_UNIT": "days since 2000-01-01 00:00:00" } } },
+                { "metadata": { "": { "DIM_time_VALUE": "7305", "DIM_time_UNIT": "days since 2000-01-01 00:00:00" } } },
+                { "metadata": { "": { "DIM_time_VALUE": "7671", "DIM_time_UNIT": "days since 2000-01-01 00:00:00" } } }
+              ]
+            }
+            """;
+
+        var temporal = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), bandJson).Temporal;
+
+        temporal.Should().NotBeNull();
+        temporal!.StoredInstants.Should().Equal(
+            new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero));
+    }
+
+    [UnitTest]
+    public void Enrich_IrregularBandIsoDates_PreservesStoredInstants()
+    {
+        const string bandJson = """
+            {
+              "bands": [
+                { "metadata": { "": { "DIM_time_VALUE": "2000-01-01T00:00:00Z" } } },
+                { "metadata": { "": { "DIM_time_VALUE": "2020-01-01T00:00:00Z" } } },
+                { "metadata": { "": { "DIM_time_VALUE": "2021-01-01T00:00:00Z" } } }
+              ]
+            }
+            """;
+
+        var temporal = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), bandJson).Temporal;
+
+        temporal.Should().NotBeNull();
+        temporal!.StoredInstants.Should().Equal(
+            new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero));
+    }
 }

@@ -248,7 +248,24 @@ public sealed record MultidimensionalChunkLayout(
     string Compression,
     bool ShuffleFilter);
 
-public sealed record TemporalExtent(DateTimeOffset Start, DateTimeOffset End, long StepCount);
+public sealed record TemporalExtent(DateTimeOffset Start, DateTimeOffset End, long StepCount)
+{
+    public DateTimeOffset[]? StoredInstants { get; init; }
+
+    public static TemporalExtent FromStoredInstants(DateTimeOffset[] instants)
+    {
+        ArgumentNullException.ThrowIfNull(instants);
+        if (instants.Length == 0)
+        {
+            throw new ArgumentException("At least one instant is required.", nameof(instants));
+        }
+
+        return new TemporalExtent(instants.Min(), instants.Max(), instants.Length)
+        {
+            StoredInstants = instants
+        };
+    }
+}
 
 public sealed record VerticalExtent(double Min, double Max, long StepCount, string Units)
 {
