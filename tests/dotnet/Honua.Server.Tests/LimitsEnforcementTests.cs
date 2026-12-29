@@ -5,12 +5,19 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Infrastructure.Monitoring;
+using Honua.Infrastructure.Middleware;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
+using Honua.ServiceDefaults;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests;
 
@@ -324,4 +331,80 @@ public sealed class LimitsEnforcementTests : IAsyncLifetime
     }
 
     #endregion
+}
+
+[Protocol(TestProtocols.TestQuality)]
+public sealed class LimitsEnforcementCancellationTelemetryTests
+{
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task LimitsEnforcementMiddleware_ClientAbortsBeforeResponseStarts_RecordsStatus499InTelemetry()
+    {
+        var performanceMonitor = Substitute.For<IPerformanceMonitor>();
+        var operationScope = Substitute.For<IOperationScope>();
+        performanceMonitor.StartOperation(Arg.Any<string>()).Returns(operationScope);
+        operationScope.WithTag(Arg.Any<string>(), Arg.Any<string>()).Returns(operationScope);
+        var systemMetrics = Substitute.For<ISystemMetricsCollector>();
+        systemMetrics.TrackRequest().Returns(Substitute.For<IDisposable>());
+
+        var limitsMiddleware = new LimitsEnforcementMiddleware(
+            static ctx => throw new OperationCanceledException(ctx.RequestAborted),
+            NullLogger<LimitsEnforcementMiddleware>.Instance,
+            Options.Create(new LimitsOptions()));
+        var performanceMiddleware = new PerformanceMonitoringMiddleware(
+            limitsMiddleware.InvokeAsync,
+            NullLogger<PerformanceMonitoringMiddleware>.Instance,
+            performanceMonitor,
+            systemMetrics,
+            Options.Create(new PerformanceMonitoringOptions { EnableMemoryTracking = false }));
+
+        using var abortCts = new CancellationTokenSource();
+        await abortCts.CancelAsync();
+        var context = new DefaultHttpContext { RequestAborted = abortCts.Token };
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = "/ogc/features/collections/roads/items";
+
+        await performanceMiddleware.InvokeAsync(context);
+
+        context.Response.StatusCode.Should().Be(499);
+        performanceMonitor.Received(1).RecordHttpRequest(
+            Arg.Is<HttpRequestMetric>(m => m.StatusCode == 499));
+        RequestTelemetryClassifier.ResolveServingStatusCode(context, HonuaTelemetry.Protocols.OgcFeatures)
+            .Should().Be(499);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task GlobalExceptionMiddleware_ClientAbortsBeforeResponseStarts_SetsStatus499()
+    {
+        var environment = Substitute.For<IHostEnvironment>();
+        var middleware = new GlobalExceptionMiddleware(
+            static ctx => throw new OperationCanceledException(ctx.RequestAborted),
+            NullLogger<GlobalExceptionMiddleware>.Instance,
+            environment,
+            Options.Create(new LimitsOptions()));
+
+        using var abortCts = new CancellationTokenSource();
+        await abortCts.CancelAsync();
+        var context = new DefaultHttpContext { RequestAborted = abortCts.Token };
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = "/ogc/features/collections/roads/items";
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.Should().Be(499);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void ResolveServingStatusCode_HttpClientAbortedBeforeResponseStarts_Returns499()
+    {
+        using var abortCts = new CancellationTokenSource();
+        abortCts.Cancel();
+        var context = new DefaultHttpContext { RequestAborted = abortCts.Token };
+        context.Request.Path = "/ogc/features/collections/roads/items";
+
+        RequestTelemetryClassifier.ResolveServingStatusCode(context, HonuaTelemetry.Protocols.OgcFeatures)
+            .Should().Be(499);
+    }
 }

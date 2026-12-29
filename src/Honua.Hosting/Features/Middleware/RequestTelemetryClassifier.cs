@@ -26,7 +26,7 @@ internal static class RequestTelemetryClassifier
     private const string GrpcHealthPathPrefix = "/grpc.health.v1.";
     private const string GrpcStatusHeader = "grpc-status";
     private const string UnknownOperation = "unknown";
-    private const int ClientClosedRequestStatusCode = 499;
+    internal const int ClientClosedRequestStatusCode = 499;
 
     internal static string? ResolveProtocol(PathString path)
     {
@@ -969,20 +969,26 @@ internal static class RequestTelemetryClassifier
     internal static int ResolveServingStatusCode(HttpContext context, string protocol)
     {
         var statusCode = ServedOutcome.ResolveStatusCode(context);
-        if (!string.Equals(protocol, HonuaTelemetry.Protocols.Grpc, StringComparison.Ordinal) ||
-            statusCode != StatusCodes.Status200OK)
+        if (statusCode != StatusCodes.Status200OK)
         {
             return statusCode;
         }
 
-        if (TryResolveGrpcStatus(context, out var grpcStatus))
+        if (string.Equals(protocol, HonuaTelemetry.Protocols.Grpc, StringComparison.Ordinal))
         {
-            return MapGrpcStatusToHttp(grpcStatus);
+            if (TryResolveGrpcStatus(context, out var grpcStatus))
+            {
+                return MapGrpcStatusToHttp(grpcStatus);
+            }
+
+            return context.RequestAborted.IsCancellationRequested
+                ? ClientClosedRequestStatusCode
+                : StatusCodes.Status500InternalServerError;
         }
 
-        return context.RequestAborted.IsCancellationRequested
+        return !context.Response.HasStarted && context.RequestAborted.IsCancellationRequested
             ? ClientClosedRequestStatusCode
-            : StatusCodes.Status500InternalServerError;
+            : statusCode;
     }
 
     // Record the gRPC status inside the gRPC-Web middleware, where the trailers are still attached.
