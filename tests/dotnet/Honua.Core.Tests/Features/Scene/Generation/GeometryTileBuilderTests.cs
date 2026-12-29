@@ -773,6 +773,27 @@ public sealed class GeometryTileBuilderTests
     }
 
     [UnitTest]
+    public void BuildGlb_FloatColumnWithMinValueAndMissing_UsesNextRepresentableFloat()
+    {
+        var features = new float?[] { float.MinValue, null, 0f }.Select(static (reading, index) => new SceneFeature
+        {
+            Id = index + 1,
+            Geometry = new SceneFeatureGeometry { Kind = SceneGeometryKind.Polygon, Vertices = SquareRing(index * 0.001) },
+            Attributes = new Dictionary<string, object?>(StringComparer.Ordinal) { ["reading"] = reading }
+        }).ToArray();
+        var glb = GeometryTileBuilder.BuildGlb(
+            features,
+            [new SceneAttributeSchema { PropertyId = "reading", FieldName = "reading", SchemaType = "SCALAR", SchemaComponentType = "FLOAT32" }],
+            extrusion: null);
+
+        using var gltf = JsonDocument.Parse(ExtractJsonChunk(glb));
+        var noData = gltf.RootElement.GetProperty("extensions").GetProperty("EXT_structural_metadata")
+            .GetProperty("schema").GetProperty("classes").GetProperty("honua_feature_class")
+            .GetProperty("properties").GetProperty("reading").GetProperty("noData").GetSingle();
+        noData.Should().Be(MathF.BitIncrement(float.MinValue));
+    }
+
+    [UnitTest]
     public void BuildGlb_ScalarColumnWithoutMissingValues_DeclaresNoNoDataValue()
     {
         var reading = BuildReadingColumn(5, 7, 0);

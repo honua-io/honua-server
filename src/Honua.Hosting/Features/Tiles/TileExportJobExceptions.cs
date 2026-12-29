@@ -10,6 +10,8 @@ internal sealed class TileExportValidationException(string message) : Exception(
 // A missing job, a job owned by someone else, and a job bound to another source are the same error, so a probe cannot confirm that an id exists.
 internal sealed class TileExportNotFoundException(string message) : Exception(message);
 
+internal sealed class TileExportForbiddenException(string message) : Exception(message);
+
 internal sealed class TileExportPreconditionFailedException(string message) : Exception(message);
 
 internal sealed class TileExportStoreUnavailableException(string message) : Exception(message)

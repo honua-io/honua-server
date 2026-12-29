@@ -36,6 +36,7 @@ internal static class JobSecurityContextCapture
         // identity rather than a budgeted descriptive claim.
         "iss",
         OwnerIdentityScope.SubjectIssuerClaim,
+        OwnerIdentityScope.OwnerClaim,
 
         // The managed-membership marker is budget-exempt for the same "dropping it WIDENS
         // authority" reason as the scope-governance claims: if a pathological token pushed the
@@ -45,7 +46,8 @@ internal static class JobSecurityContextCapture
         JobSecurityContextClaimTypes.ManagedMembershipMarker,
     };
 
-    // Credential claim types are never persisted; a durable job record is not a credential store.
+    // Credential and server-derived claim types are never persisted verbatim from caller claims;
+    // a durable job record is neither a credential store nor a vehicle for spoofing execution context.
     private static readonly HashSet<string> ExcludedClaimTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "access_token",
@@ -55,6 +57,16 @@ internal static class JobSecurityContextCapture
         "password",
         CapturedAuthenticationClaimType,
         JobSecurityContextClaimTypes.MembershipPrincipalId,
+        JobSecurityContextClaimTypes.ActiveSchema,
+    };
+
+    // Framework-owned binding claims are only captured when minted in-process with framework provenance.
+    private static readonly HashSet<string> FrameworkStampedClaimTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        CanonicalSecurityActor.CanonicalActorClaim,
+        CanonicalSecurityActor.EffectiveTenantClaim,
+        OwnerIdentityScope.OwnerClaim,
+        OwnerIdentityScope.SubjectIssuerClaim,
     };
 
     // A principal with no claims is still snapshotted, because a missing security context fails closed on row and field reads, and the snapshot tenant is the middleware-resolved tenant.
@@ -160,9 +172,13 @@ internal static class JobSecurityContextCapture
 
         var claims = context.Claims
             .Where(static claim => !string.IsNullOrWhiteSpace(claim.Type)
-                && !string.Equals(claim.Type, CapturedAuthenticationClaimType, StringComparison.OrdinalIgnoreCase))
-            .Select(static claim => new Claim(claim.Type, claim.Value ?? string.Empty))
+                && !string.Equals(claim.Type, CapturedAuthenticationClaimType, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(claim.Type, CanonicalSecurityActor.CanonicalActorClaim, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(claim.Type, CanonicalSecurityActor.EffectiveTenantClaim, StringComparison.OrdinalIgnoreCase))
+            .Select(RestoreClaim)
             .ToList();
+
+        RestoreFrameworkBindings(claims, context);
 
         if (!string.IsNullOrWhiteSpace(context.PrincipalId) &&
             !claims.Exists(claim => string.Equals(claim.Type, ClaimTypes.Name, StringComparison.OrdinalIgnoreCase)))
@@ -460,6 +476,11 @@ internal static class JobSecurityContextCapture
                 continue;
             }
 
+            if (FrameworkStampedClaimTypes.Contains(claim.Type) && !CanonicalSecurityActor.IsFrameworkOwnedClaim(claim))
+            {
+                continue;
+            }
+
             if (roleClaimTypes.Contains(claim.Type) != includeMatching)
             {
                 continue;
@@ -471,6 +492,34 @@ internal static class JobSecurityContextCapture
             }
 
             captured.Add(new JobSecurityClaim(claim.Type, claim.Value));
+        }
+    }
+
+    private static Claim RestoreClaim(JobSecurityClaim claim)
+    {
+        var value = claim.Value ?? string.Empty;
+        return string.Equals(claim.Type, OwnerIdentityScope.OwnerClaim, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(claim.Type, OwnerIdentityScope.SubjectIssuerClaim, StringComparison.OrdinalIgnoreCase)
+                ? CanonicalSecurityActor.CreateStampedClaim(claim.Type, value)
+                : new Claim(claim.Type, value);
+    }
+
+    // Re-stamp authoritative framework binding claims so restored principals never fall back to an
+    // ambient approver request tenant when the captured submitter was intentionally unscoped.
+    private static void RestoreFrameworkBindings(List<Claim> claims, JobSecurityContext context)
+    {
+        var canonicalActor = string.IsNullOrWhiteSpace(context.PrincipalId)
+            ? "anonymous-job"
+            : context.PrincipalId;
+        claims.Add(CanonicalSecurityActor.CreateStampedClaim(
+            CanonicalSecurityActor.CanonicalActorClaim,
+            canonicalActor));
+
+        if (!string.IsNullOrWhiteSpace(context.TenantId))
+        {
+            claims.Add(CanonicalSecurityActor.CreateStampedClaim(
+                CanonicalSecurityActor.EffectiveTenantClaim,
+                context.TenantId));
         }
     }
 }

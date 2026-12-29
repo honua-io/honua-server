@@ -30,6 +30,10 @@ internal sealed class MetadataV2StatusJsonConverter : JsonConverter<MetadataV2St
         DateTimeOffset? observedAt = null;
         var additionalProperties = new Dictionary<string, JsonElement>();
 
+        var comparison = options.PropertyNameCaseInsensitive
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
         while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
         {
             if (reader.TokenType != JsonTokenType.PropertyName)
@@ -43,23 +47,25 @@ internal sealed class MetadataV2StatusJsonConverter : JsonConverter<MetadataV2St
                 throw new JsonException("Metadata v2 status ended before a property value.");
             }
 
-            switch (name)
+            if (string.Equals(name, "lifecycle", comparison))
             {
-                case "lifecycle":
-                    lifecycle = ReadLifecycle(ref reader);
-                    break;
-                case "state":
-                    state = ReadState(ref reader);
-                    break;
-                case "conditions":
-                    conditions = ReadConditions(ref reader);
-                    break;
-                case "observedAt":
-                    observedAt = ReadObservedAt(ref reader);
-                    break;
-                default:
-                    additionalProperties[name!] = ReadAdditionalProperty(ref reader);
-                    break;
+                lifecycle = ReadLifecycle(ref reader);
+            }
+            else if (string.Equals(name, "state", comparison))
+            {
+                state = ReadState(ref reader);
+            }
+            else if (string.Equals(name, "conditions", comparison))
+            {
+                conditions = ReadConditions(ref reader, options);
+            }
+            else if (string.Equals(name, "observedAt", comparison))
+            {
+                observedAt = ReadObservedAt(ref reader);
+            }
+            else
+            {
+                additionalProperties[name!] = ReadAdditionalProperty(ref reader);
             }
         }
 
@@ -83,9 +89,12 @@ internal sealed class MetadataV2StatusJsonConverter : JsonConverter<MetadataV2St
         WriteEnum(writer, "state", value.StateValue);
         writer.WritePropertyName("conditions");
         writer.WriteStartArray();
-        foreach (var condition in value.Conditions)
+        if (value.Conditions is not null)
         {
-            WriteCondition(writer, condition, options);
+            foreach (var condition in value.Conditions)
+            {
+                WriteCondition(writer, condition, options);
+            }
         }
 
         writer.WriteEndArray();
@@ -120,7 +129,7 @@ internal sealed class MetadataV2StatusJsonConverter : JsonConverter<MetadataV2St
         return PreservedEnumJsonConverter<TEnum>.Instance.Read(ref reader, typeof(PreservedEnumValue<TEnum>), TolerantEnumJsonConverter<TEnum>.ConverterOptions);
     }
 
-    private static List<MetadataV2Condition> ReadConditions(ref Utf8JsonReader reader)
+    private static List<MetadataV2Condition> ReadConditions(ref Utf8JsonReader reader, JsonSerializerOptions options)
     {
         if (reader.TokenType == JsonTokenType.Null)
         {
@@ -135,13 +144,13 @@ internal sealed class MetadataV2StatusJsonConverter : JsonConverter<MetadataV2St
         var conditions = new List<MetadataV2Condition>();
         while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
         {
-            conditions.Add(ReadCondition(ref reader));
+            conditions.Add(ReadCondition(ref reader, options));
         }
 
         return conditions;
     }
 
-    private static MetadataV2Condition ReadCondition(ref Utf8JsonReader reader)
+    private static MetadataV2Condition ReadCondition(ref Utf8JsonReader reader, JsonSerializerOptions options)
     {
         if (reader.TokenType != JsonTokenType.StartObject)
         {
@@ -154,6 +163,9 @@ internal sealed class MetadataV2StatusJsonConverter : JsonConverter<MetadataV2St
         string? message = null;
         DateTimeOffset? lastTransitionAt = null;
         var additionalProperties = new Dictionary<string, JsonElement>();
+        var comparison = options.PropertyNameCaseInsensitive
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
         while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
         {
             if (reader.TokenType != JsonTokenType.PropertyName)
@@ -167,26 +179,29 @@ internal sealed class MetadataV2StatusJsonConverter : JsonConverter<MetadataV2St
                 throw new JsonException("Metadata v2 status condition ended before a property value.");
             }
 
-            switch (name)
+            if (string.Equals(name, "type", comparison))
             {
-                case "type":
-                    type = ReadString(ref reader);
-                    break;
-                case "status":
-                    status = ReadString(ref reader);
-                    break;
-                case "reason":
-                    reason = ReadNullableString(ref reader);
-                    break;
-                case "message":
-                    message = ReadNullableString(ref reader);
-                    break;
-                case "lastTransitionAt":
-                    lastTransitionAt = ReadObservedAt(ref reader);
-                    break;
-                default:
-                    additionalProperties[name!] = ReadAdditionalProperty(ref reader);
-                    break;
+                type = ReadString(ref reader);
+            }
+            else if (string.Equals(name, "status", comparison))
+            {
+                status = ReadString(ref reader);
+            }
+            else if (string.Equals(name, "reason", comparison))
+            {
+                reason = ReadNullableString(ref reader);
+            }
+            else if (string.Equals(name, "message", comparison))
+            {
+                message = ReadNullableString(ref reader);
+            }
+            else if (string.Equals(name, "lastTransitionAt", comparison))
+            {
+                lastTransitionAt = ReadObservedAt(ref reader);
+            }
+            else
+            {
+                additionalProperties[name!] = ReadAdditionalProperty(ref reader);
             }
         }
 
@@ -202,13 +217,49 @@ internal sealed class MetadataV2StatusJsonConverter : JsonConverter<MetadataV2St
     }
 
     private static DateTimeOffset? ReadObservedAt(ref Utf8JsonReader reader)
-        => reader.TokenType == JsonTokenType.Null ? null : reader.GetDateTimeOffset();
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+        {
+            return null;
+        }
+
+        if (reader.TokenType != JsonTokenType.String || !reader.TryGetDateTimeOffset(out var value))
+        {
+            throw new JsonException("Metadata v2 status timestamp must be a valid ISO-8601 string.");
+        }
+
+        return value;
+    }
 
     private static string ReadString(ref Utf8JsonReader reader)
-        => reader.TokenType == JsonTokenType.Null ? string.Empty : reader.GetString() ?? string.Empty;
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+        {
+            return string.Empty;
+        }
+
+        if (reader.TokenType != JsonTokenType.String)
+        {
+            throw new JsonException("Metadata v2 status condition string field must be a string.");
+        }
+
+        return reader.GetString() ?? string.Empty;
+    }
 
     private static string? ReadNullableString(ref Utf8JsonReader reader)
-        => reader.TokenType == JsonTokenType.Null ? null : reader.GetString();
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+        {
+            return null;
+        }
+
+        if (reader.TokenType != JsonTokenType.String)
+        {
+            throw new JsonException("Metadata v2 status condition string field must be a string.");
+        }
+
+        return reader.GetString();
+    }
 
     private static void WriteCondition(Utf8JsonWriter writer, MetadataV2Condition condition, JsonSerializerOptions options)
     {

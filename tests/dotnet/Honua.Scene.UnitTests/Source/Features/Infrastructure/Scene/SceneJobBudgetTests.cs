@@ -45,6 +45,43 @@ public sealed class SceneJobBudgetTests
     }
 
     [UnitTest]
+    public async Task DisposeAsync_UnstartedBudget_ReleasesAdmittedCapacity()
+    {
+        var control = SceneJobTestSupport.CreateControl(new SceneBudgetOptions { MaxRunningJobs = 1, MaxAdmittedJobs = 1 }, _ledger);
+        await using (var budget = new SceneJobBudget(control))
+        {
+            await budget.AdmitAsync(Source, CancellationToken.None);
+        }
+
+        (await control.AdmitAsync(Source, CancellationToken.None)).Should().NotBeNull();
+        _ledger.Closures.Should().ContainSingle().Which.Outcome.Should().Be(SceneJobOutcome.Cancelled);
+    }
+
+    [UnitTest]
+    public async Task AdmitAsync_CalledTwice_ClosesSecondLeaseWithoutLeakingCapacity()
+    {
+        var control = SceneJobTestSupport.CreateControl(new SceneBudgetOptions { MaxRunningJobs = 2, MaxAdmittedJobs = 2 }, _ledger);
+        await using var budget = new SceneJobBudget(control);
+        await budget.AdmitAsync(Source, CancellationToken.None);
+
+        var act = () => budget.AdmitAsync(Source, CancellationToken.None);
+        await act.Should().ThrowAsync<InvalidOperationException>();
+
+        (await control.AdmitAsync(Source, CancellationToken.None)).Should().NotBeNull();
+        _ledger.Closures.Should().ContainSingle().Which.Outcome.Should().Be(SceneJobOutcome.Cancelled);
+    }
+
+    [UnitTest]
+    public async Task AdmitAsync_NegativeSourceBytes_ThrowsArgumentOutOfRangeException()
+    {
+        var control = SceneJobTestSupport.CreateControl(new SceneBudgetOptions { MaxRunningJobs = 1, MaxAdmittedJobs = 1 }, _ledger);
+
+        var act = () => control.AdmitAsync(new SceneJobSource(SceneSourceKind.Model, Bytes: -1), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+    }
+
+    [UnitTest]
     public async Task AdmitAsync_InstanceFull_RefusesUntilAJobCloses()
     {
         var control = SceneJobTestSupport.CreateControl(new SceneBudgetOptions { MaxRunningJobs = 1, MaxAdmittedJobs = 1 }, _ledger);

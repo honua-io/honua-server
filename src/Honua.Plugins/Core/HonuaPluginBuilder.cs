@@ -98,31 +98,11 @@ internal sealed class HonuaPluginBuilder(IServiceCollection services) : IHonuaPl
 
         if (providesDataStore)
         {
-            // Gate plugin-contributed data providers behind Plugins:Enabled, the Enterprise
-            // plugin.sdk entitlement, and reserved built-in provider name protection so disabled
-            // or unlicensed plugins never become active and can never shadow built-in postgis.
-            _services.AddSingleton<IFeatureDataProvider>(sp =>
-            {
-                var options = sp.GetService<IOptions<PluginOptions>>()?.Value;
-                if (options is { Enabled: false })
-                {
-                    return new DisabledPluginFeatureDataProvider();
-                }
-
-                var licensing = sp.GetService<ILicenseEntitlementService>();
-                if (licensing is null || !licensing.CheckEntitlement(FeatureCatalog.PluginSdkKey).IsActive)
-                {
-                    return new DisabledPluginFeatureDataProvider();
-                }
-
-                var pluginProvider = (IFeatureDataProvider)sp.GetRequiredService<TPlugin>();
-                if (IsReservedBuiltInProviderName(pluginProvider.ProviderName))
-                {
-                    return new DisabledPluginFeatureDataProvider();
-                }
-
-                return pluginProvider;
-            });
+            // Gate plugin-contributed data providers dynamically behind Plugins:Enabled, the
+            // Enterprise plugin.sdk entitlement, and reserved built-in provider name protection so
+            // disabled or unlicensed plugins are never instantiated and runtime expiry takes effect
+            // immediately without shadowing built-in providers.
+            _services.AddSingleton<IFeatureDataProvider>(sp => new LicenseGatedFeatureDataProvider<TPlugin>(sp));
         }
 
         _registrations.Add(new PluginRegistration(
@@ -213,17 +193,75 @@ internal sealed class HonuaPluginBuilder(IServiceCollection services) : IHonuaPl
             || ReservedBuiltInProviderNames.Contains(normalized);
     }
 
-    private sealed class DisabledPluginFeatureDataProvider : IFeatureDataProvider
+    private sealed class LicenseGatedFeatureDataProvider<TPlugin>(IServiceProvider services) : IFeatureDataProvider
+        where TPlugin : class
     {
-        public string ProviderName { get; } = $"__honua_disabled_plugin_provider__{Guid.NewGuid():N}";
+        private static readonly FeatureProviderCapabilities DisabledCapabilities = new()
+        {
+            SupportsReadPolicyEnforcement = true,
+        };
 
-        // Disabled/unlicensed sentinel cannot execute queries; report read-policy enforceability
-        // true so ReadPolicyEnforceabilityChecker does not treat an inactive plugin as an
-        // unenforceable read target.
-        public FeatureProviderCapabilities Capabilities => new() { SupportsReadPolicyEnforcement = true };
+        private readonly string _disabledProviderName = $"__honua_disabled_plugin_provider__{Guid.NewGuid():N}";
+        private readonly object _resolveLock = new();
+        private IFeatureDataProvider? _resolved;
+        private bool _blockedReservedName;
 
-        public IFeatureReader Reader => throw new InvalidOperationException("Plugin data provider is disabled or unlicensed.");
+        public string ProviderName => ResolveActiveProvider()?.ProviderName ?? _disabledProviderName;
 
-        public IFeatureWriter? Writer => null;
+        public FeatureProviderCapabilities Capabilities => ResolveActiveProvider()?.Capabilities ?? DisabledCapabilities;
+
+        public IFeatureReader Reader => ResolveActiveProvider()?.Reader
+            ?? throw new InvalidOperationException("Plugin data provider is disabled or unlicensed.");
+
+        public IFeatureWriter? Writer => ResolveActiveProvider()?.Writer;
+
+        private IFeatureDataProvider? ResolveActiveProvider()
+        {
+            if (_blockedReservedName || !IsPluginDataProviderEntitled())
+            {
+                return null;
+            }
+
+            if (_resolved is { } cached)
+            {
+                return cached;
+            }
+
+            lock (_resolveLock)
+            {
+                if (_blockedReservedName)
+                {
+                    return null;
+                }
+
+                if (_resolved is { } existing)
+                {
+                    return existing;
+                }
+
+                var candidate = (IFeatureDataProvider)services.GetRequiredService<TPlugin>();
+                if (IsReservedBuiltInProviderName(candidate.ProviderName))
+                {
+                    _blockedReservedName = true;
+                    return null;
+                }
+
+                _resolved = candidate;
+                return candidate;
+            }
+        }
+
+        private bool IsPluginDataProviderEntitled()
+        {
+            var options = services.GetService<IOptionsMonitor<PluginOptions>>()?.CurrentValue
+                ?? services.GetService<IOptions<PluginOptions>>()?.Value;
+            if (options is { Enabled: false })
+            {
+                return false;
+            }
+
+            var licensing = services.GetService<ILicenseEntitlementService>();
+            return licensing is not null && licensing.CheckEntitlement(FeatureCatalog.PluginSdkKey).IsActive;
+        }
     }
 }

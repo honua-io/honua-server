@@ -40,13 +40,14 @@ public class SnowflakeSqlDialectTests
     [Fact]
     public void QuoteLiteral_EscapesSingleQuotes()
     {
-        // QuoteLiteral is a default interface member on ISqlDialect; call through the interface
-        // to verify the default implementation is exercised correctly.
-#pragma warning disable CA1859 // Use concrete type — intentional: verifying default interface member dispatch
+#pragma warning disable CA1859 // Use concrete type — intentional: verifying interface dispatch
         ISqlDialect dialect = SnowflakeSqlDialect.Instance;
 #pragma warning restore CA1859
 
         Assert.Equal("'O''Brien'", dialect.QuoteLiteral("O'Brien"));
+        Assert.Equal("'foo\\\\'", dialect.QuoteLiteral(@"foo\"));
+        Assert.Equal("'a\\\\''b'", dialect.QuoteLiteral(@"a\'b"));
+        Assert.Throws<ArgumentException>(() => dialect.QuoteLiteral("bad\0val"));
     }
 
     [Theory]

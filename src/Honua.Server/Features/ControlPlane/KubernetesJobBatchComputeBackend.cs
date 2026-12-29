@@ -3,6 +3,8 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Microsoft.Extensions.Options;
@@ -680,23 +682,23 @@ internal sealed partial class KubernetesJobBatchComputeBackend(
         var candidate = sanitized.StartsWith("honua-", StringComparison.Ordinal)
             ? sanitized
             : $"honua-{sanitized}";
-        if (attemptNumber > 1)
+        var attemptSuffix = attemptNumber > 1
+            ? $"-a{attemptNumber.ToString(CultureInfo.InvariantCulture)}"
+            : string.Empty;
+        if (candidate.Length + attemptSuffix.Length <= 63)
         {
-            var suffix = $"-a{attemptNumber.ToString(CultureInfo.InvariantCulture)}";
-            var maxBaseLength = 63 - suffix.Length;
-            if (candidate.Length > maxBaseLength)
-            {
-                candidate = candidate[..maxBaseLength].TrimEnd('-', '.');
-            }
-
-            candidate += suffix;
-        }
-        else if (candidate.Length > 63)
-        {
-            candidate = candidate[..63].TrimEnd('-', '.');
+            return candidate + attemptSuffix;
         }
 
-        return candidate;
+        // Preserve a deterministic hash of the full raw operation id when truncating so distinct
+        // long ids sharing a prefix never collide on the same Kubernetes Job name.
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(operationId)))[..12];
+        var hashSuffix = $"-{hash}{attemptSuffix}";
+        var maxBaseLength = Math.Max(1, 63 - hashSuffix.Length);
+        var head = candidate.Length > maxBaseLength
+            ? candidate[..maxBaseLength].TrimEnd('-', '.')
+            : candidate.TrimEnd('-', '.');
+        return (head.Length == 0 ? "honua" : head) + hashSuffix;
     }
 
     // Kubernetes label values must match DNS-1123 (ascii letter/digit/./-, up to 63

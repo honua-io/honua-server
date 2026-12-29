@@ -39,6 +39,7 @@ public class DataConnection
 
     public string Username { get; set; } = string.Empty;
 
+    [JsonIgnore]
     public byte[] EncryptedConnectionString { get; set; } = Array.Empty<byte>();
 
     public int EncryptionKeyVersion { get; set; }
@@ -47,15 +48,16 @@ public class DataConnection
 
     public string? TenantId { get; set; }
 
-    public bool SslRequired { get; set; }
+    public bool SslRequired { get; set; } = true;
 
-    public SslMode SslMode { get; set; }
+    public SslMode SslMode { get; set; } = SslMode.Require;
 
     // Additional properties needed by PostgresSecureConnectionRegistry
     public Guid ConnectionId { get; set; } = Guid.NewGuid();
 
     public string? Description { get; set; }
 
+    [JsonIgnore]
     public byte[]? ConnectionStringEncrypted
     {
         get => EncryptedConnectionString.Length == 0 ? null : EncryptedConnectionString;
@@ -303,8 +305,12 @@ public class DataConnection
         if (string.IsNullOrWhiteSpace(Host))
             return false;
 
+        var hasEncryptedCredential = IsEncrypted && EncryptedConnectionString is { Length: > 0 };
         var hasExternalSecret = !IsEncrypted &&
             !string.IsNullOrWhiteSpace(SecretRef) && !string.IsNullOrWhiteSpace(SecretType);
+        if (!hasEncryptedCredential && !hasExternalSecret)
+            return false;
+
         if (Port < 0 || Port > 65535 || (Port == 0 && !hasExternalSecret))
             return false;
 

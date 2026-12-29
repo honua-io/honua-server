@@ -28,4 +28,6 @@ public static class JobSecurityContextClaimTypes
     public const string ManagedMembershipMarker = "honua:managed-membership";
 
     public const string ManagedMembershipMarkerValue = "true";
+
+    public const string ActiveSchema = "honua:active-schema";
 }

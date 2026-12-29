@@ -21,6 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Honua.Server" />
     <InternalsVisibleTo Include="Honua.Plugins.Tests" />
     <InternalsVisibleTo Include="Honua.Server.Tests" />
   </ItemGroup>

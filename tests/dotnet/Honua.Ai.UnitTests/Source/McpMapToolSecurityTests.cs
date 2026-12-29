@@ -109,6 +109,41 @@ public sealed class McpMapToolSecurityTests
             .Should().NotContain(block => block.GetProperty("type").GetString() == "image");
     }
 
+    [UnitTest]
+    public async Task ToolsCall_DescribeLayer_CrossTenantService_ReturnsGenericNotFoundWithoutLeakingName()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("res-b", "Tenant B Parcels")
+            .AddService("svc-b", "TenantBSecretService")
+            .AddPublication("pub-b", "svc-b", "res-b", layerIndex: 0)
+            .Build();
+        var tenantService = graph.Services[0] with
+        {
+            Metadata = graph.Services[0].Metadata with { Tenant = "tenant-b" }
+        };
+        var graphProvider = new TestMetadataV2GraphProvider(graph with { Services = [tenantService] });
+        var services = new ServiceCollection();
+        services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
+        var tenantContext = Substitute.For<Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext>();
+        tenantContext.TenantId.Returns("tenant-a");
+        services.AddSingleton(tenantContext);
+        using var provider = services.BuildServiceProvider();
+        var context = AuthenticatedContext(provider);
+
+        var snapshot = await graphProvider.GetCurrentAsync(CancellationToken.None);
+        var act = () => MapToolLayerResolver.ResolveForReadAsync(
+            context,
+            snapshot,
+            "svc-b",
+            serviceLayerIndex: 99,
+            AuthorizationOperation.Read,
+            CancellationToken.None);
+
+        var ex = await act.Should().ThrowAsync<GeoprocessingNotFoundException>();
+        ex.Which.Message.Should().Be("Layer was not found in the published catalog.");
+        ex.Which.Message.Should().NotContain("TenantBSecretService");
+    }
+
     private McpDataAccessSurface BuildSurface() => new(
         [
             new DescribeLayerTool(NullLogger<DescribeLayerTool>.Instance),

@@ -150,6 +150,22 @@ public sealed class LicenseGateTests
         exception.Status.Detail.Should().Contain("analytics.clustering");
     }
 
+    [UnitTest]
+    public void HasLiveEntitlement_MatchesCheckEntitlementForExpiredPaidAndRoutedCapabilities()
+    {
+        var expiredServices = new ServiceCollection();
+        var entitlements = Substitute.For<ILicenseEntitlementService>();
+        entitlements.CheckEntitlement("serve.i3s-scene").Returns(new LicenseEntitlementDecision(
+            "serve.i3s-scene", false, HonuaEdition.Enterprise, LicenseValidationState.Expired, HonuaEdition.Enterprise, "expired"));
+        expiredServices.AddSingleton(entitlements);
+        using var expiredProvider = expiredServices.BuildServiceProvider();
+
+        LicenseGate.HasLiveEntitlement(expiredProvider, "serve.i3s-scene").Should().BeFalse();
+
+        var activeContext = BuildContext(HonuaEdition.Enterprise);
+        LicenseGate.HasLiveEntitlement(activeContext.RequestServices, "serve.i3s-scene").Should().BeTrue();
+    }
+
     private static DefaultHttpContext BuildContext(HonuaEdition edition, string[]? entitlements = null)
     {
         var services = new ServiceCollection();

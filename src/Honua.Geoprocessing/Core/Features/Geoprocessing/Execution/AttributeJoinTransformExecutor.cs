@@ -14,6 +14,7 @@ internal sealed class AttributeJoinTransformExecutor(
     : FeatureCollectionTransformExecutor(options)
 {
     internal const string HandledProcessId = "transform.attribute-join";
+    internal const int DefaultMaxOutputFeatures = 1_000_000;
 
     protected override string ProcessId => HandledProcessId;
 
@@ -64,6 +65,7 @@ internal sealed class AttributeJoinTransformExecutor(
                 // A null/missing key never matches; emit unmatched for left joins.
                 if (joinType == JoinType.Left)
                 {
+                    EnsureOutputBudget(output.Count);
                     output.Add(Project(feature, null, carryFields, prefix));
                 }
 
@@ -74,16 +76,29 @@ internal sealed class AttributeJoinTransformExecutor(
             {
                 foreach (var match in matches)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    EnsureOutputBudget(output.Count);
                     output.Add(Project(feature, match, carryFields, prefix));
                 }
             }
             else if (joinType == JoinType.Left)
             {
+                EnsureOutputBudget(output.Count);
                 output.Add(Project(feature, null, carryFields, prefix));
             }
         }
 
         return output;
+    }
+
+    private static void EnsureOutputBudget(int currentCount)
+    {
+        if (currentCount >= DefaultMaxOutputFeatures)
+        {
+            throw new TransformInputException(
+                $"{HandledProcessId} exceeded the maximum output feature limit of {DefaultMaxOutputFeatures}; "
+                + "narrow the inputs or join keys.");
+        }
     }
 
     private static Dictionary<string, List<IFeature>> BuildHashTable(

@@ -62,6 +62,7 @@ internal sealed partial class ExecutionJobReconciler(
 
         var licenseCancellation = licensePolicy?.OperationCancellation ?? CancellationToken.None;
         var persistedSuccess = false;
+        IBatchComputeBackend? resolvedBackend = null;
         using var reconciliationCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, licenseCancellation);
         var renewalTask = RenewLeaseUntilCancelledAsync(operationId, reconciliationCancellation);
 
@@ -84,6 +85,7 @@ internal sealed partial class ExecutionJobReconciler(
 
             licenseCancellation.ThrowIfCancellationRequested();
             var backend = _backends.Resolve(job.Spec.Backend, job.Spec.TargetKind);
+            resolvedBackend = backend;
             if (backend == null)
             {
                 reconcileOutcome = "backend_missing";
@@ -195,26 +197,7 @@ internal sealed partial class ExecutionJobReconciler(
         catch (Exception ex)
         {
             reconcileOutcome = "error";
-            var job = await jobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
-            if (job != null && !job.Status.IsTerminal())
-            {
-                var failedAt = DateTimeOffset.UtcNow;
-                var failed = ExecutionJobCancellationHelper.KeepPolicyFailure(job, job with
-                {
-                    Status = ExecutionJobStatus.Failed,
-                    UpdatedAt = failedAt,
-                    CompletedAt = failedAt,
-                    CurrentPhase = "Execution-job reconciliation failed.",
-                    ErrorMessage = $"Execution-job reconciliation failed due to {ex.GetType().Name}."
-                });
-                if (await jobStore.TrySetAsync(failed, cancellationToken: cancellationToken).ConfigureAwait(false))
-                {
-                    ControlPlaneTelemetry.RecordExecutionTransition(job, failed);
-                    await BridgeProgressAsync(job, failed, cancellationToken).ConfigureAwait(false);
-                    await NotifyTerminalAsync(failed).ConfigureAwait(false);
-                }
-            }
-
+            await HandleReconciliationErrorAsync(operationId, (resolvedBackend, ex), cancellationToken).ConfigureAwait(false);
             throw;
         }
         finally

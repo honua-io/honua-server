@@ -35,10 +35,15 @@ public static class ManagedWriteStorage
             return binding?.Locator ?? raster.Metadata.Name;
         }
 
-        if (binding is not { StorageType: MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView }
+        return binding is null ? null : ResolveBoundTable(snapshot, binding);
+    }
+
+    private static string? ResolveBoundTable(MetadataV2GraphSnapshot snapshot, MetadataV2StorageBinding binding)
+    {
+        if (binding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView)
             || !snapshot.Index.ResourcesById.TryGetValue(binding.ResourceId, out var resource))
         {
-            return null;
+            return UnmappableBindingLabel(binding);
         }
 
         try
@@ -48,18 +53,20 @@ public static class ManagedWriteStorage
             {
                 return mapping.QualifiedName;
             }
+
             var isManagedConnection = string.IsNullOrWhiteSpace(binding.ConnectionId)
                 || string.Equals(binding.ConnectionId, "managed", StringComparison.OrdinalIgnoreCase);
-            return isManagedConnection && mapping.SupportsManagedWrites
-                ? null
-                : mapping.QualifiedName;
+            return isManagedConnection && mapping.SupportsManagedWrites ? null : mapping.QualifiedName;
         }
         catch (InvalidOperationException)
         {
-            // An unmappable binding is a metadata defect the read paths report; it is not a source table.
-            return null;
+            // Fail closed when a binding cannot be verified as a managed writable table.
+            return UnmappableBindingLabel(binding);
         }
     }
+
+    private static string UnmappableBindingLabel(MetadataV2StorageBinding binding)
+        => string.IsNullOrWhiteSpace(binding.Locator) ? binding.Metadata.Id : binding.Locator;
 
     // The publication as editing clients should see it: unchanged when the managed writer serves its
     // storage, otherwise with every edit capability removed.

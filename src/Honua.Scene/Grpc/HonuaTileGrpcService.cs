@@ -25,6 +25,7 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
     private const long AbsoluteMaxTileContentBytes = 256L * 1024 * 1024;
 
     private static readonly ConcurrentDictionary<string, SceneTileCatalogCacheEntry> CatalogCache = new(StringComparer.Ordinal);
+    private static readonly SemaphoreSlim[] CatalogLoadGates = Enumerable.Range(0, CatalogCacheCapacity).Select(static _ => new SemaphoreSlim(1, 1)).ToArray();
 
     private readonly ISceneDatasetRegistry _registry;
     private readonly ILogger<HonuaTileGrpcService> _logger;
@@ -253,6 +254,29 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
             return cached;
         }
 
+        var gate = CatalogLoadGates[(StringComparer.Ordinal.GetHashCode(tilesetPath) & int.MaxValue) % CatalogLoadGates.Length];
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (CatalogCache.TryGetValue(tilesetPath, out cached)
+                && cached.LastWriteUtc == lastWriteUtc)
+            {
+                return cached;
+            }
+
+            return await BuildAndCacheCatalogAsync(tilesetPath, lastWriteUtc, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private static async Task<SceneTileCatalogCacheEntry> BuildAndCacheCatalogAsync(
+        string tilesetPath,
+        DateTime lastWriteUtc,
+        CancellationToken cancellationToken)
+    {
         var document = await LoadTilesetAsync(tilesetPath, cancellationToken).ConfigureAwait(false);
         var entries = SceneTileCatalog.Build(document);
         var byId = new Dictionary<string, SceneTileEntry>(entries.Count, StringComparer.Ordinal);
@@ -264,11 +288,6 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
         }
 
         var built = new SceneTileCatalogCacheEntry(entries, byId, lastWriteUtc);
-
-        // Bound the cache: when over capacity, clear it rather than implementing a
-        // full LRU — scenes are few and a cold rebuild is cheap relative to the
-        // per-node savings, so a simple bounded-clear keeps the footprint flat
-        // without risking stale/incorrect entries.
         if (CatalogCache.Count >= CatalogCacheCapacity)
         {
             CatalogCache.Clear();
@@ -278,19 +297,27 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
         return built;
     }
 
-    private static async Task<Domain.TilesetDocument> LoadTilesetAsync(string tilesetPath, CancellationToken cancellationToken)
+    private static Task<Domain.TilesetDocument> LoadTilesetAsync(string tilesetPath, CancellationToken cancellationToken)
     {
-        await using var stream = File.OpenRead(tilesetPath);
-        var document = await JsonSerializer
-            .DeserializeAsync(stream, Domain.TilesetJsonContext.Default.TilesetDocument, cancellationToken)
-            .ConfigureAwait(false);
+        try
+        {
+            var json = new SceneJsonBudget(cancellationToken).Admit(SceneJsonBudget.ReadFile(tilesetPath));
+            var document = JsonSerializer.Deserialize(json.Span, Domain.TilesetJsonContext.Default.TilesetDocument);
+            if (document is null)
+            {
+                throw new RpcException(new Status(StatusCode.Internal, "Scene tileset could not be parsed."));
+            }
 
-        if (document is null)
+            return Task.FromResult(document);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException && ex is not InvalidDataException)
+        {
+            throw new RpcException(new Status(StatusCode.NotFound, "Scene tileset was not found."));
+        }
+        catch (Exception ex) when (ex is InvalidDataException or JsonException)
         {
             throw new RpcException(new Status(StatusCode.Internal, "Scene tileset could not be parsed."));
         }
-
-        return document;
     }
 
     private static bool TryResolveAssetFile(string assetRoot, string relativePath, out string fullPath)

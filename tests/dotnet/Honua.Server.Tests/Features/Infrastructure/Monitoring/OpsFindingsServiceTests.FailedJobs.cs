@@ -201,4 +201,29 @@ public sealed partial class OpsFindingsServiceTests
             jobStore: jobStore,
             extendedSignals: new OpsFindingsExtendedSignals { JobProgress = jobProgress });
     }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_NonImportFailedJob_RedactsCredentialsFromExplanation()
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.QueryAsync(Arg.Is<ExecutionJobQuery>(query => query.Statuses.SequenceEqual(new[] { ExecutionJobStatus.Failed })),
+                Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage
+            {
+                Items =
+                [
+                    BuildJob("gp-fail", ExecutionJobStatus.Failed, "aws-batch") with
+                    {
+                        ErrorMessage = "Failed connecting with Password=super-secret-value to https://example.test/data?token=abc123"
+                    }
+                ],
+            });
+
+        var findings = await CreateService(jobStore: jobStore).EvaluateAsync();
+
+        var finding = Assert.Single(findings, f => f.Rule == OpsFindingsService.RuleBackgroundJobFailed);
+        Assert.DoesNotContain("super-secret-value", finding.Explanation, StringComparison.Ordinal);
+        Assert.DoesNotContain("abc123", finding.Explanation, StringComparison.Ordinal);
+    }
 }

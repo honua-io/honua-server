@@ -19,17 +19,34 @@ internal sealed partial class PluginBackgroundServiceHost : IHostedService
 {
     private const string ExtensionPoint = "background";
 
-    private readonly IPluginBackgroundService[] _services;
+    private readonly IPluginBackgroundService[]? _eagerServices;
+    private readonly IServiceProvider? _rootServices;
     private readonly ILicenseEntitlementService _licensing;
+    private readonly ILicenseOperationPolicy? _operationPolicy;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IOptionsMonitor<PluginOptions>? _optionsMonitor;
     private readonly ILogger<PluginBackgroundServiceHost> _logger;
     private readonly bool _enabledByConfig;
     private readonly List<Task> _runners = [];
+    private IDisposable? _optionsChangeSubscription;
 
     // Not a `using` field: this token source's lifetime spans the host's StartAsync/StopAsync
     // pair (IHostedService lifecycle), not a single method scope, so it is disposed explicitly
     // in StopAsync's finally block rather than via a using declaration.
     private CancellationTokenSource? _stoppingCts;
+
+    internal PluginBackgroundServiceHost(IServiceProvider rootServices)
+    {
+        _rootServices = rootServices ?? throw new ArgumentNullException(nameof(rootServices));
+        _licensing = rootServices.GetRequiredService<ILicenseEntitlementService>();
+        _operationPolicy = rootServices.GetService<ILicenseOperationPolicy>()
+            ?? _licensing as ILicenseOperationPolicy;
+        _scopeFactory = rootServices.GetRequiredService<IServiceScopeFactory>();
+        _optionsMonitor = rootServices.GetService<IOptionsMonitor<PluginOptions>>();
+        _enabledByConfig = (_optionsMonitor?.CurrentValue
+            ?? rootServices.GetService<IOptions<PluginOptions>>()?.Value)?.Enabled ?? true;
+        _logger = rootServices.GetRequiredService<ILogger<PluginBackgroundServiceHost>>();
+    }
 
     public PluginBackgroundServiceHost(
         IEnumerable<IPluginBackgroundService> services,
@@ -39,8 +56,9 @@ internal sealed partial class PluginBackgroundServiceHost : IHostedService
         ILogger<PluginBackgroundServiceHost> logger)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _services = [.. services];
+        _eagerServices = [.. services];
         _licensing = licensing ?? throw new ArgumentNullException(nameof(licensing));
+        _operationPolicy = licensing as ILicenseOperationPolicy;
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _enabledByConfig = options.Value.Enabled;
@@ -48,23 +66,33 @@ internal sealed partial class PluginBackgroundServiceHost : IHostedService
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (_services.Length == 0)
+        if (!IsEnabledAndEntitled())
         {
+            var registeredCount = _eagerServices?.Length
+                ?? _rootServices?.GetService<PluginCatalog>()?.Plugins.Count(static p => p.ProvidesBackgroundService)
+                ?? 0;
+            if (registeredCount > 0)
+            {
+                Log.NotStarted(_logger, registeredCount);
+            }
+
             return Task.CompletedTask;
         }
 
-        if (!_enabledByConfig || !_licensing.CheckEntitlement(FeatureCatalog.PluginSdkKey).IsActive)
+        var services = _eagerServices ?? [.. _rootServices!.GetServices<IPluginBackgroundService>()];
+        if (services.Length == 0)
         {
-            Log.NotStarted(_logger, _services.Length);
             return Task.CompletedTask;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        // Keep background services running for the lifetime of the host until StopAsync is called;
-        // do not link _stoppingCts to the startup-timeout cancellationToken passed into StartAsync.
-        _stoppingCts = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken.None);
-        foreach (var service in _services)
+        // Keep background services running until host StopAsync, license expiry/revocation, or
+        // kill-switch disable; do not link _stoppingCts to the startup-timeout token.
+        var licenseCancellation = ResolveLicenseOperationCancellation();
+        _stoppingCts = CancellationTokenSource.CreateLinkedTokenSource(licenseCancellation);
+        _optionsChangeSubscription = _optionsMonitor?.OnChange(HandleOptionsChanged);
+        foreach (var service in services)
         {
             _runners.Add(RunIsolatedAsync(service, _stoppingCts.Token));
         }
@@ -74,6 +102,8 @@ internal sealed partial class PluginBackgroundServiceHost : IHostedService
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        DeferredDisposal.Dispose(_optionsChangeSubscription);
+        _optionsChangeSubscription = null;
         if (_stoppingCts is null)
         {
             return;
@@ -92,6 +122,39 @@ internal sealed partial class PluginBackgroundServiceHost : IHostedService
         {
             DeferredDisposal.Dispose(_stoppingCts);
             _stoppingCts = null;
+        }
+    }
+
+    private bool IsEnabledAndEntitled()
+    {
+        var enabled = _optionsMonitor?.CurrentValue.Enabled ?? _enabledByConfig;
+        return enabled && _licensing.CheckEntitlement(FeatureCatalog.PluginSdkKey).IsActive;
+    }
+
+    private CancellationToken ResolveLicenseOperationCancellation()
+    {
+        if (_operationPolicy is { } direct)
+        {
+            return direct.OperationCancellation;
+        }
+
+        using var scope = _scopeFactory.CreateScope();
+        return scope.ServiceProvider.GetService<ILicenseOperationPolicy>()?.OperationCancellation
+            ?? CancellationToken.None;
+    }
+
+    private void HandleOptionsChanged(PluginOptions updated)
+    {
+        if (!updated.Enabled)
+        {
+            try
+            {
+                _stoppingCts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Host already stopped.
+            }
         }
     }
 

@@ -319,6 +319,11 @@ internal static class FieldCollectionSyncEndpoints
         activity?.SetTag("honua.operation", "push");
         var logger = loggerFactory.CreateLogger(typeof(FieldCollectionSyncEndpoints));
 
+        if (AdminDataReadAuthority.RequireEveryLayer(context) is { } refused)
+        {
+            return refused;
+        }
+
         var entitlementGate = RequireOfflineSyncEntitlement(context);
         if (entitlementGate is not null)
         {

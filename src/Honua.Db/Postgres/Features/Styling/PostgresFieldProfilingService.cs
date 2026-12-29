@@ -53,11 +53,19 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
 
         var profiles = new List<FieldProfile>(fields.Count);
 
+        var maskedFields = await _readSecurity.ResolveMaskedFieldsAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var maskedSet = maskedFields.IsDefaultOrEmpty
+            ? null
+            : new HashSet<string>(maskedFields, StringComparer.OrdinalIgnoreCase);
+
         var rowFilter = await _readSecurity.ResolveEnforcedSqlFilterAsync(layerId, cancellationToken).ConfigureAwait(false);
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
 
         foreach (var field in fields)
         {
+            if (maskedSet is not null && maskedSet.Contains(field.Name))
+                continue;
+
             var profile = await ProfileSingleFieldAsync(
                 connection, field, (layerId, sampleLimit, rowFilter), cancellationToken).ConfigureAwait(false);
             if (profile != null)
@@ -76,6 +84,11 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
     {
         if (!FeatureQueryBuilder.IsValidFieldName(fieldName))
             throw new ArgumentException($"Invalid field name: {fieldName}", nameof(fieldName));
+
+        if (await IsFieldMaskedAsync(layerId, fieldName, cancellationToken).ConfigureAwait(false))
+        {
+            return [];
+        }
 
         var rowFilter = await _readSecurity.ResolveEnforcedSqlFilterAsync(layerId, cancellationToken).ConfigureAwait(false);
         var sql = BuildNumericValuesSql(_featuresTable, fieldName, rowFilter);
@@ -101,6 +114,13 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
         var result = values.ToArray();
         Array.Sort(result);
         return result;
+    }
+
+    private async Task<bool> IsFieldMaskedAsync(int layerId, string fieldName, CancellationToken cancellationToken)
+    {
+        var maskedFields = await _readSecurity.ResolveMaskedFieldsAsync(layerId, cancellationToken).ConfigureAwait(false);
+        return !maskedFields.IsDefaultOrEmpty
+            && maskedFields.Any(masked => string.Equals(masked, fieldName, StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task<FieldProfile?> ProfileSingleFieldAsync(

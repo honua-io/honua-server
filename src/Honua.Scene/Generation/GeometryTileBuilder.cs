@@ -910,12 +910,39 @@ internal sealed class SceneMetadataColumn
         where T : unmanaged, INumber<T>, IMinMaxValue<T>
     {
         var used = values.OfType<T>().ToHashSet();
-        var divisor = T.One;
-        while (used.Contains(T.MinValue / divisor))
+        var candidate = T.MinValue;
+        for (var i = 0; i <= used.Count; i++)
         {
-            divisor++;
+            if (!used.Contains(candidate))
+            {
+                return candidate;
+            }
+
+            if (candidate == T.MaxValue)
+            {
+                break;
+            }
+
+            candidate = NextValue(candidate);
         }
-        return T.MinValue / divisor;
+
+        throw new InvalidOperationException($"No unused value is available for column type {typeof(T).Name}.");
+    }
+
+    private static T NextValue<T>(T value)
+        where T : unmanaged, INumber<T>
+    {
+        if (typeof(T) == typeof(float))
+        {
+            return (T)(object)MathF.BitIncrement((float)(object)value);
+        }
+
+        if (typeof(T) == typeof(double))
+        {
+            return (T)(object)Math.BitIncrement((double)(object)value);
+        }
+
+        return value + T.One;
     }
 
     // JSON numbers are read as doubles, so a FLOAT32 value needs its widened digits to match the stored cell.

@@ -55,6 +55,39 @@ public sealed partial class SceneTilesPublishExecutorTests
         requiresAuth.Should().BeTrue();
     }
 
+    [UnitTest]
+    public async Task Execute_TenantScopedResource_IsRefusedBeforeReadingFeatures()
+    {
+        var graph = BuildSceneGraph();
+        var resource = graph.Objects[0] with
+        {
+            Metadata = graph.Objects[0].Metadata with { Tenant = "tenant-a" }
+        };
+        _metadataProvider.SetGraph(graph with { Objects = [resource] });
+        _featureSource.Features = SamplePolygons();
+
+        var act = () => _executor.RunDirectAsync(BuildIntent(), CancellationToken.None);
+
+        var ex = await act.Should().ThrowAsync<ValidationException>();
+        ex.And.Message.Should().StartWith(SceneGenerationErrorCodes.SourceLayerRestricted);
+        _featureSource.StreamInvocationCount.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task Execute_ResourceWithPolicyIds_IsRefusedBeforeReadingFeatures()
+    {
+        var graph = BuildSceneGraph();
+        var resource = graph.Objects[0] with { PolicyIds = ["policy-read-1"] };
+        _metadataProvider.SetGraph(graph with { Objects = [resource] });
+        _featureSource.Features = SamplePolygons();
+
+        var act = () => _executor.RunDirectAsync(BuildIntent(), CancellationToken.None);
+
+        var ex = await act.Should().ThrowAsync<ValidationException>();
+        ex.And.Message.Should().StartWith(SceneGenerationErrorCodes.SourceLayerRestricted);
+        _featureSource.StreamInvocationCount.Should().Be(0);
+    }
+
     [Theory]
     [Trait("Tier", "Fast")]
     [InlineData("Buildings")]

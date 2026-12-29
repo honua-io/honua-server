@@ -39,7 +39,8 @@ internal static class SpecEndpoints
             // per-node authorization is threaded through the orchestrator.
             // This replaces the previous AllowAnonymous early-access
             // posture.
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         group.MapPost("/validate", HandleValidateAsync)
             .WithDisplayName("Spec Validate")
