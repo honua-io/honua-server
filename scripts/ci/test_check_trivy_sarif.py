@@ -37,7 +37,8 @@ def write_sarif(directory: Path, results: list[dict], rules: list[dict] | None =
     return sarif
 
 
-def make_rule(rule_id: str, severity: str, score: str, level: str) -> dict:
+def make_rule(rule_id: str, severity: str, score: str) -> dict:
+    level = {"CRITICAL": "error", "HIGH": "error", "MEDIUM": "warning"}.get(severity, "note")
     return {
         "id": rule_id,
         "defaultConfiguration": {"level": level},
@@ -98,9 +99,9 @@ class CheckTrivySarifTests(unittest.TestCase):
 
     def test_low_medium_and_unknown_findings_return_zero_and_pass_publish(self) -> None:
         rules = [
-            make_rule("CVE-2026-0100", "LOW", "3.1", "note"),
-            make_rule("CVE-2026-0101", "MEDIUM", "5.3", "warning"),
-            make_rule("CVE-2026-0102", "UNKNOWN", "0.0", "note"),
+            make_rule("CVE-2026-0100", "LOW", "3.1"),
+            make_rule("CVE-2026-0101", "MEDIUM", "5.3"),
+            make_rule("CVE-2026-0102", "UNKNOWN", "0.0"),
         ]
         results = [
             {"ruleId": "CVE-2026-0100", "level": "note", "message": {"text": "Severity: LOW"}},
@@ -120,11 +121,11 @@ class CheckTrivySarifTests(unittest.TestCase):
 
     def test_mixed_severities_count_only_critical_and_high_findings(self) -> None:
         rules = [
-            make_rule("CVE-2026-0200", "CRITICAL", "9.8", "error"),
-            make_rule("CVE-2026-0201", "HIGH", "7.5", "error"),
-            make_rule("CVE-2026-0202", "MEDIUM", "6.5", "warning"),
-            make_rule("CVE-2026-0203", "LOW", "2.0", "note"),
-            make_rule("CVE-2026-0204", "UNKNOWN", "0.0", "note"),
+            make_rule("CVE-2026-0200", "CRITICAL", "9.8"),
+            make_rule("CVE-2026-0201", "HIGH", "7.5"),
+            make_rule("CVE-2026-0202", "MEDIUM", "6.5"),
+            make_rule("CVE-2026-0203", "LOW", "2.0"),
+            make_rule("CVE-2026-0204", "UNKNOWN", "0.0"),
         ]
         results = [
             {"ruleId": "CVE-2026-0200", "level": "error"},
@@ -150,8 +151,10 @@ class CheckTrivySarifTests(unittest.TestCase):
         scan_step = next(step for step in steps if step.get("name") == "Scan image with Trivy (CRITICAL/HIGH)")
         scan_with = scan_step["with"]
         self.assertEqual(scan_with.get("severity"), "CRITICAL,HIGH")
-        self.assertIs(scan_with.get("ignore-unfixed"), True)
-        self.assertIs(scan_with.get("limit-severities-for-sarif"), True)
+        self.assertIsInstance(scan_with.get("ignore-unfixed"), bool)
+        self.assertTrue(scan_with.get("ignore-unfixed"))
+        self.assertIsInstance(scan_with.get("limit-severities-for-sarif"), bool)
+        self.assertTrue(scan_with.get("limit-severities-for-sarif"))
 
 
 if __name__ == "__main__":
