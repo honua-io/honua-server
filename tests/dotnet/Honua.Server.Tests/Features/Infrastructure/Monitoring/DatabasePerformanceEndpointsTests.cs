@@ -385,6 +385,41 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTest]
+    [Operation(Operations.Performance)]
+    [Endpoint("GET /monitoring/metrics/database-resilience")]
+    public async Task DatabaseResilienceMetrics_ElevatedHttpErrorRate_LabelsAlertAsHttpServerErrorRate()
+    {
+        using var adminClient = _fixture.CreateAdminClient();
+        var minSamples = _fixture.Services.GetRequiredService<IOptionsMonitor<OpsFindingsOptions>>().CurrentValue.ServingLatencyMinSampleCount;
+        var sampleCount = Math.Max(25, minSamples);
+
+        try
+        {
+            await AssertHttpErrorRateAlertAsync(adminClient, (sampleCount, (int)Math.Ceiling(sampleCount * 0.2)), "Critical: HTTP server error rate is very high");
+            await AssertHttpErrorRateAlertAsync(adminClient, (sampleCount, (int)Math.Ceiling(sampleCount * 0.08)), "Warning: HTTP server error rate is elevated");
+        }
+        finally
+        {
+            HonuaTelemetry.ConfigureServingLatency(TimeSpan.FromMinutes(5), 4096);
+        }
+    }
+
+    private static async Task AssertHttpErrorRateAlertAsync(HttpClient client, (int Total, int Errors) sample, string expectedPrefix)
+    {
+        HonuaTelemetry.ConfigureServingLatency(TimeSpan.FromMinutes(5), 4096);
+        for (var i = 0; i < sample.Total; i++)
+        {
+            var statusCode = i < sample.Errors ? StatusCodes.Status500InternalServerError : StatusCodes.Status200OK;
+            HonuaTelemetry.RecordServingLatencySample("ogc-api", statusCode, 12);
+        }
+
+        var root = await ReadJsonAsync(client, "/monitoring/metrics/database-resilience");
+        var alerts = root.GetProperty("alerts").EnumerateArray().Select(static alert => alert.GetString() ?? string.Empty).ToArray();
+        alerts.Should().Contain(alert => alert.StartsWith(expectedPrefix, StringComparison.Ordinal));
+        alerts.Should().NotContain(alert => alert.Contains("Database query error rate", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [IntegrationTest]
     [Operation(Operations.HealthCheck)]
     [Endpoint("GET /monitoring/alerts")]
     public async Task AlertsEndpoint_ReturnsConsistentAlertSnapshot()
