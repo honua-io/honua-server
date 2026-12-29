@@ -120,11 +120,13 @@ public sealed class PostPurgeTileWarmingTests
         using var cts = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requesterCompleted = false;
 
         var requester = new AsyncWarmRequester(async (_, _) =>
         {
             entered.TrySetResult();
             await release.Task;
+            requesterCompleted = true;
             return TileWarmOutcome.Warmed;
         });
         using var service = new PostPurgeTileWarmingService(
@@ -138,10 +140,16 @@ public sealed class PostPurgeTileWarmingTests
 
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await cts.CancelAsync();
+
+        var completedBeforeRelease = await Task.WhenAny(runTask, Task.Delay(50));
+        completedBeforeRelease.Should().NotBeSameAs(runTask);
+        runTask.IsCompleted.Should().BeFalse();
+
         release.TrySetResult();
 
         Func<Task> act = async () => await runTask;
         await act.Should().ThrowAsync<OperationCanceledException>();
+        requesterCompleted.Should().BeTrue();
     }
 
     private static StaticOptionsMonitor CreateWarmingOptions(int maxTilesPerWarm, int maxConcurrency)
