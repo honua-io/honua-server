@@ -184,7 +184,7 @@ public sealed class GeoservicesImportServiceSqlTests
         var domains = GeoservicesImportColumns.BuildFieldDomainMap(layer);
 
         map.MapReference("OBJECTID").Should().Be("objectid_src");
-        map.MapReference("FID").Should().Be("fid");
+        map.MapReference("FID").Should().Be("objectid");
         domains.Should().ContainKey("objectid_src");
         domains.Should().NotContainKey("OBJECTID");
     }
@@ -269,7 +269,56 @@ public sealed class GeoservicesImportServiceSqlTests
         rules[0].ScriptExpression.Should().Be(
             "return $feature.objectid_src + $feature[\"Name\"] + $feature.field_name + 'keep $feature.OBJECTID';");
         rules[1].FieldName.Should().BeNull();
-        rules[1].ScriptExpression.Should().Be("$feature.FID > 0");
+        rules[1].ScriptExpression.Should().Be("$feature.objectid > 0");
+    }
+
+    [Fact]
+    public void RemapAttributeRules_NonObjectIdKeyAndGeometryField_RemapToObjectIdAndGeom()
+    {
+        var spatialMap = GeoservicesImportColumns.Map(new GeoservicesLayerInfo
+        {
+            Id = 6,
+            Name = "SpatialRules",
+            GeometryType = "esriGeometryPoint",
+            Fields =
+            [
+                new GeoservicesFieldInfo { Name = "FID", Type = "esriFieldTypeOID" },
+                new GeoservicesFieldInfo { Name = "Shape", Type = "esriFieldTypeGeometry" },
+                new GeoservicesFieldInfo { Name = "OBJECTID", Type = "esriFieldTypeInteger" },
+                new GeoservicesFieldInfo { Name = "GEOM", Type = "esriFieldTypeString" }
+            ]
+        });
+
+        spatialMap.MapReference("FID").Should().Be("objectid");
+        spatialMap.MapReference("Shape").Should().Be("geom");
+        spatialMap.MapReference("OBJECTID").Should().Be("objectid_src");
+        spatialMap.MapReference("GEOM").Should().Be("geom_src");
+
+        var rules = GeoservicesImportColumns.RemapAttributeRules(
+        [
+            new MetadataV2AttributeRule
+            {
+                Name = "oid-and-geom",
+                Type = MetadataV2AttributeRuleType.Constraint,
+                ScriptExpression = "$feature.FID > 0 && $feature[\"FID\"] != null && $feature.Shape != null"
+            }
+        ], spatialMap);
+
+        rules.Should().ContainSingle().Which.ScriptExpression
+            .Should().Be("$feature.objectid > 0 && $feature.objectid != null && $feature.geom != null");
+
+        var tableMap = GeoservicesImportColumns.Map(new GeoservicesLayerInfo
+        {
+            Id = 7,
+            Name = "NonSpatial",
+            Fields =
+            [
+                new GeoservicesFieldInfo { Name = "FID", Type = "esriFieldTypeOID" },
+                new GeoservicesFieldInfo { Name = "Shape", Type = "esriFieldTypeGeometry" }
+            ]
+        });
+        tableMap.MapReference("FID").Should().Be("objectid");
+        tableMap.MapReference("Shape").Should().Be("shape");
     }
 
     [Fact]

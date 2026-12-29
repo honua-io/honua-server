@@ -28,10 +28,19 @@ internal static class GeoservicesImportColumns
         }
 
         var columns = new List<GeoservicesImportColumn>();
+        string? objectIdFieldName = null;
+        var geometryFieldNames = new List<string>();
         foreach (var field in layerInfo.Fields)
         {
-            if (field.IsObjectId || GeoservicesImportService.IsGeometryField(field))
+            if (field.IsObjectId)
             {
+                objectIdFieldName ??= field.Name;
+                continue;
+            }
+
+            if (GeoservicesImportService.IsGeometryField(field))
+            {
+                geometryFieldNames.Add(field.Name);
                 continue;
             }
 
@@ -48,7 +57,11 @@ internal static class GeoservicesImportColumns
             columns.Add(new GeoservicesImportColumn(field, sanitized, columnName, renamed));
         }
 
-        return new GeoservicesImportColumnMap(columns, spatial);
+        return new GeoservicesImportColumnMap(columns, spatial)
+        {
+            ObjectIdFieldName = objectIdFieldName,
+            GeometryFieldNames = geometryFieldNames
+        };
     }
 
     internal static IEnumerable<string> DescribeChangedFields(GeoservicesLayerInfo layerInfo)
@@ -453,6 +466,10 @@ internal sealed record GeoservicesImportColumnMap(
     IReadOnlyList<GeoservicesImportColumn> Columns,
     bool Spatial)
 {
+    internal string? ObjectIdFieldName { get; init; }
+
+    internal IReadOnlyList<string> GeometryFieldNames { get; init; } = [];
+
     internal string MapReference(string? sourceName)
     {
         if (string.IsNullOrWhiteSpace(sourceName))
@@ -466,6 +483,17 @@ internal sealed record GeoservicesImportColumnMap(
             {
                 return column.ColumnName;
             }
+        }
+
+        if (ObjectIdFieldName is not null
+            && ObjectIdFieldName.Equals(sourceName, StringComparison.OrdinalIgnoreCase))
+        {
+            return "objectid";
+        }
+
+        if (Spatial && GeometryFieldNames.Any(name => name.Equals(sourceName, StringComparison.OrdinalIgnoreCase)))
+        {
+            return "geom";
         }
 
         var sanitized = sourceName.SanitizeFieldName();
