@@ -28,7 +28,7 @@ public sealed class SpecValidator : ISpecValidator
 
         var diagnostics = new List<SpecDiagnostic>();
 
-        var resolver = new ReferenceResolver(document, catalog);
+        var resolver = new ReferenceResolver(document, catalog, _operators);
         resolver.Resolve();
         diagnostics.AddRange(resolver.Diagnostics);
         activity?.SetTag("spec.resolver.diagnostics", resolver.Diagnostics.Count);

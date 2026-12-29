@@ -263,4 +263,100 @@ public sealed class SpecValidatorTests
         unknown.Span.Line.Should().BeGreaterThan(0);
         unknown.Span.Column.Should().BeGreaterThan(0);
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_ChainedRasterOperators_SucceedsWithoutTypeMismatch()
+    {
+        var catalog = BuildCatalog(
+            ("dem", SpecTypeKind.Raster),
+            ("zones", SpecTypeKind.Dataset));
+
+        var result = Validate(
+            """
+            grammar "v1.0"
+            source dem   { type = "raster", ref = "dem:1" }
+            source zones { type = "layer",  ref = "zones:1" }
+            compute s1 { op = slope, inputs = { input = @dem } }
+            compute s2 { op = slope, inputs = { input = @s1 } }
+            compute zs { op = zonal_stats, inputs = { zones = @zones, values = @s2 } }
+            output o { expr = @zs }
+            """,
+            catalog);
+
+        result.Diagnostics.Should().BeEmpty();
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_ChainedReproject_ForwardsInputType()
+    {
+        var catalog = BuildCatalog(
+            ("zones", SpecTypeKind.Dataset),
+            ("dem", SpecTypeKind.Raster));
+
+        var datasetResult = Validate(
+            """
+            grammar "v1.0"
+            source zones { type = "layer", ref = "zones:1" }
+            compute r { op = reproject, inputs = { input = @zones }, params = { crs = "EPSG:3857" } }
+            compute b { op = buffer, inputs = { input = @r }, params = { distance = 100.m, crs = "EPSG:3857" } }
+            """,
+            catalog);
+
+        datasetResult.Diagnostics.Should().BeEmpty();
+        datasetResult.IsValid.Should().BeTrue();
+
+        var parsedRaster = _parser.Parse(
+            """
+            grammar "v1.0"
+            source dem { type = "raster", ref = "dem:1" }
+            compute r { op = reproject, inputs = { input = @dem }, params = { crs = "EPSG:3857" } }
+            """);
+        var resolver = new ReferenceResolver(parsedRaster.Document!, catalog, new OperatorCatalog());
+        resolver.Resolve();
+        resolver.Locals["r"].Kind.Should().Be(SpecTypeKind.Raster);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_UnknownReferenceInScopeWhere_ReportsUnknownReference()
+    {
+        var result = Validate(
+            """
+            grammar "v1.0"
+            source a { type = "layer", ref = "x" }
+            scope {
+              target = @a
+              where  = @missing
+            }
+            """,
+            BuildCatalog(("a", SpecTypeKind.Dataset)));
+
+        result.Diagnostics.Should().Contain(d =>
+            d.Code == SpecDiagnosticCode.UnknownReference &&
+            d.Severity == SpecDiagnosticSeverity.Error &&
+            d.Message.Contains("@missing", StringComparison.Ordinal));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_UnknownReferenceInMapLegend_ReportsUnknownReference()
+    {
+        var result = Validate(
+            """
+            grammar "v1.0"
+            source a { type = "layer", ref = "x" }
+            map {
+              legend = { title = @missing }
+            }
+            """,
+            BuildCatalog(("a", SpecTypeKind.Dataset)));
+
+        result.Diagnostics.Should().Contain(d =>
+            d.Code == SpecDiagnosticCode.UnknownReference &&
+            d.Severity == SpecDiagnosticSeverity.Error &&
+            d.Message.Contains("@missing", StringComparison.Ordinal));
+    }
 }
