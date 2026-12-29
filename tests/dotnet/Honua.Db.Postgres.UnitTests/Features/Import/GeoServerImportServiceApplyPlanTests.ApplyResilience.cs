@@ -12,6 +12,7 @@ using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Migration;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -139,7 +140,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
     public async Task ImportConfigurationAsync_WhenRunCatalogCompletionWriteFails_PreservesResultAndEvidenceWithWarning()
     {
         var fixture = LoadFixture("CatalogApplySlice");
-        var runCatalog = new FailingCompletionRunCatalog();
+        var runCatalog = CreateFailingCompletionRunCatalog();
         var service = CreateServiceWithRunCatalog(new FixtureHttpHandler(fixture.Responses), runCatalog);
 
         var result = await service.ImportConfigurationAsync(OpsApplyRequest(fixture) with { JobId = "job-drop-1" });
@@ -265,38 +266,22 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
             => ValueTask.FromResult(srid is 3857 or 4326);
     }
 
-    private sealed class FailingCompletionRunCatalog : IMigrationRunCatalog
+    private static IMigrationRunCatalog CreateFailingCompletionRunCatalog()
     {
-        public Task<MigrationRunRecord> RecordStartedAsync(MigrationRunRecord record, CancellationToken cancellationToken = default)
-            => Task.FromResult(record);
-
-        public Task<MigrationRunRecord?> RecordCompletedAsync(
-            string runId,
-            MigrationRunStatus status,
-            DateTimeOffset completedAt,
-            string? evidencePackRef,
-            string? evidencePackFingerprint,
-            string? evidencePackBody,
-            string? statusNote,
-            CancellationToken cancellationToken = default)
-            => throw new InvalidOperationException("Simulated database connection drop while recording completion.");
-
-        public Task<MigrationRunRecord?> CancelAsync(string runId, DateTimeOffset cancelledAt, string? statusNote, CancellationToken cancellationToken = default)
-            => Task.FromResult<MigrationRunRecord?>(null);
-
-        public Task<MigrationRunRecord?> GetAsync(string runId, CancellationToken cancellationToken = default)
-            => Task.FromResult<MigrationRunRecord?>(null);
-
-        public Task<MigrationRunListPage> ListAsync(MigrationRunListQuery query, CancellationToken cancellationToken = default)
-            => Task.FromResult(new MigrationRunListPage { Items = [], TotalCount = 0, Limit = query.Limit, Offset = query.Offset });
-
-        public Task<string?> GetEvidencePackAsync(string runId, CancellationToken cancellationToken = default)
-            => Task.FromResult<string?>(null);
-
-        public Task<MigrationRunRecord?> RecordScorecardAsync(string runId, string scorecardFingerprint, string scorecardBody, CancellationToken cancellationToken = default)
-            => Task.FromResult<MigrationRunRecord?>(null);
-
-        public Task<string?> GetScorecardAsync(string runId, CancellationToken cancellationToken = default)
-            => Task.FromResult<string?>(null);
+        var runCatalog = Substitute.For<IMigrationRunCatalog>();
+        runCatalog.RecordStartedAsync(Arg.Any<MigrationRunRecord>(), Arg.Any<CancellationToken>())
+            .Returns(static call => Task.FromResult(call.Arg<MigrationRunRecord>()));
+        runCatalog.RecordCompletedAsync(
+                Arg.Any<string>(),
+                Arg.Any<MigrationRunStatus>(),
+                Arg.Any<DateTimeOffset>(),
+                Arg.Any<string?>(),
+                Arg.Any<string?>(),
+                Arg.Any<string?>(),
+                Arg.Any<string?>(),
+                Arg.Any<CancellationToken>())
+            .Returns<Task<MigrationRunRecord?>>(
+                static _ => throw new InvalidOperationException("Simulated database connection drop while recording completion."));
+        return runCatalog;
     }
 }

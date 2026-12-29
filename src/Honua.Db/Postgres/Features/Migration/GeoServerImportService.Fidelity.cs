@@ -105,14 +105,7 @@ internal sealed partial class GeoServerImportService
             flow.MetricsRecorder.SampleResources();
         }
 
-        flow = flow with
-        {
-            CurrentProgress = flow.CurrentProgress with
-            {
-                EstimatedTotalResources = applyPlan.Summary.TotalStepCount
-            }
-        };
-
+        flow = WithPlannedTotal(flow, applyPlan.Summary.TotalStepCount);
         var migrationRunId = GeoServerImportProgress.MigrationRunIdFor(flow.JobId);
         await TryRecordMigrationRunStartedAsync(migrationRunId, flow.ServiceInfo, cancellationToken).ConfigureAwait(false);
 
@@ -132,6 +125,15 @@ internal sealed partial class GeoServerImportService
         };
         return await FinalizeApplyFlowAsync(flow, outcome, cancellationToken).ConfigureAwait(false);
     }
+
+    private static ImportFlowContext WithPlannedTotal(ImportFlowContext flow, int totalStepCount)
+        => flow with
+        {
+            CurrentProgress = flow.CurrentProgress with
+            {
+                EstimatedTotalResources = totalStepCount
+            }
+        };
 
     private static int CountUnpublishedReadyLayers(MigrationApplyExecutionArtifact applyExecution)
         => applyExecution.StepResults.Count(static step =>

@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Net;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Core.Features.Migration.Services;
@@ -51,12 +50,7 @@ public sealed partial class MigrationRequestCountingHandler : DelegatingHandler
         ArgumentNullException.ThrowIfNull(request);
 
         var recorder = MigrationMetricsAmbient.Current;
-        var isRetry = request.Options.TryGetValue(AttemptCountKey, out var priorAttempts) && priorAttempts > 0;
-        request.Options.Set(AttemptCountKey, priorAttempts + 1);
-        if (recorder is not null && isRetry)
-        {
-            RecordSafely(() => recorder.RecordRetry(), _logger);
-        }
+        TrackRetryAttempt(request, recorder);
 
         HttpResponseMessage response;
         try
@@ -74,25 +68,51 @@ public sealed partial class MigrationRequestCountingHandler : DelegatingHandler
             throw;
         }
 
-        if (recorder is null)
+        if (recorder is not null)
         {
-            return response;
+            await RecordResponseMetricsAsync(response, recorder, cancellationToken).ConfigureAwait(false);
         }
 
+        return response;
+    }
+
+    private void TrackRetryAttempt(HttpRequestMessage request, MigrationRunMetricsRecorder? recorder)
+    {
+        var isRetry = request.Options.TryGetValue(AttemptCountKey, out var priorAttempts) && priorAttempts > 0;
+        request.Options.Set(AttemptCountKey, priorAttempts + 1);
+        if (recorder is not null && isRetry)
+        {
+            RecordSafely(() => recorder.RecordRetry(), _logger);
+        }
+    }
+
+    private async Task RecordResponseMetricsAsync(
+        HttpResponseMessage response,
+        MigrationRunMetricsRecorder recorder,
+        CancellationToken cancellationToken)
+    {
         var knownContentLength = TryReadKnownContentLength(response);
         if (knownContentLength is { } bytesRead)
         {
             RecordSafely(() => recorder.RecordSourceRequest(count: 1, bytesRead: bytesRead), _logger);
-            return response;
+            return;
         }
 
         RecordSafely(() => recorder.RecordSourceRequest(count: 1, bytesRead: 0), _logger);
-        if (response.Content is not null)
+        if (response.Content is null)
         {
-            response.Content = new CountingHttpContent(response.Content, recorder, _logger);
+            return;
         }
 
-        return response;
+        var originalContent = response.Content;
+        var innerStream = await originalContent.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var wrappedContent = new StreamContent(new CountingReadStream(innerStream, recorder, _logger));
+        foreach (var header in originalContent.Headers)
+        {
+            wrappedContent.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        }
+
+        response.Content = wrappedContent;
     }
 
     private static long? TryReadKnownContentLength(HttpResponseMessage response)
@@ -124,61 +144,6 @@ public sealed partial class MigrationRequestCountingHandler : DelegatingHandler
         Level = LogLevel.Debug,
         Message = "Failed to record migration source request metric; continuing without metric attribution.")]
     private static partial void LogRecordFailure(ILogger logger, Exception exception);
-
-    private sealed class CountingHttpContent : HttpContent
-    {
-        private readonly HttpContent _inner;
-        private readonly MigrationRunMetricsRecorder _recorder;
-        private readonly ILogger _logger;
-
-        public CountingHttpContent(HttpContent inner, MigrationRunMetricsRecorder recorder, ILogger logger)
-        {
-            _inner = inner;
-            _recorder = recorder;
-            _logger = logger;
-            foreach (var header in inner.Headers)
-            {
-                Headers.TryAddWithoutValidation(header.Key, header.Value);
-            }
-        }
-
-        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
-            => SerializeToStreamAsync(stream, context, CancellationToken.None);
-
-        protected override async Task SerializeToStreamAsync(
-            Stream stream,
-            TransportContext? context,
-            CancellationToken cancellationToken)
-        {
-            using var counting = new CountingWriteStream(stream, _recorder, _logger);
-            await _inner.CopyToAsync(counting, context, cancellationToken).ConfigureAwait(false);
-        }
-
-        protected override async Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken)
-        {
-            var stream = await _inner.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            return new CountingReadStream(stream, _recorder, _logger);
-        }
-
-        protected override Stream CreateContentReadStream(CancellationToken cancellationToken)
-            => new CountingReadStream(_inner.ReadAsStream(cancellationToken), _recorder, _logger);
-
-        protected override bool TryComputeLength(out long length)
-        {
-            length = 0;
-            return false;
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                _inner.Dispose();
-            }
-
-            base.Dispose(disposing);
-        }
-    }
 
     private sealed class CountingReadStream(Stream inner, MigrationRunMetricsRecorder recorder, ILogger logger) : Stream
     {
@@ -221,70 +186,23 @@ public sealed partial class MigrationRequestCountingHandler : DelegatingHandler
         public override void SetLength(long value) => inner.SetLength(value);
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
-        protected override void Dispose(bool disposing)
+        public override void Close()
         {
-            if (disposing)
-            {
-                inner.Dispose();
-            }
-
-            base.Dispose(disposing);
+            inner.Close();
+            base.Close();
         }
 
-        public override ValueTask DisposeAsync() => inner.DisposeAsync();
+        public override async ValueTask DisposeAsync()
+        {
+            await inner.DisposeAsync().ConfigureAwait(false);
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
 
         private void RecordBytes(int bytesRead)
         {
             if (bytesRead > 0)
             {
                 RecordSafely(() => recorder.RecordBytesRead(bytesRead), logger);
-            }
-        }
-    }
-
-    private sealed class CountingWriteStream(Stream destination, MigrationRunMetricsRecorder recorder, ILogger logger) : Stream
-    {
-        public override bool CanRead => false;
-        public override bool CanSeek => false;
-        public override bool CanWrite => destination.CanWrite;
-        public override long Length => throw new NotSupportedException();
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush() => destination.Flush();
-        public override Task FlushAsync(CancellationToken cancellationToken) => destination.FlushAsync(cancellationToken);
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-
-        public override void Write(byte[] buffer, int offset, int count)
-        {
-            destination.Write(buffer, offset, count);
-            RecordBytes(count);
-        }
-
-        public override void Write(ReadOnlySpan<byte> buffer)
-        {
-            destination.Write(buffer);
-            RecordBytes(buffer.Length);
-        }
-
-        public override async ValueTask WriteAsync(
-            ReadOnlyMemory<byte> buffer,
-            CancellationToken cancellationToken = default)
-        {
-            await destination.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
-            RecordBytes(buffer.Length);
-        }
-
-        private void RecordBytes(int bytesWritten)
-        {
-            if (bytesWritten > 0)
-            {
-                RecordSafely(() => recorder.RecordBytesRead(bytesWritten), logger);
             }
         }
     }
