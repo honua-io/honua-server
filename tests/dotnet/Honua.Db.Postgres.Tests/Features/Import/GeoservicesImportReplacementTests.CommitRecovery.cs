@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Reflection;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
@@ -27,28 +28,21 @@ public sealed partial class GeoservicesImportReplacementTests
         try
         {
             await SeedPriorTargetAsync(schema);
-            using var cancelAfterCommitSource = new ReplacementFeatureServerHandler(["CCC"]);
+            using var source = new ReplacementFeatureServerHandler(["CCC"]);
             using var cancellation = new CancellationTokenSource();
-            var publishing = new SnapshotTrackingLayerPublishingService(
-                () => ReadCodesAsync(schema),
-                onPublish: () =>
-                {
-                    cancellation.Cancel();
-                    throw new LayerPublishingException(LayerPublishingErrorKind.Conflict, "Already published.", 27);
-                });
-            var request = BuildRequest(schema, overwrite: true) with
+            var (service, tracker) = SnapshotTrackingPublishingProxy.Create(() => ReadCodesAsync(schema), () =>
             {
-                JobId = Guid.NewGuid().ToString("N"),
-                AutoPublish = true,
-                ServiceName = "planning"
-            };
+                cancellation.Cancel();
+                throw new LayerPublishingException(LayerPublishingErrorKind.Conflict, "Already published.", 27);
+            });
+            var request = BuildAutoPublishOverwriteRequest(schema);
 
-            var service = CreateServiceWithPublishing(cancelAfterCommitSource, schema, publishing);
-            await service.ImportLayerAsync(request, progress: null, cancellation.Token);
+            await CreateServiceWithPublishing(source, schema, service)
+                .ImportLayerAsync(request, progress: null, cancellation.Token);
 
-            publishing.SnapshotCodes.Should().Equal("CCC");
-            publishing.RewriteObservedCancelableToken.Should().BeFalse();
-            publishing.RefreshObservedCancelableToken.Should().BeFalse();
+            tracker.SnapshotCodes.Should().Equal("CCC");
+            tracker.RewriteObservedCancelableToken.Should().BeFalse();
+            tracker.RefreshObservedCancelableToken.Should().BeFalse();
         }
         finally
         {
@@ -65,40 +59,41 @@ public sealed partial class GeoservicesImportReplacementTests
             await SeedPriorTargetAsync(schema);
             using var firstSource = new ReplacementFeatureServerHandler(["CCC"]);
             using var cancellation = new CancellationTokenSource();
-            var firstPublishing = new SnapshotTrackingLayerPublishingService(
-                () => ReadCodesAsync(schema),
-                onPublish: () =>
-                {
-                    cancellation.Cancel();
-                    throw new OperationCanceledException(cancellation.Token);
-                });
-            var request = BuildRequest(schema, overwrite: true) with
+            var (firstService, firstTracker) = SnapshotTrackingPublishingProxy.Create(() => ReadCodesAsync(schema), () =>
             {
-                JobId = Guid.NewGuid().ToString("N"),
-                AutoPublish = true,
-                ServiceName = "planning"
-            };
+                cancellation.Cancel();
+                throw new OperationCanceledException(cancellation.Token);
+            });
+            var request = BuildAutoPublishOverwriteRequest(schema);
 
-            var first = await CreateServiceWithPublishing(firstSource, schema, firstPublishing)
+            var first = await CreateServiceWithPublishing(firstSource, schema, firstService)
                 .ImportLayerAsync(request, progress: null, cancellation.Token);
             first.DataCommitted.Should().BeTrue();
             first.NeedsReview.Should().BeTrue();
-            firstPublishing.SnapshotCodes.Should().Equal("AAA", "BBB");
+            firstTracker.SnapshotCodes.Should().Equal("AAA", "BBB");
 
             using var unavailableSource = new UnavailableRecoverySource();
-            var retryPublishing = new SnapshotTrackingLayerPublishingService(() => ReadCodesAsync(schema));
-            var recovered = await CreateServiceWithPublishing(unavailableSource, schema, retryPublishing)
+            var (retryService, retryTracker) = SnapshotTrackingPublishingProxy.Create(() => ReadCodesAsync(schema));
+            var recovered = await CreateServiceWithPublishing(unavailableSource, schema, retryService)
                 .ImportLayerAsync(request);
 
             recovered.DataCommitted.Should().BeTrue();
             recovered.NeedsReview.Should().BeTrue();
-            retryPublishing.SnapshotCodes.Should().Equal("CCC");
+            retryTracker.SnapshotCodes.Should().Equal("CCC");
         }
         finally
         {
             await fixture.DropSchemaAsync(schema);
         }
     }
+
+    private GeoservicesImportRequest BuildAutoPublishOverwriteRequest(string schema)
+        => BuildRequest(schema, overwrite: true) with
+        {
+            JobId = Guid.NewGuid().ToString("N"),
+            AutoPublish = true,
+            ServiceName = "planning"
+        };
 
     private GeoservicesImportService CreateServiceWithPublishing(
         HttpMessageHandler handler,
@@ -134,31 +129,52 @@ public sealed partial class GeoservicesImportReplacementTests
             => ValueTask.FromResult(false);
     }
 
-    private sealed class SnapshotTrackingLayerPublishingService(
-        Func<Task<string[]>> readLiveCodes,
-        Action? onPublish = null) : ILayerPublishingService
+#pragma warning disable CA1852 // DispatchProxy subclasses this proxy type at runtime.
+    private class SnapshotTrackingPublishingProxy : DispatchProxy
     {
+        private Func<Task<string[]>> _readLiveCodes = () => Task.FromResult(Array.Empty<string>());
+        private Action? _onPublish;
+
         public string[] SnapshotCodes { get; private set; } = ["AAA", "BBB"];
 
         public bool RewriteObservedCancelableToken { get; private set; }
 
         public bool RefreshObservedCancelableToken { get; private set; }
 
-        public Task<PublishedLayerSummary> PublishLayerAsync(
-            string connectionString, LayerPublishRequest request, CancellationToken cancellationToken = default)
+        public static (ILayerPublishingService Service, SnapshotTrackingPublishingProxy Tracker) Create(
+            Func<Task<string[]>> readLiveCodes, Action? onPublish = null)
         {
-            onPublish?.Invoke();
+            var service = DispatchProxy.Create<ILayerPublishingService, SnapshotTrackingPublishingProxy>();
+            var tracker = (SnapshotTrackingPublishingProxy)(object)service;
+            tracker._readLiveCodes = readLiveCodes;
+            tracker._onPublish = onPublish;
+            return (service, tracker);
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch
+        {
+            nameof(ILayerPublishingService.PublishLayerAsync) => HandlePublish(),
+            nameof(ILayerPublishingService.RewritePublishedLayerFieldsAsync) => HandleRewrite(args!),
+            nameof(ILayerPublishingService.RefreshMaterializedFeaturesForSourceTableAsync) => HandleRefresh(args!),
+            nameof(ILayerPublishingService.ListPublishedLayersAsync) => Task.FromResult<IReadOnlyList<PublishedLayerSummary>>([]),
+            _ => throw new NotSupportedException(targetMethod?.Name)
+        };
+
+        private Task<PublishedLayerSummary> HandlePublish()
+        {
+            _onPublish?.Invoke();
             throw new LayerPublishingException(LayerPublishingErrorKind.Conflict, "Already published.", 27);
         }
 
-        public Task<PublishedLayerSummary?> RewritePublishedLayerFieldsAsync(
-            string connectionString, int layerId, LayerPublishRequest request, CancellationToken cancellationToken = default)
+        private Task<PublishedLayerSummary?> HandleRewrite(object?[] args)
         {
-            RewriteObservedCancelableToken = cancellationToken.CanBeCanceled;
-            cancellationToken.ThrowIfCancellationRequested();
+            var token = (CancellationToken)args[3]!;
+            RewriteObservedCancelableToken = token.CanBeCanceled;
+            token.ThrowIfCancellationRequested();
+            var request = (LayerPublishRequest)args[2]!;
             return Task.FromResult<PublishedLayerSummary?>(new PublishedLayerSummary
             {
-                StorageLayerId = layerId,
+                StorageLayerId = (int)args[1]!,
                 LayerName = request.LayerName,
                 Schema = request.Schema,
                 Table = request.Table,
@@ -169,52 +185,25 @@ public sealed partial class GeoservicesImportReplacementTests
             });
         }
 
-        public async Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RefreshMaterializedFeaturesForSourceTableAsync(
-            string connectionString, string? schema, string table, CancellationToken cancellationToken = default)
+        private async Task<IReadOnlyList<MaterializedFeatureRefreshResult>> HandleRefresh(object?[] args)
         {
-            RefreshObservedCancelableToken = cancellationToken.CanBeCanceled;
-            cancellationToken.ThrowIfCancellationRequested();
-            SnapshotCodes = await readLiveCodes();
+            var token = (CancellationToken)args[3]!;
+            RefreshObservedCancelableToken = token.CanBeCanceled;
+            token.ThrowIfCancellationRequested();
+            SnapshotCodes = await _readLiveCodes();
             return
             [
                 new MaterializedFeatureRefreshResult
                 {
                     StorageLayerId = 27,
                     LayerName = "Replacement Layer",
-                    Schema = schema ?? string.Empty,
-                    Table = table
+                    Schema = (string?)args[1] ?? string.Empty,
+                    Table = (string)args[2]!
                 }
             ];
         }
-
-        public Task<IReadOnlyList<PublishedLayerSummary>> ListPublishedLayersAsync(
-            string connectionString, string serviceName, CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<PublishedLayerSummary>>([]);
-
-        public Task<PublishedLayerSummary?> LinkExistingLayerToServiceAsync(
-            string connectionString, int layerId, string serviceName, bool enabled, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<TablePublishValidationResult> ValidateTableForPublishAsync(
-            string connectionString, TablePublishValidationRequest request, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<PublishedLayerSummary?> SetLayerEnabledAsync(
-            string connectionString, int layerId, string? serviceName, bool enabled, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<IReadOnlyList<PublishedLayerSummary>> SetServiceLayersEnabledAsync(
-            string connectionString, string serviceName, bool enabled, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<LayerExtentRefreshResult?> RefreshLayerExtentsAsync(
-            string connectionString, string serviceName, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
-            string connectionString, int layerId, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
     }
+#pragma warning restore CA1852
 
     [Theory]
     [InlineData(CommitRecoveryMode.Create)]

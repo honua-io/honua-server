@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Reflection;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Abstractions;
@@ -616,8 +617,8 @@ public sealed class GeoservicesLayerPublicationServiceTests
     public async Task TryPublishImportedLayerAsync_LayerPublishingExceptionWithoutTarget_LogsAutoPublishFailed()
     {
         var failure = new LayerPublishingException(LayerPublishingErrorKind.Unprocessable, "Column mapping invalid.");
-        var logger = new RecordingLogger<GeoservicesLayerPublicationService>();
-        var publishing = new ThrowingLayerPublishingService(failure);
+        var (logger, entries) = RecordingLoggerProxy.Create();
+        var publishing = ThrowingLayerPublishingProxy.Create(failure);
         var sut = new GeoservicesLayerPublicationService(logger, publishing);
         var warnings = new List<string>();
 
@@ -642,7 +643,7 @@ public sealed class GeoservicesLayerPublicationServiceTests
 
         result.Should().BeNull();
         warnings.Should().ContainSingle().Which.Should().Be("AutoPublish was requested, but publishing did not complete.");
-        logger.Entries.Should().ContainSingle(entry =>
+        entries.Should().ContainSingle(entry =>
             entry.Level == LogLevel.Warning
             && entry.EventId.Id == 7832
             && ReferenceEquals(entry.Exception, failure));
@@ -717,70 +718,46 @@ public sealed class GeoservicesLayerPublicationServiceTests
         ]
     };
 
-    private sealed class RecordingLogger<T> : ILogger<T>
+#pragma warning disable CA1852 // DispatchProxy subclasses this proxy type at runtime.
+    private class RecordingLoggerProxy : DispatchProxy
     {
-        public List<(LogLevel Level, EventId EventId, Exception? Exception, string Message)> Entries { get; } = [];
+        private readonly List<(LogLevel Level, EventId EventId, Exception? Exception)> _entries = [];
 
-        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, eventId, exception, formatter(state, exception)));
-
-        private sealed class NullScope : IDisposable
+        public static (ILogger<GeoservicesLayerPublicationService> Logger, List<(LogLevel Level, EventId EventId, Exception? Exception)> Entries) Create()
         {
-            public static readonly NullScope Instance = new();
+            var logger = DispatchProxy.Create<ILogger<GeoservicesLayerPublicationService>, RecordingLoggerProxy>();
+            return (logger, ((RecordingLoggerProxy)(object)logger)._entries);
+        }
 
-            public void Dispose()
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == nameof(ILogger.IsEnabled)) return true;
+            if (targetMethod?.Name == nameof(ILogger.Log) && args is { Length: >= 4 })
             {
+                _entries.Add(((LogLevel)args[0]!, (EventId)args[1]!, args[3] as Exception));
             }
+
+            return null;
         }
     }
 
-    private sealed class ThrowingLayerPublishingService(Exception failure) : ILayerPublishingService
+    private class ThrowingLayerPublishingProxy : DispatchProxy
     {
-        public Task<PublishedLayerSummary> PublishLayerAsync(
-            string connectionString, LayerPublishRequest request, CancellationToken cancellationToken = default)
-            => Task.FromException<PublishedLayerSummary>(failure);
+        private Exception _failure = new InvalidOperationException();
 
-        public Task<IReadOnlyList<PublishedLayerSummary>> ListPublishedLayersAsync(
-            string connectionString, string serviceName, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+        public static ILayerPublishingService Create(Exception failure)
+        {
+            var service = DispatchProxy.Create<ILayerPublishingService, ThrowingLayerPublishingProxy>();
+            ((ThrowingLayerPublishingProxy)(object)service)._failure = failure;
+            return service;
+        }
 
-        public Task<PublishedLayerSummary?> LinkExistingLayerToServiceAsync(
-            string connectionString, int layerId, string serviceName, bool enabled, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<TablePublishValidationResult> ValidateTableForPublishAsync(
-            string connectionString, TablePublishValidationRequest request, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<PublishedLayerSummary?> SetLayerEnabledAsync(
-            string connectionString, int layerId, string? serviceName, bool enabled, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<IReadOnlyList<PublishedLayerSummary>> SetServiceLayersEnabledAsync(
-            string connectionString, string serviceName, bool enabled, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<LayerExtentRefreshResult?> RefreshLayerExtentsAsync(
-            string connectionString, string serviceName, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<MaterializedFeatureRefreshResult?> RefreshMaterializedFeaturesAsync(
-            string connectionString, int layerId, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<IReadOnlyList<MaterializedFeatureRefreshResult>> RefreshMaterializedFeaturesForSourceTableAsync(
-            string connectionString, string? schema, string table, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            => targetMethod?.Name == nameof(ILayerPublishingService.PublishLayerAsync)
+                ? Task.FromException<PublishedLayerSummary>(_failure)
+                : throw new NotSupportedException(targetMethod?.Name);
     }
+#pragma warning restore CA1852
 
     private sealed class PassingReconciliationService : ILayerReconciliationService
     {
