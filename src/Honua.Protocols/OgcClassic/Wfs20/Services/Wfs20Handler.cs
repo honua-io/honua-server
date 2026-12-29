@@ -986,11 +986,15 @@ internal sealed partial class Wfs20Handler
         LayerQueryPlanSet planSet,
         CancellationToken cancellationToken)
     {
-        var fields = planSet.Plans
-            .Select(plan => GetProjectedAttributeFields(plan.Descriptor.Resource, plan.RequestedOutFields ?? plan.Query.OutFields).ToArray())
+        var planShapes = planSet.Plans
+            .Select(plan => (
+                Exposed: OgcExposedFieldMapping.For(plan.Descriptor.Resource, plan.Descriptor.Publication.FieldAliases),
+                Fields: GetProjectedAttributeFields(plan.Descriptor.Resource, plan.RequestedOutFields ?? plan.Query.OutFields).ToArray()))
             .ToArray();
-        var headers = fields.SelectMany(static group => group).Select(static field => field.Name)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var headers = planShapes
+            .SelectMany(static entry => entry.Fields.Select(entry.Exposed.ExposedNameOf))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
         var includeGeometry = planSet.Plans.Any(plan => HasGeometry(plan.Descriptor.Resource));
         var csv = WriteCsvHeader(new WfsCsvColumns(headers) { IncludeGeometry = includeGeometry });
         var count = 0;
@@ -998,15 +1002,7 @@ internal sealed partial class Wfs20Handler
         for (var i = 0; i < planSet.Plans.Length; i++)
         {
             var plan = planSet.Plans[i];
-            // Align each projection to the combined header once. Null leaves a blank cell for absent fields.
-            var byName = new Dictionary<string, MetadataV2Field>(fields[i].Length, StringComparer.OrdinalIgnoreCase);
-            foreach (var field in fields[i])
-            {
-                byName[field.Name] = field;
-            }
-
-            var alignedFields = headers.Select(header => byName.GetValueOrDefault(header)).ToArray();
-            var shape = new WfsCsvShape(plan.Descriptor, alignedFields) { IncludeGeometry = includeGeometry };
+            var shape = BuildAlignedCsvShape(plan.Descriptor, planShapes[i], headers) with { IncludeGeometry = includeGeometry };
             var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
             if (count == 0 && rows.Length == 1)
             {
@@ -1023,12 +1019,41 @@ internal sealed partial class Wfs20Handler
         };
     }
 
-    private sealed record WfsCsvShape(WfsFeatureTypeDescriptor Descriptor, MetadataV2Field?[] AttributeFields)
+    private static WfsCsvShape BuildAlignedCsvShape(
+        WfsFeatureTypeDescriptor descriptor,
+        (OgcExposedFieldMapping Exposed, MetadataV2Field[] Fields) entry,
+        string[] headers)
+    {
+        // Align each projection to the combined header once. Null leaves a blank cell for absent fields.
+        var byExposedName = new Dictionary<string, MetadataV2Field>(entry.Fields.Length, StringComparer.OrdinalIgnoreCase);
+        foreach (var field in entry.Fields)
+        {
+            byExposedName[entry.Exposed.ExposedNameOf(field)] = field;
+        }
+
+        var alignedFields = headers.Select(header => byExposedName.GetValueOrDefault(header)).ToArray();
+        return new WfsCsvShape(descriptor, alignedFields, entry.Exposed);
+    }
+
+    private sealed record WfsCsvShape(
+        WfsFeatureTypeDescriptor Descriptor,
+        MetadataV2Field?[] AttributeFields,
+        OgcExposedFieldMapping ExposedFields)
     {
         public bool IncludeGeometry { get; init; }
 
         // A store returns its declared integer primary key as the feature id, so that column is filled from there.
         public string? ObjectIdFieldName { get; } = Descriptor.Resource.FindDeclaredIntegerPrimaryIdField()?.Name;
+    }
+
+    private static object? ReadCsvCellValue(WfsCsvShape shape, Feature feature, MetadataV2Field field)
+    {
+        var value = OgcExposedFieldMapping.IsComputed(field)
+            ? shape.ExposedFields.EvaluateComputed(field, feature.Attributes)
+            : feature.Attributes.GetValueOrDefault(field.Name);
+        return IsNullValue(value) && field.Name.Equals(shape.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase)
+            ? feature.Id
+            : value;
     }
 
     private void AppendCsvRows(StringBuilder csv, WfsCsvShape shape, ImmutableArray<Feature> features)
@@ -1045,12 +1070,7 @@ internal sealed partial class Wfs20Handler
                     continue;
                 }
 
-                var value = feature.Attributes.GetValueOrDefault(field.Name);
-                if (IsNullValue(value) && field.Name.Equals(shape.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase))
-                {
-                    value = feature.Id;
-                }
-
+                var value = ReadCsvCellValue(shape, feature, field);
                 csv.Append(EscapeCsv(ConvertFieldValueToInvariantString(value, field)));
             }
 
