@@ -478,7 +478,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                 {
                     foreach (var req in group)
                     {
-                        perRequestOutcomes[req.SourceRelationshipId] = new GraphRelationshipOutcome(
+                        perRequestOutcomes[OutcomeKey(req)] = new GraphRelationshipOutcome(
                             MigrationCatalogWriteOutcome.AlreadyExists,
                             $"Origin resource '{originResourceId}' not present in the Metadata v2 graph; v2 relationship entry skipped.");
                     }
@@ -495,7 +495,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                     var relationshipId = BuildRelationshipId(req);
                     if (existingIds.Contains(relationshipId))
                     {
-                        perRequestOutcomes[req.SourceRelationshipId] = new GraphRelationshipOutcome(
+                        perRequestOutcomes[OutcomeKey(req)] = new GraphRelationshipOutcome(
                             MigrationCatalogWriteOutcome.AlreadyExists,
                             $"Relationship '{relationshipId}' already present on resource '{originResourceId}'; v2 graph entry unchanged.");
                         continue;
@@ -504,7 +504,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                     var assignedId = idAllocator.Allocate(BuildAllocationRequest(req, relationshipId));
                     existingRelationships.Add(BuildRelationshipMetadata(req, relationshipId, assignedId));
                     existingIds.Add(relationshipId);
-                    perRequestOutcomes[req.SourceRelationshipId] = new GraphRelationshipOutcome(
+                    perRequestOutcomes[OutcomeKey(req)] = new GraphRelationshipOutcome(
                         MigrationCatalogWriteOutcome.Created,
                         assignedId == req.GeoServicesRelationshipId
                             ? $"Appended relationship '{relationshipId}' to resource '{originResourceId}' in the Metadata v2 graph."
@@ -991,9 +991,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         => RelationshipScope(request.OriginLayerId, request.SourceRelationshipId);
 
     private static string OutcomeKey(MigrationRelationshipApplyRequest request)
-        => request.Composite
-            ? RelationshipScope(request)
-            : request.SourceRelationshipId;
+        => RelationshipScope(request);
 
     private static MigrationRelationshipApplyRequest MatchCompositeRequest(
         List<MigrationRelationshipApplyRequest> requests,
