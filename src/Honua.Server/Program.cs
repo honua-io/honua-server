@@ -1803,7 +1803,7 @@ app.MapHonuaSurfaceEndpoints(new ServerSurfaceRouteOptions
 });
 
 // Ensure TMPDIR (e.g. /tmp/honua over an empty /tmp tmpfs mount) and temporary storage exist before the first request.
-Honua.Infrastructure.Services.TemporaryFileCleanupService.EnsureTempDirectories(app.Services);
+Honua.Infrastructure.Services.TemporaryDirectories.PrepareAtStartup(app.Services);
 
 app.Run();
 

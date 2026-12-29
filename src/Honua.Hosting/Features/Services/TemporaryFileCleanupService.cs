@@ -75,28 +75,6 @@ internal sealed class TemporaryFileCleanupService : BackgroundService
         TemporaryFileCleanupLog.ServiceStopped(_logger);
     }
 
-    // A directory that cannot be used stops only the requests that need it, so the server still starts.
-    internal static void EnsureTempDirectories(IServiceProvider services)
-    {
-        var logger = services.GetRequiredService<ILogger<TemporaryFileCleanupService>>();
-        PrepareDirectory(static _ => Directory.CreateDirectory(Path.GetTempPath()), services, logger);
-
-        // FileSystemTemporaryFileService creates TemporaryFiles:StorageDirectory with owner-only perms in its constructor.
-        PrepareDirectory(static provider => provider.GetService<FileSystemTemporaryFileService>(), services, logger);
-    }
-
-    private static void PrepareDirectory(Func<IServiceProvider, object?> prepare, IServiceProvider services, ILogger logger)
-    {
-        try
-        {
-            prepare(services);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            TemporaryFileCleanupLog.DirectoryNotUsable(logger, exception);
-        }
-    }
-
     internal async Task PerformCleanupAsync(CancellationToken cancellationToken)
     {
         using var scope = _serviceScopeFactory.CreateScope();
@@ -139,10 +117,4 @@ internal static partial class TemporaryFileCleanupLog
         Level = LogLevel.Debug,
         Message = "Temporary file cleanup completed")]
     public static partial void CleanupCompleted(ILogger logger);
-
-    [LoggerMessage(
-        EventId = 8905,
-        Level = LogLevel.Error,
-        Message = "A temporary directory cannot be used. Uploads and exports that need it fail until it is fixed")]
-    public static partial void DirectoryNotUsable(ILogger logger, Exception exception);
 }

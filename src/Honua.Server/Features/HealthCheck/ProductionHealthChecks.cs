@@ -55,6 +55,11 @@ internal static class ProductionHealthChecks
             HealthStatus.Degraded,
             UploadTags);
 
+        healthChecksBuilder.AddCheck<TemporaryStorageHealthCheck>(
+            TemporaryStorageHealthCheck.CheckName,
+            HealthStatus.Degraded,
+            UploadTags);
+
         // Production metrics health check
         healthChecksBuilder.AddCheck<ProductionMetricsHealthCheck>(
             "production-metrics",
