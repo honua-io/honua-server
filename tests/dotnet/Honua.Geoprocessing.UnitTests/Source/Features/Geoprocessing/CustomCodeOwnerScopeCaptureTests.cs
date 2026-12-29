@@ -145,6 +145,50 @@ public sealed class CustomCodeOwnerScopeCaptureTests
         snapshot!.TenantId.Should().Be("tenant-REAL");
     }
 
+    [UnitTest]
+    public void TryCapture_DistinctSubjectAndName_UsesSubjectForPrincipalIdAndSubjectId()
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.NameIdentifier, "sub-alice-123"),
+                new Claim(ClaimTypes.Name, "Display Name"),
+                new Claim("tenant_id", "tenant-A"),
+                new Claim(ClaimTypes.Role, "data-editor:parcels"),
+            ],
+            "Test"));
+        var metadata = new Dictionary<string, string>
+        {
+            [CustomCodeOwnerScopeCapture.DeclaredScopeMetadataKey] = "read:parcels",
+        };
+
+        var snapshot = CustomCodeOwnerScopeCapture.TryCapture(
+            principal, metadata, globalDataEditorRoles: null, out var rejection);
+
+        rejection.Should().BeNull();
+        snapshot.Should().NotBeNull();
+        snapshot!.PrincipalId.Should().Be("sub-alice-123");
+        snapshot.SubjectId.Should().Be("sub-alice-123");
+        snapshot.PrincipalName.Should().Be("Display Name");
+    }
+
+    [UnitTest]
+    public void TryCapture_MissingSubjectWithDisplayName_LeavesSubjectIdNull()
+    {
+        var principal = Principal("spoofable-display-name", tenant: "tenant-A", roles: ["data-editor:parcels"]);
+        var metadata = new Dictionary<string, string>
+        {
+            [CustomCodeOwnerScopeCapture.DeclaredScopeMetadataKey] = "read:parcels",
+        };
+
+        var snapshot = CustomCodeOwnerScopeCapture.TryCapture(
+            principal, metadata, globalDataEditorRoles: null, out var rejection);
+
+        rejection.Should().BeNull();
+        snapshot.Should().NotBeNull();
+        snapshot!.SubjectId.Should().BeNull();
+        snapshot.PrincipalName.Should().Be("spoofable-display-name");
+    }
+
     private static ClaimsPrincipal Principal(
         string name,
         string? tenant,

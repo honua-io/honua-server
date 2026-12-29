@@ -54,6 +54,9 @@ internal static class AdminConnectImportOperationCatalog
         Read("admin.import.uploads.progress", "Get import upload progress", "/import/uploads/{uploadId}/progress", "getImportUploadProgress")
     ];
 
+    private static readonly HashSet<string> ObjectStorageOnlyParameters =
+        new(["bucket", "prefix", "region", "roleArn", "externalId"], StringComparer.Ordinal);
+
     public static IReadOnlyList<OperationDescriptor> Descriptors { get; } = BuildDescriptors();
 
     private static readonly HashSet<string> EmptyQueryParameters = new(StringComparer.Ordinal);
@@ -124,12 +127,12 @@ internal static class AdminConnectImportOperationCatalog
                 Determinism = OperationDeterminism.RuntimeDynamic,
                 SupportsDryRun = definition.SupportsDryRun
             },
-            InputSchema = BuildInputs(root, operation),
+            InputSchema = BuildInputs(definition, root, operation),
             OutputSchema = BuildOutputs(root, operation)
         };
     }
 
-    private static List<OperationParameterDescriptor> BuildInputs(JsonElement root, JsonElement operation)
+    private static List<OperationParameterDescriptor> BuildInputs(Definition definition, JsonElement root, JsonElement operation)
     {
         var result = new List<OperationParameterDescriptor>();
         if (operation.TryGetProperty("parameters", out var parameters))
@@ -160,7 +163,38 @@ internal static class AdminConnectImportOperationCatalog
                 Schema = new WorkflowSchemaDefinition { Type = WorkflowSchemaValueType.Text }
             });
         }
+        if (definition.OperationId == "admin.connections.create")
+        {
+            FilterConnectionCreateInputs(result);
+        }
         return result;
+    }
+
+    private static void FilterConnectionCreateInputs(List<OperationParameterDescriptor> result)
+    {
+        // Object storage connection setup is not exposed as an MCP operation, so omit its fields and value from the agent descriptor.
+        result.RemoveAll(static parameter => ObjectStorageOnlyParameters.Contains(parameter.Name));
+        var kindIndex = result.FindIndex(static parameter => parameter.Name == "kind");
+        if (kindIndex >= 0)
+        {
+            var kind = result[kindIndex];
+            result[kindIndex] = new OperationParameterDescriptor
+            {
+                Name = kind.Name,
+                Title = "Connection kind. Only \"database\" is supported by this tool; configure object storage connections via the REST API.",
+                Required = kind.Required,
+                Schema = new WorkflowSchemaDefinition
+                {
+                    Type = kind.Schema.Type,
+                    AllowsNull = kind.Schema.AllowsNull,
+                    Format = kind.Schema.Format,
+                    Minimum = kind.Schema.Minimum,
+                    EnumValues = ["database"],
+                    Items = kind.Schema.Items,
+                    Properties = kind.Schema.Properties
+                }
+            };
+        }
     }
 
     private static OperationParameterDescriptor Parameter(string name, JsonElement value, bool required, JsonElement root) => new()

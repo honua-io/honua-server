@@ -101,7 +101,7 @@ public static partial class VersionManagementServerEndpoints
         var inService = scope.ServiceId is null || IsVersionInService(version, scope.ServiceId);
         var visible = version.VersionId == versionId &&
             inService &&
-            VersionAccessPolicy.IsVersionVisible(version, scope.Context.User?.Identity?.Name,
+            VersionAccessPolicy.IsVersionVisible(version, VersionSessionOwner.ResolveCallerOwner(scope.Context),
                 ServiceDataEditorAuthorization.IsAdminPrincipal(scope.Context));
         return visible ? version : null;
     }
@@ -132,7 +132,7 @@ public static partial class VersionManagementServerEndpoints
 
         // Match the owner-or-admin lifecycle gate (trunk AcknowledgeSessionAsync / BH3-004):
         // edit sessions stay restricted to the version owner or a service admin even on Public versions.
-        var canEdit = VersionAccessPolicy.CanManageVersion(version.Value, call.Context.User?.Identity?.Name,
+        var canEdit = VersionAccessPolicy.CanManageVersion(version.Value, VersionSessionOwner.ResolveCallerOwner(call.Context),
             ServiceDataEditorAuthorization.IsAdminPrincipal(call.Context));
         if (!canEdit)
         {

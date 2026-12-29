@@ -90,8 +90,8 @@ internal sealed partial class HonuaFeatureService
         {
             throw AttachmentError(StatusCode.ResourceExhausted, "The gRPC receive limit cannot accommodate an upload chunk.");
         }
-        var target = await ResolveAttachmentParentAsync(upload!.Parent, context).ConfigureAwait(false);
-        await EnsureAttachmentEditAccessAsync(target, context, AuthorizationOperation.Update).ConfigureAwait(false);
+        var target = await ResolveAttachmentParentAsync(upload!.Parent, context, AuthorizationOperation.Update).ConfigureAwait(false);
+        await EnsureAttachmentOwnerEditAccessAsync(target, context, AuthorizationOperation.Update).ConfigureAwait(false);
         return await AttachmentService<IAttachmentUploadSessionStore>(context).BeginAsync(new AttachmentUploadRequest
         {
             OwnerId = AttachmentOwner(context),

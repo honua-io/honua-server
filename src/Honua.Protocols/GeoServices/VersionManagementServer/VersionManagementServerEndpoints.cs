@@ -300,7 +300,7 @@ public static partial class VersionManagementServerEndpoints
         // visible to their owner and service administrators; Public and Protected versions
         // are visible to any query-access caller.
         var canonicalServiceId = validation.Service!.Metadata.Id;
-        var callerName = context.User?.Identity?.Name;
+        var callerName = VersionSessionOwner.ResolveCallerOwner(context);
         var isAdmin = ServiceDataEditorAuthorization.IsAdminPrincipal(context);
         return (null, [.. versions.Where(v =>
             IsVersionInService(v, canonicalServiceId)
@@ -405,7 +405,7 @@ public static partial class VersionManagementServerEndpoints
         }
 
         if (!VersionAccessPolicy.CanCreateVersion(
-                access, context.User?.Identity?.Name, context.User?.Identity?.IsAuthenticated == true))
+                access, VersionSessionOwner.ResolveCallerOwner(context), context.User?.Identity?.IsAuthenticated == true))
         {
             return AccessPolicyHelpers.CreateAccessDeniedResult(context, AccessDecision.RequiresAuth())!;
         }
@@ -816,8 +816,6 @@ public static partial class VersionManagementServerEndpoints
         [FromServices] IVersionManager versionManager,
         CancellationToken cancellationToken)
     {
-        // Read-only review surface: gate on the entitlement + service validation, but no write auth and
-        // no request body (GET). Resolve the version directly.
         var serviceValidation = await ValidateReadableServiceAsync(serviceId, context, resourceValidator, cancellationToken)
             .ConfigureAwait(false);
         if (!serviceValidation.IsValid)
@@ -825,45 +823,13 @@ public static partial class VersionManagementServerEndpoints
             return serviceValidation.ErrorResult!;
         }
 
-        var entitlementGate = LicenseGate.RequireEntitlement(
-            context, FeatureCatalog.BranchVersioningKey, "Branch versioning");
-        if (entitlementGate is not null)
+        var (versionId, gateError) = await ValidateInspectConflictsAccessAsync(
+                (context, serviceValidation.Service!.Metadata.Id),
+                (versionManager, versionGuid))
+            .ConfigureAwait(false);
+        if (gateError is not null)
         {
-            return entitlementGate;
-        }
-
-        if (!versionManager.SupportsVersioning)
-        {
-            return StandardErrorHelpers.CreateNotImplemented(
-                context,
-                "Branch versioning is not supported by the configured data provider.",
-                ["Branch versioning requires a PostgreSQL/PostGIS feature provider."]);
-        }
-
-        if (!Guid.TryParse(versionGuid, out var versionId))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, "versionGuid is not a valid GUID.");
-        }
-
-        // BH3-003 / BH6-001: conflict records contain full before/after attribute and geometry
-        // images. Load the version record and enforce ownership before exposing conflict data.
-        // Private AND Protected versions require owner-or-admin (CanManageVersion). Only Public
-        // versions (whose conflict state is intentionally world-readable by design) bypass the
-        // ownership check. A comment at the original site incorrectly equated query-level access
-        // with authorization to view raw conflict diffs for Protected versions — BH6-001 corrects
-        // the conditional so Protected versions are now gated on CanManageVersion, matching the
-        // sibling HandleResolveConflicts which checks unconditionally via AuthorizeReadAndResolveVersionAsync.
-        if (await FindVisibleVersionAsync(versionManager, versionId, new VersionLookupScope(context, serviceValidation.Service!.Metadata.Id))
-                .ConfigureAwait(false) is not { } conflictVersion)
-        {
-            return StandardErrorHelpers.CreateNotFound(context, $"Version '{versionGuid}' was not found.");
-        }
-
-        if (conflictVersion.Access is VersionAccess.Private or VersionAccess.Protected &&
-            !VersionAccessPolicy.CanManageVersion(conflictVersion, context.User?.Identity?.Name,
-                ServiceDataEditorAuthorization.IsAdminPrincipal(context)))
-        {
-            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
+            return gateError;
         }
 
         var scopedConflicts = await ReadConflictsAsync(
@@ -877,6 +843,45 @@ public static partial class VersionManagementServerEndpoints
 
         return Results.Json(response, VersionManagementJsonContext.Default.InspectConflictsResponse,
             contentType: "application/json");
+    }
+
+    private static async Task<(Guid VersionId, IResult? Error)> ValidateInspectConflictsAccessAsync(
+        (HttpContext Context, string CanonicalServiceId) scope,
+        (IVersionManager VersionManager, string VersionGuid) target)
+    {
+        if (LicenseGate.RequireEntitlement(scope.Context, FeatureCatalog.BranchVersioningKey, "Branch versioning") is { } entitlementGate)
+        {
+            return (Guid.Empty, entitlementGate);
+        }
+
+        if (!target.VersionManager.SupportsVersioning)
+        {
+            return (Guid.Empty, StandardErrorHelpers.CreateNotImplemented(
+                scope.Context,
+                "Branch versioning is not supported by the configured data provider.",
+                ["Branch versioning requires a PostgreSQL/PostGIS feature provider."]));
+        }
+
+        if (!Guid.TryParse(target.VersionGuid, out var versionId))
+        {
+            return (Guid.Empty, StandardErrorHelpers.CreateBadRequest(scope.Context, "versionGuid is not a valid GUID."));
+        }
+
+        if (await FindVisibleVersionAsync(
+                target.VersionManager, versionId, new VersionLookupScope(scope.Context, scope.CanonicalServiceId))
+                .ConfigureAwait(false) is not { } conflictVersion)
+        {
+            return (Guid.Empty, StandardErrorHelpers.CreateNotFound(scope.Context, $"Version '{target.VersionGuid}' was not found."));
+        }
+
+        if (conflictVersion.Access is VersionAccess.Private or VersionAccess.Protected &&
+            !VersionAccessPolicy.CanManageVersion(conflictVersion, VersionSessionOwner.ResolveCallerOwner(scope.Context),
+                ServiceDataEditorAuthorization.IsAdminPrincipal(scope.Context)))
+        {
+            return (Guid.Empty, StandardErrorHelpers.CreateForbidden(scope.Context, AccessPolicyHelpers.AccessForbiddenMessage));
+        }
+
+        return (versionId, null);
     }
 
     private static async Task<IResult> HandleResolveConflicts(
@@ -1384,7 +1389,7 @@ public static partial class VersionManagementServerEndpoints
             return StandardErrorHelpers.CreateNotFound(check.Context, $"Version '{check.VersionGuidString}' was not found.");
         }
 
-        if (!VersionAccessPolicy.CanManageVersion(version, check.Context.User?.Identity?.Name,
+        if (!VersionAccessPolicy.CanManageVersion(version, VersionSessionOwner.ResolveCallerOwner(check.Context),
                 ServiceDataEditorAuthorization.IsAdminPrincipal(check.Context)))
         {
             return StandardErrorHelpers.CreateForbidden(check.Context, AccessPolicyHelpers.AccessForbiddenMessage);

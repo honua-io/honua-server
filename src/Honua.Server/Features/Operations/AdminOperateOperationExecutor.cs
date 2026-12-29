@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net.Http.Headers;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Operations.Abstractions;
@@ -246,29 +247,8 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
         // The replay reads the caller's isolated test schema; hosts honor the header only with HONUA_TEST_SCHEMA_HEADERS on.
         CopyHeader(current, message, "X-Honua-Test-Schema");
         AdminOperationLoopbackTls.PinServedCertificate(message, current);
-        AdminApiKeyRecord? executionCredential = null;
-        if (!string.IsNullOrWhiteSpace(context.ApprovedProposalId))
-        {
-            var credentialStore = _adminApiKeyStore
-                ?? throw new InvalidOperationException("Approved operation replay requires the admin API-key store.");
-            var issued = await credentialStore.CreateAsync(
-                $"approved-operation:{context.ApprovedProposalId}",
-                AdminApiKeyPermission.CreateApprovedOperationGrants(method.Method, uri.AbsolutePath, context.TenantId),
-                _clock.GetUtcNow().AddMinutes(5),
-                context.PrincipalId,
-                cancellationToken).ConfigureAwait(false);
-            executionCredential = issued.Record;
-            message.Headers.TryAddWithoutValidation("X-API-Key", issued.Key);
-            if (!string.IsNullOrWhiteSpace(context.TenantId))
-                message.Headers.TryAddWithoutValidation("X-Honua-Tenant", context.TenantId);
-        }
-        else
-        {
-            if (current.Request.Headers.Authorization is { Count: > 0 } authorization)
-                message.Headers.Authorization = AuthenticationHeaderValue.Parse(authorization.ToString());
-            CopyHeader(current, message, "X-API-Key");
-            CopyHeader(current, message, "X-Honua-Tenant");
-        }
+        var executionCredential = await ApplyLoopbackCredentialsAsync(
+            message, (current, context), cancellationToken).ConfigureAwait(false);
 
         if (method != HttpMethod.Get)
         {
@@ -369,6 +349,49 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
 
             return response.StatusCode == System.Net.HttpStatusCode.Accepted ? AsQueued(completed, payload) : completed;
         }
+    }
+
+    private async Task<AdminApiKeyRecord?> ApplyLoopbackCredentialsAsync(
+        HttpRequestMessage message,
+        (HttpContext Current, OperationPolicyContext Context) target,
+        CancellationToken cancellationToken)
+    {
+        var (current, context) = target;
+        var (method, absolutePath) = (message.Method.Method, message.RequestUri!.AbsolutePath);
+        if (ResolveLoopbackCredentialName(current.User, context, (method, absolutePath)) is { } credentialName)
+        {
+            var issued = await _adminApiKeyStore!.CreateAsync(
+                credentialName, AdminApiKeyPermission.CreateApprovedOperationGrants(method, absolutePath, context.TenantId),
+                _clock.GetUtcNow().AddMinutes(5), context.PrincipalId, cancellationToken).ConfigureAwait(false);
+            message.Headers.TryAddWithoutValidation("X-API-Key", issued.Key);
+            if (!string.IsNullOrWhiteSpace(context.TenantId))
+                message.Headers.TryAddWithoutValidation("X-Honua-Tenant", context.TenantId);
+            return issued.Record;
+        }
+        if (current.Request.Headers.Authorization is { Count: > 0 } authorization)
+            message.Headers.Authorization = AuthenticationHeaderValue.Parse(authorization.ToString());
+        CopyHeader(current, message, "X-API-Key");
+        CopyHeader(current, message, "X-Honua-Tenant");
+        return null;
+    }
+
+    private string? ResolveLoopbackCredentialName(
+        ClaimsPrincipal user, OperationPolicyContext context, (string Method, string AbsolutePath) route)
+    {
+        if (!string.IsNullOrWhiteSpace(context.ApprovedProposalId))
+        {
+            if (_adminApiKeyStore is null)
+                throw new InvalidOperationException("Approved operation replay requires the admin API-key store.");
+            return $"approved-operation:{context.ApprovedProposalId}";
+        }
+
+        // Read-scoped callers can run semantic read operations behind POST admin routes (e.g. admin.oidc-provider.test).
+        return _definition.SideEffect == OperationSideEffectClass.ReadOnly
+            && _adminApiKeyStore is not null
+            && !AdminApiKeyPermission.IsSafeMethod(route.Method)
+            && !AdminApiKeyPermission.IsAuthorized(user, route.Method, route.AbsolutePath)
+            ? $"read-operation:{OperationId}"
+            : null;
     }
 
     // The rollback REST route returns HTTP 200 with the release's current state, so HTTP 200 alone

@@ -271,6 +271,57 @@ public sealed partial class SharingCommunityTests
 
     [IntegrationTest]
     [Operation(Operations.Security)]
+    [Endpoint("POST /sharing/rest/community/groups/{groupId}/addUsers")]
+    [Endpoint("GET /sharing/rest/community/groups/{groupId}")]
+    [Endpoint("POST /sharing/rest/community/groups/{groupId}/delete")]
+    public async Task GroupOperations_OwnerMemberAndAdmin()
+    {
+        var owner = await IssueUserTokenAsync("alice");
+        var member = await IssueUserTokenAsync("bob");
+        var admin = await IssueAdminTokenAsync("ops-admin");
+        using var client = CreateUserClient();
+        var groupId = await CreateGroupAsync(client, owner, "Field Crew");
+
+        using var addByOwner = await PostFormAsync(client, $"/sharing/rest/community/groups/{groupId}/addUsers?token={owner}",
+            ("users", "bob"));
+        addByOwner.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Member can read member list, but cannot add users or delete.
+        using var memberRead = await client.GetAsync($"/sharing/rest/community/groups/{groupId}?token={member}&f=json");
+        (await ReadAsync<GroupPayload>(memberRead)).Members.Should().Contain(["alice", "bob"]);
+        using var memberAdd = await PostFormAsync(client, $"/sharing/rest/community/groups/{groupId}/addUsers?token={member}",
+            ("users", "carol"));
+        await memberAdd.AssertGeoServicesErrorAsync(403);
+        using var memberDelete = await PostFormAsync(client, $"/sharing/rest/community/groups/{groupId}/delete?token={member}");
+        await memberDelete.AssertGeoServicesErrorAsync(403);
+
+        // Admin can read member list, manage membership, and delete.
+        using var adminAdd = await PostFormAsync(client, $"/sharing/rest/community/groups/{groupId}/addUsers?token={admin}",
+            ("users", "carol"));
+        adminAdd.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await ReadAsync<MembershipPayload>(adminAdd)).Members.Should().Contain(["alice", "bob", "carol"]);
+        using var adminDelete = await PostFormAsync(client, $"/sharing/rest/community/groups/{groupId}/delete?token={admin}");
+        adminDelete.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private async Task<string> IssueAdminTokenAsync(string username)
+    {
+        var issuer = _fixture.Services.GetRequiredService<IPortalTokenIssuer>();
+        var issuance = await issuer.IssueAsync(
+            new PortalTokenIssueRequest(
+                PrincipalId: username,
+                DisplayName: username,
+                TenantId: null,
+                Roles: ["admin"],
+                ClientType: PortalTokenClientType.Referer,
+                BindingValue: Referer,
+                ExpiresAt: DateTimeOffset.UtcNow.AddMinutes(30)),
+            CancellationToken.None);
+        return issuance.Token;
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
     [Endpoint("POST /sharing/rest/content/items/{itemId}/share")]
     [Endpoint("POST /sharing/rest/content/items/{itemId}/unshare")]
     public async Task ShareItem_ToGroup_MakesItVisibleThenUnshareRevokes()

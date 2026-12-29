@@ -197,7 +197,7 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
             : McpToolAnnotationSets.Write(title, destructive, idempotent: !destructive);
 
         var determinismNote = IsRuntimeDynamic
-            ? " Reports live runtime status; not cacheable."
+            ? (readOnly ? " Reports live runtime status; not cacheable." : string.Empty)
             : IsDeterministic
             ? " AI-free, deterministic: identical inputs yield identical, param-keyed-cached results."
             : " AI-assisted.";

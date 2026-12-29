@@ -248,6 +248,7 @@ internal static class CanonicalSecurityActor
         IsFrameworkOwnedClaim(claim)
         && (claim.Type is CanonicalActorClaim or EffectiveTenantClaim or ScopeCeilingClaim
             or AuthenticationSchemeClaim or "honua:issuer" or OwnerIdentityScope.OwnerClaim
+            or AgentPrincipal.RouteStampedAgentClaimType
             || (claim.Type == ClaimTypes.Role && claim.Value == AgentApprovalRule.AgentRole));
 
     internal static string ResolveScopeCeiling(ClaimsPrincipal principal)

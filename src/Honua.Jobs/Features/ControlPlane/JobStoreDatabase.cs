@@ -2,13 +2,18 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Queries.Filters;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
 namespace Honua.ControlPlane;
 
 // The system database as the job stores use it: schema-qualified table names and one place that
 // decides when a failed statement is sent again.
-internal sealed class JobStoreDatabase(NpgsqlDataSource dataSource, string? schemaName = null)
+internal sealed partial class JobStoreDatabase(
+    NpgsqlDataSource dataSource,
+    string? schemaName = null,
+    ILogger<JobStoreDatabase>? logger = null)
 {
     internal const string DefaultSchemaName = "honua";
 
@@ -20,6 +25,7 @@ internal sealed class JobStoreDatabase(NpgsqlDataSource dataSource, string? sche
         TimeSpan.FromSeconds(2)
     ];
 
+    private readonly ILogger _logger = logger ?? (ILogger)NullLogger.Instance;
     private readonly string _quotedSchema = QuoteIdentifier(
         string.IsNullOrWhiteSpace(schemaName) ? DefaultSchemaName : schemaName);
 
@@ -55,10 +61,13 @@ internal sealed class JobStoreDatabase(NpgsqlDataSource dataSource, string? sche
             }
             catch (Exception exception) when (canRetry && IsTransient(exception))
             {
-                await Task.Delay(_transientRetryDelays[retry], cancellationToken).ConfigureAwait(false);
+                var openDelay = _transientRetryDelays[retry];
+                JobStoreTransientRetry(_logger, "open", retry + 1, _transientRetryDelays.Length, openDelay.TotalMilliseconds, exception);
+                await Task.Delay(openDelay, cancellationToken).ConfigureAwait(false);
                 continue;
             }
 
+            Exception? statementFailure;
             await using (connection.ConfigureAwait(false))
             {
                 try
@@ -73,12 +82,20 @@ internal sealed class JobStoreDatabase(NpgsqlDataSource dataSource, string? sche
                     canRetry && repeat == StatementRepeat.SafeToRepeat && IsTransient(exception))
                 {
                     earlierAttemptMayHaveCommitted = true;
+                    statementFailure = exception;
                 }
             }
 
-            await Task.Delay(_transientRetryDelays[retry], cancellationToken).ConfigureAwait(false);
+            var executeDelay = _transientRetryDelays[retry];
+            JobStoreTransientRetry(_logger, "execute", retry + 1, _transientRetryDelays.Length, executeDelay.TotalMilliseconds, statementFailure);
+            await Task.Delay(executeDelay, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Job store database {Stage} hit a transient failure (retry {Retry}/{MaxRetries}); retrying in {DelayMs:F0} ms.")]
+    private static partial void JobStoreTransientRetry(
+        ILogger logger, string stage, int retry, int maxRetries, double delayMs, Exception exception);
 
     public Task ExecuteAsync(
         Func<NpgsqlConnection, CancellationToken, Task> statement,

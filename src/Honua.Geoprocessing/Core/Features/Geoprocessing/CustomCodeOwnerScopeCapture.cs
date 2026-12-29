@@ -54,13 +54,31 @@ internal static class CustomCodeOwnerScopeCapture
         }
 
         var tenantId = principal.FindFirstValue(TenantClaimType);
-        var principalId = principal.Identity?.Name ?? string.Empty;
+        var subjectId = ResolveSubjectId(principal);
+        var principalId = subjectId ?? principal.Identity?.Name ?? string.Empty;
 
         // Pin BOTH the role snapshot and the permission-grant snapshot. The mint
         // intersects the requested scope against both, so a submitter whose write
         // authority comes purely from a write:{service}[/{layer}] grant (not a role)
         // gets a correctly-scoped token instead of an under-scoped one.
-        return new CustomCodeOwnerScope(principalId, tenantId, roles, grants, declared);
+        return new CustomCodeOwnerScope(principalId, tenantId, roles, grants, declared)
+        {
+            SubjectId = subjectId,
+            PrincipalName = ResolvePrincipalName(principal),
+        };
+    }
+
+    internal static string? ResolveSubjectId(ClaimsPrincipal principal)
+    {
+        var subject = principal.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? principal.FindFirstValue("sub");
+        return string.IsNullOrWhiteSpace(subject) ? null : subject.Trim();
+    }
+
+    internal static string? ResolvePrincipalName(ClaimsPrincipal principal)
+    {
+        var name = principal.Identity?.Name;
+        return string.IsNullOrWhiteSpace(name) ? null : name.Trim();
     }
 
     private static List<JobResourceScopeEntry> ParseDeclaredScope(string raw)

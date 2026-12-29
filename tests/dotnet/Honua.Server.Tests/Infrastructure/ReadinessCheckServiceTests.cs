@@ -97,6 +97,46 @@ public sealed class ReadinessCheckServiceTests
 
     [UnitTest]
     [Operation(Operations.HealthCheck)]
+    public async Task CheckReadinessAsync_WithFailedMigrationScript_NamesScriptInMessage()
+    {
+        var migrationState = new MigrationState();
+        migrationState.MarkFailed("Database migrations failed.", "042_AddWidget.sql");
+        var service = CreateService(new MockHealthyDatabaseChecker(), migrationState: migrationState);
+
+        var result = await service.CheckReadinessAsync();
+
+        result.IsReady.Should().BeFalse();
+        result.ReasonCode.Should().Be(ReadinessReasonCodes.MigrationsFailed);
+        result.Message.Should().Contain("042_AddWidget.sql");
+    }
+
+    [UnitTest]
+    [Operation(Operations.HealthCheck)]
+    public async Task ReadinessProbeCoalescer_WhenCacheCheckTimesOut_NamesCacheCheckAndReasonCode()
+    {
+        var migrationState = new MigrationState();
+        migrationState.MarkSucceeded();
+        var hangingCache = Substitute.For<ICacheHealthChecker>();
+        hangingCache.IsCacheHealthyAsync(Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), call.Arg<CancellationToken>());
+                return true;
+            });
+        var service = CreateService(new MockHealthyDatabaseChecker(), hangingCache, migrationState);
+        var coalescer = new ReadinessProbeCoalescer(probeTimeout: TimeSpan.FromMilliseconds(50));
+
+        var result = await coalescer.ExecuteAsync(
+            (activeCheck, token) => service.EvaluateDependencyProbeAsync(activeCheck, token),
+            CancellationToken.None);
+
+        result.IsReady.Should().BeFalse();
+        result.ReasonCode.Should().Be(ReadinessReasonCodes.CacheUnavailable);
+        result.Message.Should().Contain("Cache");
+    }
+
+    [UnitTest]
+    [Operation(Operations.HealthCheck)]
     public async Task CheckReadinessAsync_WithCacheHealthChecker_IncludesCacheStatus()
     {
         // Arrange

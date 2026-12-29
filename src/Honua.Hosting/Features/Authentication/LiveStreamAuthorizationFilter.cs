@@ -4,6 +4,7 @@
 using System.Net.WebSockets;
 using System.Security.Claims;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Infrastructure.Authentication.ClientCertificates;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Authentication;
@@ -172,21 +173,7 @@ internal sealed class LiveStreamAuthorizationFilter : IEndpointFilter
         {
             await using var scope = original.RequestServices.CreateAsyncScope();
             // An authentication handler caches its result for a request, so authenticating the original context again would keep an expired or revoked principal alive.
-            var check = new DefaultHttpContext { RequestServices = scope.ServiceProvider, RequestAborted = cancellationToken };
-            check.Request.Method = original.Request.Method;
-            check.Request.Scheme = original.Request.Scheme;
-            check.Request.Host = original.Request.Host;
-            check.Request.PathBase = original.Request.PathBase;
-            check.Request.Path = original.Request.Path;
-            check.Request.QueryString = original.Request.QueryString;
-            foreach (var header in original.Request.Headers)
-            {
-                check.Request.Headers[header.Key] = header.Value;
-            }
-
-            check.Connection.RemoteIpAddress = original.Connection.RemoteIpAddress;
-            check.Connection.ClientCertificate = original.Connection.ClientCertificate;
-            check.Features.Set(new LiveStreamRevalidationFeature());
+            var check = CreateRevalidationContext(original, scope.ServiceProvider, cancellationToken);
             var result = await check.AuthenticateAsync(scheme).WaitAsync(cancellationToken).ConfigureAwait(false);
             if (!result.Succeeded || result.Principal?.Identity?.IsAuthenticated != true
                 || !Claims(original.User).SequenceEqual(Claims(result.Principal)))
@@ -203,6 +190,34 @@ internal sealed class LiveStreamAuthorizationFilter : IEndpointFilter
             // Revocation-store outages and authentication timeouts fail closed.
             return false;
         }
+    }
+
+    private static DefaultHttpContext CreateRevalidationContext(
+        HttpContext original,
+        IServiceProvider serviceProvider,
+        CancellationToken cancellationToken)
+    {
+        var check = new DefaultHttpContext { RequestServices = serviceProvider, RequestAborted = cancellationToken };
+        check.Request.Method = original.Request.Method;
+        check.Request.Scheme = original.Request.Scheme;
+        check.Request.Host = original.Request.Host;
+        check.Request.PathBase = original.Request.PathBase;
+        check.Request.Path = original.Request.Path;
+        check.Request.QueryString = original.Request.QueryString;
+        foreach (var header in original.Request.Headers)
+        {
+            check.Request.Headers[header.Key] = header.Value;
+        }
+
+        check.Connection.RemoteIpAddress = original.Connection.RemoteIpAddress;
+        check.Connection.ClientCertificate = original.Connection.ClientCertificate;
+        if (original.Items.TryGetValue(ClientCertificateHttpContextItems.OriginalProxyPeerIpAddress, out var originalProxyPeerIp))
+        {
+            check.Items[ClientCertificateHttpContextItems.OriginalProxyPeerIpAddress] = originalProxyPeerIp;
+        }
+
+        check.Features.Set(new LiveStreamRevalidationFeature());
+        return check;
     }
 
     private static IEnumerable<(string Type, string Value, string Issuer)> Claims(ClaimsPrincipal principal) =>

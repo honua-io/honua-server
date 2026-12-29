@@ -46,8 +46,18 @@ internal static class AssetCommandHttp
 
     private static string[] AssigneeHandles(ClaimsPrincipal user)
     {
-        string?[] claims = [user.FindFirst(ClaimTypes.NameIdentifier)?.Value, user.FindFirst("sub")?.Value, user.Identity?.Name];
-        return [.. claims.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value!.Trim()).Distinct(StringComparer.Ordinal)];
+        string?[] subjectClaims = [user.FindFirst(ClaimTypes.NameIdentifier)?.Value, user.FindFirst("sub")?.Value];
+        var subjects = subjectClaims
+            .Where(static value => !string.IsNullOrWhiteSpace(value))
+            .Select(static value => value!.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (subjects.Length > 0)
+        {
+            return subjects;
+        }
+
+        return string.IsNullOrWhiteSpace(user.Identity?.Name) ? [] : [user.Identity.Name.Trim()];
     }
 
     // The hash covers who sent the command as well as what it asks, so reuse by another actor is a conflict, not a replay.

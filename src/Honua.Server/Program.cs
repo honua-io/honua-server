@@ -1973,7 +1973,7 @@ async Task RunDatabaseMigrationsAsync()
             var errorMessage = result.ErrorMessage ?? "Database migration failed.";
             var error = result.Error ?? new InvalidOperationException(errorMessage);
             Honua.Infrastructure.Logging.Log.DatabaseMigrationFailed(app.Logger, errorMessage, error);
-            migrationState.MarkFailed("Database migrations failed.");
+            migrationState.MarkFailed("Database migrations failed.", result.FailedScript);
 
             // In non-Development environments, re-throw so the app fails to start
             // (gives a clear CrashLoopBackOff signal in Kubernetes) — unless degraded

@@ -84,6 +84,17 @@ public sealed class OperatorBearerTokenServiceTests
         service.Issue(SampleClaims, DateTimeOffset.UtcNow.AddMinutes(10)).Should().BeNull();
     }
 
+    [UnitTheory]
+    [InlineData("aws:secretsmanager:prod/honua/operator-bearer-key")]
+    [InlineData("azure:keyvault:https://vault.example/secrets/operator-key")]
+    public void Issue_WhenSigningKeyIsUnresolvedExternalSecretReference_FeatureIsDisabled(string reference)
+    {
+        var service = CreateService(signingKey: reference);
+
+        service.Enabled.Should().BeFalse();
+        service.Issue(SampleClaims, DateTimeOffset.UtcNow.AddMinutes(10)).Should().BeNull();
+    }
+
     [Fact]
     public void Issue_WhenSessionAlreadyExpired_ReturnsNull()
     {
