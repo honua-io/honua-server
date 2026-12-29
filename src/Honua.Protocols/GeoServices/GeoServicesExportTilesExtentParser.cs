@@ -79,13 +79,30 @@ internal static class GeoServicesExportTilesExtentParser
             }
 
             var extent = new SkiaMapRenderer.RenderExtent(xmin, ymin, xmax, ymax);
-            var isValid = ymin < ymax && (xmin < xmax || CoordinateTransformer.IsWrappedGeographicExtent(extent));
-            return new JsonExtentParseResult { IsValid = isValid, Extent = extent, Srid = sridResolution.Srid };
+            return ValidateExtentBounds(extent, sridResolution.Srid);
         }
         catch (JsonException)
         {
             return InvalidJsonExtent(SpatialReference.WGS84.Wkid, "exportExtent contains invalid JSON.");
         }
+    }
+
+    private static JsonExtentParseResult ValidateExtentBounds(SkiaMapRenderer.RenderExtent extent, int srid)
+    {
+        if (extent.MinY >= extent.MaxY)
+        {
+            return InvalidJsonExtent(srid, "Invalid exportExtent parameter: ymin must be less than ymax.");
+        }
+
+        if (extent.MinX >= extent.MaxX)
+        {
+            var error = CoordinateTransformer.IsWrappedGeographicExtent(extent)
+                ? "Antimeridian-crossing exportExtent (xmin > xmax) is not supported."
+                : "Invalid exportExtent parameter: xmin must be less than xmax.";
+            return InvalidJsonExtent(srid, error);
+        }
+
+        return new JsonExtentParseResult { IsValid = true, Extent = extent, Srid = srid };
     }
 
     private static JsonExtentParseResult InvalidJsonExtent(int srid, string? error)
