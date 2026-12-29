@@ -237,6 +237,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
 
     internal static string DescribeFailure(Exception exception) => exception switch
     {
+        TimeoutException => "timeout",
         HttpRequestException { InnerException: TimeoutException } => "timeout",
         HttpRequestException { StatusCode: { } status } => $"HTTP {(int)status}",
         HttpRequestException http => $"{nameof(HttpRequestException)}:{http.HttpRequestError}",

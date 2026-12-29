@@ -29,6 +29,10 @@ internal sealed record OpsSelfCheckEnvironment(ManagedKeyRingProtection? Ring, s
 
     public IReadOnlyList<IAlertDeliverySelfCheck>? AlertDeliverySelfChecks { get; init; }
 
+    public ILogger<OpsSelfCheckSource>? Logger { get; init; }
+
+    public TimeSpan? RequestTimeout { get; init; }
+
     public static string ReadVersion() => typeof(OpsSelfCheckSource).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
 }
@@ -150,15 +154,15 @@ internal sealed class OpsSelfCheckSource(
             new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken }, async (index, token) =>
             {
                 var provider = registrations[index];
-                var healthy = await ProbeProviderAsync(provider, token).ConfigureAwait(false);
                 var id = Guid.TryParse(provider.Key, out var parsed) ? parsed
                     : new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(provider.Key)).AsSpan(0, 16));
+                var healthy = await ProbeProviderAsync(provider, id, token).ConfigureAwait(false);
                 results[index] = new(id, healthy);
             }).ConfigureAwait(false);
         return results;
     }
 
-    private async Task<bool> ProbeProviderAsync(OidcProviderRegistration provider, CancellationToken cancellationToken)
+    private async Task<bool> ProbeProviderAsync(OidcProviderRegistration provider, Guid providerId, CancellationToken cancellationToken)
     {
         if (!provider.IsValid || string.IsNullOrEmpty(provider.Authority))
         {
@@ -166,13 +170,15 @@ internal sealed class OpsSelfCheckSource(
         }
         var configuration = new OidcProviderConfiguration
         {
+            ProviderId = providerId,
             Name = provider.DisplayName,
             ProviderType = provider.Type,
             Authority = provider.Authority,
             ClientId = provider.ClientId ?? string.Empty,
             Enabled = provider.Enabled
         };
-        var result = await OidcProviderDiscoveryProbe.TestAsync(configuration, clients, cancellationToken).ConfigureAwait(false);
+        var result = await OidcProviderDiscoveryProbe.TestAsync(
+            configuration, new OidcDiscoveryProbeContext(clients, environment.Logger), cancellationToken).ConfigureAwait(false);
         return result.IsReachable;
     }
 

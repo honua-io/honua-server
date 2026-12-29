@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -10,6 +11,9 @@ using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
@@ -209,6 +213,79 @@ public sealed class OpsSelfCheckSourceTests
         Assert.NotNull(handler.ConnectCallback);
     }
 
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task TestAsync_NullOrWhitespaceAuthority_ReturnsUnreachableWithoutException(string? authority)
+    {
+        using var factory = new FakeClients("{}");
+        var provider = new OidcProviderConfiguration
+        {
+            Name = "Test",
+            ProviderType = "Generic",
+            Authority = authority!,
+            ClientId = "client",
+            Enabled = true,
+        };
+
+        var result = await OidcProviderDiscoveryProbe.TestAsync(provider, factory, default);
+
+        Assert.False(result.IsReachable);
+        Assert.Equal("Authority URL must be a public HTTPS address.", result.Message);
+        Assert.Equal(0, factory.Requests);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ReadProviders_DiscoveryException_LogsProviderIdAndSanitizedFailureClass()
+    {
+        var providerId = Guid.Parse("643bcfd3-a3d1-470c-a659-f9547d6d3447");
+        using var loggerProvider = new CapturingLoggerProvider();
+        using var factory = new FakeClients("{}")
+        {
+            Failure = new HttpRequestException(HttpRequestError.NameResolutionError, "secret-token-value private-idp.internal"),
+        };
+        var registry = new OidcRuntimeProviderRegistry();
+        registry.Replace([new OidcRuntimeProvider(
+            providerId.ToString("D"), "Generic", "Test", "https://8.8.8.8", "client", true, "secret-client-value")]);
+
+        using var services = BuildSelfCheckServices(loggerProvider, factory, sc =>
+        {
+            sc.Configure<OidcAuthenticationOptions>(options => options.Enabled = true);
+            sc.AddSingleton<IOidcRuntimeProviderSource>(registry);
+        });
+        var source = services.GetRequiredService<IOpsSelfCheckSource>();
+
+        var result = Assert.Single(await source.ReadIdentityProvidersAsync(default));
+
+        Assert.False(result.IsReachable);
+        var entry = Assert.Single(loggerProvider.Entries, item => item.Level == LogLevel.Warning);
+        Assert.Contains(new KeyValuePair<string, object?>("ProviderId", providerId), entry.Values);
+        Assert.Contains(new KeyValuePair<string, object?>("FailureClass", "HttpRequestException:NameResolutionError"), entry.Values);
+        Assert.DoesNotContain("secret-token-value", entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-idp.internal", entry.Message, StringComparison.Ordinal);
+    }
+
+    private static ServiceProvider BuildSelfCheckServices(
+        CapturingLoggerProvider loggerProvider,
+        FakeClients factory,
+        Action<IServiceCollection> configure)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(logging =>
+        {
+            logging.SetMinimumLevel(LogLevel.Debug);
+            logging.AddProvider(loggerProvider);
+        });
+        services.AddSingleton(TimeProvider.System);
+        configure(services);
+        services.AddOpsSelfChecks(new ConfigurationBuilder().Build());
+        services.AddSingleton<IHttpClientFactory>(factory);
+        return services.BuildServiceProvider();
+    }
+
     private static OpsSelfCheckSource Create(FakeClients factory, IReadOnlyList<OidcProviderRegistration>? providers = null)
         => new(factory, _ => Task.FromResult<IReadOnlyList<OidcProviderRegistration>>(providers ?? []), new(null, "2026.1"));
 
@@ -222,6 +299,7 @@ public sealed class OpsSelfCheckSourceTests
         public Uri? LastUri { get; private set; }
         public string? Authorization { get; private set; }
         public HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
+        public Exception? Failure { get; init; }
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -230,7 +308,43 @@ public sealed class OpsSelfCheckSourceTests
             Requests++;
             LastUri = request.RequestUri;
             Authorization = request.Headers.Authorization?.ToString();
+            if (Failure is not null)
+            {
+                throw Failure;
+            }
+
             return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        }
+    }
+
+    private sealed record CapturedLogEntry(LogLevel Level, string Message, IReadOnlyList<KeyValuePair<string, object?>> Values);
+
+    private sealed class CapturingLoggerProvider : ILoggerProvider
+    {
+        public ConcurrentQueue<CapturedLogEntry> Entries { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => new CapturingLogger(Entries);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class CapturingLogger(ConcurrentQueue<CapturedLogEntry> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                var values = state as IReadOnlyList<KeyValuePair<string, object?>> ?? [];
+                entries.Enqueue(new CapturedLogEntry(logLevel, formatter(state, exception), values));
+            }
         }
     }
 }
