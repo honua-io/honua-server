@@ -97,13 +97,28 @@ internal static class OpsExternalEventMapper
             .GroupBy(f => f.Id, StringComparer.Ordinal).Select(reports => FirstSeenWithLatestDetail(reports, now)).ToList();
         findings.AddRange(mapped.Where(f => StateFamily(f) is not null)
             .GroupBy(StateKey)
-            .Select(g => g.OrderByDescending(f => f.DetectedAt)
-                .ThenByDescending(OpsWatchdogEventMapper.StageOrder)
-                .ThenByDescending(f => f.Severity).ThenBy(f => f.Id, StringComparer.Ordinal).First())
+            .Select(SelectLatestStateFinding)
             .Where(latest => !ResolvedStateRules.Contains(latest.Rule))
             .Select(latest => AgeOneTimeEvent(latest, now)));
         findings.AddRange(OpsTaskStopFindings.Open(mapped, now));
         return findings;
+    }
+
+    private static OpsFinding SelectLatestStateFinding(IGrouping<(string? Family, string? TargetId, string? IncidentId), OpsFinding> group)
+    {
+        var ordered = group.OrderByDescending(f => f.DetectedAt)
+            .ThenByDescending(OpsWatchdogEventMapper.StageOrder)
+            .ThenByDescending(f => f.Severity)
+            .ThenBy(f => f.Id, StringComparer.Ordinal)
+            .ToArray();
+        var latest = ordered[0];
+        if (latest.Rule == "ecs-deployment-rollback-completed"
+            && ordered.FirstOrDefault(f => f.Rule is "ecs-deployment-failed" or "ecs-deployment-completed") is { Rule: "ecs-deployment-failed" } failed)
+        {
+            return failed;
+        }
+
+        return latest;
     }
 
     // One health event names a different first resource in each update, so its event identity alone groups it.
@@ -206,7 +221,7 @@ internal static class OpsExternalEventMapper
     {
         "cloudwatch-alarm-recovered",
         "ecs-deployment-completed",
-        "ecs-deployment-rollback-completed",
+        "cloudformation-update-complete",
         "aws-health-event-closed",
         "rds-recovered",
     };
@@ -216,6 +231,7 @@ internal static class OpsExternalEventMapper
         "watchdog-incident" => "watchdog-incident",
         var rule when rule.StartsWith("cloudwatch-alarm", StringComparison.Ordinal) => "cloudwatch-alarm",
         var rule when rule.StartsWith("ecs-deployment-", StringComparison.Ordinal) => "ecs-deployment",
+        var rule when rule.StartsWith("cloudformation-update", StringComparison.Ordinal) => "cloudformation-stack",
         var rule when rule.StartsWith(HealthFamily, StringComparison.Ordinal) => HealthFamily,
         "rds-failure" or "rds-availability" or "rds-recovered" => "rds",
         _ => null,
@@ -227,6 +243,7 @@ internal static class OpsExternalEventMapper
     [
         new(new("aws.ecs", "ECS Task State Change"), OpsTaskStopFindings.Template),
         new(new("aws.ecs", "ECS Deployment State Change"), DeploymentTemplate),
+        new(new("aws.cloudformation", "CloudFormation Stack Status Change"), StackUpdateTemplate),
         new(new("aws.backup", "Backup Job State Change"), detail => IsFailure(Text(detail, "state"))
             ? Warning("backup-job-failed", "A backup did not finish", "AWS Backup reported a failed, expired or aborted backup. Check the backup job and verify that a recent recovery point exists.")
             : null),
@@ -283,6 +300,32 @@ internal static class OpsExternalEventMapper
         "SERVICE_DEPLOYMENT_ROLLBACK_COMPLETED" => OpsExternalEventTemplate.Info("ecs-deployment-rollback-completed", "A server deployment rollback completed", "ECS reports the rollback completed. Confirm the restored task definition is healthy before retrying the update."),
         _ => null,
     };
+
+    private static OpsExternalEventTemplate? StackUpdateTemplate(JsonElement detail)
+    {
+        var details = detail.TryGetProperty("status-details", out var nested) && nested.ValueKind == JsonValueKind.Object
+            ? nested
+            : detail;
+        var status = Text(details, "status");
+        var reason = OpsPlatformEventReason.Clean(Text(details, "status-reason"));
+        var suffix = reason.Length == 0 ? "" : $" Reason: {AsSentence(reason)}";
+        return status switch
+        {
+            "UPDATE_ROLLBACK_COMPLETE" => Warning(
+                "cloudformation-update-rollback",
+                "A stack update was undone",
+                $"CloudFormation rolled back the stack update.{suffix} Review the cause before retrying."),
+            "UPDATE_ROLLBACK_FAILED" => OpsExternalEventTemplate.Critical(
+                "cloudformation-update-rollback-failed",
+                "Undoing a stack update failed",
+                $"CloudFormation could not complete the stack rollback.{suffix} Operator intervention is required."),
+            "UPDATE_COMPLETE" => OpsExternalEventTemplate.Info(
+                "cloudformation-update-complete",
+                "A stack update completed",
+                "CloudFormation reports the stack update completed."),
+            _ => null,
+        };
+    }
 
     private static OpsExternalEventTemplate? AlarmTemplate(JsonElement detail)
     {

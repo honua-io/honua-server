@@ -26,6 +26,7 @@ using Honua.Server.Features.Admin.OperateFixtures;
 using Honua.Server.Features.Admin.Share;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Server.Features.AgentWorkspace;
+using Honua.Server.Features.Catalog;
 using Honua.Server.Features.Collaboration;
 using Honua.Server.Features.Console;
 using Honua.Server.Features.Console.Publications;
@@ -118,6 +119,7 @@ internal static class ServerSurfacePlaneEndpoints
     {
         app.MapMobileAuthEndpoints();
         app.MapConsoleOpenDataPublicEndpoints();
+        app.MapPublicCatalogEndpoints();
         PublishedRouteEndpoints.MapPublishedRouteEndpoints(app);
         EmbedPolicyEndpoints.MapEmbedPolicyEndpoints(app);
         app.MapRealtimeNotificationEndpoints();

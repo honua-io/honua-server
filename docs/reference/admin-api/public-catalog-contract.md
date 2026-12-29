@@ -29,7 +29,8 @@ access vocabulary:
 
 | Component | Source | Role |
 |---|---|---|
-| `PublishedMetadataProjection` | `src/Honua.Core/Core/Features/Metadata/Services/PublishedMetadataProjection.cs` | Projects routable services and publications from Metadata v2 using `IAccessPolicyEvaluator` and `IPortalResourceReadAuthorizer`. Reuses `PortalAccessLevels` (`public`, `org`, `private`) and `MetadataV2ServicePaths` URL logic. |
+| `PublishedMetadataProjection` | `src/Honua.Core/Core/Features/Metadata/Services/PublishedMetadataProjection.cs` | Projects routable, advertised services and publications from Metadata v2 using `IAccessPolicyEvaluator` and `IPortalResourceReadAuthorizer`. Reuses `PortalAccessLevels` (`public`, `org`, `private`) and `MetadataV2ServicePaths` URL logic. |
+| `PublicCatalogEndpoints` | `src/Honua.Server/Features/Catalog/PublicCatalogEndpoints.cs` | Unified anonymous-capable and authenticated catalog listing and per-service detail at `/api/v1/catalog` and `/api/v1/catalog/services/{serviceId}` (`PublicCatalogQueryService`, `ServiceProtocolLinkBuilder`, `NoCache`, gated for anonymous callers by `RuntimeServerSettings.PublicCatalogEnabled`). |
 | `ConsoleContentEndpoints` | `src/Honua.Server/Features/Console/ConsoleContentEndpoints.cs` | Authenticated content listing, search, item read, and provenance at `/api/v1/console/content` (`ProjectedConsoleContentStore`). |
 | `ConsoleOpenDataPublicEndpoints` | `src/Honua.Server/Features/Console/ConsoleOpenDataPublicEndpoints.cs` | Anonymous open-data projection at `/api/v1/open-data/datasets` and `/api/v1/open-data/stac` (`AllowAnonymous`, `NoCache`, gated by `RuntimeServerSettings.PublicCatalogEnabled`). |
 | `ContentPublicationEndpoints` | `src/Honua.Server/Features/Console/Publications/ContentPublicationEndpoints.cs` | Native hosted publication lifecycle backed by `IContentPublicationService` at `/api/v1/console/publications`. |
@@ -41,41 +42,43 @@ access vocabulary:
    - Every visible item derives its access tier (`public`, `org`, `private`) through
      `PublishedMetadataProjection.DeriveAccessTier` using the same access-policy
      evaluator and portal resource read authorizer as the Portal facade.
-   - Restricted, unknown, ineligible, unpublished, and missing items return the same
-     `404` envelope (`"Open-data dataset not found."` on `/api/v1/open-data/*`) with
-     no title or identity disclosure.
-   - Facet counts, search results, and paging totals must be computed strictly over
-     the caller's visible set so restricted items never leak through counts.
-   - Anonymous open-data routes run with `NoCache` and honor
-     `RuntimeServerSettings.PublicCatalogEnabled=false` by answering `404` as if
-     nothing were published.
+   - Restricted, unknown, ineligible, unpublished, unadvertised, and missing items return
+     `404` (`"Catalog resource not found."` on `/api/v1/catalog/*`, `"Open-data dataset not found."`
+     on `/api/v1/open-data/*`) with no title or identity disclosure.
+   - Facet counts (`types`, `protocols`, `folders`, `tags`, `owners`), search results,
+     folder service counts, and paging totals are computed strictly over the caller's
+     visible, advertised set so restricted or hidden items never leak through counts.
+   - Responses emit `Cache-Control: private, no-store` with `Vary: Authorization, Cookie, X-API-Key`
+     and honor `RuntimeServerSettings.PublicCatalogEnabled=false` for anonymous callers by
+     answering `404` as if nothing were published.
 
-2. **Distributable item types**
-   - Surviving anonymous open-data distributable types in
-     `ConsoleOpenDataPublicEndpoints` are `Layer`, `Service`, and `OpenData`.
-   - Studio apps are excluded permanently.
+2. **Unified search, filters, and paging (`/api/v1/catalog`)**
+   - Supports `q` (text), `type` (`service`, `layer`, `folder`), `protocol`, `folder`,
+     `tag`, `owner`, `bbox` (`minX,minY,maxX,maxY`), `datetime` (or `time`, ISO-8601
+     instant or interval), `sort` (`title`, `-title`, `-updated`, `-created`),
+     `limit` (`1..50`, default `25`), and opaque `cursor` continuation tokens.
+   - Folders appear only when they contain at least one service visible and advertised
+     to the caller.
 
-3. **Service and layer projection shape**
-   - Per service: `title`, `description`, `owner`, timestamps, folder path, spatial
-     extent, visible layer list, and canonical protocol endpoint links derived from
-     `MetadataV2ServicePaths` and active protocol capabilities (GeoServices REST,
-     OGC API Features/Tiles/Maps, WMS, WMTS, WFS, STAC, vector tiles).
-   - Bounded paging applies on list endpoints (`DefaultListLimit = 25`,
-     `MaxListLimit = 50` on `/api/v1/open-data/datasets`).
+3. **Per-service detail and protocol links (`/api/v1/catalog/services/{serviceId}`)**
+   - Per service: `title`, `description`, `owner`, timestamps (`createdAt`, `updatedAt`),
+     folder path, spatial extent, temporal extent, visible advertised layer list, and
+     canonical protocol endpoint links intersected with the public capability manifest
+     and per-layer `disabledProtocols` settings (GeoServices REST, OGC API Features/Tiles/Maps,
+     WMS, WMTS, WFS, WCS, STAC, vector tiles, OData, gRPC).
 
-4. **Hidden-from-catalog semantics**
-   - Layers marked hidden from catalog remain directly requestable on their data
-     endpoints while staying omitted from catalog listings, search results, facet
-     counts, and `/ogc/records`.
+4. **Hidden-from-catalog semantics (`advertised: false`)**
+   - Publications (`MetadataV2Layer`) carry an optional `advertised` boolean (default `true`).
+   - When `advertised` is `false`, the layer is omitted from `/api/v1/catalog`, facet counts,
+     `/ogc/records`, Portal/Console browse projections, GeoServices service/catalog metadata,
+     OGC API Features/Tiles/Maps collections lists, WMS/WMTS/WFS/WCS `GetCapabilities`, and
+     STAC catalog/collection listings, while remaining directly requestable by name/id on
+     its data endpoints under the same access policy.
+   - Setting lifecycle/enable status off (`status.lifecycle` disabled/retired) remains the
+     hard off switch that blocks direct data requests as well.
 
-## Remaining Implementation Work
+## Follow-up Outside `honua-server`
 
-The following items remain to be implemented or verified against live HTTP tests:
-
-- Unified anonymous/authenticated catalog search with text, type, protocol, folder,
-  tag, and owner facets (with leak-free counts), plus bbox and time filters.
-- Enforcement and integration tests proving hidden-from-catalog layers stay omitted
-  from listings and `/ogc/records` while remaining directly requestable.
-- Typed SDK client support for the surviving service/layer listing contract.
-- Optional non-Studio application-source definition if hosted publications should
-  appear alongside services and layers.
+- Typed SDK client bindings for `/api/v1/catalog` and `/api/v1/catalog/services/{serviceId}`
+  belong in the client SDK repositories.
+- Optional non-Studio hosted application entries remain gated on a separate product decision.

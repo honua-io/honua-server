@@ -446,12 +446,18 @@ internal static partial class MapServerEndpoints
 
                     using var rightDefinitionFilterScope = LayerDefinitionFilterScope.Push(rightLayer!.Source.Publication);
                     joinLookup = await DynamicJoinLookup.BuildAsync(
-                        await LayerFeatureReaders.ResolveAsync(context.RequestServices, rightLayer!.Source, cancellationToken),
-                        rightLayer!.StorageLayerId,
-                        rightCallerResource.HiddenSchemaFieldNames(),
-                        join.RightKey,
-                        ExtractJoinKeyValues(queryResult.Items, join.LeftKey),
-                        maxIdentifyResults,
+                        new DynamicJoinLookupRequest(
+                            new DynamicJoinRightSource
+                            {
+                                Reader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, rightLayer!.Source, cancellationToken),
+                                StorageLayerId = rightLayer!.StorageLayerId,
+                                Resource = rightLayer!.Resource,
+                                HiddenFields = rightCallerResource.HiddenSchemaFieldNames(),
+                                KeyField = join.RightKey,
+                                FilterService = filterExpressionService
+                            },
+                            ExtractJoinKeyValues(queryResult.Items, join.LeftKey),
+                            maxIdentifyResults),
                         cancellationToken).ConfigureAwait(false);
                 }
 

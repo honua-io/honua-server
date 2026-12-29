@@ -9,6 +9,7 @@ using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Streaming;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Monitoring;
 
@@ -35,7 +36,7 @@ public static class MetricsEndpoints
         group.MapGet("/performance", GetPerformanceMetrics)
             .WithName("GetPerformanceMetrics")
             .WithSummary("Get detailed performance metrics")
-            .WithDescription("HTTP totals, error rate, and durations cover serving-plane requests (excluding health probes and monitoring endpoints). gRPC errors are classified from grpc-status, and long-lived streams/WebSockets are excluded from duration statistics.")
+            .WithDescription("HTTP totals, error rate, and durations cover serving-plane requests (excluding health probes and monitoring endpoints). gRPC errors are classified from grpc-status, and long-lived streams/WebSockets are excluded from duration statistics. serverErrorRate, avgDurationMs, maxDurationMs, and p95DurationMs are null until at least ServingLatencyMinSampleCount (default 20) serving-plane requests have been measured; 0 means none failed once enough requests were served.")
             .Produces<PerformanceMetricsResponse>();
 
         group.MapGet("/database", GetDatabaseMetrics)
@@ -146,9 +147,13 @@ public static class MetricsEndpoints
         {
             var memoryUsage = MemoryMonitor.GetMemoryUsage();
             var httpSnapshot = httpMetricsProvider.GetHttpRequestMetricsSnapshot();
-            var serverErrorRate = httpSnapshot.TotalRequests > 0
-                ? (double)httpSnapshot.TotalServerErrors / httpSnapshot.TotalRequests
-                : 0.0;
+            var minSampleCount = context.RequestServices.GetService<IOptionsMonitor<OpsFindingsOptions>>()?.CurrentValue.ServingLatencyMinSampleCount
+                ?? new OpsFindingsOptions().ServingLatencyMinSampleCount;
+            var hasEnoughSamples = httpSnapshot.TotalRequests >= Math.Max(1, minSampleCount);
+            var serverErrorRate = ProductionMetricsCollector.WindowedErrorRate(
+                httpSnapshot.TotalRequests,
+                httpSnapshot.TotalServerErrors,
+                minSampleCount);
 
             var response = new PerformanceMetricsResponse
             {
@@ -167,9 +172,9 @@ public static class MetricsEndpoints
                     TotalServerErrors = httpSnapshot.TotalServerErrors,
                     TotalClientErrors = httpSnapshot.TotalClientErrors,
                     ActiveRequests = httpSnapshot.ActiveRequests,
-                    AvgDurationMs = httpSnapshot.AvgDurationMs,
-                    MaxDurationMs = httpSnapshot.MaxDurationMs,
-                    P95DurationMs = httpSnapshot.P95DurationMs,
+                    AvgDurationMs = hasEnoughSamples ? httpSnapshot.AvgDurationMs : null,
+                    MaxDurationMs = hasEnoughSamples ? httpSnapshot.MaxDurationMs : null,
+                    P95DurationMs = hasEnoughSamples ? httpSnapshot.P95DurationMs : null,
                     SlowRequests = httpSnapshot.SlowRequestCount,
                     SlowRequestThresholdMs = httpSnapshot.SlowRequestThresholdMs,
                     ServerErrorRate = serverErrorRate

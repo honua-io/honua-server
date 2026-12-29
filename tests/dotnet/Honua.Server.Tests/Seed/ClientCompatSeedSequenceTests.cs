@@ -133,6 +133,43 @@ public sealed class ClientCompatSeedSequenceTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task BaseSeedSequence_WithBrowserCompatSeed_EnablesTerrainProtocolOnBrowserCompatServices()
+    {
+        var connectionString = new NpgsqlConnectionStringBuilder(_connectionString)
+        {
+            Timeout = 60,
+            CommandTimeout = 120
+        }.ToString();
+        await using var dataSource = NpgsqlDataSource.Create(connectionString);
+        await ExecuteSqlFileAsync(dataSource, RepositoryPaths.Resolve("tests", "seed", "base-schema.sql"));
+        await ExecuteYamlSqlAsync(dataSource, RepositoryPaths.Resolve("tests", "seed", "browser-compat.yaml"));
+
+        var snapshots = await ReadCurrentSnapshotsAsync(dataSource);
+        snapshots.Keys.Should().BeEquivalentTo(["default", "Development", "Test", "Production"]);
+
+        foreach (var document in snapshots.Values.Select(snapshot => JsonDocument.Parse(snapshot)))
+        {
+            using (document)
+            {
+                AssertContainsBrowserCompatibilityMetadata(document.RootElement);
+                AssertTerrainProtocolEnabled(document.RootElement, "svc-browser-compat-feature");
+                AssertTerrainProtocolEnabled(document.RootElement, "svc-browser-compat-image");
+            }
+        }
+    }
+
+    private static void AssertTerrainProtocolEnabled(JsonElement snapshot, string serviceId)
+    {
+        var service = snapshot.GetProperty("services").EnumerateArray()
+            .Single(s => s.GetProperty("metadata").GetProperty("id").GetString() == serviceId);
+        var protocols = service.GetProperty("protocols").EnumerateArray().Select(p => p.GetString()).ToArray();
+        var enabledProtocols = service.GetProperty("enabledProtocols").EnumerateArray().Select(p => p.GetString()).ToArray();
+        protocols.Should().Contain(["Terrain", "Elevation"]);
+        enabledProtocols.Should().Contain(["Terrain", "Elevation"]);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task ClientCompatSeed_MetadataV2Snapshot_DeclaresBindingAndSyncCapabilities()
     {
         // Regression for the PyQGIS nightly: the certification layer binds to the shared

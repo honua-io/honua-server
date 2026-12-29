@@ -162,6 +162,9 @@ internal sealed class CorrelationIdMiddleware(
         {
             HonuaTelemetry.RecordServingLatencySample(protocol, statusCode, elapsedMs);
         }
+
+        Honua.Infrastructure.Monitoring.ServingResourceErrorTracker.Shared
+            .Record(context.Request.Path, statusCode, DateTimeOffset.UtcNow);
     }
 
     private static bool TryGetRouteValue(

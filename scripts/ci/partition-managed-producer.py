@@ -80,10 +80,11 @@ class LocalOnlyRequest:
     heavy_ready: bool
     heavy_runner_configured: bool
     same_repo_pr: bool
+    overflow_runner_configured: bool = False
 
 
 def local_only_projects(request: LocalOnlyRequest):
-    """Return main-producer projects whose affected-shard-held consumers all run on the build host."""
+    """Return main-producer projects whose affected-shard-held consumers all stay on the build host."""
     selected = checked_projects(request.projects) - INDEPENDENT_ROOTS
     if not (request.heavy_ready and request.heavy_runner_configured and request.same_repo_pr):
         return []
@@ -95,8 +96,11 @@ def local_only_projects(request: LocalOnlyRequest):
     _, held = affected_shards.partition_producer_matrices(placed)
     consumers_by_project: dict[str, list[bool]] = {}
     for entry in held:
+        stays_on_host = entry['heavy'] and not (
+            request.overflow_runner_configured
+            and entry.get('runner_pool') == affected_shards.time_budget.OVERFLOW_POOL_NAME)
         for project in shard_projects(entry):
-            consumers_by_project.setdefault(project, []).append(entry['heavy'])
+            consumers_by_project.setdefault(project, []).append(stays_on_host)
     return sorted(
         project
         for project in selected
@@ -120,6 +124,7 @@ def _write_local_only(args, parser):
             heavy_ready=_parse_bool(args.heavy_ready),
             heavy_runner_configured=_parse_bool(args.heavy_runner_configured),
             same_repo_pr=_parse_bool(args.same_repo_pr),
+            overflow_runner_configured=_parse_bool(args.overflow_runner_configured),
         )
     )
     args.output.write_text(json.dumps(result) + '\n')
@@ -137,6 +142,7 @@ def _build_parser():
     parser.add_argument('--heavy-ready', default='false')
     parser.add_argument('--heavy-runner-configured', default='false')
     parser.add_argument('--same-repo-pr', default='false')
+    parser.add_argument('--overflow-runner-configured', default='false')
     parser.add_argument('--mode')
     parser.add_argument('--filter', type=Path)
     parser.add_argument('--output', type=Path, required=True)

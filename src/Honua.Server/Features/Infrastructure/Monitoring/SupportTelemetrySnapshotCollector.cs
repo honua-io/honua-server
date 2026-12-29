@@ -126,14 +126,17 @@ internal sealed class SupportTelemetrySnapshotCollector(
         var memory = MemoryMonitor.GetMemoryUsage();
         var http = sp.GetService<IHttpRequestMetricsSnapshotProvider>()?.GetHttpRequestMetricsSnapshot();
         var db = sp.GetService<IDatabasePerformanceMetricsProvider>()?.GetMetrics();
+        var minSampleCount = sp.GetService<IOptionsMonitor<OpsFindingsOptions>>()?.CurrentValue.ServingLatencyMinSampleCount
+            ?? new OpsFindingsOptions().ServingLatencyMinSampleCount;
+        var hasEnoughSamples = http is not null && http.TotalRequests >= Math.Max(1, minSampleCount);
 
         return new SupportTelemetryMetricsPayload
         {
-            HttpP95DurationMs = http?.P95DurationMs,
-            HttpAvgDurationMs = http?.AvgDurationMs,
+            HttpP95DurationMs = hasEnoughSamples ? http!.P95DurationMs : null,
+            HttpAvgDurationMs = hasEnoughSamples ? http!.AvgDurationMs : null,
             HttpServerErrorRate = http is null
                 ? null
-                : http.TotalRequests > 0 ? (double)http.TotalServerErrors / http.TotalRequests : 0.0,
+                : ProductionMetricsCollector.WindowedErrorRate(http.TotalRequests, http.TotalServerErrors, minSampleCount),
             HttpTotalRequests = http?.TotalRequests,
             HttpSlowRequests = http?.SlowRequestCount,
             MemoryUsageMB = Environment.WorkingSet / (1024.0 * 1024.0),

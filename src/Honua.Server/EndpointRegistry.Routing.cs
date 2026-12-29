@@ -8,6 +8,7 @@ public static partial class EndpointRegistry
     private static IReadOnlyList<EndpointDefinition> RoutingEndpoints =>
     [
         new("GET", "/api/v1/routing"),
+        new("POST", "/api/v1/routing/route"),
         new("POST", "/api/v1/routing/travel-time-areas"),
     ];
 }

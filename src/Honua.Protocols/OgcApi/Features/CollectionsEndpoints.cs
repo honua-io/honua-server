@@ -168,7 +168,7 @@ internal static class CollectionsEndpoints
                     continue;
                 }
                 var resource = snapshot.ResolveResource(publication);
-                if (!snapshot.IsRoutable(publication))
+                if (!snapshot.IsAdvertisedAndRoutable(publication))
                 {
                     continue;
                 }
@@ -189,7 +189,8 @@ internal static class CollectionsEndpoints
                 // surfacing it there would leak across canonical boundaries).
                 if (canonicalByResource.TryGetValue(resource!.Metadata.Id, out var canonical))
                 {
-                    if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
+                    if (!canonical.Publication.IsAdvertised()
+                        || !await AccessPolicyHelpers.IsResourceAccessibleAsync(
                             context, resource!, canonical.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
                     {
                         continue;
