@@ -325,6 +325,29 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
         unsupportedGeometry.Body.Should().NotContain("Unsupported ImageServer operation");
     }
 
+    [IntegrationTheory]
+    [InlineData("""<FilterGeometry xsi:type="tns:PolygonN"><RingArray><Ring><PointArray><Point><X>0</X><Y>0</Y></Point><Point><X>0.14</X></Point><Point><X>0.14</X><Y>0.15</Y></Point><Point><X>0</X><Y>0</Y></Point></PointArray></Ring></RingArray><SpatialReference><WKID>4326</WKID></SpatialReference></FilterGeometry>""")]
+    [InlineData("""<FilterGeometry xsi:type="tns:PolygonN"><RingArray><Ring><PointArray><Point><X>0</X><Y>0</Y></Point><Point><X>0.14</X><Y>NaN</Y></Point><Point><X>0.14</X><Y>0.15</Y></Point><Point><X>0</X><Y>0</Y></Point></PointArray></Ring></RingArray><SpatialReference><WKID>4326</WKID></SpatialReference></FilterGeometry>""")]
+    [InlineData("""<FilterGeometry xsi:type="tns:PolylineN"><PathArray><Path><PointArray><Point><X>0</X><Y>0</Y></Point><Point><X>Infinity</X><Y>0.15</Y></Point></PointArray></Path></PathArray><SpatialReference><WKID>4326</WKID></SpatialReference></FilterGeometry>""")]
+    [InlineData("""<FilterGeometry xsi:type="tns:MultipointN"><PointArray><Point><X>0</X><Y>0</Y></Point><Point><X>0.14</X></Point></PointArray><SpatialReference><WKID>4326</WKID></SpatialReference></FilterGeometry>""")]
+    [InlineData("""<FilterGeometry xsi:type="tns:MultipointN"><PointArray><Point><X>0</X><Y>0</Y></Point><Point><X>NaN</X><Y>0.15</Y></Point></PointArray><SpatialReference><WKID>4326</WKID></SpatialReference></FilterGeometry>""")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.ImageServer, "GetCatalogItemIDs")]
+    [Endpoint("POST /services/{serviceId}/ImageServer")]
+    public async Task CatalogSpatialFilter_MalformedVertexInPointPartOrMultipoint_ReturnsBadRequest(string filterGeometry)
+    {
+        var response = await PostSoapAsync(
+            SpatialCatalogRequest(
+                "GetCatalogItemIDs",
+                $"""
+                {filterGeometry}
+                <SpatialRel>esriSpatialRelIntersects</SpatialRel>
+                """));
+
+        response.Status.Should().Be(HttpStatusCode.BadRequest, response.Body);
+        response.Body.Should().Contain("Fault");
+    }
+
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [InterfaceOperation(TestProtocols.ImageServer, "GetRasterKeyProperties")]

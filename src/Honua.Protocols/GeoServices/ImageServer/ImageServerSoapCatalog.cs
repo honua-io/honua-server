@@ -700,7 +700,8 @@ internal static partial class ImageServerSoapEndpoints
             {
                 if (!TryReadSoapDouble(point, "X", out var x) || !TryReadSoapDouble(point, "Y", out var y))
                 {
-                    continue;
+                    error = $"{partName} geometry point requires finite numeric X and Y coordinates.";
+                    return false;
                 }
 
                 writer.WriteStartArray();
@@ -732,7 +733,8 @@ internal static partial class ImageServerSoapEndpoints
         {
             if (!TryReadSoapDouble(point, "X", out var x) || !TryReadSoapDouble(point, "Y", out var y))
             {
-                continue;
+                error = "Multipoint geometry point requires finite numeric X and Y coordinates.";
+                return false;
             }
 
             writer.WriteStartArray();
