@@ -52,6 +52,7 @@ public sealed partial class LayerReconciliationService
         public int SampledPresentValid { get; set; }
         public int SampledLosses { get; set; }
         public bool TopologyCheckFailed { get; set; }
+        public bool ScanCapped { get; set; }
         public SourceGeometryCensus Census { get; } = census;
     }
 
@@ -146,6 +147,11 @@ public sealed partial class LayerReconciliationService
             {
                 break;
             }
+
+            if (pageIndex == MaxComparisonPages - 1)
+            {
+                summary.ScanCapped = true;
+            }
         }
 
         return FinalizePopulationScan(summary, request.KnownPopulation, total);
@@ -182,7 +188,24 @@ public sealed partial class LayerReconciliationService
         PopulationComparisonSummary summary,
         long? knownPopulation,
         long total)
-        => knownPopulation is { } expected && (summary.SeenIds.Count != expected || (total > 0 && total != expected))
+    {
+        if (knownPopulation is not { } expected)
+        {
+            return (summary, false);
+        }
+
+        if ((total > 0 && total != expected) || summary.SeenIds.Count > expected)
+        {
+            return (null, true);
+        }
+
+        if (summary.ScanCapped)
+        {
+            return (summary, false);
+        }
+
+        return summary.SeenIds.Count != expected
             ? (null, true)
             : (summary, false);
+    }
 }

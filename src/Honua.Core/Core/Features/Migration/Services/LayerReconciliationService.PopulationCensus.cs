@@ -244,12 +244,19 @@ public sealed partial class LayerReconciliationService
         }
 
         var unconvertedLosses = census.UnconvertedTargetFeatureIds.Count(
-            targetId => !summary.WellFormedUnconvertedIds.Contains(targetId));
+            targetId => (!summary.ScanCapped || summary.SeenIds.Contains(targetId))
+                && !summary.WellFormedUnconvertedIds.Contains(targetId));
         var migrationLosses = unconvertedLosses + summary.SampledLosses;
         var ratio = summary.SampledPresent == 0 ? 1d : (double)summary.SampledPresentValid / summary.SampledPresent;
         var classification = migrationLosses > 0
             ? MigrationReconciliationClassifications.Fail
-            : summary.Rewrites > 0 ? MigrationReconciliationClassifications.Warn : MigrationReconciliationClassifications.Pass;
+            : summary.Rewrites > 0 || summary.ScanCapped
+                ? MigrationReconciliationClassifications.Warn
+                : MigrationReconciliationClassifications.Pass;
+
+        var reason = AppendCappedScanReason(
+            DescribeCensusGeometry(migrationLosses, summary.InheritedNull, summary.InheritedInvalid, summary.Rewrites),
+            summary);
 
         return new MigrationReconciliationGeometryProbe
         {
@@ -260,8 +267,20 @@ public sealed partial class LayerReconciliationService
             MigrationLosses = migrationLosses,
             SourceDefectRewrites = summary.Rewrites,
             Classification = classification,
-            Reason = DescribeCensusGeometry(migrationLosses, summary.InheritedNull, summary.InheritedInvalid, summary.Rewrites)
+            Reason = reason
         };
+    }
+
+    private static string? AppendCappedScanReason(string? reason, PopulationComparisonSummary summary)
+    {
+        if (!summary.ScanCapped)
+        {
+            return reason;
+        }
+
+        var capReason =
+            $"Target geometry comparison stopped after {MaxComparisonPages} pages ({summary.Sampled} features inspected); remaining features were not verified.";
+        return reason is null ? capReason : reason + " " + capReason;
     }
 
     private static MigrationReconciliationGeometryProbe FailedGeometryProbe(int sampled, string reason)

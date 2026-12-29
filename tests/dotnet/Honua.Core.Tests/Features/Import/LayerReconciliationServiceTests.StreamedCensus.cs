@@ -172,6 +172,90 @@ public sealed partial class LayerReconciliationServiceTests
             && entry.Exception is InvalidOperationException);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Reconcile_ExactImportExceedingMaxComparisonPages_WarnsWithoutFailingCountProbe()
+    {
+        const long totalFeatures = 10_002;
+        var reader = BuildExceedingPageCapReader(totalFeatures);
+        var result = await NewService(reader).ReconcileAsync(BuildExceedingPageCapRequest(totalFeatures));
+
+        result.Classification.Should().Be(MigrationReconciliationClassifications.Warn);
+        result.Layers[0].Count.Classification.Should().Be(MigrationReconciliationClassifications.Pass);
+        result.Layers[0].Count.TargetCount.Should().Be(totalFeatures);
+        result.Layers[0].Content.Classification.Should().Be(MigrationReconciliationClassifications.Pass);
+        result.Layers[0].Extent.Classification.Should().Be(MigrationReconciliationClassifications.Pass);
+        result.Layers[0].Geometry.Classification.Should().Be(MigrationReconciliationClassifications.Warn);
+        result.Layers[0].Geometry.Sampled.Should().Be(10_000);
+        result.Layers[0].Geometry.Valid.Should().Be(10_000);
+        result.Layers[0].Geometry.Reason.Should().Contain("10000 pages");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Reconcile_CountMismatchExceedingMaxComparisonPages_StillFailsCountProbe()
+    {
+        var reader = BuildExceedingPageCapReader(targetCount: 10_002);
+        var result = await NewService(reader).ReconcileAsync(BuildExceedingPageCapRequest(sourceCount: 10_005));
+
+        result.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Count.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Count.Delta.Should().Be(-3);
+        result.Layers[0].Geometry.Classification.Should().Be(MigrationReconciliationClassifications.Warn);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Reconcile_GeometryLossBeforePageCap_StillFailsGeometryProbe()
+    {
+        const long totalFeatures = 10_002;
+        var reader = BuildExceedingPageCapReader(totalFeatures, nullGeometryFeatureId: 5);
+        var result = await NewService(reader).ReconcileAsync(BuildExceedingPageCapRequest(totalFeatures));
+
+        result.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Count.Classification.Should().Be(MigrationReconciliationClassifications.Pass);
+        result.Layers[0].Geometry.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Geometry.MigrationLosses.Should().Be(1);
+    }
+
+    private static StubFeatureReader BuildExceedingPageCapReader(long targetCount, long? nullGeometryFeatureId = null)
+    {
+        byte[] validWkb = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        var attributes = ImmutableDictionary<string, object?>.Empty.Add("NAME", "a").Add("CODE", "b");
+        return new StubFeatureReader
+        {
+            Count = targetCount,
+            Extent = FeatureExtent.Create(0, 0, 10, 10, 4326),
+            QueryByPage = query =>
+            {
+                var id = (query.Offset ?? 0) + 1L;
+                var geometry = id == nullGeometryFeatureId ? null : validWkb;
+                return QueryResult<Feature>.Create(
+                    targetCount,
+                    [Feature.Create(id, geometry, attributes)],
+                    hasMoreResults: id < targetCount);
+            }
+        };
+    }
+
+    private static LayerReconciliationRequest BuildExceedingPageCapRequest(long sourceCount)
+        => new()
+        {
+            RunId = "exceeding-cap-run",
+            SourceKind = "geoservices-rest",
+            Layers = [new LayerReconciliationLayerInput
+            {
+                SourceLayerId = "svc#0",
+                TargetHonuaLayerId = 1,
+                SourceFeatureCount = sourceCount,
+                SourceHasGeometry = true,
+                TargetContainsOnlyImportedFeatures = true,
+                SourceExtent = BoundingBox.Create(0, 0, 10, 10, 4326),
+                SourceFieldNames = ["NAME", "CODE"],
+                SourceGeometry = new SourceGeometryCensus()
+            }]
+        };
+
     private sealed class ThrowingBatchTopologyValidator : IGeometryTopologyValidator, IBatchGeometryTopologyValidator
     {
         public Task<IReadOnlyList<GeometryValidationResult>> ValidateTopologiesAsync(
