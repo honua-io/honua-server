@@ -82,6 +82,7 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
 
         var metricsRecorder = new MigrationRunMetricsRecorder();
         metricsRecorder.SampleResources();
+        using var metricsScope = MigrationMetricsAmbient.PushRecorder(metricsRecorder);
 
         try
         {
@@ -90,7 +91,6 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             using (metricsRecorder.BeginPhase(MigrationCostPerformancePhases.Scan))
             {
                 serviceInfo = await DiscoverServiceAsync(request, cancellationToken).ConfigureAwait(false);
-                metricsRecorder.RecordSourceRequest();
                 inventory = await BuildInventoryArtifactAsync(
                         serviceInfo,
                         request.Username,
@@ -171,6 +171,7 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
 
         var metricsRecorder = new MigrationRunMetricsRecorder();
         metricsRecorder.SampleResources();
+        using var metricsScope = MigrationMetricsAmbient.PushRecorder(metricsRecorder);
 
         // Initialize progress tracking
         var currentProgress = GeoServerImportProgress.CreateInitial(
@@ -206,7 +207,6 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             using (metricsRecorder.BeginPhase(MigrationCostPerformancePhases.Scan))
             {
                 serviceInfo = await DiscoverServiceAsync(discoveryRequest, cancellationToken);
-                metricsRecorder.RecordSourceRequest();
                 metricsRecorder.SampleResources();
             }
 
