@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.FileImport.Services;
 
@@ -13,7 +14,7 @@ internal sealed partial class StreamingGeoJsonReader
     {
         var buffer = new byte[16384];
         var buffered = 0;
-        var state = new JsonReaderState(new JsonReaderOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        var state = new JsonReaderState(_lenientJson);
         var scan = new CrsMetadataScan();
         var firstChunk = true;
         try
@@ -105,9 +106,11 @@ internal sealed partial class StreamingGeoJsonReader
             if (scan.Declared && reader.TokenType == JsonTokenType.String)
             {
                 var value = reader.GetString()!;
-                var match = System.Text.RegularExpressions.Regex.Match(value, @"EPSG[:\s]*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                if (match.Success && int.TryParse(match.Groups[1].Value, out var srid)) scan.Srid = srid;
-                else if (value.Contains("CRS84", StringComparison.OrdinalIgnoreCase)) scan.Srid = 4326;
+                if (scan.Srid is null && CrsIdentifier.TryParseEpsgCode(value, out var srid))
+                {
+                    scan.Srid = srid;
+                }
+
                 if (reader.CurrentDepth == scan.ValueDepth) scan.Complete = true;
             }
             if ((reader.TokenType is JsonTokenType.EndObject or JsonTokenType.EndArray) &&

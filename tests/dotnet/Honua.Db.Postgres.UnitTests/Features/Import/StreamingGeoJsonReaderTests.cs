@@ -577,4 +577,21 @@ public sealed class StreamingGeoJsonReaderTests
         only.Geometry.Coordinate.Y.Should().Be(2);
         only.Attributes["name"].Should().Be("a");
     }
+
+    [UnitTheory]
+    [InlineData("urn:ogc:def:crs:EPSG:8.9:32633", 32633)]
+    [InlineData("http://www.opengis.net/def/crs/EPSG/0/32633", 32633)]
+    [InlineData("https://www.opengis.net/def/crs/EPSG/0/4326", 4326)]
+    [InlineData("urn:ogc:def:crs:OGC:1.3:CRS84", 4326)]
+    public async Task InspectCoordinateSystemAsync_VersionedEpsgUrnAndHttpUri_DetectsExpectedSrid(string crsName, int expectedSrid)
+    {
+        var json = $$$"""{"type":"FeatureCollection","crs":{"type":"name","properties":{"name":"{{{crsName}}}"}},"features":[]}""";
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+
+        var coordinateSystem = await StreamingGeoJsonReader.InspectCoordinateSystemAsync(stream, CancellationToken.None);
+
+        coordinateSystem.DetectedSrid.Should().Be(expectedSrid);
+        coordinateSystem.SourceCrsDeclared.Should().BeTrue();
+        coordinateSystem.RequiresSourceOverride.Should().BeFalse();
+    }
 }
