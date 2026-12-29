@@ -100,9 +100,10 @@ public sealed class EdrAuthorizationDenialTests
             .ReplaceService(rasterStore);
         await fixture.InitializeAsync();
 
-        fixture.UpdateV2ResourceMetadata(
-            WebAppFixture.TestLayerId,
-            accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = [EntitledRole] });
+        // EDR reads the raster dataset published at the canonical test layer (not the co-numbered feature dataset).
+        RestrictRasterDataset(
+            fixture,
+            new AccessPolicy { AllowAnonymous = false, AllowedRoles = [EntitledRole] });
 
         var entitled = Uri.EscapeDataString(await IssueAsync(fixture, "edr-query-reader", EntitledRole));
         var unentitled = Uri.EscapeDataString(await IssueAsync(fixture, "edr-query-visitor", "unrelated-role"));
