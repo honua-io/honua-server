@@ -9,6 +9,8 @@ namespace Honua.Core.Features.Edit;
 public static partial class FeatureAttributeValidator
 {
     private const string CanonicalDateFormat = "yyyy'-'MM'-'dd";
+    private const string CanonicalWholeSecondTimeFormat = "HH':'mm':'ss";
+    private const string CanonicalFractionalTimeFormat = "HH':'mm':'ss'.'FFFFFFF";
     private const string CanonicalWholeSecondUtcFormat = "yyyy'-'MM'-'dd'T'HH':'mm':'ss'Z'";
     private const string CanonicalFractionalUtcFormat = "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'FFFFFFF'Z'";
 
@@ -22,6 +24,11 @@ public static partial class FeatureAttributeValidator
 
     public static string FormatCanonicalDate(DateOnly value)
         => value.ToString(CanonicalDateFormat, CultureInfo.InvariantCulture);
+
+    public static string FormatCanonicalTime(TimeOnly value)
+        => value.Ticks % TimeSpan.TicksPerSecond == 0
+            ? value.ToString(CanonicalWholeSecondTimeFormat, CultureInfo.InvariantCulture)
+            : value.ToString(CanonicalFractionalTimeFormat, CultureInfo.InvariantCulture);
 
     internal static string? TryCanonicalizeTemporalValue(
         MetadataV2FieldType fieldType,
@@ -37,6 +44,7 @@ public static partial class FeatureAttributeValidator
         {
             MetadataV2FieldType.DateTime => TryCanonicalizeDateTime(value, profile),
             MetadataV2FieldType.Date => TryCanonicalizeDate(value, profile),
+            MetadataV2FieldType.Time => TryCanonicalizeTime(value),
             _ => null
         };
     }
@@ -158,6 +166,31 @@ public static partial class FeatureAttributeValidator
 
         var residual = value - Math.Truncate(value);
         return BitConverter.DoubleToInt64Bits(residual + 0d) == 0L;
+    }
+
+    private static string? TryCanonicalizeTime(object value)
+    {
+        switch (value)
+        {
+            case TimeOnly timeOnly:
+                return FormatCanonicalTime(timeOnly);
+            case TimeSpan timeSpan when timeSpan >= TimeSpan.Zero && timeSpan < TimeSpan.FromDays(1):
+                return FormatCanonicalTime(TimeOnly.FromTimeSpan(timeSpan));
+            case string stringValue:
+                if (TimeOnly.TryParse(stringValue, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedTime))
+                {
+                    return FormatCanonicalTime(parsedTime);
+                }
+                if (TimeSpan.TryParse(stringValue, CultureInfo.InvariantCulture, out var parsedSpan) &&
+                    parsedSpan >= TimeSpan.Zero &&
+                    parsedSpan < TimeSpan.FromDays(1))
+                {
+                    return FormatCanonicalTime(TimeOnly.FromTimeSpan(parsedSpan));
+                }
+                return null;
+            default:
+                return null;
+        }
     }
 
     private static string? ValidateTimeValue(string fieldName, object value)

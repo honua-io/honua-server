@@ -409,4 +409,43 @@ public sealed class FeatureAttributeValidatorTests
     {
         SchemaFields = [new() { Name = "amount", Type = MetadataV2FieldType.Decimal, Precision = precision, Scale = scale, Editable = true, Nullable = true }],
     };
+
+    [UnitTheory]
+    [InlineData("12:30", "12:30:00")]
+    [InlineData("08:05", "08:05:00")]
+    [InlineData("12:30:45", "12:30:45")]
+    [InlineData("12:30:45.123", "12:30:45.123")]
+    [InlineData("12:30:00.0000002", "12:30:00.0000002")]
+    public void Validate_TimeFieldString_CanonicalizesToHoursMinutesSeconds(string input, string expected)
+    {
+        var result = FeatureAttributeValidator.Validate(
+            Resource(MetadataV2FieldType.Time),
+            new Dictionary<string, object?> { ["value"] = input });
+
+        result.IsValid.Should().BeTrue(result.ErrorMessage);
+        result.Value!["value"].Should().Be(expected);
+    }
+
+    [UnitTest]
+    public void Validate_TimeFieldClrValues_CanonicalizesToHoursMinutesSeconds()
+    {
+        var resource = Resource(MetadataV2FieldType.Time);
+
+        var wholeTimeOnly = FeatureAttributeValidator.Validate(
+            resource,
+            new Dictionary<string, object?> { ["value"] = new TimeOnly(12, 30) });
+        var fractionalTimeOnly = FeatureAttributeValidator.Validate(
+            resource,
+            new Dictionary<string, object?> { ["value"] = new TimeOnly(12, 30, 45, 500) });
+        var timeSpan = FeatureAttributeValidator.Validate(
+            resource,
+            new Dictionary<string, object?> { ["value"] = new TimeSpan(12, 30, 0) });
+
+        wholeTimeOnly.IsValid.Should().BeTrue(wholeTimeOnly.ErrorMessage);
+        wholeTimeOnly.Value!["value"].Should().Be("12:30:00");
+        fractionalTimeOnly.IsValid.Should().BeTrue(fractionalTimeOnly.ErrorMessage);
+        fractionalTimeOnly.Value!["value"].Should().Be("12:30:45.5");
+        timeSpan.IsValid.Should().BeTrue(timeSpan.ErrorMessage);
+        timeSpan.Value!["value"].Should().Be("12:30:00");
+    }
 }

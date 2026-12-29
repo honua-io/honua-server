@@ -16,5 +16,5 @@ internal static class ExactTemporalSql
 
     internal static string Time(string text)
         => $"(split_part({text}, ':', 1)::numeric * 3600 + " +
-           $"split_part({text}, ':', 2)::numeric * 60 + split_part({text}, ':', 3)::numeric)";
+           $"split_part({text}, ':', 2)::numeric * 60 + COALESCE(NULLIF(split_part({text}, ':', 3), ''), '0')::numeric)";
 }
