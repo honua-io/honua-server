@@ -1,7 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Frozen;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Spec.Domain;
 using Honua.Core.Features.Spec.Operators;
 
@@ -9,10 +9,6 @@ namespace Honua.Core.Features.Spec.Validation;
 
 internal sealed class SemanticChecker
 {
-    private static readonly FrozenSet<string> _geographicCrs =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "EPSG:4326", "CRS84", "OGC:CRS84" }
-            .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
     private readonly SpecDocument _document;
     private readonly IOperatorCatalog _operators;
     private readonly List<SpecDiagnostic> _diagnostics = [];
@@ -57,7 +53,7 @@ internal sealed class SemanticChecker
                         $"Operator '{signature.Name}' uses a {unitLiteral.Kind.ToString().ToLowerInvariant()} parameter '{field.Key}' but no crs was declared; results assume meters on a projected CRS.",
                         field.Value.Span));
                 }
-                else if (_geographicCrs.Contains(declaredCrs))
+                else if (IsGeographicCrs(declaredCrs))
                 {
                     _diagnostics.Add(SpecDiagnostic.Error(
                         SpecDiagnosticCode.CrsUnitMismatch,
@@ -66,6 +62,17 @@ internal sealed class SemanticChecker
                 }
             }
         }
+    }
+
+    private static bool IsGeographicCrs(string declaredCrs)
+    {
+        if (CrsIdentifier.IsCrs84(declaredCrs) || CrsIdentifier.IsCrs84h(declaredCrs))
+        {
+            return true;
+        }
+
+        return CrsIdentifier.TryParseEpsgCode(declaredCrs, out var epsgCode)
+            && GeographicSridClassifier.IsGeographicSrid(epsgCode);
     }
 
     private void CheckGrammarVersion()

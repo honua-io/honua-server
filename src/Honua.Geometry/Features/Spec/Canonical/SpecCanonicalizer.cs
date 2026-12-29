@@ -12,7 +12,10 @@ namespace Honua.Core.Features.Spec.Canonical;
 
 public sealed class SpecCanonicalizer : ISpecCanonicalizer
 {
-    private static readonly WKTWriter _wktWriter = new();
+    [ThreadStatic]
+    private static WKTWriter? _wktWriter;
+
+    private static WKTWriter WktWriter => _wktWriter ??= new WKTWriter(4);
 
     public byte[] ToUtf8(SpecDocument document, bool indent = false)
     {
@@ -241,7 +244,7 @@ public sealed class SpecCanonicalizer : ISpecCanonicalizer
                 writer.WriteStartObject();
                 writer.WriteString("crs", geometry.Crs ?? string.Empty);
                 writer.WriteString("type", "geometry");
-                writer.WriteString("wkt", _wktWriter.Write(geometry.Geometry));
+                writer.WriteString("wkt", WktWriter.Write(geometry.Geometry));
                 writer.WriteEndObject();
                 break;
 

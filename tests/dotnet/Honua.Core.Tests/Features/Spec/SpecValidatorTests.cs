@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Spec.Abstractions;
+using Honua.Core.Features.Spec.Canonical;
 using Honua.Core.Features.Spec.Domain;
 using Honua.Core.Features.Spec.Grammar;
 using Honua.Core.Features.Spec.Operators;
@@ -358,5 +359,46 @@ public sealed class SpecValidatorTests
             d.Code == SpecDiagnosticCode.UnknownReference &&
             d.Severity == SpecDiagnosticSeverity.Error &&
             d.Message.Contains("@missing", StringComparison.Ordinal));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("EPSG:4269")]
+    [InlineData("EPSG:4258")]
+    [InlineData("EPSG:4979")]
+    [InlineData("OGC:CRS84")]
+    public void Validate_GeographicCrsDistance_ReportsCrsUnitMismatch(string crs)
+    {
+        var result = Validate(
+            $$"""
+            grammar "v1.0"
+            source a { type = "layer", ref = "x" }
+            compute b {
+              op = buffer
+              inputs = { input = @a }
+              params = { distance = 500.m, crs = "{{crs}}" }
+            }
+            """,
+            BuildCatalog(("a", SpecTypeKind.Dataset)));
+
+        result.Diagnostics.Should().Contain(d =>
+            d.Code == SpecDiagnosticCode.CrsUnitMismatch &&
+            d.Severity == SpecDiagnosticSeverity.Error);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("""{"grammar":"v1.0","scope":[{"target":"roads","where":{"cql2":"state='CA'"}}]}""")]
+    [InlineData("""{"grammar":"v1.0","compute":{"id":"c","op":"buffer"}}""")]
+    [InlineData("""{"grammar":"v1.0","sources":{"id":"s"}}""")]
+    [InlineData("""{"grammar":"v1.0","map":["not-an-object"]}""")]
+    [InlineData("""{"grammar":"v1.0","compute":[{"id":"c","op":"buffer","params":["bad"]}]}""")]
+    [InlineData("""{"grammar":"v1.0","map":{"layers":"not-an-array"}}""")]
+    [InlineData("""{"grammar":123}""")]
+    public void SpecJsonReader_WrongKindSectionOrInvalidScopeTarget_ThrowsFormatException(string json)
+    {
+        var act = () => SpecJsonReader.Read(json);
+
+        act.Should().Throw<FormatException>();
     }
 }
