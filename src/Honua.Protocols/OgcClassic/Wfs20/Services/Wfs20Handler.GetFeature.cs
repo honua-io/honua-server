@@ -434,18 +434,19 @@ internal sealed partial class Wfs20Handler
         RecordWfsLayerUsage(context, Wfs20Utilities.Operations.GetFeature, selectedTypes);
         var wfsUrl = $"{BaseUrlResolver.GetBaseUrl(context)}/wfs";
 
-        // Collect per-query FILTER and PROPERTYNAME values as semicolon-delimited strings,
-        // matching the KVP multi-query encoding (WFS 2.0 §8.8.6.5).  Paging links built
-        // from these values correctly re-apply the original filter predicates on page 2+.
-        var xmlQueryFilter = xmlQueries.Any(q => !string.IsNullOrEmpty(q.Filter))
-            ? string.Join(";", xmlQueries.Select(q => q.Filter ?? string.Empty))
-            : null;
-        var xmlQueryPropertyName = xmlQueries.Any(q => !string.IsNullOrEmpty(q.PropertyName))
-            ? string.Join(";", xmlQueries.Select(q => q.PropertyName ?? string.Empty))
-            : null;
-        var pagingTypeNames = xmlQueries
-            .SelectMany(query => Wfs20Utilities.ParseTypeNames(query.TypeNames))
+        // Expand per-query FILTER and PROPERTYNAME once per type name so KVP multi-query
+        // continuation token counts align one-for-one with TYPENAMES (WFS 2.0 §8.8.6.5).
+        var expandedQueries = xmlQueries
+            .SelectMany(query => Wfs20Utilities.ParseTypeNames(query.TypeNames)
+                .Select(typeName => (TypeName: typeName, query.Filter, query.PropertyName)))
             .ToArray();
+        var pagingTypeNames = expandedQueries.Select(static entry => entry.TypeName).ToArray();
+        var xmlQueryFilter = expandedQueries.Any(static entry => !string.IsNullOrEmpty(entry.Filter))
+            ? string.Join(";", expandedQueries.Select(static entry => entry.Filter ?? string.Empty))
+            : null;
+        var xmlQueryPropertyName = expandedQueries.Any(static entry => !string.IsNullOrEmpty(entry.PropertyName))
+            ? string.Join(";", expandedQueries.Select(static entry => entry.PropertyName ?? string.Empty))
+            : null;
 
         if (planSet.TotalMatched == 0)
         {
