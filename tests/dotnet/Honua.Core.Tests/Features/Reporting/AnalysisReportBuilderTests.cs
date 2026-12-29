@@ -235,19 +235,17 @@ public sealed class AnalysisReportBuilderTests
         var report = builder.Build("job-large", package);
 
         var tables = report.Sections.OfType<TableSection>().ToList();
-        tables.Should().NotBeEmpty();
+        var artifactsTable = tables.Single(table =>
+            table.Columns.SequenceEqual(new[] { "Artifact ID", "Kind", "Label", "URI", "Content Type" }));
+        var assumptionsTable = tables.Single(table =>
+            table.Columns.SequenceEqual(new[] { "Assumption" }));
 
-        foreach (var table in tables)
+        foreach (var table in new[] { artifactsTable, assumptionsTable })
         {
-            table.Rows.Count.Should().BeLessThanOrEqualTo(configuredCap,
-                "operator-configured MaxTableRows must be the binding cap");
-            if (table.Rows.Count == configuredCap)
-            {
-                table.Rows.Count.Should().BeGreaterThan(200,
-                    "the configured cap must override the legacy template-local 200-row clamp");
-                table.TruncatedRowCount.Should().Be(packageRows - configuredCap,
-                    "the truncation count must reflect rows trimmed at the configured cap");
-            }
+            table.Rows.Should().HaveCount(configuredCap,
+                "operator-configured MaxTableRows above 200 must override any legacy template-local 200-row clamp");
+            table.TruncatedRowCount.Should().Be(packageRows - configuredCap,
+                "the truncation count must reflect rows trimmed at the configured cap");
         }
     }
 
