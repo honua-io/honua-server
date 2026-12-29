@@ -16,6 +16,7 @@ using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.MultiTenancy;
+using Honua.Server.Features.Admin.TileOperations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -127,7 +128,7 @@ internal sealed class CogArtifactService
     {
         var multiTenancyEnabled = _tenantOptions?.Enabled == true || _schemaOptions?.Enabled == true;
         var schemaRoutingEnabled = _schemaOptions?.Enabled == true;
-        var entityTenant = FirstNonBlank(
+        var entityTenant = TileOperationExecutionCore.FirstNonBlank(
             source.Publication.Metadata.Tenant,
             source.Resource.Metadata.Tenant,
             source.Service.Metadata.Tenant);
@@ -354,19 +355,6 @@ internal sealed class CogArtifactService
         // Schema-per-tenant mode requires explicit schema binding so colliding per-schema IDs
         // can never read another tenant's or unscoped artifact.
         return string.IsNullOrWhiteSpace(expectedSchema);
-    }
-
-    private static string? FirstNonBlank(params string?[] candidates)
-    {
-        foreach (var candidate in candidates)
-        {
-            if (!string.IsNullOrWhiteSpace(candidate))
-            {
-                return candidate.Trim();
-            }
-        }
-
-        return null;
     }
 
     private static string? NormalizeNullable(string? value)

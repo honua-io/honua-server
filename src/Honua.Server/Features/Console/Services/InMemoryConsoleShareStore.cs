@@ -210,11 +210,7 @@ internal sealed class InMemoryConsoleShareStore : IConsoleShareStore
 
                 // Embedding being switched off, downgrading access to Private, changing the embed audience,
                 // or a token past its hard TTL revokes outstanding tokens. All deny uniformly.
-                if (!state.EmbedEnabled
-                    || state.AccessTier == ConsoleShareAccessTier.Private
-                    || state.EmbedAudience != candidate.Audience
-                    || candidate.IsExpired
-                    || candidate.ExpiresAt <= now)
+                if (!IsActiveEmbedToken(state, candidate, now))
                 {
                     return Task.FromResult<ConsoleEmbedTokenResolution?>(null);
                 }
@@ -231,6 +227,13 @@ internal sealed class InMemoryConsoleShareStore : IConsoleShareStore
 
         return Task.FromResult<ConsoleEmbedTokenResolution?>(null);
     }
+
+    private static bool IsActiveEmbedToken(ConsoleShareState state, ConsoleEmbedToken candidate, DateTimeOffset now)
+        => state.EmbedEnabled
+            && state.AccessTier != ConsoleShareAccessTier.Private
+            && state.EmbedAudience == candidate.Audience
+            && !candidate.IsExpired
+            && candidate.ExpiresAt > now;
 
     private ConsoleShareState Mutate(string itemId, ConsoleShareAccessTier seedAccessTier, string? principalId, Func<ConsoleShareState, ConsoleShareState> mutator)
     {
