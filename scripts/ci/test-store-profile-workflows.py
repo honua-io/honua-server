@@ -479,6 +479,20 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertNotIn('continue-on-error', jobs['build-and-push'])
         self.assertNotIn('continue-on-error', jobs['publish-manifests'])
 
+    def test_deploy_trivy_sarif_filters_fixable_high_critical_and_archives_inventory(self):
+        steps = workflow('deploy.yml')['jobs']['build-and-push']['steps']
+        sarif_step = next(step for step in steps if '--format sarif' in step.get('run', ''))
+        self.assertIn('--severity HIGH,CRITICAL', sarif_step['run'])
+        self.assertIn('--ignore-unfixed', sarif_step['run'])
+        inventory_step = next(step for step in steps if '--format json' in step.get('run', ''))
+        self.assertEqual(inventory_step.get('if'), "always() && steps.scan_prep.outcome == 'success'")
+        self.assertIn('--severity HIGH,CRITICAL', inventory_step['run'])
+        self.assertNotIn('--ignore-unfixed', inventory_step['run'])
+        self.assertNotIn('--ignorefile', inventory_step['run'])
+        upload_step = next(step for step in steps if step.get('name') == 'Upload Trivy unfixed-inclusive inventory')
+        self.assertEqual(upload_step['with']['name'], 'trivy-inventory-${{ matrix.image_key }}-${{ matrix.arch }}')
+        self.assertEqual(upload_step['with']['path'], 'trivy-inventory-${{ matrix.image_key }}-${{ matrix.arch }}.json')
+
     def test_nightly_default_tags_and_customer_package_use_aot(self):
         nightly = workflow('nightly-container-build.yml')['jobs']
         executor = nightly['compose-executor']

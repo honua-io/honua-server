@@ -354,7 +354,10 @@ jobs:
           path: artifacts/published-image-size.json
           if-no-files-found: error
 
-      - name: Run Trivy vulnerability scanner
+      # Two advisory passes mirror deploy-platform-images.yml: actionable fixed-only
+      # HIGH/CRITICAL SARIF alerts for GitHub Security, and a separate unfixed-inclusive
+      # HIGH/CRITICAL JSON inventory uploaded as a workflow artifact.
+      - name: Run Trivy vulnerability scanner (actionable, fixed only)
         shell: bash
         env:
           SARIF_OUTPUT: ${{ matrix.sarif_output }}-${{ matrix.arch }}.sarif
@@ -370,8 +373,32 @@ jobs:
             "$TRIVY_IMAGE" image \
             --scanners vuln \
             --skip-version-check \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
             --format sarif \
             --output "/work/$SARIF_OUTPUT" \
+            "$SCAN_LOCAL"
+
+      - name: Run Trivy vulnerability scanner (full inventory, including unfixed)
+        if: always() && steps.scan_prep.outcome == 'success'
+        shell: bash
+        env:
+          INVENTORY_OUTPUT: trivy-inventory-${{ matrix.image_key }}-${{ matrix.arch }}.json
+          SCAN_LOCAL: ${{ steps.scan_prep.outputs.scan_local }}
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+        run: |
+          set -euo pipefail
+          mkdir -p "$TRIVY_CACHE_DIR"
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD:/work" \
+            -v "$TRIVY_CACHE_DIR:/root/.cache/trivy" \
+            "$TRIVY_IMAGE" image \
+            --scanners vuln \
+            --skip-version-check \
+            --severity HIGH,CRITICAL \
+            --format json \
+            --output "/work/$INVENTORY_OUTPUT" \
             "$SCAN_LOCAL"
 
       - name: Upload Trivy scan results to GitHub Security
@@ -380,6 +407,14 @@ jobs:
         with:
           sarif_file: ${{ matrix.sarif_output }}-${{ matrix.arch }}.sarif
           category: ${{ matrix.sarif_category }}-${{ matrix.arch }}
+
+      - name: Upload Trivy unfixed-inclusive inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && hashFiles(format('trivy-inventory-{0}-{1}.json', matrix.image_key, matrix.arch)) != ''
+        with:
+          name: trivy-inventory-${{ matrix.image_key }}-${{ matrix.arch }}
+          path: trivy-inventory-${{ matrix.image_key }}-${{ matrix.arch }}.json
+          retention-days: 90
 
   publish-manifests:
     name: Publish ${{ matrix.image_name }} Manifest
