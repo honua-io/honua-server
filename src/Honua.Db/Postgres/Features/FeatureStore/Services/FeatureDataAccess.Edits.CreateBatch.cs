@@ -114,7 +114,7 @@ internal sealed partial class FeatureDataAccess
                     // GetSafeEditOperationError and let the remaining features in the batch continue.
                     catch (Exception ex) when (ex is not OutOfMemoryException)
                     {
-                        return (null, CreateFailedOperationResult(ex, "Create"));
+                        return (null, CreateLoggedFailedOperationResult(ex, new("Create", layerId)));
                     }
                 },
                 (feature, createdId) => EditOperationResult.Success(
@@ -174,7 +174,7 @@ internal sealed partial class FeatureDataAccess
             // via GetSafeEditOperationError and let the rest of the batch continue.
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                results.Add(CreateFailedOperationResult(ex, "Create"));
+                results.Add(CreateLoggedFailedOperationResult(ex, new("Create", layerId)));
             }
         }
 
