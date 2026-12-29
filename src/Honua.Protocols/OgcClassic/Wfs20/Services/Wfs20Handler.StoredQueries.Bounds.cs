@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text;
+using System.Xml.Linq;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
@@ -12,6 +13,56 @@ internal sealed partial class Wfs20Handler
     private const int MaxExpandedStoredQueryFilterLength = 1_048_576;
 
     private readonly record struct PlaceholderCursor(string Template, int Start);
+
+    private static IResult? ValidateSupportedStoredQueryExpression(
+        HttpContext context,
+        XElement definitionElement,
+        XElement queryExpressionText)
+    {
+        if (CountLocalElements(definitionElement, "QueryExpressionText") > 1)
+        {
+            return UnsupportedStoredQueryClause(context, "QueryExpressionText", "multiple QueryExpressionText elements");
+        }
+
+        if (CountLocalElements(queryExpressionText, "Query") > 1)
+        {
+            return UnsupportedStoredQueryClause(context, "Query", "multiple Query elements");
+        }
+
+        var query = queryExpressionText.Elements()
+            .First(static element => string.Equals(element.Name.LocalName, "Query", StringComparison.OrdinalIgnoreCase));
+        if (HasNonEmptyAttribute(query, "srsName"))
+        {
+            return UnsupportedStoredQueryClause(context, "srsName", "Query srsName attributes");
+        }
+
+        if (CountLocalElements(query, "PropertyName") > 0)
+        {
+            return UnsupportedStoredQueryClause(context, "PropertyName", "Query PropertyName clauses");
+        }
+
+        if (CountLocalElements(query, "SortBy") > 0)
+        {
+            return UnsupportedStoredQueryClause(context, "SortBy", "Query SortBy clauses");
+        }
+
+        return null;
+    }
+
+    private static int CountLocalElements(XElement parent, string localName)
+        => parent.Elements().Count(element => string.Equals(element.Name.LocalName, localName, StringComparison.OrdinalIgnoreCase));
+
+    private static bool HasNonEmptyAttribute(XElement element, string localName)
+        => element.Attributes().Any(attribute =>
+            string.Equals(attribute.Name.LocalName, localName, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(attribute.Value));
+
+    private static IResult UnsupportedStoredQueryClause(HttpContext context, string locator, string clauseDescription)
+        => Wfs20ErrorResults.CreateBadRequest(
+            context,
+            "OperationNotSupported",
+            $"Stored query definitions with {clauseDescription} are not supported.",
+            locator);
 
     private static string? ValidateStoredQueryDefinitionBounds(
         StoredQueryDefinition definition, string serializedDefinition)

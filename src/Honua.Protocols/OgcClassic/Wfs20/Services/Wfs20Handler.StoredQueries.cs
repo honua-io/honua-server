@@ -250,6 +250,11 @@ internal sealed partial class Wfs20Handler
                 "Query");
         }
 
+        if (ValidateSupportedStoredQueryExpression(context, definitionElement, queryExpressionText) is { } unsupportedError)
+        {
+            return unsupportedError;
+        }
+
         var parameters = definitionElement.Elements()
             .Where(element => string.Equals(element.Name.LocalName, "Parameter", StringComparison.OrdinalIgnoreCase))
             .Select(element => new StoredQueryParameter(
