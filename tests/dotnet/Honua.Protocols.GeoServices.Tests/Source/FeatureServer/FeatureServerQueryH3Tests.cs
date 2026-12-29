@@ -387,6 +387,88 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.QueryH3)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
+    public async Task QueryH3Post_WithCategorySummaryExceedingMaxGroupedRows_ReportsExactNullAndOtherCounts()
+    {
+        const long expectedNullCount = 15L;
+        const long totalLayerRows = 2_019L;
+        const long expectedOtherCount = totalLayerRows - (3 * 2L) - expectedNullCount;
+
+        var fixture = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ReplaceService<IH3CapabilityChecker>(new AlwaysAvailableH3Checker())
+            .ReplaceService<IFeatureReader>(CreateCategoryOverflowReader(expectedNullCount, totalLayerRows));
+        await fixture.InitializeAsync();
+        try
+        {
+            using var payloadContent = new StringContent(CreateCategoryOverflowPayload(), Encoding.UTF8, "application/json");
+            var response = await fixture.Client.PostAsync(
+                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryH3",
+                payloadContent);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var categoryTotal = document.RootElement.GetProperty("totals").GetProperty("byCategory");
+            categoryTotal.GetProperty("buckets").GetArrayLength().Should().Be(3);
+            categoryTotal.GetProperty("nullCount").GetInt64().Should().Be(expectedNullCount);
+            categoryTotal.GetProperty("otherCount").GetInt64().Should().Be(expectedOtherCount);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static string CreateCategoryOverflowPayload()
+        => JsonSerializer.Serialize(new
+        {
+            resolution = 7,
+            where = "objectid >= 1",
+            summaries = new object[]
+            {
+                new { id = "byCategory", kind = "category", field = "category", limit = 3, orderBy = "count-desc" }
+            },
+            include = new { cells = false, totals = true },
+            f = "json"
+        });
+
+    private static SpatialAggregationSummaryFeatureReader CreateCategoryOverflowReader(
+        long expectedNullCount,
+        long totalLayerRows)
+        => new(
+            onCount: query =>
+            {
+                var sql = query.SqlFilter?.Sql ?? string.Empty;
+                sql.Should().Contain("objectid");
+                return sql.Contains("IS NULL", StringComparison.OrdinalIgnoreCase) &&
+                       sql.Contains("category", StringComparison.OrdinalIgnoreCase)
+                    ? expectedNullCount
+                    : totalLayerRows;
+            },
+            onStatistics: query => BuildCappedCategoryRows(query, rowCount: 1_000, countPerCategory: 2L));
+
+    private static ImmutableArray<IReadOnlyDictionary<string, object?>> BuildCappedCategoryRows(
+        FeatureQuery query,
+        int rowCount,
+        long countPerCategory)
+    {
+        var groupField = query.GroupByFields!.Value[0];
+        var countAlias = query.OutStatistics!.Value[0].OutStatisticFieldName;
+        var builder = ImmutableArray.CreateBuilder<IReadOnlyDictionary<string, object?>>(rowCount);
+        for (var i = 0; i < rowCount; i++)
+        {
+            builder.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                [groupField] = $"cat-{i:D4}",
+                [countAlias] = countPerCategory
+            });
+        }
+
+        return builder.MoveToImmutable();
+    }
+
     private sealed class AlwaysAvailableH3Checker : IH3CapabilityChecker
     {
         public Task<bool?> IsH3AvailableAsync(CancellationToken cancellationToken = default)
@@ -397,11 +479,22 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
     {
         private readonly long _totalCount;
         private readonly long _cellCount;
+        private readonly Func<FeatureQuery, long>? _onCount;
+        private readonly Func<FeatureQuery, ImmutableArray<IReadOnlyDictionary<string, object?>>>? _onStatistics;
 
         public SpatialAggregationSummaryFeatureReader(long totalCount = 5L, long cellCount = 3L)
         {
             _totalCount = totalCount;
             _cellCount = cellCount;
+        }
+
+        public SpatialAggregationSummaryFeatureReader(
+            Func<FeatureQuery, long> onCount,
+            Func<FeatureQuery, ImmutableArray<IReadOnlyDictionary<string, object?>>> onStatistics)
+            : this()
+        {
+            _onCount = onCount;
+            _onStatistics = onStatistics;
         }
 
         public Task<Feature?> GetAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
@@ -417,7 +510,7 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
             => throw new NotSupportedException();
 
         public Task<long> CountAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-            => Task.FromResult(4L);
+            => Task.FromResult(_onCount is not null ? _onCount(query) : 4L);
 
         public Task<FeatureExtent?> GetExtentAsync(int layerId, FeatureQuery? query = null, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
@@ -427,6 +520,11 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
             FeatureQuery query,
             CancellationToken cancellationToken = default)
         {
+            if (_onStatistics is not null)
+            {
+                return Task.FromResult(_onStatistics(query));
+            }
+
             if (query.GroupByFields is { IsDefaultOrEmpty: false } groupByFields)
             {
                 var countAlias = query.OutStatistics?.FirstOrDefault().OutStatisticFieldName ?? "count";
