@@ -2,8 +2,20 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Alerts;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.FileStorage;
+using Honua.Geoprocessing;
+using Honua.Infrastructure.Services;
+using Honua.Server.Features.Admin.TileOperations;
+using Honua.Server.Features.Orchestration;
+using Honua.Server.Startup;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -12,9 +24,24 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
 public sealed class ScheduledTickTriggerModeTests
 {
+    private static readonly (Type TimerType, Type HandlerType)[] ProductionScheduledTickPairs =
+    [
+        (typeof(WorkflowSchedulerBackgroundService), typeof(WorkflowSchedulerScheduledTickHandler)),
+        (typeof(DigestFlushBackgroundService), typeof(DigestFlushScheduledTickHandler)),
+        (typeof(JobReconciliationService), typeof(JobReconciliationScheduledTickHandler)),
+        (typeof(FileStorageCleanupService), typeof(FileStorageCleanupScheduledTickHandler)),
+        (typeof(WorkspaceCleanupService), typeof(WorkspaceCleanupScheduledTickHandler)),
+        (typeof(GeoprocessingOutputArtifactSweeper), typeof(GeoprocessingOutputArtifactSweeperScheduledTickHandler)),
+        (typeof(TileCacheExpiryHostedService), typeof(TileCacheExpiryScheduledTickHandler)),
+    ];
+
     private static IConfiguration Configuration(string? triggerMode)
     {
-        var values = new Dictionary<string, string?>();
+        var values = new Dictionary<string, string?>
+        {
+            ["FileStorage:Provider"] = "Local",
+            ["FileStorage:EnableAutomaticCleanup"] = "true",
+        };
         if (triggerMode is not null)
         {
             values["ControlPlane:TriggerMode"] = triggerMode;
@@ -23,7 +50,8 @@ public sealed class ScheduledTickTriggerModeTests
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
 
-    [Fact]
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public void Resolver_Unconfigured_DefaultsToPoll_HostsInProcessTimers()
     {
         var configuration = Configuration(triggerMode: null);
@@ -32,7 +60,8 @@ public sealed class ScheduledTickTriggerModeTests
         ControlPlaneTriggerModeResolver.ShouldHostInProcessTimers(configuration).Should().BeTrue();
     }
 
-    [Theory]
+    [UnitTheory]
+    [Operation(Operations.TestInfrastructure)]
     [InlineData("Poll")]
     [InlineData("poll")]
     [InlineData("not-a-mode")]
@@ -44,7 +73,8 @@ public sealed class ScheduledTickTriggerModeTests
         ControlPlaneTriggerModeResolver.ShouldHostInProcessTimers(configuration).Should().BeTrue();
     }
 
-    [Theory]
+    [UnitTheory]
+    [Operation(Operations.TestInfrastructure)]
     [InlineData("Event")]
     [InlineData("event")]
     [InlineData("EVENT")]
@@ -56,74 +86,107 @@ public sealed class ScheduledTickTriggerModeTests
         ControlPlaneTriggerModeResolver.ShouldHostInProcessTimers(configuration).Should().BeFalse();
     }
 
-    [Fact]
-    public void Poll_HostsTimer_AndRegistersHandler_ForSharedRegistrationShape()
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void ProductionRegistrations_PollMode_HostsTimersAndRegistersHandlers()
     {
-        // Reproduce the exact registration shape every PERIODIC site uses: a shared singleton service,
-        // an always-registered scheduled-tick handler, and a Poll-gated hosted-service that resolves
-        // the SAME singleton. Under Poll the timer is hosted and the handler is present.
-        var services = new ServiceCollection();
-        RegisterLikeProductionSite(services, Configuration("Poll"));
+        var services = ComposeProductionScheduledTickSites(Configuration("Poll"));
 
-        var hostedDescriptors = services
-            .Where(d => d.ServiceType == typeof(IHostedService))
-            .ToList();
-        hostedDescriptors.Should().ContainSingle("Poll mode hosts the in-process timer");
-
-        services.Should().Contain(d => d.ServiceType == typeof(IScheduledTickHandler),
-            "the scheduled-tick handler is registered in BOTH modes");
-    }
-
-    [Fact]
-    public async Task Event_HostsNoTimer_ButRegistersHandlerAndDispatcherDrivesIt()
-    {
-        var services = new ServiceCollection();
-        RegisterLikeProductionSite(services, Configuration("Event"));
-
-        services.Should().NotContain(d => d.ServiceType == typeof(IHostedService),
-            "Event mode hosts none of the in-process timers");
-        services.Should().Contain(d => d.ServiceType == typeof(IScheduledTickHandler),
-            "Event mode still registers the handler so the dispatcher can drive the tick");
-
-        // The dispatcher, resolving the registered handler set, drives the tick on demand — the
-        // Event-mode replacement for the in-process timer.
-        services.AddSingleton<IScheduledTickDispatcher, ScheduledTickDispatcher>();
-        using var provider = services.BuildServiceProvider();
-        var dispatcher = provider.GetRequiredService<IScheduledTickDispatcher>();
-        var handler = (CountingTickHandler)provider.GetServices<IScheduledTickHandler>().Single();
-
-        var act = async () => await dispatcher.RunTickAsync(handler.Kind);
-        await act.Should().NotThrowAsync();
-        handler.RunCount.Should().Be(1, "the dispatcher must invoke the registered scheduled-tick handler");
-    }
-
-    private static void RegisterLikeProductionSite(IServiceCollection services, IConfiguration configuration)
-    {
-        services.AddSingleton<CountingTickHandler>();
-        services.AddSingleton<IScheduledTickHandler>(sp => sp.GetRequiredService<CountingTickHandler>());
-        if (ControlPlaneTriggerModeResolver.ShouldHostInProcessTimers(configuration))
+        foreach (var (timerType, handlerType) in ProductionScheduledTickPairs)
         {
-            services.AddSingleton<IHostedService, FakeTimerHostedService>();
+            HostsTimer(services, timerType).Should().BeTrue(
+                $"Poll mode must host in-process timer {timerType.Name}");
+            HasTickHandler(services, handlerType).Should().BeTrue(
+                $"Poll mode must register scheduled-tick handler {handlerType.Name}");
         }
     }
 
-    private sealed class CountingTickHandler : IScheduledTickHandler
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void ProductionRegistrations_EventMode_OmitsTimersAndKeepsHandlers()
     {
-        public int RunCount { get; private set; }
+        var services = ComposeProductionScheduledTickSites(Configuration("Event"));
 
-        public ScheduledTickKind Kind => ScheduledTickKind.DigestFlush;
-
-        public Task RunTickAsync(CancellationToken cancellationToken = default)
+        foreach (var (timerType, handlerType) in ProductionScheduledTickPairs)
         {
-            RunCount++;
-            return Task.CompletedTask;
+            HostsTimer(services, timerType).Should().BeFalse(
+                $"Event mode must not host in-process timer {timerType.Name}");
+            HasTickHandler(services, handlerType).Should().BeTrue(
+                $"Event mode must keep scheduled-tick handler {handlerType.Name}");
         }
     }
 
-    private sealed class FakeTimerHostedService : IHostedService
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void ProgramHost_PollMode_HostsTemporaryFileCleanupTimerAndRegistersHandler()
     {
-        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        using var factory = CreateProgramHost("Poll");
 
-        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        factory.Services.GetServices<IHostedService>()
+            .OfType<TemporaryFileCleanupService>()
+            .Should().ContainSingle();
+        factory.Services.GetServices<IScheduledTickHandler>()
+            .OfType<TemporaryFileCleanupScheduledTickHandler>()
+            .Should().ContainSingle();
     }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void ProgramHost_EventMode_OmitsTemporaryFileCleanupTimerAndKeepsHandler()
+    {
+        using var factory = CreateProgramHost("Event");
+
+        factory.Services.GetServices<IHostedService>()
+            .OfType<TemporaryFileCleanupService>()
+            .Should().BeEmpty();
+        factory.Services.GetServices<IScheduledTickHandler>()
+            .OfType<TemporaryFileCleanupScheduledTickHandler>()
+            .Should().ContainSingle();
+    }
+
+    private static WebApplicationFactory<Program> CreateProgramHost(string triggerMode)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["ControlPlane:TriggerMode"] = triggerMode,
+        };
+        return ConfiguredWebApplicationFactory.Create(
+            builder =>
+            {
+                TestWebApplicationFactory.ConfigureForTests(builder);
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+            },
+            bootstrapSettings: settings);
+    }
+
+    private static ServiceCollection ComposeProductionScheduledTickSites(IConfiguration configuration)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<WorkflowOrchestrationEngine>(_ => throw new InvalidOperationException("not resolved"));
+        services.AddSingleton<IJobQueue>(_ => throw new InvalidOperationException("not resolved"));
+        services.AddSingleton<IWorkspaceStore>(_ => throw new InvalidOperationException("not resolved"));
+        services.AddSingleton<IArtifactStore>(_ => throw new InvalidOperationException("not resolved"));
+        services.AddSingleton<IGeoprocessingOutputObjectStore>(_ => throw new InvalidOperationException("not resolved"));
+        services.AddSingleton<IExecutionJobStore>(_ => throw new InvalidOperationException("not resolved"));
+
+        services.AddOrchestrationBackgroundServices(configuration);
+        services.AddAlertDeliveryChannels(configuration);
+        services.AddJobWorker(configuration);
+        services.AddCloudFileStorage(configuration);
+        services.AddGeoprocessing(configuration);
+        services.AddHonuaImportExportAndTileOperations(configuration);
+        return services;
+    }
+
+    private static bool HostsTimer(IServiceCollection services, Type timerType)
+        => services.Any(descriptor =>
+            descriptor.ServiceType == typeof(IHostedService)
+            && (descriptor.ImplementationType == timerType
+                || descriptor.ImplementationFactory?.Method.ReturnType == timerType));
+
+    private static bool HasTickHandler(IServiceCollection services, Type handlerType)
+        => services.Any(descriptor =>
+            descriptor.ServiceType == typeof(IScheduledTickHandler)
+            && (descriptor.ImplementationType == handlerType
+                || descriptor.ImplementationFactory?.Method.ReturnType == handlerType));
 }
