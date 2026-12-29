@@ -60,14 +60,16 @@ env:
 
 jobs:
   # Chooses compute for the heavy jobs: the build-host runner label in
-  # vars.HONUA_PR_GATE_RUNNER when the host has idle runners, else ubuntu-latest.
-  # With the variable unset every step skips and the output stays ubuntu-latest.
-  # Control jobs (runner-select, affected-shards-select, affected-shards,
-  # ci-router-validation, required) use fork-guarded vars.HONUA_LIGHT_RUNNER
-  # (falling back to ubuntu-latest when unset or for forks; unset the variable
-  # for immediate rollback if the pool is offline or saturated), while Format
-  # and Analyzers stay hosted unless start_heavy or a trunk qualify_build
-  # dispatch places them, so long .NET builds do not block short gating jobs.
+  # vars.HONUA_PR_GATE_RUNNER whenever the host heartbeat is fresh and online
+  # (letting GitHub Actions queue dispatch onto the host as slots free up), else
+  # ubuntu-latest. With the variable unset every step skips and the output stays
+  # ubuntu-latest. Light control jobs (runner-select, flake-quarantine,
+  # affected-shards-select, affected-shards, ci-router-validation, js-typecheck,
+  # serving-smoke-verdict, required) use fork-guarded vars.HONUA_LIGHT_RUNNER
+  # (falling back to ubuntu-latest when unset or for forks), while Format,
+  # Analyzers, Fast and architecture, shards, and compatibility/build lanes use
+  # fork-guarded vars.HONUA_HEAVY_RUNNER (and optional vars.HONUA_PR_OVERFLOW_RUNNER
+  # for shard fan-out) whenever heavy_ready is true.
   # When HONUA_PR_GATE_RUNNER is set, AWS CLI failures fall back to hosted.
   # This job must never fail: its dependents include the required producer,
   # which may not carry a job condition. Step timeouts therefore sum below the
@@ -135,11 +137,19 @@ jobs:
     if: always() && !cancelled() && (needs.runner-select.result == 'success' || github.event.pull_request.draft == true)
     name: PR Gate / ${{ matrix.check }}
     needs: runner-select
-    runs-on: ${{ matrix.analyzer-partition == 'tests' && (contains(needs.runner-select.outputs.start_heavy, format(',analyzers-{0},', matrix.analyzer-test-partition)) && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest') || github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || matrix.format != 'true' && needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
-    # Format and both analyzer partitions run independently after runner selection.
-    # A test-analyzer row takes the heavy pool only when runner-select planned it
-    # (start_heavy); otherwise it stays hosted, never on the light pool.
+    # Bound Roslyn/MSBuild threads and GC heap inside 8-vCPU / 16 GiB self-hosted
+    # cgroups so runners on the 128-vCPU host never spawn 128 workers and OOM.
+    # Full-solution `dotnet format` (`matrix.format == 'true'`) stays hosted.
+    env:
+      DOTNET_PROCESSOR_COUNT: '4'
+      DOTNET_CLI_USE_MSBUILD_SERVER: 'false'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_GCHeapHardLimitPercent: '65'
+    # All analyzer partitions run on the build host's heavy pool whenever
+    # runner-select proves the host is online; Format, forks, drafts, and
+    # offline-host runs stay on ubuntu-latest.
     strategy:
       fail-fast: false
       matrix:
@@ -202,7 +212,7 @@ jobs:
   flake-quarantine:
     name: PR Gate / Flaky-test quarantine
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -233,10 +243,15 @@ jobs:
   fast-tests:
     name: PR Gate / Fast and architecture (${{ matrix.test-group }})
     needs: [runner-select, flake-quarantine]
-    # Hosted unless runner-select planned this group onto idle heavy runners
-    # (start_heavy); forks always stay hosted.
-    runs-on: ${{ contains(needs.runner-select.outputs.start_heavy, format(',{0},', matrix.test-group)) && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
+    # Uses the build host's heavy pool whenever runner-select proves the host is
+    # online; forks and offline-host runs fall back to ubuntu-latest.
+    runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
+    env:
+      DOTNET_PROCESSOR_COUNT: '4'
+      DOTNET_CLI_USE_MSBUILD_SERVER: 'false'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_GCHeapHardLimitPercent: '65'
     # Architecture and unit-fast compile their own roots in parallel with the
     # producer. server-fast and server-governance are fast-server-tests.
     strategy:
@@ -343,8 +358,13 @@ jobs:
     # Start after the parallel producer so a ready Server.Tests build is restored
     # instead of compiled again. Architecture and unit-fast stay on fast-tests.
     needs: [runner-select, server-test-producer, flake-quarantine]
-    runs-on: ${{ contains(needs.runner-select.outputs.start_heavy, format(',{0},', matrix.test-group)) && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
+    env:
+      DOTNET_PROCESSOR_COUNT: '4'
+      DOTNET_CLI_USE_MSBUILD_SERVER: 'false'
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_GCHeapHardLimitPercent: '65'
     strategy:
       fail-fast: false
       matrix:
@@ -1025,12 +1045,11 @@ jobs:
     # pr-gate outputs, so they start when that producer finishes instead of
     # waiting for Build and tests (median 2.4 min later on 15-17 Nov).
     needs: [affected-shards-select, server-test-producer, runner-select, flake-quarantine]
-    # Entries the selector marked `heavy` (shards short enough that the slower
-    # pool cannot set this lane's wall clock; .github/ci-shards.json
-    # pr_heavy_placement) run on the build host's honua-heavy runners when
-    # fresh pool proof and vars.HONUA_HEAVY_RUNNER are present; forks stay hosted.
-    # heavy_ready comes from runner-select, which finishes before the producer.
-    runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && matrix.heavy && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
+    # Every shard runs on the build host when fresh pool proof and
+    # vars.HONUA_HEAVY_RUNNER are present (splitting 60/40 onto optional
+    # vars.HONUA_PR_OVERFLOW_RUNNER when configured); forks and offline-host
+    # runs stay hosted. heavy_ready comes from runner-select.
+    runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && matrix.heavy && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && (matrix.runner_pool == 'overflow' && vars.HONUA_PR_OVERFLOW_RUNNER && fromJSON(vars.HONUA_PR_OVERFLOW_RUNNER) || vars.HONUA_HEAVY_RUNNER && fromJSON(vars.HONUA_HEAVY_RUNNER)) || 'ubuntu-latest' }}
     # The shard's OWN outer budget from .github/ci-shards.json, exactly as
     # ci.yml::server-tests applies it. Substituting a flat cap here would make
     # this lane time out on shards the trailing matrix runs comfortably.
@@ -1236,11 +1255,11 @@ jobs:
       && needs.affected-shards-select.outputs.skip != 'true'
       && needs.affected-shards-select.outputs.matrix_other != '[]'
     needs: [affected-shards-select, pr-gate, server-test-producer, flake-quarantine]
-    # Entries the selector marked `heavy` (shards short enough that the slower
-    # pool cannot set this lane's wall clock; .github/ci-shards.json
-    # pr_heavy_placement) run on the build host's honua-heavy runners when
-    # fresh pool proof and vars.HONUA_HEAVY_RUNNER are present; forks stay hosted.
-    runs-on: ${{ needs.pr-gate.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && matrix.heavy && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
+    # Every held shard runs on the build host when fresh pool proof and
+    # vars.HONUA_HEAVY_RUNNER are present (splitting 60/40 onto optional
+    # vars.HONUA_PR_OVERFLOW_RUNNER when configured); forks and offline-host
+    # runs stay hosted.
+    runs-on: ${{ needs.pr-gate.outputs.heavy_ready == 'true' && matrix.heavy && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && (matrix.runner_pool == 'overflow' && vars.HONUA_PR_OVERFLOW_RUNNER && fromJSON(vars.HONUA_PR_OVERFLOW_RUNNER) || vars.HONUA_HEAVY_RUNNER && fromJSON(vars.HONUA_HEAVY_RUNNER)) || 'ubuntu-latest' }}
     # The shard's OWN outer budget from .github/ci-shards.json, exactly as
     # ci.yml::server-tests applies it. Substituting a flat cap here would make
     # this lane time out on shards the trailing matrix runs comfortably.
@@ -1549,6 +1568,9 @@ jobs:
       && !github.event.pull_request.draft
       && needs.affected-shards-select.outputs.protocol_python_tests != ''
     needs: [affected-shards-select]
+    # Stays hosted because provision-gdal-cli installs native apt packages with
+    # sudo and GitHub-hosted ImageOS/ImageVersion metadata (GDAL is not baked on
+    # the unprivileged self-hosted build host).
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -1633,8 +1655,8 @@ jobs:
       github.event_name == 'pull_request'
       && !github.event.pull_request.draft
       && needs.affected-shards-select.outputs.postgres_compat == 'true'
-    needs: [affected-shards-select, flake-quarantine]
-    runs-on: ubuntu-latest
+    needs: [affected-shards-select, flake-quarantine, runner-select]
+    runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 40
     services:
       postgres:
@@ -1715,7 +1737,8 @@ jobs:
     # skipped or crashed step can never read as "not applicable".
     name: PR Gate / Previous image compatibility
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
+    needs: runner-select
+    runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -1812,8 +1835,8 @@ jobs:
       github.event_name == 'pull_request'
       && !github.event.pull_request.draft
       && needs.affected-shards-select.outputs.aot_publish_smoke == 'true'
-    needs: [affected-shards-select]
-    runs-on: ubuntu-latest
+    needs: [affected-shards-select, runner-select]
+    runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
       - *job-temp
@@ -1864,8 +1887,8 @@ jobs:
       github.event_name == 'pull_request'
       && !github.event.pull_request.draft
       && needs.affected-shards-select.outputs.protocol_profiles == 'true'
-    needs: [affected-shards-select]
-    runs-on: ubuntu-latest
+    needs: [affected-shards-select, runner-select]
+    runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - *job-temp
@@ -1891,7 +1914,7 @@ jobs:
       && !github.event.pull_request.draft
       && needs.affected-shards-select.outputs.js_typecheck == 'true'
     needs: [affected-shards-select]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - *job-temp
@@ -1925,7 +1948,7 @@ jobs:
       && !github.event.pull_request.draft
       && needs.affected-shards-select.outputs.protocol_serving_smoke == 'true'
     needs: [affected-shards-select]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 75
     steps:
       - *job-temp

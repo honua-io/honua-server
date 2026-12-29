@@ -167,7 +167,7 @@ internal sealed partial class GdalDispatchJobExecutor
         if (!admission.IsAdmitted)
         {
             TryDeleteHydratedFile(request.OutputPath);
-            return $"Staged raster input '{request.Descriptor.ArtifactReference}' failed header verification: {admission.Error}";
+            return $"Staged raster input '{request.Descriptor.ArtifactReference}' rejected (failed header verification): {admission.Error}";
         }
 
         return null;

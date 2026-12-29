@@ -93,7 +93,7 @@ class ProducerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 partition.exclude_server(partition.BuildFilterRequest(root, 'full', None, root / 'output.slnf'))
 
-    def test_local_only_projects_respects_duration_based_held_shard_routing(self):
+    def test_local_only_projects_respects_build_host_held_shard_routing(self):
         proj_a = 'tests/dotnet/Honua.A.Tests/Honua.A.Tests.csproj'
         proj_b = 'tests/dotnet/Honua.B.Tests/Honua.B.Tests.csproj'
         proj_c = 'tests/dotnet/Honua.C.Tests/Honua.C.Tests.csproj'
@@ -107,8 +107,8 @@ class ProducerTests(unittest.TestCase):
         matrix_result = {'skip': False, 'shards': ['Server Shard', 'Held 0', 'Held 1', 'Held 2']}
         projects = [proj_a, proj_b, proj_c, proj_shared]
         req = partition.LocalOnlyRequest
-        # Only Held 2 fits the longest hosted shard after heavy-pool slowdown.
-        self.assertEqual([proj_c], partition.local_only_projects(req(
+        # All held shards run on the build host whenever heavy_ready, configured, and same-repo.
+        self.assertEqual(sorted(projects), partition.local_only_projects(req(
             projects=projects, matrix_result=matrix_result, config=config,
             heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True)))
         for heavy_ready, heavy_runner_configured, same_repo_pr in (
@@ -141,7 +141,7 @@ class ProducerTests(unittest.TestCase):
                 heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True))
             self.assertEqual(eligible, actual)
             if selected_names == names:
-                self.assertEqual([], actual)
+                self.assertEqual(sorted(consumers), actual)
 
 
 if __name__ == '__main__':
