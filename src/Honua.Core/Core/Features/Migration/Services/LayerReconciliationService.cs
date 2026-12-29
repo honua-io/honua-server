@@ -159,7 +159,7 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         int? geometryOutputSrid = null;
         if (targetExtent is { } observed &&
             layer.PlannedTargetSrid == observed.SpatialReference &&
-            comparisonBaseline?.SpatialReferenceId is > 0 and var sourceSrid &&
+            ResolveExtentSrid(comparisonBaseline) is { } sourceSrid &&
             sourceSrid != observed.SpatialReference)
         {
             geometryOutputSrid = sourceSrid;
@@ -634,6 +634,12 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         return (layer.SourceExtent, false, null);
     }
 
+    private static int ResolveExtentSrid(BoundingBox box)
+        => box.SpatialReferenceId is > 0 and var srid ? srid : 4326;
+
+    private static int? ResolveExtentSrid(BoundingBox? box)
+        => box is { } value ? ResolveExtentSrid(value) : null;
+
     private static ExtentBox? ToExtentBox(BoundingBox? box)
         => box is { } value
             ? new ExtentBox
@@ -642,7 +648,7 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
                 MinY = value.MinY,
                 MaxX = value.MaxX,
                 MaxY = value.MaxY,
-                Srid = value.SpatialReferenceId ?? 4326
+                Srid = ResolveExtentSrid(value)
             }
             : null;
 
@@ -674,16 +680,7 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         string? readerFailure,
         FeatureExtent? comparisonExtent)
     {
-        var source = layer.SourceExtent is { } s
-            ? new ExtentBox
-            {
-                MinX = s.MinX,
-                MinY = s.MinY,
-                MaxX = s.MaxX,
-                MaxY = s.MaxY,
-                Srid = s.SpatialReferenceId ?? 4326
-            }
-            : (ExtentBox?)null;
+        var source = ToExtentBox(layer.SourceExtent);
 
         var target = targetExtent is { } t
             ? new ExtentBox
@@ -861,16 +858,7 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
             },
             Extent = new MigrationReconciliationExtentProbe
             {
-                Source = layer.SourceExtent is { } s
-                    ? new ExtentBox
-                    {
-                        MinX = s.MinX,
-                        MinY = s.MinY,
-                        MaxX = s.MaxX,
-                        MaxY = s.MaxY,
-                        Srid = s.SpatialReferenceId ?? 4326
-                    }
-                    : (ExtentBox?)null,
+                Source = ToExtentBox(layer.SourceExtent),
                 Target = null,
                 Classification = MigrationReconciliationClassifications.Skipped,
                 Reason = reason
