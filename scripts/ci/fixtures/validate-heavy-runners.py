@@ -316,8 +316,7 @@ class PrGateRunnerRoutingTests(unittest.TestCase):
                 self.assertEqual(job["needs"], "runner-select")
                 self.assertIsNone(job.get("if"))
 
-    def test_early_checks_require_fresh_heavy_proof_and_never_trust_forks(self):
-        probe = JS_HELPERS + """const {expression, light, heavy, fork, selected, ready, draft, partition, isFormat} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+    EARLY_CHECK_PROBE = JS_HELPERS + """const {expression, light, heavy, fork, selected, ready, draft, partition, isFormat} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const matrix = {'analyzer-partition': partition, 'analyzer-test-partition': 'server', 'test-group': 'architecture', format: isFormat};
 const inputs = {qualify_build: false};
 const github = {event_name: 'pull_request', ref: 'refs/pull/1/merge', repository: 'owner/repo', event: {pull_request: {draft, head: {repo: {full_name: fork ? 'fork/repo' : 'owner/repo'}}}}};
@@ -325,17 +324,14 @@ const needs = {'runner-select': {outputs: {runner: selected, heavy_ready: ready}
 const vars = {HONUA_PR_GATE_RUNNER: 'honua-build', HONUA_HEAVY_RUNNER: heavy, HONUA_LIGHT_RUNNER: light};
 process.stdout.write(JSON.stringify(new Function('context', `const {github, inputs, matrix, needs, vars, fromJSON, contains, format} = context; return (${expression});`)({github, inputs, matrix, needs, vars, fromJSON: JSON.parse, ...EXPRESSION_HELPERS})));
 """
+
+    def test_early_checks_require_fresh_heavy_proof_and_never_trust_forks(self):
         light_pool = {"group": "configured-light", "labels": ["configured-light"]}
         heavy_pool = {"group": "honua-heavy", "labels": ["honua-heavy"]}
         for name, selected, ready, light, heavy, fork, draft, partition in product(
-            ["runner-select", "format", "fast-tests"],
-            ["honua-build", "ubuntu-latest"],
-            ["true", "false", ""],
-            ["", json.dumps(light_pool)],
-            ["", json.dumps(heavy_pool)],
-            [False, True],
-            [False, True],
-            ["all", "source", "tests"],
+            ["runner-select", "format", "fast-tests"], ["honua-build", "ubuntu-latest"],
+            ["true", "false", ""], ["", json.dumps(light_pool)], ["", json.dumps(heavy_pool)],
+            [False, True], [False, True], ["all", "source", "tests"],
         ):
             is_format = "true" if partition == "all" else "false"
             if name == "runner-select":
@@ -345,15 +341,13 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
             else:
                 expected = heavy_pool if ready == "true" and heavy and not fork else "ubuntu-latest"
             runner = self.jobs[name]["runs-on"]
-            expression = (runner.removeprefix("${{").removesuffix("}}").strip()
-                          if runner.startswith("${{") else json.dumps(runner))
+            expr = runner.removeprefix("${{").removesuffix("}}").strip() if runner.startswith("${{") else json.dumps(runner)
             context = {
-                "expression": bracket_contexts(expression),
-                "selected": selected, "ready": ready, "light": light, "heavy": heavy,
-                "fork": fork, "draft": draft, "partition": partition, "isFormat": is_format,
+                "expression": bracket_contexts(expr), "selected": selected, "ready": ready,
+                "light": light, "heavy": heavy, "fork": fork, "draft": draft, "partition": partition, "isFormat": is_format,
             }
             with self.subTest(job=name, ready=ready, light=bool(light), heavy=bool(heavy), fork=fork, partition=partition):
-                self.assertEqual(self.evaluate_routing(probe, context), expected)
+                self.assertEqual(self.evaluate_routing(self.EARLY_CHECK_PROBE, context), expected)
         self.assertEqual(self.jobs["format"]["needs"], "runner-select")
         self.assertEqual(self.jobs["fast-tests"]["needs"], ["runner-select", "flake-quarantine"])
         self.assertEqual(self.jobs["fast-server-tests"]["needs"], ["runner-select", "server-test-producer", "flake-quarantine"])
