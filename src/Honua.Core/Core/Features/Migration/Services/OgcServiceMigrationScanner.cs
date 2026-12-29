@@ -501,6 +501,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                     Kind = "tile-matrix-set",
                     Name = identifier,
                     DependencyType = "WMTS TileMatrixSet",
+                    Metadata = BuildWmtsTileMatrixSetMetadata(element),
                     Compatibility = MigrationInventoryHelpers.Partial(
                         "WMTS tile matrix set metadata was captured for manual service migration planning.",
                         [],
@@ -990,6 +991,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Select(style =>
             {
                 var styleName = ChildValue(style, "Identifier") ?? "default";
+                var isDefault = IsXmlBooleanTrue(AttributeValue(style, "isDefault"));
                 return new MigrationInventoryStyle
                 {
                     Id = $"style:{ToStableId(layerId)}:{ToStableId(styleName)}",
@@ -998,7 +1000,9 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                     Name = styleName,
                     Format = "WMTS",
                     ResourceIds = [resourceId],
-                    Metadata = BuildOptionalMetadata(("title", ChildValue(style, "Title"))),
+                    Metadata = BuildOptionalMetadata(
+                        ("title", ChildValue(style, "Title")),
+                        (OgcWmtsMigrationPlanner.StyleIsDefaultMetadataKey, isDefault ? "true" : null)),
                     Compatibility = MigrationInventoryHelpers.Partial(
                         "WMTS style metadata was captured for manual tile-service migration planning.",
                         [],

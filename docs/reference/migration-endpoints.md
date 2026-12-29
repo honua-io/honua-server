@@ -148,7 +148,7 @@ Scans a WMTS endpoint, translates its migration plan, and exports eligible XYZ/T
   - `MaxAutomatedZoomLevel = 6` (zooms above `6` are reclassified as manual review with `OGC_WMTS_TILE_CACHE_ZOOM_THRESHOLD_EXCEEDED`).
   - `MaxAutomatedTileCount = 1024`.
   - `MaxTileBytes = 4 MiB` (`4 * 1024 * 1024` bytes) per fetched tile response.
-  - Defaults when omitted: `tileFormat = "image/png"`, `styleIdentifier = "default"`, `requestTimeoutSeconds = 30`.
+  - Defaults when omitted: `tileFormat = "image/png"`, `styleIdentifier` uses the layer's advertised default WMTS style (falling back to `"default"`), `requestTimeoutSeconds = 30`.
 
 ### Request (`OgcTileCacheExportApiRequest`)
 
@@ -159,7 +159,7 @@ Scans a WMTS endpoint, translates its migration plan, and exports eligible XYZ/T
 | `layerIdentifiers` | string[] | No | Optional filter of WMTS layer identifiers. |
 | `tileMatrixSetIdentifiers` | string[] | No | Optional filter of tile matrix set identifiers. |
 | `tileFormat` | string | No | Defaults to `"image/png"`. |
-| `styleIdentifier` | string | No | Defaults to `"default"`. |
+| `styleIdentifier` | string | No | Defaults to the layer's advertised default WMTS style, or `"default"` when none is advertised. |
 | `minZoom` | int | No | Defaults to `0`. Must be `>= 0` and `<= maxZoom`. |
 | `maxZoom` | int | No | Defaults to `2`. Must be `>= 0` and `>= minZoom`. |
 | `window` | object | No | Optional tile index window `{ minColumn, maxColumn, minRow, maxRow }`. |
