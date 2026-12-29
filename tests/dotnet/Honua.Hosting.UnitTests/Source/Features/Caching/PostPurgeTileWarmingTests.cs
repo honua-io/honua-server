@@ -209,10 +209,10 @@ public sealed class PostPurgeTileWarmingTests
         tracker.Record(new HotTileObservation("/tiles/4/2/1/1.mvt", new SharedCacheSubject("parcels", "4"), ["layer:4"]));
         tracker.Record(new HotTileObservation("/tiles/9/2/1/1.mvt", new SharedCacheSubject("other", "9"), ["layer:9"]));
 
-        var warmedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var warmSignals = new SemaphoreSlim(0);
         var requester = new RecordingWarmRequester(_ =>
         {
-            warmedSignal.TrySetResult();
+            warmSignals.Release();
             return TileWarmOutcome.Warmed;
         });
         using var service = new PostPurgeTileWarmingService(
@@ -221,12 +221,44 @@ public sealed class PostPurgeTileWarmingTests
             new PostPurgeTileWarmingDependencies { Options = options, TimeProvider = clock });
 
         service.NotifyPurgeSubmitted([$"{CdnCacheTags.InvalidationPrefix}layer:4"]);
-        await warmedSignal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        (await warmSignals.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
+        await WaitForCompletedRunsAsync(service, expectedRuns: 1);
+
+        requester.RequestedUris.Select(static uri => uri.AbsolutePath).Should().Equal("/tiles/4/2/1/1.mvt");
+
         // Second purge inside the cooldown window must not dispatch a duplicate warm run.
         service.NotifyPurgeSubmitted([$"{CdnCacheTags.InvalidationPrefix}layer:4"]);
         await Task.Delay(50);
 
-        requester.RequestedUris.Should().ContainSingle(uri => uri.AbsolutePath == "/tiles/4/2/1/1.mvt");
+        service.GetStatus().TotalRuns.Should().Be(1);
+        requester.RequestedUris.Select(static uri => uri.AbsolutePath).Should().Equal("/tiles/4/2/1/1.mvt");
+
+        clock.Advance(TimeSpan.FromSeconds(61));
+        service.NotifyPurgeSubmitted([$"{CdnCacheTags.InvalidationPrefix}layer:4"]);
+        (await warmSignals.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
+        await WaitForCompletedRunsAsync(service, expectedRuns: 2);
+
+        service.GetStatus().TotalRuns.Should().Be(2);
+        requester.RequestedUris.Select(static uri => uri.AbsolutePath)
+            .Should().Equal("/tiles/4/2/1/1.mvt", "/tiles/4/2/1/1.mvt");
+    }
+
+    private static async Task WaitForCompletedRunsAsync(PostPurgeTileWarmingService service, long expectedRuns)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            var status = service.GetStatus();
+            if (status.TotalRuns >= expectedRuns && !status.IsRunning)
+            {
+                return;
+            }
+
+            await Task.Delay(10);
+        }
+
+        service.GetStatus().TotalRuns.Should().BeGreaterThanOrEqualTo(expectedRuns);
+        service.GetStatus().IsRunning.Should().BeFalse();
     }
 
     private static DefaultHttpContext CreateTileContext(string path)
