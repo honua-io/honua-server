@@ -1232,7 +1232,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
 
             var attributesColumn = QuoteIdentifier(_attributesColumn);
             var key = EscapeSqlLiteral(field.Value.Name);
-            return $"{attributesColumn} -> '{key}'";
+            return $"({attributesColumn} -> '{key}')";
         }
 
         throw new NotSupportedException($"Unsupported array expression: {expression.GetType()}");
