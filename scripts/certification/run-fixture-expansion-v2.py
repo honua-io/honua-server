@@ -42,6 +42,15 @@ class CandidateTarget:
     cut_at: str
 
 
+def _parse_iso_timestamp(value: Any, field_name: str) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty ISO-8601 timestamp")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError(f"{field_name} must include a timezone offset or Z")
+    return parsed
+
+
 def validate_candidate(target: CandidateTarget) -> dict[str, str]:
     if not target.base_url.startswith(("http://", "https://")):
         raise ValueError("base_url must start with http:// or https://")
@@ -49,9 +58,7 @@ def validate_candidate(target: CandidateTarget) -> dict[str, str]:
         raise ValueError("source_sha must be a 40-character lowercase hex SHA")
     if not DIGEST_RE.fullmatch(target.image_digest):
         raise ValueError("image_digest must be a sha256:<64-hex> digest")
-    parsed = datetime.fromisoformat(target.cut_at.replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        raise ValueError("cut_at must include a timezone offset or Z")
+    _parse_iso_timestamp(target.cut_at, "cut_at")
     return {
         "baseUrl": target.base_url.rstrip("/"),
         "sourceSha": target.source_sha,
@@ -121,6 +128,7 @@ def _verify_receipt_identity(receipt: dict[str, Any], expected: dict[str, Any]) 
     candidate = receipt.get("candidate")
     if not isinstance(candidate, dict):
         return ["receipt.candidate must be an object"]
+    cut_at_dt: datetime | None = None
     try:
         validate_candidate(CandidateTarget(
             base_url=str(candidate.get("baseUrl", "")),
@@ -128,12 +136,22 @@ def _verify_receipt_identity(receipt: dict[str, Any], expected: dict[str, Any]) 
             image_digest=str(candidate.get("imageDigest", "")),
             cut_at=str(candidate.get("cutAt", "")),
         ))
+        cut_at_dt = _parse_iso_timestamp(candidate.get("cutAt"), "candidate.cutAt")
     except ValueError as exc:
         problems.append(f"invalid candidate identity: {exc}")
     if expected.get("source_sha") and candidate.get("sourceSha") != expected["source_sha"]:
         problems.append("candidate.sourceSha mismatch")
     if expected.get("image_digest") and candidate.get("imageDigest") != expected["image_digest"]:
         problems.append("candidate.imageDigest mismatch")
+    if expected.get("cut_at") and candidate.get("cutAt") != expected["cut_at"]:
+        problems.append("candidate.cutAt mismatch")
+    try:
+        generated_at_dt = _parse_iso_timestamp(receipt.get("generatedAt"), "generatedAt")
+    except ValueError as exc:
+        problems.append(f"invalid receipt.generatedAt: {exc}")
+        return problems
+    if cut_at_dt is not None and generated_at_dt < cut_at_dt:
+        problems.append("receipt.generatedAt precedes candidate.cutAt")
     return problems
 
 
@@ -147,16 +165,49 @@ def _count_passing(results: list[Any]) -> int:
     return sum(1 for row in results if isinstance(row, dict) and row.get("status") == "pass")
 
 
-def _verify_receipt_results(receipt: dict[str, Any]) -> list[str]:
+def _inspect_result_rows(results: list[Any], manifest_cases: dict[str, str]) -> tuple[list[str], list[str]]:
+    problems: list[str] = []
+    seen_ids: set[str] = set()
+    observed_families: set[str] = set()
+    for index, row in enumerate(results):
+        if not isinstance(row, dict):
+            problems.append(f"receipt.results[{index}] must be an object")
+            continue
+        case_id = row.get("id")
+        if not isinstance(case_id, str) or case_id not in manifest_cases:
+            problems.append(f"receipt.results[{index}] has unknown case id {case_id!r}")
+            continue
+        if case_id in seen_ids:
+            problems.append(f"receipt.results contains duplicate case id {case_id}")
+            continue
+        seen_ids.add(case_id)
+        row_family = row.get("family")
+        if row_family != manifest_cases[case_id]:
+            problems.append(
+                f"receipt.results[{case_id}] family {row_family!r} does not match manifest family {manifest_cases[case_id]!r}"
+            )
+        if isinstance(row_family, str):
+            observed_families.add(row_family)
+    return problems, sorted(observed_families)
+
+
+def _verify_receipt_results(receipt: dict[str, Any], manifest: dict[str, Any]) -> list[str]:
     results = receipt.get("results")
     if not isinstance(results, list) or not results:
         return ["receipt.results must be a non-empty list"]
+    manifest_cases = {case["id"]: case["family"] for case in manifest["spec"]["cases"]}
+    problems, expected_families = _inspect_result_rows(results, manifest_cases)
     passed = _count_passing(results)
     failed = len(results) - passed
-    summary = receipt.get("summary") or {}
-    problems: list[str] = []
-    if (summary.get("total"), summary.get("passed"), summary.get("failed")) != (len(results), passed, failed):
-        problems.append("receipt.summary does not match results")
+    summary = receipt.get("summary")
+    if not isinstance(summary, dict):
+        problems.append("receipt.summary must be an object")
+    else:
+        counts = (summary.get("total"), summary.get("passed"), summary.get("failed"))
+        if any(isinstance(val, bool) for val in counts) or counts != (len(results), passed, failed):
+            problems.append("receipt.summary does not match results")
+        if summary.get("families") != expected_families:
+            problems.append("receipt.summary.families does not match results")
     if failed > 0:
         problems.append(f"receipt contains {failed} non-passing case(s)")
     return problems
@@ -174,6 +225,8 @@ def _verify_receipt_revisions(receipt: dict[str, Any], manifest: dict[str, Any])
     problems: list[str] = []
     if receipt.get("schema") != RECEIPT_SCHEMA:
         problems.append(f"receipt.schema must be {RECEIPT_SCHEMA}")
+    if receipt.get("manifestId") != manifest.get("manifestId"):
+        problems.append("receipt.manifestId does not match repo manifest")
     if receipt.get("specRevision") != manifest.get("specRevision"):
         problems.append("receipt.specRevision does not match repo manifest")
     base = receipt.get("baseFixture") or {}
@@ -194,7 +247,7 @@ def verify_receipt(receipt: dict[str, Any], root: Path, expected: dict[str, Any]
         *VERIFIER.verify(manifest, root),
         *_verify_receipt_revisions(receipt, manifest),
         *_verify_receipt_identity(receipt, opts),
-        *_verify_receipt_results(receipt),
+        *_verify_receipt_results(receipt, manifest),
     ]
     if opts.get("require_all_tranche2"):
         problems.extend(_verify_tranche2_completeness(receipt, manifest))
@@ -227,6 +280,7 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_cmd.add_argument("--receipt", type=Path, required=True)
     verify_cmd.add_argument("--expected-source-sha", default="")
     verify_cmd.add_argument("--expected-image-digest", default="")
+    verify_cmd.add_argument("--expected-cut-at", default="")
     verify_cmd.add_argument("--require-all-tranche2", action="store_true")
     verify_cmd.add_argument("--root", type=Path, default=None)
     return parser
@@ -264,6 +318,7 @@ def main(argv: list[str] | None = None) -> int:
         {
             "source_sha": args.expected_source_sha,
             "image_digest": args.expected_image_digest,
+            "cut_at": args.expected_cut_at,
             "require_all_tranche2": args.require_all_tranche2,
         },
     )
