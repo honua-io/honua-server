@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 
-namespace Honua.Server.Tests.Features.Protocols.OData;
+namespace Honua.Protocols.OData.UnitTests;
 
 public sealed partial class OData401Wave3RegressionTests
 {
