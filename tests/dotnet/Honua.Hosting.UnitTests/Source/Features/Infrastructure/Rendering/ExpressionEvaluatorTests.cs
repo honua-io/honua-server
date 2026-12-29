@@ -1129,4 +1129,14 @@ public class ExpressionEvaluatorTests
                 _noZoom)
             .Should().BeOfType<double>().Which.Should().Be(8.0);
     }
+
+    [UnitTest]
+    public void SupportedOperators_MatchesEvaluatedOperatorsAndExcludesUnsupportedColorFunctions()
+    {
+        ExpressionEvaluator.SupportedOperators.Should().Contain(
+            new[] { "get", "has", "zoom", "case", "match", "step", "interpolate", "literal", "+", "-", "*", "/" });
+        ExpressionEvaluator.SupportedOperators.Should().NotContain(new[] { "rgb", "rgba", "hsl", "let", "var" });
+        ExpressionEvaluator.SupportedInterpolationTypes.Should().BeEquivalentTo(
+            new[] { "linear", "exponential", "cubic-bezier" });
+    }
 }
