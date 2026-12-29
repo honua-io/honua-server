@@ -1,0 +1,139 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Net;
+using System.Text;
+using System.Xml.Linq;
+using FluentAssertions;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Honua.TestKit.Extensions;
+
+namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
+
+public sealed partial class Wfs20EndpointsTests
+{
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_MultiQueryXmlWithTwoTypesInFirstQuery_NextLinkAlignsFiltersAndSucceeds()
+    {
+        await using var fixture = await StartIsolatedApplicationAsync();
+        const string firstMarker = "MultiTypePagingFirst";
+        const string secondMarker = "MultiTypePagingSecond";
+        await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, firstMarker);
+        await fixture.InsertFeatureAsync(1, firstMarker);
+        await fixture.InsertFeatureAsync(2, secondMarker);
+
+        var requestBody = BuildMultiTypePagingXml(firstMarker, secondMarker);
+        using var requestContent = new StringContent(requestBody, Encoding.UTF8, "application/xml");
+        using var response = await fixture.Client.PostAsync("/wfs", requestContent);
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+
+        var nextHref = XDocument.Parse(content).Root?.Attributes()
+            .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "next", StringComparison.OrdinalIgnoreCase))?.Value
+            ?? throw new InvalidOperationException(content);
+
+        using var nextResponse = await fixture.Client.GetAsync(new Uri(nextHref).PathAndQuery);
+        var nextContent = await nextResponse.Content.ReadAsStringAsync();
+        nextResponse.StatusCode.Should().Be(HttpStatusCode.OK, nextContent);
+
+        XNamespace featureNamespace = WebAppFixture.TestWfsNamespaceUri;
+        var names = XDocument.Parse(nextContent).Descendants(featureNamespace + "name").Select(element => element.Value).ToArray();
+        names.Should().Contain(secondMarker).And.NotContain(firstMarker);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_Post_GetFeature_MultiQueryXml_DoesNotLeakQuery1SortOrSrsNameToQuery2()
+    {
+        await using var fixture = await StartIsolatedApplicationAsync();
+        RemoveCategoryFromLayer1(fixture);
+        await InsertPointFeatureAsync(fixture, WebAppFixture.TestLayerId, "MultiQuerySortA", "alpha");
+        await InsertPointFeatureAsync(fixture, 1, "MultiQuerySortB", null);
+
+        using var requestContent = new StringContent(BuildMultiQuerySortAndSrsXml(), Encoding.UTF8, "application/xml");
+        using var response = await fixture.Client.PostAsync("/wfs", requestContent);
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+
+        XNamespace featureNamespace = WebAppFixture.TestWfsNamespaceUri;
+        XNamespace gml = "http://www.opengis.net/gml/3.2";
+        var doc = XDocument.Parse(content);
+        var secondMember = doc.Descendants(featureNamespace + "Related_Test_Layer_1").Should().ContainSingle().Which;
+        var pointSrs = secondMember.Descendants(gml + "Point").Should().ContainSingle().Which.Attribute("srsName")?.Value;
+        pointSrs.Should().NotBeNullOrWhiteSpace();
+        pointSrs.Should().Contain("4326").And.NotContain("3857");
+    }
+
+    private static string BuildMultiTypePagingXml(string firstMarker, string secondMarker) => $$"""
+        <wfs:GetFeature service="WFS" version="2.0.0" count="2"
+            xmlns:wfs="http://www.opengis.net/wfs/2.0"
+            xmlns:fes="http://www.opengis.net/fes/2.0">
+          <wfs:Query typeNames="Test_Layer,Related_Test_Layer_1">
+            <wfs:PropertyName>name</wfs:PropertyName>
+            <fes:Filter><fes:PropertyIsEqualTo>
+              <fes:ValueReference>name</fes:ValueReference><fes:Literal>{{firstMarker}}</fes:Literal>
+            </fes:PropertyIsEqualTo></fes:Filter>
+          </wfs:Query>
+          <wfs:Query typeNames="Secondary_Related_Layer">
+            <wfs:PropertyName>name</wfs:PropertyName>
+            <fes:Filter><fes:PropertyIsEqualTo>
+              <fes:ValueReference>name</fes:ValueReference><fes:Literal>{{secondMarker}}</fes:Literal>
+            </fes:PropertyIsEqualTo></fes:Filter>
+          </wfs:Query>
+        </wfs:GetFeature>
+        """;
+
+    private static string BuildMultiQuerySortAndSrsXml() => """
+        <wfs:GetFeature service="WFS" version="2.0.0" count="10"
+            xmlns:wfs="http://www.opengis.net/wfs/2.0"
+            xmlns:fes="http://www.opengis.net/fes/2.0">
+          <wfs:Query typeNames="Test_Layer" srsName="urn:ogc:def:crs:EPSG::3857">
+            <fes:Filter><fes:PropertyIsEqualTo>
+              <fes:ValueReference>name</fes:ValueReference><fes:Literal>MultiQuerySortA</fes:Literal>
+            </fes:PropertyIsEqualTo></fes:Filter>
+            <fes:SortBy>
+              <fes:SortProperty><fes:ValueReference>category</fes:ValueReference></fes:SortProperty>
+            </fes:SortBy>
+          </wfs:Query>
+          <wfs:Query typeNames="Related_Test_Layer_1">
+            <fes:Filter><fes:PropertyIsEqualTo>
+              <fes:ValueReference>name</fes:ValueReference><fes:Literal>MultiQuerySortB</fes:Literal>
+            </fes:PropertyIsEqualTo></fes:Filter>
+          </wfs:Query>
+        </wfs:GetFeature>
+        """;
+
+    private static void RemoveCategoryFromLayer1(WebAppFixture fixture)
+    {
+        fixture.MutateV2Graph(graph => graph with
+        {
+            Resources = [.. graph.Resources.Select(resource =>
+                resource.Metadata.Id == "res-layer-1"
+                    ? resource with { SchemaFields = [.. resource.SchemaFields.Where(field => !field.Name.Equals("category", StringComparison.OrdinalIgnoreCase))] }
+                    : resource)],
+        });
+    }
+
+    private static async Task InsertPointFeatureAsync(WebAppFixture fixture, int layerId, string name, string? category)
+    {
+        await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO features (layer_id, geometry, attributes)
+            VALUES (@layerId, ST_SetSRID(ST_MakePoint(-122.4, 37.8), 4326),
+                    CASE WHEN @category IS NULL THEN jsonb_build_object('name', @name)
+                         ELSE jsonb_build_object('name', @name, 'category', @category) END);
+            """;
+        command.Parameters.AddWithValue("layerId", layerId);
+        command.Parameters.AddWithValue("name", name);
+        command.Parameters.AddWithValue("category", (object?)category ?? DBNull.Value);
+        await command.ExecuteNonQueryAsync();
+    }
+}

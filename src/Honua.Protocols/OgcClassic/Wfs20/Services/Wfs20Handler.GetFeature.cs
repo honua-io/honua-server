@@ -140,10 +140,10 @@ internal sealed partial class Wfs20Handler
                     OutputFormat = outputFormat,
                     MaxFeatures = maxFeatures,
                     Offset = offset,
-                    SortBy = sortBy,
+                    SortBy = hasXmlQueries ? null : sortBy,
                     Bbox = bbox,
                     ResourceId = resourceId,
-                    FallbackSrsName = srsName,
+                    FallbackSrsName = hasXmlQueries ? null : srsName,
                     NormalizedResultType = normalizedResultType,
                     IsHitsRequest = isHitsRequest
                 };
