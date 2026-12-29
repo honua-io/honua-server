@@ -25,6 +25,8 @@ public static partial class MigrationManifestTranslator
         var identityRemaps = new List<MigrationManifestIdentityRemap>();
         var manualReviewItems = new List<MigrationManifestReviewItem>();
         var unsupportedItems = new List<MigrationManifestReviewItem>();
+        var allocatedResourceNames = new HashSet<string>(StringComparer.Ordinal);
+        var allocatedStyleNames = new HashSet<string>(StringComparer.Ordinal);
         var sourceProtocol = GetSourceProtocol(inventory);
 
         var serviceIdentity = BuildServiceIdentity(inventory, targetServiceName, options?.ImportTarget);
@@ -45,7 +47,10 @@ public static partial class MigrationManifestTranslator
             }
 
             var action = IsPartial(resource.Compatibility.Level) ? "manual-review" : "publish";
-            var targetResourceName = NormalizeName(resource.Name, fallback: resource.Id);
+            var targetResourceName = AllocateUniqueName(
+                NormalizeName(resource.Name, fallback: resource.Id),
+                resource.Id,
+                allocatedResourceNames);
             var targetResourceId = BuildTargetId("resource", targetServiceName, targetResourceName);
             var identity = BuildResourceIdentity(
                 inventory,
@@ -123,7 +128,10 @@ public static partial class MigrationManifestTranslator
                 unsupportedItems);
 
             var action = IsCompatible(style.Compatibility.Level) ? "import" : "manual-review";
-            var targetStyleName = NormalizeName(style.Name, fallback: style.Id);
+            var targetStyleName = AllocateUniqueName(
+                NormalizeName(style.Name, fallback: style.Id),
+                style.Id,
+                allocatedStyleNames);
             var targetStyleId = BuildTargetId("style", targetServiceName, targetStyleName);
 
             styleActions.Add(new MigrationManifestStyleAction

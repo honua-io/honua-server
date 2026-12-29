@@ -1,6 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Import.Domain;
@@ -251,6 +254,49 @@ public static partial class MigrationManifestTranslator
     private static string ToCodePart(string value)
         => CodeUnsafeCharacters().Replace(value.Trim(), "_").Trim('_').ToUpperInvariant();
 
+    private const int MaxNormalizedNameLength = 64;
+
+    private static string AllocateUniqueName(string candidate, string sourceId, HashSet<string> allocated)
+    {
+        if (allocated.Add(candidate))
+        {
+            return candidate;
+        }
+
+        var hash = ComputeShortSourceHash(sourceId);
+        var disambiguated = AppendDisambiguator(candidate, hash);
+        if (allocated.Add(disambiguated))
+        {
+            return disambiguated;
+        }
+
+        for (var ordinal = 2; ; ordinal++)
+        {
+            var suffix = $"{hash}-{ordinal.ToString(CultureInfo.InvariantCulture)}";
+            var fallback = AppendDisambiguator(candidate, suffix);
+            if (allocated.Add(fallback))
+            {
+                return fallback;
+            }
+        }
+    }
+
+    private static string AppendDisambiguator(string candidate, string suffix)
+    {
+        var maxPrefixLength = Math.Max(1, MaxNormalizedNameLength - suffix.Length - 1);
+        var prefix = candidate.Length <= maxPrefixLength
+            ? candidate
+            : candidate[..maxPrefixLength].TrimEnd('-');
+        return string.IsNullOrEmpty(prefix) ? suffix : $"{prefix}-{suffix}";
+    }
+
+    private static string ComputeShortSourceHash(string sourceId)
+    {
+        Span<byte> digest = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(sourceId), digest);
+        return Convert.ToHexStringLower(digest[..4]);
+    }
+
     private static string NormalizeName(string value, string fallback)
     {
         var normalized = NameUnsafeCharacters()
@@ -260,7 +306,9 @@ public static partial class MigrationManifestTranslator
 
         return string.IsNullOrWhiteSpace(normalized)
             ? fallback
-            : normalized.Length <= 64 ? normalized : normalized[..64].TrimEnd('-');
+            : normalized.Length <= MaxNormalizedNameLength
+                ? normalized
+                : normalized[..MaxNormalizedNameLength].TrimEnd('-');
     }
 
     private static string[] Order(IEnumerable<string> values)
