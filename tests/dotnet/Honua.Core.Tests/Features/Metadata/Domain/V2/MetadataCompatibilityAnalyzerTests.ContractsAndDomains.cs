@@ -95,6 +95,42 @@ public sealed partial class MetadataCompatibilityAnalyzerTests
         removedReport.Findings.Should().ContainSingle(finding => finding.Code == MetadataCompatibilityCode.FieldDomainMismatch);
     }
 
+    [UnitTest]
+    public void Analyze_StorageLocatorChangedWithSecret_RedactsSecretAcrossFindingOutput()
+    {
+        const string sourceSecret = "super-secret-source-password";
+        const string targetSecret = "super-secret-target-password";
+        var baseSource = BuildGraph("dev", 41);
+        var source = Snapshot(baseSource with
+        {
+            StorageBindings = [baseSource.StorageBindings[0] with { Locator = $"Host=dev.db;Password={sourceSecret}" }],
+        });
+        var baseTarget = BuildGraph("staging", 7);
+        var target = Snapshot(baseTarget with
+        {
+            StorageBindings = [baseTarget.StorageBindings[0] with { Locator = $"Host=staging.db;Password={targetSecret}" }],
+        });
+
+        var report = MetadataCompatibilityAnalyzer.Analyze(
+            Package(Entry("res.parcels", MetadataSemanticArtifactKind.Resource)),
+            source,
+            target,
+            [],
+            GeneratedAt);
+
+        var finding = report.Findings.Should()
+            .ContainSingle(item => item.Code == MetadataCompatibilityCode.StorageLocatorChanged).Subject;
+        finding.Expected.Value.Should().Be("[redacted]");
+        finding.Actual.Value.Should().Be("[redacted]");
+        foreach (var text in new[] { finding.Message, finding.Expected.Value, finding.Actual.Value }
+            .Concat(finding.Expected.Details.Values)
+            .Concat(finding.Actual.Details.Values))
+        {
+            text.Should().NotContain(sourceSecret);
+            text.Should().NotContain(targetSecret);
+        }
+    }
+
     private static MetadataDataScriptEntry AddPolicyScript(string scriptId, string policyId)
         => new()
         {
