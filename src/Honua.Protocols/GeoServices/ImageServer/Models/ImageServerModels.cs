@@ -660,7 +660,6 @@ public sealed record ExportImageRequest
 public sealed class IdentifyRequest
 {
     [Required(ErrorMessage = "Geometry is required")]
-    [StringLength(1000, ErrorMessage = "Geometry is too long")]
     public required string Geometry { get; init; }
 
     [StringLength(50, ErrorMessage = "GeometryType is too long")]

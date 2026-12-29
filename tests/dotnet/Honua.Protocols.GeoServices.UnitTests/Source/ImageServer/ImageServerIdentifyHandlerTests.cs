@@ -23,7 +23,7 @@ using NSubstitute;
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 
 [Protocol(TestProtocols.ImageServer)]
-public class ImageServerIdentifyHandlerTests
+public partial class ImageServerIdentifyHandlerTests
 {
     private readonly TestMetadataV2GraphProvider _graphProvider = ImageServerTestFixtures.BuildGraphWithLayer(1);
     private readonly IRasterStore _rasterStore = Substitute.For<IRasterStore>();
