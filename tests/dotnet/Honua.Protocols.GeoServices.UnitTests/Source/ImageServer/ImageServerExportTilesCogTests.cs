@@ -210,20 +210,171 @@ public sealed class ImageServerExportTilesCogTests
     [Operation(Operations.Export)]
     public async Task ProduceAsync_CogOnlyLayer_PackagesCogTiles()
     {
+        var producer = CreateProducer();
+        var plan = await CreateDurablePlanAsync("Newest", null);
+
+        await using var output = new MemoryStream();
+        await producer.ProduceAsync(plan, output, CancellationToken.None);
+
+        output.Length.Should().BeGreaterThan(0);
+        await _tileResolver.Received().GetTileForLayerAsync(
+            new CogLayerTileRequest { LayerId = 1, Level = 0, Row = 0, Col = 0, Format = RasterFormat.PNG }, Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Export)]
+    [InlineData("{not-json", StatusCodes.Status400BadRequest)]
+    [InlineData("""{"mosaicMethod":"esriMosaicLockRaster"}""", StatusCodes.Status400BadRequest)]
+    [InlineData("""{"mosaicMethod":"esriMosaicCenter"}""", StatusCodes.Status501NotImplemented)]
+    [InlineData("""{"mosaicOperation":"MT_BLEND"}""", StatusCodes.Status501NotImplemented)]
+    public async Task ExportTilesAsync_NonCogInvalidOrUnsupportedMosaicRule_RejectsSyncAndDurable(string mosaicRule, int expectedStatus)
+    {
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(Array.Empty<CogRegistration>());
+        var jobService = Substitute.For<ITileExportJobService>();
+        var handler = new ImageServerExportTilesHandler(
+            _graphProvider, _rasterStore, NullLogger<ImageServerExportTilesHandler>.Instance, _storage, jobService);
+
+        var syncContext = CreateContext();
+        var syncValues = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["format"] = "png",
+            ["levels"] = "0",
+            ["exportExtent"] = "-180,-85,180,85",
+            ["mosaicRule"] = mosaicRule,
+        };
+        var syncResult = await handler.ExportTilesAsync(syncContext, 1, syncValues, CancellationToken.None);
+        await AssertGeoServicesErrorAsync(syncContext, syncResult, expectedStatus);
+
+        var durableContext = CreateContext();
+        var durableValues = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["storageFormatType"] = "esriMapCacheStorageModeCompactV2",
+            ["format"] = "png",
+            ["levels"] = "0,1",
+            ["exportExtent"] = "-180,-85,180,85",
+            ["mosaicRule"] = mosaicRule,
+        };
+        var durableResult = await handler.ExportTilesAsync(durableContext, 1, durableValues, CancellationToken.None);
+        await AssertGeoServicesErrorAsync(durableContext, durableResult, expectedStatus);
+        await jobService.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default, default, default!, default);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ExportTilesAsync_NonCogLockRaster_ExportsOnlyLockedRasterAndDropsTimeFilter()
+    {
+        ConfigureNonCogLockedRasters();
+        ConfigureArchiveUpload(_ => { });
+        var handler = new ImageServerExportTilesHandler(
+            _graphProvider, _rasterStore, NullLogger<ImageServerExportTilesHandler>.Instance, _storage);
+
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["format"] = "png",
+            ["levels"] = "0",
+            ["exportExtent"] = "-180,-85,180,85",
+            ["time"] = "1700000000000",
+            ["mosaicRule"] = """{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[101]}""",
+        };
+
+        var result = await handler.ExportTilesAsync(CreateContext(), 1, values, CancellationToken.None);
+
+        result.Should().BeOfType<JsonHttpResult<ImageServerExportTilesResponse>>().Which.Value!.TileCount.Should().Be(1);
+        await _rasterStore.Received().QueryRastersAsync(
+            1,
+            Arg.Is<RasterSelectionQuery>(q => q.Timestamp == null && q.TimeStart == null),
+            Arg.Any<CancellationToken>());
+        await _rasterStore.Received().GetImageTileAsync(1, 101, 0, 0, 0, RasterFormat.PNG, Arg.Any<CancellationToken>());
+        await _rasterStore.DidNotReceiveWithAnyArgs().GetMosaicImageTileAsync(default, default!, default, default, default, default, default, default);
+        await _rasterStore.DidNotReceiveWithAnyArgs().GetMosaicImageTileAsync(default, default);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ProduceAsync_NonCogLockRaster_ExportsOnlyLockedRasterAndDropsTimeFilter()
+    {
+        ConfigureNonCogLockedRasters();
+        var producer = CreateProducer();
+        var plan = await CreateDurablePlanAsync("""{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[101]}""", "1700000000000");
+
+        await using var output = new MemoryStream();
+        await producer.ProduceAsync(plan, output, CancellationToken.None);
+
+        output.Length.Should().BeGreaterThan(0);
+        await _rasterStore.Received().QueryRastersAsync(
+            1,
+            Arg.Is<RasterSelectionQuery>(q => q.Timestamp == null && q.TimeStart == null),
+            Arg.Any<CancellationToken>());
+        await _rasterStore.Received().GetImageTileAsync(1, 101, 0, 0, 0, RasterFormat.PNG, Arg.Any<CancellationToken>());
+        await _rasterStore.DidNotReceiveWithAnyArgs().GetMosaicImageTileAsync(default, default!, default, default, default, default, default, default);
+        await _rasterStore.DidNotReceiveWithAnyArgs().GetMosaicImageTileAsync(default, default);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ProduceAsync_NonCogMultiLockRaster_PreservesLockOrder()
+    {
+        ConfigureNonCogLockedRasters();
+        _rasterStore.GetMosaicImageTileAsync(Arg.Any<RasterMosaicTileRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new RasterResult { Data = TinyPng, ContentType = "image/png", Width = 1, Height = 1 });
+        var producer = CreateProducer();
+        var plan = await CreateDurablePlanAsync("""{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[102,101]}""", null);
+
+        await using var output = new MemoryStream();
+        await producer.ProduceAsync(plan, output, CancellationToken.None);
+
+        await _rasterStore.Received().GetMosaicImageTileAsync(
+            Arg.Is<RasterMosaicTileRequest>(req =>
+                req.LayerId == 1
+                && req.RasterIds.SequenceEqual(new long[] { 102, 101 })
+                && req.Ordering == RasterMosaicOrdering.LockOrder),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Export)]
+    [InlineData("{not-json", typeof(ArgumentException))]
+    [InlineData("""{"mosaicMethod":"esriMosaicCenter"}""", typeof(NotSupportedException))]
+    public async Task ProduceAsync_NonCogInvalidOrUnsupportedMosaicRule_Throws(string mosaicRule, Type exceptionType)
+    {
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(Array.Empty<CogRegistration>());
+        var producer = CreateProducer();
+        var plan = await CreateDurablePlanAsync(mosaicRule, null);
+
+        await using var output = new MemoryStream();
+        var act = async () => await producer.ProduceAsync(plan, output, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<Exception>()).Which.Should().BeOfType(exceptionType);
+    }
+
+    private void ConfigureNonCogLockedRasters()
+    {
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(Array.Empty<CogRegistration>());
+        _rasterStore.QueryRastersAsync(1, Arg.Any<RasterSelectionQuery>(), Arg.Any<CancellationToken>())
+            .Returns([StoredRaster(101), StoredRaster(102)]);
+        _rasterStore.GetImageTileAsync(1, 101, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), RasterFormat.PNG, Arg.Any<CancellationToken>())
+            .Returns(new RasterResult { Data = TinyPng, ContentType = "image/png", Width = 1, Height = 1 });
+    }
+
+    private ImageServerTileExportProducer CreateProducer()
+    {
         var services = new ServiceCollection()
             .AddSingleton<IMetadataV2GraphProvider>(_graphProvider)
             .AddSingleton(_rasterStore)
             .AddSingleton(_cogStore)
             .AddSingleton(_tileResolver)
             .BuildServiceProvider();
+        return new ImageServerTileExportProducer(services.GetRequiredService<IServiceScopeFactory>());
+    }
 
-        var producer = new ImageServerTileExportProducer(services.GetRequiredService<IServiceScopeFactory>());
+    private async Task<TileExportJobPlan> CreateDurablePlanAsync(string mosaicRule, string? timeSelection)
+    {
         var snapshot = await _graphProvider.GetCurrentAsync(CancellationToken.None);
-        var plan = new TileExportJobPlan
+        return new TileExportJobPlan
         {
             SourceKind = TileExportSourceKind.Raster,
             ResourceId = "1",
-            Source = new TileExportRasterSourceDescriptor(snapshot.Revision, "1", "Newest", null, "fp"),
+            Source = new TileExportRasterSourceDescriptor(snapshot.Revision, "1", mosaicRule, timeSelection, "fp"),
             ZoomLevels = [0, 1],
             West = -180,
             South = -85,
@@ -235,14 +386,13 @@ public sealed class ImageServerExportTilesCogTests
             MaxArtifactBytes = 1024 * 1024,
             RetentionSeconds = 3600,
         };
-
-        await using var output = new MemoryStream();
-        await producer.ProduceAsync(plan, output, CancellationToken.None);
-
-        output.Length.Should().BeGreaterThan(0);
-        await _tileResolver.Received().GetTileForLayerAsync(
-            new CogLayerTileRequest { LayerId = 1, Level = 0, Row = 0, Col = 0, Format = RasterFormat.PNG }, Arg.Any<CancellationToken>());
     }
+
+    private static RasterInfo StoredRaster(long id) => new()
+    {
+        Id = id, LayerId = 1, Name = $"raster-{id}", Width = 256, Height = 256,
+        BandCount = 3, PixelType = "8BUI", Srid = 3857, Extent = CogExtent, CreatedAt = DateTimeOffset.UnixEpoch,
+    };
 
     private DefaultHttpContext CreateContext(Action<IServiceCollection>? configure = null)
     {
