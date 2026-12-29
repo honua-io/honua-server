@@ -518,7 +518,7 @@ internal static partial class Wfs20DispatcherEndpoint
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.DescribeFeatureTypeRequestFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process DescribeFeatureType request");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process DescribeFeatureType request");
         }
     }
 
@@ -773,7 +773,7 @@ internal static partial class Wfs20DispatcherEndpoint
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.ListStoredQueriesRequestFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process ListStoredQueries request");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process ListStoredQueries request");
         }
     }
 
@@ -814,7 +814,7 @@ internal static partial class Wfs20DispatcherEndpoint
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.DescribeStoredQueriesRequestFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process DescribeStoredQueries request");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process DescribeStoredQueries request");
         }
     }
 
@@ -860,7 +860,7 @@ internal static partial class Wfs20DispatcherEndpoint
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.WfsRequestFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process CreateStoredQuery request");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process CreateStoredQuery request");
         }
     }
 
@@ -912,7 +912,7 @@ internal static partial class Wfs20DispatcherEndpoint
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.WfsRequestFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process DropStoredQuery request");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process DropStoredQuery request");
         }
     }
 
