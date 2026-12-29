@@ -18,7 +18,8 @@ internal static class Wfs20Utilities
 
     public const string ServiceType = "WFS";
 
-    public const string CurrentUpdateSequence = "20260829";
+    public static string FormatUpdateSequence(long revision) =>
+        revision.ToString(CultureInfo.InvariantCulture);
 
     public static readonly ImmutableArray<string> Crs84Identifiers =
     [

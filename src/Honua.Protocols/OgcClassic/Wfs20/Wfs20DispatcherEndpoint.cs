@@ -437,27 +437,9 @@ internal static partial class Wfs20DispatcherEndpoint
         }
 
         var updateSequence = parameters.Get(Wfs20Utilities.ParameterNames.UpdateSequence);
-        var updateSequenceComparison = Wfs20Utilities.CompareUpdateSequence(updateSequence, Wfs20Utilities.CurrentUpdateSequence);
-        if (updateSequenceComparison == 0)
-        {
-            return Wfs20ErrorResults.CreateBadRequest(
-                context,
-                "CurrentUpdateSequence",
-                $"UPDATESEQUENCE '{updateSequence}' is current.",
-                "updateSequence");
-        }
-
-        if (updateSequenceComparison > 0)
-        {
-            return Wfs20ErrorResults.CreateBadRequest(
-                context,
-                "InvalidUpdateSequence",
-                $"UPDATESEQUENCE '{updateSequence}' is newer than the current capabilities document.",
-                "updateSequence");
-        }
-
         return await handler.HandleGetCapabilitiesResultAsync(
-            context, requestedSections, baseUrl).ConfigureAwait(false);
+            context,
+            new WfsCapabilitiesRequest(requestedSections, baseUrl, updateSequence)).ConfigureAwait(false);
     }
 
     private static async Task<IResult> HandleDescribeFeatureType(

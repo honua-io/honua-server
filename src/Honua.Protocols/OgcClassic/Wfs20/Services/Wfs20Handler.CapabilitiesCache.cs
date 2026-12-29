@@ -11,6 +11,11 @@ using Microsoft.AspNetCore.Http;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
+internal readonly record struct WfsCapabilitiesRequest(
+    IReadOnlySet<string>? RequestedSections,
+    string BaseUrl,
+    string? UpdateSequence);
+
 internal sealed partial class Wfs20Handler
 {
     private enum FeatureTypeAccessMode
@@ -49,8 +54,7 @@ internal sealed partial class Wfs20Handler
 
     public async Task<IResult> HandleGetCapabilitiesResultAsync(
         HttpContext context,
-        IReadOnlySet<string>? requestedSections,
-        string baseUrl)
+        WfsCapabilitiesRequest request)
     {
         using var activity = HonuaTelemetry.ActivitySource.StartActivity(
             "wfs20.get_capabilities", ActivityKind.Internal);
@@ -60,7 +64,7 @@ internal sealed partial class Wfs20Handler
 
         try
         {
-            var result = await ResolveCachedCapabilitiesResultAsync(context, requestedSections, baseUrl)
+            var result = await ResolveCachedCapabilitiesResultAsync(context, request)
                 .ConfigureAwait(false);
             Wfs20Log.GetCapabilitiesReturned(_logger);
             return result;
@@ -75,11 +79,16 @@ internal sealed partial class Wfs20Handler
 
     private async Task<IResult> ResolveCachedCapabilitiesResultAsync(
         HttpContext context,
-        IReadOnlySet<string>? requestedSections,
-        string baseUrl)
+        WfsCapabilitiesRequest request)
     {
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         var snapshot = await _metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var currentUpdateSequence = Wfs20Utilities.FormatUpdateSequence(snapshot.Revision);
+        if (ValidateUpdateSequence(context, request.UpdateSequence, currentUpdateSequence) is { } updateSequenceError)
+        {
+            return updateSequenceError;
+        }
+
         var featureTypes = await WithoutRefusedTypesAsync(context, SelectAdvertisedFeatureTypes(
             await GetPublishedFeatureTypesFromSnapshotAsync(
                 context,
@@ -88,9 +97,9 @@ internal sealed partial class Wfs20Handler
         var cacheKey = BuildWfsCapabilitiesCacheKey(
             new WfsCapabilitiesCacheRequest
             {
-                SnapshotEtag = snapshot.Etag,
-                BaseUrl = baseUrl,
-                SectionsMask = ComputeWfsSectionsMask(requestedSections)
+                SnapshotEtag = $"{currentUpdateSequence}:{snapshot.Etag}",
+                BaseUrl = request.BaseUrl,
+                SectionsMask = ComputeWfsSectionsMask(request.RequestedSections)
             },
             featureTypes);
         return await CapabilitiesDocumentCacheHelper.GetOrBuildAsync(context, cacheKey, async () =>
@@ -98,12 +107,39 @@ internal sealed partial class Wfs20Handler
             var model = await BuildCapabilitiesModelAsync(context, new WfsCapabilitiesBuildInput
             {
                 Snapshot = snapshot,
-                RequestedSections = requestedSections,
-                BaseUrl = baseUrl,
+                RequestedSections = request.RequestedSections,
+                BaseUrl = request.BaseUrl,
                 FeatureTypes = featureTypes
             }, cancellationToken).ConfigureAwait(false);
             return Wfs20DispatcherEndpoint.BuildCapabilitiesResult(model);
         }).ConfigureAwait(false);
+    }
+
+    private static IResult? ValidateUpdateSequence(
+        HttpContext context,
+        string? requestedUpdateSequence,
+        string currentUpdateSequence)
+    {
+        var comparison = Wfs20Utilities.CompareUpdateSequence(requestedUpdateSequence, currentUpdateSequence);
+        if (comparison == 0)
+        {
+            return Wfs20ErrorResults.CreateBadRequest(
+                context,
+                "CurrentUpdateSequence",
+                $"UPDATESEQUENCE '{requestedUpdateSequence}' is current.",
+                "updateSequence");
+        }
+
+        if (comparison > 0)
+        {
+            return Wfs20ErrorResults.CreateBadRequest(
+                context,
+                "InvalidUpdateSequence",
+                $"UPDATESEQUENCE '{requestedUpdateSequence}' is newer than the current capabilities document.",
+                "updateSequence");
+        }
+
+        return null;
     }
 
     private static int ComputeWfsSectionsMask(IReadOnlySet<string>? requestedSections)
