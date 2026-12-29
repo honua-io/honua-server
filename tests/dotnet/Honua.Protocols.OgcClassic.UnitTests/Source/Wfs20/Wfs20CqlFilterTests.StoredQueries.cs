@@ -28,7 +28,6 @@ public sealed partial class Wfs20CqlFilterTests
         capturedQuery.Should().NotBeNull();
         capturedQuery!.Value.SqlFilter!.Sql.Should().Be("population > 100");
         capturedQuery.Value.ObjectIds!.Value.Should().Equal(1L);
-        WfsCqlFilterHelper.Current.Should().BeNull();
     }
 
     [UnitTheory]
@@ -48,7 +47,6 @@ public sealed partial class Wfs20CqlFilterTests
         status.Should().Be(StatusCodes.Status400BadRequest, body);
         body.Should().Contain("InvalidParameterValue").And.Contain("cql_filter");
         capturedQuery.Should().BeNull();
-        WfsCqlFilterHelper.Current.Should().BeNull();
     }
 
     [UnitTest]

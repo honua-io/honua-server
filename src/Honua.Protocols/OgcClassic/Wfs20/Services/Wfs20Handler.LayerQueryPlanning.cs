@@ -24,8 +24,12 @@ internal sealed partial class Wfs20Handler
         public string? ResourceId { get; init; }
         public string? SrsName { get; init; }
         public string? WfsVersion { get; init; }
+        public WfsRequestFilters RequestFilters { get; init; }
 
-        public WfsFeatureQueryRequest ForType(WfsFeatureTypeDescriptor featureType, ResourceIdMatchingMode mode)
+        public WfsFeatureQueryRequest ForType(
+            WfsFeatureTypeDescriptor featureType,
+            ResourceIdMatchingMode mode,
+            string? cqlFilter)
             => new()
             {
                 Descriptor = featureType,
@@ -36,6 +40,9 @@ internal sealed partial class Wfs20Handler
                 ResourceId = ResourceId,
                 SrsName = SrsName,
                 WfsVersion = WfsVersion,
+                CqlFilter = cqlFilter,
+                ViewParams = RequestFilters.ViewParams,
+                ViewParamsError = RequestFilters.ViewParamsError,
                 ResourceIdMode = mode
             };
     }
@@ -55,7 +62,8 @@ internal sealed partial class Wfs20Handler
         LayerQueryRequest request,
         CancellationToken cancellationToken)
     {
-        var perTypeCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(WfsCqlFilterHelper.Current, request.Filter, featureTypes.Count);
+        var perTypeCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(
+            request.RequestFilters.CqlFilter, request.Filter, featureTypes.Count);
         var canReadFirstPage = CanReadExactFirstPage(featureTypes.Count, request.Page);
 
         // A qualified RESOURCEID only constrains its own type in a multi-type request.
@@ -66,8 +74,8 @@ internal sealed partial class Wfs20Handler
         var perTypeResults = await RequestFanOut.SelectAsync(indexedFeatureTypes, async (entry, typeCancellation) =>
         {
             var (featureType, index) = entry;
-            using var typeCqlScope = WfsCqlFilterHelper.BeginScope(perTypeCqlFilters?[index]);
-            var builtQuery = await BuildFeatureQueryWithProjectionAsync(request.ForType(featureType, mode), typeCancellation)
+            var builtQuery = await BuildFeatureQueryWithProjectionAsync(
+                request.ForType(featureType, mode, perTypeCqlFilters?[index]), typeCancellation)
                 .ConfigureAwait(false);
             var reader = request.ResolvedReader ??
                 await ResolveQueryReaderAsync(featureType, typeCancellation, request.Registration).ConfigureAwait(false);

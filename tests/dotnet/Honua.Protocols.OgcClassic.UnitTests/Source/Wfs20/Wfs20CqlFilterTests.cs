@@ -351,8 +351,12 @@ public sealed partial class Wfs20CqlFilterTests
         context.Request.Scheme = "https";
         context.Request.Host = new HostString("example.test");
         context.Request.Path = "/wfs";
+        if (cqlFilter is not null)
+        {
+            context.Request.QueryString = new QueryString("?CQL_FILTER=" + Uri.EscapeDataString(cqlFilter));
+        }
+
         context.Response.Body = new MemoryStream();
-        WfsCqlFilterHelper.SetRequestCqlFilter(context, cqlFilter);
         return context;
     }
 

@@ -9,53 +9,25 @@ using WfsQueryException = Honua.Protocols.Ogc.Classic.Wfs20.Services.Wfs20Handle
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
+internal readonly record struct WfsRequestFilters(
+    string? CqlFilter = null,
+    string? ViewParams = null,
+    string? ViewParamsError = null);
+
 internal static class WfsCqlFilterHelper
 {
-    private const string HttpContextItemKey = "Honua.Wfs.CqlFilter";
     private const string ViewParamsQueryKey = "viewparams";
-    private static readonly AsyncLocal<string?> CurrentCqlFilter = new();
-    private static readonly AsyncLocal<string?> CurrentViewParamsValue = new();
-    private static readonly AsyncLocal<string?> CurrentViewParamsErrorValue = new();
-    private static readonly AsyncLocal<string?> PendingViewParamsValue = new();
-    private static readonly AsyncLocal<string?> PendingViewParamsErrorValue = new();
-    private static readonly AsyncLocal<bool> HasPendingViewParams = new();
 
-    internal static void SetRequestCqlFilter(HttpContext context, string? cqlFilter)
+    internal static WfsRequestFilters ReadRequestFilters(HttpContext? context)
     {
-        if (!string.IsNullOrWhiteSpace(cqlFilter))
+        if (context is null)
         {
-            context.Items[HttpContextItemKey] = cqlFilter;
-        }
-        else
-        {
-            context.Items.Remove(HttpContextItemKey);
-        }
-    }
-
-    internal static string? GetRequestCqlFilter(HttpContext context)
-    {
-        string? cqlFilter = null;
-        if (context.Items.TryGetValue(HttpContextItemKey, out var value) && value is string stored)
-        {
-            cqlFilter = stored;
-        }
-        else
-        {
-            foreach (var pair in context.Request.Query)
-            {
-                if (string.Equals(pair.Key, Wfs20Utilities.ParameterNames.CqlFilter, StringComparison.OrdinalIgnoreCase))
-                {
-                    cqlFilter = pair.Value.FirstOrDefault();
-                    break;
-                }
-            }
+            return default;
         }
 
+        var cqlFilter = ReadRequestCqlFilter(context);
         var (viewParams, viewParamsError) = ReadRequestViewParams(context);
-        PendingViewParamsValue.Value = viewParams;
-        PendingViewParamsErrorValue.Value = viewParamsError;
-        HasPendingViewParams.Value = true;
-        return cqlFilter;
+        return new WfsRequestFilters(cqlFilter, viewParams, viewParamsError);
     }
 
     internal static (string? Value, string? Error) ReadRequestViewParams(HttpContext? context)
@@ -74,6 +46,35 @@ internal static class WfsCqlFilterHelper
         return context.Request.HasFormContentType
             ? ReadSingleViewParams(context.Request.Form)
             : (null, null);
+    }
+
+    private static string? ReadRequestCqlFilter(HttpContext context)
+    {
+        if (context.Request.HasFormContentType)
+        {
+            var formCql = ReadParameter(context.Request.Form, Wfs20Utilities.ParameterNames.CqlFilter);
+            if (formCql.Found)
+            {
+                return formCql.Value;
+            }
+        }
+
+        return ReadParameter(context.Request.Query, Wfs20Utilities.ParameterNames.CqlFilter).Value;
+    }
+
+    private static (bool Found, string? Value) ReadParameter(
+        IEnumerable<KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues>> pairs,
+        string name)
+    {
+        foreach (var pair in pairs)
+        {
+            if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return (true, pair.Value.FirstOrDefault());
+            }
+        }
+
+        return (false, null);
     }
 
     private static (string? Value, string? Error) ReadSingleViewParams(
@@ -95,30 +96,6 @@ internal static class WfsCqlFilterHelper
         }
 
         return (null, null);
-    }
-
-    internal static string? Current => CurrentCqlFilter.Value;
-
-    internal static string? CurrentViewParams => CurrentViewParamsValue.Value;
-
-    internal static string? CurrentViewParamsError => CurrentViewParamsErrorValue.Value;
-
-    internal static IDisposable BeginScope(string? cqlFilter)
-    {
-        var previous = CurrentCqlFilter.Value;
-        var previousViewParams = CurrentViewParamsValue.Value;
-        var previousViewParamsError = CurrentViewParamsErrorValue.Value;
-        CurrentCqlFilter.Value = cqlFilter;
-        if (HasPendingViewParams.Value)
-        {
-            CurrentViewParamsValue.Value = PendingViewParamsValue.Value;
-            CurrentViewParamsErrorValue.Value = PendingViewParamsErrorValue.Value;
-            PendingViewParamsValue.Value = null;
-            PendingViewParamsErrorValue.Value = null;
-            HasPendingViewParams.Value = false;
-        }
-
-        return new ScopeReset(previous, previousViewParams, previousViewParamsError);
     }
 
     internal static string?[]? ResolvePerTypeFilters(string? cqlFilter, string? fesFilter, int typeCount)
@@ -201,16 +178,6 @@ internal static class WfsCqlFilterHelper
                 "InvalidParameterValue",
                 "FILTER and CQL_FILTER cannot be combined in the same request.",
                 "cql_filter");
-        }
-    }
-
-    private sealed class ScopeReset(string? previous, string? previousViewParams, string? previousViewParamsError) : IDisposable
-    {
-        public void Dispose()
-        {
-            CurrentCqlFilter.Value = previous;
-            CurrentViewParamsValue.Value = previousViewParams;
-            CurrentViewParamsErrorValue.Value = previousViewParamsError;
         }
     }
 }

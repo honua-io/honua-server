@@ -117,6 +117,78 @@ public sealed class Wfs20SqlQueryViewParamsTests
             .And.Contain("VIEWPARAMS=min_pop%3A50000");
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetPropertyValue")]
+    [Endpoint("GET /wfs")]
+    public async Task GetPropertyValue_ValidViewParams_BindsTypedSqlQueryParameters()
+    {
+        FeatureQuery? captured = null;
+        var handler = CreateHandler(query => captured = query);
+
+        var (status, body) = await ExecuteGetPropertyValueAsync(handler, "VIEWPARAMS=min_pop:50000;region:oahu");
+
+        status.Should().Be(StatusCodes.Status200OK, body);
+        captured.Should().NotBeNull();
+        captured!.Value.SqlQueryParameters.Should().NotBeNull();
+        captured.Value.SqlQueryParameters!.GetValueOrDefault("min_pop").Should().Be("50000");
+        captured.Value.SqlQueryParameters.GetValueOrDefault("region").Should().Be("oahu");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetPropertyValue")]
+    [Endpoint("GET /wfs")]
+    public async Task GetPropertyValue_InvalidAndDuplicateViewParams_ReturnsInvalidParameterValueExceptionReport()
+    {
+        var readerCalled = false;
+        var handler = CreateHandler(_ => readerCalled = true);
+
+        var (status, body) = await ExecuteGetPropertyValueAsync(handler, "VIEWPARAMS=min_pop:not-an-int");
+
+        status.Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("ExceptionReport")
+            .And.Contain("InvalidParameterValue")
+            .And.Contain("viewparams");
+        readerCalled.Should().BeFalse();
+
+        var (dupStatus, dupBody) = await ExecuteGetPropertyValueAsync(
+            handler, "VIEWPARAMS=min_pop:100&VIEWPARAMS=min_pop:200");
+        dupStatus.Should().Be(StatusCodes.Status400BadRequest, dupBody);
+        dupBody.Should().Contain("InvalidParameterValue").And.Contain("viewparams");
+        readerCalled.Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetPropertyValue")]
+    [Endpoint("GET /wfs")]
+    public async Task GetPropertyValue_ViewParams_IsPreservedOnPagingLinks()
+    {
+        var handler = CreateHandler(_ => { }, totalCount: 5);
+        await using var services = CreateWfsHttpServices();
+        var context = CreateWfsHttpContext(services, "VIEWPARAMS=min_pop:50000");
+
+        var result = await handler.HandleGetPropertyValueAsync(
+            context, "cities", "name", valueReferenceSpecified: true, null, "1", null, null, null, null, null, null, null, CancellationToken.None);
+        var (status, body) = await ExecuteResultAsync(context, result);
+
+        status.Should().Be(StatusCodes.Status200OK, body);
+        body.Should().Contain("next=\"")
+            .And.Contain("VIEWPARAMS=min_pop%3A50000");
+    }
+
+    private static async Task<(int Status, string Body)> ExecuteGetPropertyValueAsync(
+        Wfs20Handler handler,
+        string? queryString)
+    {
+        await using var services = CreateWfsHttpServices();
+        var context = CreateWfsHttpContext(services, queryString);
+        var result = await handler.HandleGetPropertyValueAsync(
+            context, "cities", "name", valueReferenceSpecified: true, "application/geo+json", null, null, null, null, null, null, null, null, CancellationToken.None);
+        return await ExecuteResultAsync(context, result);
+    }
+
     private Wfs20Handler CreateHandler(Action<FeatureQuery> onQuery, long totalCount = 1)
     {
         var reader = CreateCapturingReader(onQuery, totalCount);
