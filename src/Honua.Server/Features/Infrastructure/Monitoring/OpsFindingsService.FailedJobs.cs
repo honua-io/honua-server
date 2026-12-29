@@ -72,12 +72,19 @@ internal sealed partial class OpsFindingsService
         }
 
         var recentFailures = await QueryRecentFailedJobsAsync(_jobStore, now, cancellationToken).ConfigureAwait(false);
+        var hadProgressFailure = false;
 
         foreach (var workload in recentFailures.Jobs.GroupBy(job => job.Spec.WorkloadName, StringComparer.Ordinal))
         {
             var failures = workload.OrderByDescending(job => job.UpdatedAt).ToArray();
-            var reason = await DescribeLatestFailureAsync(failures[0], cancellationToken).ConfigureAwait(false);
+            var (reason, progressFailed) = await DescribeLatestFailureAsync(failures[0], cancellationToken).ConfigureAwait(false);
+            hadProgressFailure |= progressFailed;
             findings.Add(FailedJobFinding(workload.Key, failures, reason));
+        }
+
+        if (!hadProgressFailure)
+        {
+            _collectionLedger.RecordNoFailure(EvidencePostureVocabulary.SourceIds.FindingsFailedJobs);
         }
 
         return recentFailures.HasUnreadPages
@@ -86,19 +93,44 @@ internal sealed partial class OpsFindingsService
     }
 
     // A finding is stored once for every reader, so it names a failed import by its error code and job.
-    private async Task<string> DescribeLatestFailureAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
+    private async Task<(string Description, bool ProgressReadFailed)> DescribeLatestFailureAsync(
+        ExecutionJobRecord job,
+        CancellationToken cancellationToken)
     {
         if (!ImportJobMessages.ImportsAFile(job))
         {
-            return string.IsNullOrWhiteSpace(job.ErrorMessage)
+            var detail = string.IsNullOrWhiteSpace(job.ErrorMessage)
                 ? ""
                 : $" The latest failure: {GpDiagnosticRedactor.RedactProse(job.ErrorMessage, GpDiagnosticRedactor.ListedMessageLength)}";
+            return (detail, false);
         }
 
-        var import = _jobProgress is null
-            ? null
-            : await _jobProgress.GetProgressAsync<ImportProgress>(job.OperationId, cancellationToken).ConfigureAwait(false);
-        return $" The latest failure: {ImportSourceValues.DescribeFailure(import?.ErrorCode)} Open import job '{job.OperationId}' for its details.";
+        var (import, progressReadFailed) = await TryReadImportProgressAsync(job.OperationId, cancellationToken).ConfigureAwait(false);
+        return ($" The latest failure: {ImportSourceValues.DescribeFailure(import?.ErrorCode)} Open import job '{job.OperationId}' for its details.", progressReadFailed);
+    }
+
+    private async Task<(ImportProgress? Progress, bool Failed)> TryReadImportProgressAsync(
+        string operationId,
+        CancellationToken cancellationToken)
+    {
+        if (_jobProgress is null)
+        {
+            return (null, false);
+        }
+
+        try
+        {
+            var progress = await _jobProgress.GetProgressAsync<ImportProgress>(operationId, cancellationToken).ConfigureAwait(false);
+            return (progress, false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            _collectionLedger.RecordFailure(
+                EvidencePostureVocabulary.SourceIds.FindingsFailedJobs,
+                OpsFindingsReadFailure.From("import-job-progress", ex),
+                _clock.GetUtcNow());
+            return (null, true);
+        }
     }
 
     private static OpsFinding FailedJobFinding(string workload, ExecutionJobRecord[] failures, string reason)

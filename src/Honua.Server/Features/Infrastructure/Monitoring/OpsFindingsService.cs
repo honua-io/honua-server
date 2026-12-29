@@ -1012,9 +1012,14 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         {
             var from = now - ServingLatencyBreachDetector.ReadWindow(options);
             rows = await _rollupStore.ReadLatencyAsync(OpsHealthRollupTier.OneMinute, from, now, cancellationToken).ConfigureAwait(false);
+            _collectionLedger.RecordNoFailure(EvidencePostureVocabulary.SourceIds.FindingsServingLatencyRollup);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
+            _collectionLedger.RecordFailure(
+                EvidencePostureVocabulary.SourceIds.FindingsServingLatencyRollup,
+                OpsFindingsReadFailure.From("serving-latency-rollup", ex),
+                now);
             return true;
         }
 

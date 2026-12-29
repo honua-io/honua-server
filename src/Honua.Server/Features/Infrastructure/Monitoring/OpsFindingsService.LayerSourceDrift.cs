@@ -32,9 +32,14 @@ internal sealed partial class OpsFindingsService
         try
         {
             scan = await _layerSourceDriftProbe.ScanAsync(cancellationToken).ConfigureAwait(false);
+            _collectionLedger.RecordNoFailure(LayerSourceDriftSourceId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
+            _collectionLedger.RecordFailure(
+                LayerSourceDriftSourceId,
+                OpsFindingsReadFailure.From("layer-source-drift-scan", ex),
+                now);
             return new(EvidencePostureFactory.Unavailable(
                 LayerSourceDriftSourceId,
                 EvidencePostureVocabulary.BackendKinds.DurableStore,
