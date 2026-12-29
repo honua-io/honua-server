@@ -848,20 +848,9 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .SelectMany(static element => SplitTokens(element.Value))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var (lower, upper) = ReadWcsEnvelopeBounds(envelope);
+        var bounds = ReadWcsEnvelopeBounds(envelope);
         var resolutions = ReadWcsGridResolutions(coverageElement);
-
-        // Corner coordinates follow the envelope's axis order, which the grid's own labels need not share.
-        // An envelope that names no axes can only be read in the order of the grid labels.
-        var envelopeLabels = SplitTokens(envelope?.Attribute("axisLabels")?.Value);
-        if (envelopeLabels.Length == 0 && gridLabels.Length == lower.Length)
-        {
-            envelopeLabels = gridLabels;
-        }
-        else if (envelopeLabels.Length == 0 && gridLabels.Length == 0 && lower.Length is 2 or 3 && upper.Length == lower.Length)
-        {
-            envelopeLabels = FallbackSpatialAxisNames[..lower.Length];
-        }
+        var envelopeLabels = ResolveWcsEnvelopeLabels(envelope, gridLabels, bounds);
 
         return gridLabels
             .Concat(envelopeLabels)
@@ -874,8 +863,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                 {
                     Name = axis,
                     AxisType = NormalizeAxisType(axis),
-                    LowerBound = lower.ElementAtOrDefault(position),
-                    UpperBound = upper.ElementAtOrDefault(position),
+                    LowerBound = bounds.Lower.ElementAtOrDefault(position),
+                    UpperBound = bounds.Upper.ElementAtOrDefault(position),
                     Resolution = gridPosition >= 0 && gridPosition < resolutions.Length ? resolutions[gridPosition] : null,
                     Subsettable = true
                 };

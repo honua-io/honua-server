@@ -11,6 +11,29 @@ public sealed partial class OgcServiceMigrationScanner
 {
     private static readonly string[] FallbackSpatialAxisNames = ["x", "y", "z"];
 
+    private static string[] ResolveWcsEnvelopeLabels(
+        XElement? envelope,
+        string[] gridLabels,
+        (string[] Lower, string[] Upper) bounds)
+    {
+        var envelopeLabels = SplitTokens(envelope?.Attribute("axisLabels")?.Value);
+        if (envelopeLabels.Length > 0)
+        {
+            return envelopeLabels;
+        }
+
+        if (gridLabels.Length == bounds.Lower.Length)
+        {
+            return gridLabels;
+        }
+
+        return gridLabels.Length == 0 &&
+               bounds.Lower.Length is 2 or 3 &&
+               bounds.Upper.Length == bounds.Lower.Length
+            ? FallbackSpatialAxisNames[..bounds.Lower.Length]
+            : [];
+    }
+
     private static (string[] Lower, string[] Upper) ReadWcsEnvelopeBounds(XElement? envelope)
     {
         if (envelope is null)

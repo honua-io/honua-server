@@ -44,32 +44,9 @@ public sealed partial class OgcServiceMigrationScannerTests
     [UnitTest]
     public async Task ScanSourceAsync_Wcs100DescribeCoverageWithNativeFormatOnlyAndFractionalOffset_ExtractsFormatAndResolution()
     {
-        const string describeXml = """
-            <wcs:CoverageDescription xmlns:wcs="http://www.opengis.net/wcs" xmlns:gml="http://www.opengis.net/gml" version="1.0.0">
-              <wcs:CoverageOffering>
-                <wcs:name>coverage_0</wcs:name>
-                <wcs:label>Fractional Grid</wcs:label>
-                <wcs:domainSet>
-                  <wcs:spatialDomain>
-                    <gml:Envelope srsName="EPSG:4326">
-                      <gml:pos>-120.5 34.0</gml:pos>
-                      <gml:pos>-119.5 35.0</gml:pos>
-                    </gml:Envelope>
-                    <gml:RectifiedGrid dimension="2" srsName="EPSG:4326">
-                      <gml:axisName>Long</gml:axisName>
-                      <gml:axisName>Lat</gml:axisName>
-                      <gml:offsetVector>0.25 0</gml:offsetVector>
-                      <gml:offsetVector>0 -0.5</gml:offsetVector>
-                    </gml:RectifiedGrid>
-                  </wcs:spatialDomain>
-                </wcs:domainSet>
-                <wcs:supportedFormats nativeFormat="GeoTIFF" />
-              </wcs:CoverageOffering>
-            </wcs:CoverageDescription>
-            """;
         using var httpClient = new HttpClient(new DelegateHttpHandler(request =>
             CreateOkResponse(request.RequestUri!.Query.Contains("DescribeCoverage", StringComparison.OrdinalIgnoreCase)
-                ? describeXml
+                ? Wcs100FractionalDescribeCoverage
                 : Wcs100Capabilities)));
         var scanner = CreateStubScanner(httpClient);
 
@@ -131,6 +108,30 @@ public sealed partial class OgcServiceMigrationScannerTests
               <wcs:formats>GeoTIFF</wcs:formats>
               <wcs:formats>image/tiff</wcs:formats>
             </wcs:supportedFormats>
+          </wcs:CoverageOffering>
+        </wcs:CoverageDescription>
+        """;
+
+    private const string Wcs100FractionalDescribeCoverage = """
+        <wcs:CoverageDescription xmlns:wcs="http://www.opengis.net/wcs" xmlns:gml="http://www.opengis.net/gml" version="1.0.0">
+          <wcs:CoverageOffering>
+            <wcs:name>coverage_0</wcs:name>
+            <wcs:label>Fractional Grid</wcs:label>
+            <wcs:domainSet>
+              <wcs:spatialDomain>
+                <gml:Envelope srsName="EPSG:4326">
+                  <gml:pos>-120.5 34.0</gml:pos>
+                  <gml:pos>-119.5 35.0</gml:pos>
+                </gml:Envelope>
+                <gml:RectifiedGrid dimension="2" srsName="EPSG:4326">
+                  <gml:axisName>Long</gml:axisName>
+                  <gml:axisName>Lat</gml:axisName>
+                  <gml:offsetVector>0.25 0</gml:offsetVector>
+                  <gml:offsetVector>0 -0.5</gml:offsetVector>
+                </gml:RectifiedGrid>
+              </wcs:spatialDomain>
+            </wcs:domainSet>
+            <wcs:supportedFormats nativeFormat="GeoTIFF" />
           </wcs:CoverageOffering>
         </wcs:CoverageDescription>
         """;

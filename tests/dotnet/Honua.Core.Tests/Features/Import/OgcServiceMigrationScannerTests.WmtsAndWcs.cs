@@ -9,6 +9,7 @@ using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.Shared.Models;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -73,7 +74,7 @@ public sealed partial class OgcServiceMigrationScannerTests
     [UnitTest]
     public async Task ScanSourceAsync_WcsDescribeCoverageFailure_LogsWarningWithSanitizedUrl()
     {
-        var logger = new CapturingScannerLogger();
+        var logger = new RecordingLogger<OgcServiceMigrationScanner>();
         var failure = new HttpRequestException("upstream failure");
         using var httpClient = new HttpClient(new DelegateHttpHandler(request =>
             request.RequestUri!.Query.Contains("DescribeCoverage", StringComparison.OrdinalIgnoreCase)
@@ -193,23 +194,6 @@ public sealed partial class OgcServiceMigrationScannerTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             => handler(request);
-    }
-
-    private sealed class CapturingScannerLogger : ILogger<OgcServiceMigrationScanner>
-    {
-        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, formatter(state, exception), exception));
     }
 
     private const string WmtsCustomScaleSetCapabilities = """
