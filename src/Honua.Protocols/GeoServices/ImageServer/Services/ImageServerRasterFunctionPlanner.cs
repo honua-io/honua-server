@@ -893,10 +893,19 @@ internal sealed class ImageServerRasterFunctionPlanner
                 return RenderingRuleMapping.Invalid("Colormap stop value must be a finite number.");
             }
 
-            var red = ClampChannel(stop[1]);
-            var green = ClampChannel(stop[2]);
-            var blue = ClampChannel(stop[3]);
-            var alpha = stop.GetArrayLength() >= 5 ? ClampChannel(stop[4]) : (byte)255;
+            if (!TryParseChannel(stop[1], out var red) ||
+                !TryParseChannel(stop[2], out var green) ||
+                !TryParseChannel(stop[3], out var blue))
+            {
+                return RenderingRuleMapping.Invalid("Colormap stop RGB channels must be finite numbers.");
+            }
+
+            byte alpha = 255;
+            if (stop.GetArrayLength() >= 5 && !TryParseChannel(stop[4], out alpha))
+            {
+                return RenderingRuleMapping.Invalid("Colormap stop alpha channel must be a finite number.");
+            }
+
             entries.Add(new RasterColormapEntry(value, red, green, blue, alpha));
         }
 
@@ -917,20 +926,18 @@ internal sealed class ImageServerRasterFunctionPlanner
         return false;
     }
 
-    private static byte ClampChannel(JsonElement element)
+    private static bool TryParseChannel(JsonElement element, out byte channel)
     {
-        if (element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out var value))
+        if (element.ValueKind == JsonValueKind.Number &&
+            element.TryGetDouble(out var value) &&
+            double.IsFinite(value))
         {
-            if (double.IsNaN(value))
-            {
-                return 0;
-            }
-
-            // Clamp in double space so +Infinity saturates to 255 instead of wrapping via int.MinValue.
-            return (byte)Math.Clamp(Math.Round(value, MidpointRounding.AwayFromZero), 0.0, 255.0);
+            channel = (byte)Math.Clamp(Math.Round(value, MidpointRounding.AwayFromZero), 0.0, 255.0);
+            return true;
         }
 
-        return 0;
+        channel = 0;
+        return false;
     }
 
     private static RenderingRuleMapping MapStretchArguments(Dictionary<string, object?> arguments)
