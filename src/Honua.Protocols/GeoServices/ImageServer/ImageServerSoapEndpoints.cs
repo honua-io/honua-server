@@ -1013,10 +1013,10 @@ internal static partial class ImageServerSoapEndpoints
 
         var extent = description.Descendants().FirstOrDefault(static element => element.Name.LocalName == "Extent");
         if (extent is null ||
-            !TryReadFiniteDouble(extent, "XMin", out var xMin) ||
-            !TryReadFiniteDouble(extent, "YMin", out var yMin) ||
-            !TryReadFiniteDouble(extent, "XMax", out var xMax) ||
-            !TryReadFiniteDouble(extent, "YMax", out var yMax) ||
+            ReadFiniteDouble(extent, "XMin") is not { } xMin ||
+            ReadFiniteDouble(extent, "YMin") is not { } yMin ||
+            ReadFiniteDouble(extent, "XMax") is not { } xMax ||
+            ReadFiniteDouble(extent, "YMax") is not { } yMax ||
             xMin >= xMax || yMin >= yMax)
         {
             error = "ImageDescription extent must be a finite, non-empty envelope.";
@@ -1456,16 +1456,18 @@ internal static partial class ImageServerSoapEndpoints
         return limits.MaxPageSize > 0 ? limits.MaxPageSize : 1000;
     }
 
-    internal static bool TryParseSoapDouble(string? text, out double value)
+    internal static double? ParseSoapDouble(string? text)
         => double.TryParse(
                text,
                NumberStyles.Float,
                CultureInfo.InvariantCulture,
-               out value)
-           && double.IsFinite(value);
+               out var value)
+           && double.IsFinite(value)
+            ? value
+            : null;
 
-    private static bool TryReadFiniteDouble(XElement parent, string localName, out double value)
-        => TryParseSoapDouble(FindDescendantValue(parent, localName), out value);
+    private static double? ReadFiniteDouble(XElement parent, string localName)
+        => ParseSoapDouble(FindDescendantValue(parent, localName));
 
     private static bool TryReadInt(XElement parent, string localName, out int value)
         => int.TryParse(

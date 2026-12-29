@@ -97,18 +97,17 @@ public sealed class ImageServerSoapExportRequestTests
     [InlineData("1,000")]
     [InlineData("NaN")]
     [InlineData("Infinity")]
-    public void TryParseSoapDouble_DecimalCommaOrNonFinite_ReturnsFalse(string raw)
+    public void ParseSoapDouble_DecimalCommaOrNonFinite_ReturnsNull(string raw)
     {
-        ImageServerSoapEndpoints.TryParseSoapDouble(raw, out _).Should().BeFalse();
+        ImageServerSoapEndpoints.ParseSoapDouble(raw).Should().BeNull();
     }
 
     [UnitTheory]
     [InlineData("12.5", 12.5)]
     [InlineData("-120.25", -120.25)]
-    public void TryParseSoapDouble_InvariantDecimal_ReturnsTrue(string raw, double expected)
+    public void ParseSoapDouble_InvariantDecimal_ReturnsValue(string raw, double expected)
     {
-        ImageServerSoapEndpoints.TryParseSoapDouble(raw, out var value).Should().BeTrue();
-        value.Should().Be(expected);
+        ImageServerSoapEndpoints.ParseSoapDouble(raw).Should().Be(expected);
     }
 
     private static (bool Parsed, ExportImageRequest Request, string? Error) ParseGetImage(string renderingRule)

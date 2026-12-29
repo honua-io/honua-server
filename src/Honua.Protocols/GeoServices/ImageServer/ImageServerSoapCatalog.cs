@@ -862,5 +862,14 @@ internal static partial class ImageServerSoapEndpoints
     }
 
     private static bool TryReadSoapDouble(XElement parent, string localName, out double value)
-        => TryParseSoapDouble(DirectChildText(parent, localName), out value);
+    {
+        if (ParseSoapDouble(DirectChildText(parent, localName)) is { } parsed)
+        {
+            value = parsed;
+            return true;
+        }
+
+        value = 0;
+        return false;
+    }
 }
