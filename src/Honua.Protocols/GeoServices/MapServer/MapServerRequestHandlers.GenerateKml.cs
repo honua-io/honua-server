@@ -87,7 +87,7 @@ internal static partial class MapServerEndpoints
                 return StandardErrorHelpers.CreateBadRequest(context, formatError ?? "Invalid output format.");
             }
 
-            var layersValue = GetValue(values, "layers");
+            var layersValue = NormalizeEmptyLayerSelection(GetValue(values, "layers"));
             if (HasEmptyLayerToken(layersValue))
             {
                 return StandardErrorHelpers.CreateBadRequest(context, "layers parameter contains an empty layer id.");
@@ -433,14 +433,19 @@ internal static partial class MapServerEndpoints
             }
 
             var spec = layersParam.Trim();
-            var requestedStaticLayerIds = ParseLayerIds(spec);
-            if (requestedStaticLayerIds.Count == 0)
+            var selection = ParseLayerVisibilitySpec(spec);
+            if (selection.IsAllLayersHidden)
+            {
+                return (Array.Empty<GenerateKmlLayerDescriptor>(), null);
+            }
+
+            if (selection.RequestedIds.Count == 0 && selection.Visibility == ExportLayerVisibility.Show)
             {
                 return (Array.Empty<GenerateKmlLayerDescriptor>(), StandardErrorHelpers.CreateBadRequest(context, "Invalid layers parameter."));
             }
 
             var accessibleLayerIds = accessibleLayers.Select(static layer => layer.PublicLayerId).ToHashSet();
-            if (requestedStaticLayerIds.Any(id => !accessibleLayerIds.Contains(id)))
+            if (selection.RequestedIds.Any(id => !accessibleLayerIds.Contains(id)))
             {
                 return (Array.Empty<GenerateKmlLayerDescriptor>(), StandardErrorHelpers.CreateBadRequest(
                     context,
@@ -448,7 +453,7 @@ internal static partial class MapServerEndpoints
             }
 
             return (accessibleLayers
-                .Where(layer => requestedStaticLayerIds.Contains(layer.PublicLayerId))
+                .Where(layer => selection.Matches(layer.Resource, layer.PublicLayerId))
                 .ToArray(), null);
         }
 
@@ -458,52 +463,15 @@ internal static partial class MapServerEndpoints
         if (!string.IsNullOrWhiteSpace(layersParam))
         {
             var spec = layersParam.Trim();
-            if (spec.StartsWith("show:", StringComparison.OrdinalIgnoreCase))
+            var selection = ParseLayerVisibilitySpec(spec);
+            if (selection.IsAllLayersHidden)
             {
-                var ids = ParseLayerIds(spec["show:".Length..]);
-                requestedIds = ids;
-                selected = dynamicLayers.Where(layer => ids.Contains(layer.Id));
+                return (Array.Empty<GenerateKmlLayerDescriptor>(), null);
             }
-            else if (spec.StartsWith("hide:", StringComparison.OrdinalIgnoreCase))
-            {
-                var ids = ParseLayerIds(spec["hide:".Length..]);
-                requestedIds = ids;
-                selected = dynamicLayers.Where(layer => !ids.Contains(layer.Id));
-            }
-            else if (spec.StartsWith("include:", StringComparison.OrdinalIgnoreCase))
-            {
-                var ids = ParseLayerIds(spec["include:".Length..]);
-                requestedIds = ids;
-                selected = dynamicLayers.Where(layer =>
-                {
-                    if (!layerLookup.TryGetValue(layer.MapLayerId, out var mapLayer))
-                    {
-                        return false;
-                    }
 
-                    return (mapLayer.Resource.Display?.DefaultVisibility ?? true) || ids.Contains(layer.Id);
-                });
-            }
-            else if (spec.StartsWith("exclude:", StringComparison.OrdinalIgnoreCase))
-            {
-                var ids = ParseLayerIds(spec["exclude:".Length..]);
-                requestedIds = ids;
-                selected = dynamicLayers.Where(layer =>
-                {
-                    if (!layerLookup.TryGetValue(layer.MapLayerId, out var mapLayer))
-                    {
-                        return false;
-                    }
-
-                    return (mapLayer.Resource.Display?.DefaultVisibility ?? true) && !ids.Contains(layer.Id);
-                });
-            }
-            else
-            {
-                var ids = ParseLayerIds(spec);
-                requestedIds = ids;
-                selected = dynamicLayers.Where(layer => ids.Contains(layer.Id));
-            }
+            requestedIds = selection.RequestedIds;
+            var resourceByLayerId = publishedLayers.ToDictionary(static layer => layer.PublicLayerId, static layer => layer.Resource);
+            selected = FilterDynamicLayers(dynamicLayers, selection, resourceByLayerId);
 
             if (requestedIds is { Count: > 0 })
             {
