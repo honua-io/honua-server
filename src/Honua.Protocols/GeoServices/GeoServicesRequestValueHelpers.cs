@@ -304,7 +304,7 @@ internal static class GeoServicesRequestValueHelpers
     {
         return element.ValueKind switch
         {
-            JsonValueKind.Array => new StringValues(element.EnumerateArray().Select(item => item.ToString()).ToArray()),
+            JsonValueKind.Array => ConvertJsonArrayValue(element),
             JsonValueKind.String => new StringValues(element.GetString() ?? string.Empty),
             JsonValueKind.Number => new StringValues(element.ToString()),
             JsonValueKind.True => new StringValues("true"),
@@ -312,6 +312,19 @@ internal static class GeoServicesRequestValueHelpers
             JsonValueKind.Object => new StringValues(element.GetRawText()),
             _ => StringValues.Empty
         };
+    }
+
+    private static StringValues ConvertJsonArrayValue(JsonElement element)
+    {
+        foreach (var item in element.EnumerateArray())
+        {
+            if (item.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+            {
+                return new StringValues(element.GetRawText());
+            }
+        }
+
+        return new StringValues(element.EnumerateArray().Select(item => item.ToString()).ToArray());
     }
 
     private static bool IsSupportedJsonContentType(string? contentType)
