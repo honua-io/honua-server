@@ -148,13 +148,15 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
         {
             var rasterId = await InsertThreeBandNoDataRasterAsync(
                 schemaName,
-                new ThreeBandNoDataGrid(
-                    "stretched-rgb-band23-nodata",
-                    "16BUI",
-                    "0",
-                    "ARRAY[ARRAY[100, 1000], ARRAY[2000, 3000]]::double precision[][]",
-                    "ARRAY[ARRAY[100, 0], ARRAY[2000, 3000]]::double precision[][]",
-                    "ARRAY[ARRAY[100, 1000], ARRAY[0, 3000]]::double precision[][]"));
+                new ThreeBandNoDataGrid
+                {
+                    Name = "stretched-rgb-band23-nodata",
+                    PixelType = "16BUI",
+                    Band23NoData = "0",
+                    Band1Sql = "ARRAY[ARRAY[100, 1000], ARRAY[2000, 3000]]::double precision[][]",
+                    Band2Sql = "ARRAY[ARRAY[100, 0], ARRAY[2000, 3000]]::double precision[][]",
+                    Band3Sql = "ARRAY[ARRAY[100, 1000], ARRAY[0, 3000]]::double precision[][]"
+                });
 
             var exported = await CreateStore(schemaName).ExportImageAsync(
                 LayerId,
@@ -179,13 +181,15 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
         {
             var rasterId = await InsertThreeBandNoDataRasterAsync(
                 schemaName,
-                new ThreeBandNoDataGrid(
-                    "unstretched-rgb-band2-nodata",
-                    "16BSI",
-                    "-9999",
-                    "ARRAY[ARRAY[10, 50], ARRAY[100, 200]]::double precision[][]",
-                    "ARRAY[ARRAY[10, -9999], ARRAY[100, 200]]::double precision[][]",
-                    "ARRAY[ARRAY[10, 50], ARRAY[100, 200]]::double precision[][]"));
+                new ThreeBandNoDataGrid
+                {
+                    Name = "unstretched-rgb-band2-nodata",
+                    PixelType = "16BSI",
+                    Band23NoData = "-9999",
+                    Band1Sql = "ARRAY[ARRAY[10, 50], ARRAY[100, 200]]::double precision[][]",
+                    Band2Sql = "ARRAY[ARRAY[10, -9999], ARRAY[100, 200]]::double precision[][]",
+                    Band3Sql = "ARRAY[ARRAY[10, 50], ARRAY[100, 200]]::double precision[][]"
+                });
 
             var exported = await CreateStore(schemaName).ExportImageAsync(
                 LayerId,
@@ -202,8 +206,20 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
         }
     }
 
-    private sealed record ThreeBandNoDataGrid(
-        string Name, string PixelType, string Band23NoData, string Band1Sql, string Band2Sql, string Band3Sql);
+    private sealed class ThreeBandNoDataGrid
+    {
+        public required string Name { get; init; }
+
+        public required string PixelType { get; init; }
+
+        public required string Band23NoData { get; init; }
+
+        public required string Band1Sql { get; init; }
+
+        public required string Band2Sql { get; init; }
+
+        public required string Band3Sql { get; init; }
+    }
 
     private async Task<long> InsertThreeBandNoDataRasterAsync(string schemaName, ThreeBandNoDataGrid grid)
     {
