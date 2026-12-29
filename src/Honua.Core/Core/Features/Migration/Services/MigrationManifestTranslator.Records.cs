@@ -345,9 +345,12 @@ public static partial class MigrationManifestTranslator
         var normalizedCardinality = NormalizeCardinality(cardinality);
         return normalizedCardinality switch
         {
-            "1:1" or "1:N" or "M:N" => (
+            "1:1" or "1:N" => (
                 MigrationManifestRelationshipClassifications.Assisted,
-                $"Relationship cardinality '{normalizedCardinality}' captured; target apply recreates the link table or foreign key during the assisted relationship step."),
+                $"Relationship cardinality '{normalizedCardinality}' captured; target apply recreates the foreign key during the assisted relationship step."),
+            "M:N" => (
+                MigrationManifestRelationshipClassifications.ManualReview,
+                "Relationship cardinality 'M:N' requires a junction table that automated apply does not recreate; operator review required."),
             _ => (
                 MigrationManifestRelationshipClassifications.ManualReview,
                 string.IsNullOrWhiteSpace(cardinality)
