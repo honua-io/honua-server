@@ -7,8 +7,11 @@ using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Server.Features.HealthCheck;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Npgsql;
 using Xunit;
 
@@ -72,6 +75,26 @@ public sealed partial class ConfigurationDocumentRevisionTests
     }
 
     [IntegrationTest]
+    public async Task SavedSettingsHealthCheck_UnreadablePolicy_IsDegradedAndNamesItUntilItIsDeleted()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateRateStore();
+        await store.CreatePolicyAsync(Policy(10, name: "Readable"));
+        var broken = await store.CreatePolicyAsync(Policy(20, name: "Broken"));
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.Table("configuration_documents")} SET payload = '\\x00' WHERE key = @key",
+            new NpgsqlParameter("key", Key(broken)));
+
+        var degraded = await CheckSavedSettingsAsync(harness);
+        await store.DeletePolicyAsync(broken.PolicyId);
+        var repaired = await CheckSavedSettingsAsync(harness);
+
+        degraded.Status.Should().Be(HealthStatus.Degraded);
+        degraded.Data[SavedSettingsHealthCheck.UnreadableDataKey].Should().BeEquivalentTo(new[] { $"{RateKind}/{Key(broken)}" });
+        repaired.Status.Should().Be(HealthStatus.Healthy);
+    }
+
+    [IntegrationTest]
     public async Task Save_OverAnUnreadableSetting_ReplacesIt()
     {
         await using var harness = await CreateHarnessAsync();
@@ -97,6 +120,17 @@ public sealed partial class ConfigurationDocumentRevisionTests
 
         (await cors.GetAsync())!.AllowedOrigins.Should().Equal("https://example.com");
         (await authority.GetAsync("tenant", "agent")).Should().BeEquivalentTo(ceiling);
+    }
+
+    private static async Task<HealthCheckResult> CheckSavedSettingsAsync(ControlPlaneStateHarness harness)
+    {
+        await using var services = new ServiceCollection()
+            .AddSingleton(harness.DataSource)
+            .AddSingleton(harness.CreateConfigurationDocuments())
+            .BuildServiceProvider();
+        var check = new SavedSettingsHealthCheck(services);
+        var registration = new HealthCheckRegistration(SavedSettingsHealthCheck.CheckName, check, HealthStatus.Degraded, null);
+        return await check.CheckHealthAsync(new HealthCheckContext { Registration = registration });
     }
 
     private static OidcProviderConfiguration IdentityProvider(string name) => new()
