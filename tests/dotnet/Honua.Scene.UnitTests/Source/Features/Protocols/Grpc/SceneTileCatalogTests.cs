@@ -48,6 +48,18 @@ public sealed class SceneTileCatalogTests
         entries[1].Lod.Should().Be(1);
     }
 
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("nested", "../tiles/0.b3dm", "tiles/0.b3dm")]
+    [InlineData("a/b", "./../c/0.b3dm", "a/c/0.b3dm")]
+    [InlineData("nested", "tiles/0.b3dm", "nested/tiles/0.b3dm")]
+    [InlineData("", "./tiles/0.b3dm", "tiles/0.b3dm")]
+    [InlineData("nested", "../../secret.b3dm", "../secret.b3dm")]
+    public void ResolveRelativeUri_FromANestedTileset_CollapsesParentSegmentsInsideTheSceneOnly(
+        string baseDirectory, string uri, string expected)
+        => SceneTileCatalog.ResolveRelativeUri(baseDirectory, uri).Should().Be(expected);
+
     [UnitTest]
     public void ToProtoNode_CarriesChildIdsAndGeometricError()
     {

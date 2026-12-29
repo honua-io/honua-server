@@ -130,32 +130,39 @@ internal static class SceneTileCatalog
     internal static string ResolveRelativeUri(string baseDirectory, string uri)
     {
         var normalizedUri = uri.Replace('\\', '/');
-        if (string.IsNullOrEmpty(baseDirectory)
-            || Path.IsPathRooted(normalizedUri)
+        if (Path.IsPathRooted(normalizedUri)
             || normalizedUri.StartsWith('/')
             || normalizedUri.Contains(':', StringComparison.Ordinal))
         {
             return normalizedUri;
         }
 
-        var trimmedUri = TrimLeadingCurrentDir(normalizedUri);
-        var normalizedBase = baseDirectory.Replace('\\', '/').Trim('/');
-        return string.IsNullOrEmpty(normalizedBase) ? trimmedUri : $"{normalizedBase}/{trimmedUri}";
+        return CollapseDotSegments(string.IsNullOrEmpty(baseDirectory) ? normalizedUri : $"{baseDirectory}/{normalizedUri}");
     }
 
     private static string NormalizeRelativePath(string? relativePath)
         => string.IsNullOrEmpty(relativePath)
             ? string.Empty
-            : TrimLeadingCurrentDir(relativePath.Replace('\\', '/'));
+            : CollapseDotSegments(relativePath.Replace('\\', '/'));
 
-    private static string TrimLeadingCurrentDir(string path)
+    // A nested tileset names files next to its own directory with "..". A ".." that would leave the scene stays in the
+    // path, and SceneAssetResolver refuses it.
+    private static string CollapseDotSegments(string path)
     {
-        while (path.StartsWith("./", StringComparison.Ordinal))
+        var segments = new List<string>();
+        foreach (var segment in path.Split('/'))
         {
-            path = path[2..];
+            if (segment == ".." && segments.Count > 0 && segments[^1] != "..")
+            {
+                segments.RemoveAt(segments.Count - 1);
+            }
+            else if (segment != ".")
+            {
+                segments.Add(segment);
+            }
         }
 
-        return path;
+        return string.Join('/', segments);
     }
 
     private static void ValidateNodeShape(Domain.TileNode node, int depth)
