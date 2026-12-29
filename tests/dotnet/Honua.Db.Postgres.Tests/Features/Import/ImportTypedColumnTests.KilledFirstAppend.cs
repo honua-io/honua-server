@@ -47,7 +47,7 @@ public sealed partial class ImportTypedColumnTests
         sawStagingWithoutLive.Should().BeTrue();
         (await TableExistsAsync(dataset.Schema, physicalTable)).Should().BeFalse();
         (await TableExistsAsync(dataset.Schema, stagingTable)).Should().BeFalse();
-        await AssertRetryAppendSucceedsWithKeyAsync(dataset, physicalTable);
+        await AssertRetrySucceedsWithKeyAsync(dataset, physicalTable);
     }
 
     [IntegrationTest]
@@ -59,12 +59,25 @@ public sealed partial class ImportTypedColumnTests
         var physicalTable = ImportedTableNames.Current(logicalName);
         await SeedAbandonedEmptyFirstAppendShellAsync(dataset.Schema, physicalTable, srid: 4326);
 
-        await AssertRetryAppendSucceedsWithKeyAsync(dataset, physicalTable);
+        await AssertRetrySucceedsWithKeyAsync(dataset, physicalTable);
     }
 
-    private async Task AssertRetryAppendSucceedsWithKeyAsync(KeyedDataset dataset, string physicalTable)
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_FirstUpsertRetryAfterAbandonedEmptyTable_FixesGeometryKind()
     {
-        var retry = await dataset.LoadAsync(ImportLoadMode.Append, Parcels((10, "a"), (20, "b")), "parcel");
+        const string logicalName = "killed_first_upsert_shell";
+        var dataset = await CreateKeyedDatasetAsync(logicalName);
+        var physicalTable = ImportedTableNames.Current(logicalName);
+        await SeedAbandonedEmptyFirstAppendShellAsync(dataset.Schema, physicalTable, srid: 4326);
+
+        await AssertRetrySucceedsWithKeyAsync(dataset, physicalTable, ImportLoadMode.Upsert);
+    }
+
+    private async Task AssertRetrySucceedsWithKeyAsync(
+        KeyedDataset dataset, string physicalTable, ImportLoadMode mode = ImportLoadMode.Append)
+    {
+        var retry = await dataset.LoadAsync(mode, Parcels((10, "a"), (20, "b")), "parcel");
 
         retry.Success.Should().BeTrue(retry.ErrorMessage);
         retry.KeyField.Should().Be("parcel");

@@ -528,7 +528,7 @@ internal sealed partial class StreamingFileImportService
         }
         await InsertStagedRowsAsync(transaction, append, cancellationToken);
 
-        if (append.IsNewTarget || previousType is not null)
+        if (previousType is not null)
         {
             await RefreshImportedGeometryTypeAsync(
                 connection, schemaName, liveTableName, cancellationToken, transaction, previousType);

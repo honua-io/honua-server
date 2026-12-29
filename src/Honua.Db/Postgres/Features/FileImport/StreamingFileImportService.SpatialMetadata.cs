@@ -90,8 +90,8 @@ internal sealed partial class StreamingFileImportService
         var mode = options.Request.LoadMode;
         var existed = await EnsureTargetAcceptsLoadAsync(
             transaction, new(options.Request, options.Schema, options.Table), cancellationToken);
-        if (existed && mode == ImportLoadMode.Append
-            && await DiscardAbandonedEmptyFirstAppendAsync(transaction, (options.Schema, options.Table), cancellationToken))
+        if (existed && mode is (ImportLoadMode.Append or ImportLoadMode.Upsert)
+            && await DiscardAbandonedEmptyTargetAsync(transaction, (options.Schema, options.Table), cancellationToken))
         {
             existed = false;
         }
@@ -275,10 +275,10 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
-    // A first append killed before its rows committed can leave an empty importer-owned shell with
+    // A first append or upsert killed before its rows committed can leave an empty importer-owned shell with
     // no published layers, no key, no geometry kind, no promoted user columns, and no committed job
     // receipts. Discard that abandoned shell under the target lock so the retry starts fresh.
-    private async Task<bool> DiscardAbandonedEmptyFirstAppendAsync(
+    private async Task<bool> DiscardAbandonedEmptyTargetAsync(
         NpgsqlTransaction transaction, (string Schema, string Table) target, CancellationToken cancellationToken)
     {
         var connection = transaction.Connection!;
