@@ -97,7 +97,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
                 "aspnet-health-checks",
                 generatedAt,
                 SectionValidity),
-            BuildServingLatencySource(servingLatencyResult, generatedAt),
+            BuildServingLatencySource(servingLatencyResult, database.ClusterReplicaCount, generatedAt),
             gpQueueSource,
             BuildAlertDispatchSource(alertDispatch),
             release.EvidencePosture!.Sources.Single(source => source.SourceId == EvidencePostureVocabulary.SourceIds.DeployRelease),
@@ -138,18 +138,25 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
 
     internal static readonly TimeSpan SectionValidity = TimeSpan.FromMinutes(2);
 
-    // A failed cluster read leaves this replica reporting only its own samples, never a complete cluster posture.
-    private static EvidenceSourceEnvelope BuildServingLatencySource(
+    // A failed cluster read or missing peer leaves this replica reporting incomplete cluster posture.
+    private EvidenceSourceEnvelope BuildServingLatencySource(
         ServingLatencyReadResult result,
+        int? expectedReplicaCount,
         DateTimeOffset generatedAt)
     {
+        var observed = result.View.ClusterReplicaCount ?? 1;
+        var expected = result.RollupDegraded
+            ? null
+            : expectedReplicaCount ?? (_rollupStore is null ? 1 : null);
         var coverage = new EvidenceSourceCoverage
         {
-            ObservedReplicaCount = result.View.ClusterReplicaCount ?? 1,
-            ExpectedReplicaCount = result.RollupDegraded ? null : result.View.ClusterReplicaCount ?? 1,
+            ObservedReplicaCount = observed,
+            ExpectedReplicaCount = expected,
         };
+        var incomplete = result.RollupDegraded
+            || (expected is { } expectedCount && observed < expectedCount);
 
-        return result.RollupDegraded
+        return incomplete
             ? EvidencePostureFactory.Partial(
                 EvidencePostureVocabulary.SourceIds.ServingLatency,
                 EvidencePostureVocabulary.BackendKinds.InProcess,
@@ -323,7 +330,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
             try
             {
                 var options = _rollupOptions.Value;
-                var since = DateTimeOffset.UtcNow.AddSeconds(-options.LiveMergeRecencyWindowSeconds);
+                var since = _timeProvider.GetUtcNow() - options.EffectiveLiveMergeRecencyWindow;
                 var selfReplicaId = options.ResolveReplicaId();
                 var recent = await _rollupStore.ReadRecentLatencyAsync(since, selfReplicaId, cancellationToken).ConfigureAwait(false);
 

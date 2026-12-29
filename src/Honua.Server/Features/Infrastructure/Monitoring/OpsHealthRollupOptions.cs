@@ -43,6 +43,16 @@ public sealed class OpsHealthRollupOptions
     // A row is stamped with the start of its minute, and one missed flush must not hide a running process.
     internal TimeSpan ReplicaPresenceWindow => TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(2 * FlushIntervalSeconds);
 
+    // Live-merge reads look back at least as far as replica presence so long flush intervals do not hide peers.
+    internal TimeSpan EffectiveLiveMergeRecencyWindow
+    {
+        get
+        {
+            var configured = TimeSpan.FromSeconds(LiveMergeRecencyWindowSeconds);
+            return configured >= ReplicaPresenceWindow ? configured : ReplicaPresenceWindow;
+        }
+    }
+
     public string ResolveReplicaId()
         => string.IsNullOrWhiteSpace(ReplicaId)
             ? string.Create(CultureInfo.InvariantCulture, $"{Environment.MachineName}-{Environment.ProcessId}")
