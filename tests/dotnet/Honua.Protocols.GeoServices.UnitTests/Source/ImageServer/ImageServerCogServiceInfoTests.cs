@@ -113,6 +113,30 @@ public sealed class ImageServerCogServiceInfoTests
         await _cogStore.DidNotReceiveWithAnyArgs().ListByLayerAsync(default, default);
     }
 
+    [UnitTheory]
+    [InlineData("nan")]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    [InlineData("-Infinity")]
+    public void Describe_NonFiniteNoData_OmitsNoDataValue(string rawNoData)
+    {
+        var raster = ImageServerCogRasters.Describe(
+            Registration(CogMetadata() with { PixelType = "float32", NoData = rawNoData }));
+
+        raster.NoDataValue.Should().BeNull();
+        raster.HasUniformNoDataValue.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void Describe_FiniteNoData_PreservesNoDataValue()
+    {
+        var raster = ImageServerCogRasters.Describe(
+            Registration(CogMetadata() with { PixelType = "float32", NoData = "-9999" }));
+
+        raster.NoDataValue.Should().Be(-9999d);
+        raster.HasUniformNoDataValue.Should().BeTrue();
+    }
+
     private static CogMetadata CogMetadata()
         => new(512, 512, 1, "uint8", 3857, "DEFLATE", 256, 256, [], CogExtent, NoData: "0");
 
