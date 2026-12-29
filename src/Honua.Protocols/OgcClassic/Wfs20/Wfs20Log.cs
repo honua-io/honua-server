@@ -62,6 +62,9 @@ internal static partial class Wfs20Log
     [LoggerMessage(Level = LogLevel.Error, Message = "WFS 2.0 Transaction completed with unknown commit outcomes - failed: {Failed}, unknown: {Unknown}")]
     public static partial void TransactionReturnedWithUnknownOutcome(ILogger logger, int failed, int unknown);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "WFS Transaction layer {LayerId} execution failed; rolling back transaction.")]
+    public static partial void MultiLayerTransactionRollbackFailed(ILogger logger, Exception exception, int layerId);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "WFS Transaction layer {LayerId} execution failed; treating as per-operation errors to preserve cache invalidation for earlier committed layers: {Error}")]
     public static partial void MultiLayerTransactionLayerFailed(ILogger logger, Exception exception, int layerId, string error);
 }

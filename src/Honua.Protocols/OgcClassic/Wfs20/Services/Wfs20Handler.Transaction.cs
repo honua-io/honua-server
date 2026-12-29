@@ -177,6 +177,11 @@ internal sealed partial class Wfs20Handler
                 GeneralizedValidationErrorMessage,
                 "request");
         }
+        catch (WfsTransactionException ex) when (ex.StatusCode >= StatusCodes.Status500InternalServerError)
+        {
+            HonuaTelemetry.RecordException(activity, ex.InnerException ?? ex);
+            return StandardErrorHelpers.CreateInternalServerError(context, ex.Message);
+        }
         catch (WfsTransactionException ex)
         {
             return TypedProtocolBadRequest(context, activity, ex);
@@ -1548,8 +1553,6 @@ internal sealed partial class Wfs20Handler
             ? normalizedName[(normalizedName.LastIndexOf(':') + 1)..]
             : normalizedName;
 
-        // GML 2/3 feature schemas use gml:*Property elements (e.g. gml:pointProperty)
-        // for geometry columns; let those resolve through the normal geometry field path.
         var geometryField = resource.FindPrimaryGeometryField();
         if (geometryField != null &&
             geometryField.Name.Equals(localName, StringComparison.OrdinalIgnoreCase))
@@ -1557,16 +1560,31 @@ internal sealed partial class Wfs20Handler
             return false;
         }
 
+        if (IsStandardGmlGeometryProperty(localName))
+        {
+            if (geometryField is null || geometryField.Hidden)
+            {
+                throw new ArgumentException($"Unknown property '{rawName}' for feature type '{GetResourceFeatureTypeName(resource)}'.");
+            }
+
+            field = geometryField;
+            return true;
+        }
+
+        if (IsIgnoredGmlMetadataProperty(localName))
+        {
+            return true;
+        }
+
         var mappedFieldName = localName.ToLowerInvariant() switch
         {
             "name" => "name",
             "description" => "description",
-            "identifier" => null,
             _ => null
         };
         if (mappedFieldName == null)
         {
-            return true;
+            throw new ArgumentException($"Unknown property '{rawName}' for feature type '{GetResourceFeatureTypeName(resource)}'.");
         }
 
         field = resource.SchemaFields.FirstOrDefault(candidate =>
@@ -2325,10 +2343,9 @@ internal sealed partial class Wfs20Handler
 
     private static bool HasNilAttribute(XElement element)
     {
-        return element.Attributes().Any(attribute =>
+        return element.Attributes().Any(static attribute =>
             string.Equals(attribute.Name.LocalName, "nil", StringComparison.OrdinalIgnoreCase) &&
-            bool.TryParse(attribute.Value, out var isNil) &&
-            isNil);
+            IsXsdBooleanTrue(attribute.Value));
     }
 
 
@@ -2498,11 +2515,19 @@ internal sealed partial class Wfs20Handler
             {
                 if (writerTransaction is not null)
                 {
+                    Wfs20Log.MultiLayerTransactionRollbackFailed(_logger, ex, descriptor.StorageLayerId);
                     await writerTransaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    var statusCode = IsTransactionValidationFailure(ex)
+                        ? StatusCodes.Status400BadRequest
+                        : StatusCodes.Status500InternalServerError;
                     throw new WfsTransactionException(
                         "OperationProcessingFailed",
                         "The WFS transaction failed and all layer edits were rolled back.",
-                        "Transaction");
+                        ex)
+                    {
+                        Locator = "Transaction",
+                        StatusCode = statusCode
+                    };
                 }
 
                 var safeError = ex switch
@@ -2993,14 +3018,26 @@ internal sealed partial class Wfs20Handler
     }
 
 
-    private sealed class WfsTransactionException(
-        string exceptionCode,
-        string message,
-        string? locator = null) : Exception(message)
+    private sealed class WfsTransactionException : Exception
     {
-        public string ExceptionCode { get; } = exceptionCode;
+        public WfsTransactionException(string exceptionCode, string message, string? locator = null)
+            : base(message)
+        {
+            ExceptionCode = exceptionCode;
+            Locator = locator;
+        }
 
-        public string? Locator { get; } = locator;
+        public WfsTransactionException(string exceptionCode, string message, Exception innerException)
+            : base(message, innerException)
+        {
+            ExceptionCode = exceptionCode;
+        }
+
+        public string ExceptionCode { get; }
+
+        public string? Locator { get; init; }
+
+        public int StatusCode { get; init; } = StatusCodes.Status400BadRequest;
     }
 
 

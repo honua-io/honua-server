@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Queries.Filters.Fes20;
 using Honua.ServiceDefaults;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
@@ -129,4 +130,36 @@ internal sealed partial class Wfs20Handler
 
         return (failed, unknown);
     }
+
+    private static bool IsStandardGmlGeometryProperty(string localName)
+        => localName.ToLowerInvariant() switch
+        {
+            "pointproperty" or "curveproperty" or "linestringproperty" or "surfaceproperty" or
+            "polygonproperty" or "geometryproperty" or "multipointproperty" or "multicurveproperty" or
+            "multilinestringproperty" or "multisurfaceproperty" or "multipolygonproperty" or
+            "multigeometryproperty" or "location" or "centerof" or "position" or "extentof" or
+            "edgeof" or "centerlineof" => true,
+            _ => false
+        };
+
+    private static bool IsIgnoredGmlMetadataProperty(string localName)
+        => localName.Equals("boundedBy", StringComparison.OrdinalIgnoreCase)
+            || localName.Equals("metaDataProperty", StringComparison.OrdinalIgnoreCase)
+            || localName.Equals("descriptionReference", StringComparison.OrdinalIgnoreCase)
+            || localName.Equals("identifier", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsXsdBooleanTrue(string? value)
+    {
+        var trimmed = value?.Trim();
+        return string.Equals(trimmed, "true", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "1", StringComparison.Ordinal);
+    }
+
+    private static bool IsTransactionValidationFailure(Exception exception)
+        => exception is ArgumentException
+            or InvalidOperationException
+            or InvalidDataException
+            or Fes20ParseException
+            or WfsTransactionException
+            or WfsQueryException;
 }
