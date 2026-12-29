@@ -173,3 +173,105 @@ tests:
         summary: Honua error rate is critical
         description: Error rate is 100% - immediate investigation required
         runbook_url: https://honua.io/docs/guides/deploy/troubleshooting/#quick-triage
+- name: Idle server with zero or low cache lookups does not fire cache hit ratio alerts
+  interval: 1m
+  input_series:
+  - series: honua_cache_hit_ratio{job="honua",instance="idle"}
+    values: 0x20
+  - series: honua_cache_operation_total{job="honua",instance="idle",cache_type="response-cache",operation="hit"}
+    values: 0+0x20
+  - series: honua_cache_operation_total{job="honua",instance="idle",cache_type="response-cache",operation="miss"}
+    values: 0+0x20
+  - series: honua_cache_operation_total{job="honua",instance="low-traffic",cache_type="response-cache",operation="miss"}
+    values: 0+5x20
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: HonuaCacheHitRatioLow
+    exp_alerts: []
+  - eval_time: 15m
+    alertname: HonuaCacheHitRatioCritical
+    exp_alerts: []
+- name: Busy server with low cache hit ratio fires warning only; zero hits fires critical
+  interval: 1m
+  input_series:
+  - series: honua_cache_operation_total{job="honua",instance="degraded",cache_type="response-cache",operation="hit"}
+    values: 0+18x25
+  - series: honua_cache_operation_total{job="honua",instance="degraded",cache_type="response-cache",operation="miss"}
+    values: 0+12x25
+  - series: honua_cache_operation_total{job="honua",instance="cold",cache_type="response-cache",operation="miss"}
+    values: 0+30x25
+  - series: honua_cache_operation_total{job="honua",instance="healthy",cache_type="response-cache",operation="hit"}
+    values: 0+27x25
+  - series: honua_cache_operation_total{job="honua",instance="healthy",cache_type="response-cache",operation="miss"}
+    values: 0+3x25
+  alert_rule_test:
+  - eval_time: 22m
+    alertname: HonuaCacheHitRatioLow
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: cache
+        job: honua
+        instance: degraded
+      exp_annotations:
+        summary: Honua cache hit ratio is low
+        description: Cache hit ratio is 60% for more than 10 minutes
+        runbook_url: https://honua.io/docs/guides/deploy/scaling-and-performance/#caching-layers
+    - exp_labels:
+        severity: warning
+        component: cache
+        job: honua
+        instance: cold
+      exp_annotations:
+        summary: Honua cache hit ratio is low
+        description: Cache hit ratio is 0% for more than 10 minutes
+        runbook_url: https://honua.io/docs/guides/deploy/scaling-and-performance/#caching-layers
+  - eval_time: 22m
+    alertname: HonuaCacheHitRatioCritical
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        component: cache
+        job: honua
+        instance: cold
+      exp_annotations:
+        summary: Honua cache hit ratio is critically low
+        description: Cache hit ratio is 0% - performance severely impacted
+        runbook_url: https://honua.io/docs/guides/deploy/scaling-and-performance/#caching-layers
+- name: Staged upload limit rejections and completion failures fire upload alerts
+  interval: 1m
+  input_series:
+  - series: honua_staged_upload_limit_rejections_total{job="honua",instance="busy",limit="open_sessions"}
+    values: 0+1x15
+  - series: honua_staged_upload_limit_rejections_total{job="honua",instance="idle",limit="open_sessions"}
+    values: 0+0x15
+  - series: honua_staged_upload_completion_duration_ms_count{job="honua",instance="busy",outcome="failed"}
+    values: 0+1x15
+  - series: honua_staged_upload_completion_duration_ms_count{job="honua",instance="healthy",outcome="published"}
+    values: 0+10x15
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: HonuaStagedUploadLimitRejectionsHigh
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: uploads
+        job: honua
+        instance: busy
+        limit: open_sessions
+      exp_annotations:
+        summary: Staged upload requests are being rejected by limits
+        description: Upload sessions rejected due to open_sessions limit in the last 5 minutes
+        runbook_url: https://honua.io/docs/guides/deploy/troubleshooting/#imports
+  - eval_time: 10m
+    alertname: HonuaStagedUploadFailuresHigh
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        component: uploads
+        job: honua
+        instance: busy
+      exp_annotations:
+        summary: Staged upload completions are failing
+        description: Staged upload completions failed in the last 5 minutes
+        runbook_url: https://honua.io/docs/guides/deploy/troubleshooting/#imports
