@@ -677,4 +677,68 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
             new Coordinate(box.MinX, box.MinY)
         ]));
     }
+
+    [IntegrationTest]
+    public async Task ExportImageAsync_Float32ZeroToOneWithoutRenderingRule_StretchesToFullGreyscale()
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertGridRasterAsync(
+                schemaName,
+                "float32-unit-range",
+                new RasterGrid(
+                    "'32BF'::text, 0, NULL",
+                    "ARRAY[ARRAY[0.0, 0.3], ARRAY[0.6, 0.9]]::double precision[][]")
+                {
+                    Side = 2
+                });
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId,
+                rasterId,
+                new RasterQuery { OutputFormat = RasterFormat.PNG });
+
+            var (pixelType, min, max, _) = await ReadBandDistributionAsync(schemaName, exported.Data);
+            pixelType.Should().Be("8BUI");
+            min.Should().Be(0d);
+            max.Should().Be(255d);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ExportImageAsync_ByteZeroTo200WithoutRenderingRule_PassesThroughUnchanged()
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertGridRasterAsync(
+                schemaName,
+                "byte-0-to-200",
+                new RasterGrid(
+                    "'8BUI'::text, 0, NULL",
+                    "ARRAY[ARRAY[0, 50], ARRAY[100, 200]]::double precision[][]")
+                {
+                    Side = 2
+                });
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId,
+                rasterId,
+                new RasterQuery { OutputFormat = RasterFormat.PNG });
+
+            var (pixelType, min, max, _) = await ReadBandDistributionAsync(schemaName, exported.Data);
+            pixelType.Should().Be("8BUI");
+            min.Should().Be(0d);
+            max.Should().Be(200d);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
 }

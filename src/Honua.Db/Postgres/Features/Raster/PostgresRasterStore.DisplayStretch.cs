@@ -364,7 +364,10 @@ internal sealed partial class PostgresRasterStore
             {
                 Band = band.Key,
                 MinValue = band.Min(static range => range.MinValue),
-                MaxValue = band.Max(static range => range.MaxValue)
+                MaxValue = band.Max(static range => range.MaxValue),
+                PixelType = band.Select(static range => range.PixelType)
+                    .FirstOrDefault(DefaultDisplayStretch.IsFloatingPointPixelType)
+                    ?? band.Select(static range => range.PixelType).FirstOrDefault(static pt => pt is not null)
             })];
 
     private async Task<List<long>> ReadRasterIdsWithoutStatisticsAsync(
@@ -395,7 +398,8 @@ internal sealed partial class PostgresRasterStore
 
     private string ReadPersistedSourceRangeSql() => $"""
         SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value), NULL::double precision, NULL::double precision,
-               NULL::bigint, NULL::bigint
+               NULL::bigint, NULL::bigint,
+               COALESCE(MAX(CASE WHEN UPPER(rd.pixel_type) IN ('32BF', '64BF') THEN rd.pixel_type END), MAX(rd.pixel_type))
         FROM {_rasterStatisticsTable} rs
         INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
         WHERE rd.layer_id = @layerId

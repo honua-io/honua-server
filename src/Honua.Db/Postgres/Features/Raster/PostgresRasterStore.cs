@@ -3056,7 +3056,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
     private string ReadPersistedRasterStatisticsSql() => $"""
         SELECT rs.band_number, rs.min_value, rs.max_value, rs.mean_value, rs.std_dev,
-               rs.valid_pixel_count, rs.nodata_pixel_count
+               rs.valid_pixel_count, rs.nodata_pixel_count, rd.pixel_type
         FROM {_rasterStatisticsTable} rs
         INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
         WHERE rs.raster_data_id = @rasterId
@@ -3119,13 +3119,14 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     private string SingleRasterStatisticsSql() => $"""
         WITH per_band AS MATERIALIZED (
             SELECT g.band_num, {_blocks.NativeBandStatistics("rd", "g.band_num")} AS stats,
-                   rd.width::bigint * rd.height::bigint AS total_pixels
+                   rd.width::bigint * rd.height::bigint AS total_pixels,
+                   rd.pixel_type
             FROM {_rasterDataTable} rd
             CROSS JOIN generate_series(1, rd.band_count) AS g(band_num)
             WHERE rd.layer_id = @layerId AND rd.id = @rasterId
         )
         SELECT band_num, (stats).min, (stats).max, (stats).mean, (stats).stddev,
-               (stats).count, GREATEST(total_pixels - (stats).count, 0)
+               (stats).count, GREATEST(total_pixels - (stats).count, 0), pixel_type
         FROM per_band
         WHERE (stats).count IS NOT NULL
         """;
@@ -3267,7 +3268,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 MeanValue = reader.IsDBNull(3) ? null : reader.GetDouble(3),
                 StandardDeviation = reader.IsDBNull(4) ? null : reader.GetDouble(4),
                 ValidPixelCount = reader.IsDBNull(5) ? 0 : reader.GetInt64(5),
-                NoDataPixelCount = !reader.IsDBNull(6) ? reader.GetInt64(6) : 0
+                NoDataPixelCount = !reader.IsDBNull(6) ? reader.GetInt64(6) : 0,
+                PixelType = reader.FieldCount > 7 && !reader.IsDBNull(7) ? reader.GetString(7) : null
             });
         }
 

@@ -74,4 +74,6 @@ public readonly record struct RasterStatistics
     public long ValidPixelCount { get; init; }
 
     public long NoDataPixelCount { get; init; }
+
+    public string? PixelType { get; init; }
 }
