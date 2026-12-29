@@ -136,6 +136,7 @@ jobs:
           format: sarif
           output: trivy-worker-nvidia-geoai.sarif
           severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
           ignore-unfixed: true
           exit-code: '0'
 
