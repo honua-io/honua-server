@@ -1591,12 +1591,13 @@ internal sealed partial class FeatureServerEditsHandler(
 
     private static void RemoveCreateForRejection(EditOperationContext context, PluginEditRejection rejection, string message)
     {
+        var k = context.CreateIndexes.IndexOf(rejection.RequestIndex);
+        var globalId = k >= 0 && k < context.CreateResponseGlobalIds.Count ? context.CreateResponseGlobalIds[k] : null;
         if (context.AddResults != null && rejection.RequestIndex >= 0 && rejection.RequestIndex < context.AddResults.Length)
         {
-            context.AddResults[rejection.RequestIndex] = CreateFailureResult(rejection.ErrorCode, message, rejection.ObjectId);
+            context.AddResults[rejection.RequestIndex] = CreateFailureResult(rejection.ErrorCode, message, rejection.ObjectId, globalId);
         }
 
-        var k = context.CreateIndexes.IndexOf(rejection.RequestIndex);
         if (k < 0)
         {
             return;
@@ -1622,12 +1623,13 @@ internal sealed partial class FeatureServerEditsHandler(
 
     private static void RemoveUpdateForRejection(EditOperationContext context, PluginEditRejection rejection, string message)
     {
+        var k = context.UpdateIndexes.IndexOf(rejection.RequestIndex);
+        var globalId = k >= 0 && k < context.UpdateGlobalIds.Count ? context.UpdateGlobalIds[k] : null;
         if (context.UpdateResults != null && rejection.RequestIndex >= 0 && rejection.RequestIndex < context.UpdateResults.Length)
         {
-            context.UpdateResults[rejection.RequestIndex] = CreateFailureResult(rejection.ErrorCode, message, rejection.ObjectId);
+            context.UpdateResults[rejection.RequestIndex] = CreateFailureResult(rejection.ErrorCode, message, rejection.ObjectId, globalId);
         }
 
-        var k = context.UpdateIndexes.IndexOf(rejection.RequestIndex);
         if (k < 0)
         {
             return;
@@ -1658,12 +1660,13 @@ internal sealed partial class FeatureServerEditsHandler(
 
     private static void RemoveDeleteForRejection(EditOperationContext context, PluginEditRejection rejection, string message)
     {
+        var k = context.DeleteIndexes.IndexOf(rejection.RequestIndex);
+        var globalId = k >= 0 && k < context.DeleteResponseGlobalIds.Count ? context.DeleteResponseGlobalIds[k] : null;
         if (context.DeleteResults != null && rejection.RequestIndex >= 0 && rejection.RequestIndex < context.DeleteResults.Length)
         {
-            context.DeleteResults[rejection.RequestIndex] = CreateFailureResult(rejection.ErrorCode, message, rejection.ObjectId);
+            context.DeleteResults[rejection.RequestIndex] = CreateFailureResult(rejection.ErrorCode, message, rejection.ObjectId, globalId);
         }
 
-        var k = context.DeleteIndexes.IndexOf(rejection.RequestIndex);
         if (k < 0)
         {
             return;
@@ -2342,7 +2345,9 @@ internal sealed partial class FeatureServerEditsHandler(
         => new() { ObjectId = editSnapshot.Id, ExpectedStateToken = FeatureStateToken.FromReadSnapshot(editSnapshot) };
 
     private static bool UpdatesReadStoredFields(MetadataV2Object resource)
-        => resource.AttributeRules.Count > 0 || resource.ContingentValueGroups.Count > 0;
+        => resource.AttributeRules.Count > 0
+            || resource.ContingentValueGroups.Count > 0
+            || resource.Subtypes is { SubtypeField.Length: > 0, Subtypes.Count: > 0 };
 
     // A null owner load means this caller does not need the stored owner, so inserts and administrators skip the query.
     [RequiresPublishedLayerScope]
