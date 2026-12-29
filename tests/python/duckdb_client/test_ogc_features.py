@@ -288,6 +288,7 @@ def test_auth_02_api_key_admin_probe_succeeds(
     # Same probe, driven entirely by DuckDB. A dedicated connection keeps the
     # admin header off every other httpfs request in the session.
     admin_connection = duckdb.connect()
+    duckdb_authenticated = False
     try:
         admin_connection.execute("INSTALL httpfs; LOAD httpfs;")
         admin_connection.execute(
@@ -301,6 +302,7 @@ def test_auth_02_api_key_admin_probe_succeeds(
             )[0]
             duckdb_note = f"DuckDB httpfs admin read returned success={duckdb_ok}"
             assert duckdb_ok is True, "DuckDB httpfs admin read did not report success"
+            duckdb_authenticated = True
         except (duckdb.IOException, duckdb.HTTPException) as exc:
             # httpfs range-reads a resource once it learns a Content-Length, even
             # though the response carries `Accept-Ranges: none`. The admin control
@@ -338,15 +340,22 @@ def test_auth_02_api_key_admin_probe_succeeds(
         evidence_ref=f"{base_url}{fx.ADMIN_PROBE_PATH}",
         client_identity="httpx",
     )
-    evidence.record(
-        "NB-DDB-AUTH-04", "pass",
-        duration_ms=watch.ms,
-        notes=(
-            "DuckDB httpfs authenticated the same control-plane read via "
-            f"CREATE SECRET (TYPE http, EXTRA_HTTP_HEADERS MAP) on "
-            f"{duckdb_client_version}; the header survives into the HTTP GET."
-        ),
-    )
+    if duckdb_authenticated:
+        evidence.record(
+            "NB-DDB-AUTH-04", "pass",
+            duration_ms=watch.ms,
+            notes=(
+                "DuckDB httpfs authenticated the same control-plane read via "
+                f"CREATE SECRET (TYPE http, EXTRA_HTTP_HEADERS MAP) on "
+                f"{duckdb_client_version}; the header survives into the HTTP GET."
+            ),
+        )
+    else:
+        evidence.record(
+            "NB-DDB-AUTH-04", "skip",
+            duration_ms=watch.ms,
+            notes=duckdb_note,
+        )
 
 
 @pytest.mark.cert("NB-DDB-AUTH-03")
