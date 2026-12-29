@@ -4,6 +4,7 @@
 using System.Diagnostics.Metrics;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.Infrastructure.Monitoring;
+using Honua.Infrastructure.RateLimiting;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Options;
 
@@ -86,7 +87,7 @@ internal sealed class ProductionMetricsCollector : IDisposable
             ActiveConnections = _connectionTracker.GetActiveCount(),
             ConnectionAcquisitionTimeouts = _connectionPoolMetrics.GetTotalTimeouts(),
             ConnectionAcquisitionFailures = _connectionPoolMetrics.GetTotalFailures(),
-            RateLimitViolations = 0,
+            RateLimitViolations = RateLimitingMiddleware.TotalRateLimitRejections,
             Timestamp = DateTimeOffset.UtcNow
         };
     }
@@ -245,5 +246,32 @@ public sealed class ProductionHealthMetrics
         }
 
         return alerts;
+    }
+}
+
+internal sealed class Gen0CollectionTracker
+{
+    private readonly Lock _gate = new();
+    private int _lastCount = -1;
+    private DateTimeOffset? _lastTransitionTime;
+
+    public DateTimeOffset? Observe(int currentCount, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            if (_lastCount < 0)
+            {
+                _lastCount = currentCount;
+                return null;
+            }
+
+            if (currentCount > _lastCount)
+            {
+                _lastCount = currentCount;
+                _lastTransitionTime = now;
+            }
+
+            return _lastTransitionTime;
+        }
     }
 }

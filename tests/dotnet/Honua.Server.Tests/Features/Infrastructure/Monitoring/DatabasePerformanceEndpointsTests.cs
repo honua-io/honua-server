@@ -355,6 +355,36 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
     }
 
     [IntegrationTest]
+    [Operation(Operations.Performance)]
+    [Endpoint("GET /monitoring/metrics/resources")]
+    public async Task ResourceMetrics_RepeatedCallsWithoutNewGen0Collection_DoNotAdvanceLastGen0Time()
+    {
+        using var adminClient = _fixture.CreateAdminClient();
+
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var first = await ReadJsonAsync(adminClient, "/monitoring/metrics/resources");
+            await Task.Delay(25);
+            var second = await ReadJsonAsync(adminClient, "/monitoring/metrics/resources");
+
+            var firstGc = first.GetProperty("gcInfo");
+            var secondGc = second.GetProperty("gcInfo");
+            if (firstGc.GetProperty("gen0Collections").GetInt32() != secondGc.GetProperty("gen0Collections").GetInt32())
+            {
+                continue;
+            }
+
+            second.GetProperty("timestamp").GetDateTimeOffset()
+                .Should().BeAfter(first.GetProperty("timestamp").GetDateTimeOffset());
+            secondGc.GetProperty("lastGen0Time").GetRawText()
+                .Should().Be(firstGc.GetProperty("lastGen0Time").GetRawText());
+            return;
+        }
+
+        throw new InvalidOperationException("Gen0 collection count changed on every probe attempt.");
+    }
+
+    [IntegrationTest]
     [Operation(Operations.HealthCheck)]
     [Endpoint("GET /monitoring/alerts")]
     public async Task AlertsEndpoint_ReturnsConsistentAlertSnapshot()

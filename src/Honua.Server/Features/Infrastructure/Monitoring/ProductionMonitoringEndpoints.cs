@@ -22,6 +22,8 @@ namespace Honua.Infrastructure.Monitoring;
 
 internal static class ProductionMonitoringEndpoints
 {
+    private static readonly Gen0CollectionTracker Gen0Tracker = new();
+
     public static void MapProductionMonitoringEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/monitoring")
@@ -226,13 +228,14 @@ internal static class ProductionMonitoringEndpoints
 
     private static ResourceGcInfoResponse GetGcInfo()
     {
+        var gen0Collections = GC.CollectionCount(0);
         return new ResourceGcInfoResponse
         {
-            Gen0Collections = GC.CollectionCount(0),
+            Gen0Collections = gen0Collections,
             Gen1Collections = GC.CollectionCount(1),
             Gen2Collections = GC.CollectionCount(2),
             TotalMemory = GC.GetTotalMemory(false),
-            LastGen0Time = DateTimeOffset.UtcNow
+            LastGen0Time = Gen0Tracker.Observe(gen0Collections, DateTimeOffset.UtcNow)
         };
     }
 
@@ -617,7 +620,8 @@ internal sealed class ResourceGcInfoResponse
     public required long TotalMemory { get; set; }
 
     [JsonPropertyName("lastGen0Time")]
-    public required DateTimeOffset LastGen0Time { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required DateTimeOffset? LastGen0Time { get; set; }
 }
 
 internal sealed class AlertsResponse
