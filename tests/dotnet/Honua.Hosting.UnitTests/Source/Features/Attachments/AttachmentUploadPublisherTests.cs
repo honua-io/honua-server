@@ -184,20 +184,20 @@ public sealed class AttachmentUploadPublisherTests
         return (new AttachmentUploadPublisher(store, verifier, cloud), session, cloud, store);
     }
 
-    private sealed class CountingReadStream(byte[] buffer) : Stream
+    private sealed class CountingReadStream(byte[] data) : Stream
     {
-        private readonly MemoryStream _inner = new(buffer, writable: false);
+        private int _position;
 
         public long TotalBytesRead { get; private set; }
 
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
-        public override long Length => _inner.Length;
+        public override long Length => data.Length;
 
         public override long Position
         {
-            get => _inner.Position;
+            get => _position;
             set => throw new NotSupportedException();
         }
 
@@ -206,45 +206,22 @@ public sealed class AttachmentUploadPublisherTests
         }
 
         public override int Read(byte[] buffer, int offset, int count)
-        {
-            var read = _inner.Read(buffer, offset, count);
-            TotalBytesRead += read;
-            return read;
-        }
+            => Read(buffer.AsSpan(offset, count));
 
         public override int Read(Span<byte> buffer)
         {
-            var read = _inner.Read(buffer);
-            TotalBytesRead += read;
-            return read;
+            var available = Math.Min(buffer.Length, data.Length - _position);
+            data.AsSpan(_position, available).CopyTo(buffer);
+            _position += available;
+            TotalBytesRead += available;
+            return available;
         }
 
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            var read = _inner.Read(buffer.Span);
-            TotalBytesRead += read;
-            return ValueTask.FromResult(read);
-        }
-
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        {
-            var read = _inner.Read(buffer, offset, count);
-            TotalBytesRead += read;
-            return Task.FromResult(read);
-        }
+            => ValueTask.FromResult(Read(buffer.Span));
 
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                _inner.Dispose();
-            }
-
-            base.Dispose(disposing);
-        }
     }
 }
