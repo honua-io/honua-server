@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -26,11 +27,6 @@ public sealed partial class RasterOutputJsonContext : JsonSerializerContext
 
 public static class RasterOutputJson
 {
-    // Publication writes the discriminator first (source-generated polymorphic
-    // serialization), so a cheap prefix probe avoids attempting a full parse on
-    // every legacy data:/https: artifact reference.
-    private const string EnvelopeProbe = "\"outputType\"";
-
     public static string Serialize(RasterOutputDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
@@ -40,8 +36,14 @@ public static class RasterOutputJson
     public static RasterOutputDescriptor Deserialize(string json)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(json);
-        return JsonSerializer.Deserialize(json, RasterOutputJsonContext.Default.RasterOutputDescriptor)
+        var parsed = JsonSerializer.Deserialize(json, RasterOutputJsonContext.Default.RasterOutputDescriptor)
             ?? throw new JsonException("Raster output descriptor cannot be null.");
+        if (!IsSupportedVersion(parsed))
+        {
+            throw new JsonException($"Unsupported raster output contract version '{parsed.OutputContractVersion}'.");
+        }
+
+        return parsed;
     }
 
     public static bool LooksLikeDescriptor(string? artifactReference)
@@ -52,9 +54,45 @@ public static class RasterOutputJson
         }
 
         var trimmed = artifactReference.AsSpan().TrimStart();
-        return trimmed.Length > 0
-            && trimmed[0] == '{'
-            && trimmed.Contains(EnvelopeProbe, StringComparison.Ordinal);
+        if (trimmed.Length == 0 || trimmed[0] != '{')
+        {
+            return false;
+        }
+
+        return HasTopLevelOutputType(Encoding.UTF8.GetBytes(trimmed.ToString()));
+    }
+
+    private static bool HasTopLevelOutputType(ReadOnlySpan<byte> utf8)
+    {
+        var reader = new Utf8JsonReader(utf8);
+        try
+        {
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return false;
+            }
+
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.PropertyName
+                    && reader.CurrentDepth == 1
+                    && reader.ValueTextEquals("outputType"u8))
+                {
+                    return true;
+                }
+
+                if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                {
+                    reader.Skip();
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        return false;
     }
 
     public static bool TryDeserialize(
@@ -62,11 +100,6 @@ public static class RasterOutputJson
         [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out RasterOutputDescriptor? descriptor)
     {
         descriptor = null;
-        if (string.IsNullOrWhiteSpace(artifactReference))
-        {
-            return false;
-        }
-
         if (!LooksLikeDescriptor(artifactReference))
         {
             return false;
@@ -75,10 +108,8 @@ public static class RasterOutputJson
         try
         {
             var parsed = JsonSerializer.Deserialize(
-                artifactReference, RasterOutputJsonContext.Default.RasterOutputDescriptor);
-            if (parsed is null ||
-                parsed.OutputContractVersion < RasterOutputContract.MinimumSupportedVersion ||
-                parsed.OutputContractVersion > RasterOutputContract.CurrentVersion)
+                artifactReference!, RasterOutputJsonContext.Default.RasterOutputDescriptor);
+            if (parsed is null || !IsSupportedVersion(parsed))
             {
                 return false;
             }
@@ -91,4 +122,8 @@ public static class RasterOutputJson
             return false;
         }
     }
+
+    private static bool IsSupportedVersion(RasterOutputDescriptor descriptor)
+        => descriptor.OutputContractVersion >= RasterOutputContract.MinimumSupportedVersion
+            && descriptor.OutputContractVersion <= RasterOutputContract.CurrentVersion;
 }

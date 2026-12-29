@@ -95,27 +95,7 @@ internal sealed class WorkspaceLifecycleService : IWorkspaceLifecycleService
         ArgumentOutOfRangeException.ThrowIfNegative(sizeBytes);
         RefuseReservedStreamRegistration(uri, metadata);
 
-        var workspace = await _workspaceStore.GetAsync(workspaceId, cancellationToken);
-        if (workspace is null)
-        {
-            WorkspaceLifecycleLog.AddArtifactRejected(_logger, workspaceId, "not found");
-            throw new InvalidOperationException($"Workspace '{workspaceId}' not found");
-        }
-
-        if (workspace.State != WorkspaceLifecycleState.Active)
-        {
-            WorkspaceLifecycleLog.AddArtifactRejected(_logger, workspaceId, workspace.State.ToString());
-            throw new InvalidOperationException(
-                $"Workspace '{workspaceId}' is in state {workspace.State}; only Active workspaces accept new artifacts");
-        }
-
-        var now = _timeProvider.GetUtcNow();
-        if (workspace.IsExpired(now))
-        {
-            WorkspaceLifecycleLog.AddArtifactRejected(_logger, workspaceId, "expired (overdue)");
-            throw new InvalidOperationException(
-                $"Workspace '{workspaceId}' has passed its expiration time; only unexpired Active workspaces accept new artifacts");
-        }
+        var now = await ValidateWritableWorkspaceAsync(workspaceId, cancellationToken).ConfigureAwait(false);
 
         var artifact = new Artifact
         {
@@ -173,6 +153,8 @@ internal sealed class WorkspaceLifecycleService : IWorkspaceLifecycleService
                 ?? throw new ArtifactAlreadyExistsException(workspaceId, label);
         }
 
+        _ = await ValidateWritableWorkspaceAsync(workspaceId, cancellationToken).ConfigureAwait(false);
+
         var existingArtifacts = await _artifactStore.ListByWorkspaceAsync(workspaceId, cancellationToken)
             .ConfigureAwait(false);
         var collision = existingArtifacts.FirstOrDefault(artifact =>
@@ -206,6 +188,35 @@ internal sealed class WorkspaceLifecycleService : IWorkspaceLifecycleService
         return await AddArtifactAsync(
             workspaceId, kind, label, uri, contentType, sizeBytes, metadata, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private async Task<DateTimeOffset> ValidateWritableWorkspaceAsync(
+        string workspaceId,
+        CancellationToken cancellationToken)
+    {
+        var workspace = await _workspaceStore.GetAsync(workspaceId, cancellationToken);
+        if (workspace is null)
+        {
+            WorkspaceLifecycleLog.AddArtifactRejected(_logger, workspaceId, "not found");
+            throw new InvalidOperationException($"Workspace '{workspaceId}' not found");
+        }
+
+        if (workspace.State != WorkspaceLifecycleState.Active)
+        {
+            WorkspaceLifecycleLog.AddArtifactRejected(_logger, workspaceId, workspace.State.ToString());
+            throw new InvalidOperationException(
+                $"Workspace '{workspaceId}' is in state {workspace.State}; only Active workspaces accept new artifacts");
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        if (workspace.IsExpired(now))
+        {
+            WorkspaceLifecycleLog.AddArtifactRejected(_logger, workspaceId, "expired (overdue)");
+            throw new InvalidOperationException(
+                $"Workspace '{workspaceId}' has passed its expiration time; only unexpired Active workspaces accept new artifacts");
+        }
+
+        return now;
     }
 
     private WorkspaceQuota EffectiveQuota => new()
@@ -319,6 +330,12 @@ internal sealed class WorkspaceLifecycleService : IWorkspaceLifecycleService
         var targetWorkspace = await _workspaceStore.GetAsync(request.TargetWorkspaceId, cancellationToken);
         if (targetWorkspace is null)
             return ArtifactPromotionResult.Failure("Target workspace not found");
+
+        if (!string.Equals(sourceWorkspace.OwnerId, targetWorkspace.OwnerId, StringComparison.Ordinal)
+            || !string.Equals(sourceWorkspace.ScopeId, targetWorkspace.ScopeId, StringComparison.Ordinal))
+        {
+            return ArtifactPromotionResult.Failure("Cross-owner or cross-scope artifact promotion is not allowed");
+        }
 
         if (targetWorkspace.State != WorkspaceLifecycleState.Active)
             return ArtifactPromotionResult.Failure("Target workspace is not active");

@@ -163,7 +163,8 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
                 .OrderBy(static value => value, StringComparer.Ordinal)
                 .ToArray();
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException ||
+                                   ex is TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             var conformanceUrl = MigrationSourceUrls.ToSafeSourceUrl(conformanceUri);
             if (_logger.IsEnabled(LogLevel.Debug))
@@ -292,7 +293,8 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
                 using var document = await GetJsonDocumentAsync(uri, cancellationToken).ConfigureAwait(false);
                 fields.AddRange(ReadFields(document.RootElement));
             }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
+            catch (Exception ex) when (ex is HttpRequestException or JsonException ||
+                                       ex is TaskCanceledException && !cancellationToken.IsCancellationRequested)
             {
                 var documentUrl = MigrationSourceUrls.ToSafeSourceUrl(uri);
                 if (_logger.IsEnabled(LogLevel.Debug))
@@ -333,7 +335,8 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
 
             return new ItemsProbeResult(featureCount, geometryType, paginationLinks, encodings);
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException ||
+                                   ex is TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             var itemsUrl = MigrationSourceUrls.ToSafeSourceUrl(itemsUri);
             if (_logger.IsEnabled(LogLevel.Debug))

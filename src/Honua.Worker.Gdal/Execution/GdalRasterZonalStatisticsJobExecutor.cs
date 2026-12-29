@@ -95,7 +95,7 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
             zones = new GeoJsonReader().Read<FeatureCollection>(reader.ReadToEnd())
                 ?? throw new InvalidOperationException("GeoJSON parser returned null.");
         }
-        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is JsonException or Newtonsoft.Json.JsonException or ArgumentException or InvalidOperationException)
         {
             Log.ZonesParseFailed(logger, job.OperationId, ex);
             return JobExecutionResult.InvalidInput(

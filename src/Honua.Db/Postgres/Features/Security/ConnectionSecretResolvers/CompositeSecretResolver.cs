@@ -113,7 +113,7 @@ internal sealed class CompositeSecretResolver : IConnectionSecretResolver
         }
     }
 
-    public Task<string?> ResolveSecretFreshAsync(string secretKey, CancellationToken cancellationToken = default)
+    public async Task<string?> ResolveSecretFreshAsync(string secretKey, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(secretKey);
         var (provider, _) = ParseSecretReference(secretKey);
@@ -122,7 +122,13 @@ internal sealed class CompositeSecretResolver : IConnectionSecretResolver
             throw new InvalidOperationException("No secret resolver is configured for this provider.");
         }
 
-        return resolver.ResolveSecretFreshAsync(secretKey, cancellationToken);
+        var result = await resolver.ResolveSecretFreshAsync(secretKey, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(result))
+        {
+            throw new InvalidOperationException($"Secret key '{secretKey}' resolved to null or empty value");
+        }
+
+        return result;
     }
 
     public bool CanResolve(string secretKey)

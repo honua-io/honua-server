@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Authorization;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -41,7 +42,7 @@ internal sealed class RoutingJobExecutor(
         {
             return JobExecutionResult.Failed("The routing executor does not handle this process.") with { IsRetryable = false };
         }
-        await using var scope = scopeFactory.CreateAsyncScope();
+        using var scope = scopeFactory.CreateScopeForTenant(JobSecurityScope.Current?.Submitter?.TenantId);
         var routing = scope.ServiceProvider.GetService<IRoutingProvider>();
         var transforms = scope.ServiceProvider.GetService<ICoordinateTransformService>();
         if (routing is null)
@@ -50,10 +51,9 @@ internal sealed class RoutingJobExecutor(
         }
 
         var prefix = $"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.";
-        var inputs = job.Spec.Parameters.Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal))
-            .ToDictionary(pair => pair.Key[prefix.Length..], pair => pair.Value, StringComparer.OrdinalIgnoreCase);
         try
         {
+            var inputs = ReadStepInputs(job.Spec.Parameters, prefix);
             cancellationToken.ThrowIfCancellationRequested();
             var inSrid = ReadSrid(inputs, "srid");
             var outSrid = ReadSrid(inputs, "output_srid");
@@ -78,6 +78,7 @@ internal sealed class RoutingJobExecutor(
                 _ => throw new ArgumentException("Unsupported routing distance units."),
             };
             var cutoff = ReadPositiveDouble(inputs, "cutoff") * minutesPerUnit;
+            Require(cutoff is null || double.IsFinite(cutoff.Value), "Scaled cutoff must be finite.");
             var capabilities = await routing.GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
             var effectiveLimits = limitsOptions?.Value ?? scope.ServiceProvider.GetService<IOptions<LimitsOptions>>()?.Value;
             var barriers = ReadBarriers(inputs, effectiveLimits);
@@ -235,7 +236,10 @@ internal sealed class RoutingJobExecutor(
                 cancellationToken.ThrowIfCancellationRequested();
                 var uri = index == 3 ? "data:application/json;base64," + Convert.ToBase64String(payloads[index])
                     : FeatureCollectionArtifact.BuildDataUri(payloads[index]);
-                Require(await context.TryPublishArtifactAsync(uri, cancellationToken).ConfigureAwait(false), "Routing artifact publication lost its execution fence.");
+                if (!await context.TryPublishArtifactAsync(uri, cancellationToken).ConfigureAwait(false))
+                {
+                    return JobExecutionResult.Failed("Routing artifact publication lost its execution fence.");
+                }
             }
             await context.ReportProgressAsync(100, "Network analysis completed", cancellationToken).ConfigureAwait(false);
             return JobExecutionResult.Succeeded();
@@ -467,35 +471,67 @@ internal sealed class RoutingJobExecutor(
         }
         using var document = JsonDocument.Parse(value);
         var mode = document.RootElement;
-        Require(mode.ValueKind == JsonValueKind.Object && mode.TryGetProperty("name", out var name)
-            && name.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(name.GetString()),
-            "A travel-mode object must name a provider-advertised mode.");
-        // These are the same canonical settings advertised by NAServerMetadata.BuildTravelMode.
-        // Descriptive identity fields may vary; semantic overrides must match the supported profile.
-        foreach (var property in mode.EnumerateObject())
+        try
         {
-            if (property.Value.ValueKind == JsonValueKind.Null)
+            Require(mode.ValueKind == JsonValueKind.Object && mode.TryGetProperty("name", out var name)
+                && name.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(name.GetString()),
+                "A travel-mode object must name a provider-advertised mode.");
+            // These are the same canonical settings advertised by NAServerMetadata.BuildTravelMode.
+            // Descriptive identity fields may vary; semantic overrides must match the supported profile.
+            foreach (var property in mode.EnumerateObject())
+            {
+                Require(IsSupportedTravelModeProperty(property),
+                    $"The travel-mode setting '{property.Name}' is not supported by the canonical routing profile.");
+            }
+            return mode.GetProperty("name").GetString();
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ArgumentException("Travel-mode object contains invalid string encoding.", ex);
+        }
+    }
+
+    private static bool IsSupportedTravelModeProperty(JsonProperty property)
+    {
+        if (property.Value.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        return property.Name switch
+        {
+            "name" or "id" or "itemId" or "type" or "description" => property.Value.ValueKind == JsonValueKind.String,
+            "impedanceAttributeName" or "timeAttributeName" => property.Value.ValueKind == JsonValueKind.String
+                && property.Value.GetString() == "TravelTime",
+            "distanceAttributeName" => property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == "Kilometers",
+            "restrictionAttributeNames" or "attributeParameterValues" => property.Value.ValueKind == JsonValueKind.Array
+                && property.Value.GetArrayLength() == 0,
+            "useHierarchy" => property.Value.ValueKind == JsonValueKind.False,
+            "uturnAtJunctions" => property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == "esriNFSBAllowBacktrack",
+            "simplificationTolerance" => property.Value.ValueKind == JsonValueKind.Number
+                && property.Value.TryGetDouble(out var tolerance) && Math.Abs(tolerance - 10d) < 1e-9,
+            "simplificationToleranceUnits" => property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == "esriMeters",
+            _ => false,
+        };
+    }
+
+    private static Dictionary<string, string> ReadStepInputs(
+        IReadOnlyDictionary<string, string> parameters,
+        string prefix)
+    {
+        var inputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in parameters)
+        {
+            if (!pair.Key.StartsWith(prefix, StringComparison.Ordinal))
             {
                 continue;
             }
-            var supported = property.Name switch
-            {
-                "name" or "id" or "itemId" or "type" or "description" => property.Value.ValueKind == JsonValueKind.String,
-                "impedanceAttributeName" or "timeAttributeName" => property.Value.ValueKind == JsonValueKind.String
-                    && property.Value.GetString() == "TravelTime",
-                "distanceAttributeName" => property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == "Kilometers",
-                "restrictionAttributeNames" or "attributeParameterValues" => property.Value.ValueKind == JsonValueKind.Array
-                    && property.Value.GetArrayLength() == 0,
-                "useHierarchy" => property.Value.ValueKind == JsonValueKind.False,
-                "uturnAtJunctions" => property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == "esriNFSBAllowBacktrack",
-                "simplificationTolerance" => property.Value.ValueKind == JsonValueKind.Number
-                    && property.Value.TryGetDouble(out var tolerance) && tolerance == 10,
-                "simplificationToleranceUnits" => property.Value.ValueKind == JsonValueKind.String && property.Value.GetString() == "esriMeters",
-                _ => false,
-            };
-            Require(supported, $"The travel-mode setting '{property.Name}' is not supported by the canonical routing profile.");
+
+            var key = pair.Key[prefix.Length..];
+            Require(inputs.TryAdd(key, pair.Value), $"Duplicate routing input key '{key}'.");
         }
-        return mode.GetProperty("name").GetString();
+
+        return inputs;
     }
     private static void SetAttribute(IFeature feature, string name, object? value)
     {

@@ -543,6 +543,7 @@ internal sealed class PostgresGeometryOperationService(
         double maxSegmentLengthMeters,
         CancellationToken ct = default)
     {
+        ValidateMaxSegmentLength(maxSegmentLengthMeters);
         await using var connection = await _connectionProvider.OpenConnectionAsync(ct).ConfigureAwait(false);
 
         // Installed per call because pooled connections discard pg_temp. The bodies use
@@ -573,6 +574,17 @@ internal sealed class PostgresGeometryOperationService(
         return result as byte[] ?? throw new InvalidOperationException("PostGIS segmentize returned null.");
     }
 
+    internal static void ValidateMaxSegmentLength(double maxSegmentLengthMeters)
+    {
+        if (!double.IsFinite(maxSegmentLengthMeters) || maxSegmentLengthMeters <= 0d)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(maxSegmentLengthMeters),
+                maxSegmentLengthMeters,
+                "Maximum geodesic segment length must be a finite positive number.");
+        }
+    }
+
     private const string GeodesicSegmentizeFunctionsSql = """
         CREATE OR REPLACE FUNCTION pg_temp.honua_geodesic_line(line geometry, max_m double precision)
         RETURNS geometry
@@ -591,7 +603,7 @@ internal sealed class PostgresGeometryOperationService(
                             seg_id,
                             seg,
                             ST_Length(seg::geography) AS len,
-                            GREATEST(1, CEIL(ST_Length(seg::geography) / max_m)::int) AS n,
+                            LEAST(1000000.0, GREATEST(1.0, CEIL(COALESCE(ST_Length(seg::geography), 0.0) / max_m)))::int AS n,
                             ST_Azimuth(ST_StartPoint(seg)::geography, ST_EndPoint(seg)::geography) AS az
                         FROM segs
                     ),

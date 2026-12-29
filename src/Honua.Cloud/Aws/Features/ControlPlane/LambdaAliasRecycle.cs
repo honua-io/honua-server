@@ -19,15 +19,23 @@ internal interface ILambdaAliasRecycle
 
 internal static class LambdaAliasRecycleRequests
 {
-    public static UpdateFunctionConfigurationRequest ForceNewRevision(string functionName, string description)
+    public static UpdateFunctionConfigurationRequest ForceNewRevision(
+        string functionName,
+        string description,
+        string? revisionId = null)
         => new()
         {
             FunctionName = functionName,
-            Description = description
+            Description = description,
+            RevisionId = string.IsNullOrWhiteSpace(revisionId) ? null : revisionId
         };
 
-    public static PublishVersionRequest Publish(string functionName)
-        => new() { FunctionName = functionName };
+    public static PublishVersionRequest Publish(string functionName, string? revisionId = null)
+        => new()
+        {
+            FunctionName = functionName,
+            RevisionId = string.IsNullOrWhiteSpace(revisionId) ? null : revisionId
+        };
 
     public static UpdateAliasRequest MoveAlias(string functionName, string aliasName, string functionVersion, string revisionId)
         => new()
@@ -137,6 +145,8 @@ internal sealed record LambdaWorkloadSnapshot
 
     public string? Description { get; init; }
 
+    public string? RevisionId { get; init; }
+
     public static LambdaWorkloadSnapshot Capture(string? image, GetFunctionConfigurationResponse configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -184,7 +194,8 @@ internal sealed record LambdaWorkloadSnapshot
             CapacityProviderArn = capacity?.CapacityProviderArn,
             CapacityProviderMemoryGiBPerVCpu = capacity?.ExecutionEnvironmentMemoryGiBPerVCpu,
             CapacityProviderMaxConcurrency = capacity?.PerExecutionEnvironmentMaxConcurrency,
-            Description = configuration.Description
+            Description = configuration.Description,
+            RevisionId = configuration.RevisionId
         };
     }
 
@@ -307,6 +318,10 @@ internal static class LambdaWorkloadIdentity
 
 internal sealed record LambdaAliasView(string? FunctionVersion, string? Image, string? RevisionId);
 
+internal readonly record struct LambdaDescriptionUpdate(string FunctionName, string Description, string? RevisionId);
+
+internal readonly record struct LambdaPublishRequest(string FunctionName, string? RevisionId);
+
 internal interface ILambdaFunctionControl
 {
     Task<LambdaAliasView> ReadAliasAsync(string functionName, string aliasName, CancellationToken cancellationToken);
@@ -315,7 +330,16 @@ internal interface ILambdaFunctionControl
 
     Task UpdateDescriptionAsync(string functionName, string description, CancellationToken cancellationToken);
 
+    async Task<string?> UpdateDescriptionAsync(LambdaDescriptionUpdate update, CancellationToken cancellationToken)
+    {
+        await UpdateDescriptionAsync(update.FunctionName, update.Description, cancellationToken).ConfigureAwait(false);
+        return null;
+    }
+
     Task<string> PublishAsync(string functionName, CancellationToken cancellationToken);
+
+    Task<string> PublishAsync(LambdaPublishRequest request, CancellationToken cancellationToken)
+        => PublishAsync(request.FunctionName, cancellationToken);
 
     Task MoveAliasAsync(string functionName, string aliasName, string functionVersion, string revisionId, CancellationToken cancellationToken);
 }
@@ -354,22 +378,31 @@ internal static class LambdaAliasRecycleExecution
             throw new InvalidOperationException(LambdaWorkloadIdentity.DivergedMessage);
         }
 
+        string? updatedRevisionId;
         try
         {
-            await control.UpdateDescriptionAsync(functionName, revisionDescription, cancellationToken).ConfigureAwait(false);
+            updatedRevisionId = await control.UpdateDescriptionAsync(
+                new LambdaDescriptionUpdate(functionName, revisionDescription, latest.RevisionId),
+                cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            await RestoreAsync(control, functionName, latest.Description, cancellationToken).ConfigureAwait(false);
+            await RestoreAsync(control, new LambdaDescriptionUpdate(functionName, latest.Description ?? string.Empty, latest.RevisionId), cancellationToken).ConfigureAwait(false);
             throw;
         }
 
+        var restoreUpdate = new LambdaDescriptionUpdate(
+            functionName,
+            latest.Description ?? string.Empty,
+            updatedRevisionId ?? latest.RevisionId);
         try
         {
-            var published = await control.PublishAsync(functionName, cancellationToken).ConfigureAwait(false);
+            var published = await control.PublishAsync(
+                new LambdaPublishRequest(functionName, updatedRevisionId ?? latest.RevisionId),
+                cancellationToken).ConfigureAwait(false);
             if (!LambdaWorkloadIdentity.IsNewVersion(alias.FunctionVersion, published))
             {
-                await RestoreAsync(control, functionName, latest.Description, cancellationToken).ConfigureAwait(false);
+                await RestoreAsync(control, restoreUpdate, cancellationToken).ConfigureAwait(false);
                 throw new InvalidOperationException(LambdaWorkloadIdentity.SameVersionMessage);
             }
 
@@ -380,18 +413,18 @@ internal static class LambdaAliasRecycleExecution
             }
             catch (InvalidOperationException)
             {
-                await RestoreAsync(control, functionName, latest.Description, cancellationToken).ConfigureAwait(false);
+                await RestoreAsync(control, restoreUpdate, cancellationToken).ConfigureAwait(false);
                 throw;
             }
             if (!string.Equals(image, publishedSnapshot.Image, StringComparison.Ordinal))
             {
-                await RestoreAsync(control, functionName, latest.Description, cancellationToken).ConfigureAwait(false);
+                await RestoreAsync(control, restoreUpdate, cancellationToken).ConfigureAwait(false);
                 throw new InvalidOperationException(LambdaImageGuard.ChangedMessage);
             }
 
             if (!LambdaWorkloadIdentity.Same(serving, publishedSnapshot))
             {
-                await RestoreAsync(control, functionName, latest.Description, cancellationToken).ConfigureAwait(false);
+                await RestoreAsync(control, restoreUpdate, cancellationToken).ConfigureAwait(false);
                 throw new InvalidOperationException(LambdaWorkloadIdentity.DivergedMessage);
             }
 
@@ -399,7 +432,7 @@ internal static class LambdaAliasRecycleExecution
         }
         catch (Exception ex) when (ex is not InvalidOperationException and not OperationCanceledException)
         {
-            await RestoreAsync(control, functionName, latest.Description, cancellationToken).ConfigureAwait(false);
+            await RestoreAsync(control, restoreUpdate, cancellationToken).ConfigureAwait(false);
             throw;
         }
 
@@ -409,13 +442,12 @@ internal static class LambdaAliasRecycleExecution
 
     private static async Task RestoreAsync(
         ILambdaFunctionControl control,
-        string functionName,
-        string? description,
+        LambdaDescriptionUpdate restoreUpdate,
         CancellationToken cancellationToken)
     {
         try
         {
-            await control.UpdateDescriptionAsync(functionName, description ?? string.Empty, cancellationToken)
+            _ = await control.UpdateDescriptionAsync(restoreUpdate, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -491,27 +523,39 @@ internal sealed class AwsSdkLambdaAliasRecycle : ILambdaAliasRecycle
             return LambdaWorkloadSnapshot.Capture(ImageOf(function), configuration);
         }
 
-        public async Task UpdateDescriptionAsync(
+        public Task UpdateDescriptionAsync(
             string functionName,
             string description,
             CancellationToken cancellationToken)
+            => UpdateDescriptionAsync(new LambdaDescriptionUpdate(functionName, description, null), cancellationToken);
+
+        public async Task<string?> UpdateDescriptionAsync(
+            LambdaDescriptionUpdate update,
+            CancellationToken cancellationToken)
         {
             var updated = await client.UpdateFunctionConfigurationAsync(
-                    LambdaAliasRecycleRequests.ForceNewRevision(functionName, description),
+                    LambdaAliasRecycleRequests.ForceNewRevision(update.FunctionName, update.Description, update.RevisionId),
                     cancellationToken)
                 .ConfigureAwait(false);
-            if (!await WaitUntilSuccessfulAsync(client, functionName, updated.LastUpdateStatus, cancellationToken)
-                    .ConfigureAwait(false))
+            var (succeeded, latestRevisionId) = await WaitUntilSuccessfulAsync(
+                    client, update.FunctionName, (updated.LastUpdateStatus, updated.RevisionId), cancellationToken)
+                .ConfigureAwait(false);
+            if (!succeeded)
             {
                 throw new InvalidOperationException(
                     "Lambda restart did not publish the current image. The alias was not moved.");
             }
+
+            return latestRevisionId;
         }
 
-        public async Task<string> PublishAsync(string functionName, CancellationToken cancellationToken)
+        public Task<string> PublishAsync(string functionName, CancellationToken cancellationToken)
+            => PublishAsync(new LambdaPublishRequest(functionName, null), cancellationToken);
+
+        public async Task<string> PublishAsync(LambdaPublishRequest request, CancellationToken cancellationToken)
         {
             var published = await client.PublishVersionAsync(
-                    LambdaAliasRecycleRequests.Publish(functionName),
+                    LambdaAliasRecycleRequests.Publish(request.FunctionName, request.RevisionId),
                     cancellationToken)
                 .ConfigureAwait(false);
             return published.Version ?? string.Empty;
@@ -528,25 +572,25 @@ internal sealed class AwsSdkLambdaAliasRecycle : ILambdaAliasRecycle
                 cancellationToken);
     }
 
-    private static async Task<bool> WaitUntilSuccessfulAsync(
+    private static async Task<(bool Succeeded, string? RevisionId)> WaitUntilSuccessfulAsync(
         AmazonLambdaClient client,
         string functionName,
-        LastUpdateStatus? initial,
+        (LastUpdateStatus? Status, string? RevisionId) initial,
         CancellationToken cancellationToken)
     {
         const int attempts = 15;
         const int delayMilliseconds = 2000;
-        var status = initial;
+        var (status, revisionId) = initial;
         for (var attempt = 0; attempt < attempts; attempt++)
         {
             if (IsSuccessful(status))
             {
-                return true;
+                return (true, revisionId);
             }
 
             if (string.Equals(status?.Value, LastUpdateStatus.Failed.Value, StringComparison.Ordinal))
             {
-                return false;
+                return (false, revisionId);
             }
 
             if (delayMilliseconds > 0 && (attempt > 0 || string.Equals(status?.Value, LastUpdateStatus.InProgress.Value, StringComparison.Ordinal)))
@@ -559,9 +603,10 @@ internal sealed class AwsSdkLambdaAliasRecycle : ILambdaAliasRecycle
                     cancellationToken)
                 .ConfigureAwait(false);
             status = configuration.LastUpdateStatus;
+            revisionId = configuration.RevisionId ?? revisionId;
         }
 
-        return IsSuccessful(status);
+        return (IsSuccessful(status), revisionId);
     }
 
     private static bool IsSuccessful(LastUpdateStatus? status)

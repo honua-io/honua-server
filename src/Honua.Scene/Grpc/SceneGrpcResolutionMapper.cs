@@ -22,6 +22,8 @@ internal sealed record SceneResolveProjectionInput
     public required bool HttpSceneServingPermitted { get; init; }
 
     public required bool ThreeDTilesDeliveryPermitted { get; init; }
+
+    public bool AllowAccessSessionAffordance { get; init; } = true;
 }
 
 internal static class SceneGrpcResolutionMapper
@@ -125,7 +127,13 @@ internal static class SceneGrpcResolutionMapper
                 continue;
             }
 
-            response.Endpoints.Add(ToHttpEndpoint(resolution, endpoint));
+            var httpEndpoint = ToHttpEndpoint(resolution, endpoint);
+            if (input.AllowAccessSessionAffordance)
+            {
+                AttachAccessSession(httpEndpoint.Http, endpoint);
+            }
+
+            response.Endpoints.Add(httpEndpoint);
         }
     }
 
@@ -156,8 +164,17 @@ internal static class SceneGrpcResolutionMapper
     private static Proto.ResolvedSceneEndpoint ToHttpEndpoint(
         SceneCatalogResolution resolution,
         SceneCatalogEndpoint endpoint)
+        => new()
+        {
+            EndpointId = $"{resolution.SceneId}:{endpoint.EndpointFormat}:http",
+            EndpointFormat = ToProtoEndpointFormat(endpoint.EndpointFormat),
+            MediaType = endpoint.MediaType ?? string.Empty,
+            Auth = ToProtoAuth(endpoint, resolution.AuthSchemes),
+            Http = new Proto.SceneHttpDelivery { Url = endpoint.Url },
+        };
+
+    private static void AttachAccessSession(Proto.SceneHttpDelivery httpDelivery, SceneCatalogEndpoint endpoint)
     {
-        var httpDelivery = new Proto.SceneHttpDelivery { Url = endpoint.Url };
         if (endpoint.RequiresAuthentication
             && endpoint.AccessSession is { } session
             && SceneGrpcTargetResolver.NormalizeCredentialFreeHttpBaseUrl(session.Href) is not null)
@@ -168,15 +185,6 @@ internal static class SceneGrpcResolutionMapper
                 Method = session.Method,
             };
         }
-
-        return new Proto.ResolvedSceneEndpoint
-        {
-            EndpointId = $"{resolution.SceneId}:{endpoint.EndpointFormat}:http",
-            EndpointFormat = ToProtoEndpointFormat(endpoint.EndpointFormat),
-            MediaType = endpoint.MediaType ?? string.Empty,
-            Auth = ToProtoAuth(endpoint, resolution.AuthSchemes),
-            Http = httpDelivery,
-        };
     }
 
     private static Proto.ResolvedSceneEndpoint ToGrpcTileEndpoint(

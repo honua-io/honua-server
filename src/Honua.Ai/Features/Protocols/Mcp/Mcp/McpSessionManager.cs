@@ -512,11 +512,11 @@ internal sealed partial class McpSessionManager
             return CancellationToken.None;
         }
 
-        return session.Lifetime.Token;
+        return session.LifetimeToken;
     }
 
     private CancellationToken SessionLifetimeOf(string sessionId) =>
-        _sessions.TryGetValue(sessionId, out var session) ? session.Lifetime.Token : CancellationToken.None;
+        _sessions.TryGetValue(sessionId, out var session) ? session.LifetimeToken : CancellationToken.None;
 
     // Server-initiated notification enqueues do not refresh the idle window, which tracks client activity only.
     public bool TryEnqueue(string sessionId, string payload)
@@ -696,6 +696,7 @@ internal sealed partial class McpSessionManager
             LastAccessUtc = createdUtc;
             ElicitationSupported = elicitationSupported;
             WorkflowView = workflowView;
+            LifetimeToken = Lifetime.Token;
         }
 
         public string PrincipalKey { get; }
@@ -729,5 +730,7 @@ internal sealed partial class McpSessionManager
         public ConcurrentDictionary<string, byte> Jobs { get; } = new(StringComparer.Ordinal);
 
         public CancellationTokenSource Lifetime { get; } = new();
+
+        public CancellationToken LifetimeToken { get; }
     }
 }

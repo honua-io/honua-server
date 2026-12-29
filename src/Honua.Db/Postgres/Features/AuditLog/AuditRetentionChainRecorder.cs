@@ -36,9 +36,8 @@ internal sealed class AuditRetentionChainRecorder
     public static AuditRetentionChainRecorder ForUnkeyedChain(IAuditLog auditLog, IAuditLogIntegrityVerifier verifier)
         => new(auditLog, verifier, static report => report.Verified || report.FirstBrokenAuditId is null);
 
-    public async Task<bool> RecordResumeAsync(RetentionResumeQuery query, CancellationToken cancellationToken)
+    public async Task<bool> RecordResumeAsync(ResumeRow? resume, CancellationToken cancellationToken)
     {
-        var resume = await ReadResumeRowAsync(query, cancellationToken).ConfigureAwait(false);
         if (resume is not { StartsChain: false } row)
         {
             return true;
@@ -68,7 +67,7 @@ internal sealed class AuditRetentionChainRecorder
         Details = marker.ToDetails(),
     };
 
-    private static async Task<ResumeRow?> ReadResumeRowAsync(RetentionResumeQuery query, CancellationToken cancellationToken)
+    internal static async Task<ResumeRow?> ReadResumeRowAsync(RetentionResumeQuery query, CancellationToken cancellationToken)
     {
         var sql = $"""
             SELECT audit_id, entry_hash, prev_hash
@@ -85,7 +84,7 @@ internal sealed class AuditRetentionChainRecorder
             : null;
     }
 
-    private readonly record struct ResumeRow(long AuditId, string EntryHash, string? PreviousHash)
+    internal readonly record struct ResumeRow(long AuditId, string EntryHash, string? PreviousHash)
     {
         public bool StartsChain => PreviousHash is null;
     }

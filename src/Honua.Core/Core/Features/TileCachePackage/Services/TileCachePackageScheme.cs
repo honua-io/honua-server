@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Tiles;
 
 namespace Honua.Core.Features.TileCachePackage.Services;
 
@@ -20,7 +21,6 @@ internal static class TileCachePackageScheme
     private const double MercatorOriginToleranceMeters = 1.0;
     private const double GeographicOriginToleranceDegrees = 1e-6;
     private const double ResolutionRelativeTolerance = 1e-4;
-    private const double ResolutionAbsoluteTolerance = 1e-6;
     private const double MetersPerInch = 0.0254;
     private const double ScreenDotsPerInch = 96.0;
 
@@ -105,7 +105,7 @@ internal static class TileCachePackageScheme
     {
         foreach (var lod in lods)
         {
-            if (lod.Level < 0)
+            if (lod.Level < 0 || lod.Level > TileMath.MaxSupportedZoomLevel)
             {
                 return false;
             }
@@ -117,7 +117,7 @@ internal static class TileCachePackageScheme
 
             var expected = resolutionAtLevelZero / Math.Pow(2d, lod.Level);
             var difference = Math.Abs(actual - expected);
-            var tolerance = ResolutionAbsoluteTolerance + (ResolutionRelativeTolerance * Math.Abs(expected));
+            var tolerance = ResolutionRelativeTolerance * Math.Abs(expected);
             if (difference > tolerance)
             {
                 return false;

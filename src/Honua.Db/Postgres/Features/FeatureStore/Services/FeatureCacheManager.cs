@@ -127,8 +127,14 @@ internal sealed class FeatureCacheManager : IFeatureCacheManager
 
         if (!await IsLayerCatalogAvailableAsync(connection, cancellationToken).ConfigureAwait(false))
         {
-            _layerSridCache[cacheKey] = new LayerSridCacheEntry(null, now);
-            CleanupCacheIfNeeded();
+            // Only cache null when the catalog was confirmed absent (0), never when the probe
+            // failed transiently and left _hasLayerCatalogCache unpopulated.
+            if (_hasLayerCatalogCache.TryGetValue(_cacheIdentity, out var confirmed) && confirmed == 0)
+            {
+                _layerSridCache[cacheKey] = new LayerSridCacheEntry(null, now);
+                CleanupCacheIfNeeded();
+            }
+
             return null;
         }
 
@@ -215,13 +221,14 @@ internal sealed class FeatureCacheManager : IFeatureCacheManager
                 var dataType = reader.GetString(dataTypeOrdinal);
                 var udtName = reader.GetString(udtNameOrdinal);
                 result = ResolveGeometryStorageType(dataType, udtName);
+                _geometryStorageTypeCache[_cacheIdentity] = (int)result;
             }
             else
             {
-                result = CoreGeometryStorageType.Bytea; // Default fallback
+                // Do not cache the fallback when the table does not exist yet.
+                result = CoreGeometryStorageType.Bytea;
             }
 
-            _geometryStorageTypeCache[_cacheIdentity] = (int)result;
             return result;
         }
         finally

@@ -126,7 +126,7 @@ internal sealed partial class FeatureDataAccess
         };
     }
 
-    private static async Task<TResult> RunVersionedRowWithSavepointAsync<TResult>(
+    private async Task<TResult> RunVersionedRowWithSavepointAsync<TResult>(
         NpgsqlTransaction transaction,
         Func<Task<TResult>> action,
         CancellationToken cancellationToken)
@@ -140,8 +140,7 @@ internal sealed partial class FeatureDataAccess
         }
         catch
         {
-            await transaction.RollbackAsync(VersionedRowSavepoint, CancellationToken.None).ConfigureAwait(false);
-            await transaction.ReleaseAsync(VersionedRowSavepoint, CancellationToken.None).ConfigureAwait(false);
+            await TryRollbackSavepointAsync(transaction, VersionedRowSavepoint).ConfigureAwait(false);
             throw;
         }
     }
@@ -149,7 +148,7 @@ internal sealed partial class FeatureDataAccess
     // An edit's first change to a feature adds a row that nobody else can see or lock until it commits. A batch
     // that compares the rows it updates therefore waits for every other edit in the version.
     private static string VersionGuardLock(FeatureEditBatch editBatch)
-        => editBatch.ExpectsAbsence && !editBatch.Updates.IsDefaultOrEmpty ? "FOR UPDATE" : "FOR SHARE";
+        => editBatch.ExpectsAbsence && HasUpdatedRows(editBatch) ? "FOR UPDATE" : "FOR SHARE";
 
     private static async Task AcquireVersionEditGuardAsync(
         (NpgsqlConnection Connection, NpgsqlTransaction Transaction, Guid VersionId) target,
@@ -250,7 +249,11 @@ internal sealed partial class FeatureDataAccess
                 .ConfigureAwait(false);
             if (precondition.HasValue)
             {
-                session.Preconditions![feature.Id] = precondition.Value with { ExpectedStateToken = ComputeWrittenStateToken(writtenFeature) };
+                session.Preconditions![feature.Id] = precondition.Value with
+                {
+                    ExpectedStateToken = ComputeWrittenStateToken(writtenFeature),
+                    ExpectedMaxGeneration = null
+                };
             }
 
             session.UpdateResults.Add(operationResult);
@@ -309,6 +312,8 @@ internal sealed partial class FeatureDataAccess
         if (precondition.HasValue)
         {
             var checkedRow = ValidatePreconditionAgainstRow(feature.Id, current.Feature, precondition.Value);
+            await EnsureVersionedMaxGenerationAsync(row, (checkedRow, precondition.Value), cancellationToken)
+                .ConfigureAwait(false);
             if (!checkedRow.HasValue)
             {
                 throw new ResourceNotFoundException($"Feature {feature.Id} not found");
@@ -410,6 +415,12 @@ internal sealed partial class FeatureDataAccess
         var geometryValueExpression = update is null
             ? "NULL"
             : _geometryProcessor.GetGeometryWriteExpression(geometryStorageType, "$4", layerSrid);
+        if (update is not null && geometryStorageType == GeometryStorageType.Geometry && !layerSrid.HasValue)
+        {
+            const string inputGeometry = "ST_GeomFromEWKB($4)";
+            geometryValueExpression =
+                $"ST_SetSRID({inputGeometry}, COALESCE(NULLIF(ST_SRID({inputGeometry}), 0), NULLIF(ST_SRID(COALESCE((SELECT geometry FROM existing), (SELECT base_geom FROM base))), 0), 0))";
+        }
         var geometrySelect = _geometryProcessor.GetGeometrySelectExpression(geometryStorageType, new FeatureQuery());
         var attributesJson = update is { } written
             ? SerializeToJsonString(written.Attributes.ToDictionary(kvp => kvp.Key, kvp => kvp.Value))
@@ -442,7 +453,7 @@ internal sealed partial class FeatureDataAccess
                 WHERE b.layer_id = $2 AND b.objectid = $3{(baseOwner is null ? string.Empty : " AND " + baseOwner)}{baseLock}
             ),
             existing AS (
-                SELECT attributes, operation FROM {VersionEditsTableName}
+                SELECT geometry, attributes, operation FROM {VersionEditsTableName}
                 WHERE version_id = $1 AND layer_id = $2 AND objectid = $3{existingLock}
             )
             INSERT INTO {VersionEditsTableName} AS current_edit

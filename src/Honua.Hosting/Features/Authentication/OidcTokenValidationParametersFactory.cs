@@ -81,6 +81,7 @@ internal static class OidcTokenValidationParametersFactory
         }
 
         var staticSigningKey = options.TokenValidation.SymmetricSigningKey;
+        parameters.ValidAlgorithms = OidcAuthenticationExtensions.ResolveAllowedJwtAlgorithms(staticSigningKey);
         if (!string.IsNullOrWhiteSpace(staticSigningKey))
         {
             parameters.IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(staticSigningKey));

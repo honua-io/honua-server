@@ -8,6 +8,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
@@ -147,6 +148,13 @@ internal sealed class CatalogRasterSourceResolver(
         // producing a durable job record. Probe dimensions are trusted because every
         // probe range was pinned to the same immutable ETag captured above.
         var dimensions = probe.Dimensions;
+        if (dimensions.Width <= 0 || dimensions.Height <= 0 || dimensions.BandCount <= 0 || dimensions.BitsPerSample <= 0)
+        {
+            return RasterSourceResolution.Failure(
+                $"the resolved raster declares invalid dimensions ({dimensions.Width}x{dimensions.Height}, "
+                + $"{dimensions.BandCount} band(s), {dimensions.BitsPerSample} bits/sample).");
+        }
+
         var maxDecodedBytes = options.Value.MaxDecodedRasterBytes;
         long decodedBytes;
         try
@@ -155,8 +163,8 @@ internal sealed class CatalogRasterSourceResolver(
             // math (e.g. 3e9 x 3e9 x 4 bands), which would slip a negative/small total past the
             // comparison below and defeat the decompression-bomb gate.
             var bytesPerSample = (dimensions.BitsPerSample + 7) / 8;
-            decodedBytes = checked(dimensions.Width * dimensions.Height
-                * dimensions.BandCount * (long)bytesPerSample);
+            decodedBytes = checked((long)dimensions.Width * dimensions.Height
+                * dimensions.BandCount * bytesPerSample);
         }
         catch (OverflowException)
         {
@@ -212,7 +220,7 @@ internal sealed class CatalogRasterSourceResolver(
             },
             SecurityContext = new RasterSecurityContextReference
             {
-                TenantId = "execution",
+                TenantId = scope.ServiceProvider.GetService<ITenantContext>()?.TenantId ?? "execution",
                 AuthorizationSnapshotReference = $"catalog-registration:{registration.Id.ToString(CultureInfo.InvariantCulture)}",
             },
         });

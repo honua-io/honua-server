@@ -22,12 +22,12 @@ public sealed class CapabilityFlagOptions
     {
         ArgumentNullException.ThrowIfNull(capabilityId);
 
-        if (Enabled)
+        if (Capabilities.TryGetValue(capabilityId, out var flag))
         {
-            return true;
+            return flag.Enabled;
         }
 
-        return Capabilities.TryGetValue(capabilityId, out var flag) && flag.Enabled;
+        return Enabled;
     }
 
     public static bool IsExperimentalEnabled(IConfiguration configuration, string capabilityId)

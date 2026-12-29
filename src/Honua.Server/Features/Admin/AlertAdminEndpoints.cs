@@ -40,6 +40,7 @@ internal static class AlertAdminEndpoints
             // Customer alerting is Preview in 2026.1 and gated off by default
             // (404 with the stable experimental-disabled reason until explicitly opted in).
             .WithCapabilityGate("alerts.geofence")
+            .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .AddEndpointFilter<AlertAdminIsolationFilter>()
             .AddEndpointFilter(ExecuteAuditedMutationAsync)
             .WithApiVersionSet()

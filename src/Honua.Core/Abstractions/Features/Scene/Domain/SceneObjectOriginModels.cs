@@ -25,7 +25,7 @@ public readonly record struct SceneByteRange
 
     public long Length { get; }
 
-    public long End => Start + Length - 1;
+    public long End => Length - 1 > long.MaxValue - Start ? long.MaxValue : Start + Length - 1;
 }
 
 public sealed record SceneObjectAssetMetadata

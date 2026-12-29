@@ -464,7 +464,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
 
         return IsNotFound(deleteResult)
             ? StandardErrorHelpers.CreateNotFound(context, $"Feature '{featureId}' not found.")
-            : StandardErrorHelpers.CreateInternalServerError(context, deleteResult.ErrorMessage ?? "An error occurred while deleting the feature.");
+            : StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while deleting the feature.");
     }
 
     // A rule or plugin rejection is never "not found", whatever its wording.

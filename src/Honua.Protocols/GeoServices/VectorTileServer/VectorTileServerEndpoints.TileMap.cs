@@ -14,6 +14,7 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.SharedCaching;
 using Honua.Protocols.GeoServices.VectorTileServer.Models;
+using Honua.Protocols.GeoServices.VectorTileServer.Services;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Options;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
@@ -99,16 +100,18 @@ internal static partial class VectorTileServerEndpoints
                 return serviceResult.ErrorResult!;
             }
 
-            var maxLod = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles.MaxTileZoom;
+            var tileLimits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles;
+            var maxLod = Math.Clamp(tileLimits.MaxTileZoom, 0, VectorTileServerTileInfoBuilder.MaxLevel);
+            var minLod = Math.Clamp(tileLimits.MinTileZoom, 0, maxLod);
 
             // A tileMap request whose LOD lies outside the service tiling scheme cannot be
             // satisfied — GSR returns an error rather than an all-zero block. Reject it as a
             // unprocessable request so clients distinguish "level not served" from "tiles not present".
-            if (z > maxLod)
+            if (z < minLod || z > maxLod)
             {
                 return StandardErrorHelpers.CreateUnprocessableEntity(
                     context,
-                    $"Requested level {z} is outside the service tiling scheme (0..{maxLod}).");
+                    $"Requested level {z} is outside the service tiling scheme ({minLod}..{maxLod}).");
             }
 
             var response = BuildTileMapResponse(z, y, x, height, width, maxLod);

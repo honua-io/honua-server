@@ -37,7 +37,7 @@ internal sealed class ImageServerRasterMetadataHandler
     }
 
     public Task<IResult> GetStatisticsAsync(HttpContext context, int layerId, CancellationToken cancellationToken)
-        => ExecuteAsync(context, layerId, "statistics", async resolved =>
+        => ExecuteAsync(new MetadataOperationRequest(context, layerId, "statistics"), async resolved =>
         {
             var rasters = await _rasterStore.ListRastersAsync(layerId, cancellationToken);
             if (rasters.Length == 0)
@@ -50,44 +50,63 @@ internal sealed class ImageServerRasterMetadataHandler
             var rasterIds = rasters.Select(r => r.Id).ToArray();
             var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(
                 resolved.Resource, mosaicRule: null);
-            var schemaName = context.RequestServices.GetService<ISchemaContext>()?.CurrentSchema;
+            var scope = ImageServerStatisticsBudget.CaptureScope(context);
+            var operationKey = ImageServerStatisticsBudget.CreateStatisticsOperationKey(
+                new ImageServerStatisticsBudget.StatisticsOperationKey
+                {
+                    SchemaName = scope.SchemaName,
+                    LayerId = layerId,
+                    RasterIds = rasterIds,
+                    MergeStrategy = mergeStrategy,
+                    TenantId = scope.TenantId,
+                });
             var statistics = await ImageServerStatisticsBudget.ResolveAsync(
-                context.RequestServices.GetRequiredService<IServiceScopeFactory>(),
-                ImageServerStatisticsBudget.CreateStatisticsOperationKey(
-                    schemaName, layerId, rasterIds, mergeStrategy),
-                schemaName,
-                (services, ct) =>
+                new ImageServerStatisticsBudget.StatisticsBackfillRequest<RasterStatistics>
                 {
-                    var rasterStore = services.GetRequiredService<IRasterStore>();
-                    return rasterIds.Length == 1
-                        ? rasterStore.GetStatisticsAsync(
-                            layerId, rasterIds[0], bands: null, cancellationToken: ct)
-                        : rasterStore.GetMosaicStatisticsAsync(
-                            layerId, rasterIds, mergeStrategy, bands: null, cancellationToken: ct);
+                    ScopeFactory = context.RequestServices.GetRequiredService<IServiceScopeFactory>(),
+                    OperationKey = operationKey,
+                    Scope = scope,
+                    Operation = (services, ct) =>
+                    {
+                        var rasterStore = services.GetRequiredService<IRasterStore>();
+                        return rasterIds.Length == 1
+                            ? rasterStore.GetStatisticsAsync(
+                                layerId, rasterIds[0], bands: null, cancellationToken: ct)
+                            : rasterStore.GetMosaicStatisticsAsync(
+                                layerId, rasterIds, mergeStrategy, bands: null, cancellationToken: ct);
+                    },
+                    OnBudgetExceeded = ImageServerStatisticsBudget.MarkResponseIncomplete(context.Response, _logger, layerId),
+                    Budget = ImageServerStatisticsBudget.Timeout,
                 },
-                onBudgetExceeded: ImageServerStatisticsBudget.MarkResponseIncomplete(context.Response, _logger, layerId),
                 cancellationToken);
-            var entries = new StatisticsEntry[statistics.Length];
-            for (var i = 0; i < statistics.Length; i++)
-            {
-                var s = statistics[i];
-                entries[i] = new StatisticsEntry
-                {
-                    Min = s.MinValue ?? 0,
-                    Max = s.MaxValue ?? 0,
-                    Mean = s.MeanValue ?? 0,
-                    StandardDeviation = s.StandardDeviation ?? 0,
-                    Count = s.ValidPixelCount,
-                };
-            }
+            var entries = ProjectStatisticsEntries(statistics);
 
             ImageServerLog.StatisticsHistogramsComputed(_logger, layerId, entries.Length);
             return (Results.Json(new StatisticsResourceResponse { Statistics = entries },
                 ImageServerJsonContext.Default.StatisticsResourceResponse), entries.Length);
-        });
+        }, cancellationToken);
+
+    private static StatisticsEntry[] ProjectStatisticsEntries(RasterStatistics[] statistics)
+    {
+        var entries = new StatisticsEntry[statistics.Length];
+        for (var i = 0; i < statistics.Length; i++)
+        {
+            var s = statistics[i];
+            entries[i] = new StatisticsEntry
+            {
+                Min = s.MinValue is { } min && double.IsFinite(min) ? min : 0,
+                Max = s.MaxValue is { } max && double.IsFinite(max) ? max : 0,
+                Mean = s.MeanValue is { } mean && double.IsFinite(mean) ? mean : 0,
+                StandardDeviation = s.StandardDeviation is { } std && double.IsFinite(std) ? std : 0,
+                Count = s.ValidPixelCount,
+            };
+        }
+
+        return entries;
+    }
 
     public Task<IResult> GetHistogramsAsync(HttpContext context, int layerId, CancellationToken cancellationToken)
-        => ExecuteAsync(context, layerId, "histograms", async resolved =>
+        => ExecuteAsync(new MetadataOperationRequest(context, layerId, "histograms"), async resolved =>
         {
             var rasters = await _rasterStore.ListRastersAsync(layerId, cancellationToken);
             if (rasters.Length == 0)
@@ -103,7 +122,7 @@ internal sealed class ImageServerRasterMetadataHandler
             ImageServerLog.StatisticsHistogramsComputed(_logger, layerId, entries.Length);
             return (Results.Json(new HistogramsResourceResponse { Histograms = entries },
                 ImageServerJsonContext.Default.HistogramsResourceResponse), entries.Length);
-        });
+        }, cancellationToken);
 
     // The caller has already authorized and resolved the publication. SOAP passes
     // that exact publication's mosaic policy instead of re-resolving a storage ID.
@@ -145,7 +164,7 @@ internal sealed class ImageServerRasterMetadataHandler
     }
 
     public Task<IResult> GetRasterFunctionInfosAsync(HttpContext context, int layerId, CancellationToken cancellationToken)
-        => ExecuteAsync(context, layerId, "raster-function-infos", _ =>
+        => ExecuteAsync(new MetadataOperationRequest(context, layerId, "raster-function-infos"), _ =>
         {
             // "None" is the GSR-conventional identity entry advertised by every image
             // service; the remaining names are the functions the planner walks. Advertising
@@ -201,10 +220,10 @@ internal sealed class ImageServerRasterMetadataHandler
                 new RasterFunctionInfosResponse { RasterFunctionInfos = entries },
                 ImageServerJsonContext.Default.RasterFunctionInfosResponse);
             return Task.FromResult<(IResult, int)>((result, entries.Length));
-        });
+        }, cancellationToken);
 
     public Task<IResult> GetRasterAttributeTableAsync(HttpContext context, int layerId, CancellationToken cancellationToken)
-        => ExecuteAsync(context, layerId, "raster-attribute-table", async _ =>
+        => ExecuteAsync(new MetadataOperationRequest(context, layerId, "raster-attribute-table"), async _ =>
         {
             var primary = await _rasterStore.GetPrimaryRasterInfoAsync(layerId, cancellationToken);
             if (primary is null)
@@ -226,14 +245,14 @@ internal sealed class ImageServerRasterMetadataHandler
             };
 
             return (Results.Json(response, ImageServerJsonContext.Default.RasterAttributeTableResponse), 0);
-        });
+        }, cancellationToken);
 
     public Task<IResult> GetColormapAsync(
         HttpContext context,
         int layerId,
         string? renderingRule,
         CancellationToken cancellationToken)
-        => ExecuteAsync(context, layerId, "colormap", _ =>
+        => ExecuteAsync(new MetadataOperationRequest(context, layerId, "colormap"), _ =>
         {
             if (!TryResolveRendererColormap(renderingRule, out var colormap, out var invalidReason))
             {
@@ -263,7 +282,7 @@ internal sealed class ImageServerRasterMetadataHandler
                     new ColormapResourceResponse { Colormap = stops },
                     ImageServerJsonContext.Default.ColormapResourceResponse),
                 stops.Length));
-        });
+        }, cancellationToken);
 
     // Resolves the renderer colormap from a supplied renderingRule using the shared planner.
     // Returns false with a non-null invalidReason when the renderingRule is malformed/unsupported,
@@ -328,12 +347,14 @@ internal sealed class ImageServerRasterMetadataHandler
             })
             .ToArray();
 
+    private sealed record MetadataOperationRequest(HttpContext Context, int LayerId, string OperationName);
+
     private async Task<IResult> ExecuteAsync(
-        HttpContext context,
-        int layerId,
-        string operationName,
-        Func<ImageServerV2Lookups.ResolvedImageLayer, Task<(IResult Result, int Count)>> body)
+        MetadataOperationRequest request,
+        Func<ImageServerV2Lookups.ResolvedImageLayer, Task<(IResult Result, int Count)>> body,
+        CancellationToken cancellationToken)
     {
+        var (context, layerId, operationName) = request;
         using var scope = HonuaTelemetryScope.StartFeature(
             operationName,
             HonuaTelemetry.Protocols.ImageServer,
@@ -342,7 +363,7 @@ internal sealed class ImageServerRasterMetadataHandler
 
         try
         {
-            var snapshot = await _graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+            var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             if (ImageServerV2Lookups.FindByStorageLayerId(snapshot, layerId, context) is not { } resolved)
             {
                 ImageServerLog.LayerNotFound(_logger, layerId);
@@ -353,7 +374,7 @@ internal sealed class ImageServerRasterMetadataHandler
             scope.SetSuccess(count);
             return result;
         }
-        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || context.RequestAborted.IsCancellationRequested)
         {
             throw;
         }

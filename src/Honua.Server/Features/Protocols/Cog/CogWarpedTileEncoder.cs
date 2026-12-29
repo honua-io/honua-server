@@ -70,6 +70,12 @@ internal static class CogWarpedTileEncoder
     // Clamping keeps a nodata code outside the sample range from wrapping to a valid value.
     private static void WriteSample(Span<byte> target, double value, RasterSampleType type)
     {
+        if (type is not (RasterSampleType.Floating32 or RasterSampleType.Floating64) && double.IsNaN(value))
+        {
+            target.Clear();
+            return;
+        }
+
         switch (type)
         {
             case RasterSampleType.Unsigned8:

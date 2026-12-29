@@ -1,6 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
+using Honua.Core.Features.Infrastructure.Validation;
+
 namespace Honua.Infrastructure.SharedCaching;
 
 // Bounded, rate-limited post-purge hot-tile warming configuration.
@@ -57,6 +60,24 @@ internal sealed class SharedCacheWarmingOptions
 
         if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
             && !string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrEmpty(parsed.UserInfo)
+            || !string.IsNullOrEmpty(parsed.Query)
+            || !string.IsNullOrEmpty(parsed.Fragment))
+        {
+            return null;
+        }
+
+        if (parsed.IsLoopback || OutboundHttpUrlValidator.IsLocalhostHostName(parsed.Host))
+        {
+            return null;
+        }
+
+        if (IPAddress.TryParse(parsed.Host.Trim('[', ']'), out var literalAddress)
+            && OutboundHttpUrlValidator.IsPrivateOrReservedAddress(literalAddress))
         {
             return null;
         }

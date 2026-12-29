@@ -62,9 +62,12 @@ public static class WorkTaskStateMachine
             return WorkTaskDecision.Refuse($"A {task.Status} task cannot change; create a follow-up task.");
         }
 
-        return RequiredStatuses(action).Contains(task.Status, StringComparer.Ordinal)
-            ? null
-            : WorkTaskDecision.Refuse($"A task that is {task.Status} cannot {action}.");
+        var required = RequiredStatuses(action);
+        return required.Length == 0
+            ? WorkTaskDecision.Refuse($"action must be one of: {string.Join(", ", WorkTaskAction.Transitions)}.")
+            : required.Contains(task.Status, StringComparer.Ordinal)
+                ? null
+                : WorkTaskDecision.Refuse($"A task that is {task.Status} cannot {action}.");
     }
 
     private static string[] RequiredStatuses(string action) => action switch
@@ -73,7 +76,8 @@ public static class WorkTaskStateMachine
         WorkTaskAction.Unassign or WorkTaskAction.Start => [WorkTaskStatus.Assigned],
         WorkTaskAction.Reassign => [WorkTaskStatus.Assigned, WorkTaskStatus.InProgress],
         WorkTaskAction.Complete => [WorkTaskStatus.InProgress],
-        _ => [WorkTaskStatus.Unassigned, WorkTaskStatus.Assigned, WorkTaskStatus.InProgress],
+        WorkTaskAction.Cancel => [WorkTaskStatus.Unassigned, WorkTaskStatus.Assigned, WorkTaskStatus.InProgress],
+        _ => [],
     };
 
     private static WorkTaskDecision WithAssignee(WorkTaskTransitionRequest request, string status)

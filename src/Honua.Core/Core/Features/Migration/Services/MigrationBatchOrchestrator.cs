@@ -397,11 +397,52 @@ public sealed partial class MigrationBatchOrchestrator : IMigrationBatchOrchestr
                 return null;
             }
 
-            var result = await ApplyRelationshipsAsync(
-                context.Services, batch, options.ManifestBody, context.Children, cancellationToken).ConfigureAwait(false);
-            return (result, result.Executed, result.Note ?? batch.StatusNote);
+            return await ExecuteClaimedRelationshipApplyAsync(
+                (context, options.ManifestBody), cancellationToken).ConfigureAwait(false);
         }
         finally { ActiveRelationshipApplies.TryRemove(batch.BatchId, out _); }
+    }
+
+    private async Task<(RelationshipApplyResult Result, bool Applied, string? Note)?> ExecuteClaimedRelationshipApplyAsync(
+        (RollUpContext Context, string? ManifestBody) state,
+        CancellationToken cancellationToken)
+    {
+        var (context, manifestBody) = state;
+        var batch = context.Batch;
+        var claimStore = context.Catalog as IMigrationBatchRelationshipClaimStore;
+        if (claimStore is not null &&
+            !await claimStore.TryClaimRelationshipApplyAsync(batch.BatchId, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var applied = false;
+        try
+        {
+            var result = await ApplyRelationshipsAsync(
+                context.Services, batch, manifestBody, context.Children, cancellationToken).ConfigureAwait(false);
+            applied = result.Executed;
+            return (result, result.Executed, result.Note ?? batch.StatusNote);
+        }
+        finally
+        {
+            if (!applied && claimStore is not null)
+            {
+                await ReleaseRelationshipClaimBestEffortAsync(claimStore, batch.BatchId).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task ReleaseRelationshipClaimBestEffortAsync(IMigrationBatchRelationshipClaimStore claimStore, string batchId)
+    {
+        try
+        {
+            await claimStore.ReleaseRelationshipApplyClaimAsync(batchId, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.RelationshipClaimReleaseFailed(_logger, batchId, ex);
+        }
     }
 
     private static MigrationFidelityEvaluation EvaluateTerminalFidelity(
@@ -743,5 +784,9 @@ public sealed partial class MigrationBatchOrchestrator : IMigrationBatchOrchestr
         [LoggerMessage(7958, LogLevel.Information,
             "Migration batch refused before apply: construct accounting for source {SourceKind} reported {DifferenceCount} difference(s) and full fidelity was required")]
         public static partial void BatchRefusedByConstructAccounting(ILogger logger, string sourceKind, int differenceCount);
+
+        [LoggerMessage(7858, LogLevel.Warning,
+            "Migration batch {BatchId} failed to release relationship-apply claim after apply error")]
+        public static partial void RelationshipClaimReleaseFailed(ILogger logger, string batchId, Exception exception);
     }
 }

@@ -57,6 +57,33 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
 
         var cutoff = policy.CutoffUtc(DateTimeOffset.UtcNow);
 
+        // Release the read connection before verifying the chain and recording the
+        // retention marker so we never hold two gated connections concurrently.
+        var resumeState = await ReadRetentionResumeStateAsync(cutoff, ct).ConfigureAwait(false);
+        if (resumeState is not { } state)
+        {
+            return 0;
+        }
+
+        if (!await _chainRecorder.RecordResumeAsync(state.Resume, ct).ConfigureAwait(false))
+        {
+            AuditRetentionPostgresLog.ChainNotRecorded(_logger, _table);
+            return 0;
+        }
+
+        var totalDeleted = await DeleteExpiredChunksAsync(state.KeepFrom, ct).ConfigureAwait(false);
+        if (totalDeleted > 0)
+        {
+            AuditRetentionPostgresLog.Pruned(_logger, totalDeleted, cutoff);
+        }
+
+        return totalDeleted;
+    }
+
+    private readonly record struct RetentionResumeState(long KeepFrom, AuditRetentionChainRecorder.ResumeRow? Resume);
+
+    private async Task<RetentionResumeState?> ReadRetentionResumeStateAsync(DateTimeOffset cutoff, CancellationToken ct)
+    {
         await using var connection = await _connectionProvider
             .OpenNpgsqlConnectionAsync(ct).ConfigureAwait(false);
 
@@ -67,14 +94,19 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
         // (including backdated rows) can never be removed from the live hash chain.
         if (await ReadKeepFromAsync(connection, cutoff, ct).ConfigureAwait(false) is not { } keepFrom)
         {
-            return 0;
+            return null;
         }
 
-        if (!await _chainRecorder.RecordResumeAsync(new RetentionResumeQuery(connection, _table, keepFrom), ct).ConfigureAwait(false))
-        {
-            AuditRetentionPostgresLog.ChainNotRecorded(_logger, _table);
-            return 0;
-        }
+        var resume = await AuditRetentionChainRecorder
+            .ReadResumeRowAsync(new RetentionResumeQuery(connection, _table, keepFrom), ct)
+            .ConfigureAwait(false);
+        return new RetentionResumeState(keepFrom, resume);
+    }
+
+    private async Task<int> DeleteExpiredChunksAsync(long keepFrom, CancellationToken ct)
+    {
+        await using var connection = await _connectionProvider
+            .OpenNpgsqlConnectionAsync(ct).ConfigureAwait(false);
 
         var totalDeleted = 0;
         while (true)
@@ -98,11 +130,6 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
             {
                 break;
             }
-        }
-
-        if (totalDeleted > 0)
-        {
-            AuditRetentionPostgresLog.Pruned(_logger, totalDeleted, cutoff);
         }
 
         return totalDeleted;

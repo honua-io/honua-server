@@ -84,7 +84,7 @@ public static partial class DiagnosticTextRedactor
     [GeneratedRegex(@"((?:^|[;,\s'""(])(?:Password|Pwd|Passphrase|AccountKey|SharedAccessKey|ClientSecret)\s*=\s*)(?:""[^""]*""|'[^']*'|[^;,\s'"")]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
     private static partial Regex ConnectionStringSecret();
 
-    [GeneratedRegex(@"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@]*):([^/\s@]*)@", RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s@]+@", RegexOptions.CultureInvariant, 100)]
     private static partial Regex UriUserInfo();
 
     private sealed class RedactedException(string message, string? stackTrace, string rendered)

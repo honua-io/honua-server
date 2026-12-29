@@ -84,6 +84,13 @@ internal sealed class DatabricksFeatureStore : IFeatureDataProvider, IFeatureRea
     public async Task<QueryResult<Feature>> QueryAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
         var mapping = await ResolveMappingAsync(layerId, cancellationToken).ConfigureAwait(false);
+        if (query.Limit is <= 0)
+        {
+            var matched = await CountAsync(layerId, query, cancellationToken).ConfigureAwait(false);
+            var hasMoreRows = FeatureQueryPageTotals.HasMoreAfterPage(matched, query.Offset, 0);
+            return QueryResult<Feature>.Create(matched, ImmutableArray<Feature>.Empty, hasMoreRows);
+        }
+
         var statement = DatabricksFeatureQueryBuilder.BuildSelect(mapping, query);
         var features = await _dataAccess.ExecuteSelectAsync(
             new DatabricksLayerQuery
@@ -101,12 +108,11 @@ internal sealed class DatabricksFeatureStore : IFeatureDataProvider, IFeatureRea
         var offset = Math.Max(0, query.Offset ?? 0);
         long totalCount;
         var hasMore = false;
-        if ((query.Limit is int limit && limit >= 0 && features.Length >= limit)
+        if ((query.Limit is int limit && limit > 0 && features.Length >= limit)
             || (features.Length == 0 && offset > 0))
         {
             totalCount = await CountAsync(layerId, query, cancellationToken).ConfigureAwait(false);
-            var consumed = (long)offset + features.Length;
-            hasMore = features.Length > 0 && consumed < totalCount;
+            hasMore = FeatureQueryPageTotals.HasMoreAfterPage(totalCount, query.Offset, features.Length);
         }
         else
         {

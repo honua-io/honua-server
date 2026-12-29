@@ -142,7 +142,7 @@ internal sealed partial class StreamingFileImportService
             {
                 throw;
             }
-            catch (Exception ex) when (_limits.ContinueOnError && ex is not (OutOfMemoryException or OperationCanceledException))
+            catch (Exception ex) when (_limits.ContinueOnError && IsRowLevelWriteFailure(ex))
             {
                 if (useSavepoints)
                 {
@@ -414,7 +414,7 @@ internal sealed partial class StreamingFileImportService
             {
                 throw;
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            catch (Exception ex) when (ex is not OutOfMemoryException && (!_limits.ContinueOnError || IsRowLevelWriteFailure(ex)))
             {
                 if (useSavepoints)
                 {
@@ -433,6 +433,16 @@ internal sealed partial class StreamingFileImportService
 
         return (imported, failed);
     }
+
+    internal static bool IsRowLevelWriteFailure(Exception exception)
+        => exception switch
+        {
+            PostgresException pg => pg.SqlState.StartsWith("22", StringComparison.Ordinal)
+                || pg.SqlState.StartsWith("23", StringComparison.Ordinal)
+                || pg.SqlState == PostgresErrorCodes.InternalError,
+            InvalidDataException or FormatException => true,
+            _ => false,
+        };
 
     // Rows the geometry gate skips are never written, so the checks against the live table ignore them.
     private static List<IFeature> GateSurvivors(List<IFeature> features, Lazy<WkbGateResult>[] geometryResults)

@@ -28,74 +28,141 @@ internal sealed class FileSystemObjectStoreTriggerProbe : IObjectStoreTriggerPro
             return Task.FromResult<ObjectStoreProbeResult?>(null);
         }
 
-        var searchRoot = root;
-        if (!string.IsNullOrEmpty(config.Prefix))
-        {
-            // Prefix is interpreted as a relative sub-path under the store root. Path.Combine
-            // silently discards `root` when Prefix is rooted (e.g. an absolute path), so reject
-            // rooted prefixes outright before combining rather than relying solely on the
-            // containment check below.
-            if (Path.IsPathRooted(config.Prefix))
-            {
-                return Task.FromResult<ObjectStoreProbeResult?>(null);
-            }
-
-            // Reject any attempt to escape the root so a malformed prefix cannot read outside
-            // the store. Compare against the root plus a trailing separator (not a bare prefix)
-            // so a sibling directory that merely shares the root's string prefix (e.g. "/data/store1"
-            // vs "/data/store12") is not mistaken for containment.
-            var combined = Path.GetFullPath(Path.Join(root, config.Prefix));
-            var normalizedRoot = Path.GetFullPath(root);
-            var rootWithSeparator = normalizedRoot.EndsWith(Path.DirectorySeparatorChar)
-                ? normalizedRoot
-                : normalizedRoot + Path.DirectorySeparatorChar;
-            if (!string.Equals(combined, normalizedRoot, StringComparison.Ordinal) &&
-                !combined.StartsWith(rootWithSeparator, StringComparison.Ordinal))
-            {
-                return Task.FromResult<ObjectStoreProbeResult?>(null);
-            }
-
-            searchRoot = combined;
-        }
-
-        if (!Directory.Exists(searchRoot))
+        var searchRoot = ResolveContainedSearchRoot(root, config.Prefix);
+        if (searchRoot is null || !Directory.Exists(searchRoot))
         {
             return Task.FromResult<ObjectStoreProbeResult?>(null);
         }
 
-        ObjectStoreProbeResult? newest = null;
-        foreach (var path in Directory.EnumerateFiles(searchRoot, "*", SearchOption.AllDirectories))
+        return Task.FromResult(FindNewestFile(root, searchRoot, cancellationToken));
+    }
+
+    private static string? ResolveContainedSearchRoot(string root, string? prefix)
+    {
+        var canonicalRoot = ResolveCanonicalDirectoryPath(root);
+        if (canonicalRoot is null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            DateTimeOffset lastModified;
-            try
-            {
-                lastModified = File.GetLastWriteTimeUtc(path);
-            }
-            catch (IOException)
-            {
-                // File vanished between enumeration and stat; skip it.
-                continue;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                continue;
-            }
-
-            var key = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
-            var candidate = new ObjectStoreProbeResult
-            {
-                Key = key,
-                LastModified = lastModified
-            };
-
-            if (newest is null || string.CompareOrdinal(candidate.Marker, newest.Value.Marker) > 0)
-            {
-                newest = candidate;
-            }
+            return null;
         }
 
-        return Task.FromResult(newest);
+        if (string.IsNullOrEmpty(prefix))
+        {
+            return canonicalRoot;
+        }
+
+        if (Path.IsPathRooted(prefix))
+        {
+            return null;
+        }
+
+        var combined = Path.GetFullPath(Path.Join(canonicalRoot, prefix));
+        if (!IsWithinRoot(combined, canonicalRoot))
+        {
+            return null;
+        }
+
+        var canonicalCombined = ResolveCanonicalDirectoryPath(combined);
+        if (canonicalCombined is null || !IsWithinRoot(canonicalCombined, canonicalRoot))
+        {
+            return null;
+        }
+
+        return canonicalCombined;
+    }
+
+    private static bool IsWithinRoot(string candidatePath, string normalizedRoot)
+    {
+        var rootWithSeparator = normalizedRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? normalizedRoot
+            : normalizedRoot + Path.DirectorySeparatorChar;
+        return string.Equals(candidatePath, normalizedRoot, StringComparison.Ordinal)
+            || candidatePath.StartsWith(rootWithSeparator, StringComparison.Ordinal);
+    }
+
+    private static string? ResolveCanonicalDirectoryPath(string path)
+    {
+        try
+        {
+            var fullPath = Path.GetFullPath(path);
+            var info = new DirectoryInfo(fullPath);
+            if (!info.Exists)
+            {
+                return null;
+            }
+
+            var resolved = info.ResolveLinkTarget(returnFinalTarget: true);
+            return Path.GetFullPath(resolved?.FullName ?? info.FullName);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static ObjectStoreProbeResult? FindNewestFile(
+        string root,
+        string searchRoot,
+        CancellationToken cancellationToken)
+    {
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = true,
+        };
+
+        ObjectStoreProbeResult? newest = null;
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(searchRoot, "*", options))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (TryReadCandidate(root, path) is { } candidate
+                    && (newest is null || string.CompareOrdinal(candidate.Marker, newest.Value.Marker) > 0))
+                {
+                    newest = candidate;
+                }
+            }
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+
+        return newest;
+    }
+
+    private static ObjectStoreProbeResult? TryReadCandidate(string root, string path)
+    {
+        try
+        {
+            var fileInfo = new FileInfo(path);
+            if (fileInfo.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return null;
+            }
+
+            return new ObjectStoreProbeResult
+            {
+                Key = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'),
+                LastModified = fileInfo.LastWriteTimeUtc
+            };
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 }

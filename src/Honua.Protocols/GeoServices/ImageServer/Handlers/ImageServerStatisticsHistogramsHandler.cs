@@ -262,9 +262,12 @@ internal sealed class ImageServerStatisticsHistogramsHandler
                 return StandardErrorHelpers.CreateNotFound(context, "No rasters found for layer.");
             }
 
-            if (mosaicRule.Method == MosaicMethod.Unsupported && targetRasters.Count > 1)
+            if (targetRasters.Count > 1 &&
+                (mosaicRule.Method == MosaicMethod.Unsupported ||
+                 mosaicRule.ToOrdering() != RasterMosaicOrdering.AcquisitionNewest ||
+                 mosaicRule.ToAttributeSort() is not null))
             {
-                const string unsupportedMessage = "mosaicRule mosaicMethod is not implemented on this service.";
+                const string unsupportedMessage = "mosaicRule mosaicMethod ordering is not implemented for statistics and histograms.";
                 ImageServerLog.InvalidStatisticsHistogramsParameters(_logger, layerId, unsupportedMessage);
                 return StandardErrorHelpers.CreateNotImplemented(context, unsupportedMessage);
             }
@@ -303,9 +306,11 @@ internal sealed class ImageServerStatisticsHistogramsHandler
                 if ((rasterIds is null or { Length: 0 }) && targetRasters.Count > 1)
                 {
                     var mosaicIds = targetRasters.Select(r => r.Id).ToArray();
-                    var statistics = hasAoi
-                        ? await _rasterStore.GetClippedMosaicStatisticsAsync(layerId, mosaicIds, mergeStrategy, clipGeometry!, selectionSrid, bands, rendering, queryToken)
-                        : await _rasterStore.GetMosaicStatisticsAsync(layerId, mosaicIds, mergeStrategy, bands, rendering, queryToken);
+                    var statistics = histogramsOnly
+                        ? Array.Empty<RasterStatistics>()
+                        : hasAoi
+                            ? await _rasterStore.GetClippedMosaicStatisticsAsync(layerId, mosaicIds, mergeStrategy, clipGeometry!, selectionSrid, bands, rendering, queryToken)
+                            : await _rasterStore.GetMosaicStatisticsAsync(layerId, mosaicIds, mergeStrategy, bands, rendering, queryToken);
                     var histograms = hasAoi
                         ? await _rasterStore.GetClippedMosaicHistogramsAsync(layerId, mosaicIds, mergeStrategy, clipGeometry!, selectionSrid, bands, binCount, rendering, queryToken)
                         : await _rasterStore.GetMosaicHistogramsAsync(layerId, mosaicIds, mergeStrategy, bands, binCount, rendering, queryToken);
@@ -315,9 +320,11 @@ internal sealed class ImageServerStatisticsHistogramsHandler
                 {
                     foreach (var raster in targetRasters)
                     {
-                        var statistics = hasAoi
-                            ? await _rasterStore.GetClippedStatisticsAsync(layerId, raster.Id, clipGeometry!, selectionSrid, bands, rendering, queryToken)
-                            : await _rasterStore.GetStatisticsAsync(layerId, raster.Id, bands, rendering, queryToken);
+                        var statistics = histogramsOnly
+                            ? Array.Empty<RasterStatistics>()
+                            : hasAoi
+                                ? await _rasterStore.GetClippedStatisticsAsync(layerId, raster.Id, clipGeometry!, selectionSrid, bands, rendering, queryToken)
+                                : await _rasterStore.GetStatisticsAsync(layerId, raster.Id, bands, rendering, queryToken);
                         var histograms = hasAoi
                             ? await _rasterStore.GetClippedHistogramsAsync(layerId, raster.Id, clipGeometry!, selectionSrid, bands, binCount, rendering, queryToken)
                             : await _rasterStore.GetHistogramsAsync(layerId, raster.Id, bands, binCount, rendering, queryToken);
@@ -340,8 +347,9 @@ internal sealed class ImageServerStatisticsHistogramsHandler
                     retryable: true);
             }
 
-            ImageServerLog.StatisticsHistogramsComputed(_logger, layerId, statisticsList.Count);
-            scope.SetSuccess(histogramsOnly ? histogramsList.Count : statisticsList.Count);
+            var reportedCount = histogramsOnly ? histogramsList.Count : statisticsList.Count;
+            ImageServerLog.StatisticsHistogramsComputed(_logger, layerId, reportedCount);
+            scope.SetSuccess(reportedCount);
             return new BandResults(statisticsList, histogramsList, kind).ToResult();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -472,10 +480,10 @@ internal sealed class ImageServerStatisticsHistogramsHandler
             statisticsList.Add(hasStats
                 ? new BandStatistic
                 {
-                    Min = s.MinValue ?? 0,
-                    Max = s.MaxValue ?? 0,
-                    Mean = s.MeanValue ?? 0,
-                    StandardDeviation = s.StandardDeviation ?? 0,
+                    Min = s.MinValue is { } min && double.IsFinite(min) ? min : 0,
+                    Max = s.MaxValue is { } max && double.IsFinite(max) ? max : 0,
+                    Mean = s.MeanValue is { } mean && double.IsFinite(mean) ? mean : 0,
+                    StandardDeviation = s.StandardDeviation is { } std && double.IsFinite(std) ? std : 0,
                     Count = s.ValidPixelCount,
                 }
                 : new BandStatistic());

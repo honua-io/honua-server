@@ -317,12 +317,14 @@ internal sealed class PostgresUserStore : IUserStore, IScimUserStore
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            var groupRoles = await ReadGroupRolesForUserAsync(connection, transaction, userId, cancellationToken).ConfigureAwait(false);
+            var effectiveRoles = provisioning.Active
+                ? NormalizeRoles([.. roles, .. await ReadGroupRolesForUserAsync(connection, transaction, userId, cancellationToken).ConfigureAwait(false)])
+                : roles;
             await ReplaceRolesAsync(
                 connection,
                 transaction,
                 userId,
-                NormalizeRoles([.. roles, .. groupRoles]),
+                effectiveRoles,
                 cancellationToken).ConfigureAwait(false);
             var created = await ReadUserByCanonicalIdAsync(connection, transaction, userId, cancellationToken).ConfigureAwait(false);
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);

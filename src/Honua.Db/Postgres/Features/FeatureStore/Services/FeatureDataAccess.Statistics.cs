@@ -22,11 +22,11 @@ internal sealed partial class FeatureDataAccess
         try
         {
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-            await using var transaction = query.DisableJit
+            await using var transaction = query.DisableJit && connection.Transaction is null
                 ? await BeginJitFreeTransactionAsync(connection, cancellationToken).ConfigureAwait(false)
                 : null;
             await using var command = CreateSafeCommand(connection, query.Sql);
-            command.Transaction = transaction;
+            command.Transaction = transaction ?? connection.Transaction;
 
             command.Parameters.AddWithValue(layerId);
             foreach (var param in query.WhereParameters)

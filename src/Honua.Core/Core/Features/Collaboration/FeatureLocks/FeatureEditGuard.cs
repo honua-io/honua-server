@@ -63,7 +63,10 @@ public sealed class FeatureEditGuard : IFeatureEditGuard
                         ? LockConflict(intent, lockSatisfied.HeldByOther)
                         : VersionConflict(intent),
 
-            _ => FeatureEditDecision.Allow
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(policy),
+                policy,
+                $"Unrecognized feature edit concurrency policy '{policy}'.")
         };
     }
 

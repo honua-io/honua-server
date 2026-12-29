@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.SharedCaching;
@@ -53,6 +54,8 @@ internal sealed class HotTileTracker(
     internal const string WarmRequestHeader = "X-Honua-Cache-Warm";
 
     private const int MaxPathLength = 512;
+    private static readonly FrozenSet<string> AllowedQueryParameters =
+        new[] { "style", "f", "format" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     private readonly Lock _gate = new();
@@ -199,8 +202,43 @@ internal sealed class HotTileTracker(
             return null;
         }
 
-        var full = request.QueryString.HasValue ? string.Concat(path, request.QueryString.Value) : path;
+        var filteredQuery = BuildFilteredQueryString(request.Query);
+        var full = filteredQuery.Length > 0 ? string.Concat(path, filteredQuery) : path;
         return IsValidRelativeTilePath(full) ? full : null;
+    }
+
+    private static string BuildFilteredQueryString(IQueryCollection query)
+    {
+        if (query.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        List<string>? pairs = null;
+        foreach (var entry in query)
+        {
+            if (!AllowedQueryParameters.Contains(entry.Key))
+            {
+                continue;
+            }
+
+            var encodedKey = Uri.EscapeDataString(entry.Key.ToLowerInvariant());
+            foreach (var rawValue in entry.Value)
+            {
+                if (!string.IsNullOrEmpty(rawValue))
+                {
+                    (pairs ??= []).Add($"{encodedKey}={Uri.EscapeDataString(rawValue)}");
+                }
+            }
+        }
+
+        if (pairs is null || pairs.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        pairs.Sort(StringComparer.Ordinal);
+        return "?" + string.Join('&', pairs);
     }
 
     private static string[] CollectResponseTags(HttpContext context, SharedCacheSubject? subject)

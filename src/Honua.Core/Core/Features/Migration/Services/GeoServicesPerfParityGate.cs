@@ -99,8 +99,8 @@ public static class GeoServicesPerfParityGate
             };
         }
 
-        // A non-positive ratio is impossible for real latency measurements; treat as a fault.
-        if (observed <= 0)
+        // A non-finite or non-positive ratio is impossible for real latency measurements; treat as a fault.
+        if (!double.IsFinite(observed.Value) || observed.Value <= 0)
         {
             return new PerfParitySignal
             {

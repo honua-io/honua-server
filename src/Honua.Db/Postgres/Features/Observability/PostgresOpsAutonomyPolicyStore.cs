@@ -149,7 +149,7 @@ internal sealed class PostgresOpsAutonomyPolicyStore : IOpsAutonomyPolicyStore
 
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 
-        return await ReadSnapshotAsync(normalized.Rule, cancellationToken).ConfigureAwait(false);
+        return await ReadSnapshotOnConnectionAsync(connection, normalized.Rule, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<OpsAutonomySettings> GetSettingsAsync(CancellationToken cancellationToken = default)
@@ -441,7 +441,10 @@ internal sealed class PostgresOpsAutonomyPolicyStore : IOpsAutonomyPolicyStore
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<OpsAutonomyPolicySnapshot> ReadSnapshotAsync(string rule, CancellationToken cancellationToken)
+    private async Task<OpsAutonomyPolicySnapshot> ReadSnapshotOnConnectionAsync(
+        NpgsqlConnection connection,
+        string rule,
+        CancellationToken cancellationToken)
     {
         var sql = $"""
             SELECT p.rule, p.mode, p.max_auto_actions_per_window, p.window_seconds, p.max_blast_radius, p.updated_at, p.updated_by,
@@ -453,7 +456,6 @@ internal sealed class PostgresOpsAutonomyPolicyStore : IOpsAutonomyPolicyStore
             WHERE p.rule = @rule
             """;
 
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("rule", NpgsqlDbType.Text, rule);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

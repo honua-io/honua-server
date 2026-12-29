@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -39,11 +40,12 @@ internal static class CanonicalOperationGatewayTestComposition
         services.AddSingleton<IOperationHumanApprovalVerifier, StateMachineHumanApprovalVerifier>();
 
         var bridge = new ForwardingApprovalBridge();
+        var legacyInstances = new LegacyProposalTestOperationInstanceStore(proposalStore);
         // Legacy proposal fixtures predate operation-instance identity. This explicit
-        // test-only store supplies the migrated acceptance envelope so those tests can
+        // test-only store supplies the migrated approval envelope so those tests can
         // continue exercising gateway state transitions; production replay remains
         // fail-closed when the original durable instance is absent.
-        services.AddSingleton<IOperationInstanceStore, LegacyProposalTestOperationInstanceStore>();
+        services.AddSingleton<IOperationInstanceStore>(legacyInstances);
         configure?.Invoke(services);
         var typedActuators = actuatorArray
             .Select(actuator => (TypedExecutor)new LegacyGatewayOperationAdapter(actuator))
@@ -54,19 +56,26 @@ internal static class CanonicalOperationGatewayTestComposition
         var policy = new CanonicalOperationPolicyDecisionPoint(
             new CanonicalOperationPolicyConfiguration(Options.Create(new OperationPolicyOptions())),
             ladder);
-        services.AddSingleton<IOperationInvoker>(provider => new OperationDispatcher(
-            catalog,
-            typedActuators,
-            policy,
-            TimeProvider.System,
-            bridge,
-            provider.GetRequiredService<IOperationInstanceStore>(),
-            provider.GetRequiredService<IAuditLog>(),
-            guards: new OperationActuationGuards
-            {
-                ApprovalReplayVerifier = new OperationApprovalReplayVerifier(proposalStore),
-                AgentAuthorityStore = provider.GetService<IAgentAuthorityStore>(),
-            }));
+        services.AddSingleton<IOperationInvoker>(provider =>
+        {
+            var instanceStore = provider.GetRequiredService<IOperationInstanceStore>();
+            var dispatcher = new OperationDispatcher(
+                catalog,
+                typedActuators,
+                policy,
+                TimeProvider.System,
+                bridge,
+                instanceStore,
+                provider.GetRequiredService<IAuditLog>(),
+                guards: new OperationActuationGuards
+                {
+                    ApprovalReplayVerifier = new OperationApprovalReplayVerifier(proposalStore),
+                    AgentAuthorityStore = provider.GetService<IAgentAuthorityStore>(),
+                });
+            return ReferenceEquals(instanceStore, legacyInstances)
+                ? new LegacyApprovalInvoker(dispatcher, proposalStore, legacyInstances)
+                : dispatcher;
+        });
 
         var provider = services.BuildServiceProvider();
         var gateway = new OperationGateway(
@@ -170,9 +179,52 @@ internal static class CanonicalOperationGatewayTestComposition
             => Task.FromResult<string?>($"audit-test-{Guid.NewGuid():N}");
     }
 
-    private sealed class LegacyProposalTestOperationInstanceStore : IOperationInstanceStore
+    private sealed class LegacyApprovalInvoker(
+        OperationDispatcher inner,
+        IOperationProposalStore proposalStore,
+        LegacyProposalTestOperationInstanceStore instances) : IOperationInvoker, IOperationProposalSubmitter
+    {
+        public Task<OperationValidation> ValidateAsync(
+            OperationRequest request,
+            CancellationToken cancellationToken = default)
+            => inner.ValidateAsync(request, cancellationToken);
+
+        public async Task<OperationHandle> SubmitAsync(
+            OperationRequest request,
+            OperationPolicyContext context,
+            CancellationToken cancellationToken = default)
+        {
+            if (!string.IsNullOrWhiteSpace(context.ApprovedProposalId))
+            {
+                var proposal = await proposalStore
+                    .GetAsync(context.ApprovedProposalId, cancellationToken)
+                    .ConfigureAwait(false);
+                instances.Remember(proposal);
+            }
+
+            return await inner.SubmitAsync(request, context, cancellationToken).ConfigureAwait(false);
+        }
+
+        public Task<OperationHandle> ProposeAsync(
+            OperationRequest request,
+            OperationPolicyContext context,
+            CancellationToken cancellationToken = default)
+            => inner.ProposeAsync(request, context, cancellationToken);
+    }
+
+    private sealed class LegacyProposalTestOperationInstanceStore(
+        IOperationProposalStore proposalStore) : IOperationInstanceStore
     {
         private readonly VolatileOperationInstanceStore _inner = new();
+        private readonly ConcurrentDictionary<string, OperationProposal> _proposalsByInstanceId = new(StringComparer.Ordinal);
+
+        public void Remember(OperationProposal? proposal)
+        {
+            if (proposal?.Audit.OperationInstanceId is { Length: > 0 } instanceId)
+            {
+                _proposalsByInstanceId[instanceId] = proposal;
+            }
+        }
 
         public Task<bool> TryCreateAsync(
             OperationHandle envelope,
@@ -200,19 +252,48 @@ internal static class CanonicalOperationGatewayTestComposition
                 return existing;
             }
 
+            var proposal = await FindProposalAsync(operationInstanceId, cancellationToken);
             var now = DateTimeOffset.UtcNow;
             var migrated = new OperationHandle
             {
                 OperationInstanceId = operationInstanceId,
-                OperationId = "test.legacy-approved-proposal",
-                CorrelationId = $"corr-test-{Guid.NewGuid():N}",
-                AuditId = $"audit-test-{Guid.NewGuid():N}",
-                Status = OperationHandleStatus.Accepted,
-                CreatedAt = now,
+                OperationId = proposal is null
+                    ? "test.legacy-approved-proposal"
+                    : proposal.OperationId ?? LegacyOperationIds.For(proposal.Kind),
+                TenantId = proposal?.TenantId,
+                ProposalId = proposal?.ProposalId,
+                CorrelationId = proposal?.Audit.CorrelationId ?? $"corr-test-{Guid.NewGuid():N}",
+                AuditId = proposal?.Audit.AuditId ?? $"audit-test-{Guid.NewGuid():N}",
+                Status = OperationHandleStatus.RequiresApproval,
+                CreatedAt = proposal?.CreatedAt ?? now,
                 UpdatedAt = now,
             };
             _ = await _inner.TryCreateAsync(migrated, cancellationToken);
             return await _inner.GetAsync(operationInstanceId, cancellationToken);
+        }
+
+        private async Task<OperationProposal?> FindProposalAsync(
+            string operationInstanceId,
+            CancellationToken cancellationToken)
+        {
+            if (_proposalsByInstanceId.TryGetValue(operationInstanceId, out var remembered))
+            {
+                return remembered;
+            }
+
+            var active = await proposalStore.ListActiveAsync(cancellationToken: cancellationToken);
+            if (active is null)
+            {
+                return null;
+            }
+
+            foreach (var candidate in active)
+            {
+                Remember(candidate);
+            }
+
+            _proposalsByInstanceId.TryGetValue(operationInstanceId, out var found);
+            return found;
         }
     }
 

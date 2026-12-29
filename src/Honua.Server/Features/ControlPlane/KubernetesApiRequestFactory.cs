@@ -1,7 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using Microsoft.Extensions.Options;
 
@@ -85,29 +88,52 @@ internal sealed class KubernetesApiRequestFactory(IOptionsMonitor<KubernetesExec
             return false;
         }
 
+        var apiServer = BuildInClusterApiServerUri(host, port);
+        if (apiServer is null)
+        {
+            context = default;
+            return false;
+        }
+
         context = new KubernetesAuthContext(
-            new Uri($"https://{host}:{port}", UriKind.Absolute),
+            apiServer,
             InClusterTokenPath,
             BearerToken: null);
         return true;
+    }
+
+    internal static Uri? BuildInClusterApiServerUri(string host, string port)
+    {
+        if (string.IsNullOrWhiteSpace(host)
+            || !int.TryParse(port.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedPort)
+            || parsedPort is < 1 or > 65535)
+        {
+            return null;
+        }
+
+        var trimmedHost = host.Trim();
+        var formattedHost = IPAddress.TryParse(trimmedHost, out var address) && address.AddressFamily == AddressFamily.InterNetworkV6
+            ? $"[{address}]"
+            : trimmedHost;
+        return Uri.TryCreate($"https://{formattedHost}:{parsedPort}", UriKind.Absolute, out var uri)
+            ? uri
+            : null;
     }
 
     private static async Task<string?> ReadTokenAsync(
         KubernetesAuthContext context,
         CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrEmpty(context.BearerToken))
+        if (!string.IsNullOrEmpty(context.BearerTokenPath) && File.Exists(context.BearerTokenPath))
         {
-            return context.BearerToken;
+            var token = (await File.ReadAllTextAsync(context.BearerTokenPath, cancellationToken).ConfigureAwait(false)).Trim();
+            if (!string.IsNullOrEmpty(token))
+            {
+                return token;
+            }
         }
 
-        if (string.IsNullOrEmpty(context.BearerTokenPath) || !File.Exists(context.BearerTokenPath))
-        {
-            return null;
-        }
-
-        var token = await File.ReadAllTextAsync(context.BearerTokenPath, cancellationToken).ConfigureAwait(false);
-        return token.Trim();
+        return string.IsNullOrEmpty(context.BearerToken) ? null : context.BearerToken;
     }
 
     private readonly record struct KubernetesAuthContext(

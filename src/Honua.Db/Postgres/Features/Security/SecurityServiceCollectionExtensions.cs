@@ -191,7 +191,7 @@ internal static class SecurityServiceCollectionExtensions
         throw new InvalidOperationException("Unable to resolve default database connection provider");
     }
 
-    private sealed class PrimaryDatabaseConnectionProviderAdapter : IPrimaryDatabaseConnectionProvider
+    private sealed class PrimaryDatabaseConnectionProviderAdapter : IPrimaryDatabaseConnectionProvider, IDisposable
     {
         private readonly IAdoNetDatabaseConnectionProvider _inner;
 
@@ -220,6 +220,9 @@ internal static class SecurityServiceCollectionExtensions
             Func<Task> operation,
             CancellationToken cancellationToken = default)
             => _inner.ExecuteWithDeadlockRetryAsync(operation, cancellationToken);
+
+        public void Dispose()
+            => (_inner as IDisposable)?.Dispose();
     }
 
     public static IServiceCollection AddConnectionSecretResolution(

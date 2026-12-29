@@ -120,11 +120,26 @@ internal sealed class ContentSecurityPolicyBuilder
         return builder;
     }
 
-    public ContentSecurityPolicyBuilder AllowTileServers(params string[] additionalServers)
+    public static ContentSecurityPolicyBuilder Empty()
     {
-        var tileServers = _defaultTileServers.Concat(additionalServers);
+        var builder = new ContentSecurityPolicyBuilder();
+        builder._directives.Clear();
+        return builder;
+    }
 
-        foreach (var server in tileServers)
+    public static ContentSecurityPolicyBuilder EmptyForDevelopment()
+    {
+        var builder = new ContentSecurityPolicyBuilder(isDevelopment: true);
+        builder._directives.Clear();
+        return builder;
+    }
+
+    public ContentSecurityPolicyBuilder AllowTileServers(params string[] additionalServers)
+        => AllowExplicitTileServers(_defaultTileServers.Concat(additionalServers).ToArray());
+
+    public ContentSecurityPolicyBuilder AllowExplicitTileServers(params string[] servers)
+    {
+        foreach (var server in servers)
         {
             AddDirective("img-src", server);
             AddDirective("connect-src", server);
@@ -134,9 +149,10 @@ internal sealed class ContentSecurityPolicyBuilder
     }
 
     public ContentSecurityPolicyBuilder AllowMappingCdns(params string[] additionalCdns)
-    {
-        var cdns = _defaultMappingCdns.Concat(additionalCdns);
+        => AllowExplicitMappingCdns(_defaultMappingCdns.Concat(additionalCdns).ToArray());
 
+    public ContentSecurityPolicyBuilder AllowExplicitMappingCdns(params string[] cdns)
+    {
         foreach (var cdn in cdns)
         {
             AddDirective("script-src", cdn);

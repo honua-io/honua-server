@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Microsoft.Extensions.Logging;
@@ -17,6 +18,8 @@ internal sealed partial class GdalContourJobExecutor(
     public const string HandledProcessId = "surface.contour";
 
     private const string GeoJsonContentType = "application/geo+json";
+    private const double MinContourInterval = 1e-5d;
+    private const double MaxContourLevels = 10_000d;
 
     private static readonly IReadOnlySet<string> NativeProfileSet =
         new HashSet<string>(StringComparer.Ordinal) { RuntimeProfiles.Native };
@@ -56,10 +59,10 @@ internal sealed partial class GdalContourJobExecutor(
         }
 
         if (!double.TryParse(intervalRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out var interval)
-            || double.IsNaN(interval) || double.IsInfinity(interval) || interval <= 0d)
+            || !double.IsFinite(interval) || interval < MinContourInterval)
         {
             return JobExecutionResult.InvalidInput(
-                $"Invalid contour inputs: 'interval' must be a positive finite number; got '{intervalRaw}'.");
+                $"Invalid contour inputs: 'interval' must be a finite number >= {MinContourInterval.ToString("G", CultureInfo.InvariantCulture)}; got '{intervalRaw}'.");
         }
 
         double? offset = null;
@@ -103,6 +106,11 @@ internal sealed partial class GdalContourJobExecutor(
                 return probe.Failure!;
             }
 
+            if (ValidateContourLevelBudget(probe.RawJson, interval) is { } levelError)
+            {
+                return JobExecutionResult.InvalidInput($"Invalid contour inputs: {levelError}");
+            }
+
             var args = new List<string>
             {
                 "-a", "ELEV",
@@ -133,6 +141,58 @@ internal sealed partial class GdalContourJobExecutor(
         {
             GdalScratch.TryCleanup(workspace, logger);
         }
+    }
+
+    private static string? ValidateContourLevelBudget(string? gdalInfoJson, double interval)
+    {
+        if (string.IsNullOrWhiteSpace(gdalInfoJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(gdalInfoJson);
+            if (!document.RootElement.TryGetProperty("bands", out var bands)
+                || bands.ValueKind != JsonValueKind.Array
+                || bands.GetArrayLength() == 0)
+            {
+                return null;
+            }
+
+            var firstBand = bands[0];
+            var min = ReadRangeBound(firstBand, "computedMin", "minimum");
+            var max = ReadRangeBound(firstBand, "computedMax", "maximum");
+            if (min is null || max is null)
+            {
+                return null;
+            }
+
+            var levels = (max.Value - min.Value) / interval;
+            if (!double.IsFinite(levels) || levels > MaxContourLevels)
+            {
+                return $"contour interval '{interval.ToString("G", CultureInfo.InvariantCulture)}' exceeds the maximum of {MaxContourLevels.ToString("0", CultureInfo.InvariantCulture)} levels.";
+            }
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        return null;
+    }
+
+    private static double? ReadRangeBound(JsonElement band, string primary, string fallback)
+    {
+        if ((band.TryGetProperty(primary, out var prop) || band.TryGetProperty(fallback, out prop))
+            && prop.ValueKind == JsonValueKind.Number
+            && prop.TryGetDouble(out var value)
+            && double.IsFinite(value))
+        {
+            return value;
+        }
+
+        return null;
     }
 
     private static partial class Log

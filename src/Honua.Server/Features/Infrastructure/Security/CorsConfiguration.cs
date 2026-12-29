@@ -42,17 +42,21 @@ public static class CorsConfiguration
 
     public const string EmbedPolicy = "EmbedCors";
 
+    private static bool IsRunningInManagedHost()
+        => string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase)
+           || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_HOST"));
+
+    private static bool IsPermissiveDevelopmentCorsEnabled(IWebHostEnvironment environment)
+        => environment.IsDevelopment() && !IsRunningInManagedHost();
+
     public static void AddCorsPolicies(this IServiceCollection services, IConfiguration configuration, IWebHostEnvironment environment)
     {
         // Guard against booting a Development profile on a hosted environment.
         // A container or cloud signal (DOTNET_RUNNING_IN_CONTAINER or KUBERNETES_SERVICE_HOST)
         // combined with ASPNETCORE_ENVIRONMENT=Development indicates the dev profile is
         // leaking into a deployed box — collapse the permissive CORS policy and log loudly.
-        var runningInManagedHost =
-            string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase)
-            || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_HOST"));
-        var permissiveCorsDisabled = environment.IsDevelopment() && runningInManagedHost;
-        if (permissiveCorsDisabled)
+        var permissiveCorsEnabled = IsPermissiveDevelopmentCorsEnabled(environment);
+        if (environment.IsDevelopment() && !permissiveCorsEnabled)
         {
             // The host's logging pipeline does not exist yet; dispose the bootstrap
             // factory so its console queue thread does not outlive this call.
@@ -76,7 +80,7 @@ public static class CorsConfiguration
             // Development policy - controlled development origins only
             options.AddPolicy(DevelopmentPolicy, policy =>
             {
-                if (environment.IsDevelopment() && !permissiveCorsDisabled)
+                if (permissiveCorsEnabled)
                 {
                     // Get development-specific allowed origins from configuration
                     var devOrigins = configuration.GetSection("Cors:DevelopmentOrigins").Get<string[]>()
@@ -319,13 +323,15 @@ public static class CorsConfiguration
                 return true;
             }
 
-            // Wildcard subdomain match (*.example.com)
+            // Wildcard subdomain match (https://*.example.com)
             if (!TryParseWildcardOrigin(trimmedOrigin, out var scheme, out var hostSuffix))
             {
                 continue;
             }
 
-            if (scheme != null && !string.Equals(originUri.Scheme, scheme, StringComparison.OrdinalIgnoreCase))
+            if (!IsExplicitOrigin(origin)
+                || !originUri.IsDefaultPort
+                || !string.Equals(originUri.Scheme, scheme, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -375,35 +381,28 @@ public static class CorsConfiguration
         scheme = null;
         hostSuffix = string.Empty;
 
-        if (allowedOrigin.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-            allowedOrigin.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        if (!allowedOrigin.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            && !allowedOrigin.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
-            var schemeEnd = allowedOrigin.IndexOf("://", StringComparison.Ordinal);
-            if (schemeEnd <= 0)
-            {
-                return false;
-            }
-
-            scheme = allowedOrigin[..schemeEnd];
-            var hostPattern = allowedOrigin[(schemeEnd + 3)..];
-            if (!hostPattern.StartsWith("*.", StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            hostSuffix = hostPattern[2..];
-        }
-        else
-        {
-            if (!allowedOrigin.StartsWith("*.", StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            hostSuffix = allowedOrigin[2..];
+            return false;
         }
 
-        if (Uri.CheckHostName(hostSuffix) != UriHostNameType.Dns)
+        var schemeEnd = allowedOrigin.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd <= 0)
+        {
+            return false;
+        }
+
+        scheme = allowedOrigin[..schemeEnd];
+        var hostPattern = allowedOrigin[(schemeEnd + 3)..];
+        if (!hostPattern.StartsWith("*.", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        hostSuffix = hostPattern[2..];
+        if (!hostSuffix.Contains('.', StringComparison.Ordinal)
+            || Uri.CheckHostName(hostSuffix) != UriHostNameType.Dns)
         {
             return false;
         }
@@ -413,7 +412,7 @@ public static class CorsConfiguration
 
     public static void UseHonuaCors(this IApplicationBuilder app, IWebHostEnvironment environment)
     {
-        if (environment.IsDevelopment())
+        if (IsPermissiveDevelopmentCorsEnabled(environment))
         {
             app.UseCors(DevelopmentPolicy);
         }

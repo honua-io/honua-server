@@ -93,8 +93,35 @@ internal sealed partial class FeatureDataAccess
         return rows;
     }
 
+    private static bool HasUpdatedRows(FeatureEditBatch batch)
+        => !batch.Updates.IsDefaultOrEmpty
+           || (!batch.Operations.IsDefaultOrEmpty
+               && batch.Operations.Any(static operation => operation.Kind == FeatureEditOperationKind.Update && operation.Feature.HasValue));
+
     private static long[] UpdatedObjectIds(FeatureEditBatch batch)
-        => batch.Updates.IsDefaultOrEmpty ? [] : [.. batch.Updates.Select(static feature => feature.Id)];
+    {
+        var ids = new HashSet<long>();
+        if (!batch.Updates.IsDefaultOrEmpty)
+        {
+            foreach (var feature in batch.Updates)
+            {
+                ids.Add(feature.Id);
+            }
+        }
+
+        if (!batch.Operations.IsDefaultOrEmpty)
+        {
+            foreach (var operation in batch.Operations)
+            {
+                if (operation.Kind == FeatureEditOperationKind.Update && operation.Feature.HasValue)
+                {
+                    ids.Add(operation.Feature.Value.Id);
+                }
+            }
+        }
+
+        return ids.Count == 0 ? [] : [.. ids];
+    }
 
     private string[] UpdatedTables(FeatureEditBatch batch)
         => batch.VersionContext?.VersionId is null ? [_tableName] : [_tableName, VersionEditsTableName];
