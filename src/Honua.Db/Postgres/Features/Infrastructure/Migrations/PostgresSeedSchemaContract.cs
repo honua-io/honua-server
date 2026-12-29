@@ -12,6 +12,16 @@ internal static class PostgresSeedSchemaContract
             .Select(line => line.Trim().Split('|', 3))
             .ToDictionary(parts => (parts[0], parts[1]), parts => parts[2]);
 
+    private static readonly string[] InitialSchemaTables =
+        ["services", "layers", "service_layers", "layer_fields", "features"];
+
+    private static readonly string[] SchemaOwnedTables = Definitions.Keys
+        .Select(static key => key.Table)
+        .Where(static table => !InitialSchemaTables.Contains(table, StringComparer.Ordinal))
+        .Distinct(StringComparer.Ordinal)
+        .OrderByDescending(static table => table.Length)
+        .ToArray();
+
     internal static async Task<Dictionary<(string Table, string Property), string>> ReadAsync(
         DbConnection connection, string schema, CancellationToken cancellationToken)
     {
@@ -41,19 +51,33 @@ internal static class PostgresSeedSchemaContract
         return definitions;
     }
 
-    private static string Normalize(string definition, string schema)
+    internal static string Normalize(string definition, string schema)
     {
-        foreach (var table in new[] { "services", "layers", "service_layers", "layer_fields", "features" })
+        var quotedSchema = SchemaSearchPath.ValidateAndQuote(schema);
+        string[] prefixes =
+        [
+            quotedSchema.Replace("\"", "\\\"", StringComparison.Ordinal) + ".",
+            quotedSchema + ".",
+            schema + ".",
+        ];
+
+        foreach (var table in SchemaOwnedTables)
         {
-            definition = definition.Replace($"honua.{table}", $"$initial$.{table}", StringComparison.Ordinal);
+            definition = ReplaceSchemaPrefixes(definition, prefixes, table);
         }
 
-        var quotedSchema = SchemaSearchPath.ValidateAndQuote(schema);
-        return definition
-            .Replace(quotedSchema.Replace("\"", "\\\"", StringComparison.Ordinal) + ".", "$schema$.", StringComparison.Ordinal)
-            .Replace(quotedSchema + ".", "$schema$.", StringComparison.Ordinal)
-            .Replace(schema + ".", "$schema$.", StringComparison.Ordinal)
-            .Replace("$initial$.", "honua.", StringComparison.Ordinal);
+        return definition;
+    }
+
+    private static string ReplaceSchemaPrefixes(string definition, string[] prefixes, string table)
+    {
+        var normalized = "$schema$." + table;
+        foreach (var prefix in prefixes)
+        {
+            definition = definition.Replace(prefix + table, normalized, StringComparison.Ordinal);
+        }
+
+        return definition;
     }
 
     private const string CatalogQuery = """
