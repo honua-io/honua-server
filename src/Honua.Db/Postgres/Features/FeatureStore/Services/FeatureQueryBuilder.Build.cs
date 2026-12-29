@@ -857,22 +857,8 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
             {
                 wrapAntimeridian = MvtTileFilterSql.WrapsAntimeridian(layerSrid, targetTileSrid);
                 (filterGeometryOperand, tileEnvelopeForFilter) = MvtTileFilterSql.ResolveTileFilter(
-                    new MvtTileFilterContext
-                    {
-                        LayerSrid = layerSrid,
-                        TargetTileSrid = targetTileSrid,
-                        IsGeographicTile = isGeographicGrid,
-                        Zoom = z,
-                        IsCustomGrid = true
-                    },
-                    new MvtTileEnvelopeTransform
-                    {
-                        BufferedEnvelope = tileEnvelopeWithBuffer,
-                        TileWidth = tileSpanX,
-                        LayerSrid = layerSrid,
-                        TargetTileSrid = targetTileSrid,
-                        Selection = selection
-                    },
+                    new MvtTileFilterContext { LayerSrid = layerSrid, TargetTileSrid = targetTileSrid, IsGeographicTile = isGeographicGrid, Zoom = z, IsCustomGrid = true },
+                    new MvtTileEnvelopeTransform { BufferedEnvelope = tileEnvelopeWithBuffer, TileWidth = tileSpanX, LayerSrid = layerSrid, TargetTileSrid = targetTileSrid, Selection = selection },
                     (geometryOperand, geometryForTile));
             }
             else if (query.HasValue && query.Value.SpatialReferenceSrid is { } sameSrid && sameSrid == targetTileSrid)
