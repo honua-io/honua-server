@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -57,29 +58,23 @@ public class PerformanceMonitoringMiddlewareTests
     [Endpoint("GET /test-slow")]
     public async Task PerformanceMiddleware_ShouldDetectSlowRequests()
     {
-        // Arrange
-        var performanceMonitor = Substitute.For<IPerformanceMonitor>();
-        var operationScope = Substitute.For<IOperationScope>();
-        performanceMonitor.StartOperation(Arg.Any<string>()).Returns(operationScope);
-        operationScope.WithTag(Arg.Any<string>(), Arg.Any<string>()).Returns(operationScope);
+        const int slowRequestDetectedEventId = 6001;
 
-        var app = await CreateTestAppAsync(services =>
-        {
-            services.AddSingleton(performanceMonitor);
-            services.Configure<PerformanceMonitoringOptions>(opt =>
-            {
-                opt.EnableMemoryTracking = false;
-                opt.SlowRequestThreshold = TimeSpan.FromMilliseconds(10); // Very low threshold
-            });
-        }, addSlowEndpoint: true);
+        var (slowStatus, slowLogs) = await InvokeWithSlowRequestCaptureAsync(
+            "/slow",
+            TimeSpan.FromMilliseconds(10),
+            addSlowEndpoint: true);
+        Assert.Equal(HttpStatusCode.OK, slowStatus);
+        var warning = Assert.Single(slowLogs, e => e.EventId.Id == slowRequestDetectedEventId);
+        Assert.Equal(LogLevel.Warning, warning.LogLevel);
+        Assert.Contains("/slow", warning.Message, StringComparison.Ordinal);
 
-        // Act
-        var response = await app.GetAsync("/slow");
-
-        // Assert
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        performanceMonitor.Received().RecordHttpRequest(
-            Arg.Is<HttpRequestMetric>(m => m.Method == "GET" && m.StatusCode == 200));
+        var (fastStatus, fastLogs) = await InvokeWithSlowRequestCaptureAsync(
+            "/test",
+            TimeSpan.FromSeconds(10),
+            addSlowEndpoint: false);
+        Assert.Equal(HttpStatusCode.OK, fastStatus);
+        Assert.DoesNotContain(fastLogs, e => e.EventId.Id == slowRequestDetectedEventId);
     }
 
     [UnitTheory]
@@ -596,6 +591,57 @@ public class PerformanceMonitoringMiddlewareTests
         performanceMonitor.StartOperation(Arg.Any<string>()).Returns(operationScope);
         operationScope.WithTag(Arg.Any<string>(), Arg.Any<string>()).Returns(operationScope);
         return performanceMonitor;
+    }
+
+    private async Task<(HttpStatusCode StatusCode, IReadOnlyList<CapturedLogEntry> Logs)> InvokeWithSlowRequestCaptureAsync(
+        string path,
+        TimeSpan threshold,
+        bool addSlowEndpoint)
+    {
+        var logger = new CapturingLogger<PerformanceMonitoringMiddleware>();
+        var monitor = CreateSubstituteMonitor();
+        var client = await CreateTestAppAsync(services =>
+        {
+            services.AddSingleton(monitor);
+            services.AddSingleton<ILogger<PerformanceMonitoringMiddleware>>(logger);
+            services.Configure<PerformanceMonitoringOptions>(opt =>
+            {
+                opt.EnableMemoryTracking = false;
+                opt.SlowRequestThreshold = threshold;
+            });
+        }, addSlowEndpoint: addSlowEndpoint);
+
+        var response = await client.GetAsync(path);
+        monitor.Received().RecordHttpRequest(
+            Arg.Is<HttpRequestMetric>(m => m.Method == "GET" && m.StatusCode == 200));
+        return (response.StatusCode, logger.Entries);
+    }
+
+    private sealed record CapturedLogEntry(LogLevel LogLevel, EventId EventId, string Message);
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<CapturedLogEntry> Entries { get; } = [];
+
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Entries.Add(new CapturedLogEntry(logLevel, eventId, formatter(state, exception)));
+        }
+
+        private sealed class NullScope : IDisposable
+        {
+            public static readonly NullScope Instance = new();
+            public void Dispose() { }
+        }
     }
 
 }
