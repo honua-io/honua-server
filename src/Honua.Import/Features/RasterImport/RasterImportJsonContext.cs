@@ -28,6 +28,8 @@ namespace Honua.Import.RasterImport;
 [JsonSerializable(typeof(RasterImportEndpoints.RasterFormatsResponse))]
 [JsonSerializable(typeof(RasterImportEndpoints.UpdateRasterRequest))]
 [JsonSerializable(typeof(RasterImportEndpoints.RasterMetadataResponse))]
+[JsonSerializable(typeof(RasterImportEndpoints.SubmitStagedRasterImportRequest))]
+[JsonSerializable(typeof(StagedRasterImportJobStatus))]
 [JsonSerializable(typeof(SupportedRasterFormat))]
 [JsonSerializable(typeof(RasterImportPhase))]
 [JsonSerializable(typeof(OperationType))]

@@ -226,7 +226,9 @@ internal static partial class InputValidationRules
         => !string.IsNullOrEmpty(path)
            && (path.Contains("/admin/import/upload", StringComparison.OrdinalIgnoreCase)
                || (path.Contains("/admin/import/raster", StringComparison.OrdinalIgnoreCase)
-                   && !path.EndsWith("/formats", StringComparison.OrdinalIgnoreCase)));
+                   && !path.EndsWith("/formats", StringComparison.OrdinalIgnoreCase)
+                   && !path.Contains("/admin/import/raster/staged", StringComparison.OrdinalIgnoreCase)
+                   && !path.Contains("/admin/import/raster/jobs", StringComparison.OrdinalIgnoreCase)));
 
     internal static bool IsHandlerOwnedMultipartUploadPath(string? path)
         => !string.IsNullOrEmpty(path)

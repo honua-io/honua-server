@@ -113,6 +113,9 @@ public static partial class EndpointRegistry
 
         // v1 admin import endpoints (Raster)
         new("POST", "/api/v1/admin/import/raster"),
+        new("POST", "/api/v1/admin/import/raster/staged"),
+        new("GET", "/api/v1/admin/import/raster/jobs/{jobId}"),
+        new("POST", "/api/v1/admin/import/raster/jobs/{jobId}/cancel"),
         new("GET", "/api/v1/admin/import/raster/formats"),
         new("DELETE", "/api/v1/admin/import/raster/{rasterId}"),
         new("PATCH", "/api/v1/admin/import/raster/{rasterId}"),

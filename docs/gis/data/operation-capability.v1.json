@@ -7,11 +7,11 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 573,
+    "operationCount": 576,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
-      "admin-api": 499,
+      "admin-api": 502,
       "ogc-api-coverages": 8,
       "ogc-api-features": 22,
       "ogc-api-maps": 10,
@@ -29,7 +29,7 @@
       "geocoding.forward": 4,
       "identity.mtls-client-certificate": 13,
       "identity.oidc": 8,
-      "import.file": 38,
+      "import.file": 41,
       "import.geoserver": 5,
       "import.geoservices": 10,
       "process.ogc-api-processes": 11,
@@ -1807,6 +1807,36 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "get-api-v1-admin-import-raster-formats"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/import/raster/jobs/{jobId}",
+      "operationId": "getStagedRasterImportJob",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-import-raster-jobs-jobid"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/import/raster/jobs/{jobId}/cancel",
+      "operationId": "cancelStagedRasterImportJob",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-import-raster-jobs-jobid-cancel"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/import/raster/staged",
+      "operationId": "submitStagedRasterImport",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-import-raster-staged"
     },
     {
       "spec": "admin-api",

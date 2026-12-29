@@ -291,7 +291,7 @@ internal static class ServerSurfacePlaneEndpoints
         app.MapGeoServicesMigrationEvidenceEndpoints();
         app.MapToolboxTranslationEndpoints();
         app.MapMigrationPerformanceEvidenceEndpoints();
-        app.MapRasterImportEndpoints();
+        app.MapRasterImportEndpoints(AdminConnectImportOperationCatalog.Definitions);
         app.MapGeoservicesImportEndpoints();
         app.MapMigrationBatchEndpoints();
         app.MapGeoServerImportEndpoints();
