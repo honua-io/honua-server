@@ -72,17 +72,26 @@ internal sealed partial class OpsFindingsService
         }
 
         var recentFailures = await QueryRecentFailedJobsAsync(_jobStore, now, cancellationToken).ConfigureAwait(false);
-        var hadProgressFailure = false;
+        OpsFindingsReadFailure? firstProgressFailure = null;
 
-        foreach (var workload in recentFailures.Jobs.GroupBy(job => job.Spec.WorkloadName, StringComparer.Ordinal))
+        foreach (var workload in recentFailures.Jobs
+                     .GroupBy(job => job.Spec.WorkloadName, StringComparer.Ordinal)
+                     .OrderBy(group => group.Key, StringComparer.Ordinal))
         {
             var failures = workload.OrderByDescending(job => job.UpdatedAt).ToArray();
-            var (reason, progressFailed) = await DescribeLatestFailureAsync(failures[0], cancellationToken).ConfigureAwait(false);
-            hadProgressFailure |= progressFailed;
+            var (reason, progressFailure) = await DescribeLatestFailureAsync(failures[0], cancellationToken).ConfigureAwait(false);
+            firstProgressFailure ??= progressFailure;
             findings.Add(FailedJobFinding(workload.Key, failures, reason));
         }
 
-        if (!hadProgressFailure)
+        if (firstProgressFailure is not null)
+        {
+            _collectionLedger.RecordFailure(
+                EvidencePostureVocabulary.SourceIds.FindingsFailedJobs,
+                firstProgressFailure,
+                _clock.GetUtcNow());
+        }
+        else
         {
             _collectionLedger.RecordNoFailure(EvidencePostureVocabulary.SourceIds.FindingsFailedJobs);
         }
@@ -93,7 +102,7 @@ internal sealed partial class OpsFindingsService
     }
 
     // A finding is stored once for every reader, so it names a failed import by its error code and job.
-    private async Task<(string Description, bool ProgressReadFailed)> DescribeLatestFailureAsync(
+    private async Task<(string Description, OpsFindingsReadFailure? ProgressFailure)> DescribeLatestFailureAsync(
         ExecutionJobRecord job,
         CancellationToken cancellationToken)
     {
@@ -102,34 +111,30 @@ internal sealed partial class OpsFindingsService
             var detail = string.IsNullOrWhiteSpace(job.ErrorMessage)
                 ? ""
                 : $" The latest failure: {GpDiagnosticRedactor.RedactProse(job.ErrorMessage, GpDiagnosticRedactor.ListedMessageLength)}";
-            return (detail, false);
+            return (detail, null);
         }
 
-        var (import, progressReadFailed) = await TryReadImportProgressAsync(job.OperationId, cancellationToken).ConfigureAwait(false);
-        return ($" The latest failure: {ImportSourceValues.DescribeFailure(import?.ErrorCode)} Open import job '{job.OperationId}' for its details.", progressReadFailed);
+        var (import, progressFailure) = await TryReadImportProgressAsync(job.OperationId, cancellationToken).ConfigureAwait(false);
+        return ($" The latest failure: {ImportSourceValues.DescribeFailure(import?.ErrorCode)} Open import job '{job.OperationId}' for its details.", progressFailure);
     }
 
-    private async Task<(ImportProgress? Progress, bool Failed)> TryReadImportProgressAsync(
+    private async Task<(ImportProgress? Progress, OpsFindingsReadFailure? Failure)> TryReadImportProgressAsync(
         string operationId,
         CancellationToken cancellationToken)
     {
         if (_jobProgress is null)
         {
-            return (null, false);
+            return (null, null);
         }
 
         try
         {
             var progress = await _jobProgress.GetProgressAsync<ImportProgress>(operationId, cancellationToken).ConfigureAwait(false);
-            return (progress, false);
+            return (progress, null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
-            _collectionLedger.RecordFailure(
-                EvidencePostureVocabulary.SourceIds.FindingsFailedJobs,
-                OpsFindingsReadFailure.From("import-job-progress", ex),
-                _clock.GetUtcNow());
-            return (null, true);
+            return (null, OpsFindingsReadFailure.From("import-job-progress", ex));
         }
     }
 

@@ -215,6 +215,31 @@ public sealed class DeployPreflightProbeTests
     }
 
     [UnitTest]
+    public async Task ProbeAsync_WhenRunnerReturnsFailedPlanOnCancellation_RethrowsWithoutLoggingWarning()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var migrationState = new MigrationState();
+        migrationState.MarkSucceeded();
+        var logger = Substitute.For<ILogger<DeployPreflightProbe>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var failedOnCancel = DatabaseMigrationPlan.Failed(
+            new OperationCanceledException(cts.Token),
+            "Migration planning was canceled.");
+
+        var probe = new DeployPreflightProbe(
+            DatabaseAt("Host=db;Database=honua"),
+            new StubReadinessCheckService(),
+            new FixedPlanMigrationRunner(failedOnCancel),
+            migrationState,
+            new DatabaseCompatibilityState(),
+            logger);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => probe.ProbeAsync(cts.Token));
+        logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log)).Should().BeEmpty();
+    }
+
+    [UnitTest]
     public async Task ProbeAsync_WhenPlanUnsuccessful_LogsUnderlyingException()
     {
         var migrationState = new MigrationState();

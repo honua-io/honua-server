@@ -267,4 +267,43 @@ public sealed partial class OpsFindingsServiceTests
         Assert.Contains(nameof(InvalidOperationException), message, StringComparison.Ordinal);
         Assert.DoesNotContain("secret-progress-detail", message, StringComparison.Ordinal);
     }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_MultipleFailingImportProgressReadsWithDifferentExceptions_PreservesRateLimit()
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        var firstImport = BuildJob("import-a", ExecutionJobStatus.Failed, "local") with
+        {
+            Spec = BuildJob("import-a", ExecutionJobStatus.Failed, "local").Spec with { Kind = ExecutionJobKind.FileImport, WorkloadName = "file-import:alpha" },
+        };
+        var secondImport = BuildJob("import-b", ExecutionJobStatus.Failed, "local") with
+        {
+            Spec = BuildJob("import-b", ExecutionJobStatus.Failed, "local").Spec with { Kind = ExecutionJobKind.FileImport, WorkloadName = "file-import:beta" },
+        };
+        jobStore.QueryAsync(Arg.Is<ExecutionJobQuery>(q => q.Statuses.SequenceEqual(new[] { ExecutionJobStatus.Failed })), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage { Items = [firstImport, secondImport] });
+        var jobProgress = Substitute.For<IUniversalProgressStore>();
+        jobProgress.GetProgressAsync<ImportProgress>(firstImport.OperationId, Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<ImportProgress?>(new InvalidOperationException("secret-a")));
+        jobProgress.GetProgressAsync<ImportProgress>(secondImport.OperationId, Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<ImportProgress?>(new TimeoutException("secret-b")));
+        var logger = Substitute.For<ILogger<OpsFindingsCollectionLedger>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var service = new OpsFindingsService(
+            new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
+            new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()),
+            new FakeAlertDispatchHealth(),
+            new FakeDeployPreflightProbe(BuildDeploySnapshot()),
+            jobStore: jobStore,
+            extendedSignals: new OpsFindingsExtendedSignals { JobProgress = jobProgress, CollectionLedger = new OpsFindingsCollectionLedger(logger) });
+
+        await service.EvaluateWithEvidenceAsync();
+        await service.EvaluateWithEvidenceAsync();
+
+        var call = Assert.Single(logger.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(ILogger.Log));
+        var message = call.GetArguments()[2]?.ToString() ?? string.Empty;
+        Assert.Contains(EvidencePostureVocabulary.SourceIds.FindingsFailedJobs, message, StringComparison.Ordinal);
+        Assert.Contains(nameof(InvalidOperationException), message, StringComparison.Ordinal);
+    }
 }

@@ -55,7 +55,7 @@ guess:
 > Call `GET /api/v1/operate/status`; Console/Operate routes are not exposed by the OpenAPI explorer. Honua Console's **Operate → Health** view shows the operational snapshot from `GET /api/v1/admin/observability/ops-health`.
 
 `GET /api/v1/operate/status` returns one `healthy`, `degraded`, or `unhealthy`
-verdict plus rollups for deploys, jobs, alerts, migrations, findings, telemetry
+verdict plus rollups for deploys, jobs, alerts, migrations (`available: false` and `classification: "unknown"` when migration planning fails), findings, telemetry
 backends, agent usage, an explicitly sourced platform-SLO posture, and a separately named node-local retained-tail
 diagnostic. An `ops:read` key can read
 this and the read-only observability surfaces without gaining rollback or

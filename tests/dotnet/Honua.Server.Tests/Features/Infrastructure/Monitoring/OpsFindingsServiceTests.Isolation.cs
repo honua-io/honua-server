@@ -206,4 +206,35 @@ public sealed partial class OpsFindingsServiceTests
         Assert.Contains(EvidencePostureVocabulary.SourceIds.FindingsGpQueue, message, StringComparison.Ordinal);
         Assert.Contains(nameof(TimeoutException), message, StringComparison.Ordinal);
     }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_ExternalEventsStoreFailure_PreservesFiveMinuteWarningRateLimit()
+    {
+        var logger = Substitute.For<ILogger<OpsFindingsCollectionLedger>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var externalEventStore = Substitute.For<IOpsExternalEventStore>();
+        externalEventStore.ReadRecentAsync(Arg.Any<OpsExternalEventQuery>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<IReadOnlyList<OpsExternalEvent>>(new InvalidOperationException("secret-external-error")));
+
+        var service = new OpsFindingsService(
+            new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
+            new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()),
+            new FakeAlertDispatchHealth(),
+            new FakeDeployPreflightProbe(BuildDeploySnapshot()),
+            extendedSignals: new OpsFindingsExtendedSignals
+            {
+                ExternalEventStore = externalEventStore,
+                CollectionLedger = new OpsFindingsCollectionLedger(logger),
+            });
+
+        await service.EvaluateWithEvidenceAsync();
+        await service.EvaluateWithEvidenceAsync();
+
+        var call = Assert.Single(logger.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(ILogger.Log));
+        var message = call.GetArguments()[2]?.ToString() ?? string.Empty;
+        Assert.Contains(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, message, StringComparison.Ordinal);
+        Assert.Contains(nameof(InvalidOperationException), message, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-external-error", message, StringComparison.Ordinal);
+    }
 }

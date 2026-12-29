@@ -116,6 +116,13 @@ public sealed partial class OpsFindingsServiceTests
 
             Assert.Null(snapshot.Database.ClusterReplicaCount);
             AssertCoversOnlyPartOfTheCluster(snapshot);
+            if (store is not null)
+            {
+                var latencySource = Source(snapshot, EvidencePostureVocabulary.SourceIds.ServingLatency);
+                Assert.Equal(EvidencePostureVocabulary.Completeness.Partial, latencySource.Completeness);
+                Assert.Contains(EvidencePostureVocabulary.ReasonCodes.IncompleteCoverage, latencySource.ReasonCodes);
+                Assert.Null(latencySource.Coverage?.ExpectedReplicaCount);
+            }
         }
     }
 
@@ -277,6 +284,30 @@ public sealed partial class OpsFindingsServiceTests
         Assert.Equal(EvidencePostureVocabulary.Completeness.Partial, latencySource.Completeness);
         Assert.Contains(EvidencePostureVocabulary.ReasonCodes.IncompleteCoverage, latencySource.ReasonCodes);
         Assert.Equal(1, latencySource.Coverage?.ObservedReplicaCount);
+        Assert.Equal(2, latencySource.Coverage?.ExpectedReplicaCount);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task OpsHealthSnapshot_StoppedPeerInLatencyWindow_DoesNotMaskMissingLivePeer()
+    {
+        var now = new DateTimeOffset(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
+        var store = RunningReplicasAt(now, OwnReplicaId, "live-peer");
+        store.ReadRecentLatencyAsync(Arg.Any<DateTimeOffset>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns([new OpsHealthLatencyRow
+            {
+                ReplicaId = "stopped-peer",
+                BucketStart = now.AddSeconds(-400),
+                Point = new OpsHealthLatencyPoint { Protocol = "ogc", RequestCount = 3, ErrorCount = 0, P50Ms = 5, P95Ms = 10, P99Ms = 15, MaxMs = 20 },
+            }]);
+        var options = new OpsHealthRollupOptions { FlushIntervalSeconds = 45, LiveMergeRecencyWindowSeconds = 600 };
+
+        var snapshot = await ReadHealthSnapshotWithRollupAsync(store, options, new FixedHealthClock(now));
+
+        var latencySource = Source(snapshot, EvidencePostureVocabulary.SourceIds.ServingLatency);
+        Assert.Equal(EvidencePostureVocabulary.Completeness.Partial, latencySource.Completeness);
+        Assert.Contains(EvidencePostureVocabulary.ReasonCodes.IncompleteCoverage, latencySource.ReasonCodes);
+        Assert.Equal(2, latencySource.Coverage?.ObservedReplicaCount);
         Assert.Equal(2, latencySource.Coverage?.ExpectedReplicaCount);
     }
 

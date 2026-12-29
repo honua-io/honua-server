@@ -105,6 +105,7 @@ internal sealed class DeployPreflightProbe(
                 cancellationToken).ConfigureAwait(false);
             if (!plan.Successful)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 DeployPreflightProbeLog.MigrationPlanUnsuccessful(logger, plan.ErrorMessage ?? "unspecified", plan.Error);
             }
             var backupHook = plan.Successful

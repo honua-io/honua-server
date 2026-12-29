@@ -146,7 +146,7 @@ internal sealed partial class OpsFindingsService
             IsolatedSourceRead.Managed(LayerSourceDriftSourceId, "layer-source-drift-scan", pass.Timeout),
             token => EvaluateLayerSourceDriftAsync(pass.Now, pass.Findings, token), cancellationToken).ConfigureAwait(false);
         var external = await ReadWithIsolationAsync(
-            new(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, "external-events", pass.Timeout),
+            IsolatedSourceRead.Managed(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, "external-events", pass.Timeout),
             token => EvaluateExternalEventsAsync(pass.Now, pass.Findings, token), cancellationToken).ConfigureAwait(false);
 
         var layerDrift = drift.Succeeded && drift.Value is not null
