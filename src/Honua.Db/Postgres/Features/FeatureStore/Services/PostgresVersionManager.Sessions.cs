@@ -393,10 +393,14 @@ internal sealed partial class PostgresVersionManager
         CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
-            SELECT state, branch_gen
-            FROM honua.gdb_versions
-            WHERE version_id = @id AND state <> 3
-            FOR UPDATE
+            SELECT v.state,
+                   GREATEST(
+                       v.branch_gen,
+                       COALESCE((SELECT MAX(branch_gen) FROM honua.version_edits WHERE version_id = v.version_id), 0),
+                       COALESCE((SELECT MAX(generation) FROM honua.feature_changes WHERE version_id = v.version_id), 0))
+            FROM honua.gdb_versions v
+            WHERE v.version_id = @id AND v.state <> 3
+            FOR UPDATE OF v
             """, ctx.Connection, ctx.Transaction);
         command.Parameters.AddWithValue("id", ctx.VersionId);
 

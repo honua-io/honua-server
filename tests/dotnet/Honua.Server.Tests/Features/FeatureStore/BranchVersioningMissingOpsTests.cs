@@ -87,6 +87,39 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
         emptyLayers.TotalCount.Should().Be(0);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
+    public async Task GetDifferencesAndSessions_AfterVersionedEdits_AdvanceMomentAndReplayEmpty()
+    {
+        var store = CreateFeatureStore();
+        var manager = CreateVersionManager();
+        var (version, _, _) = await SeedDifferenceScenarioAsync(store, manager);
+
+        var diffs = await manager.GetDifferencesAsync(
+            new VersionDifferencesRequest { VersionId = version.VersionId }, CancellationToken.None);
+
+        diffs.Differences.Should().HaveCount(4);
+        var maxEditGen = diffs.Differences.Max(d => d.BranchGeneration);
+        maxEditGen.Should().BeGreaterThan(version.BranchGeneration);
+        diffs.ToMoment.Should().BeGreaterThanOrEqualTo(maxEditGen);
+
+        var replay = await manager.GetDifferencesAsync(
+            new VersionDifferencesRequest { VersionId = version.VersionId, FromMoment = diffs.ToMoment },
+            CancellationToken.None);
+        replay.TotalCount.Should().Be(0);
+        replay.Differences.Should().BeEmpty();
+
+        var readSession = await manager.StartSessionAsync(
+            new VersionSessionRequest { VersionId = version.VersionId, Mode = VersionSessionMode.Read, Owner = "alice" },
+            CancellationToken.None);
+        readSession.Moment.Should().BeGreaterThanOrEqualTo(maxEditGen);
+
+        var editSession = await manager.StartSessionAsync(
+            new VersionSessionRequest { VersionId = version.VersionId, Mode = VersionSessionMode.Edit, Owner = "alice" },
+            CancellationToken.None);
+        editSession.Moment.Should().BeGreaterThanOrEqualTo(maxEditGen);
+    }
+
     private static async Task<(GdbVersion Version, Feature BaseA, Feature BaseB)> SeedDifferenceScenarioAsync(
         PostgresFeatureStoreRefactored store,
         PostgresVersionManager manager)
