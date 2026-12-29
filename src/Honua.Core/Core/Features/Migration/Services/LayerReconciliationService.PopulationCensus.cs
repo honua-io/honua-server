@@ -13,11 +13,13 @@ public sealed partial class LayerReconciliationService
     {
         Unknown,
         Valid,
-        Invalid
+        Invalid,
+        Failed
     }
 
     private sealed class TopologyBatchCall
     {
+        public required string SourceLayerId { get; init; }
         public required IBatchGeometryTopologyValidator Validator { get; init; }
         public required List<int> Indexes { get; init; }
         public required List<byte[]> Wkbs { get; init; }
@@ -42,7 +44,7 @@ public sealed partial class LayerReconciliationService
         }
 
         var (batchValidity, failed) = await EvaluateBatchTopologyAsync(
-            summary.Census, features, cancellationToken).ConfigureAwait(false);
+            summary, features, cancellationToken).ConfigureAwait(false);
         if (failed)
         {
             summary.TopologyCheckFailed = true;
@@ -55,11 +57,16 @@ public sealed partial class LayerReconciliationService
             await ClassifyFeatureAgainstCensusAsync(
                 new FeatureClassificationInput(summary, features[featureIndex], batchValidity[featureIndex]),
                 cancellationToken).ConfigureAwait(false);
+            if (summary.TopologyCheckFailed)
+            {
+                summary.Sampled += features.Count - featureIndex - 1;
+                return;
+            }
         }
     }
 
     private async Task<(TopologyVerdict[] Verdicts, bool Failed)> EvaluateBatchTopologyAsync(
-        SourceGeometryCensus census,
+        PopulationComparisonSummary summary,
         List<Feature> features,
         CancellationToken cancellationToken)
     {
@@ -69,7 +76,7 @@ public sealed partial class LayerReconciliationService
             return (verdicts, false);
         }
 
-        var (indexes, wkbs) = CollectTopologyBatchInputs(census, features);
+        var (indexes, wkbs) = CollectTopologyBatchInputs(summary.Census, features);
         if (wkbs.Count == 0)
         {
             return (verdicts, false);
@@ -78,6 +85,7 @@ public sealed partial class LayerReconciliationService
         return await ExecuteTopologyBatchAsync(
             new TopologyBatchCall
             {
+                SourceLayerId = summary.SourceLayerId,
                 Validator = batchValidator,
                 Indexes = indexes,
                 Wkbs = wkbs,
@@ -110,7 +118,7 @@ public sealed partial class LayerReconciliationService
             && !census.AbsentTargetFeatureIds.Contains(featureId)
             && !census.UnconvertedTargetFeatureIds.Contains(featureId);
 
-    private static async Task<(TopologyVerdict[] Verdicts, bool Failed)> ExecuteTopologyBatchAsync(
+    private async Task<(TopologyVerdict[] Verdicts, bool Failed)> ExecuteTopologyBatchAsync(
         TopologyBatchCall call,
         CancellationToken cancellationToken)
     {
@@ -134,7 +142,30 @@ public sealed partial class LayerReconciliationService
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            Log.ProbeFailed(_logger, call.SourceLayerId, "topology", exception);
             return (call.Verdicts, true);
+        }
+    }
+
+    private async Task<TopologyVerdict> ValidateSingleTopologyAsync(
+        string sourceLayerId,
+        byte[]? wkb,
+        CancellationToken cancellationToken)
+    {
+        if (_topologyValidator is null || wkb is not { Length: > 0 })
+        {
+            return TopologyVerdict.Invalid;
+        }
+
+        try
+        {
+            var result = await _topologyValidator.ValidateTopologyAsync(wkb, cancellationToken).ConfigureAwait(false);
+            return result.IsValid ? TopologyVerdict.Valid : TopologyVerdict.Invalid;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.ProbeFailed(_logger, sourceLayerId, "topology", ex);
+            return TopologyVerdict.Failed;
         }
     }
 
@@ -154,13 +185,16 @@ public sealed partial class LayerReconciliationService
 
         if (RequiresTopologyValidation(census, feature.Id))
         {
-            var validTopology = verdict switch
+            var resolvedVerdict = verdict == TopologyVerdict.Unknown
+                ? await ValidateSingleTopologyAsync(summary.SourceLayerId, feature.Geometry, cancellationToken).ConfigureAwait(false)
+                : verdict;
+            if (resolvedVerdict == TopologyVerdict.Failed)
             {
-                TopologyVerdict.Valid => true,
-                TopologyVerdict.Invalid => false,
-                _ => await IsTopologicallyValidAsync(feature.Geometry, cancellationToken).ConfigureAwait(false)
-            };
-            if (validTopology) { summary.Rewrites++; } else { summary.InheritedInvalid++; }
+                summary.TopologyCheckFailed = true;
+                return;
+            }
+
+            if (resolvedVerdict == TopologyVerdict.Valid) { summary.Rewrites++; } else { summary.InheritedInvalid++; }
             return;
         }
 

@@ -21,6 +21,7 @@ public sealed partial class LayerReconciliationService
 
     private sealed class PopulationScanRequest
     {
+        public required string SourceLayerId { get; init; }
         public required int TargetLayerId { get; init; }
         public required FeatureQuery CompiledQuery { get; init; }
         public long? KnownPopulation { get; init; }
@@ -36,8 +37,9 @@ public sealed partial class LayerReconciliationService
         public bool CensusDisagrees { get; set; }
     }
 
-    private sealed class PopulationComparisonSummary(SourceGeometryCensus census)
+    private sealed class PopulationComparisonSummary(string sourceLayerId, SourceGeometryCensus census)
     {
+        public string SourceLayerId { get; } = sourceLayerId;
         public HashSet<long> SeenIds { get; } = [];
         public HashSet<string> TargetFields { get; } = new(StringComparer.Ordinal);
         public HashSet<long> WellFormedUnconvertedIds { get; } = [];
@@ -88,6 +90,7 @@ public sealed partial class LayerReconciliationService
     private static PopulationScanRequest ToPopulationScanRequest(ComparisonProbeRequest request, FeatureQuery compiledQuery)
         => new()
         {
+            SourceLayerId = request.Layer.SourceLayerId,
             TargetLayerId = request.Layer.TargetHonuaLayerId!.Value,
             CompiledQuery = compiledQuery,
             KnownPopulation = request.TargetCount,
@@ -117,7 +120,7 @@ public sealed partial class LayerReconciliationService
         PopulationScanRequest request,
         CancellationToken cancellationToken)
     {
-        var summary = new PopulationComparisonSummary(request.Census);
+        var summary = new PopulationComparisonSummary(request.SourceLayerId, request.Census);
         var offset = 0;
         long total = 0;
         var freshFeatures = new List<Feature>(ComparisonPageSize);

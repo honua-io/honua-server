@@ -972,24 +972,6 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         };
     }
 
-    private async Task<bool> IsTopologicallyValidAsync(byte[]? wkb, CancellationToken cancellationToken)
-    {
-        if (_topologyValidator is null || wkb is not { Length: > 0 })
-        {
-            return false;
-        }
-
-        try
-        {
-            var result = await _topologyValidator.ValidateTopologyAsync(wkb, cancellationToken).ConfigureAwait(false);
-            return result.IsValid;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return false;
-        }
-    }
-
     private static bool IsGeometryWellFormed(byte[]? wkb)
     {
         if (wkb is null || wkb.Length < 5)

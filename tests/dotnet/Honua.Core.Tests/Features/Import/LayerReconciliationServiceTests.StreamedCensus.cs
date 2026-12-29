@@ -3,8 +3,12 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Geometry.Domain;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.Shared.Models;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Core.Tests.Features.Import;
 
@@ -122,4 +126,91 @@ public sealed partial class LayerReconciliationServiceTests
                 },
             }],
         };
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Reconcile_BatchTopologyValidatorThrows_LogsProbeFailureAndFailsGeometry()
+    {
+        var reader = BuildMultiPageCensusReader();
+        var logger = new CapturingLogger<LayerReconciliationService>();
+        var service = new LayerReconciliationService(
+            reader, TimeProvider.System, logger, topologyValidator: new ThrowingBatchTopologyValidator());
+
+        var result = await service.ReconcileAsync(BuildStreamedCensusRequest());
+
+        result.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Geometry.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Geometry.Reason.Should().Contain("could not be verified");
+        logger.Entries.Should().ContainSingle(entry =>
+            entry.Level == LogLevel.Warning
+            && entry.EventId.Id == 8021
+            && entry.Message.Contains("topology", StringComparison.Ordinal)
+            && entry.Message.Contains("svc#0", StringComparison.Ordinal)
+            && entry.Exception is InvalidOperationException);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Reconcile_SingleTopologyValidatorThrows_LogsProbeFailureAndMarksTopologyCheckFailed()
+    {
+        var reader = BuildMultiPageCensusReader();
+        var logger = new CapturingLogger<LayerReconciliationService>();
+        var service = new LayerReconciliationService(
+            reader, TimeProvider.System, logger, topologyValidator: new ThrowingSingleTopologyValidator());
+
+        var result = await service.ReconcileAsync(BuildStreamedCensusRequest());
+
+        result.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Geometry.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Geometry.InheritedSourceDefects.Should().Be(0);
+        result.Layers[0].Geometry.Reason.Should().Contain("could not be verified");
+        logger.Entries.Should().ContainSingle(entry =>
+            entry.Level == LogLevel.Warning
+            && entry.EventId.Id == 8021
+            && entry.Message.Contains("topology", StringComparison.Ordinal)
+            && entry.Message.Contains("svc#0", StringComparison.Ordinal)
+            && entry.Exception is InvalidOperationException);
+    }
+
+    private sealed class ThrowingBatchTopologyValidator : IGeometryTopologyValidator, IBatchGeometryTopologyValidator
+    {
+        public Task<IReadOnlyList<GeometryValidationResult>> ValidateTopologiesAsync(
+            IReadOnlyList<byte[]> wkbs,
+            CancellationToken cancellationToken = default)
+            => Task.FromException<IReadOnlyList<GeometryValidationResult>>(
+                new InvalidOperationException("topology backend unavailable"));
+
+        public Task<GeometryValidationResult> ValidateTopologyAsync(byte[] wkb, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("The census must use the batch path.");
+
+        public Task<GeometryRepairResult> RepairAsync(byte[] wkb, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class ThrowingSingleTopologyValidator : IGeometryTopologyValidator
+    {
+        public Task<GeometryValidationResult> ValidateTopologyAsync(byte[] wkb, CancellationToken cancellationToken = default)
+            => Task.FromException<GeometryValidationResult>(
+                new InvalidOperationException("single topology check failed"));
+
+        public Task<GeometryRepairResult> RepairAsync(byte[] wkb, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, EventId EventId, string Message, Exception? Exception)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Entries.Add((logLevel, eventId, formatter(state, exception), exception));
+    }
 }
