@@ -245,6 +245,39 @@ public sealed class PostgresMetadataV2GraphStoreCompatFallbackTests(PostgresFixt
     }
 
     [IntegrationTest]
+    public async Task GetCurrentAsync_NoV2Snapshot_IncludesTerrainAndElevationProtocolsOnFeatureAndImageServices()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresMetadataV2GraphStoreCompatFallbackTests));
+        try
+        {
+            await CoreMigrationTestFixture.ApplyMetadataV2Async(fixture, schema);
+            await SeedV1CatalogAsync(
+                fixture.DataSource,
+                schema,
+                serviceName: "terrain_svc",
+                layerId: 705,
+                layerName: "Elevation DEM");
+            var provider = new TestConnectionProvider(fixture.DataSource, schema);
+            var store = new PostgresMetadataV2GraphStore(
+                provider, "Test", FixtureBypassDatabaseSchemaGuard.Instance, schema);
+
+            var snapshot = await store.GetCurrentAsync();
+
+            foreach (var serviceId in new[] { "svc-terrain-svc-feature", "svc-terrain-svc-image" })
+            {
+                var service = snapshot.Graph.Services.Should()
+                    .ContainSingle(candidate => candidate.Metadata.Id == serviceId).Which;
+                service.Protocols.Should().Contain(["Terrain", "Elevation"]);
+                service.EnabledProtocols.Should().Contain(["Terrain", "Elevation"]);
+            }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
     public async Task GetCurrentAsync_WhenV2SnapshotActivated_ServesActivatedSnapshotNotCompat()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresMetadataV2GraphStoreCompatFallbackTests));
