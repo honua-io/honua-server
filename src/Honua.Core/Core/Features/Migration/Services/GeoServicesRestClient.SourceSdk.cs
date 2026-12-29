@@ -45,7 +45,7 @@ internal sealed partial class GeoServicesRestClient
             (client, serviceId, ct) => client.GetLayerMetadataAsync(serviceId, layerId, ct), cancellationToken);
     }
 
-    private async Task<T> ExecuteSourceRequestAsync<T>(
+    private Task<T> ExecuteSourceRequestAsync<T>(
         string normalizedUrl,
         string resourceUrl,
         int timeoutSeconds,
@@ -53,24 +53,45 @@ internal sealed partial class GeoServicesRestClient
         GeoservicesCredentialDescriptor? credentials,
         Func<HonuaFeatureServerClient, string, CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken)
+        => ExecuteWithMintedTokenEvictionAsync(
+            new TokenMintTarget(normalizedUrl, timeoutSeconds, maxRetries) { Credentials = credentials },
+            async (effectiveCredentials, ct) =>
+            {
+                using var sourceHttpClient = CreateSourceHttpClient(effectiveCredentials);
+                return await ExecuteSourceRequestAsync(
+                    sourceHttpClient,
+                    normalizedUrl,
+                    resourceUrl,
+                    timeoutSeconds,
+                    maxRetries,
+                    effectiveCredentials,
+                    operation,
+                    ct).ConfigureAwait(false);
+            },
+            cancellationToken);
+
+    private enum MintedTokenSource
     {
-        var effectiveCredentials = await PrepareCredentialsAsync(
-            new TokenMintTarget(normalizedUrl, timeoutSeconds, maxRetries),
-            credentials,
-            cancellationToken).ConfigureAwait(false);
-        using var sourceHttpClient = CreateSourceHttpClient(effectiveCredentials);
-        return await ExecuteSourceRequestAsync(
-            sourceHttpClient,
-            normalizedUrl,
-            resourceUrl,
-            timeoutSeconds,
-            maxRetries,
-            effectiveCredentials,
-            operation,
-            cancellationToken).ConfigureAwait(false);
+        None,
+        Cached,
+        Fresh
     }
 
-    private readonly record struct TokenMintTarget(string NormalizedServiceUrl, int TimeoutSeconds, int MaxRetries);
+    private readonly record struct TokenMintTarget(
+        string NormalizedServiceUrl,
+        int TimeoutSeconds,
+        int MaxRetries)
+    {
+        public GeoservicesCredentialDescriptor? Credentials { get; init; }
+    }
+
+    private readonly record struct PreparedCredentials
+    {
+        public GeoservicesCredentialDescriptor? Effective { get; init; }
+        public string? CacheKey { get; init; }
+        public CachedGeoServicesToken? CachedToken { get; init; }
+        public MintedTokenSource Source { get; init; }
+    }
 
     private readonly record struct TokenMintRequest(
         string TokenUrl,
@@ -79,7 +100,95 @@ internal sealed partial class GeoServicesRestClient
 
     private readonly record struct CachedGeoServicesToken(string Token, DateTimeOffset ExpiresAt);
 
+    private async Task<T> ExecuteWithMintedTokenEvictionAsync<T>(
+        TokenMintTarget target,
+        Func<GeoservicesCredentialDescriptor?, CancellationToken, Task<T>> execute,
+        CancellationToken cancellationToken)
+    {
+        var prepared = await PrepareCredentialsWithCacheInfoAsync(target, target.Credentials, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await execute(prepared.Effective, cancellationToken).ConfigureAwait(false);
+        }
+        catch (GeoServicesAuthenticationException ex) when (ShouldEvictMintedToken(prepared, ex))
+        {
+            EvictMintedToken(prepared);
+            if (!ShouldRetryAfterTokenEviction(prepared, ex))
+            {
+                throw;
+            }
+
+            return await RetryWithRefreshedTokenAsync(target, execute, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<T> RetryWithRefreshedTokenAsync<T>(
+        TokenMintTarget target,
+        Func<GeoservicesCredentialDescriptor?, CancellationToken, Task<T>> execute,
+        CancellationToken cancellationToken)
+    {
+        var refreshed = await PrepareCredentialsWithCacheInfoAsync(target, target.Credentials, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await execute(refreshed.Effective, cancellationToken).ConfigureAwait(false);
+        }
+        catch (GeoServicesAuthenticationException ex) when (ShouldEvictMintedToken(refreshed, ex))
+        {
+            EvictMintedToken(refreshed);
+            throw;
+        }
+    }
+
+    private static bool ShouldEvictMintedToken(PreparedCredentials prepared, GeoServicesAuthenticationException exception)
+        => prepared.CacheKey is not null && exception.UpstreamStatusCode is 498 or 401 or 403;
+
+    private static bool ShouldRetryAfterTokenEviction(PreparedCredentials prepared, GeoServicesAuthenticationException exception)
+        => prepared.Source == MintedTokenSource.Cached && exception.UpstreamStatusCode is 498 or 401;
+
+    private void EvictMintedToken(PreparedCredentials prepared)
+    {
+        if (prepared.CacheKey is not null && prepared.CachedToken is { } token)
+        {
+            _mintedTokens.TryRemove(new KeyValuePair<string, CachedGeoServicesToken>(prepared.CacheKey, token));
+        }
+    }
+
+    private Exception EvictIfAuthenticationFailure(
+        Exception exception,
+        GeoservicesCredentialDescriptor? credentials)
+    {
+        if (exception is GeoServicesAuthenticationException authEx)
+        {
+            EvictMatchingMintedToken(credentials, authEx);
+        }
+
+        return exception;
+    }
+
+    private void EvictMatchingMintedToken(GeoservicesCredentialDescriptor? credentials, GeoServicesAuthenticationException exception)
+    {
+        if (exception.UpstreamStatusCode is not (498 or 401 or 403) ||
+            string.IsNullOrWhiteSpace(credentials?.AccessToken))
+        {
+            return;
+        }
+
+        foreach (var entry in _mintedTokens)
+        {
+            if (string.Equals(entry.Value.Token, credentials.AccessToken, StringComparison.Ordinal))
+            {
+                _mintedTokens.TryRemove(entry);
+            }
+        }
+    }
+
     private async Task<GeoservicesCredentialDescriptor?> PrepareCredentialsAsync(
+        TokenMintTarget target,
+        GeoservicesCredentialDescriptor? credentials,
+        CancellationToken cancellationToken)
+        => (await PrepareCredentialsWithCacheInfoAsync(target, credentials, cancellationToken).ConfigureAwait(false)).Effective;
+
+    private async Task<PreparedCredentials> PrepareCredentialsWithCacheInfoAsync(
         TokenMintTarget target,
         GeoservicesCredentialDescriptor? credentials,
         CancellationToken cancellationToken)
@@ -88,17 +197,10 @@ internal sealed partial class GeoServicesRestClient
             credentials.GetNormalizedMode() != GeoservicesAuthenticationModes.GeneratedToken ||
             !string.IsNullOrWhiteSpace(credentials.AccessToken))
         {
-            return credentials;
+            return new PreparedCredentials { Effective = credentials, Source = MintedTokenSource.None };
         }
 
-        if (string.IsNullOrWhiteSpace(credentials.Username) || string.IsNullOrWhiteSpace(credentials.Password))
-        {
-            throw new GeoServicesAuthenticationException(
-                GeoServicesAuthenticationFailureKind.CredentialRequired,
-                401,
-                "ArcGIS token authentication requires a username and password.");
-        }
-
+        ValidateTokenMintCredentials(credentials);
         var tokenUrl = ResolveGeoServicesTokenUrl(target.NormalizedServiceUrl, credentials.TokenUrl);
         await EnsureSafeOutboundUriAsync(tokenUrl, cancellationToken).ConfigureAwait(false);
 
@@ -106,17 +208,49 @@ internal sealed partial class GeoServicesRestClient
         var now = DateTimeOffset.UtcNow;
         if (_mintedTokens.TryGetValue(cacheKey, out var cached) && now < cached.ExpiresAt)
         {
-            return WithMintedToken(credentials, cached.Token);
+            return new PreparedCredentials
+            {
+                Effective = WithMintedToken(credentials, cached.Token),
+                CacheKey = cacheKey,
+                CachedToken = cached,
+                Source = MintedTokenSource.Cached
+            };
         }
 
-        var mintRequest = new TokenMintRequest(tokenUrl, target.TimeoutSeconds, credentials);
+        return await MintAndCacheTokenAsync(target, new TokenMintRequest(tokenUrl, target.TimeoutSeconds, credentials), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static void ValidateTokenMintCredentials(GeoservicesCredentialDescriptor credentials)
+    {
+        if (string.IsNullOrWhiteSpace(credentials.Username) || string.IsNullOrWhiteSpace(credentials.Password))
+        {
+            throw new GeoServicesAuthenticationException(
+                GeoServicesAuthenticationFailureKind.CredentialRequired,
+                401,
+                "ArcGIS token authentication requires a username and password.");
+        }
+    }
+
+    private async Task<PreparedCredentials> MintAndCacheTokenAsync(
+        TokenMintTarget target,
+        TokenMintRequest mintRequest,
+        CancellationToken cancellationToken)
+    {
         var policy = CreateSourceRequestPolicy<CachedGeoServicesToken>(
             BuildHttpOptions(target.MaxRetries), target.MaxRetries, cancellationToken);
         var minted = await policy
             .ExecuteAsync(ct => MintGeoServicesTokenAsync(mintRequest, ct), cancellationToken)
             .ConfigureAwait(false);
-        StoreMintedToken(cacheKey, minted, now);
-        return WithMintedToken(credentials, minted.Token);
+        var cacheKey = ComputeTokenCacheKey(mintRequest.TokenUrl, mintRequest.Credentials);
+        StoreMintedToken(cacheKey, minted, DateTimeOffset.UtcNow);
+        return new PreparedCredentials
+        {
+            Effective = WithMintedToken(mintRequest.Credentials, minted.Token),
+            CacheKey = cacheKey,
+            CachedToken = minted,
+            Source = MintedTokenSource.Fresh
+        };
     }
 
     private static GeoservicesCredentialDescriptor WithMintedToken(
@@ -412,7 +546,7 @@ internal sealed partial class GeoServicesRestClient
     };
 
     // Source response bodies are never copied into the translated exception.
-    private static Exception? TranslateSourceException(
+    private Exception? TranslateSourceException(
         Exception exception,
         string resourceUrl,
         GeoservicesCredentialDescriptor? credentials)
@@ -428,7 +562,7 @@ internal sealed partial class GeoServicesRestClient
                     : $"Migration source response exceeded the {tooLarge.MaxResponseBytes}-byte limit.");
 
             case HonuaFeatureServerException { GeoServicesErrorCode: { } errorCode } envelope:
-                return CreateGeoServicesResponseException(
+                return EvictIfAuthenticationFailure(CreateGeoServicesResponseException(
                     new GeoServicesSourceError
                     {
                         Code = errorCode,
@@ -438,7 +572,7 @@ internal sealed partial class GeoServicesRestClient
                         Details = envelope.Details is { Count: > 0 } details ? [.. details] : null
                     },
                     resourceUrl,
-                    credentials);
+                    credentials), credentials);
 
             case HonuaFeatureServerException { StatusCode: HttpStatusCode.OK }:
                 return new InvalidOperationException("Failed to deserialize response");
@@ -447,7 +581,7 @@ internal sealed partial class GeoServicesRestClient
                 var statusCode = (int)transport.StatusCode;
                 if (statusCode is 401 or 403 or 498 or 499)
                 {
-                    return CreateAuthenticationException(statusCode, resourceUrl, credentials);
+                    return EvictIfAuthenticationFailure(CreateAuthenticationException(statusCode, resourceUrl, credentials), credentials);
                 }
 
                 return new HttpRequestException(
