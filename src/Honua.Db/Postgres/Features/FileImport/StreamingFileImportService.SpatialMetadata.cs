@@ -277,7 +277,8 @@ internal sealed partial class StreamingFileImportService
 
     // A first append or upsert killed before its rows committed can leave an empty importer-owned shell with
     // no published layers, no key, no geometry kind, no promoted user columns, and no committed job
-    // receipts. Discard that abandoned shell under the target lock so the retry starts fresh.
+    // receipts. Discard that abandoned shell so the retry starts fresh. A shell that a view or another object
+    // depends on stays, and the retry loads into it.
     private async Task<bool> DiscardAbandonedEmptyTargetAsync(
         NpgsqlTransaction transaction, (string Schema, string Table) target, CancellationToken cancellationToken)
     {
@@ -299,7 +300,9 @@ internal sealed partial class StreamingFileImportService
             return false;
         }
 
-        var qualified = $"{Honua.Core.Queries.Filters.SqlIdentifier.QuoteIdentifier(target.Schema)}.{Honua.Core.Queries.Filters.SqlIdentifier.QuoteIdentifier(target.Table)}";
+        // The import lock does not stop other writers. This table lock waits for them, so the check below sees their rows.
+        await ImportTableOwnership.AssertExistingOwnedAsync(connection, target.Schema, target.Table, cancellationToken);
+        var qualified = $"{SqlIdentifier.QuoteIdentifier(target.Schema)}.{SqlIdentifier.QuoteIdentifier(target.Table)}";
         await using (var hasRows = new NpgsqlCommand($"SELECT EXISTS (SELECT 1 FROM {qualified} LIMIT 1)", connection, transaction))
         {
             if (await hasRows.ExecuteScalarAsync(cancellationToken) is true)
@@ -308,11 +311,31 @@ internal sealed partial class StreamingFileImportService
             }
         }
 
-        await DropOwnedTableInTransactionAsync(transaction, qualified, cancellationToken);
+        if (!await TryDropWithoutDependentsAsync(transaction, qualified, cancellationToken))
+        {
+            return false;
+        }
 
         await ImportedDatasetSpatialMetadata.DeleteAsync(
             transaction, (_schemaConfiguration.MetadataSchema, target.Schema, target.Table), cancellationToken);
         return true;
+    }
+
+    private static async Task<bool> TryDropWithoutDependentsAsync(
+        NpgsqlTransaction transaction, string qualifiedTable, CancellationToken cancellationToken)
+    {
+        const string savepoint = "discard_abandoned_target";
+        await transaction.SaveAsync(savepoint, cancellationToken);
+        try
+        {
+            await DropOwnedTableInTransactionAsync(transaction, qualifiedTable, cancellationToken);
+            return true;
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.DependentObjectsStillExist)
+        {
+            await transaction.RollbackAsync(savepoint, cancellationToken);
+            return false;
+        }
     }
 
     private async Task<bool> HasCommittedHistoryOrTypedColumnsAsync(

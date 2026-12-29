@@ -71,7 +71,7 @@ internal sealed partial class StreamingFileImportService
 
     private sealed record CreatedTarget(string Schema, string Table, ImportedDatasetSpatialMetadata.Identity Identity);
 
-    // An append or upsert that created its target and then failed leaves nothing behind: the table and its
+    // An upsert that created its target and then failed leaves nothing behind: the table and its
     // spatial facts are dropped together, but only while the name still holds the relation this import created.
     private async Task<bool> DiscardCreatedTargetAsync(
         NpgsqlConnection connection, CreatedTarget target, CancellationToken cancellationToken)

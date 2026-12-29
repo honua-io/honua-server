@@ -74,6 +74,97 @@ public sealed partial class ImportTypedColumnTests
         await AssertRetrySucceedsWithKeyAsync(dataset, physicalTable, ImportLoadMode.Upsert);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_RetryWhileAnotherSessionInsertsIntoTheEmptyTable_KeepsThatRow()
+    {
+        const string logicalName = "abandoned_shell_open_writer";
+        var dataset = await CreateKeyedDatasetAsync(logicalName);
+        var physicalTable = ImportedTableNames.Current(logicalName);
+        await SeedAbandonedEmptyFirstAppendShellAsync(dataset.Schema, physicalTable, srid: 4326);
+        await using var writer = await fixture.DataSource.OpenConnectionAsync();
+        await using var open = await writer.BeginTransactionAsync();
+        await InsertRowAsync(open, dataset.Schema, physicalTable);
+
+        var retry = dataset.LoadAsync(ImportLoadMode.Append, Parcels((10, "a")));
+        await WaitUntilBlockedByAsync(writer.ProcessID);
+        await open.CommitAsync();
+
+        (await retry).Success.Should().BeTrue((await retry).ErrorMessage);
+        (await dataset.ScalarAsync("SELECT count(*)::text FROM {0}")).Should().Be("2");
+    }
+
+    [IntegrationTheory]
+    [InlineData("rows")]
+    [InlineData("layer")]
+    [InlineData("view")]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_RetryOnATableThatIsInUse_KeepsTheTable(string use)
+    {
+        var logicalName = "used_shell_" + use;
+        var dataset = await CreateKeyedDatasetAsync(logicalName);
+        var physicalTable = ImportedTableNames.Current(logicalName);
+        await SeedAbandonedEmptyFirstAppendShellAsync(dataset.Schema, physicalTable, srid: 4326);
+        await UseTableAsync(use, dataset.Schema, physicalTable);
+        var before = await RelationIdAsync(dataset.Schema, physicalTable);
+
+        var retry = await dataset.LoadAsync(ImportLoadMode.Append, Parcels((10, "a")));
+        await fixture.ApplyGlobalSeedSqlAsync($"DELETE FROM honua.layers WHERE table_schema = '{dataset.Schema}';");
+
+        retry.Success.Should().BeTrue(retry.ErrorMessage);
+        (await RelationIdAsync(dataset.Schema, physicalTable)).Should().Be(before);
+    }
+
+    private async Task UseTableAsync(string use, string schema, string table)
+    {
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        if (use == "rows")
+        {
+            await InsertRowAsync(transaction, schema, table);
+        }
+        else
+        {
+            var sql = use == "view"
+                ? $"CREATE VIEW \"{schema}\".\"{table}_view\" AS SELECT id FROM \"{schema}\".\"{table}\""
+                : $"""
+                    INSERT INTO honua.layers (layer_id, layer_name, table_schema, table_name, geometry_type, srid, storage_srid, primary_key_column)
+                    SELECT COALESCE(max(layer_id), 0) + 100000, '{table}', '{schema}', '{table}', 'Geometry', 4326, 4326, 'id' FROM honua.layers
+                    """;
+            await using var command = new NpgsqlCommand(sql, connection, transaction);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await transaction.CommitAsync();
+    }
+
+    private static async Task InsertRowAsync(NpgsqlTransaction transaction, string schema, string table)
+    {
+        await using var insert = new NpgsqlCommand(
+            $"INSERT INTO \"{schema}\".\"{table}\" (properties) VALUES ('{{}}')", transaction.Connection, transaction);
+        await insert.ExecuteNonQueryAsync();
+    }
+
+    private async Task WaitUntilBlockedByAsync(int processId)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var blocked = fixture.DataSource.CreateCommand(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE @writer = ANY (pg_blocking_pids(pid)))");
+        blocked.Parameters.AddWithValue("writer", processId);
+        while (await blocked.ExecuteScalarAsync(timeout.Token) is not true)
+        {
+            await Task.Delay(50, timeout.Token);
+        }
+    }
+
+    private async Task<uint> RelationIdAsync(string schema, string table)
+    {
+        await using var command = fixture.DataSource.CreateCommand("SELECT to_regclass(format('%I.%I', @schema, @table))::oid");
+        command.Parameters.AddWithValue("schema", schema);
+        command.Parameters.AddWithValue("table", table);
+        return (uint)(await command.ExecuteScalarAsync())!;
+    }
+
     private async Task AssertRetrySucceedsWithKeyAsync(
         KeyedDataset dataset, string physicalTable, ImportLoadMode mode = ImportLoadMode.Append)
     {

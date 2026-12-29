@@ -564,7 +564,7 @@ internal sealed partial class StreamingFileImportService
                 var targetChange = dataCommitted ? await TargetAfterLoadAsync(connection, target.Change, (targetSchema, allowedTableName)) : target.Change;
                 return (totalImported, totalFailed, repairTally.Repaired, completionWarnings, rowIssues, allowedTableName, replacementBlocked, typedColumns, request.TargetSrid!.Value, targetChange, keyScreen?.Key.Name);
             }
-            catch when (createdTarget is not null && !appendUsesStaging && (directBatchAttempted || !dataCommitted))
+            catch when (createdTarget is not null && (directBatchAttempted || !dataCommitted))
             {
                 // A direct load into a table this import created; the failed import removes the table.
                 await DiscardIfCreatedAsync(connection, createdTarget, request.RowRecorder);
@@ -587,7 +587,6 @@ internal sealed partial class StreamingFileImportService
                     ImportLog.StagingTableCleanupFailed(_logger, cleanupEx, targetSchema, allowedTableName);
                 }
 
-                await DiscardIfCreatedAsync(connection, createdTarget, request.RowRecorder);
                 throw;
             }
         }
