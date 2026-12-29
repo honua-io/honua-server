@@ -4,9 +4,11 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
 using FluentAssertions;
+using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.SharedCaching;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Hosting.UnitTests.Source.Features.Caching;
@@ -60,6 +62,30 @@ public sealed class PostPurgeTileWarmingTests
         var snapshot = tracker.GetSnapshot(topLimit: 10);
         snapshot.TrackedCount.Should().Be(1);
         snapshot.TopTiles.Single().PathAndQuery.Should().Be("/tiles/1/0/0/2.mvt");
+    }
+
+    [UnitTest]
+    public void HotTileTracker_RecordHttpRequest_MatchesRegionalExternalEditPurgeTagsForNativeTiles()
+    {
+        var tracker = new HotTileTracker();
+        using var services = new ServiceCollection()
+            .Configure<TileOptions>(static options =>
+            {
+                options.TileExtent = 4096;
+                options.TileBuffer = 64;
+            })
+            .BuildServiceProvider();
+
+        var context = CreateTileContext("/tiles/4/5/10/12.mvt");
+        context.RequestServices = services;
+        tracker.RecordHttpRequest(context);
+
+        var matches = tracker.SelectHotTiles(new HotTileQuery
+        {
+            PurgeTargets = ["#honua-region:tiles/4/4/5/6"],
+        });
+
+        matches.Select(static tile => tile.PathAndQuery).Should().Equal("/tiles/4/5/10/12.mvt");
     }
 
     [UnitTest]

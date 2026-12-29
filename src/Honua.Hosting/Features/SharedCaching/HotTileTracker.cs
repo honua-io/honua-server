@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Frozen;
+using Honua.Core.Features.Tiles;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.SharedCaching;
@@ -244,7 +246,10 @@ internal sealed class HotTileTracker(
     private static string[] CollectResponseTags(HttpContext context, SharedCacheSubject? subject)
     {
         var routeService = context.Request.RouteValues.TryGetValue("serviceId", out var raw) ? raw?.ToString() : null;
-        return CdnCacheTags.ForResponse(subject, context.Request.Path, routeService);
+        var baseTags = CdnCacheTags.ForResponse(subject, context.Request.Path, routeService);
+        var tileOptions = context.RequestServices?.GetService<IOptions<TileOptions>>()?.Value ?? new TileOptions();
+        var regionTags = CdnTileRegionTags.ForNativeTile(context.Request.Path, tileOptions);
+        return regionTags.Length == 0 ? baseTags : [.. baseTags, .. regionTags];
     }
 
     private void EnsureCapacityLocked(int maxEntries, DateTimeOffset cutoff)
