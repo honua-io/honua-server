@@ -43,10 +43,13 @@ internal static class ImageServerSensorModel
 
     // When the full RPC polynomial is absent, image-to-ground falls back to the offset and scale affine terms, and a payload without those terms is not a model.
     public static RpcModel? TryReadRpc(RasterSensorMetadata? metadata)
+        => ParseRpc(metadata).Model;
+
+    public static (RpcModel? Model, string? Error) ParseRpc(RasterSensorMetadata? metadata)
     {
         if (metadata?.RpcJson is not { Length: > 0 } json)
         {
-            return null;
+            return (null, null);
         }
 
         try
@@ -55,69 +58,108 @@ internal static class ImageServerSensorModel
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return null;
+                return (null, "RPC metadata must be a JSON object.");
             }
 
-            if (!TryReadAny(root, out var sampleOffset, "sampleOffset", "sampOff", "samp_off") ||
-                !TryReadAny(root, out var lineOffset, "lineOffset", "lineOff", "line_off") ||
-                !TryReadAny(root, out var longOffset, "longOffset", "longOff", "long_off") ||
-                !TryReadAny(root, out var latOffset, "latOffset", "latOff", "lat_off") ||
-                !TryReadAny(root, out var sampleScale, "sampleScale", "sampScale", "samp_scale") ||
-                !TryReadAny(root, out var lineScale, "lineScale", "lineScl", "line_scale") ||
-                !TryReadAny(root, out var longScale, "longScale", "longScl", "long_scale") ||
-                !TryReadAny(root, out var latScale, "latScale", "latScl", "lat_scale"))
+            if (ReadRpcAffineTerms(root) is not { } affine)
             {
-                return null;
+                return (null, "RPC metadata is missing valid offset or scale terms.");
             }
 
-            if (NumericTolerance.IsEffectivelyZero(sampleScale) ||
-                NumericTolerance.IsEffectivelyZero(lineScale) ||
-                NumericTolerance.IsEffectivelyZero(longScale) ||
-                NumericTolerance.IsEffectivelyZero(latScale))
+            var (coefficients, coeffError) = ReadRpcPolynomialCoefficients(root);
+            if (coeffError is not null)
             {
-                // Zero (or near-zero) scales would make the normalisation degenerate
-                // (divide-by-zero, or a division blown up by a near-zero denominator).
-                return null;
+                return (null, coeffError);
             }
 
-            var heightOffset = TryReadAny(root, out var hOff, "heightOffset", "heightOff", "height_off")
-                ? hOff
-                : 0d;
-            var heightScale = TryReadAny(root, out var hScale, "heightScale", "heightScl", "height_scale") &&
-                !NumericTolerance.IsEffectivelyZero(hScale)
-                ? hScale
-                : 1d;
-
-            var lineNumCoeff = TryReadCoefficientArray(
-                root, "lineNumCoeff", "line_num_coeff", "lineNumCoefs", "line_num_coefs");
-            var lineDenCoeff = TryReadCoefficientArray(
-                root, "lineDenCoeff", "line_den_coeff", "lineDenCoefs", "line_den_coefs");
-            var sampNumCoeff = TryReadCoefficientArray(
-                root, "sampNumCoeff", "samp_num_coeff", "sampleNumCoeff", "sample_num_coeff", "sampNumCoefs", "samp_num_coefs");
-            var sampDenCoeff = TryReadCoefficientArray(
-                root, "sampDenCoeff", "samp_den_coeff", "sampleDenCoeff", "sample_den_coeff", "sampDenCoefs", "samp_den_coefs");
-
-            return new RpcModel(
-                SampleOffset: sampleOffset,
-                LineOffset: lineOffset,
-                LongitudeOffset: longOffset,
-                LatitudeOffset: latOffset,
-                SampleScale: sampleScale,
-                LineScale: lineScale,
-                LongitudeScale: longScale,
-                LatitudeScale: latScale,
-                HeightOffset: heightOffset,
-                HeightScale: heightScale,
-                LineNumCoeff: lineNumCoeff,
-                LineDenCoeff: lineDenCoeff,
-                SampNumCoeff: sampNumCoeff,
-                SampDenCoeff: sampDenCoeff);
+            return (BuildRpcModel(affine, coefficients), null);
         }
         catch (JsonException)
         {
-            return null;
+            return (null, "RPC metadata is not valid JSON.");
         }
     }
+
+    private static RpcAffineTerms? ReadRpcAffineTerms(JsonElement root)
+    {
+        if (!TryReadAny(root, out var sampleOffset, "sampleOffset", "sampOff", "samp_off") ||
+            !TryReadAny(root, out var lineOffset, "lineOffset", "lineOff", "line_off") ||
+            !TryReadAny(root, out var longOffset, "longOffset", "longOff", "long_off") ||
+            !TryReadAny(root, out var latOffset, "latOffset", "latOff", "lat_off") ||
+            !TryReadAny(root, out var sampleScale, "sampleScale", "sampScale", "samp_scale") ||
+            !TryReadAny(root, out var lineScale, "lineScale", "lineScl", "line_scale") ||
+            !TryReadAny(root, out var longScale, "longScale", "longScl", "long_scale") ||
+            !TryReadAny(root, out var latScale, "latScale", "latScl", "lat_scale"))
+        {
+            return null;
+        }
+
+        if (NumericTolerance.IsEffectivelyZero(sampleScale) ||
+            NumericTolerance.IsEffectivelyZero(lineScale) ||
+            NumericTolerance.IsEffectivelyZero(longScale) ||
+            NumericTolerance.IsEffectivelyZero(latScale))
+        {
+            return null;
+        }
+
+        var heightOffset = TryReadAny(root, out var hOff, "heightOffset", "heightOff", "height_off") ? hOff : 0d;
+        var heightScale = TryReadAny(root, out var hScale, "heightScale", "heightScl", "height_scale") &&
+            !NumericTolerance.IsEffectivelyZero(hScale)
+            ? hScale
+            : 1d;
+
+        return new RpcAffineTerms(
+            sampleOffset, lineOffset, longOffset, latOffset,
+            sampleScale, lineScale, longScale, latScale,
+            heightOffset, heightScale);
+    }
+
+    private static (RpcPolynomialCoefficients? Coefficients, string? Error) ReadRpcPolynomialCoefficients(JsonElement root)
+    {
+        var lineNum = ReadCoefficientArray(root, ["lineNumCoeff", "line_num_coeff", "lineNumCoefs", "line_num_coefs"]);
+        var lineDen = ReadCoefficientArray(root, ["lineDenCoeff", "line_den_coeff", "lineDenCoefs", "line_den_coefs"]);
+        var sampNum = ReadCoefficientArray(root, ["sampNumCoeff", "samp_num_coeff", "sampleNumCoeff", "sample_num_coeff", "sampNumCoefs", "samp_num_coefs"]);
+        var sampDen = ReadCoefficientArray(root, ["sampDenCoeff", "samp_den_coeff", "sampleDenCoeff", "sample_den_coeff", "sampDenCoefs", "samp_den_coefs"]);
+
+        if (lineNum.Status == CoefficientReadStatus.Invalid ||
+            lineDen.Status == CoefficientReadStatus.Invalid ||
+            sampNum.Status == CoefficientReadStatus.Invalid ||
+            sampDen.Status == CoefficientReadStatus.Invalid)
+        {
+            return (null, "RPC metadata contains malformed polynomial coefficient arrays.");
+        }
+
+        var presentCount = (lineNum.Status == CoefficientReadStatus.Valid ? 1 : 0)
+            + (lineDen.Status == CoefficientReadStatus.Valid ? 1 : 0)
+            + (sampNum.Status == CoefficientReadStatus.Valid ? 1 : 0)
+            + (sampDen.Status == CoefficientReadStatus.Valid ? 1 : 0);
+
+        if (presentCount is > 0 and < 4)
+        {
+            return (null, "RPC metadata requires all four polynomial coefficient arrays when any is supplied.");
+        }
+
+        return presentCount == 4
+            ? (new RpcPolynomialCoefficients(lineNum.Values!, lineDen.Values!, sampNum.Values!, sampDen.Values!), null)
+            : (null, null);
+    }
+
+    private static RpcModel BuildRpcModel(RpcAffineTerms affine, RpcPolynomialCoefficients? coefficients)
+        => new(
+            SampleOffset: affine.SampleOffset,
+            LineOffset: affine.LineOffset,
+            LongitudeOffset: affine.LongitudeOffset,
+            LatitudeOffset: affine.LatitudeOffset,
+            SampleScale: affine.SampleScale,
+            LineScale: affine.LineScale,
+            LongitudeScale: affine.LongitudeScale,
+            LatitudeScale: affine.LatitudeScale,
+            HeightOffset: affine.HeightOffset,
+            HeightScale: affine.HeightScale,
+            LineNumCoeff: coefficients?.LineNumCoeff,
+            LineDenCoeff: coefficients?.LineDenCoeff,
+            SampNumCoeff: coefficients?.SampNumCoeff,
+            SampDenCoeff: coefficients?.SampDenCoeff);
 
     public static IReadOnlyList<PhotogrammetricControlPoint> ReadControlPoints(
         RasterSensorMetadata? metadata,
@@ -310,71 +352,125 @@ internal static class ImageServerSensorModel
         }
     }
 
-    private static double[]? TryReadCoefficientArray(JsonElement root, params string[] names)
+    private static (CoefficientReadStatus Status, double[]? Values) ReadCoefficientArray(
+        JsonElement root,
+        string[] names)
     {
         for (var i = 0; i < names.Length; i++)
         {
-            if (!root.TryGetProperty(names[i], out var element))
+            if (!root.TryGetProperty(names[i], out var element) || element.ValueKind == JsonValueKind.Null)
             {
                 continue;
             }
 
-            if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() == RpcModel.PolynomialTermCount)
-            {
-                var coeffs = new double[RpcModel.PolynomialTermCount];
-                var valid = true;
-                var idx = 0;
-                foreach (var item in element.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.Number && item.TryGetDouble(out var d) && double.IsFinite(d))
-                    {
-                        coeffs[idx++] = d;
-                    }
-                    else if (item.ValueKind == JsonValueKind.String &&
-                             double.TryParse(item.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) &&
-                             double.IsFinite(parsed))
-                    {
-                        coeffs[idx++] = parsed;
-                    }
-                    else
-                    {
-                        valid = false;
-                        break;
-                    }
-                }
+            var parsed = ParseCoefficientElement(element);
+            return parsed is not null
+                ? (CoefficientReadStatus.Valid, parsed)
+                : (CoefficientReadStatus.Invalid, null);
+        }
 
-                if (valid && idx == RpcModel.PolynomialTermCount)
-                {
-                    return coeffs;
-                }
-            }
-            else if (element.ValueKind == JsonValueKind.String && element.GetString() is { Length: > 0 } text)
-            {
-                var parts = text.Split([' ', '\t', '\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length == RpcModel.PolynomialTermCount)
-                {
-                    var coeffs = new double[RpcModel.PolynomialTermCount];
-                    var valid = true;
-                    for (var j = 0; j < RpcModel.PolynomialTermCount; j++)
-                    {
-                        if (!double.TryParse(parts[j], NumberStyles.Float, CultureInfo.InvariantCulture, out coeffs[j]) ||
-                            !double.IsFinite(coeffs[j]))
-                        {
-                            valid = false;
-                            break;
-                        }
-                    }
+        return (CoefficientReadStatus.Absent, null);
+    }
 
-                    if (valid)
-                    {
-                        return coeffs;
-                    }
-                }
-            }
+    private static double[]? ParseCoefficientElement(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            return ParseCoefficientJsonArray(element);
+        }
+
+        if (element.ValueKind == JsonValueKind.String && element.GetString() is { Length: > 0 } text)
+        {
+            return ParseCoefficientDelimitedString(text);
         }
 
         return null;
     }
+
+    private static double[]? ParseCoefficientJsonArray(JsonElement element)
+    {
+        if (element.GetArrayLength() != RpcModel.PolynomialTermCount)
+        {
+            return null;
+        }
+
+        var coeffs = new double[RpcModel.PolynomialTermCount];
+        var idx = 0;
+        foreach (var item in element.EnumerateArray())
+        {
+            if (ParseFiniteJsonNumber(item) is not { } parsed)
+            {
+                return null;
+            }
+
+            coeffs[idx++] = parsed;
+        }
+
+        return coeffs;
+    }
+
+    private static double[]? ParseCoefficientDelimitedString(string text)
+    {
+        var parts = text.Split([' ', '\t', '\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != RpcModel.PolynomialTermCount)
+        {
+            return null;
+        }
+
+        var coeffs = new double[RpcModel.PolynomialTermCount];
+        for (var j = 0; j < RpcModel.PolynomialTermCount; j++)
+        {
+            if (!double.TryParse(parts[j], NumberStyles.Float, CultureInfo.InvariantCulture, out coeffs[j]) ||
+                !double.IsFinite(coeffs[j]))
+            {
+                return null;
+            }
+        }
+
+        return coeffs;
+    }
+
+    private static double? ParseFiniteJsonNumber(JsonElement item)
+    {
+        if (item.ValueKind == JsonValueKind.Number && item.TryGetDouble(out var number))
+        {
+            return double.IsFinite(number) ? number : null;
+        }
+
+        if (item.ValueKind == JsonValueKind.String
+            && double.TryParse(item.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+            && double.IsFinite(parsed))
+        {
+            return parsed;
+        }
+
+        return null;
+    }
+
+    private enum CoefficientReadStatus
+    {
+        Absent,
+        Valid,
+        Invalid,
+    }
+
+    private readonly record struct RpcAffineTerms(
+        double SampleOffset,
+        double LineOffset,
+        double LongitudeOffset,
+        double LatitudeOffset,
+        double SampleScale,
+        double LineScale,
+        double LongitudeScale,
+        double LatitudeScale,
+        double HeightOffset,
+        double HeightScale);
+
+    private sealed record RpcPolynomialCoefficients(
+        double[] LineNumCoeff,
+        double[] LineDenCoeff,
+        double[] SampNumCoeff,
+        double[] SampDenCoeff);
 }
 
 // These are stored control points, not points derived by feature matching.
@@ -415,7 +511,9 @@ internal readonly record struct RpcModel(
 
     public bool HasPolynomialCoefficients =>
         LineNumCoeff is { Length: PolynomialTermCount } &&
-        SampNumCoeff is { Length: PolynomialTermCount };
+        LineDenCoeff is { Length: PolynomialTermCount } &&
+        SampNumCoeff is { Length: PolynomialTermCount } &&
+        SampDenCoeff is { Length: PolynomialTermCount };
 
     public (double Longitude, double Latitude) ImageToGround(double sample, double line, double? height = null)
     {
@@ -425,7 +523,7 @@ internal readonly record struct RpcModel(
         if (!HasPolynomialCoefficients)
         {
             var longitude = (normalizedSample * LongitudeScale) + LongitudeOffset;
-            var latitude = (normalizedLine * LatitudeScale) + LatitudeOffset;
+            var latitude = (-normalizedLine * LatitudeScale) + LatitudeOffset;
             return (longitude, latitude);
         }
 
@@ -479,7 +577,7 @@ internal readonly record struct RpcModel(
         if (!HasPolynomialCoefficients)
         {
             var sample = (normalizedLongitude * SampleScale) + SampleOffset;
-            var line = (normalizedLatitude * LineScale) + LineOffset;
+            var line = (-normalizedLatitude * LineScale) + LineOffset;
             return (sample, line);
         }
 

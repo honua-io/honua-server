@@ -213,10 +213,12 @@ internal sealed class ImageServerProjectHandler
                 "Image-coordinate-system projection requires a configured raster store.");
         }
 
-        var rpc = await ResolveRpcModelAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var (rpc, rpcError) = await ResolveRpcModelAsync(layerId, cancellationToken).ConfigureAwait(false);
         if (rpc is not { } rpcModel)
         {
-            var error = $"The 'transformation' (image coordinate system) parameter is not supported for layer {layerId.ToString(CultureInfo.InvariantCulture)}: the raster carries no RPC/sensor metadata.";
+            var error = rpcError is not null
+                ? $"Invalid RPC/sensor metadata for layer {layerId.ToString(CultureInfo.InvariantCulture)}: {rpcError}"
+                : $"The 'transformation' (image coordinate system) parameter is not supported for layer {layerId.ToString(CultureInfo.InvariantCulture)}: the raster carries no RPC/sensor metadata.";
             ImageServerLog.InvalidProjectParameters(_logger, layerId, error);
             return StandardErrorHelpers.CreateBadRequest(context, error);
         }
@@ -326,17 +328,17 @@ internal sealed class ImageServerProjectHandler
         return Results.Json(response, ImageServerJsonContext.Default.ImageServerProjectResponse);
     }
 
-    private async Task<RpcModel?> ResolveRpcModelAsync(int layerId, CancellationToken cancellationToken)
+    private async Task<(RpcModel? Model, string? Error)> ResolveRpcModelAsync(int layerId, CancellationToken cancellationToken)
     {
         var primary = await _rasterStore!.GetPrimaryRasterInfoAsync(layerId, cancellationToken).ConfigureAwait(false);
         if (primary is not { } raster || raster.Id <= 0)
         {
-            return null;
+            return (null, null);
         }
 
         var metadata = await _rasterStore.GetSensorMetadataAsync([raster.Id], cancellationToken).ConfigureAwait(false);
         var sensor = metadata.TryGetValue(raster.Id, out var meta) ? meta : raster.SensorMetadata;
-        return ImageServerSensorModel.TryReadRpc(sensor);
+        return ImageServerSensorModel.ParseRpc(sensor);
     }
 
     private static bool TryGetGeometryDouble(JsonElement root, string propertyName, out double value)

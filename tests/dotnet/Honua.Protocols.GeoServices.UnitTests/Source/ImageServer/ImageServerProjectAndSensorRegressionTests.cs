@@ -80,7 +80,7 @@ public sealed class ImageServerProjectAndSensorRegressionTests
     }
 
     [UnitTest]
-    public void TryReadRpc_NonFiniteCoefficients_DropsInvalidCoefficientArrays()
+    public void TryReadRpc_NonFiniteCoefficients_ReturnsNull()
     {
         var coeffsArray = """["NaN",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""";
         var coeffsString = "Infinity 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0";
@@ -97,11 +97,9 @@ public sealed class ImageServerProjectAndSensorRegressionTests
             """,
         };
 
-        var rpc = ImageServerSensorModel.TryReadRpc(metadata);
-        rpc.Should().NotBeNull();
-        rpc!.Value.SampNumCoeff.Should().BeNull();
-        rpc.Value.LineNumCoeff.Should().BeNull();
-        rpc.Value.HasPolynomialCoefficients.Should().BeFalse();
+        var (rpc, error) = ImageServerSensorModel.ParseRpc(metadata);
+        rpc.Should().BeNull();
+        error.Should().NotBeNullOrWhiteSpace();
     }
 
     [UnitTheory]
