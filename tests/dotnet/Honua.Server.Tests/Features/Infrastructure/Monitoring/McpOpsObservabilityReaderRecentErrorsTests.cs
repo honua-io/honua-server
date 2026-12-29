@@ -110,6 +110,46 @@ public sealed class McpOpsObservabilityReaderRecentErrorsTests
         await invalid.Should().ThrowAsync<GeoprocessingValidationException>();
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ListRecentErrors_EventsOlderThanFiveMinutes_ReportsCompletePostureWithReturnedWindow()
+    {
+        var recordedAt = DateTimeOffset.UtcNow.AddMinutes(-10);
+        var beforeCall = DateTimeOffset.UtcNow.AddSeconds(-1);
+        var store = Substitute.For<IRecentServerObservabilityStore>();
+        store.ListRecentErrorsAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns([]);
+        store.ListSlowQueriesAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(
+        [
+            new SlowDatabaseQueryRecord
+            {
+                RecordedAt = recordedAt,
+                QueryType = "FeatureQuery",
+                DurationMs = 1520.5,
+                RowCount = 5000,
+                Service = "parcels",
+                LayerIds = ["0"],
+            },
+        ]);
+        using var services = new ServiceCollection()
+            .AddSingleton(store)
+            .BuildServiceProvider();
+        var reader = CreateReader(CreateAuthorization(AuthorizationResult.Success()), services);
+
+        var result = await reader.ListRecentErrorsAsync(
+            CreatePrincipal(),
+            new McpOpsRecentErrorsArgument(),
+            CancellationToken.None);
+
+        var posture = result.GetProperty("evidencePosture");
+        posture.GetProperty("status").GetString().Should().Be(EvidencePostureVocabulary.Completeness.Complete);
+        var source = posture.GetProperty("sources").EnumerateArray().Single();
+        source.GetProperty("completeness").GetString().Should().Be(EvidencePostureVocabulary.Completeness.Complete);
+        source.GetProperty("reasonCodes").EnumerateArray().Select(e => e.GetString())
+            .Should().NotContain(EvidencePostureVocabulary.ReasonCodes.Stale);
+        source.GetProperty("lastSuccessfulAt").GetDateTimeOffset().Should().BeOnOrAfter(beforeCall);
+        source.GetProperty("coverage").GetProperty("returnedTo").GetDateTimeOffset().Should().Be(recordedAt);
+    }
+
     private static void RecordBufferError(
         RecentErrorBuffer buffer,
         (string Service, string LayerId, string CorrelationId) meta,
