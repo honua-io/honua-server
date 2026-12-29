@@ -2784,8 +2784,10 @@ required check names are unchanged. The first shard of each pair owns new classe
 
 Core and Cloud Contracts 5 still ran past its limit when the host was busy, so it is
 divided again by test method. Core and Cloud Contracts 6 runs the `CanonicalRunner`
-methods of `DatabaseMigrationTests`. Core and Cloud Contracts 5 runs the other methods
-of that class and owns new ones.
+methods of `DatabaseMigrationTests`, including new ones. Core and Cloud Contracts 5 runs
+all other methods of that class. Core and Cloud Contracts 6 is not a default shard for
+unmapped files: the default shards must leave room under the PR Gate cap for the shard
+that owns a changed test.
 
 ### Tile Export Durable Recovery
 

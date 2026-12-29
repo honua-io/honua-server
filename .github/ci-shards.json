@@ -53,7 +53,6 @@
     "Core and Cloud Contracts 2",
     "Core and Cloud Contracts 3",
     "Core and Cloud Contracts 5",
-    "Core and Cloud Contracts 6",
     "Core and Cloud Contracts 4"
   ],
   "_shard_budget_policy_comment": "Timeout budgets. `test_timeout_minutes` is the INNER cap that scripts/ci/run-server-test-shard.sh applies to `dotnet test`; `timeout_minutes` is the OUTER GitHub job cap. Both are measured, not hand-set: the weekly Shard Timeout Budgets workflow (.github/workflows/shard-timeout-budgets.yml) runs `scripts/ci/shard-timing-plan.py budgets --write` over the last week's full-run timing receipts and opens a PR. Each shard with at least three passing receipts gets `p90_test_minutes` (nearest-rank p90 of its test step), an inner cap of max(`min_test_timeout_minutes`, `p90_timeout_multiplier` x p90) and an outer cap `min_job_overhead_minutes` above it, so the inner timeout always fires first and the log/timing/TRX artifacts still upload (non-test job overhead is p90 ~7.2 min, max ~9.7 min; scripts/ci/validate-ci-router.sh enforces the gap). A shard with fewer receipts keeps its committed budget. The caps bound a genuine HANG (the runner's 5-minute stall watchdog catches a silent one sooner); 2 x p90 keeps measured p90 well under `target_utilization`, and run-server-test-shard.sh emits HONUA_SHARD_LOW_HEADROOM once a passing shard consumes `warn_utilization` of its budget.",
@@ -1036,7 +1035,7 @@
       "dispatch_rank": 2.3,
       "artifact_suffix": "core-cloud-contracts-5",
       "log_name": "server-tests-core-cloud-contracts-5",
-      "_comment": "Runs the database migration tests except the CanonicalRunner methods, and owns new ones. The class ran past its time limit on the build host as one shard. Rank is an estimate from its test times.",
+      "_comment": "Runs the database migration tests except the CanonicalRunner methods, including new ones with other names. The class ran past its time limit on the build host as one shard. Rank is an estimate from its test times.",
       "timeout_minutes": 18,
       "test_timeout_minutes": 8,
       "max_cpu_count": "",
