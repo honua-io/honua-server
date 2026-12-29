@@ -546,13 +546,7 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
     public async Task QueryTopFeatures_WithHiddenOnlyOutFields_ReturnsEmptyAttributes()
     {
-        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
-        var publication = graph.Publications.First(p => p.LayerIndex == WebAppFixture.TestLayerId);
-        var originalSchemaFields = graph.Resources
-            .Single(r => r.Metadata.Id == publication.ResourceId)
-            .SchemaFields
-            .ToArray();
-
+        var originalSchemaFields = GetTestLayerSchemaFields();
         try
         {
             _fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field
@@ -563,13 +557,8 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
                 Hidden = true
             });
 
-            var topFilter = JsonSerializer.Serialize(new
-            {
-                groupByFields = "category",
-                topCount = 1,
-                orderByFields = "objectid asc"
-            });
-
+            var topFilter = JsonSerializer.Serialize(
+                new { groupByFields = "category", topCount = 1, orderByFields = "objectid asc" });
             var response = await _fixture.Client.GetAsync(
                 $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryTopFeatures?topFilter={Uri.EscapeDataString(topFilter)}&outFields=description&f=json");
 
@@ -591,5 +580,12 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
         {
             _fixture.RestoreV2ResourceSchemaFields(WebAppFixture.TestLayerId, originalSchemaFields);
         }
+    }
+
+    private MetadataV2Field[] GetTestLayerSchemaFields()
+    {
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        var publication = graph.Publications.First(p => p.LayerIndex == WebAppFixture.TestLayerId);
+        return graph.Resources.Single(r => r.Metadata.Id == publication.ResourceId).SchemaFields.ToArray();
     }
 }

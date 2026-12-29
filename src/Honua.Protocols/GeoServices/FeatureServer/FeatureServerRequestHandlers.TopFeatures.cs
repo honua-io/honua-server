@@ -795,29 +795,14 @@ internal static partial class FeatureServerEndpoints
 
     private static ImmutableArray<string>? ParseNonEmptyFieldList(string raw)
     {
-        var parts = raw.Split(',', StringSplitOptions.None);
-        var builder = ImmutableArray.CreateBuilder<string>(parts.Length);
-
-        foreach (var part in parts)
-        {
-            var trimmed = part.Trim();
-            if (trimmed.Length == 0)
-            {
-                return null;
-            }
-
-            builder.Add(trimmed);
-        }
-
-        return builder.Count > 0 ? builder.ToImmutable() : null;
+        var items = raw.Split(',').Select(static part => part.Trim()).ToArray();
+        return items.Length > 0 && items.All(static item => item.Length > 0) ? [.. items] : null;
     }
 
     private static (ImmutableArray<OrderByClause>? Clauses, string? Error) ParseOrderByFields(string orderByFieldsStr)
     {
-        var parts = orderByFieldsStr.Split(',', StringSplitOptions.None);
-        var builder = ImmutableArray.CreateBuilder<OrderByClause>(parts.Length);
-
-        foreach (var part in parts)
+        var builder = ImmutableArray.CreateBuilder<OrderByClause>();
+        foreach (var part in orderByFieldsStr.Split(','))
         {
             var (clause, error) = ParseOrderByClause(part);
             if (error is not null || clause is null)
@@ -835,29 +820,16 @@ internal static partial class FeatureServerEndpoints
 
     private static (OrderByClause? Clause, string? Error) ParseOrderByClause(string rawClause)
     {
-        var trimmed = rawClause.Trim();
-        if (trimmed.Length == 0)
+        var tokens = rawClause.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return tokens.Length switch
         {
-            return (null, "topFilter.orderByFields must not contain empty clauses.");
-        }
-
-        var tokens = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (tokens.Length > 2)
-        {
-            return (null, "Each topFilter.orderByFields clause must have a field name and an optional ASC or DESC direction.");
-        }
-
-        if (tokens.Length == 1 || string.Equals(tokens[1], "asc", StringComparison.OrdinalIgnoreCase))
-        {
-            return (new OrderByClause(tokens[0], true), null);
-        }
-
-        if (string.Equals(tokens[1], "desc", StringComparison.OrdinalIgnoreCase))
-        {
-            return (new OrderByClause(tokens[0], false), null);
-        }
-
-        return (null, $"Invalid sort direction '{tokens[1]}' in topFilter.orderByFields. Expected ASC or DESC.");
+            0 => (null, "topFilter.orderByFields must not contain empty clauses."),
+            1 => (new OrderByClause(tokens[0], true), null),
+            2 when string.Equals(tokens[1], "asc", StringComparison.OrdinalIgnoreCase) => (new OrderByClause(tokens[0], true), null),
+            2 when string.Equals(tokens[1], "desc", StringComparison.OrdinalIgnoreCase) => (new OrderByClause(tokens[0], false), null),
+            2 => (null, $"Invalid sort direction '{tokens[1]}' in topFilter.orderByFields. Expected ASC or DESC."),
+            _ => (null, "Each topFilter.orderByFields clause must have a field name and an optional ASC or DESC direction.")
+        };
     }
 
     private static int? ResolveFeatureServerStorageLayerIdV2(
