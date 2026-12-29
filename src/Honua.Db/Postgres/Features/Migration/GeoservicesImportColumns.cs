@@ -28,39 +28,26 @@ internal static class GeoservicesImportColumns
         }
 
         var columns = new List<GeoservicesImportColumn>();
-        string? objectIdFieldName = null;
-        var geometryFieldNames = new List<string>();
         foreach (var field in layerInfo.Fields)
         {
-            if (field.IsObjectId)
+            if (field.IsObjectId || GeoservicesImportService.IsGeometryField(field))
             {
-                objectIdFieldName ??= field.Name;
-                continue;
-            }
-
-            if (GeoservicesImportService.IsGeometryField(field))
-            {
-                geometryFieldNames.Add(field.Name);
                 continue;
             }
 
             var sanitized = field.Name.SanitizeFieldName();
-            var columnName = sanitized;
-            var renamed = false;
-            if (used.Contains(columnName))
-            {
-                columnName = Disambiguate(sanitized, used);
-                renamed = true;
-            }
-
+            var columnName = used.Contains(sanitized) ? Disambiguate(sanitized, used) : sanitized;
             used.Add(columnName);
-            columns.Add(new GeoservicesImportColumn(field, sanitized, columnName, renamed));
+            columns.Add(new GeoservicesImportColumn(field, sanitized, columnName, columnName != sanitized));
         }
 
         return new GeoservicesImportColumnMap(columns, spatial)
         {
-            ObjectIdFieldName = objectIdFieldName,
-            GeometryFieldNames = geometryFieldNames
+            ObjectIdFieldName = layerInfo.Fields.FirstOrDefault(static field => field.IsObjectId)?.Name,
+            GeometryFieldNames = layerInfo.Fields
+                .Where(GeoservicesImportService.IsGeometryField)
+                .Select(static field => field.Name)
+                .ToArray()
         };
     }
 

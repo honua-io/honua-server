@@ -19,6 +19,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using NpgsqlTypes;
+using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -306,7 +307,11 @@ public sealed class GeoservicesImportServiceSqlTests
 
         rules.Should().ContainSingle().Which.ScriptExpression
             .Should().Be("$feature.objectid > 0 && $feature.objectid != null && $feature.geom != null");
+    }
 
+    [Fact]
+    public void MapReference_NonSpatialTable_MapsOidToObjectIdWithoutMappingGeometryToGeom()
+    {
         var tableMap = GeoservicesImportColumns.Map(new GeoservicesLayerInfo
         {
             Id = 7,
@@ -317,6 +322,7 @@ public sealed class GeoservicesImportServiceSqlTests
                 new GeoservicesFieldInfo { Name = "Shape", Type = "esriFieldTypeGeometry" }
             ]
         });
+
         tableMap.MapReference("FID").Should().Be("objectid");
         tableMap.MapReference("Shape").Should().Be("shape");
     }
@@ -387,30 +393,33 @@ public sealed class GeoservicesImportServiceSqlTests
         converted.Should().BeNull();
     }
 
-    [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void SetFeatureParameters_PointWithZ_FlagsHigherDimensionOnlyFor2DImport(
-        bool layerHasZ,
-        bool expectedHigherDimension)
+    [Fact]
+    public void SetFeatureParameters_ZEnabledLayerWith3DPoint_DoesNotFlagHigherDimension()
     {
-        var logger = new RecordingServiceLogger();
-        var layer = new GeoservicesLayerInfo
-        {
-            Id = 10,
-            Name = "ElevationPoints",
-            GeometryType = "esriGeometryPoint",
-            HasZ = layerHasZ,
-            Fields = [new GeoservicesFieldInfo { Name = "OBJECTID", Type = "esriFieldTypeOID" }]
-        };
+        var logger = CreateEnabledServiceLogger();
+        var layer = BuildZPointLayer(10, "ElevationPointsZ");
         using var geomDoc = JsonDocument.Parse("""{"x": -157.1, "y": 21.3, "z": 12.5}""");
-        var feature = new GeoServicesSourceFeature { Geometry = geomDoc.RootElement };
 
-        var outcome = InvokeSetFeatureParameters(logger, layer, feature);
+        var outcome = InvokeSetFeatureParameters(logger, layer, new GeoServicesSourceFeature { Geometry = geomDoc.RootElement });
 
         outcome.GeometryAbsent.Should().BeFalse();
         outcome.GeometryUnconverted.Should().BeFalse();
-        outcome.HigherDimension.Should().Be(expectedHigherDimension);
+        outcome.HigherDimension.Should().BeFalse();
+        outcome.GeomParam.Should().BeOfType<byte[]>();
+    }
+
+    [Fact]
+    public void SetFeatureParameters_2DLayerWith3DPoint_FlagsHigherDimension()
+    {
+        var logger = CreateEnabledServiceLogger();
+        var layer = Build2DPointLayer(10, "ElevationPoints2D");
+        using var geomDoc = JsonDocument.Parse("""{"x": -157.1, "y": 21.3, "z": 12.5}""");
+
+        var outcome = InvokeSetFeatureParameters(logger, layer, new GeoServicesSourceFeature { Geometry = geomDoc.RootElement });
+
+        outcome.GeometryAbsent.Should().BeFalse();
+        outcome.GeometryUnconverted.Should().BeFalse();
+        outcome.HigherDimension.Should().BeTrue();
         outcome.GeomParam.Should().BeOfType<byte[]>();
     }
 
@@ -422,14 +431,14 @@ public sealed class GeoservicesImportServiceSqlTests
         method.GetParameters().Select(static p => p.ParameterType)
             .Should().Equal(typeof(ILogger), typeof(string), typeof(string), typeof(Exception));
 
-        var logger = new RecordingServiceLogger();
+        var logger = CreateEnabledServiceLogger();
         var failure = new FormatException("bad date");
         method.Invoke(null, [logger, "parcels_tbl", "404", failure]);
 
-        var entry = logger.Entries.Should().ContainSingle(e => e.EventId.Id == 7828).Subject;
-        entry.Level.Should().Be(LogLevel.Debug);
-        entry.Exception.Should().BeSameAs(failure);
-        entry.Message.Should().Contain("parcels_tbl").And.Contain("404");
+        var entry = ReadLogCalls(logger).Should().ContainSingle(args => ((EventId)args[1]!).Id == 7828).Subject;
+        ((LogLevel)entry[0]!).Should().Be(LogLevel.Debug);
+        entry[3].Should().BeSameAs(failure);
+        entry[2]!.ToString().Should().Contain("parcels_tbl").And.Contain("404");
 
         var batchResult = new GeoservicesImportService.InsertFeaturesResult(
             Inserted: 10,
@@ -446,33 +455,39 @@ public sealed class GeoservicesImportServiceSqlTests
     }
 
     [Theory]
-    [InlineData("""{"x":"NaN","y":"NaN"}""", false)]
-    [InlineData("""{"x":null,"y":null}""", false)]
-    [InlineData("""{"x":"NaN","y":"NaN","z":"NaN"}""", true)]
-    [InlineData("""{"x":null,"y":null,"z":null}""", true)]
-    public void SetFeatureParameters_EmptyPointPayload_TreatsGeometryAsAbsentWithoutConversionLoss(
-        string geometryJson,
-        bool layerHasZ)
+    [InlineData("""{"x":"NaN","y":"NaN"}""")]
+    [InlineData("""{"x":null,"y":null}""")]
+    public void SetFeatureParameters_2DEmptyPointPayload_TreatsGeometryAsAbsentWithoutConversionLoss(string geometryJson)
     {
-        var logger = new RecordingServiceLogger();
-        var layer = new GeoservicesLayerInfo
-        {
-            Id = 11,
-            Name = "EmptyPoints",
-            GeometryType = "esriGeometryPoint",
-            HasZ = layerHasZ,
-            Fields = [new GeoservicesFieldInfo { Name = "OBJECTID", Type = "esriFieldTypeOID" }]
-        };
+        var logger = CreateEnabledServiceLogger();
+        var layer = Build2DPointLayer(11, "EmptyPoints2D");
         using var geomDoc = JsonDocument.Parse(geometryJson);
-        var feature = new GeoServicesSourceFeature { Geometry = geomDoc.RootElement };
 
-        var outcome = InvokeSetFeatureParameters(logger, layer, feature);
+        var outcome = InvokeSetFeatureParameters(logger, layer, new GeoServicesSourceFeature { Geometry = geomDoc.RootElement });
 
         outcome.GeometryAbsent.Should().BeTrue();
         outcome.GeometryUnconverted.Should().BeFalse();
         outcome.HigherDimension.Should().BeFalse();
         outcome.GeomParam.Should().Be(DBNull.Value);
-        logger.Entries.Should().NotContain(entry => entry.EventId.Id == 7830);
+        ReadLogCalls(logger).Should().NotContain(args => ((EventId)args[1]!).Id == 7830);
+    }
+
+    [Theory]
+    [InlineData("""{"x":"NaN","y":"NaN","z":"NaN"}""")]
+    [InlineData("""{"x":null,"y":null,"z":null}""")]
+    public void SetFeatureParameters_ZEnabledEmptyPointPayload_TreatsGeometryAsAbsentWithoutConversionLoss(string geometryJson)
+    {
+        var logger = CreateEnabledServiceLogger();
+        var layer = BuildZPointLayer(11, "EmptyPointsZ");
+        using var geomDoc = JsonDocument.Parse(geometryJson);
+
+        var outcome = InvokeSetFeatureParameters(logger, layer, new GeoServicesSourceFeature { Geometry = geomDoc.RootElement });
+
+        outcome.GeometryAbsent.Should().BeTrue();
+        outcome.GeometryUnconverted.Should().BeFalse();
+        outcome.HigherDimension.Should().BeFalse();
+        outcome.GeomParam.Should().Be(DBNull.Value);
+        ReadLogCalls(logger).Should().NotContain(args => ((EventId)args[1]!).Id == 7830);
     }
 
     [Theory]
@@ -480,24 +495,42 @@ public sealed class GeoservicesImportServiceSqlTests
     [InlineData("""{"x":"NaN","y":10}""")]
     public void SetFeatureParameters_MalformedGeometryPayload_StillRecordsGeometryUnconverted(string geometryJson)
     {
-        var logger = new RecordingServiceLogger();
-        var layer = new GeoservicesLayerInfo
-        {
-            Id = 12,
-            Name = "MalformedPoints",
-            GeometryType = "esriGeometryPoint",
-            Fields = [new GeoservicesFieldInfo { Name = "OBJECTID", Type = "esriFieldTypeOID" }]
-        };
+        var logger = CreateEnabledServiceLogger();
+        var layer = Build2DPointLayer(12, "MalformedPoints");
         using var geomDoc = JsonDocument.Parse(geometryJson);
-        var feature = new GeoServicesSourceFeature { Geometry = geomDoc.RootElement };
 
-        var outcome = InvokeSetFeatureParameters(logger, layer, feature);
+        var outcome = InvokeSetFeatureParameters(logger, layer, new GeoServicesSourceFeature { Geometry = geomDoc.RootElement });
 
         outcome.GeometryAbsent.Should().BeFalse();
         outcome.GeometryUnconverted.Should().BeTrue();
         outcome.GeomParam.Should().Be(DBNull.Value);
-        logger.Entries.Should().Contain(entry => entry.EventId.Id == 7830);
+        ReadLogCalls(logger).Should().Contain(args => ((EventId)args[1]!).Id == 7830);
     }
+
+    private static GeoservicesLayerInfo Build2DPointLayer(int id, string name) => new()
+    {
+        Id = id,
+        Name = name,
+        GeometryType = "esriGeometryPoint",
+        HasZ = false,
+        Fields = [new GeoservicesFieldInfo { Name = "OBJECTID", Type = "esriFieldTypeOID" }]
+    };
+
+    private static GeoservicesLayerInfo BuildZPointLayer(int id, string name) =>
+        Build2DPointLayer(id, name) with { HasZ = true };
+
+    private static ILogger<GeoservicesImportService> CreateEnabledServiceLogger()
+    {
+        var logger = Substitute.For<ILogger<GeoservicesImportService>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        return logger;
+    }
+
+    private static object?[][] ReadLogCalls(ILogger<GeoservicesImportService> logger) =>
+        logger.ReceivedCalls()
+            .Where(static call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(static call => call.GetArguments())
+            .ToArray();
 
     private static (bool GeometryAbsent, bool GeometryUnconverted, bool HigherDimension, object? GeomParam) InvokeSetFeatureParameters(
         ILogger<GeoservicesImportService> logger,
@@ -524,25 +557,6 @@ public sealed class GeoservicesImportServiceSqlTests
             BindingFlags.NonPublic | BindingFlags.Instance)!;
         var (absent, unconverted, higherDimension) = ((bool, bool, bool))method.Invoke(service, [cmd, feature, shape])!;
         return (absent, unconverted, higherDimension, cmd.Parameters["geom"].Value);
-    }
-
-    private sealed record RecordedLogEntry(LogLevel Level, EventId EventId, string Message, Exception? Exception);
-
-    private sealed class RecordingServiceLogger : ILogger<GeoservicesImportService>
-    {
-        public List<RecordedLogEntry> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Add(new RecordedLogEntry(logLevel, eventId, formatter(state, exception), exception));
     }
 
     private sealed class UnusedHttpHandler : HttpMessageHandler
