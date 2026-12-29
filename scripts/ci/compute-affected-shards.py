@@ -153,10 +153,12 @@ apply_time_budget = time_budget.apply_time_budget
 
 CONTRACT = "honua.pr-gate-affected-shards/v1"
 FULL_SHARDS_REASON = "cross_cutting_full_shards"
-# Cap concurrent hosted shard jobs when a PR Gate run selects every shard so
-# the shared org pool keeps capacity for other PRs and the trailing trunk run.
-FULL_SELECTION_SERVER_MAX_PARALLEL = 10
-FULL_SELECTION_OTHER_MAX_PARALLEL = 6
+# GitHub Actions max-parallel counts queued and in-progress matrix jobs together.
+# Size matrix_server high enough that EC2 honua-heavy shards queued behind the
+# 8-runner pool do not head-of-line block ubuntu-latest overflow shards; match
+# affected-shard-held (matrix_other) to the 8-runner EC2 pool.
+FULL_SELECTION_SERVER_MAX_PARALLEL = 32
+FULL_SELECTION_OTHER_MAX_PARALLEL = 8
 FULL_SHARD_PATHS_KEY = "full_shard_paths"
 DEFAULT_CAP = 6
 SPLIT_CHILD_SUFFIX = re.compile(r" \d+$")

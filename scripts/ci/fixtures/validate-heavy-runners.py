@@ -267,10 +267,12 @@ SELECTED_RUNNER = (
 PR_GATE_CONTROL_JOBS = {"runner-select", "affected-shards-select", "affected-shards", "ci-router-validation", "required"}
 PR_GATE_LIGHT_ONLY_JOBS = {"flake-quarantine", "js-typecheck", "serving-smoke-verdict"}
 PR_GATE_HEAVY_READY_JOBS = {
-    "fast-tests", "fast-server-tests", "postgres-compat",
-    "previous-image-compatibility", "aot-publish-smoke", "protocol-profiles",
+    "fast-tests", "fast-server-tests",
+    "previous-image-compatibility",
 }
-PR_GATE_HOSTED_ONLY_JOBS = {"protocol-client-tests"}
+PR_GATE_HOSTED_ONLY_JOBS = {
+    "protocol-client-tests", "postgres-compat", "aot-publish-smoke", "protocol-profiles",
+}
 PR_GATE_LIGHT_JOBS = PR_GATE_CONTROL_JOBS | PR_GATE_LIGHT_ONLY_JOBS | {"format"}
 # Format and all analyzer rows use fork-guarded HONUA_HEAVY_RUNNER when the
 # build host is online, keeping trunk qualify_build override and hosted fallback.
