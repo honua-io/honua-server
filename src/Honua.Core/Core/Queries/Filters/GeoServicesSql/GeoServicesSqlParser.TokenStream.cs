@@ -37,7 +37,7 @@ public sealed partial class GeoServicesSqlParser
             return Previous().Lexeme;
         }
 
-        if (Match(TokenType.Date) || Match(TokenType.Timestamp))
+        if (Match(TokenType.Date) || Match(TokenType.Time) || Match(TokenType.Timestamp))
         {
             return Previous().Lexeme;
         }
@@ -141,6 +141,7 @@ public sealed partial class GeoServicesSqlParser
         True,
         False,
         Date,
+        Time,
         Timestamp,
         CurrentDate,
         CurrentTimestamp,

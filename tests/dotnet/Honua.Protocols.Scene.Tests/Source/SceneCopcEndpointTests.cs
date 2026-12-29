@@ -98,6 +98,14 @@ public sealed class SceneCopcEndpointTests : IAsyncLifetime
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.laszip+copc");
         response.Content.Headers.ContentLength.Should().Be(_copcBytes.Length);
         response.Headers.ETag.Should().NotBeNull();
+        (await response.Content.ReadAsByteArrayAsync()).Should().BeEmpty();
+
+        using var rangeGet = new HttpRequestMessage(HttpMethod.Get, $"/scenes/{PublicCopcSceneId}/copc");
+        rangeGet.Headers.Range = new RangeHeaderValue(0, 3);
+        using var getResponse = await _fixture.Client.SendAsync(rangeGet);
+        getResponse.StatusCode.Should().Be(HttpStatusCode.PartialContent);
+        getResponse.Headers.ETag.Should().Be(response.Headers.ETag);
+        Encoding.ASCII.GetString(await getResponse.Content.ReadAsByteArrayAsync()).Should().Be("LASF");
     }
 
     [IntegrationTest]

@@ -1171,7 +1171,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             && !string.IsNullOrWhiteSpace(request.AutonomyContext?.FindingId);
         return renewable
             ? await new FindingInvocation(factory).AcceptAsync(request.Kind, context, cancellationToken).ConfigureAwait(false)
-            : await factory.CreateAcceptedAsync(LegacyOperationIds.For(request.Kind), context, cancellationToken).ConfigureAwait(false);
+            : await factory.CreateAcceptedAsync(request.OperationId ?? LegacyOperationIds.For(request.Kind), context, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> TryRenewFinishedProposalAsync(
@@ -1641,6 +1641,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         }
         catch (Exception ex)
         {
+            Log.AutonomyExecutionFailed(_logger, request.AutonomyContext?.FindingId ?? string.Empty, request.ActionDiscriminator ?? request.Kind.ToString(), ex);
             var message = $"Autonomous execution failed ({ex.GetType().Name}).";
             await CompleteAutonomyAsync(
                     request,
@@ -1700,6 +1701,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             // Intentional broad catch: a failure verifying the post-action state must not
             // propagate and abort autonomy handling; it is mapped to an Indeterminate
             // verification result so the caller routes to manual intervention below.
+            Log.AutonomyVerificationFailed(_logger, request.AutonomyContext?.FindingId ?? string.Empty, execution.ExecutionOperationId ?? string.Empty, ex);
             verification = new AutonomousVerificationResult(
                 AutonomousVerificationState.Indeterminate,
                 $"Post-action verification could not complete ({ex.GetType().Name}).");
@@ -1779,6 +1781,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             // Intentional broad catch: a failure running compensation must not propagate and
             // abort autonomy handling; it is mapped to an Indeterminate compensation result
             // so the caller routes to manual intervention below.
+            Log.AutonomyCompensationFailed(_logger, request.AutonomyContext?.FindingId ?? string.Empty, execution.ExecutionOperationId ?? string.Empty, ex);
             compensation = new AutonomousCompensationResult(
                 AutonomousCompensationState.Indeterminate,
                 $"Compensation could not complete ({ex.GetType().Name}).");
@@ -2229,5 +2232,14 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
 
         [LoggerMessage(9205, LogLevel.Error, "Failed to persist canceled ops-autonomy evidence for finding {FindingId}")]
         public static partial void AutonomyCancellationEvidenceFailed(ILogger logger, string findingId, Exception exception);
+
+        [LoggerMessage(9207, LogLevel.Error, "Autonomous execution failed for finding {FindingId} ({Action})")]
+        public static partial void AutonomyExecutionFailed(ILogger logger, string findingId, string action, Exception exception);
+
+        [LoggerMessage(9208, LogLevel.Warning, "Post-action verification failed for finding {FindingId} (operation {OperationId})")]
+        public static partial void AutonomyVerificationFailed(ILogger logger, string findingId, string operationId, Exception exception);
+
+        [LoggerMessage(9209, LogLevel.Error, "Autonomous compensation failed for finding {FindingId} (operation {OperationId})")]
+        public static partial void AutonomyCompensationFailed(ILogger logger, string findingId, string operationId, Exception exception);
     }
 }

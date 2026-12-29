@@ -92,8 +92,9 @@ public sealed class MultidimCoverageScanJobTests
         var artifact = "data:application/json;base64," +
             Convert.ToBase64String(Encoding.UTF8.GetBytes(envelope));
 
-        var metadata = MultidimCoverageScanJob.TryMapArtifact(
+        var mapped = MultidimCoverageScanJob.MapArtifact(
             artifact, MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>());
+        var metadata = mapped.Metadata;
 
         metadata.Should().NotBeNull();
         metadata!.Variables.Should().ContainSingle().Which.Name.Should().Be("sst");
@@ -109,8 +110,8 @@ public sealed class MultidimCoverageScanJobTests
         var artifact = "data:application/json;base64," +
             Convert.ToBase64String(Encoding.UTF8.GetBytes(envelope));
 
-        var metadata = MultidimCoverageScanJob.TryMapArtifact(
-            artifact, MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>());
+        var metadata = MultidimCoverageScanJob.MapArtifact(
+            artifact, MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>()).Metadata;
 
         metadata.Should().NotBeNull();
         metadata!.Variables.Should().ContainSingle().Which.Name.Should().Be("sst");
@@ -125,8 +126,8 @@ public sealed class MultidimCoverageScanJobTests
             var envelope = $$"""{"mdiminfo":{{GdalMdimInfoJson}},"info":{{GdalInfoJson}},"yAxisAscending":{{order}}}""";
             var artifact = "data:application/json;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(envelope));
 
-            var metadata = MultidimCoverageScanJob.TryMapArtifact(
-                artifact, MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>());
+            var metadata = MultidimCoverageScanJob.MapArtifact(
+                artifact, MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>()).Metadata;
 
             metadata.Should().NotBeNull();
             metadata!.YAxisAscending.Should().Be(ascending);
@@ -167,8 +168,8 @@ public sealed class MultidimCoverageScanJobTests
             // Remote HDF5 can report CF coordinates while gdalinfo fails.
             var envelope = $$"""{"mdiminfo":{{GdalMdimInfoJson}},"yAxisAscending":{{order}}}""";
             var artifact = "data:application/json;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(envelope));
-            var source = MultidimCoverageScanJob.TryMapArtifact(
-                artifact, MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>());
+            var source = MultidimCoverageScanJob.MapArtifact(
+                artifact, MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>()).Metadata;
             source.Should().NotBeNull();
             source!.Extent.Should().BeNull();
             source.HasYAxisOrientation.Should().BeTrue();
@@ -269,10 +270,10 @@ public sealed class MultidimCoverageScanJobTests
     private static ZarrStoreMetadata DeriveLevelStore(string gdalInfo)
     {
         var envelope = $$"""{"mdiminfo":{{GdalMdimInfoJson}},"info":{{gdalInfo}}}""";
-        var source = MultidimCoverageScanJob.TryMapArtifact(
+        var source = MultidimCoverageScanJob.MapArtifact(
             "data:application/json;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(envelope)),
             MultidimensionalCoverageFormat.NetCdf4,
-            []);
+            []).Metadata;
         var array = new ZarrArrayMetadata(
             "sst", ZarrFormatVersion.V2, "sst", [3, 4, 5], [1, 4, 5], "<f4", "C", null, double.NaN,
             ["level", "latitude", "longitude"]);
@@ -286,35 +287,98 @@ public sealed class MultidimCoverageScanJobTests
     [UnitTest]
     public void TryMapArtifact_RejectsNonDataUriOrWrongType()
     {
-        MultidimCoverageScanJob.TryMapArtifact(
-            null, MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>()).Should().BeNull();
-        MultidimCoverageScanJob.TryMapArtifact(
-            "not-a-data-uri", MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>()).Should().BeNull();
-        MultidimCoverageScanJob.TryMapArtifact(
-            "data:text/plain;base64,QQ==", MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>()).Should().BeNull();
+        MultidimCoverageScanJob.MapArtifact(
+            null, MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>()).Metadata.Should().BeNull();
+        MultidimCoverageScanJob.MapArtifact(
+            "not-a-data-uri", MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>()).Metadata.Should().BeNull();
+        MultidimCoverageScanJob.MapArtifact(
+            "data:text/plain;base64,QQ==", MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>()).Metadata.Should().BeNull();
     }
 
     [UnitTest]
-    public async Task RegisterDerivedZarrAsync_ExistingRegistration_RefreshesMetadataWithoutDuplicateRegister()
+    public void MapArtifact_UnsupportedConvention_ReturnsStableProblemCode()
+    {
+        const string envelope = """{"mdiminfo":{"type":"group","name":"/","attributes":{"Conventions":"UGRID-1.0"},"arrays":{"m":{"datatype":"Float32","dimensions":["/n"],"dimension_size":[2]}}}}""";
+        var artifact = "data:application/json;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(envelope));
+
+        var mapped = MultidimCoverageScanJob.MapArtifact(artifact, MultidimensionalCoverageFormat.NetCdf4, []);
+
+        mapped.Metadata.Should().BeNull();
+        mapped.Problem!.Code.Should().Be(MultidimensionalCoverageProblemCodes.UnsupportedConvention);
+    }
+
+    [UnitTest]
+    public async Task RegisterDerivedZarrAsync_ExistingRegistration_RefreshesMetadataWithoutDuplicateRegisterAndKeepsVersionStable()
     {
         var registration = RegistrationWithMetadata();
         var store = new StubZarrStore([ExistingDerivedZarr(registration)]);
         var reader = BuildConsolidatedZarrReader(registration.Provider);
+        var context = new DerivedZarrRegistrationContext
+        {
+            ZarrStore = store,
+            ZarrMetadataReader = new ZarrMetadataExtractor(),
+            RangeReaders = [reader],
+            Registration = registration,
+            ZarrRootPath = "maui/sst.zarr",
+            SourceMetadata = registration.Metadata,
+            Logger = NullLogger.Instance,
+        };
 
-        await MultidimCoverageScanJob.RegisterDerivedZarrAsync(
-            store,
-            new ZarrMetadataExtractor(),
-            [reader],
-            registration,
-            "maui/sst.zarr",
-            NullLogger.Instance,
-            CancellationToken.None);
+        var first = await MultidimCoverageScanJob.RegisterDerivedZarrAsync(context, CancellationToken.None);
+        var second = await MultidimCoverageScanJob.RegisterDerivedZarrAsync(
+            context with { ExistingDerivedZarr = first.Reference }, CancellationToken.None);
 
         store.RegisterCalls.Should().Be(0);
-        store.Updated.Should().ContainSingle();
-        store.Updated[0].Id.Should().Be(99);
-        store.Updated[0].Metadata.Srid.Should().Be(4326);
-        store.Updated[0].Metadata.YAxisAscending.Should().BeTrue();
+        store.Updated.Should().HaveCount(2);
+        first.Problem.Should().BeNull();
+        first.Reference!.ZarrStoreId.Should().Be(99);
+        second.Reference!.ZarrStoreId.Should().Be(99);
+        second.Reference.Version.Should().Be(first.Reference.Version);
+        second.Reference.RecordedAt.Should().Be(first.Reference.RecordedAt);
+    }
+
+    [UnitTest]
+    public async Task RegisterDerivedZarrAsync_UnsupportedCodec_ReturnsZarrSupportReasonCode()
+    {
+        var registration = RegistrationWithMetadata();
+        var store = new StubZarrStore([ExistingDerivedZarr(registration)]);
+        var reader = BuildUnsupportedCodecZarrReader(registration.Provider);
+
+        var result = await MultidimCoverageScanJob.RegisterDerivedZarrAsync(
+            new DerivedZarrRegistrationContext
+            {
+                ZarrStore = store,
+                ZarrMetadataReader = new ZarrMetadataExtractor(),
+                RangeReaders = [reader],
+                Registration = registration,
+                ZarrRootPath = "maui/sst.zarr",
+                SourceMetadata = registration.Metadata,
+                Logger = NullLogger.Instance,
+            },
+            CancellationToken.None);
+
+        result.Reference.Should().BeNull();
+        result.Problem.Should().NotBeNull();
+        result.Problem!.Code.Should().Be(ZarrSupportMatrix.UnsupportedCodec);
+        result.Problem.ZarrReasonCode.Should().Be(ZarrSupportMatrix.UnsupportedCodec);
+    }
+
+    private static ICloudRangeReader BuildUnsupportedCodecZarrReader(CloudStorageProvider provider)
+    {
+        var bytes = Encoding.UTF8.GetBytes("""
+            {"zarr_consolidated_format":1,"metadata":{
+              ".zgroup":{"zarr_format":2},
+              "sst/.zarray":{"zarr_format":2,"shape":[2,2],"chunks":[2,2],"dtype":"<f4","compressor":{"id":"blosc"},"fill_value":null,"order":"C","filters":null},
+              "sst/.zattrs":{"_ARRAY_DIMENSIONS":["latitude","longitude"]}
+            }}
+            """);
+        var reader = Substitute.For<ICloudRangeReader>();
+        reader.Provider.Returns(provider);
+        reader.GetObjectSizeAsync(Arg.Any<string>(), "maui/sst.zarr/.zmetadata", Arg.Any<CancellationToken>())
+            .Returns((long)bytes.Length);
+        reader.ReadRangeAsync(Arg.Any<string>(), "maui/sst.zarr/.zmetadata", Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => bytes.AsSpan((int)call.ArgAt<long>(2), Math.Min(call.ArgAt<int>(3), bytes.Length - (int)call.ArgAt<long>(2))).ToArray());
+        return reader;
     }
 
     private static MultidimensionalCoverageRegistration RegistrationWithMetadata()

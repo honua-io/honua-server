@@ -29,7 +29,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private readonly record struct ManagedSnapshotReadContext(
         ManagedSnapshotOrdinals Ordinals,
-        FeatureAttributeReadContext AttributesReader);
+        FeatureAttributeReadContext AttributesReader,
+        string[]? NumericDecimalFields = null);
 
     private string BuildReadStateProjection(FeatureSelectProjection projection)
         => projection == FeatureSelectProjection.ManagedSnapshot
@@ -50,7 +51,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return null;
         }
 
-        var row = ReadManagedSnapshotFeature(reader, new ManagedSnapshotReadContext(ResolveSnapshotOrdinals(reader), FeatureAttributeReadContext.ExactNumbers));
+        var row = ReadManagedSnapshotFeature(
+            reader,
+            new ManagedSnapshotReadContext(
+                ResolveSnapshotOrdinals(reader),
+                FeatureAttributeReadContext.ExactNumbers,
+                query.ReadDecimalsAsNumbers ? _decimalFields : null));
         ReportOmittedGeometries(row.GeometryOmitted ? 1 : 0, query);
         return row.Feature;
     }
@@ -67,24 +73,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var probe = ShouldProbeSnapshotPage(query);
         var sql = BuildFeatureSelectCore(query, (FeatureSelectProjection.ManagedSnapshot, probe), comparison: null);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var items = ImmutableArray.CreateBuilder<Feature>();
-        var omittedGeometryCount = 0L;
-        await using (var command = CreateReadCommand(connection, sql))
-        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
-        {
-            var snapshotContext = new ManagedSnapshotReadContext(ResolveSnapshotOrdinals(reader), new FeatureAttributeReadContext(_jsonFields));
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                var row = ReadManagedSnapshotFeature(reader, snapshotContext);
-                if (row.GeometryOmitted && (!probe || items.Count < query.Limit!.Value))
-                {
-                    omittedGeometryCount++;
-                }
-
-                items.Add(row.Feature);
-            }
-        }
-
+        var (items, omittedGeometryCount) = await ReadManagedSnapshotRowsAsync(
+            connection,
+            new ManagedSnapshotReadPlan { Query = query, Sql = sql, Probe = probe },
+            cancellationToken).ConfigureAwait(false);
         ReportOmittedGeometries(omittedGeometryCount, query);
 
         var hasMore = probe && items.Count > query.Limit!.Value;
@@ -98,6 +90,40 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             new ManagedSnapshotPage { Query = query, Items = items.ToImmutable(), HasMore = hasMore },
             cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private readonly record struct ManagedSnapshotReadPlan
+    {
+        public required FeatureQuery Query { get; init; }
+        public required SqlBuilder Sql { get; init; }
+        public required bool Probe { get; init; }
+    }
+
+    private async Task<(ImmutableArray<Feature>.Builder Items, long OmittedGeometryCount)> ReadManagedSnapshotRowsAsync(
+        NpgsqlConnectionLease connection,
+        ManagedSnapshotReadPlan plan,
+        CancellationToken cancellationToken)
+    {
+        var items = ImmutableArray.CreateBuilder<Feature>();
+        var omittedGeometryCount = 0L;
+        await using var command = CreateReadCommand(connection, plan.Sql);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var snapshotContext = new ManagedSnapshotReadContext(
+            ResolveSnapshotOrdinals(reader),
+            new FeatureAttributeReadContext(_jsonFields),
+            plan.Query.ReadDecimalsAsNumbers ? _decimalFields : null);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var row = ReadManagedSnapshotFeature(reader, snapshotContext);
+            if (row.GeometryOmitted && (!plan.Probe || items.Count < plan.Query.Limit!.Value))
+            {
+                omittedGeometryCount++;
+            }
+
+            items.Add(row.Feature);
+        }
+
+        return (items, omittedGeometryCount);
     }
 
     private readonly record struct ManagedSnapshotPage
@@ -147,7 +173,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         // The displayed schema projection can add nulls or hide stored fields. Only
         // the original row from this same authorized snapshot can match the writer.
-        var visibleRow = ReadFeatureRow(reader, new MappedFeatureRowContext { AttributesReader = context.AttributesReader });
+        var visibleRow = ReadFeatureRow(
+            reader,
+            new MappedFeatureRowContext
+            {
+                AttributesReader = context.AttributesReader,
+                NumericDecimalFields = context.NumericDecimalFields
+            });
         var visible = visibleRow.Feature;
         var attributes = _dictionaryPool.Get();
         try

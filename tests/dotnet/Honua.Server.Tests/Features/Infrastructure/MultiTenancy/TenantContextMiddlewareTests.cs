@@ -14,9 +14,13 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 
 namespace Honua.Server.Tests.Features.Infrastructure.MultiTenancy;
 
@@ -198,6 +202,131 @@ public class TenantContextMiddlewareTests
         Assert.Null(CanonicalSecurityActor.FindStampedValue(
             principal,
             CanonicalSecurityActor.EffectiveTenantClaim));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /tenant")]
+    public async Task HeaderOverride_MultiValuedHeader_ReturnsBadRequestInsteadOfFallingBack()
+    {
+        var principal = AuthenticatedPrincipal(
+            claims: ("tid", "tenant-home"),
+            roles: ["multi_tenant_admin"]);
+
+        var client = await CreateAppAsync(principal: principal);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/tenant");
+        request.Headers.Add(TenantContextOptions.TenantHeaderName, "tenant-a");
+        request.Headers.Add(TenantContextOptions.TenantHeaderName, "tenant-b");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("invalid_tenant_header", document.RootElement.GetProperty("code").GetString());
+    }
+
+    [IntegrationTheory]
+    [InlineData("tenant-a,tenant-b")]
+    [InlineData("tenant/escape")]
+    [InlineData("   ")]
+    [InlineData("0123456789abcdefg")]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /tenant")]
+    public async Task HeaderOverride_InvalidOrOversizedHeader_ReturnsBadRequestInsteadOfFallingBack(string invalidHeader)
+    {
+        var principal = AuthenticatedPrincipal(
+            claims: ("tid", "tenant-home"),
+            roles: ["multi_tenant_admin"]);
+
+        var client = await CreateAppAsync(principal, options => options.MaxTenantIdLength = 16);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/tenant");
+        request.Headers.TryAddWithoutValidation(TenantContextOptions.TenantHeaderName, invalidHeader);
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("invalid_tenant_header", document.RootElement.GetProperty("code").GetString());
+    }
+
+    [UnitTest]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /tenant")]
+    public async Task HeaderOverride_EmptyHeaderValue_ReturnsBadRequestInsteadOfFallingBack()
+    {
+        await using var services = new ServiceCollection()
+            .AddLogging()
+            .AddScoped<RequestTenantContext>()
+            .AddScoped<ITenantContext>(sp => sp.GetRequiredService<RequestTenantContext>())
+            .BuildServiceProvider();
+        using var scope = services.CreateScope();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        context.Response.Body = new MemoryStream();
+        context.Request.Path = "/tenant";
+        context.User = AuthenticatedPrincipal(
+            claims: ("tid", "tenant-home"),
+            roles: ["multi_tenant_admin"]);
+        // TestServer/HeaderDictionary.set_Item drops empty StringValues, so inject the raw
+        // empty header dictionary directly to match an explicit `X-Honua-Tenant:` wire header.
+        context.Features.Get<IHttpRequestFeature>()!.Headers = new HeaderDictionary(
+            new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+            {
+                [TenantContextOptions.TenantHeaderName] = new StringValues(""),
+            });
+        var nextCalled = false;
+        var middleware = new TenantContextMiddleware(
+            _ =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            },
+            Options.Create(new TenantContextOptions { Enabled = true, MaxTenantIdLength = 16 }),
+            NullLogger<TenantContextMiddleware>.Instance);
+
+        await middleware.InvokeAsync(context);
+
+        Assert.False(nextCalled);
+        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+        context.Response.Body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(context.Response.Body);
+        Assert.Equal("invalid_tenant_header", document.RootElement.GetProperty("code").GetString());
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /tenant")]
+    public async Task BearerHeaderOverride_MultiValuedOrInvalidHeaderWithoutMultiTenantRole_FailsClosedWithForbidden()
+    {
+        var principal = AuthenticatedPrincipal(
+            claims:
+            [
+                ("tid", "tenant-home"),
+                ("iss", "https://issuer-a.example"),
+            ],
+            roles: ["user"],
+            authenticationType: "Bearer");
+        var client = await CreateAppAsync(principal);
+
+        using var duplicateRequest = new HttpRequestMessage(HttpMethod.Get, "/tenant");
+        duplicateRequest.Headers.Add(TenantContextOptions.TenantHeaderName, "tenant-a");
+        duplicateRequest.Headers.Add(TenantContextOptions.TenantHeaderName, "tenant-b");
+        var duplicateResponse = await client.SendAsync(duplicateRequest);
+
+        Assert.Equal(HttpStatusCode.Forbidden, duplicateResponse.StatusCode);
+        using (var doc = JsonDocument.Parse(await duplicateResponse.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("permission_denied", doc.RootElement.GetProperty("code").GetString());
+        }
+
+        using var invalidRequest = new HttpRequestMessage(HttpMethod.Get, "/tenant");
+        invalidRequest.Headers.TryAddWithoutValidation(TenantContextOptions.TenantHeaderName, "tenant/bad");
+        var invalidResponse = await client.SendAsync(invalidRequest);
+
+        Assert.Equal(HttpStatusCode.Forbidden, invalidResponse.StatusCode);
+        using (var doc = JsonDocument.Parse(await invalidResponse.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("permission_denied", doc.RootElement.GetProperty("code").GetString());
+        }
     }
 
     [IntegrationTest]

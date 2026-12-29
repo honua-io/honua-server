@@ -551,6 +551,23 @@ public sealed class GdalMultidimCoverageExecutorTests
 
         result.Status.Should().Be(ExecutionJobStatus.Failed);
         result.ErrorMessage.Should().Contain("gdalmdiminfo exited with code 1");
+        result.ErrorCode.Should().Be(Honua.Core.Features.Raster.Multidimensional.Domain.MultidimensionalCoverageProblemCodes.ScanUnrecognizedFormat);
+        result.IsRetryable.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task Execute_InvalidInput_StampsStableProblemCode()
+    {
+        var runner = new FakeGdalCommandRunner((_, _, _) => new GdalCommandResult { ExitCode = 0 });
+        var executor = NewExecutor(runner, out _);
+        var job = GdalJobFactory.Job(
+            GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
+            ("provider", "AwsS3"), ("bucket", "not-allowlisted"), ("objectKey", "k.nc"));
+
+        var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.ErrorCode.Should().Be(Honua.Core.Features.Raster.Multidimensional.Domain.MultidimensionalCoverageProblemCodes.ScanInvalidInput);
     }
 
     [UnitTest]
@@ -667,5 +684,85 @@ public sealed class GdalMultidimCoverageExecutorTests
         ok.Should().BeFalse();
         error.Should().Contain("invalid or unsupported storage location");
         error.Should().NotContain("secret-local-bucket");
+    }
+
+    private const string Gdal38MdimJson = """
+        {
+          "type": "group",
+          "name": "/",
+          "dimensions": [
+            {
+              "name": "latitude",
+              "full_name": "/latitude",
+              "size": 4,
+              "type": "HORIZONTAL_Y",
+              "indexing_variable": {
+                "latitude": {
+                  "datatype": "Float64",
+                  "attributes": { "standard_name": "latitude", "axis": "Y" }
+                }
+              }
+            }
+          ],
+          "arrays": {
+            "sst": { "datatype": "Float32", "dimensions": ["/latitude"], "dimension_size": [4] }
+          }
+        }
+        """;
+
+    [UnitTest]
+    public async Task Execute_Gdal38MdimInfoWithoutIndexingVariableFullName_DetectsAscendingYAxis()
+    {
+        const string latitudeDetailJson = """{"type":"array","name":"latitude","values":[37.7,"[...]",37.85]}""";
+        var runner = new FakeGdalCommandRunner((tool, args, _) => tool switch
+        {
+            "gdalmdiminfo" when args.Contains("-array") => new GdalCommandResult { ExitCode = 0, StandardOutput = latitudeDetailJson },
+            "gdalmdiminfo" => new GdalCommandResult { ExitCode = 0, StandardOutput = Gdal38MdimJson },
+            _ => new GdalCommandResult { ExitCode = 0, StandardOutput = "{}" },
+        });
+        var executor = NewExecutor(runner, out _);
+        var job = GdalJobFactory.Job(
+            GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
+            ("provider", "AwsS3"), ("bucket", "honua-cubes"), ("objectKey", "maui/sst.nc"));
+        var context = new RecordingJobExecutionContext(job.OperationId);
+
+        var result = await executor.ExecuteAsync(job, context, default);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        runner.Invocations.Should().Contain(i =>
+            i.Tool == "gdalmdiminfo" && i.Arguments.Contains("-array") && i.Arguments.Contains("/latitude"));
+        DecodeDataUriJson(context.Artifacts.Should().ContainSingle().Subject)
+            .Should().Contain("\"yAxisAscending\":true");
+    }
+
+    [UnitTest]
+    public async Task Execute_Gdal38MdimTranslateWithoutOverwriteFlag_RetriesWithoutOverwrite()
+    {
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
+        {
+            if (tool == "gdalmdimtranslate" && args.Contains("--overwrite"))
+            {
+                return new GdalCommandResult { ExitCode = 1, StandardError = "ERROR 6: Unknown option name '--overwrite'" };
+            }
+
+            return new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson };
+        });
+        var executor = NewExecutor(runner, out _);
+        var job = GdalJobFactory.Job(
+            GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
+            ("provider", "AwsS3"), ("bucket", "honua-cubes"), ("objectKey", "maui/sst.nc"));
+        var context = new RecordingJobExecutionContext(job.OperationId);
+
+        var result = await executor.ExecuteAsync(job, context, default);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        var translates = runner.Invocations.Where(i => i.Tool == "gdalmdimtranslate").ToArray();
+        translates.Should().HaveCount(2);
+        translates[0].Arguments.Should().Contain("--overwrite");
+        translates[1].Arguments.Should().NotContain("--overwrite");
+        translates[1].Arguments.Should().ContainInOrder(
+            "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", "/vsis3/honua-cubes/maui/sst.nc", "/vsis3/honua-cubes/maui/sst.zarr");
+        DecodeDataUriJson(context.Artifacts.Should().ContainSingle().Subject)
+            .Should().Contain("\"rootPath\":\"maui/sst.zarr\"");
     }
 }

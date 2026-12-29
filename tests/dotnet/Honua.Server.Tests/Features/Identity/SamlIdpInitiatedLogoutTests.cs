@@ -4,6 +4,7 @@
 using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Identity.Saml;
 using Honua.TestKit;
@@ -69,19 +70,21 @@ public sealed class SamlIdpInitiatedLogoutTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /saml/slo")]
-    public async Task Slo_NamingNoSessionWithoutTheSessionCookie_ReportsPartialLogout()
+    public async Task Slo_NamingNoSessionWithoutTheSessionCookie_RevokesPrincipalAndReportsSuccess()
     {
         var sessionId = await SignInAsync();
+        var otherSessionId = await SeedIndexedSessionAsync("other-subject@example.com");
+        Assert.True(await IsSessionAuthenticatedAsync(sessionId));
+        Assert.True(await IsSessionAuthenticatedAsync(otherSessionId));
 
         var (status, body) = await PostLogoutWithoutCookieAsync(
             SamlTestAssertions.CreateSignedLogoutRequestWithoutSessionIndex(_certificate, NameId));
 
         Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Contains("urn:oasis:names:tc:SAML:2.0:status:PartialLogout", body, StringComparison.Ordinal);
-        Assert.DoesNotContain("urn:oasis:names:tc:SAML:2.0:status:Success", body, StringComparison.Ordinal);
-        await using var scope = _fixture.Services.CreateAsyncScope();
-        var sessionStore = scope.ServiceProvider.GetRequiredService<AdminAuthSessionStore>();
-        Assert.NotNull(await sessionStore.GetAuthenticatedSessionAsync(sessionId, CancellationToken.None));
+        Assert.Contains("urn:oasis:names:tc:SAML:2.0:status:Success", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("urn:oasis:names:tc:SAML:2.0:status:PartialLogout", body, StringComparison.Ordinal);
+        Assert.False(await IsSessionAuthenticatedAsync(sessionId));
+        Assert.True(await IsSessionAuthenticatedAsync(otherSessionId));
     }
 
     [IntegrationTest]
@@ -121,7 +124,10 @@ public sealed class SamlIdpInitiatedLogoutTests : IAsyncLifetime
             "saml",
             "opaque-token",
             idToken: null,
-            [new AdminAuthSessionClaim { Type = ClaimTypes.NameIdentifier, Value = "seeded-user" }],
+            [
+                new AdminAuthSessionClaim { Type = ClaimTypes.NameIdentifier, Value = nameId },
+                new AdminAuthSessionClaim { Type = "iss", Value = "saml:" + SamlTestAssertions.Issuer },
+            ],
             expiresAt,
             CancellationToken.None);
         var reference = new SamlSessionReference(nameId, SamlTestAssertions.SessionIndex);
@@ -141,6 +147,14 @@ public sealed class SamlIdpInitiatedLogoutTests : IAsyncLifetime
             response.Headers.GetValues("Set-Cookie"),
             c => c.StartsWith(AdminAuthSessionStore.AuthSessionCookieName + "=", StringComparison.Ordinal));
         return cookie.Split(';', 2)[0].Split('=', 2)[1];
+    }
+
+    private async Task<bool> IsSessionAuthenticatedAsync(string sessionId)
+    {
+        using var client = _fixture.CreateClient(
+            c => c.DefaultRequestHeaders.Add("Cookie", $"{AdminAuthSessionStore.AuthSessionCookieName}={sessionId}"));
+        using var body = JsonDocument.Parse(await client.GetStringAsync("/api/v1/admin/auth/session"));
+        return body.RootElement.GetProperty("isAuthenticated").GetBoolean();
     }
 
     private async Task<(HttpStatusCode Status, string Body)> PostLogoutWithoutCookieAsync(string samlRequest)

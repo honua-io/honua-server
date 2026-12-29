@@ -20,7 +20,9 @@ internal static class AdminOperationAuditNames
         ["admin.import.upload"] = ImportAuditRecord.Started,
         ["admin.import.upload-url"] = ImportAuditRecord.Started,
         ["admin.import.upload-object"] = ImportAuditRecord.Started,
+        ["admin.import.raster.staged"] = ImportAuditRecord.Started,
         ["admin.import.jobs.cancel"] = ImportAuditRecord.Cancelled,
+        ["admin.import.raster.jobs.cancel"] = ImportAuditRecord.Cancelled,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     // A row named in user terms records the request itself (import.started), so a handler's own rows do not replace it.

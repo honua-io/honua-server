@@ -64,6 +64,7 @@ internal sealed class GlobalExceptionMiddleware(
 
         if (ex is CapabilityUnavailableException capabilityException)
         {
+            ServerErrorLog.RecordExceptionTelemetry(context, ex, StatusCodes.Status503ServiceUnavailable);
             LogUnhandledError(context, ex);
             await ProblemDetailsHelpers.CreateCapabilityUnavailableProblem(
                     context,
@@ -80,6 +81,7 @@ internal sealed class GlobalExceptionMiddleware(
         // Map before logging so the logging tier follows the status actually returned:
         // a 5xx response is logged as an unhandled error regardless of the exception type name.
         var errorResponse = StandardErrorResponse.FromException(ex, _includeDebugDetails);
+        ServerErrorLog.RecordExceptionTelemetry(context, ex, errorResponse.StatusCode);
         LogMappedException(context, ex, errorResponse.StatusCode);
         await WriteStandardErrorResponseAsync(context, ex, errorResponse);
     }

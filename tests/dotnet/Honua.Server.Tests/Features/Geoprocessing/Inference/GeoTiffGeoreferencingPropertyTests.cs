@@ -20,6 +20,17 @@ public sealed class GeoTiffGeoreferencingPropertyTests
     private const int FastStructuredCases = 256;
     private const int MaximumGeneratedBytes = 4096;
 
+    [UnitTheory]
+    [InlineData(0xFFFFFFFEu)]
+    [InlineData(0xFFFFFFFFu)]
+    public void TryRead_ClassicTiffWithWrappingIfdOffset_ReturnsFalse(uint ifdOffset)
+    {
+        byte[] bytes = [0x49, 0x49, 0x2A, 0x00, 0, 0, 0, 0];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), ifdOffset);
+
+        GeoTiffGeoreferencing.TryRead(bytes, out _).Should().BeFalse();
+    }
+
     [Property(
         MaxTest = FastRandomCases,
         EndSize = 1024,

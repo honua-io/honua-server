@@ -146,7 +146,7 @@ test('SDK and packaging timeouts are capped to remaining overall budget',async t
 });
 test('publish expiration after packaging does not upload or become a fatal contract failure',async t=>{
  const f=await fixture(t);let now=0;f.deps.now=()=>now;
- f.deps.runner=async(...args)=>{const result=await f.runner(...args);if(args[0]!=='git')now=600000;return result;};
+ f.deps.runner=async(...args)=>{const result=await f.runner(...args);if(args[0]!=='git')now=1200000;return result;};
  f.artifact.uploadArtifact=async()=>{throw Error('must not upload after deadline');};
  const r=await run({...f.opts,mode:'publish'},f.deps);
  assert.equal((await receipt(r)).projects[0].reason,'transport-budget-exhausted');await cleaned(f.root);
@@ -187,7 +187,7 @@ test('publication gives Server.Tests the budget first; remaining order and consu
    await writeFile(path.join(temp,`server-test-binaries-${suffix}.manifest.json`),JSON.stringify({archive_sha256:'b'.repeat(64)}));
    await writeFile(path.join(temp,`server-test-binaries-${suffix}.tar.gz`),'payload');return {stdout:''};
  };
- f.artifact.uploadArtifact=async name=>{published.push(name);now=600000;return {id:42};};
+ f.artifact.uploadArtifact=async name=>{published.push(name);now=1200000;return {id:42};};
  const result=await run({...f.opts,mode:'publish'},f.deps);
  assert.deepEqual(built,[server]);assert.deepEqual(published,['managed-tests-2-server']);
  assert.deepEqual((await receipt(result)).projects.map(p=>[p.project,p.status,p.reason]),[
@@ -435,7 +435,7 @@ for(const failure of ['upload','package-size','deadline'])test(`requireRestore r
  if(failure==='upload')f.artifact.uploadArtifact=async()=>{throw Error('HTTP 503 Service Unavailable');};
  f.deps.runner=async(...args)=>{
    if(args[0]!=='git'&&failure==='package-size')throw Object.assign(Error('bound'),{stderr:'Staged payload 999999999 bytes exceeds 805306368.'});
-   const result=await f.runner(...args);if(failure==='deadline')now=600000;return result;
+   const result=await f.runner(...args);if(failure==='deadline')now=1200000;return result;
  };
  const optional=await run({...f.opts,mode:'publish'},f.deps);assert.deepEqual(optional.failures,[]);
  now=0;

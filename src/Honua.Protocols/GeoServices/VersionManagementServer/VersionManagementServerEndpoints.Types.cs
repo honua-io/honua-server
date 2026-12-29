@@ -155,7 +155,7 @@ public static partial class VersionManagementServerEndpoints
         (string VersionName, IVersionManager VersionManager) target,
         CancellationToken cancellationToken)
     {
-        var callerName = scope.Context.User?.Identity?.Name;
+        var callerName = VersionSessionOwner.ResolveCallerOwner(scope.Context);
         var isAdmin = ServiceDataEditorAuthorization.IsAdminPrincipal(scope.Context);
         var versions = await target.VersionManager.ListAsync(cancellationToken).ConfigureAwait(false);
         var matches = versions.Where(version =>
@@ -212,7 +212,7 @@ public static partial class VersionManagementServerEndpoints
         }
 
         if (jobVersion.Access is VersionAccess.Private or VersionAccess.Protected
-            && !VersionAccessPolicy.CanManageVersion(jobVersion, route.Context.User?.Identity?.Name,
+            && !VersionAccessPolicy.CanManageVersion(jobVersion, VersionSessionOwner.ResolveCallerOwner(route.Context),
                 ServiceDataEditorAuthorization.IsAdminPrincipal(route.Context)))
         {
             return StandardErrorHelpers.CreateForbidden(route.Context, AccessPolicyHelpers.AccessForbiddenMessage);

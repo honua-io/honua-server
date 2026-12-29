@@ -52,6 +52,7 @@ public sealed class AnonymousPressureAdmissionTests
     [InlineData("POST", "/rest/services/Utilities/Geometry/GeometryServer/buffer")]
     [InlineData("POST", "/ogc/features/collections/test/aggregate")]
     [InlineData("POST", "/ogc/features/query")]
+    [InlineData("POST", "/api/v1/routing/route")]
     [InlineData("POST", "/api/v1/routing/travel-time-areas")]
     [InlineData("POST", "/ogc/features/collections/test/spatial-join")]
     [InlineData("POST", "/ogc/features/collections/test/buffer-aggregate")]

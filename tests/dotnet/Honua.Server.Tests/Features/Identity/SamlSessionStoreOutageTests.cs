@@ -48,6 +48,29 @@ public sealed class SamlSessionStoreOutageTests
         Assert.NotNull(await sessionStore.GetAuthenticatedSessionAsync(sessionId, CancellationToken.None));
     }
 
+    [UnitTest]
+    public async Task SamlAssertionReplayCache_WhenReplayStoreThrows_LogsErrorAndFailsClosed()
+    {
+        var replays = Substitute.For<ITokenReplayStore>();
+        replays.TryRegister(Arg.Any<TokenReplayRegistrationRequest>())
+            .Returns(_ => throw new IOException("store down"));
+        replays.TryRegisterAsync(Arg.Any<TokenReplayRegistrationRequest>(), Arg.Any<CancellationToken>())
+            .Returns<TokenReplayRegistrationOutcome>(_ => throw new IOException("store down"));
+        replays.TryRebindAsync(Arg.Any<TokenReplayRebinding>(), Arg.Any<CancellationToken>())
+            .Returns<bool>(_ => throw new IOException("store down"));
+        var logger = new Honua.Server.Tests.Infrastructure.MockLogger<SamlAssertionReplayCache>();
+        var cache = new SamlAssertionReplayCache(replays, logger);
+        var claim = new SamlReplayClaim("secret-assertion-id", "owner", DateTimeOffset.UtcNow.AddMinutes(5));
+
+        Assert.False(cache.TryRemember("secret-assertion-id", DateTimeOffset.UtcNow.AddMinutes(5)));
+        Assert.False(await cache.TryClaimAsync(claim, CancellationToken.None));
+        Assert.False(await cache.TryFinalizeAsync(claim, CancellationToken.None));
+        Assert.Equal(3, logger.LogCalls.Count(call =>
+            call.LogLevel == Microsoft.Extensions.Logging.LogLevel.Error
+            && call.EventId.Id == 4625
+            && !call.Message.Contains("secret-assertion-id", StringComparison.Ordinal)));
+    }
+
     [IntegrationTest]
     [Endpoint("POST /saml/acs")]
     public async Task Acs_WhenTheSessionIndexCannotBeRecorded_IssuesNoSession()

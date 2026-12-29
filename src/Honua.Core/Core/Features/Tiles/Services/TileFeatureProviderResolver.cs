@@ -157,8 +157,7 @@ public sealed class TileFeatureProviderResolver(FeatureProviderQueryRouter? prov
     }
 
     private static bool IsSourceBacked(MetadataV2StorageBinding binding)
-        => bool.TryParse(binding.ReadStringOption(FeatureStorageMapping.SourceBackedOption), out var sourceBacked)
-           && sourceBacked;
+        => binding.ReadBoolOption(FeatureStorageMapping.SourceBackedOption) == true;
 
     private FeatureProviderQueryRouter RequireRouter()
     {

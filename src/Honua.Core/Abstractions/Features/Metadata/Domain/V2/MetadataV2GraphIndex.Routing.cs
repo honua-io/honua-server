@@ -128,6 +128,11 @@ public sealed partial class MetadataV2GraphIndex
             return RoutabilityResult.Routable(null);
         }
 
+        if (!IsBindingOwnedBy(binding, resource, publication.ResourceId))
+        {
+            return RoutabilityResult.NotRoutable;
+        }
+
         MetadataV2Connection? connection = null;
         if (!string.IsNullOrEmpty(binding.ConnectionId))
         {
@@ -138,6 +143,12 @@ public sealed partial class MetadataV2GraphIndex
             ? RoutabilityResult.Routable(binding)
             : RoutabilityResult.NotRoutable;
     }
+
+    private static bool IsBindingOwnedBy(
+        MetadataV2StorageBinding binding,
+        MetadataV2Object? resource,
+        string publicationResourceId)
+        => string.Equals(binding.ResourceId, resource?.Metadata.Id ?? publicationResourceId, StringComparison.Ordinal);
 
     private static MetadataV2StorageBinding? ResolveBinding(
         MetadataV2Layer publication,
@@ -163,7 +174,7 @@ public sealed partial class MetadataV2GraphIndex
 
         return context.StorageBindingsByResourceMap.TryGetValue(resource.Metadata.Id, out var bindings) &&
             !bindings.IsEmpty
-            ? bindings[0]
+            ? bindings.FirstOrDefault(binding => IsBindingOwnedBy(binding, resource, publication.ResourceId))
             : null;
     }
 }

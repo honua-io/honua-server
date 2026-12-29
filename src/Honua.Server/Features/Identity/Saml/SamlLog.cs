@@ -25,4 +25,9 @@ internal static partial class SamlLog
     [LoggerMessage(EventId = 4624, Level = LogLevel.Warning,
         Message = "SAML single-logout ended the session, but its request could not be marked used.")]
     public static partial void SingleLogoutNotMarkedUsed(ILogger logger);
+
+    [LoggerMessage(EventId = 4625, Level = LogLevel.Error,
+        Message = "SAML replay store failed during {Operation} for key prefix '{KeyPrefix}'; rejecting assertion or request fail-closed.")]
+    public static partial void ReplayStoreUnavailable(
+        ILogger logger, string operation, string keyPrefix, Exception exception);
 }

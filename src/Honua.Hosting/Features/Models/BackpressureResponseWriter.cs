@@ -380,7 +380,7 @@ internal static class BackpressureResponseWriter
         }
     }
 
-    private static bool IsJsonArray(ReadOnlySpan<byte> payload)
+    internal static bool IsJsonArray(ReadOnlySpan<byte> payload)
     {
         var index = 0;
         while (index < payload.Length && char.IsWhiteSpace((char)payload[index]))

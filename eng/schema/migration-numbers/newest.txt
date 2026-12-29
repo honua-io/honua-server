@@ -1,1 +1,1 @@
-src/Honua.Server/Migrations/303_SkipLegacyTopologyTriggerViaSessionGuc.sql
+src/Honua.Server/Migrations/305_EnablePgTrgmExtension.sql

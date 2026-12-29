@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Domain;
 
@@ -63,12 +64,23 @@ public static class GeoprocessingOutputObjectKeys
     public static string Build(string keyPrefix, string jobId, int attemptNumber, string outputName, string fileName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(keyPrefix);
-        ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
+        ValidateSegment(jobId, nameof(jobId));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(attemptNumber, 0);
-        ArgumentException.ThrowIfNullOrWhiteSpace(outputName);
-        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+        ValidateSegment(outputName, nameof(outputName));
+        ValidateSegment(fileName, nameof(fileName));
 
         return $"{keyPrefix.TrimEnd('/')}/{jobId}/a{attemptNumber}/{outputName}/{fileName}";
+    }
+
+    private static void ValidateSegment(string value, string paramName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value, paramName);
+        if (value.Contains('/', StringComparison.Ordinal)
+            || value.Contains('\\', StringComparison.Ordinal)
+            || value.Contains("..", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Object key segment must not contain path separators or traversal tokens.", paramName);
+        }
     }
 
     public static bool TryParse(
@@ -100,7 +112,7 @@ public static class GeoprocessingOutputObjectKeys
         var attemptSegment = segments[1];
         if (attemptSegment.Length < 2
             || attemptSegment[0] != 'a'
-            || !int.TryParse(attemptSegment.AsSpan(1), out var attempt)
+            || !int.TryParse(attemptSegment.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var attempt)
             || attempt <= 0
             || string.IsNullOrWhiteSpace(segments[0]))
         {

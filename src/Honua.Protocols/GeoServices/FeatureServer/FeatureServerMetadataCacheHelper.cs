@@ -23,6 +23,7 @@ internal sealed class ServiceMetadataCacheKeyInput
     internal required bool VersionManagementEnabled { get; init; }
     internal required bool OfflineSyncEnabled { get; init; }
     internal required string VersionManagementServerUrl { get; init; }
+    internal string? SpatialReferenceUnits { get; init; }
 }
 
 internal sealed class LayerMetadataCacheKeyInput
@@ -37,6 +38,8 @@ internal sealed class LayerMetadataCacheKeyInput
     internal required bool SupportsAttachmentUploads { get; init; }
     internal required bool BranchVersioningEnabled { get; init; }
     internal required bool OfflineSyncEnabled { get; init; }
+    internal bool SupportsTopFeaturesQuery { get; init; } = true;
+    internal bool ReturnDomainNames { get; init; }
     internal required IReadOnlyList<MetadataV2Relationship> VisibleRelationships { get; init; }
 }
 
@@ -59,7 +62,8 @@ internal static class FeatureServerMetadataCacheHelper
                 .Append('|').Append(input.Limits.MaxRecordCount)
                 .Append('|').Append(input.Limits.DefaultRecordCount)
                 .Append('|').Append(flags.ToString(CultureInfo.InvariantCulture))
-                .Append('|').Append(input.VersionManagementServerUrl);
+                .Append('|').Append(input.VersionManagementServerUrl)
+                .Append('|').Append(input.SpatialReferenceUnits ?? string.Empty);
 
             foreach (var (publication, resource) in input.Publications)
             {
@@ -88,7 +92,9 @@ internal static class FeatureServerMetadataCacheHelper
                 | (input.SupportsAttachmentUploads ? 2 : 0)
                 | (input.BranchVersioningEnabled ? 4 : 0)
                 | (input.OfflineSyncEnabled ? 16 : 0)
-                | (input.WritableSources?.Contains(input.Publication.Metadata.Id) == true ? 32 : 0);
+                | (input.WritableSources?.Contains(input.Publication.Metadata.Id) == true ? 32 : 0)
+                | (input.SupportsTopFeaturesQuery ? 64 : 0)
+                | (input.ReturnDomainNames ? 128 : 0);
 
             sb.Append("fs-layer|").Append(input.Snapshot.Etag)
                 .Append('|').Append(input.Service.Metadata.Id)

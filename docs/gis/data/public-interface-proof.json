@@ -971,6 +971,51 @@
       ]
     },
     {
+      "surfaceId": "public-catalog-api",
+      "displayName": "Public catalog API for services, layers, and folders",
+      "surfaceKind": "http-route-family",
+      "protocol": "Admin API + HTTP",
+      "canonicalIdentifier": "/api/v1/catalog/**",
+      "parentSurfaceId": "console-open-data-dcat-stac",
+      "endpointPrefixes": [
+        "/api/v1/catalog"
+      ],
+      "endpointExactMatches": [
+        "/api/v1/catalog",
+        "/api/v1/catalog/services/{serviceId}"
+      ],
+      "endpointContains": [],
+      "operationKeys": [],
+      "proofs": [
+        {
+          "proofClass": "route-coverage",
+          "proofMechanism": "EndpointRegistry coverage plus public catalog integration tests covering unified search, leak-free facets, bbox/time filtering, pagination, service detail protocol links, and hidden-from-catalog enforcement",
+          "executionLane": "ci:test-all+architecture",
+          "evidenceLocations": [
+            "src/Honua.Server/EndpointRegistry.Console.cs",
+            "tests/dotnet/Honua.Server.Tests/Features/Catalog/PublicCatalogEndpointsTests.cs",
+            "tests/dotnet/Honua.Server.Tests/Features/Catalog/AdvertisedCatalogVisibilityTests.cs"
+          ],
+          "ownerRepo": "honua-server",
+          "status": "implemented",
+          "linkedTicket": "#7091"
+        },
+        {
+          "proofClass": "scenario-depth",
+          "proofMechanism": "Integration and unit tests cover anonymous, signed-in, and restricted caller access isolation including facet counts, per-layer disabled protocols, capability-manifest protocol gating, PublicCatalogEnabled runtime toggle, and advertised=false exclusion across catalog, OGC API Records, and protocol capabilities",
+          "executionLane": "ci:test-all",
+          "evidenceLocations": [
+            "tests/dotnet/Honua.Server.Tests/Features/Catalog/PublicCatalogEndpointsTests.cs",
+            "tests/dotnet/Honua.Server.Tests/Features/Catalog/AdvertisedCatalogVisibilityTests.cs",
+            "tests/dotnet/Honua.Core.Tests/Features/Metadata/PublicCatalogQueryServiceTests.cs"
+          ],
+          "ownerRepo": "honua-server",
+          "status": "implemented",
+          "linkedTicket": "#7091"
+        }
+      ]
+    },
+    {
       "surfaceId": "console-open-data-dcat-stac",
       "displayName": "Console open-data DCAT and STAC publication API",
       "surfaceKind": "http-route-family",
@@ -3240,9 +3285,9 @@
         {
           "proofClass": "scenario-depth",
           "proofMechanism": "Drive-time areas over the pgRouting fixture road network contain the vertices reachable within each time or distance limit and exclude the unreachable ones.",
-          "executionLane": "nightly:routing-nightly",
+          "executionLane": "weekly:routing-weekly",
           "evidenceLocations": [
-            ".github/workflows/routing-nightly.yml",
+            ".github/workflows/routing-weekly.yml",
             "tests/dotnet/Honua.Server.Tests/Routing/TravelTimeAreaPgRoutingTests.cs"
           ],
           "ownerRepo": "honua-server",

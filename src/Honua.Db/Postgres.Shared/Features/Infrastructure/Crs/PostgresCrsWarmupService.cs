@@ -101,16 +101,24 @@ internal sealed partial class PostgresCrsWarmupService : BackgroundService
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 Log.WarmupLoopError(_logger, ex);
-                await Task.Delay(LeaderElectionRetryInterval, stoppingToken);
+                try
+                {
+                    await Task.Delay(LeaderElectionRetryInterval, stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
             }
         }
 
-        // Release leadership on shutdown
+        // Release leadership on shutdown using a bounded token because stoppingToken is cancelled.
         if (_leaderElection.IsLeader)
         {
             try
             {
-                await _leaderElection.ReleaseLeadershipAsync(stoppingToken);
+                using var releaseCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await _leaderElection.ReleaseLeadershipAsync(releaseCts.Token);
                 Log.LeadershipReleasedOnShutdown(_logger);
             }
             // Intentionally generic: best-effort leadership release during shutdown; the lease

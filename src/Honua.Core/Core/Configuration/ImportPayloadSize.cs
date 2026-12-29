@@ -25,7 +25,9 @@ public static class ImportPayloadSize
         }
 
         if (path.Contains("/admin/import/raster", StringComparison.OrdinalIgnoreCase) &&
-            !path.EndsWith("/formats", StringComparison.OrdinalIgnoreCase))
+            !path.EndsWith("/formats", StringComparison.OrdinalIgnoreCase) &&
+            !path.Contains("/admin/import/raster/staged", StringComparison.OrdinalIgnoreCase) &&
+            !path.Contains("/admin/import/raster/jobs", StringComparison.OrdinalIgnoreCase))
         {
             return limits.Imports.MaxSyncImportSize;
         }

@@ -44,6 +44,7 @@ public static class WebMercatorRange
         }
 
         var (hasZ, hasM) = AntimeridianCutter.DetectOrdinates(geometry);
+        var axes = (hasZ ? OrdinateAxes.Z : OrdinateAxes.None) | (hasM ? OrdinateAxes.M : OrdinateAxes.None);
         var wrapped = Wrapped(geometry, hasZ, hasM);
         wrapped.SRID = geometry.SRID;
         var cut = cutAtSeam(wrapped);
@@ -56,9 +57,9 @@ public static class WebMercatorRange
         {
             var latitudeRange = Box(geometry.Factory, 0, MaxLatitude);
             fitted = SameDimension(cut.Intersection(latitudeRange), geometry.Dimension);
-            if (hasZ || hasM)
+            if (axes != OrdinateAxes.None)
             {
-                fitted = AntimeridianCutter.RestoreOrdinates(fitted, cut, hasZ, hasM);
+                fitted = AntimeridianCutter.RestoreOrdinates(fitted, cut, axes);
             }
         }
 
@@ -90,19 +91,13 @@ public static class WebMercatorRange
             return geometry.Copy();
         }
 
+        var axes = (hasZ ? OrdinateAxes.Z : OrdinateAxes.None) | (hasM ? OrdinateAxes.M : OrdinateAxes.None);
         var parts = new List<Geometry>();
         for (var turn = -1; turn <= 1; turn++)
         {
             var clipped = geometry.Intersection(Box(geometry.Factory, turn, Pole));
-            if (clipped.IsEmpty)
-            {
-                continue;
-            }
-
-            if (hasZ || hasM)
-            {
-                clipped = AntimeridianCutter.RestoreOrdinates(clipped, geometry, hasZ, hasM);
-            }
+            if (clipped.IsEmpty) continue;
+            if (axes != OrdinateAxes.None) clipped = AntimeridianCutter.RestoreOrdinates(clipped, geometry, axes);
 
             foreach (var part in Components(clipped))
             {
@@ -115,12 +110,9 @@ public static class WebMercatorRange
 
         var combined = geometry.Factory.BuildGeometry(parts);
         var unioned = combined.Union();
-        if ((hasZ || hasM) && !unioned.IsEmpty)
-        {
-            unioned = AntimeridianCutter.RestoreOrdinates(unioned, combined, hasZ, hasM);
-        }
-
-        return unioned;
+        return axes != OrdinateAxes.None && !unioned.IsEmpty
+            ? AntimeridianCutter.RestoreOrdinates(unioned, combined, axes)
+            : unioned;
     }
 
     private static IEnumerable<Geometry> Components(Geometry geometry)

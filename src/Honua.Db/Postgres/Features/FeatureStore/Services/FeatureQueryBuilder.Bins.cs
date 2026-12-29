@@ -120,23 +120,47 @@ internal sealed partial class FeatureQueryBuilder
             AppendBinStatisticsColumns(sql, bin);
             sql.Append(CultureInfo.InvariantCulture, $" FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
 
-            if (spec.End is { } endValue)
-            {
-                sql.Append(CultureInfo.InvariantCulture,
-                    $" AND {numericExpr} >= ({startLiteral})::numeric AND {numericExpr} <= ({endValue.ToString("R", CultureInfo.InvariantCulture)})::numeric");
-            }
-
-            AppendWhereClause(sql, query, ref paramIndex, parameters);
-            AppendTemporalFilter(sql, query, ref paramIndex, parameters);
-            AppendSpatialFilter(sql, query, geometryStorageType, ref paramIndex, parameters);
-            sql.Append(CultureInfo.InvariantCulture, $" GROUP BY {bucketExpr} ORDER BY {bucketExpr}");
-            AppendBinLimit(sql, query);
+            AppendFixedIntervalBoundsCondition(sql, numericExpr, (startLiteral, spec));
+            AppendBinFiltersAndFooter(sql, query, new BinFooterContext { GeometryStorageType = geometryStorageType, BucketExpr = bucketExpr, ParamIndex = paramIndex, Parameters = parameters });
             return new CoreParameterizedQuery(sql.ToString(), parameters);
         }
         finally
         {
             _stringBuilderPool.Return(sql);
         }
+    }
+
+    private static void AppendFixedIntervalBoundsCondition(
+        StringBuilder sql,
+        string numericExpr,
+        (string StartLiteral, FixedIntervalSpec Spec) bounds)
+    {
+        if (bounds.Spec.End is { } endValue)
+        {
+            sql.Append(CultureInfo.InvariantCulture,
+                $" AND {numericExpr} >= ({bounds.StartLiteral})::numeric AND {numericExpr} <= ({endValue.ToString("R", CultureInfo.InvariantCulture)})::numeric");
+            return;
+        }
+
+        sql.Append(CultureInfo.InvariantCulture, $" AND {numericExpr} IS NOT NULL");
+    }
+
+    private readonly record struct BinFooterContext
+    {
+        public required CoreGeometryStorageType GeometryStorageType { get; init; }
+        public required string BucketExpr { get; init; }
+        public required int ParamIndex { get; init; }
+        public required List<object> Parameters { get; init; }
+    }
+
+    private void AppendBinFiltersAndFooter(StringBuilder sql, FeatureQuery query, BinFooterContext context)
+    {
+        var paramIndex = context.ParamIndex;
+        AppendWhereClause(sql, query, ref paramIndex, context.Parameters);
+        AppendTemporalFilter(sql, query, ref paramIndex, context.Parameters);
+        AppendSpatialFilter(sql, query, context.GeometryStorageType, ref paramIndex, context.Parameters);
+        sql.Append(CultureInfo.InvariantCulture, $" GROUP BY {context.BucketExpr} ORDER BY {context.BucketExpr}");
+        AppendBinLimit(sql, query);
     }
 
     private CoreParameterizedQuery BuildAutoIntervalBinsQuery(
@@ -185,7 +209,7 @@ internal sealed partial class FeatureQueryBuilder
             AppendBinStatisticsColumns(sql, bin);
 
             sql.Append(CultureInfo.InvariantCulture,
-                $" FROM {_tableName}, range WHERE {DatabaseSchema.LayerIdColumn} = $1");
+                $" FROM {_tableName}, range WHERE {DatabaseSchema.LayerIdColumn} = $1 AND {numericExpr} IS NOT NULL");
 
             // Reuse CTE parameters
             parameters.AddRange(cteParameters);
@@ -365,6 +389,11 @@ internal sealed partial class FeatureQueryBuilder
     {
         if (query.Limit is { } limit)
         {
+            if (limit < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(query), limit, "Bin query limit must be non-negative.");
+            }
+
             sql.Append(CultureInfo.InvariantCulture, $" LIMIT {limit}");
         }
     }

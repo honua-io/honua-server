@@ -54,6 +54,9 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/open-data/stac"),
         new("GET", "/api/v1/open-data/stac/collections/{collectionId}"),
         new("GET", "/api/v1/open-data/stac/collections/{collectionId}/items/{itemId}"),
+        // v1 public catalog unified search and service detail API
+        new("GET", "/api/v1/catalog"),
+        new("GET", "/api/v1/catalog/services/{serviceId}"),
         // v1 Console catalog discovery-endpoints registry read API
         new("GET", "/api/v1/console/catalog-endpoints/{environmentId}"),
         new("GET", "/api/v1/console/catalog-endpoints/{environmentId}/{endpointKey}"),

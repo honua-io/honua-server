@@ -106,21 +106,30 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
     public NpgsqlDataSource GetOrCreate(string connectionName, string connectionString)
     {
         ValidateArguments(connectionName, connectionString);
+        CacheEntry entry;
+        NpgsqlDataSource? retired;
         lock (_sync)
         {
-            return GetOrCreateEntry(connectionName, connectionString, preservePrimarySchema: true).DataSource;
+            (entry, retired) = GetOrCreateEntry(connectionName, connectionString, preservePrimarySchema: true);
         }
+
+        DisposeRetiredPool(retired);
+        return entry.DataSource;
     }
 
     public Acquisition Acquire(string connectionName, string connectionString, bool preservePrimarySchema = true)
     {
         ValidateArguments(connectionName, connectionString);
+        CacheEntry entry;
+        NpgsqlDataSource? retired;
         lock (_sync)
         {
-            var entry = GetOrCreateEntry(connectionName, connectionString, preservePrimarySchema);
+            (entry, retired) = GetOrCreateEntry(connectionName, connectionString, preservePrimarySchema);
             entry.Acquisitions++;
-            return new Acquisition(entry.DataSource, () => Release(entry));
         }
+
+        DisposeRetiredPool(retired);
+        return new Acquisition(entry.DataSource, () => Release(entry));
     }
 
     // Opens a bound pool from a credential the key service unwrapped for this read, and
@@ -129,14 +138,18 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
     {
         ValidateArguments(connectionName, connectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(unwrap.Stamp);
+        CacheEntry entry;
+        NpgsqlDataSource? retired;
         lock (_sync)
         {
-            var entry = GetOrCreateEntry(connectionName, connectionString, preservePrimarySchema: false);
+            (entry, retired) = GetOrCreateEntry(connectionName, connectionString, preservePrimarySchema: false);
             entry.UnwrapStamp = unwrap.Stamp;
             entry.UnwrappedAt = unwrap.RequestedAt;
             entry.Acquisitions++;
-            return new Acquisition(entry.DataSource, () => Release(entry));
         }
+
+        DisposeRetiredPool(retired);
+        return new Acquisition(entry.DataSource, () => Release(entry));
     }
 
     // The clocks the reuse window is measured on. Reuse ends when either says the window is over.
@@ -180,7 +193,10 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
     }
 
     // Caller holds _sync across lookup, construction, replacement and acquisition.
-    private CacheEntry GetOrCreateEntry(string connectionName, string connectionString, bool preservePrimarySchema)
+    private (CacheEntry Entry, NpgsqlDataSource? Retired) GetOrCreateEntry(
+        string connectionName,
+        string connectionString,
+        bool preservePrimarySchema)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -189,7 +205,7 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
         if (entry != null && string.Equals(entry.ConnectionString, connectionString, StringComparison.Ordinal))
         {
             entry.LastUsedTimestamp = _timeProvider.GetTimestamp();
-            return entry;
+            return (entry, null);
         }
 
         // Construction opens no database connection. Build before replacing the
@@ -198,42 +214,40 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
         // Named pools always apply the session settings per connection, even with
         // Database:SessionSettings:Mode=role-defaults: their role can differ from the
         // DefaultConnection role the startup check verifies.
+#pragma warning disable CA2000 // Ownership moves into _dataSources[key]; retired pools are disposed via DisposeRetiredPool.
         var dataSource = _createDataSource?.Invoke(connectionString) ?? (preservePrimarySchema
             ? PostgresDataSourceFactory.Create(
                 connectionString, _schemaHeadersEnabled, _connectionLimits, _defaultSchema,
                 releaseSessionOnClose: _releaseSessionOnClose)
             : PostgresDataSourceFactory.CreateForBoundSource(
                 connectionString, _connectionLimits, _releaseSessionOnClose));
+#pragma warning restore CA2000
         var replacement = new CacheEntry(connectionString, dataSource, _timeProvider.GetTimestamp());
         _dataSources[key] = replacement;
-        if (entry != null)
-        {
-            Retire(entry);
-        }
-
-        return replacement;
+        var retired = entry is not null ? Retire(entry) : null;
+        return (replacement, retired);
     }
 
     private void Release(CacheEntry entry)
     {
+        NpgsqlDataSource? toDispose = null;
         lock (_sync)
         {
             entry.Acquisitions--;
             entry.LastUsedTimestamp = _timeProvider.GetTimestamp();
             if (entry.Retired && entry.Acquisitions == 0)
             {
-                entry.DataSource.Dispose();
+                toDispose = entry.DataSource;
             }
         }
+
+        DisposeRetiredPool(toDispose);
     }
 
-    private static void Retire(CacheEntry entry)
+    private static NpgsqlDataSource? Retire(CacheEntry entry)
     {
         entry.Retired = true;
-        if (entry.Acquisitions == 0)
-        {
-            entry.DataSource.Dispose();
-        }
+        return entry.Acquisitions == 0 ? entry.DataSource : null;
     }
 
     public void RetireConnection(Guid connectionId, string connectionName)
@@ -301,16 +315,26 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
     {
         foreach (var source in retired)
         {
-            try
-            {
-                source.Dispose();
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                // Timer callbacks must not terminate the host, and one failed close
-                // must not prevent the rest of a retired batch from being released.
-                _logRetiredPoolDisposalFailed(_logger, exception);
-            }
+            DisposeRetiredPool(source);
+        }
+    }
+
+    private void DisposeRetiredPool(NpgsqlDataSource? source)
+    {
+        if (source is null)
+        {
+            return;
+        }
+
+        try
+        {
+            source.Dispose();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Timer callbacks must not terminate the host, and one failed close
+            // must not prevent the rest of a retired batch from being released.
+            _logRetiredPoolDisposalFailed(_logger, exception);
         }
     }
 

@@ -7,6 +7,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.EnrichmentCatalog.Abstractions;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Geoprocessing.Execution;
 using Honua.Infrastructure.Validation;
 using Microsoft.Extensions.DependencyInjection;
@@ -114,15 +115,8 @@ internal sealed class GeoprocessingLayerAccessGuard
             }
         }
 
-        // Contextless submissions (workflow reconcile tick, other background dispatchers)
-        // are evaluated against the SUBMITTING principal over a fresh scope rather than
-        // waved through; see the type remarks.
-        using IServiceScope? ownedScope = ambient is null ? _serviceScopeFactory!.CreateScope() : null;
-        var context = ambient ?? new DefaultHttpContext
-        {
-            RequestServices = ownedScope!.ServiceProvider,
-            User = principal
-        };
+        var (ownedScope, context) = ResolveEvaluationContext(ambient, principal);
+        using var _ = ownedScope;
 
         if (hasSourceLayer && !await IsReadableThroughAnyLayerAsync(context, sourceLayerId, cancellationToken).ConfigureAwait(false))
         {
@@ -258,6 +252,37 @@ internal sealed class GeoprocessingLayerAccessGuard
                 : "You do not have permission to read one or more layers this process would read.",
             OperatorResourceType.Catalog,
             OperatorOperation.Read);
+    }
+
+    private (IServiceScope? OwnedScope, HttpContext Context) ResolveEvaluationContext(
+        HttpContext? ambient,
+        ClaimsPrincipal principal)
+    {
+        var isSamePrincipal = ambient is not null && ReferenceEquals(ambient.User, principal);
+        var ambientTenantId = isSamePrincipal
+            ? ambient!.RequestServices.GetService<ITenantContext>()?.TenantId
+            : null;
+        var effectiveTenantId = ResolveEffectiveTenantId(principal, ambientTenantId);
+        var needsScopedContext = !isSamePrincipal
+            || !string.Equals(ambientTenantId, effectiveTenantId, StringComparison.Ordinal);
+        if (!needsScopedContext)
+        {
+            return (null, ambient!);
+        }
+
+        if (_serviceScopeFactory is null)
+        {
+            throw Deny(principal, "submission has no evaluable authorization context");
+        }
+
+        var ownedScope = _serviceScopeFactory.CreateScopeForTenant(effectiveTenantId);
+        return (ownedScope, new DefaultHttpContext { RequestServices = ownedScope.ServiceProvider, User = principal });
+    }
+
+    private static string? ResolveEffectiveTenantId(ClaimsPrincipal principal, string? ambientTenantId)
+    {
+        var claimTenant = principal.FindFirstValue(CustomCodeOwnerScopeCapture.TenantClaimType);
+        return string.IsNullOrWhiteSpace(claimTenant) ? ambientTenantId : claimTenant.Trim();
     }
 
     private static bool TryReadLayerId(AnalysisPlanStep step, string key, out int layerId)

@@ -176,8 +176,8 @@ internal static class SceneAssetResolver
             return false;
         }
 
-        // Drive-letter or UNC prefix.
-        if (assetPath.Length >= 2 && assetPath[1] == ':')
+        // Reject colons everywhere to block drive-letter prefixes and NTFS alternate data streams.
+        if (assetPath.Contains(':', StringComparison.Ordinal))
         {
             return false;
         }
@@ -186,14 +186,6 @@ internal static class SceneAssetResolver
         if (assetPath.Contains("%2e", StringComparison.OrdinalIgnoreCase) ||
             assetPath.Contains("%2f", StringComparison.OrdinalIgnoreCase) ||
             assetPath.Contains("%5c", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        // Never expose internal object-store hydration control files (which carry
-        // dataset ids, storage prefixes, and file manifests) from the asset root.
-        if (string.Equals(assetPath, SceneAssetHydration.ManifestObjectName, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(assetPath, SceneAssetHydration.MarkerFileName, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -220,7 +212,13 @@ internal static class SceneAssetResolver
                 return false;
             }
 
-            if (segment.SequenceEqual(".") || segment.SequenceEqual(".."))
+            var trimmedSegment = segment.TrimEnd(['.', ' ']);
+            if (trimmedSegment.IsEmpty
+                || segment.SequenceEqual(".")
+                || segment.SequenceEqual("..")
+                || trimmedSegment.SequenceEqual(".")
+                || trimmedSegment.SequenceEqual("..")
+                || IsReservedControlFile(trimmedSegment))
             {
                 return false;
             }
@@ -228,6 +226,11 @@ internal static class SceneAssetResolver
 
         return true;
     }
+
+    private static bool IsReservedControlFile(ReadOnlySpan<char> segment)
+        => segment.StartsWith(".honua-", StringComparison.OrdinalIgnoreCase)
+            || segment.Equals(SceneAssetHydration.ManifestObjectName, StringComparison.OrdinalIgnoreCase)
+            || segment.Equals(SceneAssetHydration.MarkerFileName, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsUnderRoot(string canonical, string assetRoot)
     {

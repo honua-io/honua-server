@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Assets;
+using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Forms.Packages;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Assets;
@@ -11,6 +13,7 @@ namespace Honua.Server.Features.Tasks;
 internal static class WorkTaskAccess
 {
     private static readonly object RequestCacheKey = new();
+    private static readonly object AssetVisibilityCacheKey = new();
 
     public static async Task<AssetServiceGrant> RequireAsync(HttpContext context, string? serviceId, Guid? profileId)
     {
@@ -78,6 +81,57 @@ internal static class WorkTaskAccess
         }
 
         return new() { Grant = grant, IncludeAssetless = serviceDenied is null, AllowedLayerIds = allowedLayers };
+    }
+
+    public static async Task<bool> IsAssetVisibleAsync(HttpContext context, WorkTask task)
+    {
+        if (task.ProfileId is not Guid profileId || string.IsNullOrWhiteSpace(task.AssetId))
+        {
+            return true;
+        }
+
+        if (context.Items[AssetVisibilityCacheKey] is not Dictionary<(string, Guid, string), bool> cache)
+        {
+            cache = [];
+            context.Items[AssetVisibilityCacheKey] = cache;
+        }
+
+        var key = (task.ServiceId, profileId, task.AssetId);
+        if (cache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var visible = await CheckAssetVisibleAsync(context, task, profileId).ConfigureAwait(false);
+        cache[key] = visible;
+        return visible;
+    }
+
+    private static async Task<bool> CheckAssetVisibleAsync(HttpContext context, WorkTask task, Guid profileId)
+    {
+        var profiles = context.RequestServices.GetRequiredService<IAssetProfileStore>();
+        var profile = await profiles.GetAsync(profileId, context.RequestAborted).ConfigureAwait(false);
+        if (profile is null)
+        {
+            return false;
+        }
+
+        var layerResolver = context.RequestServices.GetRequiredService<IFormTargetMetadataResolver>();
+        var target = await layerResolver.ResolveAsync(
+            new FormTargetDefinition { ServiceId = profile.ServiceId, LayerId = profile.LayerId },
+            context.RequestAborted).ConfigureAwait(false);
+        if (target is not { Snapshot: { }, Service: { }, Publication: { }, Resource: { }, StorageLayerId: int })
+        {
+            return false;
+        }
+
+        var reader = context.RequestServices.GetRequiredService<WorkTaskAssetReader>();
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(target.Publication);
+        var lookup = await reader.FindUniqueAsync(
+            (target.Snapshot!, target),
+            (profile, task.AssetId!, null),
+            context.RequestAborted).ConfigureAwait(false);
+        return lookup.ErrorMessage is null;
     }
 
     private static AssetServiceGrant Missing(HttpContext context)

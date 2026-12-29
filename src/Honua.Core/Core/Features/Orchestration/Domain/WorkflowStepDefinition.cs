@@ -11,9 +11,9 @@ public sealed record WorkflowStepDefinition : WorkflowStepExecutionOptions
 
     public required AnalysisPlan Plan { get; init; }
 
-    public IReadOnlyList<string> DependsOn { get; init; } = [];
+    public IReadOnlyList<string> DependsOn { get; init => field = value ?? []; } = [];
 
-    public IReadOnlyList<StepInputBinding> InputBindings { get; init; } = [];
+    public IReadOnlyList<StepInputBinding> InputBindings { get; init => field = value ?? []; } = [];
 
     public IReadOnlyList<string> FailureDependsOn { get; init => field = value ?? []; } = [];
 }

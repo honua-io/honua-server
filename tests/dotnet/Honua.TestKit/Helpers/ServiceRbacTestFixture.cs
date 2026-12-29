@@ -114,6 +114,7 @@ public static class ServiceRbacTestFixture
     {
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add(TestAuthHandler.UserHeader, "rbac-user");
+        client.DefaultRequestHeaders.Add(TestAuthHandler.SubjectHeader, "rbac-user");
 
         if (roles.Length > 0)
         {

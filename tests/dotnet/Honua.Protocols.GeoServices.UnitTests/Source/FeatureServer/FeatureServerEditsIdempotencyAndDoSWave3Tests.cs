@@ -515,6 +515,7 @@ public sealed class FeatureServerEditsIdempotencyAndDoSWave3Tests
                 {
                     Metadata = new MetadataV2ObjectMetadata { Id = $"bind-{i}", Name = $"bind-{i}" },
                     ResourceId = $"res-{i}",
+                    Locator = "features",
                     StorageLayerId = 100 + i,
                     Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active }
                 };

@@ -32,7 +32,7 @@ internal static class KrigingGridInputs
             features = new GeoJsonReader().Read<FeatureCollection>(reader.ReadToEnd())
                 ?? throw new InvalidOperationException("GeoJSON parser returned null.");
         }
-        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is JsonException or Newtonsoft.Json.JsonException or ArgumentException or InvalidOperationException)
         {
             failure = "'points' is not a readable GeoJSON FeatureCollection";
             return false;

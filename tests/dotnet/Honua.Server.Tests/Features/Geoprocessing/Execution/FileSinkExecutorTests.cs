@@ -69,6 +69,70 @@ public sealed class FileSinkExecutorTests
     }
 
     [UnitTest]
+    public async Task GeoJsonFileSink_ProjectedWebMercatorFeatures_ReprojectsToWgs84()
+    {
+        var root = CreateOutputRoot();
+        var executor = new GeoJsonFileSinkExecutor(Options(root));
+        try
+        {
+            var point = new Point(-13627665.27, 4547675.35) { SRID = 3857 };
+            var streamPath = FeatureStreamArtifact.AllocateSpillPath(root, "op-proj", "source");
+            var streamRef = await FeatureStreamArtifact.WriteStreamAsync(
+                streamPath,
+                FeatureStreamArtifact.ToAsync([Feature(point, ("name", "sf"))]),
+                CancellationToken.None);
+
+            var (status, uri) = await RunAsync(
+                executor, GeoJsonFileSinkExecutor.HandledProcessId, ("input", streamRef), ("path", "out/reprojected.geojson"));
+
+            status.Should().Be(ExecutionJobStatus.Succeeded);
+            var outPath = Path.Join(root, Receipt(uri!).GetProperty("path").GetString());
+            var written = await File.ReadAllTextAsync(outPath);
+            var roundTrip = new GeoJsonReader().Read<FeatureCollection>(written);
+            var coord = roundTrip.Should().ContainSingle().Subject.Geometry.Coordinate;
+            coord.X.Should().BeApproximately(-122.4194, 0.001);
+            coord.Y.Should().BeApproximately(37.7749, 0.001);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [UnitTest]
+    public async Task GeoJsonFileSink_UnsupportedProjectedSrid_FailsWithoutWritingOutput()
+    {
+        var root = CreateOutputRoot();
+        var executor = new GeoJsonFileSinkExecutor(Options(root));
+        try
+        {
+            var point = new Point(551000, 4180000) { SRID = 32610 };
+            var streamPath = FeatureStreamArtifact.AllocateSpillPath(root, "op-utm", "source");
+            var streamRef = await FeatureStreamArtifact.WriteStreamAsync(
+                streamPath,
+                FeatureStreamArtifact.ToAsync([Feature(point, ("name", "utm"))]),
+                CancellationToken.None);
+
+            var (status, uri) = await RunAsync(
+                executor, GeoJsonFileSinkExecutor.HandledProcessId, ("input", streamRef), ("path", "out/unsupported.geojson"));
+
+            status.Should().Be(ExecutionJobStatus.Failed);
+            uri.Should().BeNull();
+            Directory.Exists(Path.Join(root, "out")).Should().BeFalse();
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [UnitTest]
     public async Task GeoJsonFileSink_MissingPath_FailsCleanly()
     {
         var executor = new GeoJsonFileSinkExecutor(Options());

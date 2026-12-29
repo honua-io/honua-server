@@ -175,6 +175,9 @@ public sealed class SceneAccessEnvelopeEndpointTests : IAsyncLifetime
         // cacheability alone would allow reuse without checking expiry again.
         response.Headers.CacheControl?.NoStore.Should().BeTrue();
         response.Headers.CacheControl?.Public.Should().BeFalse();
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("asset").GetProperty("version").GetString().Should().NotBeNullOrWhiteSpace();
     }
 
     [IntegrationTest]
@@ -208,6 +211,8 @@ public sealed class SceneAccessEnvelopeEndpointTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("asset").GetProperty("version").GetString().Should().NotBeNullOrWhiteSpace();
     }
 
     [IntegrationTest]
@@ -222,6 +227,9 @@ public sealed class SceneAccessEnvelopeEndpointTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        bytes.Length.Should().BeGreaterThan(8);
+        bytes.AsSpan(0, 4).ToArray().Should().Equal(0x89, 0x50, 0x4E, 0x47);
     }
 
     [IntegrationTest]
@@ -242,6 +250,9 @@ public sealed class SceneAccessEnvelopeEndpointTests : IAsyncLifetime
         response.Headers.CacheControl?.NoStore.Should().BeTrue();
         response.Headers.Vary.Should().Contain("X-Honua-Token");
         response.Headers.Vary.Should().NotContain("Authorization");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        bytes.Length.Should().BeGreaterThan(4);
+        Encoding.ASCII.GetString(bytes, 0, 4).Should().Be("b3dm");
     }
 
     [IntegrationTheory]

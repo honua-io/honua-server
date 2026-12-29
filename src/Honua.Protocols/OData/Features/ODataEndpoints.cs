@@ -324,7 +324,8 @@ internal static partial class ODataEndpoints
             .WithName("ODataDeleteFeature")
             .WithSummary("Delete a feature")
             .WithTags("OData")
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
         AddDeleteResponses(deleteFeature);
 
         var deleteLayerFeature = endpoints.MapDelete("/odata/Layers({layerId:int})/Features({objectId:long})",
@@ -334,7 +335,8 @@ internal static partial class ODataEndpoints
             .WithName("ODataDeleteLayerFeature")
             .WithSummary("Delete a feature in a layer")
             .WithTags("OData")
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
         AddDeleteResponses(deleteLayerFeature);
 
         var legacyDeleteFeature = endpoints.MapDelete("/odata/Features({layerId:int},{objectId:long})",
@@ -344,7 +346,8 @@ internal static partial class ODataEndpoints
             .WithName("ODataDeleteFeatureLegacy")
             .WithSummary("Legacy feature key format")
             .WithTags("OData")
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
         AddDeleteResponses(legacyDeleteFeature);
     }
 

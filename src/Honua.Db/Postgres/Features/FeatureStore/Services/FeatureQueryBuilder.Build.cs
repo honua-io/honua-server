@@ -41,11 +41,16 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
         StringBuilder sql, FeatureQuery query, CoreGeometryStorageType geometryStorageType,
         bool isKnnQuery, SpatialFilter? spatialFilter, ref int paramIndex, List<object> parameters);
 
+    private const string DistinctThreeColumns =
+        $"{DatabaseSchema.ObjectIdColumn}, {DatabaseSchema.GeometryColumn}, {DatabaseSchema.AttributesColumn}";
+    private const string DistinctRawGeoJsonColumns =
+        $"{DatabaseSchema.ObjectIdColumn}, {DatabaseSchema.GeometryColumn}, public_id, {DatabaseSchema.AttributesColumn}";
+
     public CoreParameterizedQuery BuildSelectQuery(
         int layerId,
         FeatureQuery query,
         CoreGeometryStorageType geometryStorageType = CoreGeometryStorageType.Geometry)
-        => BuildFormatSelectQuery(query, geometryStorageType, BuildSelectClause);
+        => BuildFormatSelectQuery(query, (geometryStorageType, DistinctThreeColumns), BuildSelectClause);
 
     public CoreParameterizedQuery BuildProjectedPointQuery(
         int layerId,
@@ -204,31 +209,32 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
         int layerId,
         FeatureQuery query,
         CoreGeometryStorageType geometryStorageType = CoreGeometryStorageType.Geometry)
-        => BuildFormatSelectQuery(query, geometryStorageType, BuildGmlSelectClause);
+        => BuildFormatSelectQuery(query, (geometryStorageType, DistinctThreeColumns), BuildGmlSelectClause);
 
     public CoreParameterizedQuery BuildSelectGeoJsonQuery(
         int layerId,
         FeatureQuery query,
         CoreGeometryStorageType geometryStorageType = CoreGeometryStorageType.Geometry)
-        => BuildFormatSelectQuery(query, geometryStorageType, BuildGeoJsonSelectClause);
+        => BuildFormatSelectQuery(query, (geometryStorageType, DistinctThreeColumns), BuildGeoJsonSelectClause);
 
     public CoreParameterizedQuery BuildSelectRawGeoJsonQuery(
         int layerId,
         FeatureQuery query,
         CoreGeometryStorageType geometryStorageType = CoreGeometryStorageType.Geometry)
-        => BuildFormatSelectQuery(query, geometryStorageType, BuildRawGeoJsonSelectClause);
+        => BuildFormatSelectQuery(query, (geometryStorageType, DistinctRawGeoJsonColumns), BuildRawGeoJsonSelectClause);
 
     public CoreParameterizedQuery BuildSelectKmlQuery(
         int layerId,
         FeatureQuery query,
         CoreGeometryStorageType geometryStorageType = CoreGeometryStorageType.Geometry)
-        => BuildFormatSelectQuery(query, geometryStorageType, BuildKmlSelectClause);
+        => BuildFormatSelectQuery(query, (geometryStorageType, DistinctThreeColumns), BuildKmlSelectClause);
 
     private CoreParameterizedQuery BuildFormatSelectQuery(
         FeatureQuery query,
-        CoreGeometryStorageType geometryStorageType,
+        (CoreGeometryStorageType StorageType, string DistinctColumns) options,
         SelectClauseBuilder buildSelectClause)
     {
+        var (geometryStorageType, distinctColumns) = options;
         var spatialFilter = query.SpatialFilter;
         var isKnnQuery = spatialFilter.HasValue &&
                          spatialFilter.Value.SpatialRelationship == SpatialRelationship.NearestNeighbor;
@@ -243,14 +249,14 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
             {
                 // Wrap the provider-side distinct projection so ordering can address
                 // projected JSON attributes without reintroducing feature identity.
-                sql.Append("SELECT objectid, geometry, attributes FROM (");
+                sql.Append(CultureInfo.InvariantCulture, $"SELECT {distinctColumns} FROM (");
                 buildSelectClause(sql, query, geometryStorageType, isKnnQuery, spatialFilter, ref paramIndex, parameters);
                 AppendWhereClause(sql, query, ref paramIndex, parameters);
                 AppendTemporalFilter(sql, query, ref paramIndex, parameters);
                 AppendSpatialFilter(sql, query, geometryStorageType, ref paramIndex, parameters);
                 sql.Append(") AS distinct_values");
                 AppendDistinctOrderByClause(sql, query, ref paramIndex, parameters);
-                AppendPagination(sql, isKnnQuery, query, ref paramIndex);
+                AppendPagination(sql, isKnnQuery: false, query, ref paramIndex);
             }
             else
             {
@@ -329,9 +335,11 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
             var paramIndex = 2;
             var parameters = new List<object>();
             var objectIdExpression = DatabaseSchema.ObjectIdColumn;
+            var maskedFields = ResolveMaskedFields(query);
             if (query.ReturnPublicObjectIds &&
                 !string.IsNullOrWhiteSpace(query.PublicIdAttributeName) &&
-                !query.PublicIdAttributeName.Equals(DatabaseSchema.ObjectIdColumn, StringComparison.OrdinalIgnoreCase))
+                !query.PublicIdAttributeName.Equals(DatabaseSchema.ObjectIdColumn, StringComparison.OrdinalIgnoreCase) &&
+                !maskedFields.Contains(query.PublicIdAttributeName))
             {
                 if (!IsValidJsonAttributeKey(query.PublicIdAttributeName))
                 {

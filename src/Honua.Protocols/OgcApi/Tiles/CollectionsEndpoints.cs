@@ -208,7 +208,7 @@ internal static class CollectionsEndpoints
         var byView = new Dictionary<(string DatasetId, string Filters), CollectionVisibilityEntry>();
         var requiresAuth = false;
         var hasDenied = false;
-        var totalPublications = snapshot.Graph.Publications.Count(snapshot.IsRoutable);
+        var totalPublications = snapshot.Graph.Publications.Count(snapshot.IsAdvertisedAndRoutable);
         var lookup = new CollectionLookupContext(context, snapshot, cancellationToken);
 
         foreach (var publication in snapshot.Graph.Publications)
@@ -248,7 +248,7 @@ internal static class CollectionsEndpoints
     {
         if (!lookup.Snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ||
             !ServiceProtocols.IsProtocolEnabled(service, publication, OgcApiTilesProtocol) ||
-            !lookup.Snapshot.IsRoutable(publication))
+            !lookup.Snapshot.IsAdvertisedAndRoutable(publication))
         {
             return (null, false, false);
         }

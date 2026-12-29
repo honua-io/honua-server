@@ -13,8 +13,6 @@ internal sealed partial class PluginFeatureEditHooks(
     IPluginEditPipeline pipeline,
     ILogger<PluginFeatureEditHooks> logger) : IFeatureEditHooks
 {
-    private static readonly TimeSpan AfterHookTimeout = TimeSpan.FromSeconds(10);
-
     public bool HasHooks => pipeline.HasPlugins;
 
     public async Task<IReadOnlyList<FeatureEditHookRejection>> RunBeforeAsync(
@@ -65,16 +63,16 @@ internal sealed partial class PluginFeatureEditHooks(
             return;
         }
 
-        await RunAfterHooksSafelyAsync(ToContext(scope, committed), cancellationToken).ConfigureAwait(false);
+        await RunAfterHooksSafelyAsync(ToContext(scope, committed)).ConfigureAwait(false);
     }
 
-    private async Task RunAfterHooksSafelyAsync(EditHookContext context, CancellationToken cancellationToken)
+    private async Task RunAfterHooksSafelyAsync(EditHookContext context)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(AfterHookTimeout);
         try
         {
-            await pipeline.RunAfterHooksAsync(context, timeout.Token).ConfigureAwait(false);
+            // The edit has already committed; do not tie post-commit hooks to the caller's HTTP
+            // disconnect token or a shared timeout that aborts remaining hooks before breaker tracking.
+            await pipeline.RunAfterHooksAsync(context, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

@@ -138,7 +138,7 @@ internal abstract class WorkflowRollbackOperationExecutor(IServiceProvider servi
             EnsurePlatformAuthority(principal, tenantOptions);
             if (string.IsNullOrWhiteSpace(context.PrincipalId))
             {
-                return Task.FromResult(request);
+                throw new UnauthorizedAccessException(PlatformDeployAuthority.DenialMessage);
             }
 
             var parameters = new Dictionary<string, string?>(request.Parameters, StringComparer.Ordinal)
@@ -165,18 +165,16 @@ internal abstract class WorkflowRollbackOperationExecutor(IServiceProvider servi
 
     private static void EnsurePlatformAuthority(System.Security.Claims.ClaimsPrincipal? principal, TenantContextOptions? tenantOptions)
     {
-        if (principal is not null)
-        {
-            if (!PlatformDeployAuthority.IsAuthorized(principal, tenantOptions))
-            {
-                throw new UnauthorizedAccessException(PlatformDeployAuthority.DenialMessage);
-            }
-        }
-        else if (tenantOptions?.Enabled == true)
+        if (!IsPlatformAuthorityAllowed(principal, tenantOptions))
         {
             throw new UnauthorizedAccessException(PlatformDeployAuthority.DenialMessage);
         }
     }
+
+    private static bool IsPlatformAuthorityAllowed(System.Security.Claims.ClaimsPrincipal? principal, TenantContextOptions? tenantOptions)
+        => principal is not null
+            ? PlatformDeployAuthority.IsAuthorized(principal, tenantOptions)
+            : tenantOptions?.Enabled != true;
 
     public Task<OperationValidation> ValidateAsync(OperationRequest request, CancellationToken cancellationToken = default)
     {
@@ -196,8 +194,9 @@ internal abstract class WorkflowRollbackOperationExecutor(IServiceProvider servi
         // surface (the REST wrappers, /api/v1/operations/{id}/submit, MCP and approval replay)
         // reaches this executor, so the platform authority boundary is enforced here rather
         // than only in the hand-authored REST handlers.
-        if (Services.GetService<IHttpContextAccessor>()?.HttpContext?.User is { } principal &&
-            !PlatformDeployAuthority.IsAuthorized(principal, Services.GetService<IOptions<TenantContextOptions>>()?.Value))
+        var principal = Services.GetService<IHttpContextAccessor>()?.HttpContext?.User;
+        var tenantOptions = Services.GetService<IOptions<TenantContextOptions>>()?.Value;
+        if (!IsPlatformAuthorityAllowed(principal, tenantOptions))
         {
             return CreatePlatformAuthorityDeniedHandle(context, targetId);
         }

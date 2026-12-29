@@ -43,7 +43,7 @@ public sealed class GeometryValidatorTests
             }
         };
 
-        var result = validator.ValidateEsriJson(geometry);
+        var result = ValidateJson(validator, geometry);
 
         result.IsValid.Should().BeTrue();
         result.Warnings.Should().NotContain(warning => warning.Code == ValidationErrorCode.UnclosedRing);
@@ -76,9 +76,30 @@ public sealed class GeometryValidatorTests
             }
         };
 
-        var result = validator.ValidateEsriJson(geometry);
+        var result = ValidateJson(validator, geometry);
 
         result.IsValid.Should().BeTrue();
         result.Warnings.Should().Contain(warning => warning.Code == ValidationErrorCode.UnclosedRing);
     }
+
+    [Fact]
+    public void ValidateGsrJson_EmptyGeometryAndInfiniteOrdinates_AreRejected()
+    {
+        var validator = new GeometryValidator(
+            Options.Create(new LimitsOptions()),
+            Substitute.For<IGeometryTopologyValidator>(),
+            NullLogger<GeometryValidator>.Instance);
+
+        ValidateJson(validator, new GeoServicesGeometry()).IsValid.Should().BeFalse();
+        ValidateJson(validator, new GeoServicesGeometry { X = 1, Y = 2, M = double.PositiveInfinity }).IsValid.Should().BeFalse();
+        ValidateJson(validator, new GeoServicesGeometry { Points = [[1, 2, double.PositiveInfinity]] }).IsValid.Should().BeFalse();
+        ValidateJson(validator, new GeoServicesGeometry { Paths = [[[0, 0, double.NegativeInfinity], [1, 1, 0]]] }).IsValid.Should().BeFalse();
+        ValidateJson(validator, new GeoServicesGeometry
+        {
+            Rings = [[[0, 0, 0, double.PositiveInfinity], [1, 0, 0, 0], [1, 1, 0, 0], [0, 0, 0, 0]]]
+        }).IsValid.Should().BeFalse();
+    }
+
+    private static GeometryValidationResult ValidateJson(GeometryValidator validator, object? geometry)
+        => validator.ValidateEsriJson(geometry);
 }

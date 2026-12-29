@@ -6,6 +6,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Authentication;
@@ -40,7 +41,9 @@ internal static partial class RasterImportEndpoints
     {
     }
 
-    public static void MapRasterImportEndpoints(this WebApplication app)
+    public static void MapRasterImportEndpoints(
+        this WebApplication app,
+        IReadOnlyList<IAdminHttpOperationDefinition>? definitions = null)
     {
         var v1Group = app.MapGroup("/api/v{version:apiVersion}/admin/import/raster")
             .WithApiVersionSet()
@@ -67,6 +70,8 @@ internal static partial class RasterImportEndpoints
             .WithName("UpdateRasterV1")
             .WithSummary("Update an imported raster's name, description, or acquisition date")
             .DisableAntiforgery();
+
+        MapStagedRasterImportEndpoints(v1Group, definitions);
     }
 
     private static async Task<IResult> HandleDeleteRaster(long rasterId, HttpContext context)

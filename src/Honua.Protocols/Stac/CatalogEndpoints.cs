@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
@@ -79,8 +80,10 @@ internal static class CatalogEndpoints
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);
             var stacBase = $"{baseUrl}/stac";
 
-            var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, cancellationToken)
-                .ConfigureAwait(false);
+            var visible = (await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, cancellationToken)
+                    .ConfigureAwait(false))
+                .Where(static item => item.Publication.IsAdvertised())
+                .ToArray();
 
             var links = ImmutableArray.CreateBuilder<Link>();
 

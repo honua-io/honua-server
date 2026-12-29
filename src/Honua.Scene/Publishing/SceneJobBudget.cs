@@ -7,14 +7,28 @@ namespace Honua.Infrastructure.Scene;
 
 // Carries the lease admitted for the current scope to the executor that runs the job. A job that
 // reaches an executor without one, such as a publish outside HTTP, is admitted when it starts.
-internal sealed class SceneJobBudget(SceneJobAdmissionControl control)
+internal sealed class SceneJobBudget(SceneJobAdmissionControl control) : IAsyncDisposable
 {
     private SceneJobLease? _admitted;
 
     public long MaxSourceBytes => control.Budgets.MaxSourceBytes;
 
     public async Task AdmitAsync(SceneJobSource source, CancellationToken cancellationToken)
-        => Attach(await control.AdmitAsync(source, cancellationToken).ConfigureAwait(false));
+    {
+        var lease = await control.AdmitAsync(source, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            Attach(lease);
+        }
+        catch
+        {
+            await lease.CloseAsync(SceneJobOutcome.Cancelled).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public ValueTask DisposeAsync()
+        => new(ReleaseUnstartedAsync(SceneJobOutcome.Cancelled));
 
     public SceneJobLease Admitted
         => _admitted ?? throw new InvalidOperationException("The scene job must be admitted before its source is prepared.");

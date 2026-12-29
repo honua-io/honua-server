@@ -126,6 +126,27 @@ public sealed class ManagedWriteStorageTests
         ManagedWriteStorage.SourceTableOf(snapshot, Publication(snapshot, "p-man")).Should().BeNull();
     }
 
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public void SourceTableOf_NonRelationalOrUnmappableBinding_FailsClosed()
+    {
+        var node = JsonNode.Parse(Graph)!;
+        node["resources"]!.AsArray().Add(JsonNode.Parse("""{"metadata":{"id":"file","name":"file"},"storageBindingIds":["b-file"]}"""));
+        node["storageBindings"]!.AsArray().Add(JsonNode.Parse("""
+            {"metadata":{"id":"b-file"},"resourceId":"file","storageType":"geojson","locator":"data/points.geojson","storageLayerId":10}
+            """));
+        node["publications"]!.AsArray().Add(JsonNode.Parse("""{"metadata":{"id":"p-file"},"resourceId":"file","serviceId":"svc"}"""));
+        node["resources"]!.AsArray().Add(JsonNode.Parse("""{"metadata":{"id":"bad","name":"bad"},"storageBindingIds":["b-bad"]}"""));
+        node["storageBindings"]!.AsArray().Add(JsonNode.Parse("""
+            {"metadata":{"id":"b-bad"},"resourceId":"bad","storageType":"relational-table","locator":"","storageLayerId":11}
+            """));
+        node["publications"]!.AsArray().Add(JsonNode.Parse("""{"metadata":{"id":"p-bad"},"resourceId":"bad","serviceId":"svc"}"""));
+        var snapshot = Snapshot(node);
+
+        ManagedWriteStorage.SourceTableOf(snapshot, Publication(snapshot, "p-file")).Should().Be("data/points.geojson");
+        ManagedWriteStorage.SourceTableOf(snapshot, Publication(snapshot, "p-bad")).Should().Be("b-bad");
+    }
+
     private static MetadataV2Layer Publication(MetadataV2GraphSnapshot snapshot, string id)
         => snapshot.Graph.Publications.Single(publication => publication.Metadata.Id == id);
 

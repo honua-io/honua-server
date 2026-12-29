@@ -7,15 +7,15 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 571,
+    "operationCount": 576,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
-      "admin-api": 499,
+      "admin-api": 502,
       "ogc-api-coverages": 8,
-      "ogc-api-features": 21,
+      "ogc-api-features": 22,
       "ogc-api-maps": 10,
-      "ogc-api-processes": 10,
+      "ogc-api-processes": 11,
       "ogc-api-tiles": 13,
       "stac-api": 10
     },
@@ -29,10 +29,10 @@
       "geocoding.forward": 4,
       "identity.mtls-client-certificate": 13,
       "identity.oidc": 8,
-      "import.file": 38,
+      "import.file": 41,
       "import.geoserver": 5,
       "import.geoservices": 10,
-      "process.ogc-api-processes": 10,
+      "process.ogc-api-processes": 11,
       "raster.cloud-cog-serving": 6,
       "raster.multidim-coverage": 11,
       "routing.solve": 13,
@@ -41,7 +41,7 @@
       "scene.pointcloud-ingest": 1,
       "serve.3d-tiles-scene": 9,
       "serve.ogc-api-coverages": 8,
-      "serve.ogc-api-features": 20,
+      "serve.ogc-api-features": 21,
       "serve.ogc-api-maps": 10,
       "serve.ogc-api-tiles": 13,
       "serve.stac": 10
@@ -1807,6 +1807,36 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "get-api-v1-admin-import-raster-formats"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/import/raster/jobs/{jobId}",
+      "operationId": "getStagedRasterImportJob",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-import-raster-jobs-jobid"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/import/raster/jobs/{jobId}/cancel",
+      "operationId": "cancelStagedRasterImportJob",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-import-raster-jobs-jobid-cancel"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/import/raster/staged",
+      "operationId": "submitStagedRasterImport",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-import-raster-staged"
     },
     {
       "spec": "admin-api",
@@ -5160,6 +5190,16 @@
     },
     {
       "spec": "ogc-api-features",
+      "method": "GET",
+      "path": "/ogc/features/collections/{collectionId}/agents",
+      "operationId": "CollectionAgentNote",
+      "capability": "serve.ogc-api-features",
+      "family": "OGC API Features",
+      "maturity": "implemented",
+      "catalogEntryId": "get-ogc-features-collections-collectionid-agents"
+    },
+    {
+      "spec": "ogc-api-features",
       "method": "POST",
       "path": "/ogc/features/collections/{collectionId}/aggregate",
       "operationId": null,
@@ -5517,6 +5557,16 @@
       "family": "OGC API Processes",
       "maturity": "preview",
       "catalogEntryId": "get-ogc-processes-processes-processid"
+    },
+    {
+      "spec": "ogc-api-processes",
+      "method": "GET",
+      "path": "/ogc/processes/processes/{processId}/agents",
+      "operationId": "OgcProcessAgentNote",
+      "capability": "process.ogc-api-processes",
+      "family": "OGC API Processes",
+      "maturity": "preview",
+      "catalogEntryId": "get-ogc-processes-processes-processid-agents"
     },
     {
       "spec": "ogc-api-processes",

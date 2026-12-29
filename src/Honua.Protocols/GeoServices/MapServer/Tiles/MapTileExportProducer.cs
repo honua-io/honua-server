@@ -71,13 +71,20 @@ internal sealed class MapTileExportProducer(IServiceScopeFactory scopeFactory) :
         // The grid planner yields coordinates in canonical bundle order without materializing the
         // full grid; every tile is rendered and packaged (matching the sync exportTiles handler,
         // which never skips a tile) so the package carries the full requested mosaic.
+        var visibleLayersByZoom = new Dictionary<int, RenderLayerDescriptor[]>();
         foreach (var tile in TileExportGridPlanner.Create(plan).Tiles)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (!visibleLayersByZoom.TryGetValue(tile.Level, out var visibleLayers))
+            {
+                visibleLayers = MapServerEndpoints.FilterRenderLayersForTileZoom(renderLayers, tile.Level);
+                visibleLayersByZoom[tile.Level] = visibleLayers;
+            }
+
             var bytes = await RenderRasterTileForExportAsync(
                 services,
                 serviceSrid,
-                renderLayers,
+                visibleLayers,
                 tile.Level,
                 tile.Row,
                 tile.Column,

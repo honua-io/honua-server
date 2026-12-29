@@ -92,6 +92,7 @@ public sealed class AuditFixGeoServicesBatch1Tests
                 {
                     Metadata = new MetadataV2ObjectMetadata { Id = "bind-1", Name = "bind-1" },
                     ResourceId = resource.Metadata.Id,
+                    Locator = "features",
                     StorageLayerId = 1
                 }
             ],

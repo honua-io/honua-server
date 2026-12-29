@@ -149,7 +149,7 @@ internal sealed class GeometryService : IGeometryService
 
             return writer.Write(geometry);
         }
-        catch (Exception ex) when (ex is ParseException or FormatException or JsonException or Newtonsoft.Json.JsonReaderException)
+        catch (Exception ex) when (ex is ParseException or FormatException or JsonException or Newtonsoft.Json.JsonException)
         {
             throw new ArgumentException("Invalid GeoJSON format.", ex);
         }

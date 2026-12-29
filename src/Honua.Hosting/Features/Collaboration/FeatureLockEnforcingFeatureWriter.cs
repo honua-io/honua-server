@@ -209,8 +209,8 @@ public sealed class FeatureLockEnforcingFeatureWriter : IFeatureWriter
             return null;
         }
 
-        var serviceNames = await ResolveLeaseServiceNamesAsync(layerId, cancellationToken).ConfigureAwait(false);
-        if (serviceNames.Count == 0)
+        var leaseTargets = await ResolveLeaseTargetsAsync(layerId, cancellationToken).ConfigureAwait(false);
+        if (leaseTargets.Count == 0)
         {
             return null;
         }
@@ -218,10 +218,10 @@ public sealed class FeatureLockEnforcingFeatureWriter : IFeatureWriter
         var holder = FeatureEditLockEnforcement.ResolveHolder(_httpContextAccessor.HttpContext);
         foreach (var objectId in objectIds)
         {
-            foreach (var serviceName in serviceNames)
+            foreach (var target in leaseTargets)
             {
                 var conflict = await FeatureEditLockEnforcement.EvaluateAsync(
-                    _guard, serviceName, layerId, objectId, operation, holder, cancellationToken)
+                    _guard, target.ServiceName, target.LayerId, objectId, operation, holder, cancellationToken)
                     .ConfigureAwait(false);
                 if (conflict is not null)
                 {
@@ -233,8 +233,8 @@ public sealed class FeatureLockEnforcingFeatureWriter : IFeatureWriter
         return null;
     }
 
-    // One storage layer may be published under several service names, and a lease under any of them protects the row.
-    private async Task<IReadOnlyList<string>> ResolveLeaseServiceNamesAsync(
+    // One storage layer may be published under several services and published layer indices, and a lease under any of them protects the row.
+    private async Task<IReadOnlyList<LeaseTarget>> ResolveLeaseTargetsAsync(
         int layerId,
         CancellationToken cancellationToken)
     {
@@ -250,12 +250,16 @@ public sealed class FeatureLockEnforcingFeatureWriter : IFeatureWriter
             return [];
         }
 
+        return CollectLeaseTargets(snapshot, layerId);
+    }
+
+    private static List<LeaseTarget> CollectLeaseTargets(MetadataV2GraphSnapshot snapshot, int layerId)
+    {
         var servicesById = snapshot.Graph.Services.ToDictionary(
             static service => service.Metadata.Id,
-            static service => service.Metadata.Name,
             StringComparer.Ordinal);
 
-        var names = new List<string>();
+        var targets = new List<LeaseTarget>();
         foreach (var publication in snapshot.Graph.Publications)
         {
             if (snapshot.ResolveStorageLayerId(publication, resource: null) != layerId)
@@ -263,16 +267,38 @@ public sealed class FeatureLockEnforcingFeatureWriter : IFeatureWriter
                 continue;
             }
 
-            if (servicesById.TryGetValue(publication.ServiceId, out var name) &&
-                !string.IsNullOrWhiteSpace(name) &&
-                !names.Contains(name, StringComparer.OrdinalIgnoreCase))
+            servicesById.TryGetValue(publication.ServiceId, out var service);
+            var serviceName = FeatureEditLockEnforcement.ResolveServiceName(service, publication);
+            if (string.IsNullOrWhiteSpace(serviceName))
             {
-                names.Add(name);
+                continue;
+            }
+
+            var publishedLayerId = FeatureEditLockEnforcement.ResolveLayerId(publication, layerId);
+            if (!ContainsLeaseTarget(targets, serviceName, publishedLayerId))
+            {
+                targets.Add(new LeaseTarget(serviceName, publishedLayerId));
             }
         }
 
-        return names;
+        return targets;
     }
+
+    private static bool ContainsLeaseTarget(List<LeaseTarget> targets, string serviceName, int publishedLayerId)
+    {
+        foreach (var existing in targets)
+        {
+            if (existing.LayerId == publishedLayerId
+                && string.Equals(existing.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private readonly record struct LeaseTarget(string ServiceName, int LayerId);
 
     private static FeatureEditResult BuildLockedRollback(
         FeatureEditBatch editBatch,

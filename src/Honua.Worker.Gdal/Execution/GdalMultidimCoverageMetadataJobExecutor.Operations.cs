@@ -1,9 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Raster.Multidimensional.Domain;
 
 namespace Honua.Worker.Gdal.Execution;
 
@@ -60,7 +63,46 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
         public required CancellationToken JobCancellation { get; init; }
     }
 
-    private async Task<(bool? YAxisAscending, string? ZarrRootPath, string VsiOut)> ReadYAxisAndConvertAsync(
+    private readonly record struct ZarrConversionError(string Code, string Detail);
+
+    private readonly record struct ConvertStageOutcome
+    {
+        public bool? YAxisAscending { get; init; }
+
+        public string? ZarrRootPath { get; init; }
+
+        public required string VsiOut { get; init; }
+
+        public ZarrConversionError? ZarrError { get; init; }
+    }
+
+    private sealed record CombinedArtifactInput
+    {
+        public required string MdimJson { get; init; }
+
+        public string? InfoJson { get; init; }
+
+        public string? ZarrRootPath { get; init; }
+
+        public bool? YAxisAscending { get; init; }
+
+        public ZarrConversionError? ZarrError { get; init; }
+    }
+
+    private sealed record PublishArtifactRequest
+    {
+        public required string OperationId { get; init; }
+
+        public required CloudStorageProvider Provider { get; init; }
+
+        public required long MaxArtifactBytes { get; init; }
+
+        public string? EnrichmentWarning { get; init; }
+
+        public required CombinedArtifactInput Artifact { get; init; }
+    }
+
+    private async Task<ConvertStageOutcome> ReadYAxisAndConvertAsync(
         ConvertStageRequest stage,
         CancellationToken toolCancellation)
     {
@@ -78,25 +120,166 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
             },
             toolCancellation).ConfigureAwait(false);
 
-        var (zarrRootPath, vsiOut) = await ConvertToZarrAsync(stage, toolCancellation).ConfigureAwait(false);
-        return (yAxisAscending, zarrRootPath, vsiOut);
+        var (zarrRootPath, vsiOut, zarrError) = await ConvertToZarrAsync(stage, toolCancellation).ConfigureAwait(false);
+        return new ConvertStageOutcome
+        {
+            YAxisAscending = yAxisAscending,
+            ZarrRootPath = zarrRootPath,
+            VsiOut = vsiOut,
+            ZarrError = zarrError,
+        };
+    }
+
+    private async Task ReportEnrichmentWarningAsync(
+        IJobExecutionContext context,
+        (string OperationId, string Warning) entry,
+        CancellationToken cancellationToken)
+    {
+        Log.EnrichmentFailed(logger, entry.OperationId, entry.Warning);
+        await context.AppendLogAsync(
+            new ExecutionLogEntry
+            {
+                Timestamp = DateTimeOffset.UtcNow,
+                Level = ExecutionLogLevel.Warning,
+                Message = entry.Warning,
+                Phase = "Reading coverage extent",
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<JobExecutionResult> PublishCombinedArtifactAsync(
+        IJobExecutionContext context,
+        PublishArtifactRequest request,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await context.ReportProgressAsync(85, "Publishing coverage metadata", cancellationToken).ConfigureAwait(false);
+
+        var payload = Encoding.UTF8.GetBytes(BuildCombinedArtifact(request.Artifact));
+        if (payload.Length > request.MaxArtifactBytes)
+        {
+            Log.ArtifactTooLarge(logger, request.OperationId, payload.Length, request.MaxArtifactBytes);
+            return JobExecutionResult.Failed(
+                $"Coverage metadata size {payload.Length} bytes exceeds configured MaxArtifactBytes={request.MaxArtifactBytes}.") with
+            {
+                ErrorCode = MultidimensionalCoverageProblemCodes.ScanSizeLimitExceeded,
+                IsRetryable = false,
+            };
+        }
+
+        var artifactUri = GdalDataUri.Build(MetadataContentType, payload);
+        await context.PublishArtifactAsync(artifactUri, cancellationToken).ConfigureAwait(false);
+        await context.ReportProgressAsync(100, "Coverage metadata completed", cancellationToken).ConfigureAwait(false);
+
+        Log.MetadataCompleted(logger, request.OperationId, request.Provider.ToString(), payload.Length);
+        return request.EnrichmentWarning is null
+            ? JobExecutionResult.Succeeded()
+            : JobExecutionResult.Succeeded([request.EnrichmentWarning]);
+    }
+
+    private static JobExecutionResult InvalidCoverageInput(string message)
+        => JobExecutionResult.InvalidInput(message) with
+        {
+            ErrorCode = MultidimensionalCoverageProblemCodes.ScanInvalidInput,
+        };
+
+    private static string ClassifyMdimInfoFailureCode(string? standardError)
+    {
+        if (string.IsNullOrWhiteSpace(standardError))
+        {
+            return MultidimensionalCoverageProblemCodes.ScanFailed;
+        }
+
+        if (standardError.Contains("not recognized as", StringComparison.OrdinalIgnoreCase)
+            || standardError.Contains("not a supported file format", StringComparison.OrdinalIgnoreCase)
+            || standardError.Contains("unsupported file format", StringComparison.OrdinalIgnoreCase)
+            || standardError.Contains("not a valid netcdf", StringComparison.OrdinalIgnoreCase)
+            || standardError.Contains("unable to open", StringComparison.OrdinalIgnoreCase))
+        {
+            return MultidimensionalCoverageProblemCodes.ScanUnrecognizedFormat;
+        }
+
+        return MultidimensionalCoverageProblemCodes.ScanFailed;
+    }
+
+    private static string BuildCombinedArtifact(CombinedArtifactInput input)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WritePropertyName("mdiminfo");
+            using (var mdim = JsonDocument.Parse(input.MdimJson))
+            {
+                mdim.RootElement.WriteTo(writer);
+            }
+
+            WriteOptionalInfo(writer, input.InfoJson);
+            if (input.YAxisAscending is { } ascending)
+            {
+                writer.WriteBoolean("yAxisAscending", ascending);
+            }
+
+            WriteZarrSection(writer, input.ZarrRootPath, input.ZarrError);
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    private static void WriteOptionalInfo(Utf8JsonWriter writer, string? infoJson)
+    {
+        if (string.IsNullOrWhiteSpace(infoJson))
+        {
+            return;
+        }
+
+        try
+        {
+            using var info = JsonDocument.Parse(infoJson);
+            writer.WritePropertyName("info");
+            info.RootElement.WriteTo(writer);
+        }
+        catch (JsonException)
+        {
+            // gdalinfo emitted non-JSON; skip enrichment payload.
+        }
+    }
+
+    private static void WriteZarrSection(Utf8JsonWriter writer, string? zarrRootPath, ZarrConversionError? zarrError)
+    {
+        if (!string.IsNullOrWhiteSpace(zarrRootPath))
+        {
+            writer.WriteStartObject("zarr");
+            writer.WriteString("rootPath", zarrRootPath);
+            writer.WriteEndObject();
+        }
+
+        if (zarrError is { } error)
+        {
+            writer.WriteStartObject("zarrError");
+            writer.WriteString("code", error.Code);
+            writer.WriteString("detail", error.Detail);
+            writer.WriteEndObject();
+        }
     }
 
     // Best-effort convert via gdalmdimtranslate (ADR-0039 Path B) so pixel slices resolve through the Zarr reader.
-    private async Task<(string? ZarrRootPath, string VsiOut)> ConvertToZarrAsync(
+    private async Task<(string? ZarrRootPath, string VsiOut, ZarrConversionError? ZarrError)> ConvertToZarrAsync(
         ConvertStageRequest stage,
         CancellationToken toolCancellation)
     {
         if (IsZarrSourceKey(stage.ObjectKey))
         {
             // Never run gdalmdimtranslate --overwrite over an existing Zarr store.
-            return (null, stage.VsiPath.TrimEnd('/'));
+            return (null, stage.VsiPath.TrimEnd('/'), null);
         }
 
         if (ValidateZarrConvertSize(stage.MdimJson, options.CurrentValue) is { } sizeError)
         {
             Log.ZarrConvertFailed(logger, stage.OperationId, sizeError);
-            return (null, string.Empty);
+            var code = MultidimensionalCoverageProblemCodes.ScanSizeLimitExceeded;
+            return (null, string.Empty, new ZarrConversionError(code, MultidimensionalCoverageProblemCodes.DescribeSafeDetail(code)));
         }
 
         string? zarrRootPath = DeriveZarrRootPath(stage.ObjectKey);
@@ -104,7 +287,8 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
         if (PathsOverlapOrMatch(stage.VsiPath, vsiOut))
         {
             Log.ZarrConvertFailed(logger, stage.OperationId, "refused Zarr conversion targeting the source path");
-            return (null, stage.VsiPath.TrimEnd('/'));
+            var code = MultidimensionalCoverageProblemCodes.DerivedZarrFailed;
+            return (null, stage.VsiPath.TrimEnd('/'), new ZarrConversionError(code, MultidimensionalCoverageProblemCodes.DescribeSafeDetail(code)));
         }
 
         using var derivedStoreScope = GdalRemoteInputScope.Trust(vsiOut);
@@ -112,10 +296,13 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
         if (convertResult is not { Succeeded: true })
         {
             LogZarrConvertFailure(stage, convertResult);
-            zarrRootPath = null;
+            var code = convertResult is null
+                ? MultidimensionalCoverageProblemCodes.ScanTimeout
+                : MultidimensionalCoverageProblemCodes.DerivedZarrFailed;
+            return (null, vsiOut, new ZarrConversionError(code, MultidimensionalCoverageProblemCodes.DescribeSafeDetail(code)));
         }
 
-        return (zarrRootPath, vsiOut);
+        return (zarrRootPath, vsiOut, null);
     }
 
     private ConvertRequest CreateConvertRequest(ConvertStageRequest stage, string vsiOut) => new()
@@ -236,13 +423,20 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
             return candidate;
         }
 
+        var dimensionFullName = dimension.TryGetProperty("full_name", out var dimName) && dimName.ValueKind == JsonValueKind.String
+            ? dimName.GetString()
+            : null;
         foreach (var variable in indexing.EnumerateObject())
         {
-            if (variable.Value.ValueKind == JsonValueKind.Object &&
-                (isYAxis || IsCfYAxis(variable.Value)) &&
-                variable.Value.TryGetProperty("full_name", out var name) && name.ValueKind == JsonValueKind.String)
+            if (variable.Value.ValueKind == JsonValueKind.Object && (isYAxis || IsCfYAxis(variable.Value)))
             {
-                return name.GetString();
+                if (variable.Value.TryGetProperty("full_name", out var name) && name.ValueKind == JsonValueKind.String)
+                {
+                    return name.GetString();
+                }
+
+                // GDAL 3.8 omits full_name on indexing_variable entries and carries it on the parent dimension.
+                return !string.IsNullOrEmpty(dimensionFullName) ? dimensionFullName : "/" + variable.Name;
             }
         }
 
@@ -286,11 +480,34 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
                 standardName.GetString() is "latitude" or "projection_y_coordinate");
     }
 
-    private static async Task<GdalCommandResult?> RunConvertAsync(
+    private async Task<GdalCommandResult?> RunConvertAsync(
         ConvertRequest request,
         CancellationToken cancellationToken)
     {
         var args = new List<string> { "--overwrite", "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", request.VsiIn, request.VsiOut };
+        var result = await RunMdimTranslateOnceAsync(request, args, cancellationToken).ConfigureAwait(false);
+        if (result is not { Succeeded: false }
+            || !result.StandardError.Contains("Unknown option name '--overwrite'", StringComparison.OrdinalIgnoreCase))
+        {
+            return result;
+        }
+
+        // GDAL 3.8 does not support --overwrite on gdalmdimtranslate; clear any prior local output dir and retry.
+        if (!IsRemoteVsi(request.VsiOut) && Directory.Exists(request.VsiOut))
+        {
+            GdalScratch.TryCleanup(request.VsiOut, logger);
+        }
+
+        RasterExecutionRecorder.Current?.ForgetToolFailure();
+        var retryArgs = new List<string> { "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", request.VsiIn, request.VsiOut };
+        return await RunMdimTranslateOnceAsync(request, retryArgs, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<GdalCommandResult?> RunMdimTranslateOnceAsync(
+        ConvertRequest request,
+        List<string> args,
+        CancellationToken cancellationToken)
+    {
         try
         {
             await GdalCommandLog.LogCommandAsync(request.Context, "gdalmdimtranslate", args, request.Workspace, cancellationToken).ConfigureAwait(false);

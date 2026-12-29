@@ -54,7 +54,7 @@ public sealed class PublicationEditStoreTests
     {
         var locks = services.GetRequiredService<IFeatureLockService>();
         await locks.ClaimAsync(
-            FeatureRef.Canonical("svc", 7, 42),
+            FeatureRef.Canonical("svc", 0, 42),
             new LockHolder("editor-a", "Editor A"),
             TimeSpan.FromMinutes(5),
             FeatureLockAccessContext.AuthorizedWrite,

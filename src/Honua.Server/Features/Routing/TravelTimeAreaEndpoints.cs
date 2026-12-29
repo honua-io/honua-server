@@ -6,9 +6,11 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
 using Honua.Routing.Features.Routing;
+using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
 using Honua.Routing.Features.Routing.Providers;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Routing;
 
@@ -19,6 +21,9 @@ internal static class TravelTimeAreaEndpoints
 {
     internal const string EntitlementKey = "routing.solve";
     private const string IsochroneCapability = "isochrone";
+    private const string RouteCapability = "route";
+    private const string PreferredTravelMode = "driving";
+    private const int Wgs84Srid = 4326;
     private const string MinutesLimitKind = "minutes";
     private const string MetersLimitKind = "meters";
 
@@ -37,6 +42,8 @@ internal static class TravelTimeAreaEndpoints
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Get]))
             .Produces<RoutingDescriptionResponse>(StatusCodes.Status200OK, "application/json");
 
+        MapRouteEndpoint(group);
+
         group.MapPost("/travel-time-areas", HandleSolve)
             .WithDisplayName("Solve Travel-Time Areas")
             .WithName("RoutingTravelTimeAreas")
@@ -52,18 +59,46 @@ internal static class TravelTimeAreaEndpoints
         return endpoints;
     }
 
+    private static void MapRouteEndpoint(IEndpointRouteBuilder group)
+        => group.MapPost("/route", HandleSolveRoute)
+            .WithDisplayName("Solve Route")
+            .WithName("RoutingRoute")
+            .WithSummary("Solves a point-to-point or multi-stop route through ordered WGS84 stops over the road network.")
+            .WithMetadata(new HttpMethodMetadata([HttpMethods.Post]))
+            .Accepts<RouteRequestBody>("application/json")
+            .Produces<RouteResponse>(StatusCodes.Status200OK, "application/json")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status402PaymentRequired)
+            .ProducesProblem(StatusCodes.Status501NotImplemented)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
     private static async Task<IResult> HandleDescribe(
         HttpContext context,
         [FromServices] TravelTimeAreaService travelTimeAreas,
         CancellationToken cancellationToken)
     {
         var description = await travelTimeAreas.DescribeAsync(cancellationToken).ConfigureAwait(false);
-        var available = description.Available && LicenseGate.IsEntitlementActive(context.RequestServices, EntitlementKey);
+        var entitled = LicenseGate.IsEntitlementActive(context.RequestServices, EntitlementKey);
+        var available = description.Available && entitled;
+        var provider = context.RequestServices.GetRequiredService<IRoutingProvider>();
+        var routeAvailable = entitled && await IsRouteAvailableAsync(provider, cancellationToken).ConfigureAwait(false) is not null;
+
+        List<string> capabilities = [];
+        if (available)
+        {
+            capabilities.Add(IsochroneCapability);
+        }
+
+        if (routeAvailable)
+        {
+            capabilities.Add(RouteCapability);
+        }
+
         return Results.Json(
             new RoutingDescriptionResponse
             {
                 Provider = description.Provider,
-                Capabilities = available ? [IsochroneCapability] : [],
+                Capabilities = [.. capabilities],
                 TravelTimeAreas = new TravelTimeAreasDescription
                 {
                     Available = available,
@@ -76,6 +111,56 @@ internal static class TravelTimeAreaEndpoints
                 },
             },
             TravelTimeAreaJsonContext.Default.RoutingDescriptionResponse);
+    }
+
+    private static async Task<IResult> HandleSolveRoute(
+        HttpContext context,
+        [FromServices] IRoutingProvider provider,
+        CancellationToken cancellationToken)
+    {
+        if (LicenseGate.RequireEntitlement(context, EntitlementKey, "Point-to-point routing") is { } entitlementError)
+        {
+            return entitlementError;
+        }
+
+        var (body, readError) = await ReadRouteRequestAsync(context, cancellationToken).ConfigureAwait(false);
+        if (readError is not null)
+        {
+            return readError;
+        }
+
+        var capabilities = await IsRouteAvailableAsync(provider, cancellationToken).ConfigureAwait(false);
+        if (capabilities is null)
+        {
+            return StandardErrorHelpers.CreateNotImplemented(
+                context, "Route solving is not available: the routing provider has no solvable road network.");
+        }
+
+        var configuration = context.RequestServices.GetRequiredService<IOptions<RoutingConfiguration>>().Value;
+        var (request, validationError) = ValidateRouteRequest(context, body!, capabilities, configuration);
+        if (validationError is not null)
+        {
+            return validationError;
+        }
+
+        return await ExecuteRouteSolveAsync(context, (provider, request!)).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> ExecuteRouteSolveAsync(
+        HttpContext context,
+        (IRoutingProvider Provider, RouteSolveRequest Request) solve)
+    {
+        try
+        {
+            var timeout = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
+            var result = await solve.Provider.SolveRouteAsync(solve.Request, timeout).ConfigureAwait(false);
+            return Results.Json(ToRouteResponse(solve.Request.TravelMode, result), TravelTimeAreaJsonContext.Default.RouteResponse);
+        }
+        catch (RoutingSolveCapacityExceededException capacity)
+        {
+            return StandardErrorHelpers.CreateServiceUnavailable(
+                context, capacity.Message, RoutingSolveCapacityLimiter.RetryAfterSeconds);
+        }
     }
 
     private static async Task<IResult> HandleSolve(
@@ -173,6 +258,109 @@ internal static class TravelTimeAreaEndpoints
                 .ToArray(),
         };
     }
+
+    private static async Task<RoutingProviderCapabilities?> IsRouteAvailableAsync(
+        IRoutingProvider provider,
+        CancellationToken cancellationToken)
+    {
+        if (!provider.Capabilities.SupportsRoute
+            || !await provider.IsNetworkAvailableAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var capabilities = await provider.GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+        return capabilities.SupportsRoute ? capabilities : null;
+    }
+
+    private static async Task<(RouteRequestBody? Body, IResult? Error)> ReadRouteRequestAsync(
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        if (!context.Request.HasJsonContentType())
+        {
+            return (null, StandardErrorHelpers.CreateUnsupportedMediaType(context, "The request body must be JSON."));
+        }
+
+        try
+        {
+            var body = await context.Request.ReadFromJsonAsync(
+                TravelTimeAreaJsonContext.Default.RouteRequestBody, cancellationToken).ConfigureAwait(false);
+            return body is null
+                ? (null, StandardErrorHelpers.CreateBadRequest(context, "stops must contain at least 2 points."))
+                : (body, null);
+        }
+        catch (JsonException)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context, "The request body is not valid JSON."));
+        }
+    }
+
+    private static (RouteSolveRequest? Request, IResult? Error) ValidateRouteRequest(
+        HttpContext context,
+        RouteRequestBody body,
+        RoutingProviderCapabilities capabilities,
+        RoutingConfiguration configuration)
+    {
+        if (body.Stops is null || body.Stops.Length < 2)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context, "stops must contain at least 2 points."));
+        }
+
+        if (body.Stops.Length > configuration.MaxStops)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context, $"stops must contain at most {configuration.MaxStops} points."));
+        }
+
+        var stops = new RoutePoint[body.Stops.Length];
+        for (var i = 0; i < body.Stops.Length; i++)
+        {
+            var stop = body.Stops[i];
+            if (stop is not { Longitude: { } lon, Latitude: { } lat }
+                || !double.IsFinite(lon) || Math.Abs(lon) > 180
+                || !double.IsFinite(lat) || Math.Abs(lat) > 90)
+            {
+                return (null, StandardErrorHelpers.CreateBadRequest(context, "Each stop must be a WGS84 longitude and latitude."));
+            }
+
+            stops[i] = new RoutePoint(lon, lat);
+        }
+
+        if (body.TravelMode is not null
+            && RoutingRequestValidation.ValidateCapabilities(capabilities, [], body.TravelMode) is { } capabilityError)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context, capabilityError));
+        }
+
+        var travelMode = body.TravelMode ?? DefaultTravelMode(capabilities);
+        var request = new RouteSolveRequest(stops, travelMode ?? PreferredTravelMode, Wgs84Srid)
+        {
+            TravelMode = travelMode,
+        };
+        return (request, null);
+    }
+
+    private static string? DefaultTravelMode(RoutingProviderCapabilities capabilities)
+        => capabilities.SupportedTravelModes.Contains(PreferredTravelMode, StringComparer.OrdinalIgnoreCase)
+            ? PreferredTravelMode
+            : capabilities.SupportedTravelModes is [var first, ..] ? first : null;
+
+    private static RouteResponse ToRouteResponse(string? travelMode, RouteSolveResult result)
+        => new()
+        {
+            Solved = result.Solved,
+            TravelMode = travelMode,
+            Geometry = result.Solved ? ParseGeometry(result.RouteGeometryGeoJson) : null,
+            TotalLengthMeters = result.TotalLengthMeters,
+            TotalTimeMinutes = result.TotalTimeMinutes,
+            Directions = [.. result.Directions.Select(static step => new RouteDirectionStepResponse
+            {
+                Text = step.Text,
+                LengthMeters = step.Length,
+                TimeMinutes = step.Time,
+                ManeuverType = step.ManeuverType,
+            })],
+        };
 
     private static JsonElement? ParseGeometry(string? geoJson)
     {

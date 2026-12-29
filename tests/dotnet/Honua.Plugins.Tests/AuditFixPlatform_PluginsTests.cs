@@ -138,6 +138,80 @@ public sealed class AuditFixPlatform_PluginsTests
         StartupLifetimeProbeBackgroundPlugin.ObservedCancellation.Should().BeTrue();
     }
 
+    [Fact]
+    public void DataStorePlugin_IsLazyWhenDisabledOrUnlicensed_AndStopsServingOnRuntimeExpiry()
+    {
+        CountingDataStorePlugin.ConstructorCalls = 0;
+        using (var disabled = BuildProvider(HonuaEdition.Enterprise, p => p.Add<CountingDataStorePlugin>(), enabled: false))
+        {
+            var registry = new FeatureDataProviderRegistry(disabled.GetServices<IFeatureDataProvider>());
+            registry.TryGetProvider(CountingDataStorePlugin.Name, out _).Should().BeFalse();
+            CountingDataStorePlugin.ConstructorCalls.Should().Be(0);
+        }
+
+        var license = new MutableLicenseEntitlementService(HonuaEdition.Enterprise);
+        using var active = BuildProvider(
+            HonuaEdition.Enterprise,
+            p => p.Add<CountingDataStorePlugin>(),
+            enabled: true,
+            extraServices: s => s.AddSingleton<ILicenseEntitlementService>(license));
+        var activeRegistry = new FeatureDataProviderRegistry(active.GetServices<IFeatureDataProvider>());
+        activeRegistry.TryGetProvider(CountingDataStorePlugin.Name, out var resolved).Should().BeTrue();
+        resolved.Reader.Should().NotBeNull();
+        CountingDataStorePlugin.ConstructorCalls.Should().Be(1);
+
+        license.SetEdition(HonuaEdition.Community);
+        FluentActions.Invoking(() => resolved.Reader).Should().Throw<InvalidOperationException>();
+        resolved.Writer.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task PluginBackgroundServiceHost_LicenseOperationCancellation_StopsRunningPlugins()
+    {
+        StartupLifetimeProbeBackgroundPlugin.Reset();
+        using var policy = new TestLicenseOperationPolicy();
+        using var provider = BuildProvider(
+            HonuaEdition.Enterprise,
+            p => p.Add<StartupLifetimeProbeBackgroundPlugin>(),
+            extraServices: s => s.AddSingleton<ILicenseOperationPolicy>(policy));
+        var host = provider.GetServices<IHostedService>().OfType<PluginBackgroundServiceHost>().Single();
+
+        await host.StartAsync(CancellationToken.None);
+        await StartupLifetimeProbeBackgroundPlugin.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        policy.BlockOperations();
+        await Task.Delay(50);
+
+        StartupLifetimeProbeBackgroundPlugin.ObservedCancellation.Should().BeTrue();
+        await host.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task PluginEditPipeline_SlowAfterHookTimeout_TripsBreakerWithoutStarvingSiblingHook()
+    {
+        var slow = new SlowAfterHookPlugin();
+        var healthy = new HealthyAfterHookPlugin();
+        var audit = new RecordingAuditLog();
+        var state = new PluginEditPipelineState { AfterHookTimeout = TimeSpan.FromMilliseconds(40) };
+        var pipeline = new PluginEditPipeline(
+            [], [], [slow, healthy],
+            new TestLicenseEntitlementService(HonuaEdition.Enterprise),
+            audit,
+            Microsoft.Extensions.Options.Options.Create(new PluginOptions { Enabled = true }),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<PluginEditPipeline>.Instance,
+            state);
+        var context = TestData.Context(TestData.Create(TestData.Transformer(100, id: 1)));
+
+        for (var i = 0; i < PluginCircuitBreaker.DefaultFailureThreshold + 1; i++)
+        {
+            await pipeline.RunAfterHooksAsync(context, CancellationToken.None);
+        }
+
+        slow.Attempts.Should().Be(PluginCircuitBreaker.DefaultFailureThreshold);
+        healthy.Attempts.Should().Be(PluginCircuitBreaker.DefaultFailureThreshold + 1);
+        audit.Events.Should().Contain(e => e.Action == "plugin.autodisabled" && e.ResourceId == "aaa-slow-after-hook");
+    }
+
     [Plugin("test.always-failing-after-hook", "1.0.0")]
     private sealed class AlwaysFailingAfterHookPlugin : IEditHook
     {
@@ -202,5 +276,85 @@ public sealed class AuditFixPlatform_PluginsTests
                 ObservedCancellation = true;
             }
         }
+    }
+
+    [Plugin("test.counting-datastore", "1.0.0", Capabilities = PluginCapability.DataStore)]
+    private sealed class CountingDataStorePlugin : IFeatureDataProvider
+    {
+        public const string Name = "counting-vector";
+        public static int ConstructorCalls;
+
+        public CountingDataStorePlugin()
+        {
+            Interlocked.Increment(ref ConstructorCalls);
+        }
+
+        public string ProviderName => Name;
+
+        public FeatureProviderCapabilities Capabilities => new() { SupportsReadPolicyEnforcement = true };
+
+        public IFeatureReader Reader { get; } = Substitute.For<IFeatureReader>();
+
+        public IFeatureWriter? Writer => null;
+    }
+
+    [Plugin("aaa-slow-after-hook", "1.0.0")]
+    private sealed class SlowAfterHookPlugin : IEditHook
+    {
+        public int Attempts;
+
+        public ValueTask<EditHookResult> OnBeforeEditAsync(EditHookContext context, CancellationToken cancellationToken)
+            => ValueTask.FromResult(EditHookResult.Continue());
+
+        public async ValueTask OnAfterEditAsync(EditHookContext context, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Attempts);
+            await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+        }
+    }
+
+    [Plugin("bbb-healthy-after-hook", "1.0.0")]
+    private sealed class HealthyAfterHookPlugin : IEditHook
+    {
+        public int Attempts;
+
+        public ValueTask<EditHookResult> OnBeforeEditAsync(EditHookContext context, CancellationToken cancellationToken)
+            => ValueTask.FromResult(EditHookResult.Continue());
+
+        public ValueTask OnAfterEditAsync(EditHookContext context, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Attempts);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class MutableLicenseEntitlementService(HonuaEdition edition) : ILicenseEntitlementService
+    {
+        private HonuaEdition _edition = edition;
+
+        public void SetEdition(HonuaEdition edition) => _edition = edition;
+
+        public LicenseSnapshot GetSnapshot()
+            => new TestLicenseEntitlementService(_edition).GetSnapshot();
+
+        public LicenseEntitlementDecision CheckEntitlement(string entitlementKey)
+            => new TestLicenseEntitlementService(_edition).CheckEntitlement(entitlementKey);
+    }
+
+    private sealed class TestLicenseOperationPolicy : ILicenseOperationPolicy, IDisposable
+    {
+        private readonly CancellationTokenSource _cts = new();
+
+        public bool IsBlocked => _cts.IsCancellationRequested;
+
+        public bool InGracePeriod => false;
+
+        public DateTimeOffset? GraceDeadline => null;
+
+        public CancellationToken OperationCancellation => _cts.Token;
+
+        public void BlockOperations() => _cts.Cancel();
+
+        public void Dispose() => _cts.Dispose();
     }
 }

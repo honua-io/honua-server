@@ -164,6 +164,8 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
         null => null,
         long or int or short => Convert.ToInt64(raw, CultureInfo.InvariantCulture),
         decimal whole when whole == decimal.Truncate(whole) && whole is >= long.MinValue and <= long.MaxValue => (long)whole,
+        double value when !double.IsFinite(value) => throw new InvalidOperationException("Figure value must be a finite number."),
+        float value when !float.IsFinite(value) => throw new InvalidOperationException("Figure value must be a finite number."),
         decimal or double or float => Convert.ToDouble(raw, CultureInfo.InvariantCulture),
         _ => raw,
     };
@@ -275,6 +277,11 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
         if (range is null)
         {
             return new HistogramFigureOutcome(figure.Name, []);
+        }
+
+        if (!double.IsFinite(range.Min) || !double.IsFinite(range.Max))
+        {
+            throw new InvalidOperationException("Histogram range bounds must be finite numbers.");
         }
 
         if (range.Max <= range.Min)

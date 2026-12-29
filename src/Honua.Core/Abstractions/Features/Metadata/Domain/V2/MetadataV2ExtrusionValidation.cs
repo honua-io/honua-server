@@ -53,6 +53,10 @@ public static class MetadataV2ExtrusionValidator
             {
                 errors.Add(MetadataV2ExtrusionErrorCodes.HeightFieldNotFound);
             }
+            else if (heightField.Hidden)
+            {
+                errors.Add(MetadataV2ExtrusionErrorCodes.HeightFieldHidden);
+            }
             else if (!IsSupportedNumericType(heightField.Type))
             {
                 errors.Add(MetadataV2ExtrusionErrorCodes.HeightFieldTypeInvalid);
@@ -65,6 +69,10 @@ public static class MetadataV2ExtrusionValidator
             if (baseField is null)
             {
                 errors.Add(MetadataV2ExtrusionErrorCodes.BaseFieldNotFound);
+            }
+            else if (baseField.Hidden)
+            {
+                errors.Add(MetadataV2ExtrusionErrorCodes.BaseFieldHidden);
             }
             else if (!IsSupportedNumericType(baseField.Type))
             {

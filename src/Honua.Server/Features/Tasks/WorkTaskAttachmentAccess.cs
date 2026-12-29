@@ -16,8 +16,14 @@ internal sealed class WorkTaskAttachmentAccess(IWorkTaskStore tasks, AssetFormLo
     public async Task<WorkTask?> FindTaskAsync(HttpContext context, Guid taskId)
     {
         var task = await tasks.GetAsync(taskId, context.RequestAborted).ConfigureAwait(false);
-        return task is not null && (await WorkTaskAccess.RequireAsync(context, task.ServiceId, task.ProfileId).ConfigureAwait(false)).Denied is null
-            ? task : null;
+        if (task is null
+            || (await WorkTaskAccess.RequireAsync(context, task.ServiceId, task.ProfileId).ConfigureAwait(false)).Denied is not null
+            || !await WorkTaskAccess.IsAssetVisibleAsync(context, task).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return task;
     }
 
     public Task<FormPackageVersion?> FindFormAsync(WorkTask task, CancellationToken cancellationToken)

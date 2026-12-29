@@ -4,15 +4,19 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
+using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Security;
+using Honua.Infrastructure.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Tiles;
 
@@ -61,6 +65,13 @@ internal sealed partial class TileExportJobExecutor(
         if (job.Audit.SubmitterSecurityContext is not { } submitter)
             return JobExecutionResult.Failed("Tile-export job has no submitter security context.");
 
+        var security = await ResolveExecutionSecurityAsync(submitter, cancellationToken).ConfigureAwait(false);
+        if (security.FailureReason is not null)
+            return JobExecutionResult.Failed(security.FailureReason);
+
+        var effectiveSubmitter = security.Submitter;
+        using var securityScope = JobSecurityScope.Begin(effectiveSubmitter);
+
         var parsedPlan = plan!;
         var matchingFences = sourceFences.Where(candidate => candidate.SourceKind == parsedPlan.SourceKind).Take(2).ToArray();
         if (matchingFences.Length != 1 ||
@@ -71,7 +82,7 @@ internal sealed partial class TileExportJobExecutor(
 
         var freshMapRender = await RequiresFreshMapRenderAsync(parsedPlan, cancellationToken).ConfigureAwait(false)
             || await matchingFences[0].ReadsLiveSourceAsync(parsedPlan, cancellationToken).ConfigureAwait(false);
-        var artifactIdentity = TileExportArtifactIdentity.Compute(parsedPlan, submitter);
+        var artifactIdentity = TileExportArtifactIdentity.Compute(parsedPlan, effectiveSubmitter, security.ActiveSchema);
         if (freshMapRender)
         {
             // Policy-controlled map packages, and packages of layers read from a customer's table, are
@@ -83,7 +94,7 @@ internal sealed partial class TileExportJobExecutor(
         var artifactKey = $"tile-exports/{artifactIdentity}.{TileExportArtifactIdentity.GetExtension(parsedPlan.PackageFormat)}";
         var existing = freshMapRender ? null
             : await storage.GetMetadataAsync(artifactKey, cancellationToken).ConfigureAwait(false);
-        if (!freshMapRender && IsReusable(existing, parsedPlan, submitter))
+        if (!freshMapRender && IsReusable(existing, parsedPlan, artifactIdentity))
         {
             await context.ReportProgressAsync(100, "Reused existing tile package", cancellationToken).ConfigureAwait(false);
             await context.PublishArtifactAsync(artifactKey, cancellationToken).ConfigureAwait(false);
@@ -191,7 +202,62 @@ internal sealed partial class TileExportJobExecutor(
             || (await masks.ListPoliciesAsync(cancellationToken).ConfigureAwait(false)).Count > 0;
     }
 
-    private bool IsReusable(CloudFile? file, TileExportJobPlan plan, JobSecurityContext submitter)
+    private async Task<ResolvedExecutionSecurity> ResolveExecutionSecurityAsync(
+        JobSecurityContext submitter,
+        CancellationToken cancellationToken)
+    {
+        if (scopeFactory is null)
+        {
+            return new ResolvedExecutionSecurity(submitter, TileExportArtifactIdentity.ResolveActiveSchema(submitter), null);
+        }
+
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var revalidated = await RevalidateSubmitterMembershipAsync(scope.ServiceProvider, submitter, cancellationToken)
+            .ConfigureAwait(false);
+        if (revalidated.FailureReason is not null)
+        {
+            return revalidated;
+        }
+
+        var schemaContext = scope.ServiceProvider.GetService<ISchemaContext>();
+        var activeSchema = TileExportArtifactIdentity.ResolveActiveSchema(revalidated.Submitter, schemaContext?.CurrentSchema);
+        return revalidated with { ActiveSchema = activeSchema };
+    }
+
+    private static async Task<ResolvedExecutionSecurity> RevalidateSubmitterMembershipAsync(
+        IServiceProvider services,
+        JobSecurityContext submitter,
+        CancellationToken cancellationToken)
+    {
+        var membershipSource = services.GetService<IPrincipalMembershipSource>();
+        if (membershipSource is null)
+        {
+            return new ResolvedExecutionSecurity(submitter, null, null);
+        }
+
+        var rbacOptions = services.GetService<IOptions<RbacOptions>>()?.Value ?? new RbacOptions();
+        var revalidation = await JobSecurityContextCapture
+            .RevalidateRoleMembershipAsync(submitter, membershipSource, rbacOptions, cancellationToken)
+            .ConfigureAwait(false);
+        if (revalidation.Status == JobSecurityContextMembershipStatus.Inactive)
+        {
+            return new ResolvedExecutionSecurity(submitter, null, "The submitter identity is no longer active; tile export cannot proceed.");
+        }
+
+        if (revalidation.Status == JobSecurityContextMembershipStatus.ManagedUnresolved || revalidation.HasRemovedRoles)
+        {
+            return new ResolvedExecutionSecurity(submitter, null, "The submitter's current role membership no longer authorizes this tile export.");
+        }
+
+        return new ResolvedExecutionSecurity(revalidation.Context, null, null);
+    }
+
+    private readonly record struct ResolvedExecutionSecurity(
+        JobSecurityContext Submitter,
+        string? ActiveSchema,
+        string? FailureReason);
+
+    private bool IsReusable(CloudFile? file, TileExportJobPlan plan, string expectedIdentity)
     {
         var minimumExpiry = timeProvider.GetUtcNow().AddSeconds(plan.RetentionSeconds);
         return file is
@@ -204,7 +270,7 @@ internal sealed partial class TileExportJobExecutor(
         // existing object covers the complete requested horizon; equality is sufficient.
         expiresAt >= minimumExpiry &&
         file.Metadata.TryGetValue(TileExportArtifactIdentity.IdentityMetadataKey, out var identity) &&
-        string.Equals(identity, TileExportArtifactIdentity.Compute(plan, submitter), StringComparison.Ordinal);
+        string.Equals(identity, expectedIdentity, StringComparison.Ordinal);
     }
 
     private sealed class BoundedWriteStream(Stream inner, long maximumBytes, bool leaveOpen) : Stream

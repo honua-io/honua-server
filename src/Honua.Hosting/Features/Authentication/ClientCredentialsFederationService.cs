@@ -4,19 +4,23 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Authentication;
 
 // Do not call this for a secret a local store already accepted; on success the IdP token is discarded and an empty role set grants nothing.
-internal sealed class ClientCredentialsFederationService(
+internal sealed partial class ClientCredentialsFederationService(
     IHttpClientFactory httpClientFactory,
-    IOptions<PortalTokenAuthenticationOptions> tokenOptions)
+    IOptions<PortalTokenAuthenticationOptions> tokenOptions,
+    ILogger<ClientCredentialsFederationService>? logger = null)
 {
     internal const string HttpClientName = "honua-client-credentials-federation";
 
     private readonly IHttpClientFactory _httpClientFactory = httpClientFactory;
     private readonly PortalTokenAuthenticationOptions _tokenOptions = tokenOptions.Value;
+    private readonly ILogger _logger = logger ?? (ILogger)NullLogger.Instance;
 
     public bool FederationEnabled
     {
@@ -95,26 +99,40 @@ internal sealed class ClientCredentialsFederationService(
 
             return options.GrantedRoles;
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
             // A 2xx body that is not a token document is a federation miss.
+            FederationFailure(_logger, "invalid_json", SafeEndpoint(options.TokenEndpoint), exception);
             return null;
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
             // Oversized token response body is treated as a federation miss.
+            FederationFailure(_logger, "response_too_large", SafeEndpoint(options.TokenEndpoint), exception);
             return null;
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException exception)
         {
+            FederationFailure(_logger, "transport_error", SafeEndpoint(options.TokenEndpoint), exception);
             return null;
         }
-        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (TaskCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
             // Timeout reaching the IdP — treat as a federation miss, not a 500.
+            FederationFailure(_logger, "timeout", SafeEndpoint(options.TokenEndpoint), exception);
             return null;
         }
     }
+
+    private static string SafeEndpoint(string? endpoint)
+        => Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
+            ? $"{uri.Scheme}://{uri.Authority}{uri.AbsolutePath}"
+            : "unknown";
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Client-credentials federation token request failed ({FailureKind}) at {Endpoint}; treating as authentication miss.")]
+    private static partial void FederationFailure(
+        ILogger logger, string failureKind, string endpoint, Exception exception);
 }
 
 internal sealed record FederatedTokenResponse

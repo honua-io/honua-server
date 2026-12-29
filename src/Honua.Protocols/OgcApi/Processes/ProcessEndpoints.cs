@@ -88,6 +88,8 @@ internal static partial class ProcessEndpoints
             .Produces<OgcProcessError>(StatusCodes.Status404NotFound)
             .ExcludeFromDescription();
 
+        endpoints.MapOgcProcessesAgentNoteEndpoints();
+
         // HANDLER-AUTHORIZED: the handler calls
         // IGeoprocessingJobService.EnsureCallerAuthorizedAsync for Process+Execute
         // before reading the body so unauthenticated callers get 401 ahead of

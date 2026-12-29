@@ -8811,6 +8811,196 @@
         }
       }
     },
+    "/import/raster/staged": {
+      "post": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Submit Durable Staged Raster Import",
+        "description": "Submits a durable raster ingest job from either a completed resumable upload session reference (`stagedReference`) or a registered cloud raster object source (`sourceCogRasterId`/`sourceLayerId`). Never buffers the full raster in web memory; the GDAL worker validates, normalizes, builds overviews, and publishes via the shared staged artifact contract before atomic tiled PostGIS loading or COG catalog registration.",
+        "operationId": "submitStagedRasterImport",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitStagedRasterImportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Durable staged raster import job accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedRasterImportJobStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "description": "Declared raster footprint exceeds the staged import ceiling.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProblemDetails"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Staged upload content does not match a supported raster format.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "Durable staged raster import or staging object storage is unavailable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/import/raster/jobs/{jobId}": {
+      "get": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Get Staged Raster Import Job Status",
+        "description": "Returns the status and published catalog summary of a durable staged raster import job without exposing storage paths, signed URLs, or credentials.",
+        "operationId": "getStagedRasterImportJob",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "description": "Durable staged raster import job identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current staged raster import job status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedRasterImportJobStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "Durable staged raster import or staging object storage is unavailable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/import/raster/jobs/{jobId}/cancel": {
+      "post": {
+        "tags": [
+          "Import"
+        ],
+        "summary": "Cancel Staged Raster Import Job",
+        "description": "Requests cancellation of an in-flight durable staged raster import job and releases any staged-upload lease once terminated.",
+        "operationId": "cancelStagedRasterImportJob",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "description": "Durable staged raster import job identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated staged raster import job status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedRasterImportJobStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "Durable staged raster import or staging object storage is unavailable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/import/raster/formats": {
       "get": {
         "tags": [
@@ -32226,12 +32416,9 @@
       "CreateConnectionRequest": {
         "type": "object",
         "required": [
-          "name",
-          "host",
-          "databaseName",
-          "username"
+          "name"
         ],
-        "description": "Provide either password or secretReference/secretType. Do not provide both.",
+        "description": "Provide either password or secretReference/secretType. Do not provide both. Host, databaseName, and username are required with password and optional with secretReference.",
         "properties": {
           "name": {
             "type": "string",
@@ -43308,6 +43495,215 @@
             "nullable": true
           },
           "modifiedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "SubmitStagedRasterImportRequest": {
+        "type": "object",
+        "description": "Request to start a durable staged raster import job from either a completed resumable upload reference or a registered cloud raster object source.",
+        "required": [
+          "layerId",
+          "name"
+        ],
+        "properties": {
+          "layerId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "acquisitionDate": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "stagedReference": {
+            "type": "string",
+            "nullable": true,
+            "description": "Completed resumable upload reference (`stg_...`) owned by the caller."
+          },
+          "sourceLayerId": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "description": "Storage layer ID owning a registered cloud raster object source."
+          },
+          "sourceCogRasterId": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "Registered cloud raster ID to ingest without routing bytes through web memory."
+          },
+          "srid": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "noData": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "overviewFactors": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "tileZoomLevels": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "worldFileContent": {
+            "type": "string",
+            "nullable": true
+          },
+          "prjFileContent": {
+            "type": "string",
+            "nullable": true
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "postgis",
+              "cog-catalog"
+            ],
+            "default": "postgis",
+            "nullable": true
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "StagedRasterImportJobStatus": {
+        "type": "object",
+        "description": "Status and published catalog result of a durable staged raster import job.",
+        "required": [
+          "jobId",
+          "status",
+          "statusUrl",
+          "cancelUrl",
+          "layerId",
+          "name",
+          "target",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "statusUrl": {
+            "type": "string"
+          },
+          "cancelUrl": {
+            "type": "string"
+          },
+          "layerId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string",
+            "nullable": true
+          },
+          "percentComplete": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "rasterId": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "bandCount": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "srid": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "statisticsBands": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "overviewFactorsBuilt": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "tilesGenerated": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "checksum": {
+            "type": "string",
+            "nullable": true
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true
+          },
+          "warnings": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completedAt": {
             "type": "string",
             "format": "date-time",
             "nullable": true
@@ -60716,6 +61112,12 @@
               "$ref": "#/components/schemas/DiscoveryLink"
             },
             "description": "Discovery links. Omit to preserve the stored value; send an empty array [] to clear."
+          },
+          "customFields": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true,
+            "description": "Custom metadata fields keyed by declared schema field name. Omit to preserve stored values."
           }
         }
       },
@@ -60940,6 +61342,14 @@
             "minimum": 0,
             "nullable": true
           },
+          "clearMinScale": {
+            "type": "boolean",
+            "description": "Clear the stored minimum scale threshold."
+          },
+          "clearMaxScale": {
+            "type": "boolean",
+            "description": "Clear the stored maximum scale threshold."
+          },
           "defaultVisibility": {
             "type": "boolean",
             "nullable": true
@@ -60959,6 +61369,9 @@
           "displayField": {
             "type": "string",
             "nullable": true
+          },
+          "timeInfo": {
+            "$ref": "#/components/schemas/UpdateTimeInfoRequest"
           }
         }
       },

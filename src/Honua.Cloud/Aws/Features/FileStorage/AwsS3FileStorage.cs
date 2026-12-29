@@ -105,6 +105,7 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
         var stopwatch = Stopwatch.StartNew();
         var uploadId = request.UploadId;
         var (linkedCancellationSource, totalBytes, initialProgress) = await BeginUploadAsync(request, cancellationToken);
+        var uploadToken = linkedCancellationSource.Token;
         SerializedUploadProgressWriter? progressWriter = null;
 
         try
@@ -256,7 +257,7 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
 
             return UploadResult.CreateSuccess(cloudFile, stopwatch.Elapsed);
         }
-        catch (OperationCanceledException) when (linkedCancellationSource.Token.IsCancellationRequested)
+        catch (OperationCanceledException) when (uploadToken.IsCancellationRequested)
         {
             stopwatch.Stop();
             if (progressWriter != null)
@@ -308,17 +309,8 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
         }
         finally
         {
-            // Only dispose the linked CTS when this code path successfully removes it
-            // from the shared dictionary (transfer of ownership). If the cancel path
-            // already removed it and is between TryRemove and CancelAsync, disposing
-            // here would cause ObjectDisposedException on the cancel path's CancelAsync
-            // call. The cancel path is responsible for disposing when it removes the CTS.
-            // Not a `using` statement: the CTS is not owned/created in this scope, it is
-            // conditionally reclaimed from a shared dictionary via TryRemove.
-            if (UploadCancellationTokens.TryRemove(uploadId, out var removedSource))
-            {
-                DeferredDisposal.Dispose(removedSource);
-            }
+            UnregisterUploadCancellation(uploadId, linkedCancellationSource);
+            DeferredDisposal.Dispose(linkedCancellationSource);
         }
     }
 
@@ -645,6 +637,11 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
             foreach (var item in response.S3Objects ?? [])
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (RefusesDelete(item.Key))
+                {
+                    continue;
+                }
+
                 var metadata = await GetMetadataDictionaryAsync(item.Key, cancellationToken);
                 var expiresAt = CloudStorageMetadata.GetExpiresAt(metadata);
                 if (expiresAt.HasValue && expiresAt.Value <= now && await DeleteObjectAsync(item.Key, cancellationToken))
@@ -1003,6 +1000,11 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
 
     private async Task<bool> DeleteObjectAsync(string fileId, CancellationToken cancellationToken)
     {
+        if (RefusesDelete(fileId))
+        {
+            return false;
+        }
+
         try
         {
             return await DeleteSingleObjectAsync(fileId, cancellationToken).ConfigureAwait(false);

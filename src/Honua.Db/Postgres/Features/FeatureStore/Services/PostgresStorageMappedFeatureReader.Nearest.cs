@@ -68,7 +68,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var envelope = BuildEnvelopeCondition(geometryColumn, filterGeometry);
 
         var probeCte =
-            $"SELECT {distanceBound} AS max_d FROM (SELECT {_geometryColumn} FROM {source}{where}";
+            $"SELECT {distanceBound} AS __honua_probe_max_d FROM (SELECT {_geometryColumn} FROM {source}{where}";
         if (_layerDiscriminatorColumn is not null && _layerDiscriminatorValue is not null)
         {
             var minRows = FeatureQueryBuilder.GeodesicIndexMinRows;
@@ -90,7 +90,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         {
             GeometryExpression = geometryColumn,
             FilterGeometry = filterGeometry,
-            MaxDistanceExpression = "__honua_probe.max_d",
+            MaxDistanceExpression = "__honua_probe.__honua_probe_max_d",
             StorageSrid = _storageSrid
         });
 

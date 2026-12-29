@@ -26,6 +26,7 @@ internal sealed partial class ODataSearchService
         public required HashSet<long> RequestedIds { get; init; }
         public required AxisOrder AxisOrder { get; init; }
         public required IReadOnlySet<string> HiddenFields { get; init; }
+        public ODataDynamicPropertyTypes PropertyTypes { get; init; } = ODataDynamicPropertyTypes.None;
     }
 
     private static async Task<ResolvedRelatedResource?> ResolveRelatedResourceAsync(
@@ -172,15 +173,13 @@ internal sealed partial class ODataSearchService
             feature.Geometry,
             groupContext.Related.Resource.ReadSrid() ?? 4326,
             groupContext.AxisOrder);
-        var relatedAttributes = ODataAttributeSerializer.Serialize(
-            feature.Attributes.Remove(RelatedQuery.OriginObjectIdsAttribute));
         var payload = ODataUtilityService.BuildFeaturePayload(new ODataUtilityService.ODataFeaturePayloadRequest
         {
             LayerId = groupContext.Related.PublicLayerId,
-            Feature = feature,
+            Feature = feature with { Attributes = feature.Attributes.Remove(RelatedQuery.OriginObjectIdsAttribute) },
             Geometry = relatedGeometry,
-            Attributes = relatedAttributes,
-            HiddenFields = groupContext.HiddenFields
+            HiddenFields = groupContext.HiddenFields,
+            PropertyTypes = groupContext.PropertyTypes
         });
         return groupContext.ExpandOptions.SelectFields is { Count: > 0 } selectedFields
             ? ODataUtilityService.ApplySelect(payload, string.Join(",", selectedFields))

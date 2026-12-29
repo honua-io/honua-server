@@ -235,9 +235,12 @@ internal sealed class ImageServerComputeClassStatisticsHandler
             ImageServerLog.NoRastersFound(_logger, request.LayerId);
             return new MosaicSelectionResult([], default, StandardErrorHelpers.CreateNotFound(context, "No rasters found for layer."));
         }
-        if (parsedRule.Method == MosaicMethod.Unsupported && ids.RasterIds.Length > 1)
+        if (ids.RasterIds.Length > 1 &&
+            (parsedRule.Method == MosaicMethod.Unsupported ||
+             parsedRule.ToOrdering() != RasterMosaicOrdering.AcquisitionNewest ||
+             parsedRule.ToAttributeSort() is not null))
         {
-            const string msg = "mosaicRule mosaicMethod is not implemented on this service.";
+            const string msg = "mosaicRule mosaicMethod ordering is not implemented for computeClassStatistics.";
             ImageServerLog.InvalidClassStatisticsParameters(_logger, request.LayerId, msg);
             return new MosaicSelectionResult([], default, StandardErrorHelpers.CreateNotImplemented(context, msg));
         }

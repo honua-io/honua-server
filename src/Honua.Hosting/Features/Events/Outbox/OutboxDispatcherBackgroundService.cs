@@ -22,21 +22,35 @@ internal sealed partial class OutboxDispatcherBackgroundService : BackgroundServ
     private bool _lastPassFailed;
 
     private DateTimeOffset _lastRecoveryAt = DateTimeOffset.MinValue;
-    private DateTimeOffset? _lastDispatchAt;
-    private OutboxBacklogMetrics? _lastBacklog;
-    // Per-kind storage poll timestamps. A shared timestamp pair would mask the
-    // kind that is still failing whenever a different kind succeeded later in the
-    // same pass: e.g. claim throws → recorded failure; backlog read succeeds →
-    // recorded success that post-dates the claim failure → readiness probe sees
-    // "no pending failure" even though the claim path is still broken. Tracking
-    // per-kind keeps each path's pending-failure status independent.
-    private DateTimeOffset? _lastClaimPollSuccessAt;
-    private DateTimeOffset? _lastClaimPollFailureAt;
-    private DateTimeOffset? _lastRecoveryPollSuccessAt;
-    private DateTimeOffset? _lastRecoveryPollFailureAt;
-    private DateTimeOffset? _lastBacklogPollSuccessAt;
-    private DateTimeOffset? _lastBacklogPollFailureAt;
+    private OutboxHealthSnapshot _health = new();
     private int _running;
+
+    private sealed record OutboxHealthSnapshot
+    {
+        public DateTimeOffset? LastDispatchAt { get; init; }
+        public OutboxBacklogMetrics? LastBacklog { get; init; }
+        // Per-kind storage poll timestamps keep each path's pending-failure status
+        // independent so a later backlog read cannot mask a failing claim or recovery path.
+        public DateTimeOffset? LastClaimPollSuccessAt { get; init; }
+        public DateTimeOffset? LastClaimPollFailureAt { get; init; }
+        public DateTimeOffset? LastRecoveryPollSuccessAt { get; init; }
+        public DateTimeOffset? LastRecoveryPollFailureAt { get; init; }
+        public DateTimeOffset? LastBacklogPollSuccessAt { get; init; }
+        public DateTimeOffset? LastBacklogPollFailureAt { get; init; }
+    }
+
+    private void UpdateHealth(Func<OutboxHealthSnapshot, OutboxHealthSnapshot> update)
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _health);
+            var next = update(current);
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _health, next, current), current))
+            {
+                return;
+            }
+        }
+    }
 
     public OutboxDispatcherBackgroundService(
         IServiceProvider services,
@@ -60,26 +74,44 @@ internal sealed partial class OutboxDispatcherBackgroundService : BackgroundServ
     }
 
     public bool IsDispatcherRunning => Volatile.Read(ref _running) == 1;
-    public DateTimeOffset? LastDispatchAt => _lastDispatchAt;
-    public OutboxBacklogMetrics? LastBacklog => _lastBacklog;
+    public DateTimeOffset? LastDispatchAt => Volatile.Read(ref _health).LastDispatchAt;
+    public OutboxBacklogMetrics? LastBacklog => Volatile.Read(ref _health).LastBacklog;
 
-    public DateTimeOffset? LastClaimPollSuccessAt => _lastClaimPollSuccessAt;
-    public DateTimeOffset? LastClaimPollFailureAt => _lastClaimPollFailureAt;
-    public DateTimeOffset? LastRecoveryPollSuccessAt => _lastRecoveryPollSuccessAt;
-    public DateTimeOffset? LastRecoveryPollFailureAt => _lastRecoveryPollFailureAt;
-    public DateTimeOffset? LastBacklogPollSuccessAt => _lastBacklogPollSuccessAt;
-    public DateTimeOffset? LastBacklogPollFailureAt => _lastBacklogPollFailureAt;
+    public DateTimeOffset? LastClaimPollSuccessAt => Volatile.Read(ref _health).LastClaimPollSuccessAt;
+    public DateTimeOffset? LastClaimPollFailureAt => Volatile.Read(ref _health).LastClaimPollFailureAt;
+    public DateTimeOffset? LastRecoveryPollSuccessAt => Volatile.Read(ref _health).LastRecoveryPollSuccessAt;
+    public DateTimeOffset? LastRecoveryPollFailureAt => Volatile.Read(ref _health).LastRecoveryPollFailureAt;
+    public DateTimeOffset? LastBacklogPollSuccessAt => Volatile.Read(ref _health).LastBacklogPollSuccessAt;
+    public DateTimeOffset? LastBacklogPollFailureAt => Volatile.Read(ref _health).LastBacklogPollFailureAt;
 
-    public bool IsStoragePollFailing =>
-        IsKindFailing(_lastClaimPollFailureAt, _lastClaimPollSuccessAt)
-        || IsKindFailing(_lastRecoveryPollFailureAt, _lastRecoveryPollSuccessAt)
-        || IsKindFailing(_lastBacklogPollFailureAt, _lastBacklogPollSuccessAt);
+    public bool IsStoragePollFailing
+    {
+        get
+        {
+            var health = Volatile.Read(ref _health);
+            return IsKindFailing(health.LastClaimPollFailureAt, health.LastClaimPollSuccessAt)
+                || IsKindFailing(health.LastRecoveryPollFailureAt, health.LastRecoveryPollSuccessAt)
+                || IsKindFailing(health.LastBacklogPollFailureAt, health.LastBacklogPollSuccessAt);
+        }
+    }
 
-    public DateTimeOffset? LastSuccessfulPollAt =>
-        Latest(_lastClaimPollSuccessAt, _lastRecoveryPollSuccessAt, _lastBacklogPollSuccessAt);
+    public DateTimeOffset? LastSuccessfulPollAt
+    {
+        get
+        {
+            var health = Volatile.Read(ref _health);
+            return Latest(health.LastClaimPollSuccessAt, health.LastRecoveryPollSuccessAt, health.LastBacklogPollSuccessAt);
+        }
+    }
 
-    public DateTimeOffset? LastStorageFailureAt =>
-        Latest(_lastClaimPollFailureAt, _lastRecoveryPollFailureAt, _lastBacklogPollFailureAt);
+    public DateTimeOffset? LastStorageFailureAt
+    {
+        get
+        {
+            var health = Volatile.Read(ref _health);
+            return Latest(health.LastClaimPollFailureAt, health.LastRecoveryPollFailureAt, health.LastBacklogPollFailureAt);
+        }
+    }
 
     private static bool IsKindFailing(DateTimeOffset? failureAt, DateTimeOffset? successAt)
     {
@@ -159,7 +191,8 @@ internal sealed partial class OutboxDispatcherBackgroundService : BackgroundServ
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.RepositoryResolutionFailed(_logger, ex);
-            _lastClaimPollFailureAt = DateTimeOffset.UtcNow;
+            var failedAt = DateTimeOffset.UtcNow;
+            UpdateHealth(state => state with { LastClaimPollFailureAt = failedAt });
             _lastPassFailed = true;
             return 0;
         }
@@ -181,12 +214,14 @@ internal sealed partial class OutboxDispatcherBackgroundService : BackgroundServ
                 _options.BatchSize,
                 TimeSpan.FromSeconds(_options.ClaimTtlSeconds),
                 cancellationToken).ConfigureAwait(false);
-            _lastClaimPollSuccessAt = DateTimeOffset.UtcNow;
+            var succeededAt = DateTimeOffset.UtcNow;
+            UpdateHealth(state => state with { LastClaimPollSuccessAt = succeededAt });
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.ClaimFailed(_logger, ex);
-            _lastClaimPollFailureAt = DateTimeOffset.UtcNow;
+            var failedAt = DateTimeOffset.UtcNow;
+            UpdateHealth(state => state with { LastClaimPollFailureAt = failedAt });
             _lastPassFailed = true;
             // Still try to refresh the backlog snapshot so health reflects the latest
             // state if backlog reads still work. The backlog success does not clear
@@ -264,7 +299,8 @@ internal sealed partial class OutboxDispatcherBackgroundService : BackgroundServ
                 return false;
             }
 
-            _lastDispatchAt = DateTimeOffset.UtcNow;
+            var dispatchedAt = DateTimeOffset.UtcNow;
+            UpdateHealth(state => state with { LastDispatchAt = dispatchedAt });
             _metrics.RecordDispatched();
             return true;
         }
@@ -364,7 +400,8 @@ internal sealed partial class OutboxDispatcherBackgroundService : BackgroundServ
                 _metrics.RecordRecoveredClaims(recovered);
                 Log.ClaimsRecovered(_logger, recovered);
             }
-            _lastRecoveryPollSuccessAt = DateTimeOffset.UtcNow;
+            var recoveredAt = DateTimeOffset.UtcNow;
+            UpdateHealth(state => state with { LastRecoveryPollSuccessAt = recoveredAt });
         }
         // Intentional: claim recovery is a periodic housekeeping step within the dispatch
         // loop; a failure must not stop dispatch of already-claimed rows — record the
@@ -372,7 +409,8 @@ internal sealed partial class OutboxDispatcherBackgroundService : BackgroundServ
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.RecoveryFailed(_logger, ex);
-            _lastRecoveryPollFailureAt = DateTimeOffset.UtcNow;
+            var failedAt = DateTimeOffset.UtcNow;
+            UpdateHealth(state => state with { LastRecoveryPollFailureAt = failedAt });
         }
         finally
         {
@@ -385,9 +423,9 @@ internal sealed partial class OutboxDispatcherBackgroundService : BackgroundServ
         try
         {
             var backlog = await repository.GetBacklogMetricsAsync(cancellationToken).ConfigureAwait(false);
-            _lastBacklog = backlog;
+            var polledAt = DateTimeOffset.UtcNow;
+            UpdateHealth(state => state with { LastBacklog = backlog, LastBacklogPollSuccessAt = polledAt });
             _metrics.RecordBacklog(backlog.PendingCount, backlog.DeadLetteredCount, backlog.OldestPendingAgeSeconds);
-            _lastBacklogPollSuccessAt = DateTimeOffset.UtcNow;
         }
         // Intentional: backlog metrics are diagnostics, not the dispatch critical path; a
         // query failure must not stop the dispatcher — record the failure timestamp for
@@ -395,7 +433,8 @@ internal sealed partial class OutboxDispatcherBackgroundService : BackgroundServ
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.BacklogQueryFailed(_logger, ex);
-            _lastBacklogPollFailureAt = DateTimeOffset.UtcNow;
+            var failedAt = DateTimeOffset.UtcNow;
+            UpdateHealth(state => state with { LastBacklogPollFailureAt = failedAt });
         }
     }
 

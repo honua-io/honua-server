@@ -9,5 +9,7 @@ GENERATED_FILES=(
   docs/gis/data/compatibility-matrix.v1.json
   docs/reference/compatibility/client-matrix.md
   docs/gis/data/capability-matrix.v1.json
+  docs/reference/agent-notes/operations.v1.json
+  docs/reference/agent-notes/operations.md
   docs/okf/capabilities
 )

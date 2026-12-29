@@ -769,6 +769,42 @@ public sealed class PortalOAuthClientCredentialsTests
         return (service, issuer, created.Key, apiKeyStore, created.Record.Id);
     }
 
+    [UnitTest]
+    public async Task ClientCredentialsFederation_WhenIdpUnreachableOrInvalidJson_LogsWarningWithoutSecret()
+    {
+        var federation = new PortalOAuthClientCredentialsFederationOptions
+        {
+            Enabled = true,
+            TokenEndpoint = "https://idp.example.test/oauth/token?debug=1",
+            RequireHttps = true,
+            GrantedRoles = ["viewer"],
+        };
+        var options = Options.Create(new PortalTokenAuthenticationOptions
+        {
+            OAuth2 = new PortalOAuth2Options { ClientCredentialsFederation = federation },
+        });
+        var logger = new MockLogger<ClientCredentialsFederationService>();
+        var transportService = new ClientCredentialsFederationService(
+            new RecordingHttpClientFactory(new RecordingHandler(_ => throw new HttpRequestException("connection refused"))),
+            options, logger);
+        Assert.Null(await transportService.TryAuthenticateAsync("client-1", "super-secret-value", null, CancellationToken.None));
+
+        var badJsonService = new ClientCredentialsFederationService(
+            new RecordingHttpClientFactory(new RecordingHandler(_ => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            { Content = new StringContent("not-json") })),
+            options, logger);
+        Assert.Null(await badJsonService.TryAuthenticateAsync("client-1", "super-secret-value", null, CancellationToken.None));
+
+        Assert.Contains(logger.LogCalls, call =>
+            call.LogLevel == Microsoft.Extensions.Logging.LogLevel.Warning
+            && call.Message.Contains("transport_error", StringComparison.Ordinal)
+            && !call.Message.Contains("debug=1", StringComparison.Ordinal)
+            && !call.Message.Contains("super-secret-value", StringComparison.Ordinal));
+        Assert.Contains(logger.LogCalls, call =>
+            call.LogLevel == Microsoft.Extensions.Logging.LogLevel.Warning
+            && call.Message.Contains("invalid_json", StringComparison.Ordinal));
+    }
+
     private sealed class NullHttpClientFactory : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new();

@@ -21,12 +21,28 @@ internal static class RasterImportDimensions
 
     internal readonly record struct PixelSize(long Width, long Height)
     {
-        public long Pixels => Width * Height;
+        public long Pixels => Width <= 0 || Height <= 0
+            ? 0
+            : Width > long.MaxValue / Height
+                ? long.MaxValue
+                : Width * Height;
     }
 
     public static RasterImportRefusal? FindRefusal(ReadOnlySpan<byte> file, SupportedRasterFormat format)
     {
-        if (Read(file, format) is not { } size || size.Pixels <= MaxDirectImportPixels)
+        if (Read(file, format) is not { } size)
+        {
+            return null;
+        }
+
+        if (size.Width <= 0 || size.Height <= 0)
+        {
+            return new RasterImportRefusal(
+                $"Raster declares invalid dimensions ({size.Width} x {size.Height}).",
+                RasterImportFailureKind.TooLarge);
+        }
+
+        if (size.Width <= MaxDirectImportPixels / size.Height)
         {
             return null;
         }
@@ -98,23 +114,30 @@ internal static class RasterImportDimensions
     private static PixelSize? ReadJpeg(ReadOnlySpan<byte> file)
     {
         var position = 2;
-        while (position + 4 <= file.Length && file[position] == JpegMarkerPrefix)
+        while (position + 2 <= file.Length && file[position] == JpegMarkerPrefix)
         {
             var marker = file[position + 1];
-            if (marker == JpegMarkerPrefix)
+            var advance = JpegStandaloneAdvance(marker);
+            if (advance > 0)
             {
-                position++;
+                position += advance;
                 continue;
             }
 
-            var segmentLength = BinaryPrimitives.ReadUInt16BigEndian(file.Slice(position + 2, 2));
+            if (advance < 0)
+            {
+                return null;
+            }
+
+            var segmentLength = ReadJpegSegmentLength(file, position);
+            if (segmentLength <= 0)
+            {
+                return segmentLength < 0 ? new PixelSize(0, 0) : null;
+            }
+
             if (IsStartOfFrame(marker))
             {
-                return position + 9 <= file.Length
-                    ? new PixelSize(
-                        BinaryPrimitives.ReadUInt16BigEndian(file.Slice(position + 7, 2)),
-                        BinaryPrimitives.ReadUInt16BigEndian(file.Slice(position + 5, 2)))
-                    : null;
+                return ReadStartOfFrameSize(file, position);
             }
 
             position += 2 + segmentLength;
@@ -122,6 +145,32 @@ internal static class RasterImportDimensions
 
         return null;
     }
+
+    private static int JpegStandaloneAdvance(byte marker) => marker switch
+    {
+        JpegMarkerPrefix => 1,
+        0xD9 or 0xDA => -1,
+        0x01 or (>= 0xD0 and <= 0xD8) => 2,
+        _ => 0,
+    };
+
+    private static int ReadJpegSegmentLength(ReadOnlySpan<byte> file, int position)
+    {
+        if (position + 4 > file.Length)
+        {
+            return 0;
+        }
+
+        var length = BinaryPrimitives.ReadUInt16BigEndian(file.Slice(position + 2, 2));
+        return length < 2 ? -1 : length;
+    }
+
+    private static PixelSize? ReadStartOfFrameSize(ReadOnlySpan<byte> file, int position)
+        => position + 9 <= file.Length
+            ? new PixelSize(
+                BinaryPrimitives.ReadUInt16BigEndian(file.Slice(position + 7, 2)),
+                BinaryPrimitives.ReadUInt16BigEndian(file.Slice(position + 5, 2)))
+            : null;
 
     private static bool IsStartOfFrame(byte marker)
         => marker is >= 0xC0 and <= 0xCF and not 0xC4 and not 0xC8 and not 0xCC;

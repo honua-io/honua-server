@@ -58,6 +58,24 @@ public sealed class ScimProvisioningOptionsTests
             .Which.Message.Should().Contain("Scim:BearerToken");
     }
 
+    [UnitTheory]
+    [InlineData("aws:secretsmanager:prod/honua/scim-bearer-token")]
+    [InlineData("env:HONUA_PROD_SCIM_BEARER_TOKEN_1234")]
+    [InlineData("azure:keyvault:https://vault.example/secrets/scim")]
+    public void EnabledProvisioning_WithUnresolvedSecretReference_FailsValidation(string token)
+    {
+        using var provider = BuildProvider(new Dictionary<string, string?>
+        {
+            ["Scim:BearerToken"] = token,
+            ["Scim:OidcIssuer"] = "https://issuer.example.com/tenant",
+        });
+
+        var act = () => provider.GetRequiredService<IOptions<ScimProvisioningOptions>>().Value;
+
+        act.Should().Throw<OptionsValidationException>()
+            .Which.Message.Should().Contain("secret reference");
+    }
+
     [UnitTest]
     public void EnabledProvisioning_WithSamlSignIn_AcceptsTheSamlIdentityProviderIssuer()
     {

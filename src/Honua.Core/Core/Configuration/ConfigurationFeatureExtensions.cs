@@ -33,15 +33,10 @@ public static class ConfigurationFeatureExtensions
             }
 
             var token = rawValue.Trim();
-            if (token.Equals("0", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("no", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("off", StringComparison.OrdinalIgnoreCase) ||
-                token.Equals("disabled", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            return true;
+            return token.Equals("1", StringComparison.OrdinalIgnoreCase) ||
+                token.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
+                token.Equals("on", StringComparison.OrdinalIgnoreCase) ||
+                token.Equals("enabled", StringComparison.OrdinalIgnoreCase);
         }
 
         return false;

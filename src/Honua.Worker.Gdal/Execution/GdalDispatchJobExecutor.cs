@@ -264,7 +264,8 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
                         $"Staged raster input '{staged.ArtifactReference}' is unavailable in the configured output store.");
                 }
 
-                var outputPath = Path.Join(workspace, $"source-{index}.tif");
+                var ext = ResolveHydratedExtension(staged.Content.MediaType);
+                var outputPath = Path.Join(workspace, $"source-{index}{ext}");
                 var materializeFailure = await MaterializeAndVerifyStagedSourceAsync(
                     new StagedMaterializeRequest
                     {
@@ -431,6 +432,27 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
         }
 
         return false;
+    }
+
+    private static string ResolveHydratedExtension(string? mediaType)
+    {
+        if (string.IsNullOrWhiteSpace(mediaType))
+        {
+            return ".tif";
+        }
+
+        if (mediaType.Contains("png", StringComparison.OrdinalIgnoreCase))
+        {
+            return ".png";
+        }
+
+        if (mediaType.Contains("jpeg", StringComparison.OrdinalIgnoreCase)
+            || mediaType.Contains("jpg", StringComparison.OrdinalIgnoreCase))
+        {
+            return ".jpg";
+        }
+
+        return ".tif";
     }
 
     private static void TryDeleteHydratedFile(string path)

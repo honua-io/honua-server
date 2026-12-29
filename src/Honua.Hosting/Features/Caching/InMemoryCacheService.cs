@@ -117,7 +117,11 @@ internal sealed partial class InMemoryCacheService : ICacheService, ICacheHealth
             return Task.CompletedTask;
         }
 
-        EvictEntriesIfNeeded();
+        if (!IsInternalVersionKey(prefixedKey))
+        {
+            EvictEntriesIfNeeded();
+        }
+
         _entries[prefixedKey] = new CacheEntry(data, UtcNow.Add(ttl));
         return Task.CompletedTask;
     }
@@ -224,9 +228,43 @@ internal sealed partial class InMemoryCacheService : ICacheService, ICacheHealth
 
     // Namespace version sentinels are absent until an invalidation writes them; probing an
     // un-invalidated sentinel is not a cache miss and must not drag down the cache hit ratio.
-    private static bool IsInternalVersionKey(string prefixedKey)
-        => prefixedKey.Contains("response-version:", StringComparison.Ordinal)
-           || prefixedKey.Contains(CatalogCacheKeys.MetadataGenerationKey, StringComparison.Ordinal);
+    // Match only the canonical key position after the configured prefix and scope prefix so
+    // untrusted query/service keys containing the substring cannot pin themselves in memory.
+    private bool IsInternalVersionKey(string prefixedKey)
+    {
+        var span = prefixedKey.AsSpan();
+        if (!string.IsNullOrEmpty(_options.KeyPrefix) && span.StartsWith(_options.KeyPrefix, StringComparison.Ordinal))
+        {
+            span = span[_options.KeyPrefix.Length..];
+        }
+
+        span = StripScopePrefix(span);
+        return span.StartsWith("response-version:", StringComparison.Ordinal)
+            || span.Equals(CatalogCacheKeys.MetadataGenerationKey, StringComparison.Ordinal);
+    }
+
+    private static ReadOnlySpan<char> StripScopePrefix(ReadOnlySpan<char> key)
+    {
+        const string defaultScope = "scope:default:";
+        const string schemaScope = "scope:schema:";
+
+        if (key.StartsWith(defaultScope, StringComparison.Ordinal))
+        {
+            return key[defaultScope.Length..];
+        }
+
+        if (key.StartsWith(schemaScope, StringComparison.Ordinal))
+        {
+            var remainder = key[schemaScope.Length..];
+            var separator = remainder.IndexOf(':');
+            if (separator >= 0)
+            {
+                return remainder[(separator + 1)..];
+            }
+        }
+
+        return key;
+    }
 
     private void EvictEntriesIfNeeded()
     {
@@ -243,17 +281,31 @@ internal sealed partial class InMemoryCacheService : ICacheService, ICacheHealth
             _entries.TryRemove(expired);
         }
 
-        var evictCount = _entries.Count - targetSize;
+        var evictableCount = _entries.Count(kvp => !IsInternalVersionKey(kvp.Key));
+        if (evictableCount < _options.MaxEntries * 0.9)
+        {
+            return;
+        }
+
+        var evictCount = evictableCount - targetSize;
         if (evictCount <= 0)
         {
             return;
         }
 
+        RemoveOldestEvictableEntries(evictCount);
+    }
+
+    private void RemoveOldestEvictableEntries(int evictCount)
+    {
         // Sampling twice the eviction count tolerates concurrent removals without sorting every entry.
+        // Internal invalidation sentinels (response-version:* and catalog:generation) are pinned so
+        // eviction pressure cannot reset versions back to "0" and resurrect stale cached responses.
         var candidates = _entries
+            .Where(kvp => !IsInternalVersionKey(kvp.Key))
             .Take(evictCount * 2)
-            .Select(kvp => (kvp.Key, kvp.Value.ExpiresAt))
-            .OrderBy(candidate => candidate.ExpiresAt)
+            .Select(static kvp => (kvp.Key, kvp.Value.ExpiresAt))
+            .OrderBy(static candidate => candidate.ExpiresAt)
             .ToList();
 
         var evicted = 0;

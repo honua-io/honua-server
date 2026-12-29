@@ -10,6 +10,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Orchestration.Abstractions;
+using Honua.Core.Features.Raster.Abstractions;
 using Honua.FileStorage;
 using Honua.Geoprocessing.CustomCode;
 using Honua.Geoprocessing.Execution;
@@ -152,6 +153,7 @@ internal static class GeoprocessingServiceCollectionExtensions
         // tick dispatcher.
         services.AddGeoprocessingOutputStaging(configuration);
         services.TryAddSingleton<GeoprocessingRasterOutputRegistrar>();
+        services.TryAddSingleton<IStagedRasterImportCoordinator, StagedRasterImportCoordinator>();
         if (services.Any(d => d.ServiceType == typeof(IGeoprocessingOutputObjectStore))
             && services.Any(d => d.ServiceType == typeof(IExecutionJobStore)))
         {

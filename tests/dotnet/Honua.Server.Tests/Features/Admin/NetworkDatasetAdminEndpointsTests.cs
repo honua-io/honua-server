@@ -128,6 +128,7 @@ public class NetworkDatasetAdminEndpointsTests
 
         var second = await _client.PostAsJsonAsync("/api/v1/admin/network-datasets", BuildValidRequest(id), _jsonOptions);
         Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        Assert.NotEmpty(await second.Content.ReadAsStringAsync());
     }
 
     [IntegrationTest]
@@ -140,6 +141,8 @@ public class NetworkDatasetAdminEndpointsTests
 
         var response = await _client.PostAsJsonAsync("/api/v1/admin/network-datasets", request, _jsonOptions);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.NotEmpty(await response.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/admin/network-datasets/{id}")).StatusCode);
     }
 
     [IntegrationTest]
@@ -217,6 +220,8 @@ public class NetworkDatasetAdminEndpointsTests
 
         var response = await _client.PostAsJsonAsync("/api/v1/admin/network-datasets", request, _jsonOptions);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.NotEmpty(await response.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/admin/network-datasets/{id}")).StatusCode);
     }
 
     [IntegrationTest]

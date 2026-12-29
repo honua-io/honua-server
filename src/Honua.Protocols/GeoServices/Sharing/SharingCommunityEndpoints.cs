@@ -194,10 +194,13 @@ internal static class SharingCommunityEndpoints
     internal static async Task<IReadOnlyList<GroupResponse>> GetUserGroupsAsync(
         HttpContext context, IPortalGroupStore groupStore, string username, CancellationToken cancellationToken)
     {
-        var subject = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var readable = ResolveUsername(context.User);
-        var callerMatches = string.Equals(subject, username, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(readable, username, StringComparison.OrdinalIgnoreCase);
+        var subject = ResolveCallerSubject(context.User);
+        var readable = ServiceDataEditorAuthorization.ResolveReadableLogin(context.User)
+            ?? context.User.FindFirstValue("sub")
+            ?? context.User.Identity?.Name;
+        var callerMatches = subject is not null
+            && (string.Equals(subject, username, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(readable, username, StringComparison.OrdinalIgnoreCase));
         if (!PortalResourceReadAuthorizer.TryGetTrustedTenant(context, out _) || !callerMatches)
         {
             return [];
@@ -205,15 +208,11 @@ internal static class SharingCommunityEndpoints
 
         var groups = await groupStore.ListAsync(cancellationToken).ConfigureAwait(false);
         return groups.Where(group => PortalResourceReadAuthorizer.IsGroupTenantVisible(context, group)
-                && (MatchesCaller(group.Owner, username, subject)
-                    || group.Members.Any(member => MatchesCaller(member, username, subject))))
+                && (string.Equals(group.Owner, subject, StringComparison.OrdinalIgnoreCase)
+                    || group.Members.Contains(subject!, StringComparer.OrdinalIgnoreCase)))
             .OrderBy(group => group.Id, StringComparer.Ordinal)
             .Select(group => ToGroup(group, includeMembers: true)).ToArray();
     }
-
-    private static bool MatchesCaller(string candidate, string username, string? subject)
-        => string.Equals(candidate, username, StringComparison.OrdinalIgnoreCase)
-            || (!string.IsNullOrWhiteSpace(subject) && string.Equals(candidate, subject, StringComparison.OrdinalIgnoreCase));
 
     private static async Task<IResult> HandleGroupContentAsync(
         HttpContext context,
@@ -570,61 +569,12 @@ internal static class SharingCommunityEndpoints
 
     private static bool CanAdministerGroup(PortalGroupRecord record, string caller, ClaimsPrincipal principal)
         => string.Equals(record.Owner, caller, StringComparison.OrdinalIgnoreCase)
-            || MatchesAnyCallerIdentity(record.Owner, principal)
             || IsAdmin(principal);
 
     private static bool IsOwnerOrMember(PortalGroupRecord record, ClaimsPrincipal principal)
-    {
-        foreach (var identity in EnumerateCallerIdentities(principal))
-        {
-            if (string.Equals(record.Owner, identity, StringComparison.OrdinalIgnoreCase)
-                || record.Members.Contains(identity, StringComparer.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool MatchesAnyCallerIdentity(string? value, ClaimsPrincipal principal)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return false;
-        }
-
-        foreach (var identity in EnumerateCallerIdentities(principal))
-        {
-            if (string.Equals(value, identity, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static IEnumerable<string> EnumerateCallerIdentities(ClaimsPrincipal principal)
-    {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        static IEnumerable<string?> Candidates(ClaimsPrincipal user)
-        {
-            yield return user.FindFirstValue(ClaimTypes.NameIdentifier);
-            yield return user.FindFirstValue("sub");
-            yield return ServiceDataEditorAuthorization.ResolveReadableLogin(user);
-            yield return user.Identity?.Name;
-        }
-
-        foreach (var candidate in Candidates(principal))
-        {
-            if (!string.IsNullOrWhiteSpace(candidate) && seen.Add(candidate))
-            {
-                yield return candidate;
-            }
-        }
-    }
+        => ResolveCallerSubject(principal) is { } caller
+            && (string.Equals(record.Owner, caller, StringComparison.OrdinalIgnoreCase)
+                || record.Members.Contains(caller, StringComparer.OrdinalIgnoreCase));
 
     private static bool IsAdmin(ClaimsPrincipal principal)
         => principal.IsInRole(AdminRole) ||
@@ -632,19 +582,15 @@ internal static class SharingCommunityEndpoints
                 c.Type == ClaimTypes.Role && string.Equals(c.Value, AdminRole, StringComparison.OrdinalIgnoreCase));
 
     private static string? RequireAuthenticatedUser(HttpContext context)
+        => ResolveCallerSubject(context.User);
+
+    private static string? ResolveCallerSubject(ClaimsPrincipal principal)
     {
-        var subject = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        return context.User.Identity?.IsAuthenticated == true && !string.IsNullOrWhiteSpace(subject)
+        var subject = principal.FindFirstValue(ClaimTypes.NameIdentifier);
+        return principal.Identity?.IsAuthenticated == true && !string.IsNullOrWhiteSpace(subject)
             ? subject
             : null;
     }
-
-    private static string ResolveUsername(ClaimsPrincipal principal)
-        => ServiceDataEditorAuthorization.ResolveReadableLogin(principal)
-            ?? principal.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? principal.FindFirstValue("sub")
-            ?? principal.Identity?.Name
-            ?? "user";
 
     private static GroupResponse ToGroup(PortalGroupRecord record, bool includeMembers) => new()
     {

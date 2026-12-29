@@ -10,7 +10,7 @@ resources:
 ---
 # Connect AI agents to Honua over MCP
 
-Honua's agent endpoint is `POST /mcp`: JSON-RPC 2.0 over Streamable HTTP. It supports per-request protocol revision `2026-07-28` and legacy initialize sessions on `2025-06-18` or `2025-03-26`. Any MCP-capable agent connects to it and gets the same tools, the same authorization checks, and the same approval rules as every other protocol. An agent can discover the catalog, query features, plan and run geoprocessing, observe operational health, compose Studio drafts, and *propose* control-plane changes. It never approves its own proposals, and no feature-edit tool is ever advertised.
+Honua's agent endpoint is `POST /mcp`: JSON-RPC 2.0 over Streamable HTTP. It supports per-request protocol revision `2026-07-28` and legacy initialize sessions on `2025-06-18` or `2025-03-26`. Any MCP-capable agent connects to it and gets the same tools, the same authorization checks, and the same approval rules as every other protocol. An agent can discover the catalog, query features, plan and run geoprocessing, observe operational health, publish hosted maps, and *propose* control-plane changes. It never approves its own proposals, and no feature-edit tool is ever advertised.
 
 Which tool calls an agent may make is an edition boundary: reading is Community, changing anything is Pro, and organisational approval policy is Enterprise. See [What an agent can do in each edition](agent-capabilities-and-editions.md).
 
@@ -99,7 +99,7 @@ public Service leaf name, independent of the logical name and display title.
 ```
 
 The `configure` view exposes the administrative connection, import, publishing, access-policy and styling
-tools; Studio authoring and publication use the `setup` view (see [workflow views](#workflow-views-bounded-discovery)). A stock client needs no JSON-RPC `_meta`: keep `?view=configure`
+tools; the bounded end-to-end setup path uses the `setup` view (see [workflow views](#workflow-views-bounded-discovery)). A stock client needs no JSON-RPC `_meta`: keep `?view=configure`
 on the URL, or send `X-Honua-Workflow-View: configure` on each request. Use your
 deployment's port; in the packaged quickstart, admin work goes to the serving instance at
 `http://localhost:18080/mcp?view=configure`. The management endpoint on port 18082 is a separate
@@ -141,16 +141,16 @@ Give an agent its own key with the `agent` grant, never the bootstrap admin pass
 - Running a plan, cancelling a job, ingesting a dataset or a job artifact, and publishing a job result (`honua_execute_plan`, `honua_cancel_job`, `honua_ingest_dataset`, `honua_ingest_job_artifact`, `honua_publish_result`) also file a proposal instead of running, and return `status: "AwaitingApproval"` with a `proposalId` and the next step. Read `honua://proposals/{proposalId}`: once a person approves, the call runs once with exactly the arguments the agent sent, and the proposal's `executionOperationId` (the `jobId` for a plan) or `resourceIds` (the imported table or published layer) carry the outcome. `Rejected`, `Expired` or `Failed` means nothing ran.
 - The administrator exemption from approval does not apply, even when the key also carries `admin` or `admin:write`. A direct admin REST call to change an access policy or a layer's metadata, or to publish a layer, is refused with `type: "urn:honua:approval-required"`, and the message says how to submit the change for approval.
 - Any other change made by calling a REST route directly that is under `/api/v1/admin` or `/api/v1/console`, or that requires administrator authority (`POST`, `PUT`, `PATCH` or `DELETE`), is refused the same way, with policy `operator.agent.admin-route`. Make the change through `POST /api/v1/operations/{operationId}/submit` or the matching MCP tool, which runs it or files a proposal as the operation policy decides; if no operation covers the change, ask a person. Reads are not affected. The exceptions are routes that apply their own agent rule, such as creating a Console content item the agent owns and keeps personal and editing that item (editing content someone else owns, or content that others can see or that is shared by tier, link or embed, is refused with policy `operator.agent.content-visibility` and made by a person; an agent matches as owner only by its key id or subject), and routes that change nothing, such as connection tests, validation and preview calls, source discovery and scans, and the permission check `POST /api/v1/console/actions/check`. Deleting a Console content item, commenting on a shared map, running a published workflow, and writes that require administrator authority outside the admin API (SensorThings writes, field collection sync, spec apply, OGC style changes, temporal rollback, enrichment dataset changes) are made by a person.
-- A Studio publication an agent requests is a proposal too, even when the caller is an administrator.
-- Authoring an unpublished Studio draft the agent owns (create, edit, validate, preview, save a version) runs directly under the default Studio draft guardrail, so an agent can build a map or app and then ask once for publication. Deleting a draft, reopening a saved version, or working on another principal's draft files a proposal.
+- A hosted map publication (`honua_publish_map`) an agent requests is a proposal too, even when the caller is an administrator.
 - Enabling or disabling a layer directly over admin REST is refused for an agent (`operator.agent.layer-state`); use `honua_admin_layer_set_enabled` (in the `metadata` view and `full` catalog) or `POST /api/v1/operations/admin.layer.set-enabled/submit`, which files a proposal for one human approval in Console **Approvals**.
-- Some changes are refused for an agent and must be made by a person in Console: refreshing a layer, role permissions, OAuth scopes and OAuth client registration (also from a proposal an agent made), and publishing, republishing or rolling back Console content publications or changing their sharing.
+- Changing role definitions or permissions (`POST`/`PUT`/`DELETE /api/v1/admin/roles*`, `PUT /api/v1/admin/roles/{id}/permissions`) or OAuth scopes (`PUT`/`DELETE /api/v1/admin/oauth-scopes*`) directly over admin REST is refused for an agent (`operator.agent.access-grants`). Through MCP (`honua_admin_role_permissions_set` in the `access` view; `honua_admin_role_create`, `honua_admin_role_update`, `honua_admin_role_delete`, `honua_admin_oauth_scope_define`, and `honua_admin_oauth_scope_delete` in the `full` catalog) or `POST /api/v1/operations/{operationId}/submit`, those changes file a proposal for one human approval in Console **Approvals**.
+- Some changes remain refused for an agent and must be made by a person in Console: refreshing a layer directly over admin REST (`operator.agent.layer-state`; no refresh tool is projected onto MCP), OAuth client registration (`POST /api/v1/admin/oauth-clients`, excluded from MCP and refused even from a proposal an agent made), and publishing, republishing or rolling back Console content publications or changing their sharing.
 - The key cannot create, rotate or revoke API keys directly. A key created from a proposal the agent made is an agent key even after a person approves it (`"kind": "standard"` is refused), and the agent cannot rotate a standard key, so it cannot obtain an API key without the `agent` grant.
 - The server recognizes an agent only by the `/mcp` endpoint or an agent key. A person's token, the bootstrap admin password or a standard key used by an agent against the REST API looks like that person, and none of these rules apply. Give an agent only an agent key.
 
 This rule is built in and applies whether or not `Operations:Policy` is enabled and whatever the `OperatorApproval` settings are; operator policy rules cannot remove it.
 
-**Claude Desktop** launches MCP servers over stdio, so it reaches a deployment through the `honua-mcp-proxy` bridge shipped in `@honua/mcp-server`.
+**Claude Desktop** and other desktop clients connect directly to `POST /mcp` when they support remote Streamable HTTP MCP servers with custom headers or OAuth 2.1. Honua does not ship a dedicated stdio proxy package; a stdio-only client needs a generic Streamable-HTTP-to-stdio bridge to reach `POST /mcp`.
 
 **Other clients using legacy MCP HTTP** connect through initialize sessions: send credentials as the `X-API-Key` header (or your deployment's bearer token) on every request. The initialize handshake is the standard one:
 
@@ -204,7 +204,7 @@ asyncio.run(discover())
 PY
 ```
 
-The script prints the `honua_*` tools in the server's default workflow view (12 discovery tools on a quickstart) and exits non-zero when none is listed, which is what a missing or unknown key produces. Each tool carries a JSON Schema input definition. Which ones appear depends on the deployment profile (see [Which tools and resources appear](#which-tools-and-resources-appear-capability-gating)), so treat `tools/list` as the authoritative inventory rather than counting the families below. From your agent, "list the Honua tools and validate an empty plan" should return a structured violation list (for example `EMPTY_PLAN_ID`), not an error.
+The script prints the `honua_*` tools in the server's default workflow view (11 discovery and plan/job tools on a quickstart) and exits non-zero when none is listed, which is what a missing or unknown key produces. Each tool carries a JSON Schema input definition. Which ones appear depends on the deployment profile (see [Which tools and resources appear](#which-tools-and-resources-appear-capability-gating)), so treat `tools/list` as the authoritative inventory rather than counting the families below. From your agent, "list the Honua tools and validate an empty plan" should return a structured violation list (for example `EMPTY_PLAN_ID`), not an error.
 
 Each tool descriptor also carries MCP behavior `annotations` (`title`, `readOnlyHint` and `destructiveHint`; tools that change state add `idempotentHint`, and the geocoding and routing tools add `openWorldHint`) and an `outputSchema` describing the tool's `structuredContent` result, so schema-driven clients can reason about safety and validate responses.
 
@@ -295,7 +295,7 @@ For an agent the import files a proposal and returns `RequiresApproval`. Nothing
 - creates a new table and never appends to or overwrites one;
 - refuses an expired window, changed artifact content, or a different tenant or requester.
 
-Both tools need admin write (import) authority; the approving person needs it too. OAuth-scoped agent tokens cannot call them yet. Within one approved proposal, a retried execution returns the original receipt; after the approval window, preview and propose again. Discarding a staged table is not available yet; until it is, a person removes an unpublished staging table.
+Both tools need admin write (import) authority; the approving person needs it too. OAuth-scoped agent tokens cannot call them yet. Within one approved proposal, a retried execution returns the original receipt; after the approval window, preview and propose again. To remove an unpublished staging table, call `honua_op_dataset_stage_discard` (`dataset.stage.discard`, in the `configure` view), which files a proposal for one human approval.
 
 ### Apply a catalog style
 
@@ -332,28 +332,14 @@ An applied style with no style layers draws nothing for that layer. The caption 
 
 `honua_render_map` refuses two kinds of request with `invalid_argument`. One mixes raster coverage layers with vector layers, because the renderer cannot composite them. The other includes two layers that resolve to the same storage layer through different published resources. Render those layers in separate calls.
 
-### Compose Studio drafts
+### Publish hosted maps
 
 The `honua_publish_map` tool publishes hosted map documents directly through the canonical content publication registry (legacy `honua_studio_*` draft tools were superseded in [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)). Pass the document as `contentPayload`; it is stored with the immutable version and returned as a string in `contentPayload` by the published route. Without it, only the publication metadata is registered.
 
-Two rules matter when driving them:
+- **Agent publication requires one human approval.** Every MCP caller, administrators included, receives `AwaitingApproval` together with proposal and operation identities (`proposalId`, `proposalUri`). A human approves the proposal in Console before the published route activates, and the agent polls the returned `proposalUri` for the final status and active URL. Do not infer activation from the tool call alone.
+- **Registry availability.** `honua_publish_map` is advertised across profiles and requires the canonical content publication registry and system database to persist the approval proposal; if either dependency is absent, calls fail with a structured `unavailable` error.
 
-- **Draft mutations that accept `generation` are generation-checked.** Pass the latest generation returned by a successful draft read or mutation. A stale value returns `failed_precondition` with the current generation; fetch the draft again and reconcile rather than resubmitting blindly. `honua_studio_validate_draft` and `honua_studio_preview_draft` are read-only and never advance the generation, so calling them between mutations is safe.
-- **Publication is not a canvas mutation.** Save the intended draft with
-  `honua_studio_save_version`; its `versionId` and `contentHash` are nested under
-  `version`. `honua_studio_get_version` can retrieve an existing saved version
-  and returns those fields at the top level. Submit the current saved item,
-  version, hash, route, and visibility to `honua_studio_propose_publication`.
-  Every MCP caller, administrators included, receives `AwaitingApproval` and
-  proposal/operation identities; a person approves in Console, and the agent
-  follows the returned `proposalUri` for the final status and active URL. Do not infer an approval
-  requirement or successful activation from the tool name alone.
-
-These tools authorize against their own operator-grant family (`StudioDraft`), so composition access can be scoped independently. The Studio tool inventory is advertised independently of persistence readiness; a host that never composed Studio persistence still lists them but fails calls with a structured, retryable `unavailable` error.
-
-Realtime authoring is the intended design loop. See the
-[ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md) for the current
-Enterprise and override cases that can still gate draft mutations.
+Build custom maps and applications with the Honua SDK skills described in [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md), then publish hosted map documents with `honua_publish_map` or `POST /api/v1/console/publications`.
 
 ### What is never advertised
 
@@ -366,13 +352,11 @@ There are two MCP surfaces in the Honua platform, and it is easy to conflate the
 | | **honua-server `/mcp`** | **honua-devops operator agent** |
 |---|---|---|
 | Transport | HTTP `POST /mcp` (Streamable HTTP), authenticated | MCP stdio (`honua-devops --mcp`) |
-| Roster | The data-access, planning, Studio and ops-evidence tools on this page, plus a dynamic `honua_op_*` tool per published operation | Operator-intelligence tools that reason over the evidence and plan diagnosis, tuning, upgrades and remediation |
-| What it does | Serves geospatial data-access and Studio workflows and reads bounded operational evidence; at most it *proposes* a control-plane action a human approves | Consumes this server's evidence tools and acts on them through its own day-2 loop |
-| Licensing | Fair Core (FCL-1.0-ALv2), included in Community | Public source under a proprietary licence; built from source or run as a container, not installed from a package registry |
+| Roster | The data-access, planning, map-publishing and ops-evidence tools on this page, plus a dynamic `honua_op_*` tool per published operation | Operator-intelligence tools that reason over the evidence and plan diagnosis, tuning, upgrades and remediation |
+| What it does | Serves geospatial data-access and publishing workflows and reads bounded operational evidence; at most it *proposes* a control-plane action a human approves | Consumes this server's evidence tools and acts on them through its own day-2 loop |
+| Licensing | Fair Core (FCL-1.0-ALv2), included in Community | Fair Core (FCL-1.0-ALv2); built from source or run as a container, not installed from a package registry |
 
 The eight ops-evidence tools on this page (`honua_ops_health`, `honua_ops_findings`, `honua_alert_events`, `honua_operate_events`, `honua_platform_release_status`, `honua_deploy_operations`, `honua_supported_operation_kinds`, `honua_propose_rollback`) are deliberately public: they expose bounded read-only facts and human-gated proposals, not operator reasoning.
-
-A third, unrelated server exists in the same npm package as the Claude Desktop bridge: the standalone `honua-mcp` binary serves any public GeoServices REST or OGC endpoint and needs no Honua deployment. See [the standalone MCP server](https://github.com/honua-io/honua-sdk-js/blob/trunk/docs/mcp-server.md).
 
 ## Workflow views (bounded discovery)
 
@@ -385,21 +369,21 @@ Select a view four ways, highest precedence first:
 1. **Per request** — `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"view":"configure"}}` (or `params._meta["honua.io/workflow-view"]`).
 2. **Per session** — send `_meta: {"honua.io/workflow-view": "configure"}` in `initialize.params`; the negotiated name binds to the issued `Mcp-Session-Id` and applies to every later `tools/list` on that session.
 3. **Per HTTP request** — use `/mcp?view=configure` or `X-Honua-Workflow-View: configure`. A nonblank query selector takes precedence over the header. These selectors are fallbacks on each request and do not replace session `_meta`.
-4. **Per server profile** — set `Mcp:WorkflowViews:DefaultView`. The default is the server-authored `default` view, capped at 12 meta/workflow tools. The quickstart package and repository Compose forward `HONUA_MCP_DEFAULT_VIEW` to this setting; set `HONUA_MCP_DEFAULT_VIEW=configure` in `.env` and recreate the server containers to change their default.
+4. **Per server profile** — set `Mcp:WorkflowViews:DefaultView`. The default is the server-authored `default` view (`default.v3`, 11 discovery and plan/job tools). The quickstart package and repository Compose forward `HONUA_MCP_DEFAULT_VIEW` to this setting; set `HONUA_MCP_DEFAULT_VIEW=configure` in `.env` and recreate the server containers to change their default.
 
-The curated prompts select the view that owns each stage. Dashboard authoring uses `setup`; setup-and-publish switches from `configure` to `setup` for Studio authoring. Each view is budget-bounded (at most 48 descriptors, 128 KiB of aggregate canonical descriptor JSON, 16 KiB per descriptor), so the whole view arrives in one page with no `nextCursor`.
+The curated prompts select the view that owns each stage. Hosted map publication uses `setup` or `configure`. Each view is budget-bounded (at most 48 descriptors, 128 KiB of aggregate canonical descriptor JSON, 16 KiB per descriptor), so the whole view arrives in one page with no `nextCursor`.
 
 | View | What an admin selects it for |
 |---|---|
-| `configure` | The closed admin roster (server status, API-key reads, connection/table/service/folder discovery, connection create and test, import from URL, and layer publish and access policy, which file a proposal for human approval), job status and results, inline ingest, service publish, layer reads, style and render. Studio authoring and publication use `setup`. |
-| `exports` | Export a Layer as files (`exports.v1`): `honua_list_layers`, then `honua_admin_exports_list`, `honua_admin_exports_get`, `honua_admin_exports_create` and `honua_admin_exports_delete`. An export or unpublish files a proposal for human approval. |
-| `metadata` | Service and layer metadata (`metadata.v2`): layer, service, settings and connection-layer discovery reads, then descriptions, discovery metadata, field aliases and schema, display, popup, time info edits, and enabling or disabling a layer (`honua_admin_layer_set_enabled`). An agent's edits file a proposal for human approval. |
-| `access` | API keys, roles, users and effective permissions (`access.v1`), then service access policy, role permissions, user roles, key restrictions and key revocation. An agent's changes file a proposal for human approval; listing grants no authority. |
-| `folders` | Folder and Service discovery, Folder create, rename and delete, and Service moves through canonical operations. Select `configure` for publishing and access policy. |
-| `operate` | Health, findings, events, alerts, platform-release status, deploy operations, job investigation (`honua_list_jobs`, `honua_diagnose_job`, `honua_job_evidence`, `honua_cancel_job`), `honua_propose_finding`, and the upgrade and rollback proposals `honua_propose_platform_release_convergence` and `honua_propose_rollback`. |
-| `analyze` | Grounding, geocoding, layer reads, and the plan / validate / execute / job tools. A published-layer buffer is process `analytics.buffer-aggregate` (`layerId`). `geometry.buffer` accepts one WKB and does not read a published layer. |
-| `setup` | The bounded terminal path (`setup.v7`): readiness, read-only connection and table discovery, inline ingest and completed job-artifact ingest, publish, verify, style and render, bounded GP, Studio composition and lifecycle (including `honua_studio_get_version`), map and app package composition (`honua_create_map`, `honua_create_app`; anonymous calls are still refused), and publication submit. `honua_studio_propose_publication` stays in the publication stage. The setup-and-publish prompt uses `configure` for the admin roster and switches here for Studio authoring. |
-| `default` | The 12-tool discovery surface. It does not contain the admin roster. |
+| `configure` | Configure and publish (`configure.v7`, 35 tools): dataset inspection, the closed admin roster (server status, API-key reads, connection/table/service/folder discovery, connection create and test, object and URL import, unpublished imported-table delete, layer publish and access policy), job status and results, inline/job-artifact/staged ingest (`honua_op_dataset_stage_preview`, `honua_op_dataset_stage_import`, `honua_op_dataset_stage_discard`), publish (`honua_publish_service`, `honua_publish_result`, `honua_publish_map`), layer reads, style and render. |
+| `exports` | Export a Layer as files (`exports.v1`, 5 tools): `honua_list_layers`, then `honua_admin_exports_list`, `honua_admin_exports_get`, `honua_admin_exports_create` and `honua_admin_exports_delete`. An export or unpublish files a proposal for human approval. |
+| `metadata` | Service and layer metadata (`metadata.v2`, 18 tools): layer, service, settings and connection-layer discovery reads, then descriptions, discovery metadata, field aliases and schema, display, popup, time info edits, and enabling or disabling a layer (`honua_admin_layer_set_enabled`). An agent's edits file a proposal for human approval. |
+| `access` | API keys, roles, users and effective permissions (`access.v1`, 15 tools), then service access policy, role permissions (`honua_admin_role_permissions_set`), user roles, key restrictions and key revocation. An agent's changes file a proposal for human approval; listing grants no authority. |
+| `folders` | Folder and Service discovery (`folders.v1`, 6 tools): `honua_list_folders`, `honua_admin_services_list`, `honua_create_folder`, `honua_update_folder`, `honua_delete_folder` and `honua_move_service`. Select `configure` for publishing and access policy. |
+| `operate` | Operations (`operate.v4`, 17 tools): health, findings, events, alerts, platform-release status, deploy operations, supported operation kinds, job investigation (`honua_list_jobs`, `honua_diagnose_job`, `honua_job_evidence`, `honua_cancel_job`), import inspection (`honua_list_imports`, `honua_get_import_report`), waiting approvals (`honua_list_proposals`), `honua_propose_finding`, and upgrade/rollback proposals (`honua_propose_platform_release_convergence`, `honua_propose_rollback`). |
+| `analyze` | Grounding and analysis (`analyze.v3`, 13 tools): grounding, geocoding, STAC search (`honua_search_stac`), layer reads, and plan/process/job tools (`honua_validate_plan`, `honua_dry_run_plan`, `honua_execute_plan`, `honua_start_process`, `honua_list_jobs`, `honua_get_job_results`, `honua_cancel_job`). A published-layer buffer is process `analytics.buffer-aggregate` (`layerId`). `geometry.buffer` accepts one WKB and does not read a published layer. |
+| `setup` | The bounded terminal path (`setup.v9`, 20 tools): readiness, read-only connection and table discovery, inline ingest and completed job-artifact ingest, publish (`honua_publish_service`, `honua_publish_result`, and `honua_publish_map` with human approval), verify, style and render, and bounded GP. |
+| `default` | The 11-tool discovery and plan/job surface (`default.v3`). It does not contain the admin roster. |
 
 Required-input descriptions identify caller-supplied values or their producer tools. Input-validation refusals include source guidance in both JSON channels; missing fields and invalid types also carry field paths.
 
@@ -445,8 +429,6 @@ A view is **discovery, not authority**:
 - `resources/read` returns at most 64,000 characters by default. A caller may explicitly request `maxChars` up to the hard ceiling of 1,000,000.
 - Members carry the **exact** canonical description, annotations, and input/output schemas the full catalog serves; nothing is truncated or re-described.
 
-Studio composition and lifecycle members also carry server-owned routing metadata in their canonical descriptor. `_meta["honua.studio"]` identifies the `honua.studio.composition` family, the `setup` view, and its revision, so terminal and SDK clients can route the live family without a hard-coded tool-name table. The metadata is identical in the full catalog and the narrowed view, and remains discovery-only.
-
 Membership is derived from the live catalog, so an eligible server operation that appears (or disappears) at runtime joins or leaves the view with no client or SDK source-list edit. Runtime-published members are appended after the static ones so a mid-conversation `notifications/tools/list_changed` refresh does not re-sort the `tools` array and invalidate a host's prompt cache.
 
 ## The canonical tool roster
@@ -456,7 +438,7 @@ The server publishes its `/mcp` tool roster as a generated file, [`docs/gis/data
 - `static`: the hand-authored `honua_*` tools.
 - `projectedAdmin`: the `honua_admin_*` tools that the default composition publishes. These are the audited Admin projection plus the closed operator roster, minus the audited secret and browser-session exclusions.
 - `requiresDurableControlPlane`: the projected Admin tools that register only when a durable operation-proposal store is configured.
-- `views`: the members of the `default`, `setup`, `configure`, `exports`, `folders`, `metadata`, `access`, `operate`, `analyze` and `review` workflow views.
+- `views`: the members of the `default`, `setup`, `configure`, `exports`, `folders`, `metadata`, `access`, `operate` and `analyze` workflow views.
 - `retired`: tool names the server no longer advertises, such as `honua_propose_operation`.
 
 `serverSha` records the commit the roster was last regenerated from. To regenerate the file, run `bash scripts/ci/generate-mcp-tool-roster.sh`. The nightly generated-files job also regenerates it. `McpToolRosterDriftTests` fails when the committed file no longer matches the composed server.
@@ -494,10 +476,6 @@ Scopes are defined at operation granularity across every operator resource type 
 | `honua.mcp.publish` | Publish/deploy packages (`Publish`). |
 
 The full vocabulary is advertised in the RFC 9728 metadata's `scopes_supported`.
-
-### Studio draft grants
-
-The operator-grant model includes a `StudioDraft` resource type — a distinct grant family from `Package` — for the Studio draft-lifecycle and composition tools. With `Studio:EndUserAuthorization:Enabled` on, non-admin end users hold `StudioDraft` grants scoped to their own drafts using the same ownership convention as the REST lifecycle API: a role grant with layer `own` authorizes every draft/content item the principal owns; a grant scoped to a concrete resource id authorizes an operator-provisioned delegate instead. Publish and rollback are additionally policy-gated operations that require their own `StudioDraft` grant even for the resource's own owner. Admin principals, and the OAuth bearer-scope narrowing above (`grants ∩ scopes`), apply unchanged.
 
 **Fail-closed default.** A bearer token that presents **no recognized `honua.mcp.*` scope** authorizes nothing — every tool call returns `insufficient_scope` — even when its principal's grants (or `admin` role) would allow the operation. This is deliberate: least-privilege delegation is the reason to issue an agent an OAuth token rather than a shared API key. To restore full grant-bounded authority explicitly, include `honua.mcp.full`.
 
@@ -589,7 +567,7 @@ A second, independent axis *does* change the advertised roster: several tools an
 | Route tool (`honua_solve_route`) | A routing provider is selected (`Routing:Provider`; `pgrouting` needs Postgres) | Advertised | Omitted when no routing provider is selected |
 | Catalog / query / render / style tools (`honua_list_layers`, `honua_query_features`, `honua_describe_layer`, `honua_render_map`, style tools) | Metadata v2 graph — and, for query/render, a feature reader / raster renderer — composed by the data provider | Advertised | Omitted in compositions without a data provider |
 | Dataset ingest (`honua_ingest_dataset`) | Import service composed | Advertised | Omitted without an import-capable provider |
-| Job-artifact ingest (`honua_ingest_job_artifact`) | Import service composed | Advertised. `kind` must be `server-job-artifact`. `browser-file` and `local-process-artifact` are recognized and refused. Inline bytes, URLs, and filesystem paths are not sources. `honua_publish_result` still requires a materialized table | Omitted without an import-capable provider |
+| Job-artifact ingest (`honua_ingest_job_artifact`) | Import service composed | Advertised. `kind` must be `server-job-artifact`. `browser-file` and `local-process-artifact` are recognized and refused. Inline bytes, URLs, and filesystem paths are not sources. `honua_publish_result` loads an inline job result into a new server-owned table itself under one human approval | Omitted without an import-capable provider |
 | Platform-ops observability + deploy tools (`honua_ops_health`, `honua_ops_findings`, `honua_deploy_operations`, …) | Ops-observability / platform-ops readers composed | Advertised | Omitted in minimal hosts |
 
 To publish data already present in a database, select `configure`, `setup`, or `full` and call
@@ -602,7 +580,7 @@ table with `honua_admin_layer_publish`. Both discovery tools require the same ad
 read permission as their REST equivalents; a non-admin data or ops key cannot use
 them. They expose no credentials, secret references, or connection strings.
 
-**The governed `honua_admin_*` tools advertise on every topology, including hosts without a system database.** Advertisement does not depend on whether the durable control plane is composed; execution does. Approval-gated admin operations persist a proposal, and every typed operation persists a durable operation record, in the system database. On a Production host without one a call therefore refuses with a typed capability-unavailable error (`code: "unavailable"`, `retryable: false`, `missingDependency: "system-database"`) instead of creating a proposal; the proposal tools (`honua_propose_*`) return `outcome: "unavailable"`. **`honua_publish_service` and `honua_apply_style_preset` are the exceptions for direct execution:** publishing a service is configuration and applying a style preset is styling, so when `Operations:Policy` allows the caller (an `admin` or `scoped-admin-key` role, such as an `admin:write` key) each one executes without the system database (an MCP publish is an agent change, so it needs a proposal and therefore the system database) and returns the usual handle (`operationId`, `operationInstanceId`, `correlationId`, `auditId`, `status`, `policyOutcome`, `authorizationOutcome`) with `durable: false`, because the operation instance record is kept only in memory and cannot be polled afterwards; the acceptance and completion are still written to the audit log. `honua_render_map` is a read and renders the applied style on the same host. A caller the policy denies gets `status: "Denied"`, and a publish or style preset whose policy decision requires approval still refuses with the typed `system-database` error. The same changes remain available through the admin REST API and Console. Check before calling: the capability manifest (`GET /api/v1/capabilities/manifest`) reports `operations.proposals` with `available: false` and `reasonCode: "dependency-unavailable"` when the proposal store is not composed. On a Development or Test host without a system database, Studio drafts still compose, but `honua_studio_propose_publication` (and the Studio REST publish-request) refuses a publication that needs separate-principal approval with the same typed error, carrying `capability: "operations.proposals"`. A host without a system database is a serving, configure and style/render topology; see [Durable administration requires the system database](../deploy/docker-compose.md#durable-administration-requires-the-system-database). A configured system database enables `operations.proposals`.
+**The governed `honua_admin_*` tools advertise on every topology, including hosts without a system database.** Advertisement does not depend on whether the durable control plane is composed; execution does. Approval-gated admin operations persist a proposal, and every typed operation persists a durable operation record, in the system database. On a Production host without one a call therefore refuses with a typed capability-unavailable error (`code: "unavailable"`, `retryable: false`, `missingDependency: "system-database"`) instead of creating a proposal; the proposal tools (`honua_propose_*`) return `outcome: "unavailable"`. **`honua_publish_service` and `honua_apply_style_preset` are the exceptions for direct execution:** publishing a service is configuration and applying a style preset is styling, so when `Operations:Policy` allows the caller (an `admin` or `scoped-admin-key` role, such as an `admin:write` key) each one executes without the system database (an MCP publish is an agent change, so it needs a proposal and therefore the system database) and returns the usual handle (`operationId`, `operationInstanceId`, `correlationId`, `auditId`, `status`, `policyOutcome`, `authorizationOutcome`) with `durable: false`, because the operation instance record is kept only in memory and cannot be polled afterwards; the acceptance and completion are still written to the audit log. `honua_render_map` is a read and renders the applied style on the same host. A caller the policy denies gets `status: "Denied"`, and a publish or style preset whose policy decision requires approval still refuses with the typed `system-database` error. The same changes remain available through the admin REST API and Console. Check before calling: the capability manifest (`GET /api/v1/capabilities/manifest`) reports `operations.proposals` with `available: false` and `reasonCode: "dependency-unavailable"` when the proposal store is not composed. On a Development or Test host without a system database, `honua_publish_map` refuses a publication that needs human approval with the same typed error, carrying `capability: "operations.proposals"`. A host without a system database is a serving, configure and style/render topology; see [Durable administration requires the system database](../deploy/docker-compose.md#durable-administration-requires-the-system-database). A configured system database enables `operations.proposals`.
 
 The `honua_validate_plan`, `honua_dry_run_plan`, `honua_execute_plan`, `honua_cancel_job`, `honua_list_jobs`, grounding, and `honua_list_capabilities` tools, plus the job/workspace/process-catalog/feature-catalog resources, are advertised in **every** composition — they depend only on the job runtime and embedded catalogs that are always present.
 
@@ -618,7 +596,7 @@ Layer discovery, layer descriptions, feature pages, and counts use the shared RE
 - **Agent "succeeds" but reports a tool error** — tool failures are returned inside `result` with `isError: true` and a structured `code` (`invalid_argument`, `not_found`, `failed_precondition`, …) per the MCP error contract; read the embedded message.
 - **What to do after a refusal** — every refusal from the shared error mapper (`unauthenticated`, `insufficient_scope`, `permission_denied`, `failed_precondition`, `not_found`, `invalid_argument`, `already_exists`, `unavailable`) carries `data.nextAction`: the grant to ask for, the proposal to wait on, the argument to correct or when to retry. `not_found` reads the same whether the id is missing or belongs to another tenant.
 - **A `honua_admin_*` or `honua_propose_*` call returns `unavailable` with `missingDependency: "system-database"`** — the host has no durable control plane, so governed proposals cannot be persisted. The tool is still listed by design. Set `ConnectionStrings__DefaultConnection` to the PostgreSQL system database to enable proposals and approvals; the capability manifest's `operations.proposals` entry reports this before any call.
-- **A Studio tool returns `unavailable`** — the host has not composed Studio persistence; the tools are still listed so clients can discover them, but calls fail with a structured, retryable error.
+- **A `honua_publish_map` call returns `unavailable`** — the host has not composed the content publication registry or system database; the tool is still listed so clients can discover it, but calls fail with a structured `unavailable` error.
 
 ## Next steps
 

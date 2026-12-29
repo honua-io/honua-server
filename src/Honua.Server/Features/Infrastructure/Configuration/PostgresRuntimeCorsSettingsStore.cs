@@ -5,19 +5,23 @@ using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Honua.Core.Features.Admin.Abstractions;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Features.Infrastructure.Configuration;
 
 // CORS runs before a request captures its generation, so every preflight compares the generation this task
 // polled and reads the document again only after it moves or after a write committed through this task.
-internal sealed class PostgresRuntimeCorsSettingsStore(
-    PostgresConfigurationDocuments documents, ConfigurationRuntimeRefresh observedGeneration) : IRuntimeCorsSettingsStore
+internal sealed partial class PostgresRuntimeCorsSettingsStore(
+    PostgresConfigurationDocuments documents,
+    ConfigurationRuntimeRefresh observedGeneration,
+    ILogger<PostgresRuntimeCorsSettingsStore>? logger = null) : IRuntimeCorsSettingsStore
 {
     private const string DocumentKey = "default";
 
     private static readonly ConfigurationCollection<RuntimeCorsSettings> Collection =
         new("runtime-cors", SharedConfigurationJsonContext.Default.RuntimeCorsSettings);
 
+    private readonly ILogger _logger = logger ?? (ILogger)NullLogger.Instance;
     private readonly ConfigurationCollectionStore<RuntimeCorsSettings> _store = new(documents, Collection);
     private Cached? _current;
 
@@ -47,12 +51,14 @@ internal sealed class PostgresRuntimeCorsSettingsStore(
             Volatile.Write(ref _current, new Cached(generation, localWrites, settings));
             return settings;
         }
-        catch (DbException)
+        catch (DbException exception)
         {
+            CorsSettingsReadFailed(_logger, current is not null, exception);
             return current is null ? RefuseAll : current.Settings;
         }
         catch (Exception exception) when (exception is CryptographicException or JsonException)
         {
+            CorsSettingsUnreadable(_logger, exception);
             return RefuseAll;
         }
     }
@@ -62,6 +68,14 @@ internal sealed class PostgresRuntimeCorsSettingsStore(
         ArgumentNullException.ThrowIfNull(settings);
         await _store.MutateAsync(DocumentKey, _ => settings, cancellationToken).ConfigureAwait(false);
     }
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Runtime CORS settings could not be read from database (usingCached={UsingCached}).")]
+    private static partial void CorsSettingsReadFailed(ILogger logger, bool usingCached, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Saved runtime CORS settings could not be decrypted or parsed; refusing all origins until overwritten.")]
+    private static partial void CorsSettingsUnreadable(ILogger logger, Exception exception);
 
     private sealed record Cached(long Generation, long LocalWrites, RuntimeCorsSettings? Settings);
 }

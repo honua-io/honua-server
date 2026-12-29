@@ -18,6 +18,7 @@ public sealed class VerticalSliceIsolationTests
         "AiBuilder",
         "Alerts",
         "Capabilities",
+        "Catalog", // Public catalog API front door for services, layers, and apps.
         "CloudDemo",
         "Collaboration",
         "Console",
@@ -199,6 +200,8 @@ public sealed class VerticalSliceIsolationTests
             ["Mcp"] = new[] { "Geoprocessing", "Grounding", "Reporting" },
             ["Grounding"] = new[] { "Geoprocessing" },
             ["AnalysisContent"] = new[] { "Geoprocessing" },
+            // Public catalog projects effective protocol links from the server capability manifest.
+            ["Catalog"] = new[] { "Capabilities" },
             ["NlQuery"] = new[] { "AiBuilder" },
             ["PackageReview"] = new[] { "Geoprocessing" },
             ["Reporting"] = new[] { "Geoprocessing" },

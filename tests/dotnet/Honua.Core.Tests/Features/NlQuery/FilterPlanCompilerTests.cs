@@ -713,6 +713,35 @@ public sealed class FilterPlanCompilerTests
         literal.Value.Should().Be(exactId);
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public void Compile_HiddenFieldInComparisonOrTemporalClause_ReturnsFailure()
+    {
+        var resource = _testResource with
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "secret_code", Type = MetadataV2FieldType.String, Hidden = true },
+                new MetadataV2Field { Name = "secret_date", Type = MetadataV2FieldType.DateTime, Hidden = true }
+            ]
+        };
+        var comparisonPlan = Deserialize("""
+        {
+          "combinator": "and",
+          "clauses": [{ "type": "comparison", "comparison": { "property": "secret_code", "operator": "eq", "value": "x" } }]
+        }
+        """);
+        var temporalPlan = Deserialize("""
+        {
+          "combinator": "and",
+          "clauses": [{ "type": "temporal", "temporal": { "property": "secret_date", "operator": "after", "start": "2025-01-01T00:00:00Z" } }]
+        }
+        """);
+
+        FilterPlanCompiler.Compile(comparisonPlan, resource).IsSuccess.Should().BeFalse();
+        FilterPlanCompiler.Compile(temporalPlan, resource).IsSuccess.Should().BeFalse();
+    }
+
     private static FilterPlan Deserialize(string json)
     {
         return JsonSerializer.Deserialize<FilterPlan>(json)

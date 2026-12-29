@@ -92,16 +92,30 @@ public sealed partial class FormPackageValidator
             .Select(static field => field.FieldId!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        long totalSize = request.Attachments.Sum(attachment =>
+        var maxTotal = Math.Min(package.AttachmentPolicy.MaxTotalBytes ?? _attachmentLimits.MaxTotalAttachmentSize, _attachmentLimits.MaxTotalAttachmentSize);
+        long totalSize = 0;
+        foreach (var attachment in request.Attachments)
         {
             ValidateAttachmentRepeatIdentity(package, (request, attachment), issues);
-            return ValidateAttachmentDescriptor(package.AttachmentPolicy, (attachment, attachmentFieldIds, fieldPolicies), issues);
-        });
-        var maxTotal = Math.Min(package.AttachmentPolicy.MaxTotalBytes ?? _attachmentLimits.MaxTotalAttachmentSize, _attachmentLimits.MaxTotalAttachmentSize);
+            var size = ValidateAttachmentDescriptor(package.AttachmentPolicy, (attachment, attachmentFieldIds, fieldPolicies), issues);
+            totalSize = AccumulateSaturatingSize(totalSize, size, maxTotal);
+        }
+
         if (totalSize > maxTotal)
         {
             AddError(issues, "attachmentTotalSizeExceeded", $"Submission attachment total exceeds {maxTotal} bytes.", path: "attachments");
         }
+    }
+
+    private static long AccumulateSaturatingSize(long totalSize, long size, long maxTotal)
+    {
+        if (size <= 0)
+        {
+            return totalSize;
+        }
+
+        var cap = maxTotal == long.MaxValue ? long.MaxValue : maxTotal + 1;
+        return size >= cap - totalSize ? cap : totalSize + size;
     }
 
     private void ValidateAttachmentBatchLimits(

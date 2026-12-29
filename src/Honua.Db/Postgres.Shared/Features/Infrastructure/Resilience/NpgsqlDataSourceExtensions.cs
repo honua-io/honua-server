@@ -16,8 +16,9 @@ internal static class NpgsqlDataSourceExtensions
         var context = ResiliencePolicies.CreateRetryContext(onRetry);
 
         return await ResiliencePolicies.GetConnectionRetryPolicy(dataSource).ExecuteAsync(
-            async (_) => await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false),
-            context).ConfigureAwait(false);
+            async (_, ct) => await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false),
+            context,
+            cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task<T> ExecuteWithDeadlockRetryAsync<T>(
@@ -29,8 +30,13 @@ internal static class NpgsqlDataSourceExtensions
         var context = ResiliencePolicies.CreateRetryContext(onRetry);
 
         return await ResiliencePolicies.GetDeadlockRetryPolicy(dataSource).ExecuteAsync(
-            async (_) => await operation().ConfigureAwait(false),
-            context).ConfigureAwait(false);
+            async (_, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return await operation().ConfigureAwait(false);
+            },
+            context,
+            cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task ExecuteWithDeadlockRetryAsync(
@@ -42,7 +48,12 @@ internal static class NpgsqlDataSourceExtensions
         var context = ResiliencePolicies.CreateRetryContext(onRetry);
 
         await ResiliencePolicies.GetDeadlockRetryPolicy(dataSource).ExecuteAsync(
-            async (_) => await operation().ConfigureAwait(false),
-            context).ConfigureAwait(false);
+            async (_, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                await operation().ConfigureAwait(false);
+            },
+            context,
+            cancellationToken).ConfigureAwait(false);
     }
 }

@@ -59,13 +59,14 @@ internal sealed class QueryFormatter
     {
         ArgumentNullException.ThrowIfNull(resource);
 
-        var effectiveLimits = GeometryOutputProcessor.ForGeometrySrid(
-            GeometryOutputProcessor.CreateEffectiveLimits(
-                _geometryLimits,
-                geometryPrecision,
-                maxAllowableOffset,
-                forceSimplify: maxAllowableOffset is > 0),
-            outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid);
+        var effectiveLimits = GeometryOutputProcessor.CreateGeoServicesEffectiveLimits(
+            _geometryLimits,
+            new GeometryOutputProcessor.GeoServicesGeometryLimitOptions
+            {
+                PrecisionOverride = geometryPrecision,
+                MaxAllowableOffset = maxAllowableOffset,
+                GeometrySrid = outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid
+            });
 
         return format.ToLowerInvariant() switch
         {
@@ -1033,24 +1034,20 @@ internal sealed class StreamingQueryFormatter
             writer.WriteNumber("wkid", srid);
             writer.WriteNumber("latestWkid", srid);
             writer.WriteEndObject();
-
-            if (returnGeometry)
-            {
-                writer.WriteBoolean("hasZ", returnZ);
-                writer.WriteBoolean("hasM", returnM);
-            }
         }
 
-        var effectiveLimits = GeometryOutputProcessor.ForGeometrySrid(
-            GeometryOutputProcessor.CreateEffectiveLimits(
-                _geometryLimits,
-                geometryPrecision,
-                maxAllowableOffset,
-                forceSimplify: maxAllowableOffset is > 0),
-            srid);
+        var effectiveLimits = GeometryOutputProcessor.CreateGeoServicesEffectiveLimits(
+            _geometryLimits,
+            new GeometryOutputProcessor.GeoServicesGeometryLimitOptions
+            {
+                PrecisionOverride = geometryPrecision,
+                MaxAllowableOffset = maxAllowableOffset,
+                GeometrySrid = srid
+            });
 
         writer.WriteStartArray("features");
         var featuresSinceFlush = 0;
+        var observedDimensions = (HasZ: false, HasM: false);
 
         while (hasFeature)
         {
@@ -1070,6 +1067,10 @@ internal sealed class StreamingQueryFormatter
                 returnM,
                 effectiveLimits,
                 cancellationToken);
+            observedDimensions = ObserveGeometryDimensions(
+                feature.Geometry,
+                (returnGeometry && returnZ, returnGeometry && returnM),
+                observedDimensions);
 
             if (++featuresSinceFlush >= FlushInterval)
             {
@@ -1083,6 +1084,10 @@ internal sealed class StreamingQueryFormatter
         }
 
         writer.WriteEndArray();
+        if (hasGeometry && returnGeometry)
+        {
+            WriteObservedGeometryDimensions(writer, observedDimensions);
+        }
 
         // Always emit exceededTransferLimit (including false). the GSR GeoServices query
         // contract always returns this field; omitting the false case made the GSR API
@@ -1092,6 +1097,35 @@ internal sealed class StreamingQueryFormatter
         writer.WriteEndObject();
 
         await writer.FlushAsync(cancellationToken);
+    }
+
+    private static (bool HasZ, bool HasM) ObserveGeometryDimensions(
+        byte[]? wkbGeometry,
+        (bool ReturnZ, bool ReturnM) requested,
+        (bool HasZ, bool HasM) observed)
+    {
+        if (wkbGeometry is null || (!requested.ReturnZ && !requested.ReturnM))
+        {
+            return observed;
+        }
+
+        var (wkbHasZ, wkbHasM) = GeoServicesGeometryConverter.DetectWkbDimensions(wkbGeometry);
+        return (observed.HasZ || (requested.ReturnZ && wkbHasZ), observed.HasM || (requested.ReturnM && wkbHasM));
+    }
+
+    private static void WriteObservedGeometryDimensions(
+        Utf8JsonWriter writer,
+        (bool HasZ, bool HasM) observed)
+    {
+        if (observed.HasZ)
+        {
+            writer.WriteBoolean("hasZ", true);
+        }
+
+        if (observed.HasM)
+        {
+            writer.WriteBoolean("hasM", true);
+        }
     }
 
     public Task StreamAsGeoJsonAsync(
@@ -1152,13 +1186,14 @@ internal sealed class StreamingQueryFormatter
 
         writer.WriteStartArray("features");
 
-        var effectiveLimits = GeometryOutputProcessor.ForGeometrySrid(
-            GeometryOutputProcessor.CreateEffectiveLimits(
-                _geometryLimits,
-                geometryPrecision,
-                maxAllowableOffset,
-                forceSimplify: maxAllowableOffset is > 0),
-            SpatialReference.WGS84.Wkid);
+        var effectiveLimits = GeometryOutputProcessor.CreateGeoServicesEffectiveLimits(
+            _geometryLimits,
+            new GeometryOutputProcessor.GeoServicesGeometryLimitOptions
+            {
+                PrecisionOverride = geometryPrecision,
+                MaxAllowableOffset = maxAllowableOffset,
+                GeometrySrid = SpatialReference.WGS84.Wkid
+            });
         var featuresSinceFlush = 0;
 
         while (hasFeature)

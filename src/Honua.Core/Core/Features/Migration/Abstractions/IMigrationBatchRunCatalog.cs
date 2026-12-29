@@ -53,3 +53,15 @@ public interface IMigrationBatchRunCatalog
     Task<IReadOnlyList<string>> GetActiveBatchIdsAsync(
         CancellationToken cancellationToken = default);
 }
+
+// Optional distributed claim capability for multi-replica catalogs that coordinate terminal relationship apply via SQL CAS.
+public interface IMigrationBatchRelationshipClaimStore
+{
+    Task<bool> TryClaimRelationshipApplyAsync(
+        string batchId,
+        CancellationToken cancellationToken = default);
+
+    Task ReleaseRelationshipApplyClaimAsync(
+        string batchId,
+        CancellationToken cancellationToken = default);
+}

@@ -93,7 +93,7 @@ class ProducerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 partition.exclude_server(partition.BuildFilterRequest(root, 'full', None, root / 'output.slnf'))
 
-    def test_local_only_projects_respects_duration_based_held_shard_routing(self):
+    def test_local_only_projects_respects_build_host_held_shard_routing(self):
         proj_a = 'tests/dotnet/Honua.A.Tests/Honua.A.Tests.csproj'
         proj_b = 'tests/dotnet/Honua.B.Tests/Honua.B.Tests.csproj'
         proj_c = 'tests/dotnet/Honua.C.Tests/Honua.C.Tests.csproj'
@@ -107,8 +107,8 @@ class ProducerTests(unittest.TestCase):
         matrix_result = {'skip': False, 'shards': ['Server Shard', 'Held 0', 'Held 1', 'Held 2']}
         projects = [proj_a, proj_b, proj_c, proj_shared]
         req = partition.LocalOnlyRequest
-        # Only Held 2 fits the longest hosted shard after heavy-pool slowdown.
-        self.assertEqual([proj_c], partition.local_only_projects(req(
+        # All held shards run on the build host whenever heavy_ready, configured, and same-repo.
+        self.assertEqual(sorted(projects), partition.local_only_projects(req(
             projects=projects, matrix_result=matrix_result, config=config,
             heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True)))
         for heavy_ready, heavy_runner_configured, same_repo_pr in (
@@ -119,6 +119,30 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual([], partition.local_only_projects(req(
             projects=projects, matrix_result={'skip': True, 'shards': ['Held 0']}, config=config,
             heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True)))
+        # <= 8 held shards stay 100% on heavy even when overflow is configured.
+        self.assertEqual(sorted(projects), partition.local_only_projects(req(
+            projects=projects, matrix_result=matrix_result, config=config,
+            heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True,
+            overflow_runner_configured=True)))
+
+    def test_local_only_projects_excludes_overflow_consumers_for_large_lanes(self):
+        # > 8 held shards split 80/20 overflow/heavy; only projects whose consumers
+        # are all heavy (indices 4 and 9) remain local-only when overflow is configured.
+        ten_config = {'pr_heavy_placement': {'heavy_slowdown': 2.0}, 'shards': [
+            {'name': f'Held {i}', 'csproj': f'tests/dotnet/Honua.H{i}.Tests/Honua.H{i}.Tests.csproj', 'dispatch_rank': float(10 - i)}
+            for i in range(10)
+        ]}
+        ten_projects = [s['csproj'] for s in ten_config['shards']]
+        ten_result = {'skip': False, 'shards': [s['name'] for s in ten_config['shards']]}
+        req = partition.LocalOnlyRequest
+        self.assertEqual(sorted([ten_projects[4], ten_projects[9]]), partition.local_only_projects(req(
+            projects=ten_projects, matrix_result=ten_result, config=ten_config,
+            heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True,
+            overflow_runner_configured=True)))
+        self.assertEqual(sorted(ten_projects), partition.local_only_projects(req(
+            projects=ten_projects, matrix_result=ten_result, config=ten_config,
+            heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True,
+            overflow_runner_configured=False)))
 
 
     def test_singleton_and_real_selection_match_emitted_heavy_placement(self):
@@ -141,7 +165,7 @@ class ProducerTests(unittest.TestCase):
                 heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True))
             self.assertEqual(eligible, actual)
             if selected_names == names:
-                self.assertEqual([], actual)
+                self.assertEqual(sorted(consumers), actual)
 
 
 if __name__ == '__main__':

@@ -180,7 +180,7 @@ internal sealed partial class OgcFeaturesGeometryServices
 
             return ConvertGeometryToSimpleGeometry(geometry, axisOrder);
         }
-        catch (Exception ex) when (ex is ParseException or FormatException or InvalidOperationException or JsonException or Newtonsoft.Json.JsonException)
+        catch (Exception ex) when (ex is ArgumentException or ParseException or FormatException or InvalidOperationException or JsonException or Newtonsoft.Json.JsonException)
         {
             return null;
         }
@@ -194,7 +194,11 @@ internal sealed partial class OgcFeaturesGeometryServices
     {
         geometry = null;
 
-        if (_geometryLimits.SimplifyTolerance is > 0)
+        // Polygons and collections require RFC 7946 ring-winding normalization via NTS.
+        if (_geometryLimits.SimplifyTolerance is > 0 ||
+            string.Equals(type, "Polygon", StringComparison.Ordinal) ||
+            string.Equals(type, "MultiPolygon", StringComparison.Ordinal) ||
+            string.Equals(type, "GeometryCollection", StringComparison.Ordinal))
         {
             return false;
         }
@@ -338,7 +342,7 @@ internal sealed partial class OgcFeaturesGeometryServices
                 continue;
             }
 
-            var value = Math.Round(ordinate.GetDouble(), precision, MidpointRounding.AwayFromZero);
+            var value = ReadRoundedFiniteOrdinate(ordinate, precision);
             if (holdNext)
             {
                 held = value;
@@ -360,6 +364,17 @@ internal sealed partial class OgcFeaturesGeometryServices
         }
 
         writer.WriteEndArray();
+    }
+
+    private static double ReadRoundedFiniteOrdinate(JsonElement ordinate, int precision)
+    {
+        var raw = ordinate.GetDouble();
+        if (!double.IsFinite(raw))
+        {
+            throw new ArgumentException("Coordinate ordinate must be a finite number.");
+        }
+
+        return Math.Round(raw, precision, MidpointRounding.AwayFromZero);
     }
 
     private SimpleGeoJsonGeometry ConvertGeometryToSimpleGeometry(Geometry geometry, AxisOrder axisOrder)

@@ -79,7 +79,8 @@ public sealed record ConsoleContentItem
     public JsonElement? TypeMetadata { get; init; }
 
     public bool IsPersonalTo(string ownerId)
-        => string.Equals(OwnerId, ownerId, StringComparison.Ordinal)
+        => !string.IsNullOrWhiteSpace(ownerId)
+            && string.Equals(OwnerId, ownerId, StringComparison.Ordinal)
             && Visibility == ConsoleVisibility.Personal
             && string.IsNullOrWhiteSpace(TeamScopeId);
 }

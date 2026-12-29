@@ -117,7 +117,7 @@ internal static class OperationProposalRoleAuthority
     {
         if (sealedRoles.Length == 0)
         {
-            return [currentReplayRole];
+            return [];
         }
 
         var matched = sealedRoles.Contains(currentReplayRole, StringComparer.OrdinalIgnoreCase)

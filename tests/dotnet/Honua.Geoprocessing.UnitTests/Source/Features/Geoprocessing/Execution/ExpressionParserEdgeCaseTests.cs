@@ -50,6 +50,27 @@ public sealed class ExpressionParserEdgeCaseTests
         act.Should().Throw<ExpressionParseException>().WithMessage("*finite*");
     }
 
+    [UnitTest]
+    public void Parse_LongFlatBinaryChain_ThrowsParseException()
+    {
+        var chain = string.Join(" + ", Enumerable.Repeat("1", ExpressionEngine.MaxDepth + 2));
+        var act = () => ExpressionEngine.Parse(chain);
+
+        act.Should().Throw<ExpressionParseException>().WithMessage("*depth*");
+    }
+
+    [UnitTest]
+    public void Evaluate_DeepLeftSkewedBinaryChain_EvaluatesIteratively()
+    {
+        ExpressionNode node = new LiteralNode(1d);
+        for (var i = 0; i < 200; i++)
+        {
+            node = new BinaryNode(ExpressionTokenKind.Plus, node, new LiteralNode(1d));
+        }
+
+        node.Evaluate(new ExpressionEngineTests.MapContext()).Should().Be(201d);
+    }
+
     [UnitTheory]
     [InlineData("NaN")]
     [InlineData("Infinity")]

@@ -296,7 +296,11 @@ internal static class MetadataV2CompatSnapshotSql
                         'resourceId', 'res-image-layer-' || layer_part,
                         'connectionId', NULL,
                         'storageType', 'relational-table',
-                        'locator', 'honua.raster_data',
+                        'locator', CASE
+                            WHEN left('__CATALOG_SCHEMA__', 1) = '"'
+                                THEN replace(substring('__CATALOG_SCHEMA__' FROM 2 FOR length('__CATALOG_SCHEMA__') - 2), '""', '"')
+                            ELSE '__CATALOG_SCHEMA__'
+                        END || '.raster_data',
                         'storageLayerId', layer_id,
                         'capabilities', to_jsonb(ARRAY['query', 'filter', 'render', 'tile', 'download']::text[]),
                         'options', '{}'::jsonb,

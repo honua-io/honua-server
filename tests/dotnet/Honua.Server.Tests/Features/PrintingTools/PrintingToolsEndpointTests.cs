@@ -8,6 +8,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using SkiaSharp;
 using Xunit;
 
 namespace Honua.Server.Tests.Features.PrintingTools;
@@ -108,6 +109,12 @@ public sealed class PrintingToolsEndpointTests : IClassFixture<WebAppFixture>, I
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        bytes.AsSpan(0, 4).ToArray().Should().Equal(0x89, 0x50, 0x4E, 0x47);
+        using var bitmap = SKBitmap.Decode(bytes);
+        bitmap.Should().NotBeNull();
+        bitmap!.Width.Should().Be(800);
+        bitmap.Height.Should().Be(600);
     }
 
     [IntegrationTest]
@@ -227,6 +234,12 @@ public sealed class PrintingToolsEndpointTests : IClassFixture<WebAppFixture>, I
         // Community edition: omitted format must not trip the PDF entitlement gate.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        bytes.AsSpan(0, 4).ToArray().Should().Equal(0x89, 0x50, 0x4E, 0x47);
+        using var bitmap = SKBitmap.Decode(bytes);
+        bitmap.Should().NotBeNull();
+        bitmap!.Width.Should().Be(800);
+        bitmap.Height.Should().Be(600);
     }
 
     [IntegrationTest]

@@ -14,6 +14,15 @@ public sealed class GeometryWkbWriter : WKBWriter
     private const int RingsWrittenByLibrary = 100;
     private const int LineHeaderLength = 5;
 
+    public GeometryWkbWriter()
+    {
+    }
+
+    public GeometryWkbWriter(ByteOrder encodingType)
+        : base(encodingType)
+    {
+    }
+
     public bool EmbedsSrid
     {
         get => HandleSRID;
@@ -36,7 +45,7 @@ public sealed class GeometryWkbWriter : WKBWriter
         init => HandleOrdinates = value ? HandleOrdinates | Ordinates.M : HandleOrdinates & ~Ordinates.M;
     }
 
-    private WKBWriter WithoutSrid => new() { Strict = Strict, HandleOrdinates = HandleOrdinates };
+    private WKBWriter WithoutSrid => new(EncodingType, handleSRID: false) { Strict = Strict, HandleOrdinates = HandleOrdinates };
 
     public override void Write(Geometry geometry, Stream stream)
     {
@@ -93,15 +102,26 @@ public sealed class GeometryWkbWriter : WKBWriter
     private static byte[] Header(Geometry geometry, int count, WKBWriter writer)
     {
         var factory = geometry.Factory;
-        var header = writer.Write(geometry switch
+        Geometry empty = geometry switch
         {
             Polygon => factory.CreatePolygon(),
             MultiPolygon => factory.CreateMultiPolygon(),
             MultiLineString => factory.CreateMultiLineString(),
             MultiPoint => factory.CreateMultiPoint(),
             _ => factory.CreateGeometryCollection(),
-        });
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(header.Length - sizeof(int)), count);
+        };
+        empty.SRID = geometry.SRID;
+        var header = writer.Write(empty);
+        var countSpan = header.AsSpan(header.Length - sizeof(int));
+        if (writer.EncodingType == ByteOrder.BigEndian)
+        {
+            BinaryPrimitives.WriteInt32BigEndian(countSpan, count);
+        }
+        else
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(countSpan, count);
+        }
+
         return header;
     }
 

@@ -145,6 +145,7 @@ internal static class JsonContextRegistration
         Honua.Server.Features.Admin.ObservabilityJsonContext.Default,
         Honua.Server.Features.Admin.InvestigationJsonContext.Default,
         Honua.Server.Features.Admin.Share.ShareAdminJsonContext.Default,
+        Honua.Server.Features.Catalog.PublicCatalogJsonContext.Default,
 #if !HONUA_EXCLUDE_OGC_API
         Honua.Protocols.Ogc.Api.Processes.OgcProcessesJsonContext.Default,
 #endif

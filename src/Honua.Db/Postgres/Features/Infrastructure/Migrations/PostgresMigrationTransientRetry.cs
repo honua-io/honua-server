@@ -4,6 +4,8 @@
 using System.Net.Sockets;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Infrastructure.Resilience;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Infrastructure.Migrations;
@@ -18,9 +20,11 @@ internal sealed record MigrationRetryPolicy(int MaxAttempts, TimeSpan BaseDelay,
     internal Func<TimeSpan, CancellationToken, Task>? DelayAsync { get; init; }
 
     internal Random? Jitter { get; init; }
+
+    internal ILogger? Logger { get; init; }
 }
 
-internal static class PostgresMigrationTransientRetry
+internal static partial class PostgresMigrationTransientRetry
 {
     internal static async Task<DatabaseMigrationResult> ExecuteAsync(
         Func<CancellationToken, Task<DatabaseMigrationResult>> attemptAsync,
@@ -33,10 +37,12 @@ internal static class PostgresMigrationTransientRetry
         var maxAttempts = Math.Max(1, policy.MaxAttempts);
         var delayAsync = policy.DelayAsync ?? DefaultDelayAsync;
         var jitter = policy.Jitter ?? Random.Shared;
+        var logger = policy.Logger ?? NullLogger.Instance;
 
         for (var attempt = 1; ; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            Exception? failure = null;
             try
             {
                 var result = await attemptAsync(cancellationToken).ConfigureAwait(false);
@@ -44,6 +50,8 @@ internal static class PostgresMigrationTransientRetry
                 {
                     return result;
                 }
+
+                failure = result.Error;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -52,12 +60,25 @@ internal static class PostgresMigrationTransientRetry
             catch (Exception ex) when (attempt < maxAttempts && IsRetryableThrownException(ex))
             {
                 // Bounded backoff below retries transient connectivity or lock-contention exceptions.
+                failure = ex;
             }
 
             var delay = StartupDatabaseResilience.GetRetryDelay(attempt, policy.BaseDelay, policy.MaxDelay, jitter);
+            MigrationAttemptRetry(
+                logger,
+                attempt,
+                maxAttempts,
+                delay.TotalMilliseconds,
+                failure?.GetType().Name ?? "unknown",
+                failure);
             await delayAsync(delay, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Database migration attempt {Attempt}/{MaxAttempts} failed transiently ({ErrorType}); retrying in {DelayMs:F0} ms.")]
+    private static partial void MigrationAttemptRetry(
+        ILogger logger, int attempt, int maxAttempts, double delayMs, string errorType, Exception? exception);
 
     internal static bool IsRetryableThrownException(Exception? error)
     {

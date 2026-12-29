@@ -10,6 +10,7 @@ namespace Honua.Server.Features.Admin.Services;
 internal sealed class InMemoryFieldMaskPolicyStore : IFieldMaskPolicyStore
 {
     private readonly ConcurrentDictionary<Guid, FieldMaskPolicy> _policies = new();
+    private readonly Lock _writeGate = new();
 
     public Task<IReadOnlyList<FieldMaskPolicy>> ListPoliciesAsync(CancellationToken cancellationToken = default)
     {
@@ -26,23 +27,36 @@ internal sealed class InMemoryFieldMaskPolicyStore : IFieldMaskPolicyStore
     {
         ArgumentNullException.ThrowIfNull(policy);
 
-        var duplicate = _policies.Values.Any(existing =>
-            string.Equals(existing.Role, policy.Role, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(existing.Service, policy.Service, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(existing.Layer, policy.Layer, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(existing.Attribute, policy.Attribute, StringComparison.OrdinalIgnoreCase));
-        if (duplicate)
+        lock (_writeGate)
         {
-            throw new DuplicateReadPolicyException(
-                $"A field-mask policy for role '{policy.Role}', service '{policy.Service}', layer '{policy.Layer}', attribute '{policy.Attribute}' already exists.");
+            var duplicate = _policies.Values.Any(existing =>
+                string.Equals(existing.Role, policy.Role, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(existing.Service, policy.Service, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(existing.Layer, policy.Layer, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(existing.Attribute, policy.Attribute, StringComparison.OrdinalIgnoreCase));
+            if (duplicate)
+            {
+                throw new DuplicateReadPolicyException(
+                    $"A field-mask policy for role '{policy.Role}', service '{policy.Service}', layer '{policy.Layer}', attribute '{policy.Attribute}' already exists.");
+            }
+
+            if (!_policies.TryAdd(policy.PolicyId, policy))
+            {
+                throw new DuplicateReadPolicyException(
+                    $"A field-mask policy with id '{policy.PolicyId}' already exists.");
+            }
         }
 
-        _policies[policy.PolicyId] = policy;
         return Task.FromResult(policy);
     }
 
     public Task<bool> DeletePolicyAsync(Guid policyId, CancellationToken cancellationToken = default)
-        => Task.FromResult(_policies.TryRemove(policyId, out _));
+    {
+        lock (_writeGate)
+        {
+            return Task.FromResult(_policies.TryRemove(policyId, out _));
+        }
+    }
 
     public Task<IReadOnlyList<FieldMaskPolicy>> GetEffectivePoliciesAsync(
         IReadOnlyList<string> roles,

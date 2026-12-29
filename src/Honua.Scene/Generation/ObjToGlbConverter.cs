@@ -18,8 +18,12 @@ public static class ObjToGlbConverter
     private const uint BinChunkType = 0x004E4942;
     private const int MaxVertices = 500_000;
     private const int MaxFaces = 500_000;
+    private const int MaxLines = 2_000_000;
 
-    public static ObjGlbConversionResult Convert(byte[] objBytes, string? generatorTag = null)
+    public static ObjGlbConversionResult Convert(
+        byte[] objBytes,
+        string? generatorTag = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(objBytes);
         if (objBytes.Length == 0)
@@ -37,11 +41,20 @@ public static class ObjToGlbConverter
         var outTexCoords = new List<float>();
         var hasAnyTexCoord = false;
         var faceCount = 0;
+        var parsedFaceCount = 0;
+        var lineCount = 0;
 
         using var reader = new StringReader(text);
         string? line;
         while ((line = reader.ReadLine()) is not null)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (++lineCount > MaxLines)
+            {
+                throw new ValidationException(
+                    $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ exceeds the {MaxLines}-line limit.");
+            }
+
             var trimmed = line.AsSpan().Trim();
             if (trimmed.IsEmpty || trimmed[0] == '#')
             {
@@ -62,16 +75,12 @@ public static class ObjToGlbConverter
             }
             else if (trimmed.StartsWith("f ", StringComparison.Ordinal) || trimmed.StartsWith("f\t", StringComparison.Ordinal))
             {
-                ParseFace(
-                    trimmed[1..],
-                    sourcePositions,
-                    sourceTexCoords,
-                    sourceNormals,
-                    outPositions,
-                    outNormals,
-                    outTexCoords,
-                    ref hasAnyTexCoord,
-                    ref faceCount);
+                var buffers = new ObjFaceBuffers(
+                    (sourcePositions, sourceTexCoords, sourceNormals),
+                    (outPositions, outNormals, outTexCoords));
+                var state = new ObjFaceState(cancellationToken) { HasAnyTexCoord = hasAnyTexCoord, FaceCount = faceCount, ParsedFaceCount = parsedFaceCount };
+                ParseFace(trimmed[1..], buffers, state);
+                (hasAnyTexCoord, faceCount, parsedFaceCount) = (state.HasAnyTexCoord, state.FaceCount, state.ParsedFaceCount);
             }
         }
 
@@ -138,16 +147,22 @@ public static class ObjToGlbConverter
         EnsureWithinVertexLimit(target.Count, "texcoord");
     }
 
+    private readonly record struct ObjFaceBuffers(
+        (List<(float X, float Y, float Z)> Positions, List<(float U, float V)> TexCoords, List<(float X, float Y, float Z)> Normals) Source,
+        (List<float> Positions, List<float> Normals, List<float> TexCoords) Output);
+
+    private sealed class ObjFaceState(CancellationToken cancellationToken)
+    {
+        public bool HasAnyTexCoord { get; set; }
+        public int FaceCount { get; set; }
+        public int ParsedFaceCount { get; set; }
+        public CancellationToken CancellationToken { get; } = cancellationToken;
+    }
+
     private static void ParseFace(
         ReadOnlySpan<char> payload,
-        List<(float X, float Y, float Z)> positions,
-        List<(float U, float V)> texCoords,
-        List<(float X, float Y, float Z)> normals,
-        List<float> outPositions,
-        List<float> outNormals,
-        List<float> outTexCoords,
-        ref bool hasAnyTexCoord,
-        ref int faceCount)
+        ObjFaceBuffers buffers,
+        ObjFaceState state)
     {
         var tokens = payload.ToString().Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
         if (tokens.Length < 3)
@@ -162,40 +177,67 @@ public static class ObjToGlbConverter
                 $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ exceeds the {MaxFaces}-triangle limit.");
         }
 
-        var corners = new (int Pos, int Tex, int Norm)[tokens.Length];
-        for (var i = 0; i < tokens.Length; i++)
+        var (corners, sawTexCoord) = ParseFaceCorners(tokens, buffers);
+        if (sawTexCoord)
         {
-            var parts = tokens[i].Split('/');
-            var posIdx = ResolveObjIndex(parts[0], positions.Count, "position");
-            var texIdx = parts.Length > 1 && parts[1].Length > 0
-                ? ResolveObjIndex(parts[1], texCoords.Count, "texcoord")
-                : -1;
-            var normIdx = parts.Length > 2 && parts[2].Length > 0
-                ? ResolveObjIndex(parts[2], normals.Count, "normal")
-                : -1;
-            corners[i] = (posIdx, texIdx, normIdx);
-            if (texIdx >= 0)
-            {
-                hasAnyTexCoord = true;
-            }
+            state.HasAnyTexCoord = true;
         }
-
-        if (corners.Length > 3 && !IsConvexPolygon(corners, positions))
+        if (corners.Length > 3 && !IsConvexPolygon(corners, buffers.Source.Positions))
         {
             throw new ValidationException(
                 $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ face must be a convex polygon or be triangulated before upload.");
         }
 
-        // Fan-triangulate convex polygons.
+        TriangulateFace(corners, buffers, state);
+    }
+
+    private static ((int Pos, int Tex, int Norm)[] Corners, bool SawTexCoord) ParseFaceCorners(
+        string[] tokens,
+        ObjFaceBuffers buffers)
+    {
+        var corners = new (int Pos, int Tex, int Norm)[tokens.Length];
+        var sawTexCoord = false;
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            var parts = tokens[i].Split('/');
+            var posIdx = ResolveObjIndex(parts[0], buffers.Source.Positions.Count, "position");
+            var texIdx = parts.Length > 1 && parts[1].Length > 0
+                ? ResolveObjIndex(parts[1], buffers.Source.TexCoords.Count, "texcoord")
+                : -1;
+            var normIdx = parts.Length > 2 && parts[2].Length > 0
+                ? ResolveObjIndex(parts[2], buffers.Source.Normals.Count, "normal")
+                : -1;
+            corners[i] = (posIdx, texIdx, normIdx);
+            if (texIdx >= 0)
+            {
+                sawTexCoord = true;
+            }
+        }
+
+        return (corners, sawTexCoord);
+    }
+
+    private static void TriangulateFace(
+        (int Pos, int Tex, int Norm)[] corners,
+        ObjFaceBuffers buffers,
+        ObjFaceState state)
+    {
         for (var i = 1; i < corners.Length - 1; i++)
         {
+            state.CancellationToken.ThrowIfCancellationRequested();
+            if (++state.ParsedFaceCount > MaxFaces)
+            {
+                throw new ValidationException(
+                    $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ exceeds the {MaxFaces}-triangle limit.");
+            }
+
             var c0 = corners[0];
             var c1 = corners[i];
             var c2 = corners[i + 1];
 
-            var p0 = positions[c0.Pos];
-            var p1 = positions[c1.Pos];
-            var p2 = positions[c2.Pos];
+            var p0 = buffers.Source.Positions[c0.Pos];
+            var p1 = buffers.Source.Positions[c1.Pos];
+            var p2 = buffers.Source.Positions[c2.Pos];
 
             var faceNormal = ComputeFaceNormal(p0, p1, p2);
             if (faceNormal is null)
@@ -203,18 +245,13 @@ public static class ObjToGlbConverter
                 continue;
             }
 
-            if (++faceCount > MaxFaces)
-            {
-                throw new ValidationException(
-                    $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ exceeds the {MaxFaces}-triangle limit.");
-            }
-
-            EmitCorner(p0, c0.Norm >= 0 ? Normalize(normals[c0.Norm], faceNormal.Value) : faceNormal.Value,
-                c0.Tex >= 0 ? texCoords[c0.Tex] : (0f, 0f), outPositions, outNormals, outTexCoords);
-            EmitCorner(p1, c1.Norm >= 0 ? Normalize(normals[c1.Norm], faceNormal.Value) : faceNormal.Value,
-                c1.Tex >= 0 ? texCoords[c1.Tex] : (0f, 0f), outPositions, outNormals, outTexCoords);
-            EmitCorner(p2, c2.Norm >= 0 ? Normalize(normals[c2.Norm], faceNormal.Value) : faceNormal.Value,
-                c2.Tex >= 0 ? texCoords[c2.Tex] : (0f, 0f), outPositions, outNormals, outTexCoords);
+            state.FaceCount++;
+            EmitCorner(p0, c0.Norm >= 0 ? Normalize(buffers.Source.Normals[c0.Norm], faceNormal.Value) : faceNormal.Value,
+                c0.Tex >= 0 ? buffers.Source.TexCoords[c0.Tex] : (0f, 0f), buffers.Output.Positions, buffers.Output.Normals, buffers.Output.TexCoords);
+            EmitCorner(p1, c1.Norm >= 0 ? Normalize(buffers.Source.Normals[c1.Norm], faceNormal.Value) : faceNormal.Value,
+                c1.Tex >= 0 ? buffers.Source.TexCoords[c1.Tex] : (0f, 0f), buffers.Output.Positions, buffers.Output.Normals, buffers.Output.TexCoords);
+            EmitCorner(p2, c2.Norm >= 0 ? Normalize(buffers.Source.Normals[c2.Norm], faceNormal.Value) : faceNormal.Value,
+                c2.Tex >= 0 ? buffers.Source.TexCoords[c2.Tex] : (0f, 0f), buffers.Output.Positions, buffers.Output.Normals, buffers.Output.TexCoords);
         }
     }
 

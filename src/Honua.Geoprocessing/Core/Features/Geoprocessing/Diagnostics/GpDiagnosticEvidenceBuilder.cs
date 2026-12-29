@@ -386,16 +386,9 @@ internal static partial class GpDiagnosticEvidenceBuilder
         };
 
     private static string RedactAttributeValue(string name, string value)
-    {
-        if (SensitiveName().IsMatch(name))
-        {
-            return value.Contains("://", StringComparison.Ordinal) || value.Contains('=', StringComparison.Ordinal)
-                ? GpDiagnosticRedactor.RedactProse(value, 256)
-                : GpDiagnosticRedactor.Redacted;
-        }
-
-        return GpDiagnosticRedactor.RedactProse(value, 1024);
-    }
+        => SensitiveName().IsMatch(name)
+            ? GpDiagnosticRedactor.Redacted
+            : GpDiagnosticRedactor.RedactProse(value, 1024);
 
     private static GpDiagnosticArtifact RedactArtifact(GpDiagnosticArtifactDraft artifact)
         => new()

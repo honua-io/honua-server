@@ -165,6 +165,26 @@ public sealed partial class HonuaLayerSinkExecutorTests
     }
 
     [UnitTest]
+    public async Task HonuaLayerSink_ReplaceRefused_WhenAllFeaturesHaveNullGeometry()
+    {
+        using var securityScope = BeginAdminSubmitterScope();
+        var sink = new CapturingLayerSink();
+        var executor = new HonuaLayerSinkExecutor(
+            Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, sink, EmptyCatalogScopeFactory());
+
+        var (status, _, errorMessage) = await RunAsync(
+            executor,
+            ("input", BuildInputUri(new Feature(null, new AttributesTable { { "name", "missing-geom" } }))),
+            ("layer", "parcels"),
+            ("loadMode", "replace"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+        errorMessage.Should().Contain("replace refused");
+        errorMessage.Should().Contain("no geometry");
+        sink.Request.Should().BeNull();
+    }
+
+    [UnitTest]
     public async Task HonuaLayerSink_LoadsRowsThroughCapability_AppendMode()
     {
         using var securityScope = BeginAdminSubmitterScope();

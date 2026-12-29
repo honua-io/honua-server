@@ -29,9 +29,12 @@ public static class MetadataV2StorageBindingOptions
             return null;
         }
 
-        return value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : value.ToString();
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Number => value.GetRawText(),
+            _ => null
+        };
     }
 
     // A binding that keeps attributes in one document column stores the declared integer public id as the row key.
@@ -56,6 +59,22 @@ public static class MetadataV2StorageBindingOptions
                 : null;
     }
 
+    public static bool? ReadBoolOption(this MetadataV2StorageBinding binding, string key)
+    {
+        if (!binding.Options.TryGetValue(key, out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.String when bool.TryParse(value.GetString(), out var parsed) => parsed,
+            _ => null
+        };
+    }
+
     private static (string? SchemaName, string? TableName) ParseRelationalLocator(string? locator)
     {
         var trimmed = locator?.Trim();
@@ -66,13 +85,52 @@ public static class MetadataV2StorageBindingOptions
             return (null, null);
         }
 
-        var parts = trimmed.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return parts.Length switch
+        var parts = SplitQualifiedIdentifier(trimmed);
+        return parts.Count switch
         {
             0 => (null, null),
             1 => (null, UnquoteIdentifier(parts[0])),
             _ => (UnquoteIdentifier(parts[^2]), UnquoteIdentifier(parts[^1]))
         };
+    }
+
+    private static List<string> SplitQualifiedIdentifier(string locator)
+    {
+        var parts = new List<string>();
+        var inQuotes = false;
+        var segmentStart = 0;
+        for (var i = 0; i < locator.Length; i++)
+        {
+            var ch = locator[i];
+            if (ch == '"')
+            {
+                if (inQuotes && i + 1 < locator.Length && locator[i + 1] == '"')
+                {
+                    i++;
+                }
+                else
+                {
+                    inQuotes = !inQuotes;
+                }
+            }
+            else if (ch == '.' && !inQuotes)
+            {
+                AddTrimmedPart(parts, locator[segmentStart..i]);
+                segmentStart = i + 1;
+            }
+        }
+
+        AddTrimmedPart(parts, locator[segmentStart..]);
+        return parts;
+    }
+
+    private static void AddTrimmedPart(List<string> parts, string rawSegment)
+    {
+        var segment = rawSegment.Trim();
+        if (segment.Length > 0)
+        {
+            parts.Add(segment);
+        }
     }
 
     private static string UnquoteIdentifier(string value)
