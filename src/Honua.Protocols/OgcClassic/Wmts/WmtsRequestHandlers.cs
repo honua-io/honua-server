@@ -1671,7 +1671,7 @@ internal static partial class WmtsRequestHandlers
 
         if (temporalRange is not { } range || !range.HasExtent || range.Min is null || range.Max is null)
         {
-            return staticDimensions;
+            return [];
         }
 
         var min = TemporalExtentHelpers.FormatOgcTemporalValue(range.Min.Value);

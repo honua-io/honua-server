@@ -167,7 +167,7 @@ internal static partial class WmtsRequestHandlers
             var prefix = prefixes[service.Metadata.Id];
             foreach (var layer in ResolveWmtsLayers(snapshot, service, context))
             {
-                if (!layer.Publication.IsAdvertised())
+                if (!layer.Publication.IsAdvertised() || !OgcClassicRasterSupport.IsRenderableResource(layer.Resource))
                 {
                     continue;
                 }
