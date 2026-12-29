@@ -257,6 +257,10 @@ internal static class AdminOperationCurrentSettingsReader
         {
             return null;
         }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     private static HttpRequestMessage CreateGetMessage(Uri uri, HttpContext context)
