@@ -18,6 +18,10 @@ internal sealed partial class GeoServicesRestClient
 {
     private const string DefaultSdkEnvelopeMessage = "GeoServices returned an error.";
 
+    // The outer client policy owns retry count, per-attempt timeout, and Retry-After; the HTTP handler keeps only the circuit breaker.
+    internal static ResiliencePolicyOptions HttpHandlerResilienceOptions { get; } =
+        HttpResiliencePolicies.SlowServiceDefaults with { MaxRetryAttempts = 0 };
+
     internal Task<JsonDocument> GetServiceMetadataAsync(
         string serviceUrl,
         int maxRetries,

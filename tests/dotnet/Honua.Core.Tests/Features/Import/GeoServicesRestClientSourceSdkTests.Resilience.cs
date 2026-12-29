@@ -3,9 +3,13 @@
 
 using System.Net;
 using System.Net.Http.Headers;
+using Honua.Core.Features.Infrastructure.Resilience;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.TestKit;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Polly.CircuitBreaker;
 
 namespace Honua.Core.Tests.Features.Import;
 
@@ -166,27 +170,12 @@ public sealed partial class GeoServicesRestClientSourceSdkTests
     {
         var mintCount = 0;
         var payload = new byte[] { 1, 2, 3, 4 };
-        var handler = new ScriptedHandler(request =>
+        var handler = new ScriptedHandler(request => request.RequestUri.AbsolutePath switch
         {
-            if (IsTokenEndpoint(request.RequestUri))
-            {
-                mintCount++;
-                return MintTokenResponse(mintCount);
-            }
-
-            if (request.RequestUri.AbsolutePath.EndsWith("/query", StringComparison.Ordinal))
-            {
-                return Json("""{"count":1}""");
-            }
-
-            if (request.GeoServicesAuthorization == "Bearer minted-1")
-            {
-                return Json("""{"error":{"code":498,"message":"Invalid token"}}""", (HttpStatusCode)498);
-            }
-
-            var response = new CallerOwnedHttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
-            response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-            return response;
+            var path when path.EndsWith("/generateToken", StringComparison.Ordinal) => MintTokenResponse(++mintCount),
+            var path when path.EndsWith("/query", StringComparison.Ordinal) => Json("""{"count":1}"""),
+            _ when request.GeoServicesAuthorization == "Bearer minted-1" => Json("""{"error":{"code":498,"message":"Invalid token"}}""", (HttpStatusCode)498),
+            _ => OctetStreamResponse(payload)
         });
         var client = CreateClient(handler);
         var credentials = GeneratedTokenCredentials();
@@ -200,9 +189,53 @@ public sealed partial class GeoServicesRestClientSourceSdkTests
             SecuredServiceUrl, 0, 17, 501, 5, 0, CancellationToken.None, credentials);
         using var buffer = new MemoryStream();
         await download.Content.CopyToAsync(buffer);
-
         buffer.ToArray().Should().Equal(payload);
         mintCount.Should().Be(2);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ComposedResilientHttpClient_On503_SendsExactOuterRetryCountWithoutHandlerRetries()
+    {
+        var handler = new ScriptedHandler(_ => Json("""{"error":{"code":503,"message":"busy"}}""", HttpStatusCode.ServiceUnavailable));
+        var serviceType = $"geoservices-retry-test-{Guid.NewGuid():N}";
+        await using var provider = BuildResilientClientProvider(serviceType, handler);
+        var httpClient = provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(GeoServicesRestClient));
+        var client = new GeoServicesRestClient(
+            httpClient,
+            NullLogger<GeoServicesRestClient>.Instance,
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => client.QueryFeatureCountAsync(
+            SecuredServiceUrl, 0, null, 10, maxRetries: 1, CancellationToken.None));
+
+        exception.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        handler.Requests.Should().HaveCount(2);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ComposedResilientHttpClient_RetainsCircuitBreakerWithoutHandlerRetries()
+    {
+        var handler = new ScriptedHandler(_ => Json("""{"error":{"code":503,"message":"busy"}}""", HttpStatusCode.ServiceUnavailable));
+        var serviceType = $"geoservices-cb-test-{Guid.NewGuid():N}";
+        await using var provider = BuildResilientClientProvider(serviceType, handler);
+        var httpClient = provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(GeoServicesRestClient));
+        var client = new GeoServicesRestClient(
+            httpClient,
+            NullLogger<GeoServicesRestClient>.Instance,
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
+        var threshold = GeoServicesRestClient.HttpHandlerResilienceOptions.CircuitBreakerFailures;
+
+        for (var i = 0; i < threshold; i++)
+        {
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                client.QueryFeatureCountAsync(SecuredServiceUrl, 0, null, 5, maxRetries: 0, CancellationToken.None));
+        }
+
+        await Assert.ThrowsAsync<BrokenCircuitException>(() =>
+            client.QueryFeatureCountAsync(SecuredServiceUrl, 0, null, 5, maxRetries: 0, CancellationToken.None));
+        handler.Requests.Should().HaveCount(threshold);
     }
 
     private static bool IsTokenEndpoint(Uri uri)
@@ -211,6 +244,13 @@ public sealed partial class GeoServicesRestClientSourceSdkTests
     private static CallerOwnedHttpResponseMessage MintTokenResponse(int sequence)
         => Json($$"""{"token":"minted-{{sequence}}","expires":4102444800000}""");
 
+    private static CallerOwnedHttpResponseMessage OctetStreamResponse(byte[] payload)
+    {
+        var response = new CallerOwnedHttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
+        response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        return response;
+    }
+
     private static GeoservicesCredentialDescriptor GeneratedTokenCredentials() => new()
     {
         Mode = GeoservicesAuthenticationModes.GeneratedToken,
@@ -218,4 +258,15 @@ public sealed partial class GeoServicesRestClientSourceSdkTests
         Password = "migration-password",
         TokenUrl = "https://gis.example.com/tokens/generateToken"
     };
+
+    private static ServiceProvider BuildResilientClientProvider(string serviceType, HttpMessageHandler primaryHandler)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddResilientHttpClient<GeoServicesRestClient>(
+            serviceType,
+            GeoServicesRestClient.HttpHandlerResilienceOptions,
+            configureHandler: () => primaryHandler);
+        return services.BuildServiceProvider();
+    }
 }
