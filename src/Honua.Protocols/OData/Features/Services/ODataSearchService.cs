@@ -3,7 +3,6 @@
 
 using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -261,7 +260,11 @@ internal sealed partial class ODataSearchService
 
         return new ODataSearchResult
         {
-            Context = ODataUtilityService.BuildContextUrl(baseUrl, "Features", select: select, expand: expand),
+            Context = ODataUtilityService.BuildContextUrl(
+                baseUrl,
+                "Features",
+                select: select,
+                expand: ResolveEffectiveExpandForContext(expand, resource)),
             Count = totalCount,
             Value = selected,
             NextLink = nextLink
@@ -890,11 +893,49 @@ internal sealed partial class ODataSearchService
             return sanitizedOptions;
         }
 
-        return optionsByName.TryGetValue(names.MetadataName, out var metadataOptions) ? metadataOptions : null;
+        if (optionsByName.TryGetValue(names.MetadataName, out var metadataOptions))
+        {
+            return metadataOptions;
+        }
+
+        return optionsByName.TryGetValue("*", out var wildcardOptions)
+            ? wildcardOptions with { Name = names.RelationshipName }
+            : null;
     }
 
-    [GeneratedRegex(@"""[^""]+""|\(|\)|[^\s()""]+", RegexOptions.CultureInvariant)]
-    private static partial Regex SearchTokenRegex();
+    internal static string? ResolveEffectiveExpandForContext(string? expand, MetadataV2Object resource)
+    {
+        if (string.IsNullOrWhiteSpace(expand))
+        {
+            return expand;
+        }
+
+        var expandedSegments = new List<string>();
+        foreach (var raw in ODataContextSelection.SplitTopLevel(expand))
+        {
+            var trimmed = raw.Trim();
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            var optionIndex = trimmed.IndexOf('(');
+            var name = optionIndex < 0 ? trimmed : trimmed[..optionIndex].Trim();
+            var suffix = optionIndex < 0 ? string.Empty : trimmed[optionIndex..];
+            if (!name.Equals("*", StringComparison.Ordinal))
+            {
+                expandedSegments.Add(trimmed);
+                continue;
+            }
+
+            foreach (var relationship in resource.Relationships)
+            {
+                expandedSegments.Add($"{relationship.Name}{suffix}");
+            }
+        }
+
+        return expandedSegments.Count == 0 ? null : string.Join(",", expandedSegments);
+    }
 
     private static partial class Log
     {
