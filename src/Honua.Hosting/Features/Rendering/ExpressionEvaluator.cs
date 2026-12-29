@@ -773,17 +773,24 @@ internal static partial class ExpressionEvaluator
 
     private static bool CompareGreaterThanOrEqual(object? a, object? b) => !CompareLessThan(a, b);
 
-    private static bool IsTruthy(object? value)
+    private static bool IsTruthy(object? value) => value switch
     {
-        return value switch
-        {
-            null => false,
-            bool b => b,
-            double d => Math.Abs(d) > NumericEpsilon,
-            string s => s.Length > 0,
-            _ => true
-        };
-    }
+        null => false,
+        bool b => b,
+        double d => !double.IsNaN(d) && Math.Abs(d) > NumericEpsilon,
+        float f => !float.IsNaN(f) && Math.Abs(f) > NumericEpsilon,
+        int i => i != 0,
+        long l => l != 0,
+        short s => s != 0,
+        byte b => b != 0,
+        sbyte sb => sb != 0,
+        ushort us => us != 0,
+        uint ui => ui != 0,
+        ulong ul => ul != 0,
+        decimal m => m != 0m,
+        string s => s.Length > 0,
+        _ => true
+    };
 
     private static bool TryGetString(MapLibreExpression expression, out string? value)
     {

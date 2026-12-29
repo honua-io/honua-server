@@ -984,4 +984,62 @@ public class ExpressionEvaluatorTests
 
         result.Should().BeOfType<double>().Which.Should().Be(5.0);
     }
+
+    public static TheoryData<object> FalsyNumericValues => new()
+    {
+        0,
+        0L,
+        (short)0,
+        (byte)0,
+        0f,
+        0m,
+        0.0,
+        float.NaN,
+        double.NaN
+    };
+
+    public static TheoryData<object> TruthyNumericValues => new()
+    {
+        1,
+        -1,
+        1L,
+        -5L,
+        (short)2,
+        (byte)3,
+        0.5f,
+        1.25m,
+        2.5
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(FalsyNumericValues))]
+    public void Evaluate_FalsyNumericValues_AreFalsyAcrossLogicalOperators(object value)
+    {
+        var props = Props(("count", value));
+
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["case", ["get", "count"], "truthy", "falsy"]"""), props, _noZoom)
+            .Should().Be("falsy");
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["!", ["get", "count"]]"""), props, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["all", ["get", "count"], true]"""), props, _noZoom)
+            .Should().Be(false);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["any", ["get", "count"], false]"""), props, _noZoom)
+            .Should().Be(false);
+    }
+
+    [UnitTheory]
+    [MemberData(nameof(TruthyNumericValues))]
+    public void Evaluate_TruthyNumericValues_AreTruthyAcrossLogicalOperators(object value)
+    {
+        var props = Props(("count", value));
+
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["case", ["get", "count"], "truthy", "falsy"]"""), props, _noZoom)
+            .Should().Be("truthy");
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["!", ["get", "count"]]"""), props, _noZoom)
+            .Should().Be(false);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["all", ["get", "count"], true]"""), props, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["any", ["get", "count"], false]"""), props, _noZoom)
+            .Should().Be(true);
+    }
 }
