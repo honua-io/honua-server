@@ -335,10 +335,15 @@ internal sealed class ODataQueryParameterAdapter(
 
         if (!string.IsNullOrWhiteSpace(expand))
         {
-            foreach (var segment in expand.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(segment => !string.IsNullOrWhiteSpace(segment)))
+            foreach (var segment in ODataContextSelection.SplitTopLevel(expand))
             {
-                allowed.Add(segment);
+                var trimmed = segment.Trim();
+                var optionIndex = trimmed.IndexOf('(');
+                var name = optionIndex < 0 ? trimmed : trimmed[..optionIndex].Trim();
+                if (name.Length > 0)
+                {
+                    allowed.Add(name);
+                }
             }
         }
 
