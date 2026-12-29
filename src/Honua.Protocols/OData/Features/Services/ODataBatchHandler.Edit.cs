@@ -131,6 +131,27 @@ internal sealed partial class ODataBatchHandler
         return ODataNumberEncoding.Standard;
     }
 
+    private Task<Feature> CreateFeatureFromRequestAsync(
+        ODataBatchRequestItem request,
+        ODataBatchLayerContext layer,
+        CancellationToken cancellationToken)
+        => CreateFeatureFromBodyAsync(
+            new BatchFeatureBodyInput(request.Body!, layer) { NumberEncoding = ResolveRequestNumberEncoding(request.Headers) },
+            cancellationToken);
+
+    private Task<Feature> UpdateFeatureFromRequestAsync(
+        ODataBatchRequestItem request,
+        (ODataBatchLayerContext Layer, long ObjectId, Feature? Existing) target,
+        CancellationToken cancellationToken)
+        => CreateFeatureFromBodyAsync(
+            new BatchFeatureBodyInput(request.Body!, target.Layer)
+            {
+                ObjectId = target.ObjectId,
+                Existing = target.Existing,
+                NumberEncoding = ResolveRequestNumberEncoding(request.Headers)
+            },
+            cancellationToken);
+
     private async Task<Feature> CreateFeatureFromBodyAsync(
         BatchFeatureBodyInput input,
         CancellationToken cancellationToken = default)

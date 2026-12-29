@@ -179,12 +179,7 @@ internal sealed partial class ODataBatchHandler
                             var requestGeometryChanged = TryGetGeometrySpecified(request.Body);
                             try
                             {
-                                parsedFeature = await CreateFeatureFromBodyAsync(
-                                    new BatchFeatureBodyInput(request.Body, layer)
-                                    {
-                                        NumberEncoding = ResolveRequestNumberEncoding(request.Headers)
-                                    },
-                                    cancellationToken);
+                                parsedFeature = await CreateFeatureFromRequestAsync(request, layer, cancellationToken);
                             }
                             catch (ArgumentException)
                             {
@@ -297,14 +292,7 @@ internal sealed partial class ODataBatchHandler
                                 || (!isPatch && existing.Geometry is { Length: > 0 });
                             try
                             {
-                                parsedFeature = await CreateFeatureFromBodyAsync(
-                                    new BatchFeatureBodyInput(request.Body, layer)
-                                    {
-                                        ObjectId = objectId.Value,
-                                        Existing = mergeExisting,
-                                        NumberEncoding = ResolveRequestNumberEncoding(request.Headers)
-                                    },
-                                    cancellationToken);
+                                parsedFeature = await UpdateFeatureFromRequestAsync(request, (layer, objectId.Value, mergeExisting), cancellationToken);
                             }
                             catch (ArgumentException)
                             {
@@ -645,11 +633,8 @@ internal sealed partial class ODataBatchHandler
                     cancellationToken: cancellationToken).ConfigureAwait(false);
                 using var atomicOutboxScope = Honua.Core.Features.Infrastructure.Events.Outbox.FeatureMutationOutboxScope.BeginIfNotNull(atomicOutboxScopeData);
                 var result = await _featureWriter.ApplyEditsAsync(layer.StorageLayerId, batch, cancellationToken);
-                if (result.WasRolledBack)
-                {
-                    anyLayerRolledBack = true;
-                }
-                else
+                anyLayerRolledBack |= result.WasRolledBack;
+                if (!result.WasRolledBack)
                 {
                     await ODataFeatureEditGate.RunAfterAsync(gate, result).ConfigureAwait(false);
                 }
