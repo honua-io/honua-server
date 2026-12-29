@@ -61,18 +61,18 @@ internal static class ImageServerSensorModel
                 return (null, "RPC metadata must be a JSON object.");
             }
 
-            if (ReadRpcAffineTerms(root) is not { } affine)
+            if (ReadRpcBaseModel(root) is not { } baseModel)
             {
                 return (null, "RPC metadata is missing valid offset or scale terms.");
             }
 
-            var (coefficients, coeffError) = ReadRpcPolynomialCoefficients(root);
+            var (withPolynomial, coeffError) = ApplyRpcPolynomialCoefficients(root, baseModel);
             if (coeffError is not null)
             {
                 return (null, coeffError);
             }
 
-            return (BuildRpcModel(affine, coefficients), null);
+            return (withPolynomial, null);
         }
         catch (JsonException)
         {
@@ -80,7 +80,7 @@ internal static class ImageServerSensorModel
         }
     }
 
-    private static RpcAffineTerms? ReadRpcAffineTerms(JsonElement root)
+    private static RpcModel? ReadRpcBaseModel(JsonElement root)
     {
         if (!TryReadAny(root, out var sampleOffset, "sampleOffset", "sampOff", "samp_off") ||
             !TryReadAny(root, out var lineOffset, "lineOffset", "lineOff", "line_off") ||
@@ -108,13 +108,20 @@ internal static class ImageServerSensorModel
             ? hScale
             : 1d;
 
-        return new RpcAffineTerms(
-            sampleOffset, lineOffset, longOffset, latOffset,
-            sampleScale, lineScale, longScale, latScale,
-            heightOffset, heightScale);
+        return new RpcModel(
+            SampleOffset: sampleOffset,
+            LineOffset: lineOffset,
+            LongitudeOffset: longOffset,
+            LatitudeOffset: latOffset,
+            SampleScale: sampleScale,
+            LineScale: lineScale,
+            LongitudeScale: longScale,
+            LatitudeScale: latScale,
+            HeightOffset: heightOffset,
+            HeightScale: heightScale);
     }
 
-    private static (RpcPolynomialCoefficients? Coefficients, string? Error) ReadRpcPolynomialCoefficients(JsonElement root)
+    private static (RpcModel? Model, string? Error) ApplyRpcPolynomialCoefficients(JsonElement root, RpcModel baseModel)
     {
         var lineNum = ReadCoefficientArray(root, ["lineNumCoeff", "line_num_coeff", "lineNumCoefs", "line_num_coefs"]);
         var lineDen = ReadCoefficientArray(root, ["lineDenCoeff", "line_den_coeff", "lineDenCoefs", "line_den_coefs"]);
@@ -140,26 +147,15 @@ internal static class ImageServerSensorModel
         }
 
         return presentCount == 4
-            ? (new RpcPolynomialCoefficients(lineNum.Values!, lineDen.Values!, sampNum.Values!, sampDen.Values!), null)
-            : (null, null);
+            ? (baseModel with
+            {
+                LineNumCoeff = lineNum.Values!,
+                LineDenCoeff = lineDen.Values!,
+                SampNumCoeff = sampNum.Values!,
+                SampDenCoeff = sampDen.Values!,
+            }, null)
+            : (baseModel, null);
     }
-
-    private static RpcModel BuildRpcModel(RpcAffineTerms affine, RpcPolynomialCoefficients? coefficients)
-        => new(
-            SampleOffset: affine.SampleOffset,
-            LineOffset: affine.LineOffset,
-            LongitudeOffset: affine.LongitudeOffset,
-            LatitudeOffset: affine.LatitudeOffset,
-            SampleScale: affine.SampleScale,
-            LineScale: affine.LineScale,
-            LongitudeScale: affine.LongitudeScale,
-            LatitudeScale: affine.LatitudeScale,
-            HeightOffset: affine.HeightOffset,
-            HeightScale: affine.HeightScale,
-            LineNumCoeff: coefficients?.LineNumCoeff,
-            LineDenCoeff: coefficients?.LineDenCoeff,
-            SampNumCoeff: coefficients?.SampNumCoeff,
-            SampDenCoeff: coefficients?.SampDenCoeff);
 
     public static IReadOnlyList<PhotogrammetricControlPoint> ReadControlPoints(
         RasterSensorMetadata? metadata,
@@ -453,24 +449,6 @@ internal static class ImageServerSensorModel
         Valid,
         Invalid,
     }
-
-    private readonly record struct RpcAffineTerms(
-        double SampleOffset,
-        double LineOffset,
-        double LongitudeOffset,
-        double LatitudeOffset,
-        double SampleScale,
-        double LineScale,
-        double LongitudeScale,
-        double LatitudeScale,
-        double HeightOffset,
-        double HeightScale);
-
-    private sealed record RpcPolynomialCoefficients(
-        double[] LineNumCoeff,
-        double[] LineDenCoeff,
-        double[] SampNumCoeff,
-        double[] SampDenCoeff);
 }
 
 // These are stored control points, not points derived by feature matching.
@@ -609,7 +587,7 @@ internal readonly record struct RpcModel(
                 return null;
             }
 
-            if (step.Converged)
+            if (step.Kind == NewtonStepKind.Converged)
             {
                 converged = true;
                 break;
@@ -628,11 +606,13 @@ internal readonly record struct RpcModel(
             }
         }
 
-        if (!converged && !HasConvergedResidual(new(l, p, normalizedHeight), normalizedSample, normalizedLine))
-        {
-            return null;
-        }
+        return !converged && !HasConvergedResidual(new(l, p, normalizedHeight), normalizedSample, normalizedLine)
+            ? null
+            : ToFiniteGround(l, p);
+    }
 
+    private (double Longitude, double Latitude)? ToFiniteGround(double l, double p)
+    {
         var longitude = (l * LongitudeScale) + LongitudeOffset;
         var latitude = (p * LatitudeScale) + LatitudeOffset;
         return double.IsFinite(longitude) && double.IsFinite(latitude) ? (longitude, latitude) : null;
@@ -655,7 +635,7 @@ internal readonly record struct RpcModel(
 
         if (Math.Abs(errSamp) + Math.Abs(errLine) < ResidualTolerance)
         {
-            return new NewtonStep(0d, 0d, Converged: true);
+            return new NewtonStep(0d, 0d, NewtonStepKind.Converged);
         }
 
         var det = (samp.DRatioDl * ln.DRatioDp) - (samp.DRatioDp * ln.DRatioDl);
@@ -667,7 +647,7 @@ internal readonly record struct RpcModel(
         var dl = ((ln.DRatioDp * errSamp) - (samp.DRatioDp * errLine)) / det;
         var dp = ((-ln.DRatioDl * errSamp) + (samp.DRatioDl * errLine)) / det;
         return double.IsFinite(dl) && double.IsFinite(dp)
-            ? new NewtonStep(dl, dp, Converged: false)
+            ? new NewtonStep(dl, dp, NewtonStepKind.Step)
             : null;
     }
 
@@ -771,5 +751,11 @@ internal readonly record struct RpcModel(
 
     private readonly record struct NormalizedPoint(double L, double P, double H);
 
-    private readonly record struct NewtonStep(double Dl, double Dp, bool Converged);
+    private enum NewtonStepKind
+    {
+        Converged,
+        Step,
+    }
+
+    private readonly record struct NewtonStep(double Dl, double Dp, NewtonStepKind Kind);
 }

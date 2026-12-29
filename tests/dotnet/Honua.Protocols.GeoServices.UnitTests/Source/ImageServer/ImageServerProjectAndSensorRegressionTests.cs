@@ -182,36 +182,7 @@ public sealed class ImageServerProjectAndSensorRegressionTests
     }
 
     [UnitTheory]
-    [InlineData("""
-        {
-            "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
-            "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
-            "sampNumCoeff": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
-            "sampDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
-            "lineNumCoeff": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
-            "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
-        }
-        """, 10d, 10d)]
-    [InlineData("""
-        {
-            "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
-            "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
-            "sampNumCoeff": [0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
-            "sampDenCoeff": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
-            "lineNumCoeff": [0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
-            "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
-        }
-        """, 0.5d, 0.5d)]
-    [InlineData("""
-        {
-            "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
-            "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
-            "sampNumCoeff": [0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
-            "sampDenCoeff": [1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0],
-            "lineNumCoeff": [0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
-            "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
-        }
-        """, 10d, 0d)]
+    [MemberData(nameof(ImageServerSensorModelTests.UnconvergedOrSingularRpcCases), MemberType = typeof(ImageServerSensorModelTests))]
     public async Task ProjectHandler_UnconvergedOrSingularRpcInversion_ReturnsBadRequest(
         string rpcJson,
         double sample,
