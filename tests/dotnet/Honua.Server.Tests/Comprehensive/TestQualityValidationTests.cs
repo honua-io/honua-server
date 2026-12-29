@@ -63,34 +63,24 @@ public class TestQualityValidationTests : IAsyncLifetime
 
         var criticalEndpoints = new[]
         {
-            // Health endpoints
             "/healthz/live",
             "/healthz/ready",
             "/healthz/metrics",
             "/metrics",
-
-            // FeatureServer endpoints
             "/rest/services/test/FeatureServer",
             "/rest/services/test/FeatureServer/0",
             "/rest/services/test/FeatureServer/0/query",
-
-            // OGC API endpoints
             "/ogc/features",
             "/ogc/features/conformance",
             "/ogc/features/collections",
             "/ogc/features/collections/0/items",
-
-            // Admin endpoints (if enabled)
-            // "/admin/health",
         };
 
         foreach (var endpoint in criticalEndpoints)
         {
-            var response = await client.GetAsync(endpoint);
-
-            // All endpoints should respond (not return 404)
-            response.StatusCode.Should().NotBe(HttpStatusCode.NotFound,
-                $"Endpoint {endpoint} should be implemented");
+            using var response = await client.GetAsync(endpoint);
+            response.StatusCode.Should().Be(HttpStatusCode.OK,
+                $"Endpoint {endpoint} should succeed");
 
             _output.WriteLine($"✓ Endpoint {endpoint}: {response.StatusCode}");
         }
@@ -224,11 +214,13 @@ public class TestQualityValidationTests : IAsyncLifetime
     {
         using var client = _fixture.CreateClient(_schema);
 
-        // SQL injection tests
         var sqlInjectionResult = await SecurityTestScenarios.TestCql2SqlInjection(
-            client, "/rest/services/test/FeatureServer/0/query");
+            client, "/rest/services/test/FeatureServer/0/query", "where");
 
         sqlInjectionResult.AllSafe.Should().BeTrue("All SQL injection attempts should be blocked");
+        sqlInjectionResult.Attempts.Should().NotContain(
+            a => a.ResponseContent.Contains("Unknown query parameter", StringComparison.OrdinalIgnoreCase),
+            "SQL injection payloads must target the allowed where parameter");
         _output.WriteLine($"SQL Injection Safety: {sqlInjectionResult.SafetyScore:P1}");
 
         // XSS tests
@@ -341,7 +333,7 @@ public class TestQualityValidationTests : IAsyncLifetime
         foreach (var (endpoint, threshold, description) in performanceTargets)
         {
             var benchmark = await PerformanceAssertions.BenchmarkAsync(
-                () => client.GetAsync(endpoint), iterations: 5, description);
+                () => client.GetAsync(endpoint), iterations: 20, description);
 
             benchmark.ShouldMeetCriteria(threshold, threshold * 1.5, minSuccessRate: 1.0);
 
