@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
