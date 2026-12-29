@@ -79,28 +79,17 @@ public sealed class GeoservicesRendererAndLabelAccountingTests
     public async Task ScannedService_WithLabelClassesAndUnsupportedScriptingEngine_AccountsLabelClassesAndBlocks()
     {
         var responses = CreateServiceResponses(
-            ("Roads", """
-                {
-                  "renderer":{"type":"simple"},
-                  "labelingInfo":[
-                    {"labelExpression":"[NAME]"},
-                    {"labelExpressionInfo":{"expression":"$feature.NAME + ' (' + $feature.ID + ')'"}},
-                    {"labelExpression":"[NAME] & vbCrLf & [STATUS]","expressionEngine":"VBScript"}
-                  ]
-                }
-                """));
+            ("Roads", """{"renderer":{"type":"simple"},"labelingInfo":[{"labelExpression":"[NAME]"},{"labelExpressionInfo":{"expression":"$feature.NAME + ' (' + $feature.ID + ')'"}},{"labelExpression":"[NAME] & vbCrLf & [STATUS]","expressionEngine":"VBScript"}]}"""));
 
         var (_, manifest) = await ScanAndTranslateAsync(responses);
 
         var labelDiagnostics = manifest.TargetResources
             .Single(resource => resource.SourceResourceId == FirstLayerId)
             .LabelClassDiagnostics;
-        labelDiagnostics.Should().HaveCount(3);
-        labelDiagnostics[0].Classification.Should().Be(MigrationManifestLabelClassClassifications.Automated);
-        labelDiagnostics[1].ExpressionEngine.Should().Be("Arcade");
-        labelDiagnostics[1].Classification.Should().Be(MigrationManifestLabelClassClassifications.Assisted);
-        labelDiagnostics[2].ExpressionEngine.Should().Be("VBScript");
-        labelDiagnostics[2].Classification.Should().Be(MigrationManifestLabelClassClassifications.Unsupported);
+        labelDiagnostics.Select(item => (item.ExpressionEngine, item.Classification)).Should().Equal(
+            (null, MigrationManifestLabelClassClassifications.Automated),
+            ("Arcade", MigrationManifestLabelClassClassifications.Assisted),
+            ("VBScript", MigrationManifestLabelClassClassifications.Unsupported));
 
         var report = MigrationServiceConstructAccountant.Account(
             manifest,
@@ -112,15 +101,14 @@ public sealed class GeoservicesRendererAndLabelAccountingTests
             difference.Severity == MigrationFidelityDifferenceSeverities.Blocking &&
             difference.Subject == "renderer:Styling:0:label-class:2" &&
             difference.Actual!.Contains("expression-engine:VBScript", StringComparison.Ordinal));
-        report.Entries.Should().Contain(entry =>
-            entry.SourceId == "renderer:Styling:0:label-class:0" &&
-            entry.Disposition == MigrationConstructDispositions.Migrated);
-        report.Entries.Should().Contain(entry =>
-            entry.SourceId == "renderer:Styling:0:label-class:1" &&
-            entry.Disposition == MigrationConstructDispositions.Review);
-        report.Entries.Should().Contain(entry =>
-            entry.SourceId == "renderer:Styling:0:label-class:2" &&
-            entry.Disposition == MigrationConstructDispositions.Blocker);
+        report.Entries
+            .Where(entry => entry.SourceId.StartsWith("renderer:Styling:0:label-class:", StringComparison.Ordinal))
+            .OrderBy(entry => entry.SourceId, StringComparer.Ordinal)
+            .Select(entry => (entry.SourceId, entry.Disposition))
+            .Should().Equal(
+                ("renderer:Styling:0:label-class:0", MigrationConstructDispositions.Migrated),
+                ("renderer:Styling:0:label-class:1", MigrationConstructDispositions.Review),
+                ("renderer:Styling:0:label-class:2", MigrationConstructDispositions.Blocker));
     }
 
     private static MigrationManifestRendererDiagnostic GetSingleRendererDiagnostic(

@@ -298,23 +298,18 @@ public static partial class MigrationManifestTranslator
         string targetResourceName)
     {
         var suggested = $"target:style:{targetServiceName}:{targetResourceName}:simple";
-        if (input.HasExternalSymbol)
+        return input.Complication switch
         {
-            return (
+            SimpleRendererComplication.ExternalSymbol => (
                 MigrationManifestRendererClassifications.Assisted,
                 "Simple renderer references one or more external symbol URLs; target apply must mirror or replace the external symbol assets before binding the suggested target style.",
-                suggested);
-        }
-
-        if (input.HasComplexExpression)
-        {
-            return (
+                suggested),
+            SimpleRendererComplication.ComplexExpression => (
                 MigrationManifestRendererClassifications.Assisted,
                 "Simple renderer uses a complex expression; target apply must translate or review the expression before binding the suggested target style.",
-                suggested);
-        }
-
-        return (MigrationManifestRendererClassifications.Automated, null, suggested);
+                suggested),
+            _ => (MigrationManifestRendererClassifications.Automated, null, suggested)
+        };
     }
 
     private static (string Classification, string? Reason, string? SuggestedTargetStyleId) ClassifyCategorizedRenderer(
