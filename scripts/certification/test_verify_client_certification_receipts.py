@@ -315,6 +315,40 @@ class FailClosedTests(unittest.TestCase):
         verdict = self.assert_blocked("ambiguous-cell", receipts)
         self.assertEqual("fail", verdict["result"])
 
+    def test_rejected_receipt_claiming_same_cell_as_admitted_pass_fails_closed(self):
+        cases = (
+            ("stale-observation", envelope(run_date="2026-08-31T23:59:59Z")),
+            ("candidate-digest-mismatch", envelope(image_digest="sha256:" + "e" * 64)),
+            ("provenance-missing", envelope(results=[{
+                **envelope()["results"][0], "performed_by": "curl",
+            }])),
+            ("status-not-governed", envelope(results=[{
+                **envelope()["results"][0], "status": "not-applicable",
+            }])),
+        )
+        for expected_code, bad_receipt in cases:
+            for receipts in (
+                [("a.cert.json", envelope()), ("b.cert.json", bad_receipt)],
+                [("b.cert.json", bad_receipt), ("a.cert.json", envelope())],
+            ):
+                with self.subTest(expected_code=expected_code, first=receipts[0][0]):
+                    verdict = only_verdict([requirement()], receipts)
+                    self.assertEqual("fail", verdict["result"])
+                    codes = blocker_codes(verdict)
+                    self.assertIn(expected_code, codes)
+                    self.assertIn("ambiguous-cell", codes)
+
+    def test_rejected_receipt_for_other_identity_does_not_block_admitted_pass(self):
+        for identity in ({"client_version": "0.35.0"}, {"deployment_target": "cloud-aws"}):
+            with self.subTest(identity=identity):
+                bad_other = envelope(**identity, image_digest="sha256:" + "e" * 64)
+                verdict = only_verdict(
+                    [requirement()],
+                    [("a.cert.json", envelope()), ("other.cert.json", bad_other)],
+                )
+                self.assertEqual("pass", verdict["result"])
+                self.assertEqual([], verdict["blockers"])
+
     def test_a_row_without_test_ids_can_never_be_joined(self):
         row = requirement(test_ids=[])
         row["receiptBinding"]["denominatorJoin"] = {
