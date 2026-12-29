@@ -319,4 +319,22 @@ public sealed class GeoServicesJsonFormatReaderTests
 
         await act.Should().ThrowAsync<InvalidDataException>();
     }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_HighPrecisionAndOutOfRangeNumbers_PreservedAsExactText()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPoint","spatialReference":{"wkid":4326},"features":[
+            {"attributes":{"huge":1e400,"big_id":12345678901234567890,"precise":0.1234567890123456789,"int64_max_plus":9007199254740993,"exact_double":12.5},"geometry":{"x":1,"y":2}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        var attributes = features.Should().ContainSingle().Subject.Attributes;
+        attributes["huge"].Should().Be("1e400");
+        attributes["big_id"].Should().Be("12345678901234567890");
+        attributes["precise"].Should().Be("0.1234567890123456789");
+        attributes["int64_max_plus"].Should().Be(9007199254740993L);
+        attributes["exact_double"].Should().Be(12.5d);
+    }
 }

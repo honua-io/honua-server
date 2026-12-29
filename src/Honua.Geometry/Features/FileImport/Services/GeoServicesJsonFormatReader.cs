@@ -584,13 +584,24 @@ internal static class GeoServicesJsonFormatReader
         return element.ValueKind switch
         {
             JsonValueKind.String => element.GetString(),
-            JsonValueKind.Number => element.TryGetInt64(out var longValue)
-                ? longValue
-                : element.GetDouble(),
+            JsonValueKind.Number => GetNumberValue(element),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             JsonValueKind.Null => null,
             _ => element.GetRawText()
         };
+    }
+
+    private static object GetNumberValue(JsonElement element)
+    {
+        if (element.TryGetInt64(out var longValue))
+        {
+            return longValue;
+        }
+
+        var text = element.GetRawText();
+        return element.TryGetDouble(out var number) && ExactNumberText.SurvivesDouble(text, number)
+            ? number
+            : text;
     }
 }

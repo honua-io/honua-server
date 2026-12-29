@@ -118,7 +118,7 @@ internal sealed partial class StreamingGeoJsonReader
                 throw new InvalidDataException(reason);
             }
 
-            return JsonDocument.Parse(json, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            return JsonDocument.Parse(json, _lenientJsonDocumentOptions);
         }
         catch (JsonException)
         {

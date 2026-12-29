@@ -553,4 +553,28 @@ public sealed class StreamingGeoJsonReaderTests
         root.GetProperty("list").GetRawText().Should().Be("""["y",4]""");
         root.GetProperty("duration").GetString().Should().Be("00:05:00");
     }
+
+    [UnitTheory]
+    [InlineData("""{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2],},"properties":{"name":"a",},},]}""")]
+    [InlineData("""{"type":"FeatureCollection","features":[{"type":"Feature",/* comment */"geometry":{"type":"Point","coordinates":[1,2]},"properties":{"name":"a"}}]}""")]
+    public async Task ReadAndValidate_FeatureWithTrailingCommaOrComment_ValidatesAndReadsCleanly(string json)
+    {
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        var reader = new StreamingGeoJsonReader();
+
+        var validation = await reader.ValidateAsync(stream);
+        var features = new List<NetTopologySuite.Features.IFeature>();
+        await foreach (var feature in reader.ReadFeaturesAsync(stream))
+        {
+            features.Add(feature);
+        }
+
+        validation.IsValid.Should().BeTrue();
+        validation.FeatureCount.Should().Be(1);
+        var only = features.Should().ContainSingle().Subject;
+        only.Should().NotBeOfType<UnreadableSourceFeature>();
+        only.Geometry.Coordinate.X.Should().Be(1);
+        only.Geometry.Coordinate.Y.Should().Be(2);
+        only.Attributes["name"].Should().Be("a");
+    }
 }
