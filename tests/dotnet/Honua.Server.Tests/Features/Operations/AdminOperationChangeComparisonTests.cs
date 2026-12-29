@@ -1,12 +1,19 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
+using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.WorkflowPackages.Domain;
 using Honua.Server.Features.Operations;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
 
@@ -226,6 +233,109 @@ public sealed class AdminOperationChangeComparisonTests
         parsed["enabled"].Should().Be("true");
         AdminOperationCurrentSettingsReader.ExtractRouteTokens("/metadata/layers/{storageLayerId}/display")
             .Should().Equal("storageLayerId");
+    }
+
+    [UnitTest]
+    public void ParseCurrentObject_ApiResponseEnvelope_ExtractsDataProperties()
+    {
+        var parsed = AdminOperationCurrentSettingsReader.ParseCurrentObject(
+            """{"success":true,"data":{"displayField":"old_name","maxScale":50000,"defaultVisibility":true,"minScale":null},"message":null,"timestamp":"2026-12-29T00:00:00Z"}""");
+
+        parsed.Should().NotBeNull();
+        parsed!.Should().ContainKey("displayField").WhoseValue.Should().Be("old_name");
+        parsed.Should().ContainKey("maxScale").WhoseValue.Should().Be("50000");
+        parsed.Should().ContainKey("defaultVisibility").WhoseValue.Should().Be("true");
+        parsed.Should().ContainKey("minScale").WhoseValue.Should().BeNull();
+        parsed.Should().NotContainKey("success");
+        parsed.Should().NotContainKey("data");
+    }
+
+    [UnitTest]
+    public void ParseCurrentObject_FailedOrNullDataApiResponseEnvelope_ReturnsNull()
+    {
+        AdminOperationCurrentSettingsReader.ParseCurrentObject(
+            """{"success":false,"data":{"displayField":"old_name"},"message":"error"}""")
+            .Should().BeNull();
+        AdminOperationCurrentSettingsReader.ParseCurrentObject(
+            """{"success":false,"message":"error"}""")
+            .Should().BeNull();
+        AdminOperationCurrentSettingsReader.ParseCurrentObject(
+            """{"success":true,"data":null,"message":null}""")
+            .Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task EnrichDiffAsync_ApiResponseWrappedCurrentSettings_ShowsLiveBeforeAndAfterValues()
+    {
+        const string wrappedResponse =
+            """{"success":true,"data":{"storageLayerId":15,"displayField":"old_name","maxScale":50000,"defaultVisibility":true},"message":null,"timestamp":"2026-12-29T00:00:00Z"}""";
+
+        using var handler = new StubJsonMessageHandler(wrappedResponse);
+        using var httpClient = new HttpClient(handler);
+        var httpClientFactory = Substitute.For<IHttpClientFactory>();
+        httpClientFactory.CreateClient(AdminApiOperationExecutor.HttpClientName).Returns(httpClient);
+        await using var services = new ServiceCollection()
+            .AddSingleton(httpClientFactory)
+            .BuildServiceProvider();
+
+        var httpContext = new DefaultHttpContext { RequestServices = services };
+        httpContext.Connection.LocalPort = 5000;
+        httpContext.Request.Host = new HostString("localhost", 5000);
+
+        var proposal = CreateDisplaySetProposal();
+        string[] storedDiff = ["Mode: apply", "Target operation: admin.layer.display.set", "stale line"];
+
+        var enriched = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(proposal, storedDiff, httpContext);
+
+        enriched.Should().Contain("\"displayField\": current \"old_name\" -> new \"new_name\"");
+        enriched.Should().Contain("\"maxScale\": current 50000 -> new 25000");
+        enriched.Should().NotContain(line => line.Contains("\"defaultVisibility\"", StringComparison.Ordinal));
+        enriched.Should().NotContain(line => line.Contains("(none)", StringComparison.Ordinal));
+    }
+
+    private static OperationProposal CreateDisplaySetProposal()
+    {
+        var payload = new AdminApiOperationApprovalPayload
+        {
+            OperationId = "admin.layer.display.set",
+            Parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["storageLayerId"] = "15",
+                ["displayField"] = "new_name",
+                ["maxScale"] = "25000",
+                ["defaultVisibility"] = "true",
+            },
+        };
+        var now = DateTimeOffset.UtcNow;
+        return new OperationProposal
+        {
+            ProposalId = "prop-1",
+            OperationId = "admin.layer.display.set",
+            Kind = OperationClass.AdminConfigChange,
+            Status = OperationProposalStatus.AwaitingApproval,
+            Plan = new OperationProposalPlan
+            {
+                ExecutionPayload = JsonSerializer.Serialize(
+                    payload,
+                    AdminApiOperationApprovalJsonContext.Default.AdminApiOperationApprovalPayload),
+            },
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+    }
+
+    private sealed class StubJsonMessageHandler(string json) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+            return Task.FromResult(response);
+        }
     }
 
     private static OperationRequest Request(
