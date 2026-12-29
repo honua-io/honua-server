@@ -478,13 +478,8 @@ internal static partial class FeatureServerEndpoints
         LayerTopFeaturesProbe probe,
         CancellationToken cancellationToken)
     {
-        if (!ServiceSupportsAdvancedQueriesV2(probe.Service))
-        {
-            return false;
-        }
-
-        var storageLayerId = ResolveFeatureServerStorageLayerIdV2(probe.Snapshot, probe.Publication, probe.Resource);
-        if (!storageLayerId.HasValue)
+        if (!ServiceSupportsAdvancedQueriesV2(probe.Service)
+            || ResolveFeatureServerStorageLayerIdV2(probe.Snapshot, probe.Publication, probe.Resource) is not { } storageLayerId)
         {
             return false;
         }
@@ -492,23 +487,20 @@ internal static partial class FeatureServerEndpoints
         try
         {
             var router = context.RequestServices.GetService<FeatureProviderQueryRouter>();
-            var reader = router is not null
-                ? await new TileFeatureProviderResolver(router).ResolveFeatureReaderAsync(
-                    probe.Snapshot,
-                    probe.Service,
-                    probe.Resource,
-                    probe.Publication,
-                    storageLayerId.Value,
-                    probe.FallbackReader,
-                    cancellationToken).ConfigureAwait(false)
-                : probe.FallbackReader;
-            return reader.SupportsTopFeatures;
+            if (router is null || !TileFeatureProviderResolver.RequiresRouting(probe.Snapshot, probe.Publication))
+            {
+                return probe.FallbackReader is not IFeatureDataProvider fallbackProvider
+                    || fallbackProvider.Capabilities.SupportsTopFeatures;
+            }
+
+            var binding = await router.ResolveBindingAsync(
+                probe.Snapshot, probe.Service, probe.Resource, probe.Publication,
+                storageLayerId, FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false);
+            return binding.Provider.Capabilities.SupportsTopFeatures
+                && (binding.Provider is not IBindableFeatureDataProvider bindable
+                    || bindable.CreateReaderForBinding(binding).SupportsTopFeatures);
         }
-        catch (NotSupportedException)
-        {
-            return false;
-        }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException)
         {
             return false;
         }
