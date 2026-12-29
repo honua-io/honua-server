@@ -185,12 +185,13 @@ public sealed class TemporalHistoryEndpointsTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var page = await ReadJsonAsync(response);
         page.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
-        _changeTracker.WindowLimit.Should().Be(1);
+        page.RootElement.GetProperty("hasMore").GetBoolean().Should().BeTrue();
+        _changeTracker.WindowLimit.Should().Be(2);
 
         var capped = await _client.GetAsync(
             $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/as-of?generation=0&limit=50000");
         capped.StatusCode.Should().Be(HttpStatusCode.OK);
-        _changeTracker.WindowLimit.Should().Be(10000);
+        _changeTracker.WindowLimit.Should().Be(10001);
     }
 
     private static FeatureChange DeletedChange(long generation, long objectId) => new()
@@ -239,6 +240,70 @@ public sealed class TemporalHistoryEndpointsTests : IAsyncLifetime
         next.RootElement.GetProperty("features").EnumerateArray()
             .Select(feature => feature.GetProperty("objectId").GetInt64()).Should().Equal(300);
     }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/as-of")]
+    public async Task AsOf_WhenChangesExceedLimit_PagesWithCursorWithoutLossOrDuplicates()
+    {
+        _changeTracker.CurrentGeneration = 5;
+        _changeTracker.ChangesSince = _ =>
+        [
+            DeletedChange(3, 100), DeletedChange(3, 200),
+            DeletedChange(4, 300), DeletedChange(4, 400),
+            DeletedChange(5, 500), DeletedChange(6, 600)
+        ];
+
+        using var page1 = await ReadAsOfOkAsync("generation=2&limit=2");
+        page1.RootElement.GetProperty("currentGeneration").GetInt64().Should().Be(5);
+        page1.RootElement.GetProperty("hasMore").GetBoolean().Should().BeTrue();
+        var cursor1 = page1.RootElement.GetProperty("nextCursor").GetString();
+        cursor1.Should().NotBeNullOrWhiteSpace();
+        var collected = ReadFeatureObjectIds(page1.RootElement).ToList();
+
+        _changeTracker.CurrentGeneration = 6;
+
+        using var page2 = await ReadAsOfOkAsync($"generation=2&limit=2&cursor={Uri.EscapeDataString(cursor1!)}");
+        page2.RootElement.GetProperty("currentGeneration").GetInt64().Should().Be(5);
+        page2.RootElement.GetProperty("hasMore").GetBoolean().Should().BeTrue();
+        var cursor2 = page2.RootElement.GetProperty("nextCursor").GetString();
+        cursor2.Should().NotBeNullOrWhiteSpace();
+        collected.AddRange(ReadFeatureObjectIds(page2.RootElement));
+
+        using var page3 = await ReadAsOfOkAsync($"generation=2&limit=2&cursor={Uri.EscapeDataString(cursor2!)}");
+        page3.RootElement.GetProperty("currentGeneration").GetInt64().Should().Be(5);
+        page3.RootElement.GetProperty("hasMore").GetBoolean().Should().BeFalse();
+        page3.RootElement.TryGetProperty("nextCursor", out _).Should().BeFalse();
+        collected.AddRange(ReadFeatureObjectIds(page3.RootElement));
+
+        collected.Should().Equal(100, 200, 300, 400, 500);
+
+        using var nextWindow = await ReadAsOfOkAsync("generation=5&limit=2");
+        nextWindow.RootElement.GetProperty("currentGeneration").GetInt64().Should().Be(6);
+        nextWindow.RootElement.GetProperty("hasMore").GetBoolean().Should().BeFalse();
+        ReadFeatureObjectIds(nextWindow.RootElement).Should().Equal(600);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/as-of")]
+    public async Task AsOf_WithMalformedCursor_ReturnsBadRequest()
+    {
+        using var response = await _client.GetAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/as-of?generation=2&cursor=not-a-cursor");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+    }
+
+    private async Task<JsonDocument> ReadAsOfOkAsync(string query)
+    {
+        using var response = await _client.GetAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/as-of?{query}");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return await ReadJsonAsync(response);
+    }
+
+    private static IEnumerable<long> ReadFeatureObjectIds(JsonElement root)
+        => root.GetProperty("features").EnumerateArray().Select(static feature => feature.GetProperty("objectId").GetInt64());
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/as-of")]
@@ -403,7 +468,19 @@ public sealed class TemporalHistoryEndpointsTests : IAsyncLifetime
             WindowLimit = window.Limit;
             var changes = await GetChangesInWindowAsync(
                 window.SinceGeneration, window.ThroughGeneration, window.LayerIds, null, cancellationToken);
-            return [.. changes.Take(window.Limit)];
+            if (window.AfterGeneration is { } afterGeneration)
+            {
+                var afterObjectId = window.AfterObjectId ?? -1L;
+                changes = changes
+                    .Where(change => change.Generation > afterGeneration
+                        || (change.Generation == afterGeneration && change.ObjectId > afterObjectId))
+                    .ToArray();
+            }
+
+            return [.. changes
+                .OrderBy(static change => change.Generation)
+                .ThenBy(static change => change.ObjectId)
+                .Take(window.Limit)];
         }
 
         public Task<IReadOnlyList<FeatureChange>> GetChangesInWindowAsync(

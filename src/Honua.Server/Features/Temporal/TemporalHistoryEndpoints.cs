@@ -97,6 +97,7 @@ internal static partial class TemporalHistoryEndpoints
                 return parsed.Problem!;
             }
 
+            request = request with { Cursor = context.Request.Query["cursor"].FirstOrDefault() };
             var result = await service.ReadAsOfAsync(serviceId, layerId, request, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(ToResponse(result), TemporalHistoryApiJsonContext.Default.TemporalAsOfResponse);
         }
@@ -142,6 +143,8 @@ internal static partial class TemporalHistoryEndpoints
             RequestedCursorKind = result.RequestedCursorKind.ToString(),
             ResolvedGeneration = result.ResolvedGeneration,
             CurrentGeneration = result.CurrentGeneration,
+            HasMore = result.HasMore,
+            NextCursor = result.NextCursor,
             Features = result.Features
                 .Select(static feature => new TemporalFeatureStateResponse
                 {
