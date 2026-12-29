@@ -210,12 +210,9 @@ internal sealed partial class ODataSearchService
         if (!string.IsNullOrWhiteSpace(expand))
         {
             var objectIds = result.Items.Select(feature => feature.Id).ToArray();
-            var expanded = await ProcessExpandCoreAsync(
-                new ExpandExecutionInput(expand, resource, resolvedLayer.StorageLayerId, objectIds)
-                {
-                    Context = context,
-                    Format = request.Format
-                },
+            var expanded = await ProcessExpandWithFormatAsync(
+                (expand, resource, resolvedLayer.StorageLayerId),
+                (objectIds, context, request.Format),
                 cancellationToken).ConfigureAwait(false);
 
             foreach (var featureData in featuresData)
@@ -648,39 +645,15 @@ internal sealed partial class ODataSearchService
             cancellationToken)
             .ConfigureAwait(false);
 
-    private sealed record ExpandExecutionInput(
-        string Expand,
-        MetadataV2Object Resource,
-        int SourceStorageLayerId,
-        long[] ObjectIds)
-    {
-        public HttpContext? Context { get; init; }
-        public string? Format { get; init; }
-    }
-
     [RequiresPublishedLayerScope]
-    public Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
+    public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
         string expand,
         MetadataV2Object resource,
         int sourceStorageLayerId,
         long[] objectIds,
         HttpContext? context,
         CancellationToken cancellationToken = default)
-        => ProcessExpandCoreAsync(
-            new ExpandExecutionInput(expand, resource, sourceStorageLayerId, objectIds)
-            {
-                Context = context,
-                Format = context is null ? null : ODataRequestValidation.GetQueryValue(context.Request.Query, "$format")
-            },
-            cancellationToken);
-
-    private async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandCoreAsync(
-        ExpandExecutionInput input,
-        CancellationToken cancellationToken)
     {
-        var (expand, resource, sourceStorageLayerId, objectIds) = input;
-        var context = input.Context;
-        var format = input.Format;
         ArgumentNullException.ThrowIfNull(resource);
         var visibleResource = context is not null
             ? await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false)
@@ -776,7 +749,7 @@ internal sealed partial class ODataSearchService
                     RequestedIds = requestedIds,
                     AxisOrder = relatedAxisOrder,
                     HiddenFields = relatedHiddenFields,
-                    PropertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, format)
+                    PropertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, ResolveExpandFormat(context))
                         ? ODataDynamicPropertyTypes.From(related.Resource)
                         : ODataDynamicPropertyTypes.None
                 },
@@ -930,40 +903,6 @@ internal sealed partial class ODataSearchService
         return optionsByName.TryGetValue("*", out var wildcardOptions)
             ? wildcardOptions with { Name = names.RelationshipName }
             : null;
-    }
-
-    internal static string? ResolveEffectiveExpandForContext(string? expand, MetadataV2Object resource)
-    {
-        if (string.IsNullOrWhiteSpace(expand))
-        {
-            return expand;
-        }
-
-        var expandedSegments = new List<string>();
-        foreach (var raw in ODataContextSelection.SplitTopLevel(expand))
-        {
-            var trimmed = raw.Trim();
-            if (trimmed.Length == 0)
-            {
-                continue;
-            }
-
-            var optionIndex = trimmed.IndexOf('(');
-            var name = optionIndex < 0 ? trimmed : trimmed[..optionIndex].Trim();
-            var suffix = optionIndex < 0 ? string.Empty : trimmed[optionIndex..];
-            if (!name.Equals("*", StringComparison.Ordinal))
-            {
-                expandedSegments.Add(trimmed);
-                continue;
-            }
-
-            foreach (var relationship in resource.Relationships)
-            {
-                expandedSegments.Add($"{relationship.Name}{suffix}");
-            }
-        }
-
-        return expandedSegments.Count == 0 ? null : string.Join(",", expandedSegments);
     }
 
     private static partial class Log
