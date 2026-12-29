@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Net.Http.Headers;
 using Honua.Core.Features.Attachments.Domain;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -70,9 +71,13 @@ internal readonly record struct AttachmentQueryFilter
 
     private bool MatchesAnyType(Attachment attachment)
     {
+        var attachmentMediaType = ExtractBareMediaType(attachment.ContentType);
         foreach (var type in AttachmentTypes)
         {
-            if (string.Equals(attachment.ContentType, type, StringComparison.OrdinalIgnoreCase))
+            var requestedMediaType = ExtractBareMediaType(type);
+            if (!string.IsNullOrEmpty(attachmentMediaType)
+                && !string.IsNullOrEmpty(requestedMediaType)
+                && string.Equals(attachmentMediaType, requestedMediaType, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -86,6 +91,30 @@ internal readonly record struct AttachmentQueryFilter
         }
 
         return false;
+    }
+
+    private static string? ExtractBareMediaType(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        if (MediaTypeHeaderValue.TryParse(value, out var parsed)
+            && !string.IsNullOrWhiteSpace(parsed.MediaType))
+        {
+            return parsed.MediaType.Trim();
+        }
+
+        var span = value.AsSpan();
+        var semicolonIndex = span.IndexOf(';');
+        if (semicolonIndex >= 0)
+        {
+            span = span[..semicolonIndex];
+        }
+
+        var trimmed = span.Trim();
+        return trimmed.IsEmpty ? null : trimmed.ToString();
     }
 
     private bool MatchesAnyKeyword(Attachment attachment)
