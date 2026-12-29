@@ -454,10 +454,10 @@ test('pr-gate affected shards configure require-restore and setup budget',async(
  const affected=workflow.split('  affected-shard:\n')[1].split('  affected-shard-held:\n')[0];
  const held=workflow.split('  affected-shard-held:\n')[1].split('  affected-shards:\n')[0];
  assert.match(affected,/require-restore: 'true'/);
- assert.match(affected,/timeout-minutes: 5/);
+ assert.match(affected,/timeout-minutes: 10/);
  assert.match(affected,/Enforce setup time budget/);
  assert.doesNotMatch(affected,/timeout-minutes: 20/);
- assert.match(held,/timeout-minutes: 5/);
+ assert.match(held,/timeout-minutes: 10/);
  assert.match(held,/Enforce setup time budget/);
  assert.doesNotMatch(held,/timeout-minutes: 20/);
 });
