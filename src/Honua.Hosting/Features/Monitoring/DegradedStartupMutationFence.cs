@@ -11,6 +11,7 @@ namespace Honua.Infrastructure.Monitoring;
 internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate next)
 {
     private const string UnreadableOperation = "\u0000";
+    private const int MaxBodyProbeBytes = 4096;
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -144,30 +145,29 @@ internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate nex
             return UnreadableOperation;
         }
 
-        var buffer = new byte[4096];
+        var buffer = new byte[MaxBodyProbeBytes + 1];
         try
         {
-            var read = await request.Body.ReadAsync(buffer.AsMemory(0, buffer.Length), request.HttpContext.RequestAborted)
+            var read = await ReadPrefixAsync(request.Body, buffer, request.HttpContext.RequestAborted)
                 .ConfigureAwait(false);
             if (read == 0)
             {
                 return null;
             }
 
-            var text = Encoding.UTF8.GetString(buffer, 0, read);
-            if (text.Length > 0 && text[0] == '\uFEFF')
-            {
-                text = text[1..];
-            }
-
+            var isTruncated = read > MaxBodyProbeBytes || request.ContentLength > MaxBodyProbeBytes;
+            var text = DecodePrefix(buffer, Math.Min(read, MaxBodyProbeBytes));
             if (string.IsNullOrWhiteSpace(text))
             {
-                return null;
+                return isTruncated ? UnreadableOperation : null;
             }
 
-            return LooksLikeXml(request.ContentType, text)
-                ? ReadXmlRootLocalName(text)
-                : ReadFormRequestParameter(text);
+            if (LooksLikeXml(request.ContentType, text))
+            {
+                return ReadXmlRootLocalName(text);
+            }
+
+            return isTruncated ? UnreadableOperation : ReadFormRequestParameter(text);
         }
         finally
         {
@@ -176,6 +176,30 @@ internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate nex
                 request.Body.Position = 0;
             }
         }
+    }
+
+    private static async Task<int> ReadPrefixAsync(Stream body, byte[] buffer, CancellationToken cancellationToken)
+    {
+        var totalRead = 0;
+        while (totalRead < buffer.Length)
+        {
+            var read = await body.ReadAsync(buffer.AsMemory(totalRead, buffer.Length - totalRead), cancellationToken)
+                .ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+        }
+
+        return totalRead;
+    }
+
+    private static string DecodePrefix(byte[] buffer, int length)
+    {
+        var text = Encoding.UTF8.GetString(buffer, 0, length);
+        return text.Length > 0 && text[0] == '\uFEFF' ? text[1..] : text;
     }
 
     private static bool LooksLikeXml(string? contentType, string text)
