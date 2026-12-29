@@ -8,6 +8,8 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.TestKit.Attributes;
@@ -16,6 +18,7 @@ using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Import;
 
@@ -71,8 +74,8 @@ public sealed partial class UniversalImportJobServiceTests
     public async Task QueueImportAsync_LicenseExpiresMidImport_RecordsFailedTelemetryAndLog()
     {
         using var licenseCts = new CancellationTokenSource();
-        var monitor = new RecordingPerformanceMonitor();
-        var logger = new RecordingLogger<UniversalImportJobService>();
+        var (monitor, jobMetricStatuses) = CreateCapturingMonitor();
+        var logger = CreateCapturingLogger();
         var stoppedActivities = new ConcurrentBag<Activity>();
         using var listener = CaptureImportActivities(stoppedActivities);
 
@@ -97,11 +100,106 @@ public sealed partial class UniversalImportJobServiceTests
 
         progress.Status.Should().Be(ImportStatus.Failed);
         progress.ErrorMessage.Should().Be("license expired");
-        monitor.JobMetricStatuses.Should().Contain("failed").And.NotContain("cancelled");
+        jobMetricStatuses.Should().Contain("failed").And.NotContain("cancelled");
         var activity = stoppedActivities.Single(a => Equals(a.GetTagItem("honua.import.job_id"), jobId));
         activity.GetTagItem("honua.import.outcome").Should().Be("failed");
-        logger.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.EventId.Id == 7424);
-        logger.Entries.Should().NotContain(e => e.Level == LogLevel.Warning && e.EventId.Id == 7423);
+        var entries = ReadLogEntries(logger);
+        entries.Should().Contain(e => e.Level == LogLevel.Error && e.EventId.Id == 7424);
+        entries.Should().NotContain(e => e.Level == LogLevel.Warning && e.EventId.Id == 7423);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task QueueImportAsync_TransientProgressStoreFaultAfterCommit_RecordsCompletedAndNeverFailed()
+    {
+        var store = new FaultingProgressStoreHarness();
+        var importService = new FakeFileImportService((_, _, _) =>
+        {
+            store.FailNextGets(1);
+            return Task.FromResult(ImportResult.CreateSuccess(
+                "widgets", SupportedFileFormat.GeoJson, featureCount: 5,
+                physicalTableName: "imp_widgets_5", schema: "imports"));
+        });
+        using var jobService = CreateService(importService, store.Store);
+
+        using var stream = new MemoryStream([0x01]);
+        var jobId = await jobService.QueueImportAsync(
+            new ImportRequest { FileStream = stream, FileName = "widgets.geojson", TableName = "widgets", TargetSrid = 4326 },
+            fileSize: 1);
+
+        await jobService.WhenRunningJobsEndAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        var progress = (await store.Store.GetProgressAsync<ImportProgress>(jobId))!;
+
+        progress.Status.Should().Be(ImportStatus.Completed);
+        progress.FeaturesProcessed.Should().Be(5);
+        store.WrittenStatuses.Should().NotContain(OperationStatus.Failed);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task QueueImportAsync_ImportThrowsWhileProgressStoreIsDown_StillLogsOriginalException()
+    {
+        var store = new FaultingProgressStoreHarness();
+        var logger = CreateCapturingLogger();
+        var rootException = new InvalidOperationException("root import boom");
+        var importService = new FakeFileImportService((_, _, _) =>
+        {
+            store.FailNextGets(int.MaxValue);
+            throw rootException;
+        });
+
+        using var jobService = CreateServiceWithLogger(importService, store.Store, logger);
+        using var stream = new MemoryStream([0x01]);
+        await jobService.QueueImportAsync(
+            new ImportRequest { FileStream = stream, FileName = "widgets.geojson", TableName = "widgets", TargetSrid = 4326 },
+            fileSize: 1);
+
+        await jobService.WhenRunningJobsEndAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        var entries = ReadLogEntries(logger);
+        entries.Should().Contain(e =>
+            e.Level == LogLevel.Error && e.EventId.Id == 7425 && ReferenceEquals(e.Exception, rootException));
+        entries.Should().Contain(e => e.Level == LogLevel.Warning && e.EventId.Id == 7426);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task QueueImportAsync_CancelledWhileProgressStoreIsDown_StillLogsCancellation()
+    {
+        var store = new FaultingProgressStoreHarness();
+        var logger = CreateCapturingLogger();
+        var importService = new FakeFileImportService((_, _, _) =>
+        {
+            store.FailNextGets(int.MaxValue);
+            throw new OperationCanceledException("cancelled");
+        });
+
+        using var jobService = CreateServiceWithLogger(importService, store.Store, logger);
+        using var stream = new MemoryStream([0x01]);
+        await jobService.QueueImportAsync(
+            new ImportRequest { FileStream = stream, FileName = "widgets.geojson", TableName = "widgets", TargetSrid = 4326 },
+            fileSize: 1);
+
+        await jobService.WhenRunningJobsEndAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        var entries = ReadLogEntries(logger);
+        entries.Should().Contain(e => e.Level == LogLevel.Warning && e.EventId.Id == 7423);
+        entries.Should().Contain(e => e.Level == LogLevel.Warning && e.EventId.Id == 7426);
+    }
+
+    private static UniversalImportJobService CreateServiceWithLogger(
+        IFileImportService importService,
+        IUniversalProgressStore progressStore,
+        ILogger<UniversalImportJobService> logger)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(importService);
+        var provider = services.BuildServiceProvider();
+        return new UniversalImportJobService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            progressStore,
+            new NoopPerformanceMonitor(),
+            logger);
     }
 
     private static ActivityListener CaptureImportActivities(ConcurrentBag<Activity> stoppedActivities)
@@ -143,6 +241,42 @@ public sealed partial class UniversalImportJobServiceTests
         return await WaitForTerminalProgressAsync(jobService, jobId);
     }
 
+    private static ILogger<UniversalImportJobService> CreateCapturingLogger()
+    {
+        var logger = Substitute.For<ILogger<UniversalImportJobService>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        return logger;
+    }
+
+    private static IReadOnlyList<(LogLevel Level, EventId EventId, Exception? Exception)> ReadLogEntries(
+        ILogger<UniversalImportJobService> logger)
+        => logger.ReceivedCalls()
+            .Where(static call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(static call =>
+            {
+                var args = call.GetArguments();
+                return ((LogLevel)args[0]!, (EventId)args[1]!, args[3] as Exception);
+            })
+            .ToArray();
+
+    private static (IPerformanceMonitor Monitor, ConcurrentQueue<string> JobMetricStatuses) CreateCapturingMonitor()
+    {
+        var statuses = new ConcurrentQueue<string>();
+        var monitor = Substitute.For<IPerformanceMonitor>();
+        monitor.StartOperation(Arg.Any<string>()).Returns(_ => Substitute.For<IOperationScope>());
+        monitor.When(m => m.RecordCounter(Arg.Any<string>(), Arg.Any<long>(), Arg.Any<IDictionary<string, string>?>()))
+            .Do(call =>
+            {
+                if (call.ArgAt<string>(0) == "honua_import_jobs_total"
+                    && call.ArgAt<IDictionary<string, string>?>(2) is { } tags
+                    && tags.TryGetValue("status", out var status))
+                {
+                    statuses.Enqueue(status);
+                }
+            });
+        return (monitor, statuses);
+    }
+
     private sealed class FakeLicenseOperationPolicy(CancellationToken cancellationToken) : ILicenseOperationPolicy
     {
         public bool IsBlocked => cancellationToken.IsCancellationRequested;
@@ -151,53 +285,44 @@ public sealed partial class UniversalImportJobServiceTests
         public CancellationToken OperationCancellation => cancellationToken;
     }
 
-    private sealed class RecordingLogger<T> : ILogger<T>
+    private sealed class FaultingProgressStoreHarness
     {
-        public ConcurrentQueue<(LogLevel Level, EventId EventId, Exception? Exception)> Entries { get; } = new();
+        private readonly ComparingInMemoryProgressStore _inner = new();
+        private int _failRemainingGets;
 
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue((logLevel, eventId, exception));
-    }
-
-    private sealed class RecordingPerformanceMonitor : IPerformanceMonitor
-    {
-        public ConcurrentQueue<string> JobMetricStatuses { get; } = new();
-
-        public void RecordDatabaseQuery(string queryType, string layerId, TimeSpan duration, int recordCount) { }
-        public void RecordHttpRequest(HttpRequestMetric metric) { }
-        public void RecordActiveHttpRequestDelta(int delta) { }
-        public void RecordMemoryUsage(long allocatedBytes, int gen0Collections, int gen1Collections, int gen2Collections) { }
-        public void RecordCacheMetrics(string cacheType, string operation) { }
-        public void RecordTransactionDuration(TimeSpan duration, int operationCount, bool wasCommitted) { }
-        public IOperationScope StartOperation(string operationName) => new NoopScope();
-
-        public void RecordCounter(string name, long value, IDictionary<string, string>? tags = null)
+        public FaultingProgressStoreHarness()
         {
-            if (name == "honua_import_jobs_total" && tags is not null && tags.TryGetValue("status", out var status))
-            {
-                JobMetricStatuses.Enqueue(status);
-            }
+            Store = Substitute.For<IUniversalProgressStore>();
+            Store.SetProgressAsync(Arg.Any<string>(), Arg.Any<IOperationProgress>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    var progress = call.ArgAt<IOperationProgress>(1);
+                    WrittenStatuses.Enqueue(progress.Status);
+                    return _inner.SetProgressAsync(call.ArgAt<string>(0), progress, call.ArgAt<TimeSpan?>(2), call.ArgAt<CancellationToken>(3));
+                });
+            Store.TrySetProgressAsync(Arg.Any<OperationProgressWrite>(), Arg.Any<OperationStatus>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    var write = call.ArgAt<OperationProgressWrite>(0);
+                    WrittenStatuses.Enqueue(write.Progress.Status);
+                    return _inner.TrySetProgressAsync(write, call.ArgAt<OperationStatus>(1), call.ArgAt<CancellationToken>(2));
+                });
+            Store.GetProgressAsync<ImportProgress>(Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    if (Interlocked.Decrement(ref _failRemainingGets) >= 0)
+                    {
+                        throw new IOException("progress store unavailable");
+                    }
+
+                    return _inner.GetProgressAsync<ImportProgress>(call.ArgAt<string>(0), call.ArgAt<CancellationToken>(1));
+                });
         }
 
-        public void RecordHistogram(string name, double value, IDictionary<string, string>? tags = null) { }
-        public void RecordHistogram(string name, double value, TagList tags) { }
-        public void RecordGeospatialOperation(string operationType, TimeSpan duration, int coordinateCount, int? fromSrid = null, int? toSrid = null) { }
-        public void RecordMemoryPressure(double memoryPressurePercent, long allocatedMB, long availableMB) { }
-        public void RecordCacheLatency(string cacheType, string operation, TimeSpan duration, bool success = true) { }
-        public void RecordErrorWithContext(string errorType, string operation, IDictionary<string, object>? context, Exception? exception = null) { }
+        public IUniversalProgressStore Store { get; }
 
-        private sealed class NoopScope : IOperationScope
-        {
-            public IOperationScope WithTag(string key, string value) => this;
-            public void Dispose() { }
-        }
+        public ConcurrentQueue<OperationStatus> WrittenStatuses { get; } = new();
+
+        public void FailNextGets(int count) => Volatile.Write(ref _failRemainingGets, count);
     }
 }
