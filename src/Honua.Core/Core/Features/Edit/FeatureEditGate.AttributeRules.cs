@@ -126,33 +126,35 @@ public static partial class FeatureEditGate
             ? FormatCalculatedDecimal(value) ?? value
             : value;
 
-    // Rule arithmetic runs in binary double; converting through decimal rounds binary noise
-    // at 15 significant digits (7 for float) before exact precision and scale checks run.
-    private static string? FormatCalculatedDecimal(object? value)
+    // Rule arithmetic runs in binary double; formatting at 15 significant digits (7 for float)
+    // drops binary rounding noise before exact precision and scale checks run.
+    private static string? FormatCalculatedDecimal(object? value) => value switch
     {
-        try
-        {
-            return value switch
-            {
-                decimal number => number.ToString(CultureInfo.InvariantCulture),
-                long number => number.ToString(CultureInfo.InvariantCulture),
-                int number => number.ToString(CultureInfo.InvariantCulture),
-                short number => number.ToString(CultureInfo.InvariantCulture),
-                double number when double.IsFinite(number) => FormatConvertedDecimal((decimal)number, number),
-                float number when float.IsFinite(number) => FormatConvertedDecimal((decimal)number, number),
-                _ => null,
-            };
-        }
-        catch (OverflowException)
+        decimal number => number.ToString(CultureInfo.InvariantCulture),
+        long number => number.ToString(CultureInfo.InvariantCulture),
+        int number => number.ToString(CultureInfo.InvariantCulture),
+        short number => number.ToString(CultureInfo.InvariantCulture),
+        double number when double.IsFinite(number)
+            => FormatRoundedDecimal(number.ToString("G15", CultureInfo.InvariantCulture), number),
+        float number when float.IsFinite(number)
+            => FormatRoundedDecimal(number.ToString("G7", CultureInfo.InvariantCulture), number),
+        _ => null,
+    };
+
+    private static string? FormatRoundedDecimal(string text, double source)
+    {
+        if (!decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var converted))
         {
             return null;
         }
-    }
 
-    private static string? FormatConvertedDecimal(decimal converted, double source)
-        => Math.Abs(source) > 0d && converted == 0m
-            ? null
-            : converted.ToString(CultureInfo.InvariantCulture);
+        if (converted == 0m)
+        {
+            return Math.Abs(source) > 0d ? null : "0";
+        }
+
+        return converted.ToString(CultureInfo.InvariantCulture);
+    }
 
     private readonly record struct FallbackDomainCheck(
         FeatureEditCheck Check,
