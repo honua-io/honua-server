@@ -758,8 +758,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         XDocument document,
         OgcCoverageFormatMetadata[] serviceFormats)
     {
-        var coverageElement = Descendants(document, "CoverageDescription").FirstOrDefault() ??
-                              Descendants(document, "CoverageOffering").FirstOrDefault() ??
+        var coverageElement = Descendants(document, "CoverageOffering").FirstOrDefault() ??
+                              Descendants(document, "CoverageDescription").FirstOrDefault() ??
                               document.Root;
         var coverageId = coverageElement == null
             ? fallbackCoverageId
@@ -776,7 +776,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         return new OgcCoverageDescription
         {
             CoverageId = coverageId,
-            Title = coverageElement == null ? null : ChildValue(coverageElement, "Title"),
+            Title = coverageElement == null ? null : ChildValue(coverageElement, "Title") ?? ChildValue(coverageElement, "label"),
             Description = coverageElement == null ? null : ChildValue(coverageElement, "Abstract") ?? ChildValue(coverageElement, "description"),
             CoverageType = coverageElement?.Name.LocalName,
             NativeFormat = formats.FirstOrDefault(static format => format.IsNative == true)?.Format,
@@ -821,6 +821,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             }
         }
 
+        values.AddRange(ReadWcs10SupportedCrs(coverageElement));
+
         return values
             .GroupBy(static item => $"{item.Role}\u001f{item.Crs}", StringComparer.Ordinal)
             .Select(static group => group.First())
@@ -833,12 +835,15 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     {
         var envelope = Descendants(coverageElement, "Envelope")
             .Concat(Descendants(coverageElement, "EnvelopeWithTimePeriod"))
-            .MaxBy(static element => element.Attribute("axisLabels") is not null);
+            .MaxBy(static element => element.Attribute("axisLabels") is not null)
+            ?? Descendants(coverageElement, "lonLatEnvelope").FirstOrDefault();
         var gridLabels = Descendants(coverageElement, "axisLabels")
+            .Concat(Descendants(coverageElement, "axisName"))
             .SelectMany(static element => SplitTokens(element.Value))
+            .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var lower = SplitTokens(envelope is null ? null : ChildValue(envelope, "lowerCorner"));
-        var upper = SplitTokens(envelope is null ? null : ChildValue(envelope, "upperCorner"));
+        var (lower, upper) = ReadWcsEnvelopeBounds(envelope);
+        var resolutions = ReadWcsGridResolutions(coverageElement);
 
         // Corner coordinates follow the envelope's axis order, which the grid's own labels need not share.
         // An envelope that names no axes can only be read in the order of the grid labels.
@@ -847,6 +852,10 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         {
             envelopeLabels = gridLabels;
         }
+        else if (envelopeLabels.Length == 0 && gridLabels.Length == 0 && lower.Length is 2 or 3 && upper.Length == lower.Length)
+        {
+            envelopeLabels = FallbackSpatialAxisNames[..lower.Length];
+        }
 
         return gridLabels
             .Concat(envelopeLabels)
@@ -854,12 +863,14 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Select(axis =>
             {
                 var position = Array.FindIndex(envelopeLabels, label => string.Equals(label, axis, StringComparison.OrdinalIgnoreCase));
+                var gridPosition = Array.FindIndex(gridLabels, label => string.Equals(label, axis, StringComparison.OrdinalIgnoreCase));
                 return new OgcCoverageAxisMetadata
                 {
                     Name = axis,
                     AxisType = NormalizeAxisType(axis),
                     LowerBound = lower.ElementAtOrDefault(position),
                     UpperBound = upper.ElementAtOrDefault(position),
+                    Resolution = gridPosition >= 0 && gridPosition < resolutions.Length ? resolutions[gridPosition] : null,
                     Subsettable = true
                 };
             })
@@ -889,10 +900,11 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         var formats = Descendants(coverageElement, "format")
             .Concat(Descendants(coverageElement, "SupportedFormat"))
             .Select(element => BuildCoverageFormat(element.Value, isNative: null))
+            .Concat(ReadWcs10CoverageFormats(coverageElement))
             .Concat(serviceFormats)
             .Where(static format => !string.IsNullOrWhiteSpace(format.Format))
             .GroupBy(static format => NormalizeFormatKey(format.Format), StringComparer.Ordinal)
-            .Select(static group => group.First())
+            .Select(static group => group.OrderByDescending(static format => format.IsNative == true).First())
             .OrderBy(static format => format.Format, StringComparer.Ordinal)
             .ToArray();
         return formats.Length == 0 ? serviceFormats : formats;
