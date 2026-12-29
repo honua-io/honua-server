@@ -74,16 +74,31 @@ internal static class ImageServerCogStatistics
             return cached with { TopCog = topCog };
         }
 
+        return await ComputeFreshAsync(context, (resolver!, selection, request.BinCount, topCog, cache, key), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<ImageServerCogStatisticsResult> ComputeFreshAsync(
+        HttpContext context,
+        (ICogTileResolver Resolver, CogSelection Selection, int BinCount, CogMetadata? TopCog, IMemoryCache? Cache, string Key) target,
+        CancellationToken cancellationToken)
+    {
         var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(ImageServerCogStatistics).FullName!) ?? NullLogger.Instance;
-        var source = new ImageServerCogExport.CogTileSource(resolver!, logger) { Format = RasterFormat.Raw };
-        var blocks = await ReadBlocksAsync(source, registrations, cancellationToken).ConfigureAwait(false);
-        var result = Compute(blocks, (bands, request.BinCount), cancellationToken);
-        if (blocks.Count == registrations.Sum(registration => OverviewTiles(registration).Count))
+        var source = new ImageServerCogExport.CogTileSource(target.Resolver, logger) { Format = RasterFormat.Raw };
+        var (blocks, batch) = await ReadBlocksAsync(source, target.Selection.Registrations, cancellationToken).ConfigureAwait(false);
+        if (ImageServerCogExport.DescribeReadFailure(context, batch) is { } readError)
+        {
+            return new ImageServerCogStatisticsResult([], [], readError);
+        }
+
+        var result = Compute(blocks, (target.Selection.Bands, target.BinCount), cancellationToken);
+        if (blocks.Count == target.Selection.Registrations.Sum(registration => OverviewTiles(registration).Count))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            cache?.Set(key, result, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = CacheLifetime, Size = 1 });
+            target.Cache?.Set(target.Key, result, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = CacheLifetime, Size = 1 });
         }
-        return result with { TopCog = topCog };
+
+        return result with { TopCog = target.TopCog };
     }
 
     // The tile decoder serves chunky EPSG:3857 COGs with lossless samples on the grid, as identify reads them.
@@ -170,18 +185,19 @@ internal static class ImageServerCogStatistics
         return ImageServerCogExport.CogCanvas.Cover(registration.Metadata!.Extent, zoom);
     }
 
-    private static async Task<List<CogPixelBlock>> ReadBlocksAsync(
+    private static async Task<(List<CogPixelBlock> Blocks, ImageServerCogExport.CogTileReadBatch Batch)> ReadBlocksAsync(
         ImageServerCogExport.CogTileSource source, CogRegistration[] registrations, CancellationToken cancellationToken)
     {
         var reads = registrations
             .SelectMany((registration, order) => OverviewTiles(registration)
                 .Select(tile => new ImageServerCogExport.TileRead(order, registration, tile)))
             .ToArray();
-        var tiles = await source.ReadAllAsync(reads, cancellationToken).ConfigureAwait(false);
-        return reads
-            .Where(tiles.ContainsKey)
-            .Select(read => new CogPixelBlock(read, tiles[read].Data, registrations[..read.Order]))
+        var batch = await source.ReadBatchAsync(reads, cancellationToken).ConfigureAwait(false);
+        var blocks = reads
+            .Where(batch.Tiles.ContainsKey)
+            .Select(read => new CogPixelBlock(read, batch.Tiles[read].Data, registrations[..read.Order]))
             .ToList();
+        return (blocks, batch);
     }
 
     // One decoded tile of a COG, and the earlier registrations whose extent takes precedence.

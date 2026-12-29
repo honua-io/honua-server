@@ -436,6 +436,57 @@ public sealed class ImageServerCogStatisticsTests
         act.Should().Throw<OperationCanceledException>();
     }
 
+    [UnitTheory]
+    [Operation(Operations.Query)]
+    [InlineData(CogTileFailureReason.BudgetExceeded, StatusCodes.Status400BadRequest)]
+    [InlineData(CogTileFailureReason.UnsupportedSampleType, StatusCodes.Status415UnsupportedMediaType)]
+    public async Task ComputeStatisticsHistograms_CogTileRefused_PropagatesRefusalInsteadOfZeroedStats(CogTileFailureReason reason, int expectedStatus)
+    {
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 11, 791, 327, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns<RasterResult?>(_ => throw new CogTileRefusedException(new CogTileLookup(null, false)
+            {
+                Failure = new CogTileFailure(reason, "Tile refused."),
+            }));
+        var context = CreateContext();
+
+        var result = await StatisticsHandler().ComputeAsync(context, 1, new Dictionary<string, StringValues>(), CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, expectedStatus);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task ComputeStatisticsHistograms_PartialCogTileReadFailure_ReturnsServiceUnavailableInsteadOfPartialStats()
+    {
+        var second = Registration() with { Id = 8 };
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([Registration(), second]);
+        _tileResolver.GetTileAsync(Arg.Is<CogRegistration>(r => r.Id == 8), 11, 791, 327, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns<RasterResult?>(_ => throw new IOException("storage outage"));
+        var context = CreateContext();
+
+        var result = await StatisticsHandler().ComputeAsync(context, 1, new Dictionary<string, StringValues>(), CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status503ServiceUnavailable);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task Legend_CogTileReadFailure_ReturnsServiceUnavailable()
+    {
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 11, 791, 327, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns<RasterResult?>(_ => throw new IOException("storage outage"));
+        var context = CreateContext();
+        var handler = new ImageServerLegendHandler(
+            ImageServerTestFixtures.BuildGraphWithLayer(1),
+            _rasterStore,
+            new ImageServerLegendSwatchBuilder(),
+            NullLogger<ImageServerLegendHandler>.Instance);
+
+        var result = await handler.GetLegendAsync(context, 1, CancellationToken.None, renderingRule: string.Empty);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status503ServiceUnavailable);
+    }
+
     private async Task<ComputeStatisticsHistogramsResponse> ComputeAsync(Dictionary<string, StringValues> values)
     {
         var result = await StatisticsHandler().ComputeAsync(CreateContext(), 1, values, CancellationToken.None);
