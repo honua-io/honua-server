@@ -903,13 +903,13 @@ internal sealed class ImageServerRasterFunctionPlanner
                 ParseChannel(stop[2]) is not { } green ||
                 ParseChannel(stop[3]) is not { } blue)
             {
-                return RenderingRuleMapping.Invalid("Colormap stop RGB channels must be finite numbers.");
+                return RenderingRuleMapping.Invalid("Colormap stop RGB channels must be numbers.");
             }
 
             var alpha = stop.GetArrayLength() >= 5 ? ParseChannel(stop[4]) : (byte)255;
             if (alpha is null)
             {
-                return RenderingRuleMapping.Invalid("Colormap stop alpha channel must be a finite number.");
+                return RenderingRuleMapping.Invalid("Colormap stop alpha channel must be a number.");
             }
 
             entries.Add(new RasterColormapEntry(value, red, green, blue, alpha.Value));
@@ -936,7 +936,7 @@ internal sealed class ImageServerRasterFunctionPlanner
     {
         if (element.ValueKind == JsonValueKind.Number &&
             element.TryGetDouble(out var value) &&
-            double.IsFinite(value))
+            !double.IsNaN(value))
         {
             return (byte)Math.Clamp(Math.Round(value, MidpointRounding.AwayFromZero), 0.0, 255.0);
         }
