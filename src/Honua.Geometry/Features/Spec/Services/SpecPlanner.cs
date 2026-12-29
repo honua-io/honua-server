@@ -62,13 +62,13 @@ internal sealed class SpecPlanner : ISpecPlanner
             var deps = resolution.Dependencies[nodeId];
             var nodeWarnings = new List<SpecWarning>();
 
-            nodeWarnings.AddRange(EvaluateKindWarnings(node));
-            nodeWarnings.AddRange(EvaluateSourceWarnings(node));
-
             var resolvedDependencies = deps.ToDictionary(
                 id => id,
                 id => planNodesById[id],
                 StringComparer.Ordinal);
+
+            nodeWarnings.AddRange(EvaluateKindWarnings(node));
+            nodeWarnings.AddRange(EvaluateSourceWarnings(node, resolvedDependencies));
 
             var estimation = await _costEstimator.EstimateAsync(node, resolvedDependencies, cancellationToken)
                 .ConfigureAwait(false);
@@ -172,26 +172,50 @@ internal sealed class SpecPlanner : ISpecPlanner
         };
     }
 
-    private static IEnumerable<SpecWarning> EvaluateSourceWarnings(CanonicalSpecNode node)
+    private static IEnumerable<SpecWarning> EvaluateSourceWarnings(
+        CanonicalSpecNode node,
+        IReadOnlyDictionary<string, SpecPlanNode> resolvedDependencies)
     {
-        if (!IsMutableSource(node))
+        if (IsMutableSource(node) && node.SourcePins.Count == 0)
         {
+            yield return new SpecWarning
+            {
+                Code = SpecDiagnosticCodes.MutableSourceNoPin,
+                Message = $"Node '{node.Id}' reads from a mutable source without a pinned version; cache entries degrade to TTL.",
+                Severity = SpecDiagnosticSeverity.Warning,
+                NodeId = node.Id,
+                Remedy = "Pin the source via the '@version' hint or snapshot it explicitly."
+            };
             yield break;
         }
 
-        if (node.SourcePins.Count > 0)
+        var unpinnedDependency = FindUnpinnedMutableDependency(resolvedDependencies);
+        if (unpinnedDependency is not null)
         {
-            yield break;
+            yield return new SpecWarning
+            {
+                Code = SpecDiagnosticCodes.MutableSourceNoPin,
+                Message = $"Node '{node.Id}' depends on unpinned mutable node '{unpinnedDependency}'; cache entries degrade to TTL.",
+                Severity = SpecDiagnosticSeverity.Warning,
+                NodeId = node.Id,
+                Remedy = "Pin the upstream mutable source via the '@version' hint or snapshot it explicitly."
+            };
+        }
+    }
+
+    private static string? FindUnpinnedMutableDependency(
+        IReadOnlyDictionary<string, SpecPlanNode> resolvedDependencies)
+    {
+        foreach (var (dependencyId, dependencyNode) in resolvedDependencies)
+        {
+            if (dependencyNode.Warnings.Any(warning =>
+                    string.Equals(warning.Code, SpecDiagnosticCodes.MutableSourceNoPin, StringComparison.Ordinal)))
+            {
+                return dependencyId;
+            }
         }
 
-        yield return new SpecWarning
-        {
-            Code = SpecDiagnosticCodes.MutableSourceNoPin,
-            Message = $"Node '{node.Id}' reads from a mutable source without a pinned version; cache entries degrade to TTL.",
-            Severity = SpecDiagnosticSeverity.Warning,
-            NodeId = node.Id,
-            Remedy = "Pin the source via the '@version' hint or snapshot it explicitly."
-        };
+        return null;
     }
 
     private static bool IsMutableSource(CanonicalSpecNode node)

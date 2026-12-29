@@ -186,6 +186,56 @@ public class SpecPlannerTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task PlanAsync_DownstreamOfUnpinnedMutableSource_PropagatesMutableSourceNoPin()
+    {
+        var planner = BuildPlanner();
+        var document = Document(
+            ComputeNode("a") with
+            {
+                Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["source.mutable"] = "true"
+                }
+            },
+            ComputeNode("b", ("src", "@a")),
+            ComputeNode("c", ("src", "@b")));
+
+        var plan = await planner.PlanAsync(document);
+
+        var byId = plan.Nodes.ToDictionary(n => n.NodeId, StringComparer.Ordinal);
+        Assert.Contains(byId["a"].Warnings, w => w.Code == SpecDiagnosticCodes.MutableSourceNoPin);
+        Assert.Contains(byId["b"].Warnings, w => w.Code == SpecDiagnosticCodes.MutableSourceNoPin);
+        Assert.Contains(byId["c"].Warnings, w => w.Code == SpecDiagnosticCodes.MutableSourceNoPin);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task PlanAsync_DownstreamOfPinnedMutableSource_DoesNotEmitMutableSourceNoPin()
+    {
+        var planner = BuildPlanner();
+        var document = Document(
+            ComputeNode("a") with
+            {
+                Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["source.mutable"] = "true"
+                },
+                SourcePins = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["roads"] = "v1"
+                }
+            },
+            ComputeNode("b", ("src", "@a")));
+
+        var plan = await planner.PlanAsync(document);
+
+        var byId = plan.Nodes.ToDictionary(n => n.NodeId, StringComparer.Ordinal);
+        Assert.DoesNotContain(byId["a"].Warnings, w => w.Code == SpecDiagnosticCodes.MutableSourceNoPin);
+        Assert.DoesNotContain(byId["b"].Warnings, w => w.Code == SpecDiagnosticCodes.MutableSourceNoPin);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task PlanAsync_NondeterministicOp_EmitsInfoWarning()
     {
         var planner = BuildPlanner();
