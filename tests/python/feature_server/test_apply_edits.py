@@ -19,7 +19,24 @@ import pytest
 import httpx
 
 from shared.geometry import GeometryGenerator
-from shared.geoservices import assert_geoservices_error
+from shared.geoservices import assert_geoservices_error, assert_geoservices_feature_set
+
+
+def _assert_edit_results_succeeded(data: dict, key: str, expected_count: int) -> list[dict]:
+    assert "error" not in data, data
+    results = data.get(key)
+    assert isinstance(results, list) and len(results) == expected_count, data
+    for entry in results:
+        assert isinstance(entry, dict) and entry.get("success") is True, results
+    return results
+
+
+def _extract_object_id(attributes: dict) -> int:
+    for key in ("OBJECTID", "objectid", "id"):
+        value = attributes.get(key)
+        if value is not None:
+            return value
+    raise AssertionError(f"Feature attributes missing object ID: {attributes}")
 
 
 def assert_single_add_succeeded(response: httpx.Response) -> None:
@@ -354,11 +371,20 @@ class TestApplyEditsDelete:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={"deletes": json.dumps(object_ids), "f": "json"},
         )
-        assert response.status_code == 200
-        data = response.json()
+        assert response.status_code == 200, response.text
+        _assert_edit_results_succeeded(response.json(), "deleteResults", expected_count=3)
 
-        delete_results = data.get("deleteResults", [])
-        assert len(delete_results) == 3
+        object_id_list = ",".join(str(oid) for oid in object_ids)
+        verify_response = http_client.get(
+            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
+            params={
+                "where": f"OBJECTID IN ({object_id_list})",
+                "returnGeometry": "false",
+                "f": "json",
+            },
+        )
+        verify_data = assert_geoservices_feature_set(verify_response)
+        assert verify_data["features"] == [], verify_data
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -408,8 +434,7 @@ class TestApplyEditsCombined:
         )
         assert setup_response.status_code == 200, setup_response.text
         setup_data = setup_response.json()
-        add_results = setup_data.get("addResults", [])
-        assert len(add_results) == 2, setup_data
+        add_results = _assert_edit_results_succeeded(setup_data, "addResults", expected_count=2)
         update_id = add_results[0].get("objectId")
         delete_id = add_results[1].get("objectId")
         assert update_id is not None and delete_id is not None, setup_data
@@ -429,13 +454,30 @@ class TestApplyEditsCombined:
                 "f": "json",
             },
         )
-        assert combined_response.status_code == 200
+        assert combined_response.status_code == 200, combined_response.text
         data = combined_response.json()
 
-        # Verify all operations present in response
-        assert "addResults" in data
-        assert "updateResults" in data
-        assert "deleteResults" in data
+        combined_adds = _assert_edit_results_succeeded(data, "addResults", expected_count=1)
+        _assert_edit_results_succeeded(data, "updateResults", expected_count=1)
+        _assert_edit_results_succeeded(data, "deleteResults", expected_count=1)
+        added_id = combined_adds[0].get("objectId")
+        assert added_id is not None, data
+
+        verify_response = http_client.get(
+            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
+            params={
+                "where": f"OBJECTID IN ({added_id}, {update_id}, {delete_id})",
+                "outFields": "OBJECTID,name",
+                "returnGeometry": "false",
+                "f": "json",
+            },
+        )
+        verify_data = assert_geoservices_feature_set(verify_response)
+        persisted = {
+            _extract_object_id(feature["attributes"]): feature["attributes"].get("name")
+            for feature in verify_data["features"]
+        }
+        assert persisted == {added_id: "New Feature", update_id: "Updated"}, verify_data
 
 
 class TestApplyEditsErrors:
