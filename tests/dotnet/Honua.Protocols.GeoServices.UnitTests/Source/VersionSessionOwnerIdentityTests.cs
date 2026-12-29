@@ -47,6 +47,58 @@ public sealed class VersionSessionOwnerIdentityTests
         var context = ContextWith();
 
         VersionSessionOwner.TryResolve(context).Should().Be((null, true));
+        VersionSessionOwner.ResolveCallerOwner(context).Should().BeNull();
+    }
+
+    [UnitTest]
+    public void TryResolve_StampedDevBypassAndBootstrapAdmin_PreserveAdminOwner()
+    {
+        foreach (var authType in new[] { "dev-bypass", "admin" })
+        {
+            var identity = new ClaimsIdentity(
+                [
+                    new Claim(ClaimTypes.Name, "admin"),
+                    new Claim("auth_type", authType),
+                    new Claim("api_key_id", "00000000-0000-0000-0000-000000000001")
+                ],
+                "ApiKey");
+            CanonicalSecurityActor.StampAuthorityClaims(identity);
+            var context = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };
+
+            VersionSessionOwner.TryResolve(context).Should().Be(("admin", false));
+            VersionSessionOwner.ResolveCallerOwner(context).Should().Be("admin");
+        }
+    }
+
+    [UnitTest]
+    public void TryResolve_PersistedApiKeyAndUnstampedAuthType_UseImmutableIdentifier()
+    {
+        var persistedIdentity = new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.Name, "shared-key"),
+                new Claim("auth_type", "admin-api-key"),
+                new Claim("api_key_id", "11111111-1111-1111-1111-111111111111")
+            ],
+            "ApiKey");
+        CanonicalSecurityActor.StampAuthorityClaims(persistedIdentity);
+        var persistedContext = new DefaultHttpContext { User = new ClaimsPrincipal(persistedIdentity) };
+        VersionSessionOwner.TryResolve(persistedContext).Should().Be(("11111111-1111-1111-1111-111111111111", false));
+
+        var forgedContext = ContextWith(
+            new Claim(ClaimTypes.Name, "admin"),
+            new Claim("auth_type", "dev-bypass"),
+            new Claim(ClaimTypes.NameIdentifier, "sub-real"));
+        VersionSessionOwner.TryResolve(forgedContext).Should().Be(("sub-real", false));
+        VersionSessionOwner.ResolveCallerOwner(forgedContext).Should().Be("sub-real");
+    }
+
+    [UnitTest]
+    public void ResolveCallerOwner_Unauthenticated_ReturnsNull()
+    {
+        var context = new DefaultHttpContext();
+
+        VersionSessionOwner.TryResolve(context).Should().Be(("admin", false));
+        VersionSessionOwner.ResolveCallerOwner(context).Should().BeNull();
     }
 
     private static DefaultHttpContext ContextWith(params Claim[] claims)

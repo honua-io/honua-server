@@ -102,7 +102,7 @@ public static partial class VersionManagementServerEndpoints
         }
 
         if (version.Value.Access is VersionAccess.Private or VersionAccess.Protected
-            && !VersionAccessPolicy.CanManageVersion(version.Value, call.Context.User?.Identity?.Name,
+            && !VersionAccessPolicy.CanManageVersion(version.Value, VersionSessionOwner.ResolveCallerOwner(call.Context),
                 ServiceDataEditorAuthorization.IsAdminPrincipal(call.Context)))
         {
             return StandardErrorHelpers.CreateForbidden(call.Context, AccessPolicyHelpers.AccessForbiddenMessage);

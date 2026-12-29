@@ -50,7 +50,7 @@ internal static class FeatureServerVersioning
     private static bool AcceptsEditsFrom(GdbVersion version, HttpContext context)
         => VersionAccessPolicy.IsOpenToEveryEditor(version)
            || VersionAccessPolicy.CanManageVersion(
-               version, context.User?.Identity?.Name, ServiceDataEditorAuthorization.IsAdminPrincipal(context));
+               version, VersionSessionOwner.ResolveCallerOwner(context), ServiceDataEditorAuthorization.IsAdminPrincipal(context));
 
     // Named is the visible version a named request resolved to; it is null on the DEFAULT path and on every error.
     private static async Task<(VersionContext? Version, IResult? Error, GdbVersion? Named)> ResolveAsync(
@@ -58,18 +58,37 @@ internal static class FeatureServerVersioning
         string? gdbVersion,
         CancellationToken cancellationToken)
     {
-        // Fast DEFAULT path: no version requested. Do not touch the entitlement service or the
-        // version manager so the non-versioned path stays byte-identical to pre-versioning behavior.
         if (IsDefaultVersion(gdbVersion))
         {
             return (VersionContext.Default, null, null);
         }
 
+        var (versionManager, gateError) = ResolveVersionManager(context);
+        if (gateError is not null)
+        {
+            return (null, gateError, null);
+        }
+
+        var visibility = ServiceDataEditorAuthorization.IsAdminPrincipal(context)
+            ? VersionVisibilityScope.IncludePrivate
+            : VersionVisibilityScope.CallerVisible;
+        var lookup = new VersionIdentityLookup(gdbVersion, VersionSessionOwner.ResolveCallerOwner(context), visibility);
+        var version = await versionManager!.ResolveVisibleAsync(lookup, cancellationToken).ConfigureAwait(false);
+        if (version is null)
+        {
+            return (null, StandardErrorHelpers.CreateNotFound(context, $"Version '{gdbVersion}' was not found."), null);
+        }
+
+        return (VersionContext.ForVersion(version.Value), null, version.Value);
+    }
+
+    private static (IVersionManager? Manager, IResult? Error) ResolveVersionManager(HttpContext context)
+    {
         var entitlementGate = LicenseGate.RequireEntitlement(
             context, FeatureCatalog.BranchVersioningKey, "Branch versioning");
         if (entitlementGate is not null)
         {
-            return (null, entitlementGate, null);
+            return (null, entitlementGate);
         }
 
         var versionManager = context.RequestServices.GetRequiredService<IVersionManager>();
@@ -78,22 +97,9 @@ internal static class FeatureServerVersioning
             return (null, StandardErrorHelpers.CreateNotImplemented(
                 context,
                 "Branch versioning is not supported by the configured data provider.",
-                ["Branch versioning requires a PostgreSQL/PostGIS feature provider."]), null);
+                ["Branch versioning requires a PostgreSQL/PostGIS feature provider."]));
         }
 
-        // Delegate identity matching and private-version visibility to the shared resolver so a
-        // hidden private version cannot shadow a visible one and adapter/store ordering cannot drift.
-        var visibility = ServiceDataEditorAuthorization.IsAdminPrincipal(context)
-            ? VersionVisibilityScope.IncludePrivate
-            : VersionVisibilityScope.CallerVisible;
-        var lookup = new VersionIdentityLookup(gdbVersion, context.User?.Identity?.Name, visibility);
-        var version = await versionManager.ResolveVisibleAsync(lookup, cancellationToken).ConfigureAwait(false);
-        if (version is null)
-        {
-            return (null, StandardErrorHelpers.CreateNotFound(
-                context, $"Version '{gdbVersion}' was not found."), null);
-        }
-
-        return (VersionContext.ForVersion(version.Value), null, version.Value);
+        return (versionManager, null);
     }
 }
