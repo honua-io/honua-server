@@ -464,10 +464,7 @@ internal sealed partial class ODataAggregationHandler
         string computeExpression,
         (IReadOnlySet<string> HiddenFields, int PublicLayerId) options)
     {
-        if (!ODataComputeService.TryParse(computeExpression, out var expressions, out _) || expressions.IsDefaultOrEmpty)
-        {
-            return features.Select(f => (object)FeatureToDictionary(f, options.PublicLayerId, options.HiddenFields)).ToArray();
-        }
+        var expressions = ODataApplyFieldRules.ParseComputeOrThrow(computeExpression);
 
         return features.Select(f =>
         {

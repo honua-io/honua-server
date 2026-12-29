@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -241,6 +242,48 @@ public sealed class ODataApplyPipelineTests
         Assert.Equal(14d, Convert.ToDouble(sumRow["total"], System.Globalization.CultureInfo.InvariantCulture));
         var computedRow = Assert.IsType<Dictionary<string, object?>>(computed.Value[0]);
         Assert.Equal(8d, Convert.ToDouble(computedRow["nextLayer"], System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public async Task ProcessAggregationAsync_InvalidComputeExpression_ThrowsValidationException()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "population", Type = MetadataV2FieldType.Integer }]
+        };
+        var parsed = ODataAggregationHandler.ParseApplyExpression("compute(population plus 2 as x)");
+        Assert.Throws<ValidationException>(() => ODataApplyFieldRules.Validate(parsed, resource));
+
+        var reader = Substitute.For<IFeatureReader>();
+        var items = ImmutableArray.Create(
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("population", 10)));
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(1, items));
+        var handler = CreateHandler(reader);
+
+        await Assert.ThrowsAsync<ValidationException>(() => handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(1, resource, "compute(population plus 2 as x)") { BaseUrl = "https://example.test", PublicLayerId = 1 },
+            CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("groupby((state),aggregate(population with sum as state))", "state")]
+    [InlineData("aggregate(population with sum as X,area with sum as X)", "X")]
+    public void Validate_DuplicateOrCollidingApplyAliases_ThrowsValidationException(string apply, string alias)
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "state", Type = MetadataV2FieldType.String },
+                new MetadataV2Field { Name = "population", Type = MetadataV2FieldType.Integer },
+                new MetadataV2Field { Name = "area", Type = MetadataV2FieldType.Double }
+            ]
+        };
+        var parsed = ODataAggregationHandler.ParseApplyExpression(apply);
+
+        var error = Assert.Throws<ValidationException>(() => ODataApplyFieldRules.Validate(parsed, resource));
+        Assert.Contains(alias, error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     private static ODataAggregationHandler CreateHandler(

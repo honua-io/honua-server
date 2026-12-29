@@ -196,8 +196,9 @@ paged: `$top` is applied as given, and there is no `@odata.nextLink`.
 | `countdistinct` | Count of distinct values. |
 
 `sum`, `avg`, `min` and `max` need a numeric field; naming a text or other non-numeric field is
-refused with HTTP 400 naming the field, as is an unknown field or function. `LayerId` resolves to
-the layer's public ID. `count` and
+refused with HTTP 400 naming the field, as is an unknown field or function. Aggregate aliases must
+be unique and must not match a `groupby` field (compared case-insensitively), or the request is
+refused with HTTP 400 naming the alias. `LayerId` resolves to the layer's public ID. `count` and
 `countdistinct` work on any field. Null values are skipped. An empty input yields `0` for
 `count`/`countdistinct` and `null` for the other functions.
 

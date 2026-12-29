@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Frozen;
+using System.Collections.Immutable;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Figures;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -25,24 +26,57 @@ internal static class ODataApplyFieldRules
 
     public static void Validate(ParsedAggregation aggregation, MetadataV2Object resource)
     {
+        if (aggregation.Type == AggregationType.Compute)
+        {
+            _ = ParseComputeOrThrow(aggregation.FilterExpression);
+            return;
+        }
+
         if (aggregation.Type is not (AggregationType.Aggregate or AggregationType.GroupBy))
         {
             return;
         }
 
-        if (aggregation.Type == AggregationType.GroupBy && aggregation.GroupByFields.HasValue)
-        {
-            var unknownField = aggregation.GroupByFields.Value.FirstOrDefault(field => !FieldExists(resource, field));
-            if (unknownField != null)
-            {
-                throw UnknownField(unknownField);
-            }
-        }
-
+        var outputNames = CollectGroupByFields(aggregation, resource);
         foreach (var aggregate in aggregation.Aggregates ?? [])
         {
             ValidateAggregate(aggregate, resource);
+            if (!outputNames.Add(aggregate.Alias))
+            {
+                throw new ValidationException($"Duplicate or colliding alias '{aggregate.Alias}' in $apply.");
+            }
         }
+    }
+
+    private static HashSet<string> CollectGroupByFields(ParsedAggregation aggregation, MetadataV2Object resource)
+    {
+        var outputNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (aggregation.Type != AggregationType.GroupBy || !aggregation.GroupByFields.HasValue)
+        {
+            return outputNames;
+        }
+
+        foreach (var field in aggregation.GroupByFields.Value)
+        {
+            if (!FieldExists(resource, field))
+            {
+                throw UnknownField(field);
+            }
+
+            outputNames.Add(field);
+        }
+
+        return outputNames;
+    }
+
+    internal static ImmutableArray<ODataComputeExpression> ParseComputeOrThrow(string? computeExpression)
+    {
+        if (!ODataComputeService.TryParse(computeExpression, out var expressions, out var error) || expressions.IsDefaultOrEmpty)
+        {
+            throw new ValidationException(error ?? "Invalid compute expression in $apply.");
+        }
+
+        return expressions;
     }
 
     public static ValidationException UnknownField(string field)
