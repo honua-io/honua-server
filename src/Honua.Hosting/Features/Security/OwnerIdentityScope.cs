@@ -95,7 +95,7 @@ internal sealed class OwnerIdentityScope
         }
 
         var tenant = ResolveBindingTenantSegment(principal, tenantOptions);
-        if (CanonicalSecurityActor.Resolve(principal) is { } actor)
+        if (CanonicalSecurityActor.Resolve(principal) is { IsDurablyRevalidatable: true } actor)
         {
             return FormatActorBindingKey(principal, actor, tenant);
         }

@@ -17,6 +17,7 @@ internal sealed class MigrationState
     private int _status;
     private int _transitions;
     private string? _statusMessage;
+    private string? _failedScript;
 
     public MigrationLifecycleStatus Status => (MigrationLifecycleStatus)Volatile.Read(ref _status);
 
@@ -34,8 +35,11 @@ internal sealed class MigrationState
 
     public string? FailureMessage => IsFailed ? _statusMessage : null;
 
+    public string? FailedScript => IsFailed ? Volatile.Read(ref _failedScript) : null;
+
     public void MarkRunning(string? message = null)
     {
+        Volatile.Write(ref _failedScript, null);
         _statusMessage = message;
         Volatile.Write(ref _status, (int)MigrationLifecycleStatus.Running);
         Interlocked.Increment(ref _transitions);
@@ -43,6 +47,7 @@ internal sealed class MigrationState
 
     public void MarkSucceeded(string? message = null)
     {
+        Volatile.Write(ref _failedScript, null);
         _statusMessage = message;
         Volatile.Write(ref _status, (int)MigrationLifecycleStatus.Succeeded);
         Interlocked.Increment(ref _transitions);
@@ -50,13 +55,15 @@ internal sealed class MigrationState
 
     public void MarkSkipped(string? message = null)
     {
+        Volatile.Write(ref _failedScript, null);
         _statusMessage = message;
         Volatile.Write(ref _status, (int)MigrationLifecycleStatus.Skipped);
         Interlocked.Increment(ref _transitions);
     }
 
-    public void MarkFailed(string? message)
+    public void MarkFailed(string? message, string? failedScript = null)
     {
+        Volatile.Write(ref _failedScript, string.IsNullOrWhiteSpace(failedScript) ? null : failedScript.Trim());
         _statusMessage = message;
         Volatile.Write(ref _status, (int)MigrationLifecycleStatus.Failed);
         Interlocked.Increment(ref _transitions);

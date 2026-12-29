@@ -9,6 +9,8 @@ public sealed record DatabaseMigrationResult
 
     public IReadOnlyList<string> AppliedScripts { get; init; } = Array.Empty<string>();
 
+    public string? FailedScript { get; init; }
+
     public string? ErrorMessage { get; init; }
 
     public Exception? Error { get; init; }

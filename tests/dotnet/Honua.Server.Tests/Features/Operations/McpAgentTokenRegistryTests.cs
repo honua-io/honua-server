@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Authentication.ClientCertificates;
 using Honua.Infrastructure.Middleware;
 using Honua.Server.Features.Admin;
 using Honua.TestKit.Attributes;
@@ -204,6 +205,114 @@ public sealed class McpAgentTokenRegistryTests
         var replayContext = new DefaultHttpContext { RequestServices = services, User = Authenticated() };
         replayContext.Request.Headers.TryAdd("Authorization", rawAuthorization);
         registry.IsRecordedRequest(replayContext).Should().BeTrue();
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public void RecordAuthenticatedMcpRequest_UnvalidatedHonuaTokenAndQueryHeaders_DoNotEvictRealAgentTokens()
+    {
+        var registry = new McpAgentTokenRegistry { MaxEntries = 4 };
+        registry.RecordToken("real-agent-1");
+        registry.RecordToken("real-agent-2");
+        registry.RecordToken("real-agent-3");
+
+        var bearerContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "agent-4")],
+                OidcAuthenticationExtensions.JwtBearerScheme)),
+        };
+        bearerContext.Request.Path = "/mcp";
+        bearerContext.Request.Headers.Authorization = "Bearer real-agent-4";
+        for (var i = 0; i < 25; i++)
+        {
+            bearerContext.Request.Headers.Append("X-Honua-Token", $"forged-honua-{i}");
+        }
+
+        bearerContext.Request.Headers["X-API-Key"] = "forged-api-key";
+        bearerContext.Request.QueryString = new QueryString("?token=forged-q1&token=forged-q2");
+
+        registry.RecordAuthenticatedMcpRequest(bearerContext);
+
+        registry.IsRecordedToken("real-agent-1").Should().BeTrue();
+        registry.IsRecordedToken("real-agent-2").Should().BeTrue();
+        registry.IsRecordedToken("real-agent-3").Should().BeTrue();
+        registry.IsRecordedToken("real-agent-4").Should().BeTrue();
+        registry.IsRecordedToken("forged-honua-0").Should().BeFalse();
+        registry.IsRecordedToken("forged-honua-24").Should().BeFalse();
+        registry.IsRecordedToken("forged-api-key").Should().BeFalse();
+        registry.IsRecordedToken("forged-q1").Should().BeFalse();
+
+        // Cross-transport lookup on X-Honua-Token must still detect real recorded agent tokens.
+        var replay = new DefaultHttpContext { User = Authenticated() };
+        replay.Request.Headers["X-Honua-Token"] = "real-agent-4";
+        registry.IsRecordedRequest(replay).Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData(OidcAuthenticationExtensions.AdminSessionScheme)]
+    [InlineData(ClientCertificateAuthenticationDefaults.AuthenticationScheme)]
+    public void RecordAuthenticatedMcpRequest_NonTokenAuthScheme_IgnoresUnvalidatedHeaderTokens(string scheme)
+    {
+        var registry = new McpAgentTokenRegistry { MaxEntries = 2 };
+        registry.RecordToken("real-agent-1");
+        registry.RecordToken("real-agent-2");
+
+        var mcpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], scheme)),
+        };
+        mcpContext.Request.Path = "/mcp";
+        mcpContext.Request.Headers.Append("X-Honua-Token", "junk-1");
+        mcpContext.Request.Headers.Append("X-Honua-Token", "junk-2");
+        mcpContext.Request.Headers["X-API-Key"] = "junk-api-key";
+        mcpContext.Request.QueryString = new QueryString("?token=junk-query");
+
+        registry.RecordAuthenticatedMcpRequest(mcpContext);
+
+        registry.IsRecordedToken("real-agent-1").Should().BeTrue();
+        registry.IsRecordedToken("real-agent-2").Should().BeTrue();
+        registry.IsRecordedToken("junk-1").Should().BeFalse();
+        registry.IsRecordedToken("junk-api-key").Should().BeFalse();
+        registry.IsRecordedToken("junk-query").Should().BeFalse();
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public void RecordAuthenticatedMcpRequest_ApiKeySchemeWithDecoyBearer_RecordsApiKeyAndIgnoresDecoy()
+    {
+        var registry = new McpAgentTokenRegistry { MaxEntries = 2 };
+        registry.RecordToken("existing-agent-1");
+
+        var mcpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "agent-api-key")],
+                AuthenticationExtensions.ApiKeyScheme)),
+        };
+        mcpContext.Request.Path = "/mcp";
+        mcpContext.Request.Headers["X-API-Key"] = "real-agent-key";
+        mcpContext.Request.Headers.Authorization = "Bearer decoy-bearer-token";
+
+        registry.RecordAuthenticatedMcpRequest(mcpContext);
+
+        registry.IsRecordedToken("existing-agent-1").Should().BeTrue();
+        registry.IsRecordedToken("real-agent-key").Should().BeTrue();
+        registry.IsRecordedToken("decoy-bearer-token").Should().BeFalse();
+
+        var queryContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "agent-query-key")],
+                AuthenticationExtensions.ApiKeyScheme)),
+        };
+        queryContext.Request.Path = "/mcp";
+        queryContext.Request.QueryString = new QueryString("?token=query-agent-key");
+
+        registry.RecordAuthenticatedMcpRequest(queryContext);
+
+        registry.IsRecordedToken("query-agent-key").Should().BeTrue();
     }
 
     private static string CreateJwtWithLifetime(DateTimeOffset issuedAt, TimeSpan lifetime, string jti)

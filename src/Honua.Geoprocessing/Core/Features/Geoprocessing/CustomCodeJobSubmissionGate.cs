@@ -328,7 +328,11 @@ internal sealed class CustomCodeJobSubmissionGate
             TenantId: securityContext.TenantId,
             Roles: roles,
             Grants: [],
-            DeclaredScope: []);
+            DeclaredScope: [])
+        {
+            SubjectId = CustomCodeOwnerScopeCapture.ResolveSubjectId(principal) ?? securityContext.PrincipalId,
+            PrincipalName = CustomCodeOwnerScopeCapture.ResolvePrincipalName(principal),
+        };
     }
 
     // The callback token is revoked when submission rolls back so the credential does not outlive the job.

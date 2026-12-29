@@ -16,6 +16,8 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Infrastructure.Migrations;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using Honua.Db.Postgres.Features.Attachments;
@@ -53,18 +55,21 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
     private readonly bool _adoptSeededSchemaOnFirstMigration;
     private readonly IDatabaseSchemaGuard _schemaGuard;
     private readonly PostgresCoreSchemaMigrationManifest _migrations;
+    private readonly ILogger _logger;
 
     public PostgresDatabaseMigrationRunner(
         IDatabaseSchemaGuard schemaGuard,
         PostgresCoreSchemaMigrationManifest migrations,
         IOptions<MigrationSafetyOptions>? safetyOptions = null,
         IConfiguration? configuration = null,
-        IDatabaseMigrationBackupHookRecorder? backupHookRecorder = null)
+        IDatabaseMigrationBackupHookRecorder? backupHookRecorder = null,
+        ILogger<PostgresDatabaseMigrationRunner>? logger = null)
     {
         _schemaGuard = schemaGuard ?? throw new ArgumentNullException(nameof(schemaGuard));
         _migrations = migrations ?? throw new ArgumentNullException(nameof(migrations));
         _safetyOptions = safetyOptions?.Value ?? new MigrationSafetyOptions();
         _backupHookRecorder = backupHookRecorder;
+        _logger = logger ?? (ILogger)NullLogger.Instance;
         var configuredMetadataSchema = configuration?["Database:Schema"];
         var metadataSchema = string.IsNullOrWhiteSpace(configuredMetadataSchema)
             ? PostgresSchemaConfiguration.DefaultMetadataSchema
@@ -320,7 +325,7 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
         var migrationConnectionString = BuildMigrationConnectionString(connectionString);
         return await PostgresMigrationTransientRetry.ExecuteAsync(
             ct => RunMigrationsAttemptAsync(migrationConnectionString, migrationsAssembly, ct),
-            RetryPolicy,
+            RetryPolicy.Logger is null ? RetryPolicy with { Logger = _logger } : RetryPolicy,
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -409,14 +414,19 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                     }
                 }
 
-                var result = await PostgresMigrationDeadlockRetry.RunAsync(CreateCurrentUpgrader, cancellationToken)
+                var result = await PostgresMigrationDeadlockRetry.RunAsync(CreateCurrentUpgrader, cancellationToken, _logger)
                     .ConfigureAwait(false);
                 var appliedScripts = result.Scripts.Select(script => script.Name).ToArray();
 
                 if (!result.Successful)
                 {
                     var error = result.Error ?? new InvalidOperationException("Database migration failed.");
-                    return DatabaseMigrationResult.Failed(error, SafeMigrationFailureMessage, appliedScripts);
+                    return DatabaseMigrationResult.Failed(error, SafeMigrationFailureMessage, appliedScripts) with
+                    {
+                        FailedScript = string.IsNullOrWhiteSpace(result.ErrorScript?.Name)
+                            ? null
+                            : result.ErrorScript.Name.Trim(),
+                    };
                 }
 
                 // Record the forward-compatibility declaration an older rollback reader re-verifies.

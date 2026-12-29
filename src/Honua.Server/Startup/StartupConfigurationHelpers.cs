@@ -108,6 +108,9 @@ internal static class StartupConfigurationHelpers
         ResolveEnvironmentSecretReference(configuration, AuditChainKeyConfigurationKey);
         ResolveEnvironmentSecretReference(configuration, AuditChainPreviousKeyConfigurationKey);
         ResolveEnvironmentSecretReference(configuration, OidcSigningKeyConfigurationKey);
+        ResolveEnvironmentSecretReference(configuration, ScimBearerTokenConfigurationKey);
+        ResolveEnvironmentSecretReference(configuration, OperatorBearerSigningKeyConfigurationKey);
+        ResolveEnvironmentSecretReference(configuration, PortalOAuthJwtSigningKeyConfigurationKey);
     }
 
     // The audit-chain keys must be resolved before their consumers snapshot them.
@@ -117,12 +120,21 @@ internal static class StartupConfigurationHelpers
 
     internal const string OidcSigningKeyConfigurationKey = "Oidc:TokenValidation:SymmetricSigningKey";
 
+    internal const string ScimBearerTokenConfigurationKey = "Scim:BearerToken";
+
+    internal const string OperatorBearerSigningKeyConfigurationKey = "Authentication:OperatorBearer:SigningKey";
+
+    internal const string PortalOAuthJwtSigningKeyConfigurationKey = "Authentication:PortalToken:OAuth2:Jwt:SigningKey";
+
     internal static readonly IReadOnlyList<string> SecuritySecretReferenceKeys =
     [
         "HONUA_ADMIN_PASSWORD",
         AuditChainKeyConfigurationKey,
         AuditChainPreviousKeyConfigurationKey,
-        OidcSigningKeyConfigurationKey
+        OidcSigningKeyConfigurationKey,
+        ScimBearerTokenConfigurationKey,
+        OperatorBearerSigningKeyConfigurationKey,
+        PortalOAuthJwtSigningKeyConfigurationKey
     ];
 
     // A secret reference must never become literal key material.
@@ -185,7 +197,7 @@ internal static class StartupConfigurationHelpers
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                if (string.Equals(key, OidcSigningKeyConfigurationKey, StringComparison.OrdinalIgnoreCase))
+                if (IsValueFreeSecretKey(key))
                 {
                     // Provider exceptions may contain the secret reference or material. The host
                     // prints startup exceptions, so keep this authentication failure value-free.
@@ -199,7 +211,7 @@ internal static class StartupConfigurationHelpers
             }
 
             if (string.IsNullOrEmpty(resolved) ||
-                (string.Equals(key, OidcSigningKeyConfigurationKey, StringComparison.OrdinalIgnoreCase) &&
+                (IsValueFreeSecretKey(key) &&
                  string.IsNullOrWhiteSpace(resolved)))
             {
                 throw new InvalidOperationException(
@@ -230,9 +242,9 @@ internal static class StartupConfigurationHelpers
         {
             resolved = SecretReferenceResolver.ResolveEnvironmentReference(value, key);
         }
-        catch (InvalidOperationException) when (string.Equals(key, OidcSigningKeyConfigurationKey, StringComparison.OrdinalIgnoreCase))
+        catch (InvalidOperationException) when (IsValueFreeSecretKey(key))
         {
-            // Startup exceptions are logged. Keep the signing-key reference out of the
+            // Startup exceptions are logged. Keep the credential or signing-key reference out of the
             // diagnostic and its inner exceptions, as with AWS resolution failures.
             throw new InvalidOperationException(
                 $"Failed to resolve the security setting '{key}' from the environment.");
@@ -243,6 +255,12 @@ internal static class StartupConfigurationHelpers
             SetResolvedSecretValue(configuration, key, resolved);
         }
     }
+
+    private static bool IsValueFreeSecretKey(string key)
+        => string.Equals(key, OidcSigningKeyConfigurationKey, StringComparison.OrdinalIgnoreCase)
+           || string.Equals(key, ScimBearerTokenConfigurationKey, StringComparison.OrdinalIgnoreCase)
+           || string.Equals(key, OperatorBearerSigningKeyConfigurationKey, StringComparison.OrdinalIgnoreCase)
+           || string.Equals(key, PortalOAuthJwtSigningKeyConfigurationKey, StringComparison.OrdinalIgnoreCase);
 
     private static void SetResolvedSecretValue(ConfigurationManager configuration, string key, string? value)
     {

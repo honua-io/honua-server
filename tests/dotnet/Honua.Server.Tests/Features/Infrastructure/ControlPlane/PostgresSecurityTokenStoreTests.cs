@@ -176,6 +176,104 @@ public sealed class PostgresSecurityTokenStoreTests(DatabaseFixtureAdapter datab
         restored.Payload.Should().Equal(_payload);
     }
 
+    [IntegrationTest]
+    public async Task FindAsync_AndConsumeAsync_RejectCiphertextTransplantedToAnotherTokenHash()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateSecurityTokenStore();
+        var victim = NewKey(SecurityTokenKind.AdminSession);
+        var attacker = NewKey(SecurityTokenKind.AdminSession);
+        await store.StoreAsync(victim, _payload, _lifetime, CancellationToken.None);
+
+        await CopyPayloadAsync(harness, victim, attacker);
+
+        (await store.FindAsync(attacker, CancellationToken.None)).Should().BeNull();
+        (await store.ConsumeAsync(attacker, CancellationToken.None)).Should().BeNull();
+        (await store.FindAsync(victim, CancellationToken.None))!.Payload.Should().Equal(_payload);
+    }
+
+    [IntegrationTest]
+    public async Task FindAsync_RejectsCiphertextTransplantedToAnotherTokenKind()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateSecurityTokenStore();
+        var victim = NewKey(SecurityTokenKind.AdminSession);
+        var attacker = victim with { Kind = SecurityTokenKind.PortalToken };
+        await store.StoreAsync(victim, _payload, _lifetime, CancellationToken.None);
+
+        await CopyPayloadAsync(harness, victim, attacker);
+
+        (await store.FindAsync(attacker, CancellationToken.None)).Should().BeNull();
+        (await store.FindAsync(victim, CancellationToken.None))!.Payload.Should().Equal(_payload);
+    }
+
+    [IntegrationTest]
+    public async Task FindAsync_WhenRevocationCiphertextIsTransplanted_ThrowsCryptographicException()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateSecurityTokenStore();
+        var victim = NewKey(SecurityTokenKind.PortalPrincipalRevocation);
+        var attacker = NewKey(SecurityTokenKind.PortalPrincipalRevocation);
+        await store.StoreAsync(victim, _payload, _lifetime, CancellationToken.None);
+
+        await CopyPayloadAsync(harness, victim, attacker);
+
+        await Assert.ThrowsAnyAsync<CryptographicException>(() => store.FindAsync(attacker, CancellationToken.None));
+        (await store.FindAsync(victim, CancellationToken.None))!.Payload.Should().Equal(_payload);
+    }
+
+    [IntegrationTest]
+    public async Task FindAsync_ReadsLegacyStaticPurposeRow_AndTryUpdateReprotectsWithRowBinding()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var keyRing = new EphemeralDataProtectionProvider();
+        var store = harness.CreateSecurityTokenStore(keyRing);
+        var legacyProtector = keyRing.CreateProtector("Honua.SecurityTokens.Payload");
+        var legacyPayload = legacyProtector.Protect(_payload);
+        var session = NewKey(SecurityTokenKind.AdminSession);
+        var revocation = NewKey(SecurityTokenKind.PortalPrincipalRevocation);
+        var otherSession = NewKey(SecurityTokenKind.AdminSession);
+
+        await InsertRawRowAsync(harness, session, legacyPayload);
+        await InsertRawRowAsync(harness, revocation, legacyPayload);
+
+        (await store.FindAsync(session, CancellationToken.None))!.Payload.Should().Equal(_payload);
+        (await store.FindAsync(revocation, CancellationToken.None))!.Payload.Should().Equal(_payload);
+
+        var updatedPayload = Encoding.UTF8.GetBytes("{\"principal\":\"upgraded\"}");
+        (await store.TryUpdateAsync(session, updatedPayload, _lifetime, CancellationToken.None)).Should().BeTrue();
+        await CopyPayloadAsync(harness, session, otherSession);
+
+        (await store.FindAsync(session, CancellationToken.None))!.Payload.Should().Equal(updatedPayload);
+        (await store.FindAsync(otherSession, CancellationToken.None)).Should().BeNull();
+    }
+
+    private static async Task CopyPayloadAsync(
+        ControlPlaneStateHarness harness, SecurityTokenKey source, SecurityTokenKey target)
+    {
+        var sourceHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(source.Value)));
+        var targetHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(target.Value)));
+        await harness.ExecuteAsync(
+            $"""
+            INSERT INTO {harness.Table("security_tokens")} (kind, token_hash, payload, expires_at)
+            SELECT '{target.Kind}', decode('{targetHash}', 'hex'), payload, expires_at
+            FROM {harness.Table("security_tokens")}
+            WHERE kind = '{source.Kind}' AND token_hash = decode('{sourceHash}', 'hex')
+            """);
+    }
+
+    private static async Task InsertRawRowAsync(
+        ControlPlaneStateHarness harness, SecurityTokenKey key, byte[] payload)
+    {
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key.Value)));
+        var hexPayload = Convert.ToHexStringLower(payload);
+        await harness.ExecuteAsync(
+            $"""
+            INSERT INTO {harness.Table("security_tokens")} (kind, token_hash, payload, expires_at)
+            VALUES ('{key.Kind}', decode('{hash}', 'hex'), decode('{hexPayload}', 'hex'), now() + interval '15 minutes')
+            """);
+    }
+
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()
         => ControlPlaneStateHarness.CreateAsync(database, nameof(PostgresSecurityTokenStoreTests));
 

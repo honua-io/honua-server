@@ -9,6 +9,7 @@ using Honua.Db.Postgres.Features.Infrastructure.Migrations;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Npgsql;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Infrastructure;
 
@@ -262,6 +263,35 @@ public sealed class PostgresMigrationTransientRetryTests
 
         described.Should().Be("SQLSTATE 55P03 (class 55: object not in prerequisite state)");
         described.Should().NotContain("host.internal");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ExecuteAsync_TransientRetry_LogsWarningWithAttemptAndErrorType()
+    {
+        var logger = NSubstitute.Substitute.For<Microsoft.Extensions.Logging.ILogger>();
+        logger.IsEnabled(Microsoft.Extensions.Logging.LogLevel.Warning).Returns(true);
+        var policy = new MigrationRetryPolicy(3, TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(50))
+        {
+            Jitter = new Random(1),
+            DelayAsync = (_, _) => Task.CompletedTask,
+            Logger = logger,
+        };
+        var attempts = 0;
+
+        var result = await PostgresMigrationTransientRetry.ExecuteAsync(
+            _ => ++attempts == 1
+                ? throw BuildPostgresException(PostgresErrorCodes.ConnectionFailure)
+                : Task.FromResult(DatabaseMigrationResult.Succeeded(["001_init.sql"])),
+            policy,
+            CancellationToken.None);
+
+        result.Successful.Should().BeTrue();
+        logger.ReceivedCalls().Should().ContainSingle(call =>
+            call.GetMethodInfo().Name == nameof(Microsoft.Extensions.Logging.ILogger.Log)
+            && Equals(call.GetArguments()[0], Microsoft.Extensions.Logging.LogLevel.Warning)
+            && (call.GetArguments()[2]!.ToString() ?? string.Empty).Contains("attempt 1/3", StringComparison.Ordinal)
+            && (call.GetArguments()[2]!.ToString() ?? string.Empty).Contains("PostgresException", StringComparison.Ordinal));
     }
 
     private static PostgresException BuildPostgresException(string sqlState)

@@ -397,8 +397,8 @@ public sealed partial class McpTaxonomyAlignmentTests
     private static readonly Dictionary<string, (bool Destructive, bool Idempotent)> WriteToolExpectations =
         new(StringComparer.Ordinal)
         {
-            ["honua_execute_plan"] = (Destructive: false, Idempotent: true),
-            ["honua_start_process"] = (Destructive: false, Idempotent: true),
+            ["honua_execute_plan"] = (Destructive: false, Idempotent: false),
+            ["honua_start_process"] = (Destructive: false, Idempotent: false),
             ["honua_cancel_job"] = (Destructive: true, Idempotent: true),
             ["honua_propose_rollback"] = (Destructive: false, Idempotent: true),
             ["honua_propose_finding"] = (Destructive: false, Idempotent: true),
@@ -486,14 +486,14 @@ public sealed partial class McpTaxonomyAlignmentTests
     }
 
     [UnitTest]
-    public void ExecutePlan_IsFlaggedWriteIdempotentNonDestructive()
+    public void ExecutePlan_IsFlaggedWriteNonIdempotentNonDestructive()
     {
         var jobService = Substitute.For<IGeoprocessingJobService>();
         var annotations = new ExecutePlanTool(jobService, NullLogger<ExecutePlanTool>.Instance)
             .Describe().Annotations!;
 
         annotations.ReadOnlyHint.Should().BeFalse();
-        annotations.IdempotentHint.Should().BeTrue("execute honors the idempotencyKey");
+        annotations.IdempotentHint.Should().BeFalse("without the optional idempotencyKey a repeat files a second proposal/job");
         annotations.DestructiveHint.Should().BeFalse("execute creates a new job rather than destroying state");
     }
 

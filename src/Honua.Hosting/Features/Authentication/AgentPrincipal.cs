@@ -29,6 +29,10 @@ internal static class AgentPrincipal
 {
     public const string AgentGrant = "agent";
 
+    // Marks the synthetic ClaimsIdentity added by MarkAgent so IsAgentCredential never confuses
+    // a route-stamped agent role with a credential issued for an agent.
+    internal const string RouteStampedAgentClaimType = "honua:route_stamped_agent";
+
     private const string McpRoutePath = "/mcp";
     private const string McpAudienceName = "mcp";
     private const string HonuaMcpAudienceName = "honua-mcp";
@@ -127,7 +131,29 @@ internal static class AgentPrincipal
             return;
         }
 
-        principal.AddIdentity(new ClaimsIdentity([CanonicalSecurityActor.CreateStampedClaim(ClaimTypes.Role, AgentApprovalRule.AgentRole)]));
+        principal.AddIdentity(new ClaimsIdentity(
+        [
+            CanonicalSecurityActor.CreateStampedClaim(ClaimTypes.Role, AgentApprovalRule.AgentRole),
+            CanonicalSecurityActor.CreateStampedClaim(RouteStampedAgentClaimType, bool.TrueString),
+        ]));
+    }
+
+    // True only when the credential itself was issued for an agent (an "agent" API-key grant,
+    // an MCP/agent credential binding, or an agent role present on the credential's own identity).
+    // Route-stamped identities and McpAgentTokenRegistry recordings do not count.
+    internal static bool IsAgentCredential(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var principal = context.User;
+        if (principal.Identity?.IsAuthenticated != true)
+        {
+            return false;
+        }
+
+        var oidcOptions = context.RequestServices?.GetService<IOptions<OidcAuthenticationOptions>>()?.Value;
+        return HasAgentGrant(principal)
+            || HasAgentCredentialBinding(principal, oidcOptions)
+            || HasCredentialAgentRole(principal);
     }
 
     public static IApplicationBuilder UseAgentPrincipalMarking(this IApplicationBuilder app)
@@ -265,6 +291,15 @@ internal static class AgentPrincipal
         => AgentApprovalRule.IsAgent([.. principal.Identities
             .SelectMany(static identity => identity.FindAll(identity.RoleClaimType).Concat(identity.FindAll(ClaimTypes.Role)))
             .Select(static claim => claim.Value)]);
+
+    private static bool HasCredentialAgentRole(ClaimsPrincipal principal)
+        => AgentApprovalRule.IsAgent([.. principal.Identities
+            .Where(static identity => !IsRouteStampedIdentity(identity))
+            .SelectMany(static identity => identity.FindAll(identity.RoleClaimType).Concat(identity.FindAll(ClaimTypes.Role)))
+            .Select(static claim => claim.Value)]);
+
+    private static bool IsRouteStampedIdentity(ClaimsIdentity identity)
+        => identity.FindAll(RouteStampedAgentClaimType).Any(CanonicalSecurityActor.IsFrameworkOwnedClaim);
 
     private static bool HasAgentGrant(ClaimsPrincipal principal)
         => principal.FindAll(AdminApiKeyPermission.PermissionClaimType)

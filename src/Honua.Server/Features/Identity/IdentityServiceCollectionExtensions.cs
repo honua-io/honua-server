@@ -21,6 +21,9 @@ public static class IdentityServiceCollectionExtensions
         services.AddOptions<ScimProvisioningOptions>()
             .Bind(configuration.GetSection(ScimProvisioningOptions.SectionName))
             .Validate(
+                static options => !SecretResolver.IsAnySecretReference(options.BearerToken),
+                "Scim:BearerToken must be resolved before startup and cannot contain a secret reference.")
+            .Validate(
                 static options => string.IsNullOrEmpty(options.BearerToken)
                     || (!string.IsNullOrWhiteSpace(options.BearerToken)
                         && options.BearerToken.Length >= ScimProvisioningOptions.MinimumBearerTokenLength),
