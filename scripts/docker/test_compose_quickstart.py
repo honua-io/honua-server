@@ -633,6 +633,57 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
             self.assertNotIn('](', guide, 'Relative docs links do not resolve inside the package')
             self.assertIn('AGENTS.md', (path / 'README.md').read_text())
 
+    def test_upgrade_guides_include_executor_image_pin_matching_compose_executor(self):
+        executor_compose = (ROOT / 'docs/get-started/compose.executor.yaml').read_text()
+        self.assertIn('image: ${HONUA_EXECUTOR_IMAGE:?', executor_compose)
+        self.assertIn('image: ${HONUA_RELEASE_IMAGE:?', executor_compose)
+
+        agent_guide = (ROOT / 'docs/guides/connect/working-with-ai-agents.md').read_text()
+        upgrade_section = re.search(
+            r'^## 5\. Upgrades and rollback\n(.*?)(?=^## |\Z)', agent_guide, re.S | re.M
+        ).group(1)
+        self.assertIn('restarts the manager\n   and executor with the new release', upgrade_section)
+        quickstart_doc = (ROOT / 'docs/get-started/quickstart.md').read_text()
+        convergence = re.search(r'For convergence to a later release,.*?\n\n', quickstart_doc, re.S).group(0)
+        ops_compose = (ROOT / 'skills/honua-ops/references/compose.md').read_text()
+
+        required_pins = (
+            'HONUA_RELEASE_IMAGE',
+            'HONUA_EXECUTOR_IMAGE',
+            'HONUA_RELEASE_WORKER_IMAGE',
+            'HONUA_RELEASE_VERSION',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            readme = (self.prepare(directory) / 'README.md').read_text()
+            for name, text in (('agent-guide', upgrade_section), ('quickstart', convergence),
+                               ('ops-compose', ops_compose), ('package-readme', readme)):
+                with self.subTest(doc=name):
+                    for pin in required_pins:
+                        self.assertIn(pin, text)
+
+    def test_upgrade_pins_update_manager_and_executor_without_changing_serving_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.prepare(directory)
+            next_server = 'ghcr.io/honua-io/honua-server@sha256:' + '9' * 64
+            next_executor = 'ghcr.io/honua-io/honua-compose-executor@sha256:' + '8' * 64
+            next_worker = 'ghcr.io/honua-io/honua-worker@sha256:' + '7' * 64
+            compose_quickstart.update_environment(path / '.env', {
+                'HONUA_RELEASE_IMAGE': next_server,
+                'HONUA_EXECUTOR_IMAGE': next_executor,
+                'HONUA_RELEASE_WORKER_IMAGE': next_worker,
+                'HONUA_RELEASE_VERSION': '2026.2.0',
+            })
+            values = initialize(path)
+            self.assertEqual(next_server, values['HONUA_RELEASE_IMAGE'])
+            self.assertEqual(next_executor, values['HONUA_EXECUTOR_IMAGE'])
+            result = subprocess.run(['docker', 'compose', 'config', '--format', 'json'],
+                                    cwd=path, env=self.compose_env(path), capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            services = json.loads(result.stdout)['services']
+            self.assertEqual(next_server, services['compose-manager']['image'])
+            self.assertEqual(next_executor, services['compose-executor']['image'])
+            self.assertEqual(SERVER, services['honua']['image'])
+
     def test_mutable_image_references_are_rejected_before_writing_package(self):
         for images in (('ghcr.io/honua-io/honua-server:latest', EXECUTOR, WORKER),
                        (SERVER, 'ghcr.io/honua-io/honua-compose-executor:nightly', WORKER),

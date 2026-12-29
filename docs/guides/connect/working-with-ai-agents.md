@@ -109,9 +109,9 @@ conflicts with a rule, stop and ask.
 2. Read the current state with `honua_platform_release_status` in the `operate` workflow view
    (`?view=operate` on the management endpoint, or on the serving endpoint when the management
    endpoint exposes no release tools).
-3. Set only the new release's pins in `.env` (`HONUA_RELEASE_IMAGE`, `HONUA_RELEASE_WORKER_IMAGE`,
-   `HONUA_RELEASE_VERSION`) from that release's lock, without displaying the file. Then pull the new
-   serving image.
+3. Set only the new release's pins in `.env` (`HONUA_RELEASE_IMAGE`, `HONUA_EXECUTOR_IMAGE`,
+   `HONUA_RELEASE_WORKER_IMAGE`, `HONUA_RELEASE_VERSION`) from that release's lock, without
+   displaying the file. Then pull the new serving image.
 4. Re-provision the management services: run `python3 quickstart.py` again. It restarts the manager
    and executor with the new release and keeps the serving container on its approved image. Check
    with `honua_platform_release_status` that the declared `releaseVersion` is now the target. Until
