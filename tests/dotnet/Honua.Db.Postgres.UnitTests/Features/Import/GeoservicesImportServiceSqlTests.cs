@@ -414,6 +414,37 @@ public sealed class GeoservicesImportServiceSqlTests
         outcome.GeomParam.Should().BeOfType<byte[]>();
     }
 
+    [Fact]
+    public void FeatureInsertFailed_LogAndInsertResult_SurfaceObjectIdTableAndException()
+    {
+        var logType = typeof(GeoservicesImportService).GetNestedType("Log", BindingFlags.NonPublic)!;
+        var method = logType.GetMethod("FeatureInsertFailed", BindingFlags.Public | BindingFlags.Static)!;
+        method.GetParameters().Select(static p => p.ParameterType)
+            .Should().Equal(typeof(ILogger), typeof(string), typeof(string), typeof(Exception));
+
+        var logger = new RecordingServiceLogger();
+        var failure = new FormatException("bad date");
+        method.Invoke(null, [logger, "parcels_tbl", "404", failure]);
+
+        var entry = logger.Entries.Should().ContainSingle(e => e.EventId.Id == 7828).Subject;
+        entry.Level.Should().Be(LogLevel.Debug);
+        entry.Exception.Should().BeSameAs(failure);
+        entry.Message.Should().Contain("parcels_tbl").And.Contain("404");
+
+        var batchResult = new GeoservicesImportService.InsertFeaturesResult(
+            Inserted: 10,
+            Failed: 7,
+            ObjectIdMap: [],
+            FirstFailureReason: "value rejected by the target database (SQLSTATE 22003)")
+        {
+            FailedObjectIds = [101, 102, 103, 104, 105]
+        };
+        var warning = GeoservicesImportService.FormatBatchInsertFailureWarning("Batch 1", batchResult);
+        warning.Should().Contain("7 features failed to insert")
+            .And.Contain("101, 102, 103, 104, 105, ...")
+            .And.Contain("SQLSTATE 22003");
+    }
+
     private static (bool GeometryAbsent, bool GeometryUnconverted, bool HigherDimension, object? GeomParam) InvokeSetFeatureParameters(
         ILogger<GeoservicesImportService> logger,
         GeoservicesLayerInfo layer,

@@ -290,6 +290,67 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
         }
     }
 
+    [Fact]
+    public async Task ImportLayerAsync_WhenRowInsertsFail_LogsObjectIdTableExceptionAndListsObjectIdsInWarning()
+    {
+        var schemaName = await _fixture.CreateIsolatedSchemaAsync("RowFailureDetails");
+        var logger = new RecordingImportLogger();
+        _serviceLogger = logger;
+        var handler = new AttachmentFeatureServerHandler
+        {
+            HasAttachments = false,
+            FeatureCount = 3,
+            LayerInfoJson = """
+                {"id":0,"name":"ShortNames","geometryType":"esriGeometryPoint","maxRecordCount":10,"hasAttachments":false,
+                 "fields":[{"name":"OBJECTID","type":"esriFieldTypeOID","nullable":false},
+                           {"name":"Code","type":"esriFieldTypeString","length":4,"nullable":true}]}
+                """,
+            FeaturesJson = """
+                {"features":[
+                  {"attributes":{"OBJECTID":101,"Code":"too-long-1"},"geometry":{"x":-157.1,"y":21.3}},
+                  {"attributes":{"OBJECTID":102,"Code":"too-long-2"},"geometry":{"x":-157.2,"y":21.4}},
+                  {"attributes":{"OBJECTID":103,"Code":"ok"},"geometry":{"x":-157.3,"y":21.5}}
+                ],"exceededTransferLimit":false,"spatialReference":{"wkid":4326}}
+                """
+        };
+        var service = CreateService(handler, new RecordingAttachmentStore(), new StubLayerPublishingService(42), targetSchema: schemaName);
+
+        try
+        {
+            var result = await service.ImportLayerAsync(new GeoservicesImportRequest
+            {
+                ServiceUrl = "https://example.com/arcgis/rest/services/Inspections/FeatureServer",
+                LayerId = 0,
+                TableName = "short_names_tbl",
+                TargetSchema = schemaName,
+                TargetSrid = 4326,
+                BatchSize = 10,
+                RequestTimeoutSeconds = 5,
+                MaxRetries = 0,
+                AutoPublish = false,
+                ImportAttachments = false
+            });
+
+            result.FeatureCount.Should().Be(1);
+            result.FailedFeatures.Should().Be(2);
+            result.Warnings.Should().Contain(w =>
+                w.Contains("failed to insert", StringComparison.Ordinal)
+                && w.Contains("101", StringComparison.Ordinal)
+                && w.Contains("102", StringComparison.Ordinal));
+
+            var rowLogs = logger.Entries.Where(e => e.EventId.Id == 7828).ToArray();
+            rowLogs.Should().HaveCount(2);
+            rowLogs.Should().OnlyContain(e => e.Exception != null && e.Message.Contains("short_names_tbl", StringComparison.Ordinal));
+            rowLogs.Should().Contain(e => e.Message.Contains("101", StringComparison.Ordinal));
+            rowLogs.Should().Contain(e => e.Message.Contains("102", StringComparison.Ordinal));
+        }
+        finally
+        {
+            _serviceLogger = NullLogger<GeoservicesImportService>.Instance;
+            await _fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private GeoservicesImportService CreateService(
         HttpMessageHandler handler,
         IAttachmentStore attachmentStore,

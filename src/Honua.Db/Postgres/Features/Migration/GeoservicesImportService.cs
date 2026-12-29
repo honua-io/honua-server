@@ -355,8 +355,10 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
         [LoggerMessage(7827, LogLevel.Error, "Import failed: {TableName}")]
         public static partial void ImportFailed(ILogger logger, string tableName, Exception exception);
 
-        [LoggerMessage(7828, LogLevel.Debug, "Feature insert failed: {ErrorMessage}")]
-        public static partial void FeatureInsertFailed(ILogger logger, string errorMessage);
+        [LoggerMessage(7828, LogLevel.Debug,
+            "Feature insert failed in table {TableName} for source object ID {SourceObjectId}")]
+        public static partial void FeatureInsertFailed(
+            ILogger logger, string tableName, string sourceObjectId, Exception exception);
 
         [LoggerMessage(7829, LogLevel.Warning,
             "Geoservices import encountered {FailedCount} insert failures. First error: {ErrorMessage}")]
