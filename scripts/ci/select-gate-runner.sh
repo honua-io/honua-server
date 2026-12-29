@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Chooses where the heavy PR Gate jobs run: the build-host runner label when the
-# host reports enough idle runners, otherwise ubuntu-latest. It wakes a stopped
-# host for later runs but never waits longer than GATE_RUNNER_WAIT_SECONDS, and
-# every failure selects the hosted runner, so the gate cannot hang on the host.
-# Idle heavy runners beyond the heavy reserve also take the jobs that would
-# otherwise wait for a hosted runner (start_heavy), longest hosted job first.
+# Chooses where the heavy PR Gate jobs run: the build-host runner label whenever
+# the host heartbeat is fresh and online (even if runners are momentarily busy,
+# letting GitHub Actions queue dispatch onto the host as slots free up), else
+# ubuntu-latest. Wakes a stopped host for later runs but never waits longer than
+# GATE_RUNNER_WAIT_SECONDS, and every failure selects the hosted runner so the
+# gate cannot hang on an offline host.
 #
 # Inputs: HONUA_PR_GATE_RUNNER (label; empty disables), HONUA_HEAVY_RUNNER (the
-# heavy pool's runs-on JSON; empty keeps every start job hosted), AWS
+# heavy pool's runs-on JSON; empty keeps start/shard jobs hosted), AWS
 # credentials for the wake role, GITHUB_OUTPUT.
 # Contract: honua-iac bootstrap/aws-build-host README.
 
@@ -18,18 +18,9 @@ readonly BUILD_HOST_GROUP=honua-lane-build-host
 readonly HEARTBEAT_PARAMETER=/honua-lane-build-host/gate-runner/heartbeat
 readonly WAIT_SECONDS="${GATE_RUNNER_WAIT_SECONDS:-180}"
 readonly POLL_SECONDS="${GATE_RUNNER_POLL_SECONDS:-10}"
-# Producer admission is independent of the heavy shard pool.
-readonly REQUIRED_IDLE_RUNNERS=2
-# Idle heavy runners never planned: two for this gate's even affected shards,
-# which start after Build and tests and have no hosted fallback, and one for
-# advisory and AOT jobs that share the pool.
-readonly HEAVY_RESERVE=3
-# A gate spends half of the idle runners above the reserve, at most this many,
-# so a second gate reading the same heartbeat still finds the reserve free.
-readonly START_HEAVY_CAP=2
-# Longest hosted run first (gate-model.md lists the measurements).
-# server-governance starts PostGIS and unit-fast is shortest; both stay hosted.
-readonly START_JOBS=(analyzers-server architecture server-fast analyzers-other)
+# All start jobs (format, analyzers, fast-tests, fast-server-tests) run on the
+# build host's heavy pool whenever the host heartbeat is fresh and online.
+readonly ALL_START_JOBS=(format analyzers-source analyzers-server analyzers-other architecture unit-fast server-fast server-governance)
 
 heavy_ready=false
 start_heavy=","
@@ -38,47 +29,31 @@ select_runner() {
   echo "runner=$1" >> "${GITHUB_OUTPUT}"
   echo "heavy_ready=${heavy_ready}" >> "${GITHUB_OUTPUT}"
   echo "start_heavy=${start_heavy}" >> "${GITHUB_OUTPUT}"
-  echo "PR Gate compute: $1 ($2); heavy start jobs: ${start_heavy}"
+  echo "PR Gate compute: $1 ($2); heavy_ready=${heavy_ready}; heavy start jobs: ${start_heavy}"
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-    echo "PR Gate compute: \`$1\` ($2); heavy start jobs: \`${start_heavy}\`" >> "${GITHUB_STEP_SUMMARY}"
+    echo "PR Gate compute: \`$1\` ($2); heavy_ready=\`${heavy_ready}\`; heavy start jobs: \`${start_heavy}\`" >> "${GITHUB_STEP_SUMMARY}"
   fi
   exit 0
 }
 
-# Prints the one label that alone selects the heavy pool (the group's own
-# label, or a sole label), else nothing: a generic label such as self-hosted
-# would match runners outside the group.
-heavy_label() {
-  jq -rs 'if length != 1 then empty else .[0] |
-    if type == "object" then
-      .group as $group | (.labels // []) as $labels |
-      if ($group | type) == "string" and ($labels | type) == "array" and any($labels[]; . == $group) then $group
-      elif ($labels | type) == "array" and ($labels | length) == 1 then $labels[0] else empty end
-    elif type == "array" and length == 1 then .[0]
-    elif type == "string" then . else empty end end' <<< "${HONUA_HEAVY_RUNNER:-}" 2>/dev/null |
-    grep -xE '[A-Za-z0-9._-]+' || true
+# Validates that HONUA_HEAVY_RUNNER is a single well-formed runs-on JSON selector.
+heavy_pool_configured() {
+  jq -es '
+    def labels: (type == "string" and length > 0) or
+      (type == "array" and length > 0 and all(.[]; type == "string" and length > 0));
+    length == 1 and (.[0] |
+      (type == "string" and length > 0) or
+      (type == "array" and labels) or
+      (type == "object" and (.group | type) == "string" and (.group | length) > 0 and
+        ((has("labels") | not) or (.labels | labels))))' <<< "${HONUA_HEAVY_RUNNER:-}" >/dev/null 2>&1
 }
 
-# Prints "<producer runner> <start_heavy>" for $1 idle heavy runners and the
-# producers' current runner $2. The budget is half the idle runners above the
-# reserve, capped; a busy gate pool moves both producers first (they gate the
-# shards), then START_JOBS take what is left.
-plan_heavy() {
-  local idle="$1" producer="$2" planned="," pool budget job
-  pool="$(heavy_label)"
-  budget=$(( (idle - HEAVY_RESERVE) / 2 ))
-  (( budget <= START_HEAVY_CAP )) || budget=${START_HEAVY_CAP}
-  [[ -n "${pool}" ]] || budget=0
-  if [[ "${producer}" == "${HOSTED_RUNNER}" ]] && (( budget >= 2 )); then
-    producer="${pool}"
-    budget=$((budget - 2))
-  fi
-  for job in "${START_JOBS[@]}"; do
-    (( budget > 0 )) || break
+all_start_jobs_csv() {
+  local planned="," job
+  for job in "${ALL_START_JOBS[@]}"; do
     planned+="${job},"
-    budget=$((budget - 1))
   done
-  echo "${producer} ${planned}"
+  echo "${planned}"
 }
 
 group_field() {
@@ -106,18 +81,21 @@ fi
 
 deadline=$((SECONDS + WAIT_SECONDS))
 while true; do
-  proof="$(host_state)" || proof='{"state":"unreadable","heavy_ready":false}'
+  proof="$(host_state)" || proof='{"state":"unreadable","heavy_ready":false,"heavy_idle":0}'
   heavy_ready="$(jq -r '.heavy_ready == true' <<< "${proof}")"
   heavy_idle="$(jq -r 'if (.heavy_idle | type) == "number" then .heavy_idle else 0 end' <<< "${proof}")"
   state="$(jq -r '.state' <<< "${proof}")"
   case "${state}" in
-    ready)
-      read -r producer start_heavy <<< "$(plan_heavy "${heavy_idle}" "${label}")"
-      select_runner "${producer}" "build host has ${REQUIRED_IDLE_RUNNERS} idle runners" ;;
-    busy)
-      read -r producer start_heavy <<< "$(plan_heavy "${heavy_idle}" "${HOSTED_RUNNER}")"
-      select_runner "${producer}" "build-host gate runners busy; ${heavy_idle} idle heavy runners" ;;
+    ready|busy)
+      if [[ "${heavy_ready}" == true ]] && heavy_pool_configured; then
+        start_heavy="$(all_start_jobs_csv)"
+      fi
+      select_runner "${label}" "build host online (${state}; ${heavy_idle} idle heavy runners)" ;;
   esac
-  (( SECONDS < deadline )) || select_runner "${HOSTED_RUNNER}" "build host not ready within ${WAIT_SECONDS}s (${state})"
+  (( SECONDS < deadline )) || {
+    heavy_ready=false
+    start_heavy=","
+    select_runner "${HOSTED_RUNNER}" "build host not ready within ${WAIT_SECONDS}s (${state})"
+  }
   sleep "${POLL_SECONDS}"
 done

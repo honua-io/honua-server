@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Offline fixtures for PR Gate heavy-pool shard placement, against the real shard map.
+"""Offline fixtures for PR Gate build-host shard placement, against the real shard map.
 
-The heavy pool runs the same shard slower than a hosted runner. Placement keeps
-the longest shard of each producer lane hosted and gives the pool only shards
-whose slowed estimate still fits under it. Each check has a failure injection.
+Every PR Gate shard runs on the build host whenever it is online (falling back to
+hosted runners only for forks or an offline host). Within each producer lane,
+shards split 60/40 across the overflow and heavy pools so longest-first shards
+balance across both pools. Each check has a failure injection.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ PROBE = "tests/dotnet/Honua.TestKit/AffectedShardsFixtureProbe.cs"
 OTHER = "tests/dotnet/Honua.Protocols.OgcApi.Tests/Honua.Protocols.OgcApi.Tests.csproj"
 
 
-def lane(ranks: list[float], csproj: str = SERVER, prefix: str = "s") -> list[dict]:
+def lane(ranks: list[float | None], csproj: str = SERVER, prefix: str = "s") -> list[dict]:
     return [{"shard_name": f"{prefix}{index}", "csproj": csproj, "dispatch_rank": rank}
             for index, rank in enumerate(ranks)]
 
@@ -36,36 +37,42 @@ def heavy_names(entries: list[dict]) -> list[str]:
     return [entry["shard_name"] for entry in entries if entry["heavy"]]
 
 
+def pool_names(entries: list[dict]) -> list[str]:
+    return [entry["runner_pool"] for entry in entries]
+
+
 class HeavyPlacementTests(unittest.TestCase):
-    def test_only_shards_that_fit_under_the_longest_go_heavy(self):
-        placed = budget_module.place_heavy(lane([8.0, 5.0, 4.0, 3.0, 2.0]), 1.83)
-        self.assertEqual(heavy_names(placed), ["s2", "s3", "s4"])
+    def test_every_shard_in_the_lane_goes_to_the_build_host(self):
+        for ranks in ([8.0, 5.0, 4.0, 3.0, 2.0], [5.0], [6.0, 6.0], [8.0, None, 0.0, 2.0]):
+            placed = budget_module.place_heavy(lane(ranks), 1.83)
+            self.assertEqual(heavy_names(placed), [f"s{i}" for i in range(len(ranks))])
 
-    def test_the_longest_shard_and_a_lone_shard_stay_hosted(self):
-        self.assertEqual(heavy_names(budget_module.place_heavy(lane([5.0]), 1.83)), [])
-        self.assertEqual(heavy_names(budget_module.place_heavy(lane([6.0, 6.0]), 1.01)), [])
-        self.assertEqual(heavy_names(budget_module.place_heavy(lane([8.0, 6.0, 5.0]), 1.83)), [])
-
-    def test_at_most_half_the_lane_goes_heavy_shortest_first(self):
-        placed = budget_module.place_heavy(lane([9.0, 1.0, 1.5, 2.0, 2.5, 3.0]), 1.83)
-        self.assertEqual(heavy_names(placed), ["s1", "s2", "s3"])
-
-    def test_unmeasured_shards_stay_hosted(self):
-        placed = budget_module.place_heavy(lane([8.0, None, 0.0, 2.0]), 1.83)
-        self.assertEqual(heavy_names(placed), ["s3"])
+    def test_shards_split_sixty_forty_across_overflow_and_heavy_pools(self):
+        self.assertEqual(pool_names(budget_module.place_heavy(lane([5.0]), 1.83)), ["overflow"])
+        self.assertEqual(pool_names(budget_module.place_heavy(lane([8.0, 5.0]), 1.83)), ["overflow", "heavy"])
+        self.assertEqual(
+            pool_names(budget_module.place_heavy(lane([9.0, 8.0, 7.0, 6.0, 5.0]), 1.83)),
+            ["overflow", "heavy", "overflow", "heavy", "overflow"],
+        )
+        twenty = budget_module.place_heavy(lane([float(20 - i) for i in range(20)]), 1.83)
+        self.assertEqual(pool_names(twenty).count("overflow"), 12)
+        self.assertEqual(pool_names(twenty).count("heavy"), 8)
 
     def test_duplicate_names_keep_their_own_marks(self):
         include = lane([9.0, 2.0]) + lane([2.0], OTHER, "o")
         include[1]["shard_name"] = include[2]["shard_name"] = "same"
-        self.assertEqual([entry["heavy"] for entry in selector.place_heavy_shards(include, 1.83)], [False, True, False])
+        placed = selector.place_heavy_shards(include, 1.83)
+        self.assertEqual([entry["heavy"] for entry in placed], [True, True, True])
+        self.assertEqual(pool_names(placed), ["overflow", "heavy", "overflow"])
 
     def test_each_producer_lane_is_placed_on_its_own(self):
         include = lane([9.0, 2.0]) + lane([4.0, 2.0], OTHER, "o")
         placed = selector.place_heavy_shards(include, 1.83)
         self.assertEqual([entry["shard_name"] for entry in placed], [entry["shard_name"] for entry in include])
-        self.assertEqual(heavy_names(placed), ["s1", "o1"])
+        self.assertEqual(heavy_names(placed), ["s0", "s1", "o0", "o1"])
+        self.assertEqual(pool_names(placed), ["overflow", "heavy", "overflow", "heavy"])
 
-    def test_real_map_keeps_every_lane_longest_shard_hosted(self):
+    def test_real_map_routes_every_shard_in_every_lane_with_balanced_pools(self):
         config = selector.load_config(shard_fixtures.CONFIG_PATH)
         slowdown = budget_module.load_heavy_slowdown(config)
         everything = {"run_all": True, "reason": "infrastructure_change",
@@ -75,11 +82,13 @@ class HeavyPlacementTests(unittest.TestCase):
         for group in selector.partition_producer_matrices(placed):
             if not group:
                 continue
-            longest = max(entry["dispatch_rank"] or 0.0 for entry in group)
-            for entry in group:
-                if entry["heavy"]:
-                    self.assertLessEqual(entry["dispatch_rank"] * slowdown, longest, entry["shard_name"])
-            self.assertLessEqual(len(heavy_names(group)), (len(group) + 1) // 2)
+            self.assertTrue(all(entry["heavy"] for entry in group))
+            pools = pool_names(group)
+            self.assertTrue(set(pools) <= {"overflow", "heavy"})
+            if len(group) >= 5:
+                overflow_share = pools.count("overflow") / len(group)
+                self.assertGreaterEqual(overflow_share, 0.55)
+                self.assertLessEqual(overflow_share, 0.70)
 
     def test_slowdown_loader_rejects_a_missing_or_invalid_policy(self):
         config = selector.load_config(shard_fixtures.CONFIG_PATH)
@@ -94,17 +103,17 @@ class HeavyPlacementTests(unittest.TestCase):
 
 
 class FailureInjectionTests(unittest.TestCase):
-    def test_even_index_placement_is_rejected(self):
+    def test_half_lane_exile_is_rejected(self):
         original = budget_module.place_heavy
 
-        def even_index(group, _slowdown):
-            return [{**entry, "heavy": index % 2 == 0} for index, entry in enumerate(group)]
+        def half_only(group, _slowdown):
+            return [{**entry, "heavy": index % 2 == 1, "runner_pool": "heavy"} for index, entry in enumerate(group)]
 
-        budget_module.place_heavy = even_index
+        budget_module.place_heavy = half_only
         try:
             result = unittest.TestResult()
-            HeavyPlacementTests("test_only_shards_that_fit_under_the_longest_go_heavy").run(result)
-            HeavyPlacementTests("test_the_longest_shard_and_a_lone_shard_stay_hosted").run(result)
+            HeavyPlacementTests("test_every_shard_in_the_lane_goes_to_the_build_host").run(result)
+            HeavyPlacementTests("test_shards_split_sixty_forty_across_overflow_and_heavy_pools").run(result)
             self.assertEqual(len(result.failures), 2)
         finally:
             budget_module.place_heavy = original

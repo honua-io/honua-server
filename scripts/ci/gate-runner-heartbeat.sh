@@ -8,7 +8,7 @@ jq -cs --arg instance "$1" --argjson now "$(date +%s)" '
   def heavy_available:
     if (.heavy | type) != "object" then false
     else .heavy.version == 1 and (.heavy.idle | integer)
-      and .heavy.idle >= 1 and .heavy.idle <= 8 end;
+      and .heavy.idle >= 0 and .heavy.idle <= 64 end;
   if length != 1 then unavailable else .[0] |
     if type != "object" then unavailable
     elif ($instance | startswith("i-") | not) or .instance != $instance
