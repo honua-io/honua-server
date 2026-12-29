@@ -114,27 +114,45 @@ def _route_conditional(
     return None
 
 
+_STATIC_OK_ROUTES: dict[str, tuple[str, bytes]] = {
+    "/healthz/live": ("text/plain", b"Healthy"),
+    "/healthz/ready": ("text/plain", b"Ready"),
+    "/openapi.json": ("application/json", b'{"openapi":"3.0.3","paths":{"/":{}}}'),
+    "/ogc/features/conformance": ("application/json", b'{"conformsTo":["core"]}'),
+    "/ogc/features/collections": ("application/json", b'{"collections":[{"id":"1000"}]}'),
+    "/ogc/tiles/tileMatrixSets": ("application/json", b'{"tileMatrixSets":[{"id":"WebMercatorQuad"}]}'),
+    "/ogc/maps": ("application/json", b'{"links":[{"rel":"self"}]}'),
+    "/ogc/coverages": ("application/json", b'{"links":[{"rel":"self"}]}'),
+    "/ogc/records": ("application/json", b'{"links":[{"rel":"self"}]}'),
+    "/ogc/styles": ("application/json", b'{"links":[{"rel":"self"}]}'),
+    "/sta/v1.1": ("application/json", b'{"value":[{"name":"Things"}]}'),
+    "/api/v1/capabilities/manifest": ("application/json", b'{"capabilities":[{"key":"ops.health"}]}'),
+    "/api/v1/raster/colormaps": ("application/json", b'{"colormaps":["viridis"]}'),
+    "/tiles/1000/tile.json": ("application/json", b'{"tilejson":"3.0.0"}'),
+    "/rest/services": ("application/json", b'{"folders":[],"services":[{"name":"cng","type":"FeatureServer"}]}'),
+    "/rest/services/Utilities/Geometry/GeometryServer": ("application/json", b'{"serviceDescription":"Honua Geometry Service","maxBufferCount":1000}'),
+    "/sharing/rest": ("application/json", b'{"isPortal":true}'),
+    "/rest/services/cng/FeatureServer/1000/temporalExtent": ("application/json", b'{"extent":[0,1]}'),
+    "/rest/services/Utilities/PrintingTools/GPServer/Export%20Web%20Map%20Task": ("application/json", b'{"parameters":[{"name":"Web_Map_as_JSON"}]}'),
+}
+
+_PREFIX_ERROR_ROUTES: tuple[tuple[tuple[str, ...], int, bytes], ...] = (
+    (("/api/v1/admin/", "/api/v1/analysis/", "/api/v1/metrics/", "/api/v1/temporal/"), 401, b'{"title":"Unauthorized","status":401}'),
+    (("/api/enrich/", "/saml/", "/scim/v2/", "/rest/services/Routing/NAServer/"), 402, b'{"title":"Payment Required","status":402}'),
+    (("/rest/services/GeocodeServer", "/sharing/rest/generateToken"), 400, b'{"title":"Bad Request","status":400}'),
+)
+
+
 def _route_get(
     path: str, state: FakeServerState, if_none_match: str | None = None
 ) -> tuple[int, str, bytes, str | None]:
     conditional = _route_conditional(path, state, if_none_match)
     if conditional is not None:
         return conditional
-    static_ok = {
-        "/healthz/live": ("text/plain", b"Healthy"),
-        "/healthz/ready": ("text/plain", b"Ready"),
-        "/openapi.json": ("application/json", b'{"openapi":"3.0.3","paths":{"/":{}}}'),
-        "/ogc/features/conformance": ("application/json", b'{"conformsTo":["core"]}'),
-        "/ogc/features/collections": ("application/json", b'{"collections":[{"id":"1000"}]}'),
-        "/ogc/tiles/tileMatrixSets": ("application/json", b'{"tileMatrixSets":[{"id":"WebMercatorQuad"}]}'),
-        "/ogc/maps": ("application/json", b'{"links":[{"rel":"self"}]}'),
-        "/ogc/coverages": ("application/json", b'{"links":[{"rel":"self"}]}'),
-    }
     if state.error_body_marker and state.error_body_marker in path:
         return 200, *GEOSERVICES_ERROR, None
-    if path in static_ok:
-        ctype, body = static_ok[path]
-        return 200, ctype, body, None
+    if path in _STATIC_OK_ROUTES:
+        return 200, *_STATIC_OK_ROUTES[path], None
     if path == "/odata":
         return (500, "application/json", b'{"error":"internal"}', None) if state.fail_odata_500 else (200, "application/json", b'{"value":[{"name":"Layers"}]}', None)
     if path == "/sharing/rest/oauth2/callback":
@@ -142,27 +160,28 @@ def _route_get(
         return 200, "application/json", body, None
     if path == "/stac/search?bbox=invalid":
         return 400, "application/json", b'{"title":"Bad Request","status":400}', None
-    status, ctype, body = _route_get_extended(path, state)
-    return status, ctype, body, None
+    return *_route_get_extended(path, state), None
+
+
+def _route_prefix_error(path: str) -> tuple[int, str, bytes] | None:
+    return next(((status, "application/json", body) for prefixes, status, body in _PREFIX_ERROR_ROUTES if path.startswith(prefixes)), None)
 
 
 def _route_get_extended(path: str, state: FakeServerState) -> tuple[int, str, bytes]:
     if "/FeatureServer/" in path:
-        return _route_featureserver(path)
+        return _route_featureserver(path) if "/query?" in path else (402, "application/json", b'{"title":"Payment Required","status":402}')
     if "/MapServer/export" in path:
-        body = b"NOT_A_PNG_PAYLOAD" if state.corrupt_png else MAP_IMAGE[1]
-        return 200, "image/png", body
+        return 200, "image/png", b"NOT_A_PNG_PAYLOAD" if state.corrupt_png else MAP_IMAGE[1]
     if "/WMS?" in path and "REQUEST=GetMap" in path:
         return 200, *MAP_IMAGE
-    if "/WMS?" in path or "/WMTS?" in path or "/wcs?" in path or path.startswith("/wfs?"):
+    if any(token in path for token in ("/WMS?", "/WMTS?", "/wcs?")) or path.startswith("/wfs?"):
         return 200, "application/xml", b'<wfs:WFS_Capabilities xmlns:wfs="http://www.opengis.net/wfs/2.0"/>'
-    if path == "/api/v1/admin/connections":
-        return 401, "application/json", b'{"title":"Unauthorized","status":401}'
+    if prefixed := _route_prefix_error(path):
+        return prefixed
     if "nonexistent-aot-probe-collection" in path:
-        if state.leak_reflection_in_error:
-            msg = b'{"error":"System.NotSupportedException: JsonSerializerIsReflectionEnabledByDefault"}'
-            return 404, "application/json", msg
-        return 404, "application/json", b'{"code":"NotFound","description":"missing"}'
+        msg = (b'{"error":"System.NotSupportedException: JsonSerializerIsReflectionEnabledByDefault"}'
+               if state.leak_reflection_in_error else b'{"code":"NotFound","description":"missing"}')
+        return 404, "application/json", msg
     return 404, "application/json", b'{"error":"not found"}'
 
 
@@ -196,6 +215,10 @@ def _route_post(req: PostRequest, state: FakeServerState) -> tuple[int, str, byt
         if req.body.startswith(b"{invalid"):
             return 400, "application/json", b'{"title":"Bad Request","status":400}'
         return 200, *single_feature_collection()
+    if req.path.startswith("/v1/spec/"):
+        return 401, "application/json", b'{"title":"Unauthorized","status":401}'
+    if "/FeatureServer/" in req.path or req.path.startswith("/elevation/"):
+        return 402, "application/json", b'{"title":"Payment Required","status":402}'
     return 404, "application/json", b'{"error":"not found"}'
 
 
@@ -365,15 +388,11 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
 
     def test_scan_reflection_errors_detects_all_required_patterns(self) -> None:
         sample = (
-            "System.NotSupportedException: boom\n"
-            "MissingMetadataException in type Foo\n"
-            "JsonSerializerIsReflectionEnabledByDefault was false\n"
-            "warning IL2026 trim issue\n"
-            "warning IL3050 aot issue\n"
-            "benign info line"
+            "System.NotSupportedException: boom\nMissingMetadataException in type Foo\n"
+            "JsonSerializerIsReflectionEnabledByDefault was false\nwarning IL2026 trim issue\n"
+            "warning IL3050 aot issue\nbenign info line"
         )
-        found = self.mod.scan_reflection_errors(sample)
-        self.assertEqual(len(found), 5)
+        self.assertEqual(len(self.mod.scan_reflection_errors(sample)), 5)
 
 
 if __name__ == "__main__":

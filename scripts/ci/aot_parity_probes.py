@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
 
+from aot_ga_capability_probes import GA_CAPABILITY_ROWS
 from feature_response_checks import (
     Verdict,
     check_entity,
@@ -71,10 +72,11 @@ class ProbeSpec:
     category: str
     method: str
     path: str
-    expected_status: int
+    expected_status: int | tuple[int, ...]
     validator: str
     body: bytes | None = None
     headers: dict[str, str] = field(default_factory=dict)
+    capabilities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -97,28 +99,29 @@ class ProbeResult:
     method: str
     path: str
     status_code: int
-    expected_status: int
+    expected_status: int | tuple[int, ...]
     latency_ms: float
     passed: bool
     detail: str
 
 
 def build_probes(cfg: ParityConfig) -> list[ProbeSpec]:
-    """Build the ordered health, protocol, and error-path probe suite."""
+    """Build the ordered health, protocol, capability, and error-path probe suite."""
     return (
         _health_discovery_probes()
         + _geoservices_and_ogc_api_probes(cfg)
         + _ogc_classic_odata_mcp_probes(cfg)
+        + _ga_capability_probes(cfg)
         + _error_path_probes()
     )
 
 
 def _health_discovery_probes() -> list[ProbeSpec]:
     return [
-        ProbeSpec("health_live", "health", "GET", "/healthz/live", 200, "non_empty"),
-        ProbeSpec("health_ready", "health", "GET", "/healthz/ready", 200, "ready_text"),
+        ProbeSpec("health_live", "health", "GET", "/healthz/live", 200, "non_empty", capabilities=("ops.health",)),
+        ProbeSpec("health_ready", "health", "GET", "/healthz/ready", 200, "ready_text", capabilities=("ops.health",)),
         ProbeSpec("openapi", "discovery", "GET", "/openapi.json", 200, "openapi_document"),
-        ProbeSpec("conformance", "discovery", "GET", "/ogc/features/conformance", 200, "conformance_list"),
+        ProbeSpec("conformance", "discovery", "GET", "/ogc/features/conformance", 200, "conformance_list", capabilities=("serve.ogc-api-features",)),
     ]
 
 
@@ -130,16 +133,16 @@ def _geoservices_and_ogc_api_probes(cfg: ParityConfig) -> list[ProbeSpec]:
     )
     json_hdr = {"Content-Type": "application/json"}
     return [
-        ProbeSpec("featureserver_json", "geoservices", "GET", f"{fs}&f=json", 200, "feature_query_json"),
-        ProbeSpec("featureserver_pbf", "geoservices", "GET", f"{fs}&f=pbf", 200, "feature_query_pbf"),
-        ProbeSpec("featureserver_geojson", "geoservices", "GET", f"{fs}&f=geojson", 200, "feature_collection"),
-        ProbeSpec("featureserver_parquet", "geoservices", "GET", f"{fs}&f=parquet", 200, "feature_query_parquet"),
-        ProbeSpec("mapserver_png_export", "geoservices", "GET", ms, 200, "png_image"),
-        ProbeSpec("ogc_api_features", "ogc_api", "GET", "/ogc/features/collections", 200, "collection_list"),
-        ProbeSpec("ogc_api_tiles", "ogc_api", "GET", "/ogc/tiles/tileMatrixSets", 200, "tile_matrix_set_list"),
-        ProbeSpec("ogc_api_maps", "ogc_api", "GET", "/ogc/maps", 200, "landing_page"),
+        ProbeSpec("featureserver_json", "geoservices", "GET", f"{fs}&f=json", 200, "feature_query_json", capabilities=("serve.geoservices-featureserver",)),
+        ProbeSpec("featureserver_pbf", "geoservices", "GET", f"{fs}&f=pbf", 200, "feature_query_pbf", capabilities=("serve.geoservices-featureserver",)),
+        ProbeSpec("featureserver_geojson", "geoservices", "GET", f"{fs}&f=geojson", 200, "feature_collection", capabilities=("serve.geoservices-featureserver",)),
+        ProbeSpec("featureserver_parquet", "geoservices", "GET", f"{fs}&f=parquet", 200, "feature_query_parquet", capabilities=("serve.geoservices-featureserver",)),
+        ProbeSpec("mapserver_png_export", "geoservices", "GET", ms, 200, "png_image", capabilities=("serve.geoservices-mapserver",)),
+        ProbeSpec("ogc_api_features", "ogc_api", "GET", "/ogc/features/collections", 200, "collection_list", capabilities=("serve.ogc-api-features",)),
+        ProbeSpec("ogc_api_tiles", "ogc_api", "GET", "/ogc/tiles/tileMatrixSets", 200, "tile_matrix_set_list", capabilities=("serve.ogc-api-tiles",)),
+        ProbeSpec("ogc_api_maps", "ogc_api", "GET", "/ogc/maps", 200, "landing_page", capabilities=("serve.ogc-api-maps",)),
         ProbeSpec("ogc_api_coverages", "ogc_api", "GET", "/ogc/coverages", 200, "landing_page"),
-        ProbeSpec("stac_search", "stac", "POST", "/stac/search", 200, "single_feature_collection", b'{"limit":1}', json_hdr),
+        ProbeSpec("stac_search", "stac", "POST", "/stac/search", 200, "single_feature_collection", b'{"limit":1}', json_hdr, ("serve.stac",)),
     ]
 
 
@@ -154,23 +157,34 @@ def _ogc_classic_odata_mcp_probes(cfg: ParityConfig) -> list[ProbeSpec]:
     if cfg.mcp_api_key:
         mcp_hdr["X-API-Key"] = cfg.mcp_api_key
     return [
-        ProbeSpec("wfs_20", "ogc_classic", "GET", "/wfs?service=WFS&version=2.0.0&request=GetCapabilities", 200, "capabilities_document"),
-        ProbeSpec("wms_130", "ogc_classic", "GET", f"/rest/services/{ms}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities", 200, "capabilities_document"),
-        ProbeSpec("wms_get_map", "ogc_classic", "GET", wms_map, 200, "png_image"),
-        ProbeSpec("wmts", "ogc_classic", "GET", f"/rest/services/{ms}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetCapabilities", 200, "capabilities_document"),
-        ProbeSpec("wcs_20", "ogc_classic", "GET", f"/ogc/services/{ms}/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCapabilities", 200, "capabilities_document"),
-        ProbeSpec("ogc_weak_etag_304", "ogc_api", "GET", f"/ogc/features/collections/{cfg.layer_id}/items?limit=1", 304, "conditional_weak_etag_304"),
-        ProbeSpec("odata", "odata", "GET", "/odata", 200, "service_document"),
-        ProbeSpec("odata_conditional", "odata", "GET", f"/odata/Layers({cfg.layer_id})/Features(1)", 304, "conditional_etag_304"),
-        ProbeSpec("oidc_oauth_callback", "auth", "GET", "/sharing/rest/oauth2/callback", 200, "bad_request_body"),
-        ProbeSpec("mcp_tools_list", "mcp", "POST", "/mcp", 200, "mcp_tools", mcp_body, mcp_hdr),
+        ProbeSpec("wfs_20", "ogc_classic", "GET", "/wfs?service=WFS&version=2.0.0&request=GetCapabilities", 200, "capabilities_document", capabilities=("serve.wfs",)),
+        ProbeSpec("wms_130", "ogc_classic", "GET", f"/rest/services/{ms}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities", 200, "capabilities_document", capabilities=("serve.wms",)),
+        ProbeSpec("wms_get_map", "ogc_classic", "GET", wms_map, 200, "png_image", capabilities=("serve.wms",)),
+        ProbeSpec("wmts", "ogc_classic", "GET", f"/rest/services/{ms}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetCapabilities", 200, "capabilities_document", capabilities=("serve.wms",)),
+        ProbeSpec("wcs_20", "ogc_classic", "GET", f"/ogc/services/{ms}/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCapabilities", 200, "capabilities_document", capabilities=("serve.wcs",)),
+        ProbeSpec("ogc_weak_etag_304", "ogc_api", "GET", f"/ogc/features/collections/{cfg.layer_id}/items?limit=1", 304, "conditional_weak_etag_304", capabilities=("serve.ogc-api-features",)),
+        ProbeSpec("odata", "odata", "GET", "/odata", 200, "service_document", capabilities=("serve.odata",)),
+        ProbeSpec("odata_conditional", "odata", "GET", f"/odata/Layers({cfg.layer_id})/Features(1)", 304, "conditional_etag_304", capabilities=("serve.odata",)),
+        ProbeSpec("oidc_oauth_callback", "auth", "GET", "/sharing/rest/oauth2/callback", 200, "bad_request_body", capabilities=("identity.oidc",)),
+        ProbeSpec("mcp_tools_list", "mcp", "POST", "/mcp", 200, "mcp_tools", mcp_body, mcp_hdr, ("ai.mcp-discovery",)),
     ]
+
+
+def _ga_capability_probes(cfg: ParityConfig) -> list[ProbeSpec]:
+    json_hdr = {"Content-Type": "application/json"}
+    probes: list[ProbeSpec] = []
+    for name, method, template, status, validator, capability in GA_CAPABILITY_ROWS:
+        path = template.format(svc=cfg.service_id, layer=cfg.layer_id)
+        body = b"{}" if method == "POST" else None
+        headers = json_hdr if method == "POST" else {}
+        probes.append(ProbeSpec(name, "ga_capability", method, path, status, validator, body, headers, (capability,)))
+    return probes
 
 
 def _error_path_probes() -> list[ProbeSpec]:
     return [
         ProbeSpec("error_400_bad_request", "error_path", "GET", "/stac/search?bbox=invalid", 400, "error_envelope"),
-        ProbeSpec("error_401_unauthorized", "error_path", "GET", "/api/v1/admin/connections", 401, "error_envelope"),
+        ProbeSpec("error_401_unauthorized", "error_path", "GET", "/api/v1/admin/connections", 401, "error_envelope", capabilities=("admin.control-plane",)),
         ProbeSpec("error_404_not_found", "error_path", "GET", "/ogc/features/collections/nonexistent-aot-probe-collection", 404, "error_envelope"),
         ProbeSpec("error_415_unsupported_media", "error_path", "POST", "/mcp", 415, "error_envelope", b"plain-text-payload", {"Content-Type": "text/plain"}),
     ]
@@ -180,8 +194,10 @@ def validate_reply(spec: ProbeSpec, reply: HttpReply) -> Verdict:
     """Validate an HTTP probe reply against status and payload invariants."""
     if reply.error:
         return False, f"transport error: {reply.error}"
-    if reply.status != spec.expected_status:
-        return False, f"expected HTTP {spec.expected_status}, got {reply.status}"
+    expected = spec.expected_status
+    matched = reply.status in expected if isinstance(expected, tuple) else reply.status == expected
+    if not matched:
+        return False, f"expected HTTP {expected}, got {reply.status}"
     validator_fn = VALIDATORS.get(spec.validator)
     if validator_fn is None:
         return False, f"unknown validator: {spec.validator}"
@@ -281,6 +297,52 @@ def _check_bad_request_body(content_type: str, body: bytes) -> Verdict:
     return (True, "ok") if code == HTTPStatus.BAD_REQUEST else (False, f"expected body code 400, got {code!r}")
 
 
+def _check_aot_json_response(_content_type: str, body: bytes) -> Verdict:
+    text = body.decode("utf-8", errors="replace")
+    if scan_reflection_errors(text):
+        return False, "reflection/AOT error leaked in response body"
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return False, f"response is not valid JSON: {exc}"
+    return (True, "ok") if isinstance(parsed, dict) else (False, "response JSON is not an object")
+
+
+def _check_json_success_object(_content_type: str, body: bytes) -> Verdict:
+    text = body.decode("utf-8", errors="replace")
+    if scan_reflection_errors(text):
+        return False, "reflection/AOT error leaked in response body"
+    try:
+        parse_json_object(body)
+    except ValueError as exc:
+        return False, str(exc)
+    return True, "ok"
+
+
+def _check_aot_json_or_xml_response(content_type: str, body: bytes) -> Verdict:
+    text = body.decode("utf-8", errors="replace")
+    if scan_reflection_errors(text):
+        return False, "reflection/AOT error leaked in response body"
+    if "xml" in content_type.lower() or text.lstrip().startswith("<"):
+        try:
+            ElementTree.fromstring(body)
+        except ElementTree.ParseError as exc:
+            return False, f"response is not XML: {exc}"
+        return True, "ok"
+    return _check_aot_json_response(content_type, body)
+
+
+def _check_json_key(member: str) -> Callable[[str, bytes], Verdict]:
+    def check(_content_type: str, body: bytes) -> Verdict:
+        try:
+            parsed = parse_json_object(body)
+        except ValueError as exc:
+            return False, str(exc)
+        return (True, "ok") if member in parsed else (False, f"missing {member!r} member")
+
+    return check
+
+
 VALIDATORS: dict[str, Callable[[str, bytes], Verdict]] = {
     "non_empty": _check_non_empty,
     "ready_text": check_ready,
@@ -290,6 +352,16 @@ VALIDATORS: dict[str, Callable[[str, bytes], Verdict]] = {
     "tile_matrix_set_list": check_json_list("tileMatrixSets"),
     "landing_page": check_json_list("links"),
     "service_document": check_json_list("value"),
+    "capability_manifest": check_json_list("capabilities"),
+    "colormaps_list": check_json_list("colormaps"),
+    "print_service_info": check_json_list("parameters"),
+    "services_directory": check_json_list("services"),
+    "geometry_service_info": _check_json_key("serviceDescription"),
+    "sharing_root": _check_json_key("isPortal"),
+    "tilejson_document": _check_json_key("tilejson"),
+    "json_success_object": _check_json_success_object,
+    "aot_json_response": _check_aot_json_response,
+    "aot_json_or_xml_response": _check_aot_json_or_xml_response,
     "feature_query_json": check_feature_query_json,
     "feature_query_pbf": check_feature_query_pbf,
     "feature_collection": check_feature_collection,

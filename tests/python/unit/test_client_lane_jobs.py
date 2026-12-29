@@ -1,12 +1,18 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+CI_DIR = str(ROOT / "scripts/ci")
+if CI_DIR not in sys.path:
+    sys.path.insert(0, CI_DIR)
+import aot_parity_probes as aot_probes  # noqa: E402
 SPEC = importlib.util.spec_from_file_location("client_lanes", ROOT / "scripts/client-compat/client_lanes.py")
 client_lanes = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(client_lanes)
@@ -34,8 +40,9 @@ class PullRequestLaneSelectionTests(unittest.TestCase):
         self.assertEqual([], self.select("tests/dotnet/Honua.Server.Tests/WfsTests.cs"))
 
     def test_any_file_that_can_reach_the_image_keeps_the_routed_lanes(self) -> None:
-        for path in ("src/Honua.Server/Program.cs", "Dockerfile", ".dockerignore", "Directory.Packages.props",
-                     "eng/nuget-locks/server.json", "tests/fixtures/ai-builder/plan.json", "tests/python/requirements.txt"):
+        for path in ("src/Honua.Server/Program.cs", "Dockerfile", "docker/Dockerfile.aot", ".dockerignore",
+                     "Directory.Packages.props", "eng/nuget-locks/server.json",
+                     "tests/fixtures/ai-builder/plan.json", "tests/python/requirements.txt"):
             with self.subTest(path=path):
                 self.assertEqual(["gdal", "owslib"], self.select("tests/dotnet/A.cs", path))
 
@@ -151,6 +158,69 @@ class WorkflowTests(unittest.TestCase):
         printed = subprocess.run(["python3", str(ROOT / "scripts/client-compat/client_lanes.py"), "matrix"],
                                  capture_output=True, text=True, check=True).stdout
         self.assertEqual(sorted(client_lanes.load_lanes()), json.loads(printed))
+
+    def test_client_lanes_and_cite_workflows_build_native_aot_image(self) -> None:
+        cases = (
+            (".github/workflows/client-lanes.yml", "Build the server image", False),
+            (".github/workflows/cite-evidence-report.yml", "Build Honua Server image", True),
+        )
+        for rel_path, step_name, expects_cache_to in cases:
+            with self.subTest(workflow=rel_path):
+                block = self._extract_step_block((ROOT / rel_path).read_text(encoding="utf-8"), step_name)
+                self.assertRegex(block, r"(?m)^\s+file:\s+docker/Dockerfile\.aot\s*$")
+                self.assertNotRegex(block, r"(?m)^\s+file:\s+\./Dockerfile\s*$")
+                self.assertRegex(block, r"(?m)^\s+cache-from:.*buildcache:honua-aot-amd64\b")
+                self.assertNotIn("honua-jit-amd64", block)
+                self.assertRegex(block, r"(?m)^\s+provenance:\s+false\s*$")
+                self.assertRegex(block, r"(?m)^\s+sbom:\s+false\s*$")
+                if expects_cache_to:
+                    self.assertRegex(block, r"(?m)^\s+cache-to:.*buildcache:honua-aot-amd64\b")
+
+    @staticmethod
+    def _extract_step_block(workflow_text: str, step_name: str) -> str:
+        lines = workflow_text.splitlines()
+        marker = f"- name: {step_name}"
+        start = next(i for i, line in enumerate(lines) if line.lstrip() == marker)
+        indent = len(lines[start]) - len(lines[start].lstrip())
+        end = len(lines)
+        for index in range(start + 1, len(lines)):
+            stripped = lines[index].lstrip()
+            if stripped and not stripped.startswith("#"):
+                cur_indent = len(lines[index]) - len(stripped)
+                if cur_indent < indent or (cur_indent == indent and stripped.startswith("- ")):
+                    end = index
+                    break
+        return "\n".join(lines[start:end])
+
+    def test_aot_parity_probes_cover_every_ga_capability(self) -> None:
+        matrix = json.loads((ROOT / "docs/gis/data/capability-matrix.v1.json").read_text(encoding="utf-8"))
+        ga_capabilities = {
+            entry["key"]
+            for entry in matrix["capabilities"]
+            if (entry.get("maturity") or {}).get("implemented", 0) > 0
+        }
+        probes = aot_probes.build_probes(aot_probes.ParityConfig())
+        covered = {cap for spec in probes for cap in spec.capabilities}
+        self.assertEqual(ga_capabilities - covered, set())
+        self.assertEqual(len(probes), len({spec.name for spec in probes}))
+
+    def test_aot_parity_capability_validator_rejects_500_and_reflection_leaks(self) -> None:
+        spec = aot_probes.ProbeSpec(
+            "cap_enrichment_catalog", "ga_capability", "GET", "/api/enrich/catalog", (402, 200),
+            "aot_json_response", capabilities=("enrichment.datasets",),
+        )
+        self.assertTrue(aot_probes.validate_reply(
+            spec, aot_probes.HttpReply(402, {"content-type": "application/json"}, b'{"title":"Payment Required"}', 1.0)
+        )[0])
+        self.assertTrue(aot_probes.validate_reply(
+            spec, aot_probes.HttpReply(200, {"content-type": "application/json"}, b'{"datasets":[]}', 1.0)
+        )[0])
+        self.assertFalse(aot_probes.validate_reply(
+            spec, aot_probes.HttpReply(500, {"content-type": "application/json"}, b'{"title":"Error"}', 1.0)
+        )[0])
+        self.assertFalse(aot_probes.validate_reply(
+            spec, aot_probes.HttpReply(402, {"content-type": "application/json"}, b'{"error":"MissingMetadataException"}', 1.0)
+        )[0])
 
 
 if __name__ == "__main__":
