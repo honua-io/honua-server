@@ -690,8 +690,13 @@ public class ImageServerExportHandlerTests
                 CreateTestRasterInfo() with { Id = 101, Name = "second-raster" }
             ]);
 
+        RasterMergeStrategy? capturedMergeStrategy = null;
         RasterMosaicOrdering? capturedOrdering = null;
-        SetupMosaicCapture(callInfo => capturedOrdering = callInfo.ArgAt<RasterMosaicOrdering>(4));
+        SetupMosaicCapture(callInfo =>
+        {
+            capturedMergeStrategy = callInfo.ArgAt<RasterMergeStrategy>(2);
+            capturedOrdering = callInfo.ArgAt<RasterMosaicOrdering>(4);
+        });
         SetupTemporaryStorage();
 
         var context = CreateImageServerContext();
@@ -700,6 +705,7 @@ public class ImageServerExportHandlerTests
         var result = await _handler.ExportImageAsync(context, 1, request);
 
         result.Should().BeOfType<JsonHttpResult<ExportImageResponse>>();
+        capturedMergeStrategy.Should().Be(RasterMergeStrategy.Newest);
         capturedOrdering.Should().Be(RasterMosaicOrdering.AcquisitionOldest);
     }
 
