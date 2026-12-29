@@ -52,29 +52,49 @@ internal static partial class FeatureServerEndpoints
         int layerId,
         HttpContext context)
     {
+        var queryValidator = context.RequestServices.GetRequiredService<ICommonQueryValidator>();
+        if (!TryValidateAllowedParameters(context.Request.Query, queryValidator, AllowedQueryParameters.QueryTopFeatures, out var error))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "Invalid query parameters", [error ?? "Invalid query parameter."]);
+        }
+
         var cancellationToken = GetTimeoutAwareCancellationToken(context);
         var (values, readError) = await TryReadRequestValuesAsync(context.Request, cancellationToken);
         if (values == null)
         {
-            if (TryGetUnsupportedMediaType(readError, out var receivedContentType))
-            {
-                return CreateUnsupportedRequestContentTypeResult(context, receivedContentType);
-            }
-
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid request body",
-                [readError ?? "Invalid request body."]);
+            return CreateTopFeaturesBodyErrorResult(context, readError);
         }
 
-        var queryValidator = context.RequestServices.GetRequiredService<ICommonQueryValidator>();
-        if (!TryValidateAllowedParameters(values, queryValidator, AllowedQueryParameters.QueryTopFeatures, out var error))
+        if (!TryValidateAllowedParameters(values, queryValidator, AllowedQueryParameters.QueryTopFeatures, out error))
         {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid query parameters",
-                [error ?? "Invalid query parameter."]);
+            return StandardErrorHelpers.CreateBadRequest(context, "Invalid query parameters", [error ?? "Invalid query parameter."]);
         }
 
-        return await HandleQueryTopFeaturesCore(serviceId, layerId, values, context);
+        var mergedValues = MergeTopFeaturesRequestValues(context.Request.Query, values);
+        return await HandleQueryTopFeaturesCore(serviceId, layerId, mergedValues, context);
+    }
+
+    private static IResult CreateTopFeaturesBodyErrorResult(HttpContext context, string? readError)
+    {
+        if (TryGetUnsupportedMediaType(readError, out var receivedContentType))
+        {
+            return CreateUnsupportedRequestContentTypeResult(context, receivedContentType);
+        }
+
+        return StandardErrorHelpers.CreateBadRequest(context, "Invalid request body", [readError ?? "Invalid request body."]);
+    }
+
+    private static Dictionary<string, StringValues> MergeTopFeaturesRequestValues(
+        IQueryCollection query,
+        IReadOnlyDictionary<string, StringValues> bodyValues)
+    {
+        var mergedValues = ToCaseInsensitiveDictionary(query);
+        foreach (var pair in bodyValues)
+        {
+            mergedValues[pair.Key] = pair.Value;
+        }
+
+        return mergedValues;
     }
 
     private static async Task<IResult> HandleQueryTopFeaturesCore(
