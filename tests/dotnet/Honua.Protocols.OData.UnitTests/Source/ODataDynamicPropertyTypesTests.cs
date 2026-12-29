@@ -90,7 +90,7 @@ public sealed class ODataDynamicPropertyTypesTests
     }
 
     [Fact]
-    public void ApplyComputeOverStoredValues_AliasCollidingWithTypedField_RemovesStaleTypeAnnotation()
+    public void ApplyComputeOverStoredValues_PreservesExistingTypedFieldAnnotations()
     {
         var feature = new Honua.Core.Features.FeatureStore.Domain.Feature
         {
@@ -111,12 +111,13 @@ public sealed class ODataDynamicPropertyTypesTests
         var payload = Honua.Protocols.OData.Services.ODataUtilityService.BuildFeaturePayload(payloadRequest);
         payload.Should().ContainKey("opened@odata.type");
 
-        Honua.Protocols.OData.Services.ODataComputeService.TryParse("population as opened", out var compute, out _)
+        Honua.Protocols.OData.Services.ODataComputeService.TryParse("population as pop_copy", out var compute, out _)
             .Should().BeTrue();
         ODataQueryHandler.ApplyComputeOverStoredValues(payload, payloadRequest, compute);
 
-        payload["opened"].Should().Be(42L);
-        payload.Should().NotContainKey("opened@odata.type");
+        payload["pop_copy"].Should().Be(42L);
+        payload.Should().ContainKey("opened@odata.type");
+        payload.Should().NotContainKey("pop_copy@odata.type");
     }
 
     [Fact]

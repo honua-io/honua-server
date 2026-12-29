@@ -75,6 +75,11 @@ internal sealed class ODataQueryParameterAdapter(
                     new FilterSource(parameters.Filter, FilterLanguage.OData, ProtocolName));
             }
 
+            if (ValidateComputeAliases(parameters.Compute, resource) is { } computeError)
+            {
+                return Task.FromResult(QueryAdapterResult.Failure(computeError));
+            }
+
             var outFields = ResolveSelectedFieldsV2(
                 parameters.Select,
                 parameters.Expand,
@@ -191,6 +196,21 @@ internal sealed class ODataQueryParameterAdapter(
         }
 
         return builder.Count == 0 ? ImmutableArray<string>.Empty : builder.ToImmutable();
+    }
+
+    private static string? ValidateComputeAliases(string? compute, MetadataV2Object resource)
+    {
+        if (string.IsNullOrWhiteSpace(compute))
+        {
+            return null;
+        }
+
+        if (!ODataComputeService.TryParse(compute, out var expressions, out var parseError))
+        {
+            return parseError;
+        }
+
+        return ODataComputeService.ValidateAliasesAgainstResource(expressions, resource);
     }
 
     private static void AddComputeDependencyFields(
