@@ -86,11 +86,20 @@ internal sealed partial class PostgresRasterStore
             : bytes;
         var maskedBranch = format == RasterFormat.PNG
             ? $"WHEN ST_BandPixelType(u.rast, 1) IN ('8BSI', '16BSI', '32BSI', '32BF', '64BF') "
-                + $"AND ST_BandNoDataValue(u.rast, 1) IS NOT NULL THEN {BuildMaskedByteDisplayExpression("u.rast", colorBands)} "
+                + $"AND ({BuildAnyBandHasNoDataSql("u.rast", colorBands)}) THEN {BuildMaskedByteDisplayExpression("u.rast", colorBands)} "
             : string.Empty;
         return $"(WITH u AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
             + $"SELECT CASE WHEN ST_BandPixelType(u.rast, 1) = '16BUI' THEN {withAlpha} {maskedBranch}ELSE u.rast END FROM u)";
     }
+
+    private static string BuildAnyBandHasNoDataSql(string raster, int colorBands)
+        => string.Join(" OR ", Enumerable.Range(1, colorBands).Select(band =>
+        {
+            var bandText = band.ToString(CultureInfo.InvariantCulture);
+            return band == 1
+                ? $"ST_BandNoDataValue({raster}, 1) IS NOT NULL"
+                : $"(ST_NumBands({raster}) >= {bandText} AND ST_BandNoDataValue({raster}, {bandText}) IS NOT NULL)";
+        }));
 
     private static string BuildMaskedByteDisplayExpression(string raster, int colorBands)
     {
@@ -99,12 +108,26 @@ internal sealed partial class PostgresRasterStore
             var bandText = band.ToString(CultureInfo.InvariantCulture);
             return $"ST_SetBandNoDataValue(ST_MapAlgebra({raster}, {bandText}, '8BUI', 'LEAST(255.0, GREATEST(0.0, [rast.val]))', 0), 1, NULL::double precision)";
         }));
-        var alpha = BuildValidMaskAlphaBand(raster);
+        var alpha = BuildValidMaskAlphaBand(raster, colorBands);
         return $"ST_AddBand(NULL::raster, ARRAY[{bands}, {alpha}]::raster[])";
     }
 
-    private static string BuildValidMaskAlphaBand(string raster)
-        => $"ST_SetBandNoDataValue(ST_MapAlgebra({raster}, 1, '8BUI', '255', 0), 1, NULL::double precision)";
+    private static string BuildValidMaskAlphaBand(string raster, int colorBands = 1)
+    {
+        var mask = BuildSingleBandValidMask(raster, 1);
+        for (var band = 2; band <= colorBands; band++)
+        {
+            mask = $"ST_SetBandNoDataValue(ST_MapAlgebra({mask}, 1, {BuildSingleBandValidMask(raster, band)}, 1, 'LEAST([rast1.val], [rast2.val])', '8BUI'), 1, NULL::double precision)";
+        }
+
+        return mask;
+    }
+
+    private static string BuildSingleBandValidMask(string raster, int band)
+    {
+        var bandText = band.ToString(CultureInfo.InvariantCulture);
+        return $"ST_SetBandNoDataValue(ST_MapAlgebra({raster}, {bandText}, '8BUI', '255', 0), 1, NULL::double precision)";
+    }
 
     private static string ClearBandNoData(string raster, int bandCount)
     {
@@ -221,7 +244,7 @@ internal sealed partial class PostgresRasterStore
         {
             var colors = ClearBandNoData("colors", DefaultDisplayStretch.ColorBands);
             var recordedAlpha = $"ST_SetBandNoDataValue({BuildByteAlphaExpression("rast", 4)}, 1, NULL::double precision)";
-            var validityAlpha = BuildValidMaskAlphaBand("rast");
+            var validityAlpha = BuildValidMaskAlphaBand("rast", DefaultDisplayStretch.ColorBands);
             var hasNoData = options.SourceNoDataCondition
                 ?? "ST_BandNoDataValue(rast, 1) IS NOT NULL "
                     + "OR ST_BandNoDataValue(rast, 2) IS NOT NULL "
