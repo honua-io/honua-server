@@ -51,22 +51,9 @@ internal sealed partial class Wfs20Handler
         activity?.SetTag("wfs.type_names", typeNames ?? "ALL");
         activity?.SetTag("wfs.value_reference", valueReference ?? "unknown");
 
-        if (!valueReferenceSpecified)
+        if (ValidateGetPropertyValueReference(context, (valueReference, valueReferenceSpecified)) is { } valueReferenceError)
         {
-            return Wfs20ErrorResults.CreateBadRequest(
-                context,
-                "MissingParameterValue",
-                "Missing required 'valueReference' parameter for GetPropertyValue.",
-                "valueReference");
-        }
-
-        if (string.IsNullOrWhiteSpace(valueReference))
-        {
-            return Wfs20ErrorResults.CreateBadRequest(
-                context,
-                "InvalidParameterValue",
-                "The 'valueReference' parameter must not be empty for GetPropertyValue.",
-                "valueReference");
+            return valueReferenceError;
         }
 
         if (!Wfs20Utilities.TryNormalizeResultType(resultType, out var normalizedResultType))
@@ -91,6 +78,15 @@ internal sealed partial class Wfs20Handler
         }
 
         var requestedTypes = Wfs20Utilities.ParseTypeNames(typeNames);
+        if (requestedTypes.Length == 0 && string.IsNullOrWhiteSpace(resourceId))
+        {
+            return Wfs20ErrorResults.CreateBadRequest(
+                context,
+                "MissingParameterValue",
+                "GetPropertyValue requires a typeNames or resourceId parameter.",
+                "typeNames");
+        }
+
         if (!Wfs20Utilities.TryParseCount(count, Wfs20Utilities.ResolveLimits(context), out var maxFeatures))
         {
             return Wfs20ErrorResults.CreateBadRequest(

@@ -211,6 +211,8 @@ internal static class Wfs20Utilities
             ParameterNames.BBox,
             ParameterNames.ResourceId,
             ParameterNames.FeatureId,
+            ParameterNames.StoredQueryId,
+            ParameterNames.Id,
             ParameterNames.PropertyName,
             ParameterNames.ValueReference,
             ParameterNames.Srs,
