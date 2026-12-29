@@ -107,7 +107,8 @@ public static partial class MetadataCompatibilityAnalyzer
             : field.SemanticId.Trim();
 
     private static Dictionary<string, string> FieldDetails(MetadataV2Object resource, MetadataV2Field field)
-        => new(StringComparer.Ordinal)
+    {
+        var details = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["semanticId"] = GetFieldSemanticId(resource, field),
             ["fieldName"] = field.Name,
@@ -115,6 +116,18 @@ public static partial class MetadataCompatibilityAnalyzer
             ["nullable"] = field.Nullable.ToString(CultureInfo.InvariantCulture),
             ["resourceId"] = resource.Metadata.Id,
         };
+
+        if (field.Domain is not null)
+        {
+            var formattedDomain = FormatFieldDomain(field.Domain);
+            if (!string.IsNullOrWhiteSpace(formattedDomain))
+            {
+                details["domain"] = formattedDomain;
+            }
+        }
+
+        return details;
+    }
 
     private static Dictionary<string, string> TemporalDetails(MetadataV2TemporalFields fields)
         => new(StringComparer.Ordinal)
@@ -157,6 +170,49 @@ public static partial class MetadataCompatibilityAnalyzer
             values
                 .Where(static value => !string.IsNullOrWhiteSpace(value))
                 .Order(StringComparer.OrdinalIgnoreCase));
+
+    private static string[] ExtractDomainTokens(MetadataV2Field field)
+    {
+        var tokens = new HashSet<string>(
+            ExtractTokens(field.Extensions, DomainIdKey, DomainKey, DomainsKey),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (field.Domain is not null)
+        {
+            AddToken(tokens, FormatFieldDomain(field.Domain));
+        }
+
+        return tokens.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static string FormatFieldDomain(MetadataV2FieldDomain domain)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(domain.Type))
+        {
+            parts.Add($"type={domain.Type.Trim()}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(domain.Name))
+        {
+            parts.Add($"name={domain.Name.Trim()}");
+        }
+
+        if (domain.CodedValues.Count > 0)
+        {
+            var coded = domain.CodedValues
+                .Select(static item => $"{item.Code.GetRawText()}:{item.Name.Trim()}")
+                .Order(StringComparer.OrdinalIgnoreCase);
+            parts.Add($"codedValues=[{string.Join("|", coded)}]");
+        }
+
+        if (domain.Range is { Count: > 0 })
+        {
+            parts.Add($"range=[{string.Join("|", domain.Range.Select(static item => item.GetRawText()))}]");
+        }
+
+        return string.Join(";", parts);
+    }
 
     private static string[] ExtractTokens(
         IReadOnlyDictionary<string, JsonElement> values,

@@ -11,7 +11,7 @@ namespace Honua.Core.Tests.Features.Metadata.Domain.V2;
 
 [Protocol(ProtocolNames.TestQuality)]
 [Operation(Operations.Validation)]
-public sealed class MetadataCompatibilityAnalyzerTests
+public sealed partial class MetadataCompatibilityAnalyzerTests
 {
     private static readonly DateTimeOffset GeneratedAt = new(2026, 5, 24, 12, 0, 0, TimeSpan.Zero);
 

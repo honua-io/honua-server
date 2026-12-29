@@ -163,8 +163,8 @@ public static partial class MetadataCompatibilityAnalyzer
             sourceField,
             targetResource,
             targetField,
-            ExtractTokens(sourceField.Extensions, DomainIdKey, DomainKey, DomainsKey),
-            ExtractTokens(targetField.Extensions, DomainIdKey, DomainKey, DomainsKey),
+            ExtractDomainTokens(sourceField),
+            ExtractDomainTokens(targetField),
             MetadataCompatibilityCode.FieldDomainMismatch,
             "domain",
             findings);
