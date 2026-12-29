@@ -9,6 +9,7 @@ using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Server.Features.Admin.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Capabilities;
@@ -268,6 +269,9 @@ internal static class AlertAdminEndpoints
             return BadRequest(error);
         }
 
+        var (canonicalServiceId, _) = await ResolveRuleServiceIdAsync(context, rule.ServiceId, cancellationToken).ConfigureAwait(false);
+        rule = rule with { ServiceId = canonicalServiceId };
+
         if (RequireRuleEntitlements(context, rule, editionPolicy) is { } entitlementBlock)
         {
             return entitlementBlock;
@@ -296,8 +300,9 @@ internal static class AlertAdminEndpoints
         [FromServices] IAlertAdminStore store,
         [FromServices] IGeometryService geometryService,
         [FromServices] IAlertEditionPolicy editionPolicy,
-        CancellationToken cancellationToken)
+        HttpContext context)
     {
+        var cancellationToken = context.RequestAborted;
         if (!TryCreateRuleDefinition(0, request.Rule, out var rule, out var error))
         {
             var failed = new AlertRuleTestResponse
@@ -312,6 +317,9 @@ internal static class AlertAdminEndpoints
             return Results.Json(ApiResponse<AlertRuleTestResponse>.CreateSuccess(failed), AlertAdminJsonContext.Default.ApiResponseAlertRuleTestResponse);
         }
 
+        var (canonicalServiceId, unknownServiceWarning) = await ResolveRuleServiceIdAsync(context, rule.ServiceId, cancellationToken).ConfigureAwait(false);
+        rule = rule with { ServiceId = canonicalServiceId };
+
         var validation = await ValidateRuleDraftAsync(
             rule,
             request.Zone,
@@ -319,12 +327,15 @@ internal static class AlertAdminEndpoints
             geometryService,
             editionPolicy,
             cancellationToken).ConfigureAwait(false);
+        var warnings = unknownServiceWarning is null
+            ? validation.Warnings
+            : [.. validation.Warnings, unknownServiceWarning];
 
         var response = new AlertRuleTestResponse
         {
             IsValid = validation.IsValid,
             Errors = validation.Errors,
-            Warnings = validation.Warnings,
+            Warnings = warnings,
             DeliveryChannels = validation.DeliveryChannels,
             EvaluatedAt = DateTimeOffset.UtcNow
         };
@@ -345,6 +356,9 @@ internal static class AlertAdminEndpoints
         {
             return BadRequest(error);
         }
+
+        var (canonicalServiceId, _) = await ResolveRuleServiceIdAsync(context, rule.ServiceId, cancellationToken).ConfigureAwait(false);
+        rule = rule with { ServiceId = canonicalServiceId };
 
         if (RequireRuleEntitlements(context, rule, editionPolicy) is { } entitlementBlock)
         {
@@ -848,7 +862,7 @@ internal static class AlertAdminEndpoints
                 return;
             }
 
-            if (!string.Equals(zone.ServiceId, rule.ServiceId, StringComparison.Ordinal))
+            if (!string.Equals(zone.ServiceId, rule.ServiceId, StringComparison.OrdinalIgnoreCase))
             {
                 errors.Add("Draft zone ServiceId must match the alert rule ServiceId.");
             }
@@ -879,7 +893,7 @@ internal static class AlertAdminEndpoints
             return;
         }
 
-        if (!string.Equals(existingZone.ServiceId, rule.ServiceId, StringComparison.Ordinal))
+        if (!string.Equals(existingZone.ServiceId, rule.ServiceId, StringComparison.OrdinalIgnoreCase))
         {
             errors.Add("Zone ServiceId must match the alert rule ServiceId.");
         }
@@ -888,6 +902,33 @@ internal static class AlertAdminEndpoints
         {
             warnings.Add("The referenced zone is inactive; the rule will not evaluate spatial transitions until the zone is active.");
         }
+    }
+
+    private static async Task<(string CanonicalServiceId, string? UnknownServiceWarning)> ResolveRuleServiceIdAsync(
+        HttpContext context,
+        string serviceId,
+        CancellationToken cancellationToken)
+    {
+        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
+        if (graphProvider is null)
+        {
+            return (serviceId, null);
+        }
+
+        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        if (snapshot.Graph.Services.Count == 0)
+        {
+            return (serviceId, null);
+        }
+
+        var matched = snapshot.Graph.Services.FirstOrDefault(service =>
+            string.Equals(service.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase));
+        if (matched is not null)
+        {
+            return (matched.Metadata.Name, null);
+        }
+
+        return (serviceId, $"Service '{serviceId}' was not found in the service catalog; the rule will not evaluate until a matching service is published.");
     }
 
     private static bool RequiresZone(AlertTriggerType triggerType)
