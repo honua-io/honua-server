@@ -1560,19 +1560,10 @@ internal sealed partial class Wfs20Handler
             return false;
         }
 
-        if (IsStandardGmlGeometryProperty(localName))
+        var gmlResolution = ResolveGmlGeometryOrMetadata(resource, localName, rawName);
+        if (gmlResolution.Handled)
         {
-            if (geometryField is null || geometryField.Hidden)
-            {
-                throw new ArgumentException($"Unknown property '{rawName}' for feature type '{GetResourceFeatureTypeName(resource)}'.");
-            }
-
-            field = geometryField;
-            return true;
-        }
-
-        if (IsIgnoredGmlMetadataProperty(localName))
-        {
+            field = gmlResolution.Field;
             return true;
         }
 

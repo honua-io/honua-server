@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.ServiceDefaults;
 
@@ -57,27 +58,10 @@ internal sealed partial class Wfs20Handler
         using var postCommitCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         try
         {
-            foreach (var layerId in prepared.Operations
-                         .Select(static operation => operation.Descriptor.StorageLayerId)
-                         .Distinct())
-            {
-                await Edits.MutationEventService.InvalidateStorageLayerAsync(layerId, postCommitCts.Token)
-                    .ConfigureAwait(false);
-            }
-
-            if (committedChangeCount > 0)
-            {
-                var serviceIdsByLayer = await ResolveTransactionServiceIdsAsync(
-                    context,
-                    prepared,
-                    postCommitCts.Token).ConfigureAwait(false);
-                await PublishTransactionEventsAsync(
-                    context,
-                    prepared,
-                    editResult,
-                    serviceIdsByLayer,
-                    postCommitCts.Token).ConfigureAwait(false);
-            }
+            await ExecutePostCommitSideEffectsAsync(
+                context,
+                (prepared, editResult, committedChangeCount),
+                postCommitCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (postCommitCts.IsCancellationRequested)
         {
@@ -87,6 +71,36 @@ internal sealed partial class Wfs20Handler
         {
             Wfs20Log.PostCommitSideEffectsFailed(_logger, ex, context.TraceIdentifier);
         }
+    }
+
+    private async Task ExecutePostCommitSideEffectsAsync(
+        HttpContext context,
+        (TransactionPreparationResult Prepared, FeatureEditResult EditResult, int CommittedChangeCount) outcome,
+        CancellationToken cancellationToken)
+    {
+        foreach (var layerId in outcome.Prepared.Operations
+                     .Select(static operation => operation.Descriptor.StorageLayerId)
+                     .Distinct())
+        {
+            await Edits.MutationEventService.InvalidateStorageLayerAsync(layerId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (outcome.CommittedChangeCount <= 0)
+        {
+            return;
+        }
+
+        var serviceIdsByLayer = await ResolveTransactionServiceIdsAsync(
+            context,
+            outcome.Prepared,
+            cancellationToken).ConfigureAwait(false);
+        await PublishTransactionEventsAsync(
+            context,
+            outcome.Prepared,
+            outcome.EditResult,
+            serviceIdsByLayer,
+            cancellationToken).ConfigureAwait(false);
     }
 
     private void RecordTransactionOutcomeTelemetry(Activity? activity, FeatureEditResult editResult)
@@ -129,6 +143,27 @@ internal sealed partial class Wfs20Handler
         }
 
         return (failed, unknown);
+    }
+
+    private static (bool Handled, MetadataV2Field? Field) ResolveGmlGeometryOrMetadata(
+        MetadataV2Object resource,
+        string localName,
+        string rawName)
+    {
+        if (IsStandardGmlGeometryProperty(localName))
+        {
+            var geometryField = resource.FindPrimaryGeometryField();
+            if (geometryField is null || geometryField.Hidden)
+            {
+                throw new ArgumentException($"Unknown property '{rawName}' for feature type '{GetResourceFeatureTypeName(resource)}'.");
+            }
+
+            return (true, geometryField);
+        }
+
+        return IsIgnoredGmlMetadataProperty(localName)
+            ? (true, null)
+            : (false, null);
     }
 
     private static bool IsStandardGmlGeometryProperty(string localName)

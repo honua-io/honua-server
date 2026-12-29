@@ -27,6 +27,17 @@ namespace Honua.Protocols.OgcClassic.UnitTests.Wfs20;
 
 public sealed partial class Wfs20TransactionRegressionTests
 {
+    private const string CoHostedUpdateBody = """
+        <wfs:Update typeName="svcA:shared">
+          <wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>updated1</wfs:Value></wfs:Property>
+          <fes:Filter><fes:ResourceId rid="svcA.shared.1"/></fes:Filter>
+        </wfs:Update>
+        <wfs:Update typeName="svcB:shared">
+          <wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>updated2</wfs:Value></wfs:Property>
+          <fes:Filter><fes:ResourceId rid="svcB.shared.2"/></fes:Filter>
+        </wfs:Update>
+        """;
+
     [UnitTest]
     public async Task HandleTransactionAsync_CoHostedPublicationsSharingStorageLayer_EnforcesLockOnSecondPublication()
     {
@@ -47,7 +58,17 @@ public sealed partial class Wfs20TransactionRegressionTests
                 updateResults: [.. batch.Operations.Select(op => EditOperationResult.Success(op.Feature!.Value.Id))]);
         });
         var handler = Wfs20WriteTestHandler.Create(provider, writer, reader);
+        var lockService = await CreateLockedSecondPublicationServiceAsync();
 
+        var (status, response) = await ExecuteWithLockServiceAsync(CoHostedUpdateBody, (provider, handler), lockService);
+
+        status.Should().Be(StatusCodes.Status400BadRequest, response);
+        appliedLayerBatches.Should().BeEmpty();
+        tx.RollbackCount.Should().Be(1);
+    }
+
+    private static async Task<InMemoryFeatureLockService> CreateLockedSecondPublicationServiceAsync()
+    {
         var lockService = new InMemoryFeatureLockService();
         (await lockService.ClaimAsync(
             new FeatureRef("svcB", 1, "2"),
@@ -55,23 +76,7 @@ public sealed partial class Wfs20TransactionRegressionTests
             TimeSpan.FromMinutes(5),
             FeatureLockAccessContext.AuthorizedWrite,
             CancellationToken.None)).IsSuccess.Should().BeTrue();
-
-        var body = """
-            <wfs:Update typeName="svcA:shared">
-              <wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>updated1</wfs:Value></wfs:Property>
-              <fes:Filter><fes:ResourceId rid="svcA.shared.1"/></fes:Filter>
-            </wfs:Update>
-            <wfs:Update typeName="svcB:shared">
-              <wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>updated2</wfs:Value></wfs:Property>
-              <fes:Filter><fes:ResourceId rid="svcB.shared.2"/></fes:Filter>
-            </wfs:Update>
-            """;
-
-        var (status, response) = await ExecuteWithLockServiceAsync(body, (provider, handler), lockService);
-
-        status.Should().Be(StatusCodes.Status400BadRequest, response);
-        appliedLayerBatches.Should().BeEmpty();
-        tx.RollbackCount.Should().Be(1);
+        return lockService;
     }
 
     private static async Task<(int Status, string Body)> ExecuteWithLockServiceAsync(

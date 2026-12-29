@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Security.Claims;
 using System.Text;
@@ -27,6 +26,7 @@ using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Honua.Protocols.Ogc.Common;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OutputCaching;
@@ -66,7 +66,9 @@ public sealed class Wfs20TransactionReceiptTests
         await harness.CacheStore.Received().EvictByTagAsync("layer:1", Arg.Any<CancellationToken>());
         activity.Should().NotBeNull();
         activity!.Status.Should().Be(ActivityStatusCode.Error);
-        logs.Should().Contain(entry => entry.Level >= LogLevel.Warning && entry.Message.Contains("unknown", StringComparison.OrdinalIgnoreCase));
+        logs.Should().Contain(entry =>
+            entry.Level >= LogLevel.Warning &&
+            entry.Message.Contains("unknown", StringComparison.OrdinalIgnoreCase));
     }
 
     [UnitTest]
@@ -105,18 +107,19 @@ public sealed class Wfs20TransactionReceiptTests
         logs.Should().Contain(entry => entry.Level == LogLevel.Warning);
     }
 
-    private sealed record TransactionHarness(
-        Wfs20Handler Handler,
-        IMetadataV2GraphProvider Provider,
-        IOutputCacheStore CacheStore,
-        CapturingLogger<Wfs20Handler> Logger);
+    private sealed record TransactionHarness
+    {
+        public required Wfs20Handler Handler { get; init; }
+        public required IMetadataV2GraphProvider Provider { get; init; }
+        public required IOutputCacheStore CacheStore { get; init; }
+        public required RecordingLogger<Wfs20Handler> Logger { get; init; }
+    }
 
     private static TransactionHarness CreateHarness(
         FeatureEditResult? fixedResult = null,
         IFeatureWriter? customWriter = null)
     {
         var provider = CreateSingleLayerProvider();
-        var reader = Substitute.For<IFeatureReader>();
         var writer = customWriter ?? Substitute.For<IFeatureWriter>();
         if (fixedResult is { } preset)
         {
@@ -124,47 +127,43 @@ public sealed class Wfs20TransactionReceiptTests
                 .Returns(preset);
         }
 
-        var cacheStore = Substitute.For<IOutputCacheStore>();
-        var scopeServices = new ServiceCollection().BuildServiceProvider();
-        var scopeFactory = scopeServices.GetRequiredService<IServiceScopeFactory>();
-        var invalidation = new OutputCacheInvalidationService(
-            cacheStore,
-            responseCache: null,
-            metadataCache: null,
-            scopeFactory,
-            refreshCoordinator: null,
-            NullLogger<OutputCacheInvalidationService>.Instance);
-
-        var logger = new CapturingLogger<Wfs20Handler>();
+        var (cacheStore, invalidation) = CreateInvalidationService();
+        var logger = new RecordingLogger<Wfs20Handler>();
         var coordinateTransform = Substitute.For<ICoordinateTransformService>();
         var queryServices = new Wfs20QueryServices(
-            reader,
-            provider,
-            Substitute.For<IFilterExpressionService>(),
+            Substitute.For<IFeatureReader>(), provider, Substitute.For<IFilterExpressionService>(),
             new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
-            Substitute.For<IQueryProcessor>(),
-            Options.Create(new Wfs20Options()),
-            Substitute.For<IConfiguration>());
+            Substitute.For<IQueryProcessor>(), Options.Create(new Wfs20Options()), Substitute.For<IConfiguration>());
         var editServices = new Wfs20EditServices(
-            writer,
-            new Wfs20EditParameterAdapter(NullLogger<Wfs20EditParameterAdapter>.Instance),
+            writer, new Wfs20EditParameterAdapter(NullLogger<Wfs20EditParameterAdapter>.Instance),
             new EditProcessor(NullLogger<EditProcessor>.Instance),
             new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
             new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>(), invalidation),
             Options.Create(new LimitsOptions()));
         var spatialServices = new Wfs20SpatialServices(
-            new OgcFeaturesGeometryServices(
-                Substitute.For<IGeometryService>(),
-                coordinateTransform,
-                Options.Create(new LimitsOptions())),
-            coordinateTransform,
-            Substitute.For<ICrsRegistry>());
+            new OgcFeaturesGeometryServices(Substitute.For<IGeometryService>(), coordinateTransform, Options.Create(new LimitsOptions())),
+            coordinateTransform, Substitute.For<ICrsRegistry>());
 
-        var handler = new Wfs20Handler(logger, queryServices, new Lazy<Wfs20EditServices>(editServices), spatialServices);
-        return new TransactionHarness(handler, provider, cacheStore, logger);
+        return new TransactionHarness
+        {
+            Handler = new Wfs20Handler(logger, queryServices, new Lazy<Wfs20EditServices>(editServices), spatialServices),
+            Provider = provider,
+            CacheStore = cacheStore,
+            Logger = logger
+        };
     }
 
-    private static async Task<(int Status, Activity? Activity, IReadOnlyList<(LogLevel Level, string Message)> Logs)>
+    private static (IOutputCacheStore CacheStore, OutputCacheInvalidationService Invalidation) CreateInvalidationService()
+    {
+        var cacheStore = Substitute.For<IOutputCacheStore>();
+        var scopeFactory = new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+        var invalidation = new OutputCacheInvalidationService(
+            cacheStore, responseCache: null, metadataCache: null, scopeFactory,
+            refreshCoordinator: null, NullLogger<OutputCacheInvalidationService>.Instance);
+        return (cacheStore, invalidation);
+    }
+
+    private static async Task<(int Status, Activity? Activity, IReadOnlyList<RecordedLogEntry> Logs)>
         RunInsertTransactionAsync(
             TransactionHarness harness,
             string rollbackOnFailure,
@@ -185,17 +184,31 @@ public sealed class Wfs20TransactionReceiptTests
         };
         ActivitySource.AddActivityListener(listener);
 
+        using var sp = BuildRequestServices(harness.Provider);
+        var context = CreateInsertContext(sp, rollbackOnFailure);
+        var result = await harness.Handler.HandleTransactionAsync(context, cancellationToken);
+        await result.ExecuteAsync(context);
+        return (context.Response.StatusCode, capturedActivity, harness.Logger.Entries);
+    }
+
+    private static ServiceProvider BuildRequestServices(IMetadataV2GraphProvider provider)
+    {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
         services.AddSingleton<IOptions<RbacOptions>>(Options.Create(new RbacOptions { DataEditorRoles = ["editor"] }));
-        services.AddSingleton(harness.Provider);
-        using var sp = services.BuildServiceProvider();
+        services.AddSingleton(provider);
+        return services.BuildServiceProvider();
+    }
 
-        var context = new DefaultHttpContext { RequestServices = sp };
-        context.User = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, "alice"), new Claim(ClaimTypes.Role, "editor")],
-            "Test"));
+    private static DefaultHttpContext CreateInsertContext(IServiceProvider services, string rollbackOnFailure)
+    {
+        var context = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "alice"), new Claim(ClaimTypes.Role, "editor")], "Test"))
+        };
         context.Request.Method = HttpMethods.Post;
         context.Request.Path = "/wfs";
         context.Request.ContentType = "application/xml";
@@ -209,10 +222,7 @@ public sealed class Wfs20TransactionReceiptTests
             </wfs:Transaction>
             """));
         context.Response.Body = new MemoryStream();
-
-        var result = await harness.Handler.HandleTransactionAsync(context, cancellationToken);
-        await result.ExecuteAsync(context);
-        return (context.Response.StatusCode, capturedActivity, harness.Logger.Entries);
+        return context;
     }
 
     private static TestMetadataV2GraphProvider CreateSingleLayerProvider()
@@ -227,21 +237,4 @@ public sealed class Wfs20TransactionReceiptTests
             .AddPublication("pub-cities", "svc-cities", "res-cities", layerIndex: 0, storageBindingId: "bind-cities",
                 publicationType: MetadataV2LayerType.OgcCollection)
             .BuildProvider();
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public List<(LogLevel Level, string Message)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, formatter(state, exception)));
-    }
 }

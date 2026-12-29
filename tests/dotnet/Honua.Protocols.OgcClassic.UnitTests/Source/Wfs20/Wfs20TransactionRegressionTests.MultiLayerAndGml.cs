@@ -19,6 +19,7 @@ using Honua.Protocols.Ogc.Classic.Wfs20;
 using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Honua.Protocols.Ogc.Common;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -136,7 +137,7 @@ public sealed partial class Wfs20TransactionRegressionTests
             : throw dbFailure);
         var writer = new RecordingTransactionalWriter(tx);
 
-        var logger = new RecordingWfsLogger();
+        var logger = new RecordingLogger<Wfs20Handler>();
         var handler = CreateLoggedHandler((provider, writer, reader), logger);
         const string body = """
             <wfs:Update typeName="cities:layer1">
@@ -197,13 +198,4 @@ public sealed partial class Wfs20TransactionRegressionTests
             new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = true, Editable = true },
             new MetadataV2Field { Name = "population", Type = MetadataV2FieldType.Integer, Nullable = true, Editable = true },
             new MetadataV2Field { Name = "geom", Type = MetadataV2FieldType.Geometry, Nullable = true, Editable = true }));
-
-    private sealed class RecordingWfsLogger : ILogger<Wfs20Handler>
-    {
-        public List<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = [];
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, exception, formatter(state, exception)));
-    }
 }
