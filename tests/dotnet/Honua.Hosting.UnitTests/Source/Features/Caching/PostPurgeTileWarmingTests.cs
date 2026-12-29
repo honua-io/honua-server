@@ -215,7 +215,10 @@ public sealed class PostPurgeTileWarmingTests
         requesterCompleted.Should().BeTrue();
     }
 
-    private static StaticOptionsMonitor CreateWarmingOptions(int maxTilesPerWarm, int maxConcurrency)
+    private static StaticOptionsMonitor CreateWarmingOptions(
+        int maxTilesPerWarm,
+        int maxConcurrency,
+        int cooldownSeconds = 60)
         => new(new SharedCacheOptions
         {
             Warming = new SharedCacheWarmingOptions
@@ -225,6 +228,7 @@ public sealed class PostPurgeTileWarmingTests
                 MaxTilesPerWarm = maxTilesPerWarm,
                 MaxRequestsPerSecond = 500,
                 MaxConcurrency = maxConcurrency,
+                CooldownSeconds = cooldownSeconds,
             },
         });
 
@@ -232,16 +236,7 @@ public sealed class PostPurgeTileWarmingTests
     public async Task PostPurgeTileWarmingService_NotifyPurgeSubmitted_WarmsMatchingTilesAndHonorsCooldown()
     {
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
-        var options = new StaticOptionsMonitor(new SharedCacheOptions
-        {
-            Warming = new SharedCacheWarmingOptions
-            {
-                Enabled = true,
-                WarmBaseUrl = "https://tiles.example.test",
-                MaxRequestsPerSecond = 500,
-                CooldownSeconds = 60,
-            },
-        });
+        var options = CreateWarmingOptions(maxTilesPerWarm: 10, maxConcurrency: 2, cooldownSeconds: 60);
         var tracker = new HotTileTracker(options, clock);
         tracker.Record(new HotTileObservation("/tiles/4/2/1/1.mvt", new SharedCacheSubject("parcels", "4"), ["layer:4"]));
         tracker.Record(new HotTileObservation("/tiles/9/2/1/1.mvt", new SharedCacheSubject("other", "9"), ["layer:9"]));
@@ -257,27 +252,30 @@ public sealed class PostPurgeTileWarmingTests
             requester,
             new PostPurgeTileWarmingDependencies { Options = options, TimeProvider = clock });
 
-        service.NotifyPurgeSubmitted([$"{CdnCacheTags.InvalidationPrefix}layer:4"]);
-        (await warmSignals.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
-        await WaitForCompletedRunsAsync(service, expectedRuns: 1);
-
+        await SubmitPurgeAndWaitAsync(service, warmSignals, expectedRuns: 1);
         requester.RequestedUris.Select(static uri => uri.AbsolutePath).Should().Equal("/tiles/4/2/1/1.mvt");
 
         // Second purge inside the cooldown window must not dispatch a duplicate warm run.
         service.NotifyPurgeSubmitted([$"{CdnCacheTags.InvalidationPrefix}layer:4"]);
         await Task.Delay(50);
-
         service.GetStatus().TotalRuns.Should().Be(1);
         requester.RequestedUris.Select(static uri => uri.AbsolutePath).Should().Equal("/tiles/4/2/1/1.mvt");
 
         clock.Advance(TimeSpan.FromSeconds(61));
-        service.NotifyPurgeSubmitted([$"{CdnCacheTags.InvalidationPrefix}layer:4"]);
-        (await warmSignals.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
-        await WaitForCompletedRunsAsync(service, expectedRuns: 2);
-
+        await SubmitPurgeAndWaitAsync(service, warmSignals, expectedRuns: 2);
         service.GetStatus().TotalRuns.Should().Be(2);
         requester.RequestedUris.Select(static uri => uri.AbsolutePath)
             .Should().Equal("/tiles/4/2/1/1.mvt", "/tiles/4/2/1/1.mvt");
+    }
+
+    private static async Task SubmitPurgeAndWaitAsync(
+        PostPurgeTileWarmingService service,
+        SemaphoreSlim warmSignals,
+        long expectedRuns)
+    {
+        service.NotifyPurgeSubmitted([$"{CdnCacheTags.InvalidationPrefix}layer:4"]);
+        (await warmSignals.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
+        await WaitForCompletedRunsAsync(service, expectedRuns);
     }
 
     private static async Task WaitForCompletedRunsAsync(PostPurgeTileWarmingService service, long expectedRuns)
