@@ -59,8 +59,13 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
 
     private string TranslateBinaryWithValues(BinaryExpression binary, FilterTranslationContext context)
     {
-        var left = TranslateExactOperand(binary.Left, binary.Right, context);
-        var right = TranslateExactOperand(binary.Right, binary.Left, context);
+        var useExactTemporal = SupportsExactTemporalComparison(binary.Operator);
+        var left = useExactTemporal
+            ? TranslateExactOperand(binary.Left, binary.Right, context)
+            : TranslateExpression(binary.Left, context);
+        var right = useExactTemporal
+            ? TranslateExactOperand(binary.Right, binary.Left, context)
+            : TranslateExpression(binary.Right, context);
 
         var op = binary.Operator switch
         {
@@ -111,6 +116,12 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
         return $"{left} {op} {right}";
     }
 
+    private static bool SupportsExactTemporalComparison(BinaryOperator op) => op is
+        BinaryOperator.Equal or BinaryOperator.NotEqual or
+        BinaryOperator.LessThan or BinaryOperator.LessThanOrEqual or
+        BinaryOperator.GreaterThan or BinaryOperator.GreaterThanOrEqual or
+        BinaryOperator.In or BinaryOperator.NotIn;
+
     private string TranslateExactOperand(FilterExpression operand, FilterExpression other, FilterTranslationContext context)
     {
         if (operand is PropertyReference exactProperty && TryTranslateExactProperty(exactProperty, context, out var exactSql))
@@ -125,22 +136,33 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             {
                 return $"({string.Join(", ", list.Values.Select(value => TranslateExactOperand(value, other, context)))})";
             }
+            if (type == MetadataV2FieldType.TimestampOffset
+                && operand is PropertyReference otherProperty
+                && context.TryGetField(otherProperty.PropertyName)?.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date)
+            {
+                return $"EXTRACT(EPOCH FROM ({TranslateProperty(otherProperty, context)})::timestamptz)";
+            }
             if (operand is Literal { Value: not null } literal)
             {
-                var seconds = (type, literal.Value) switch
-                {
-                    (MetadataV2FieldType.TimestampOffset, DateTimeOffset timestamp) =>
-                        (timestamp.UtcTicks - DateTimeOffset.UnixEpoch.Ticks) / (decimal)TimeSpan.TicksPerSecond,
-                    (MetadataV2FieldType.TimestampOffset, string text) =>
-                        (ExactAttributeValues.ParseTimestampOffset(text).UtcTicks - DateTimeOffset.UnixEpoch.Ticks) / (decimal)TimeSpan.TicksPerSecond,
-                    (MetadataV2FieldType.Time, TimeOnly time) => time.Ticks / (decimal)TimeSpan.TicksPerSecond,
-                    (MetadataV2FieldType.Time, string text) => ExactAttributeValues.ParseTime(text).Ticks / (decimal)TimeSpan.TicksPerSecond,
-                    _ => throw new ArgumentException("Exact temporal comparisons require a matching temporal literal.")
-                };
-                return AddParameter(seconds);
+                return TranslateExactLiteral(type, literal);
             }
         }
         return TranslateExpression(operand, context);
+    }
+
+    private string TranslateExactLiteral(MetadataV2FieldType type, Literal literal)
+    {
+        var seconds = (type, literal.Value) switch
+        {
+            (MetadataV2FieldType.TimestampOffset, DateTimeOffset timestamp) =>
+                (timestamp.UtcTicks - DateTimeOffset.UnixEpoch.Ticks) / (decimal)TimeSpan.TicksPerSecond,
+            (MetadataV2FieldType.TimestampOffset, string text) =>
+                (ExactAttributeValues.ParseTimestampOffset(text).UtcTicks - DateTimeOffset.UnixEpoch.Ticks) / (decimal)TimeSpan.TicksPerSecond,
+            (MetadataV2FieldType.Time, TimeOnly time) => time.Ticks / (decimal)TimeSpan.TicksPerSecond,
+            (MetadataV2FieldType.Time, string text) => ExactAttributeValues.ParseTime(text).Ticks / (decimal)TimeSpan.TicksPerSecond,
+            _ => throw new ArgumentException("Exact temporal comparisons require a matching temporal literal.")
+        };
+        return AddParameter(seconds);
     }
 
     protected override string TranslateUnary(UnaryExpression unary, FilterTranslationContext context)

@@ -1539,4 +1539,51 @@ public class PostgresSqlFilterTranslatorTests
         result.Parameters[0].Should().Be("' OR 1=1 --");
         result.Parameters[1].Should().Be("x' ; DROP TABLE features --");
     }
+
+    [Theory]
+    [InlineData(MetadataV2FieldType.DateTime)]
+    [InlineData(MetadataV2FieldType.Date)]
+    public void Translate_TimestampOffsetComparedToTemporalProperty_ConvertsBothOrdersToEpochSeconds(MetadataV2FieldType otherType)
+    {
+        var resource = CreateResource() with
+        {
+            SchemaFields = [Field("ts_offset_col", MetadataV2FieldType.TimestampOffset), Field("other_temporal", otherType)],
+        };
+        var translator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
+        var leftExact = translator.Translate(
+            new BinaryExpression(new PropertyReference("ts_offset_col"), BinaryOperator.GreaterThan, new PropertyReference("other_temporal")), resource);
+        var rightExact = translator.Translate(
+            new BinaryExpression(new PropertyReference("other_temporal"), BinaryOperator.LessThan, new PropertyReference("ts_offset_col")), resource);
+        leftExact.Sql.Split(" > ").Should().SatisfyRespectively(
+            left => left.Should().Contain("regexp_replace("),
+            right => right.Should().StartWith("EXTRACT(EPOCH FROM (").And.EndWith("::timestamptz)"));
+        rightExact.Sql.Split(" < ").Should().SatisfyRespectively(
+            left => left.Should().StartWith("EXTRACT(EPOCH FROM (").And.EndWith("::timestamptz)"),
+            right => right.Should().Contain("regexp_replace("));
+    }
+
+    [Fact]
+    public void Translate_TimestampOffsetInTemporalPropertyList_ConvertsListPropertiesToEpochSeconds()
+    {
+        var resource = CreateResource() with
+        {
+            SchemaFields = [Field("ts_offset_col", MetadataV2FieldType.TimestampOffset), Field("dt_col", MetadataV2FieldType.DateTime)],
+        };
+        var result = new PostgresSqlFilterTranslator(useJsonAttributes: true).Translate(
+            new BinaryExpression(new PropertyReference("ts_offset_col"), BinaryOperator.In, new ValueList([new PropertyReference("dt_col")])), resource);
+        result.Sql.Should().Contain(" IN (EXTRACT(EPOCH FROM (");
+    }
+
+    [Theory]
+    [InlineData(BinaryOperator.Like, "2026%", LiteralType.Text)]
+    [InlineData(BinaryOperator.Add, 1L, LiteralType.Number)]
+    public void Translate_TimestampOffsetNonComparisonBinaryOperator_SkipsExactTemporalRewriting(
+        BinaryOperator op, object literalValue, LiteralType literalType)
+    {
+        var resource = CreateResource() with { SchemaFields = [Field("ts_offset_col", MetadataV2FieldType.TimestampOffset)] };
+        var result = new PostgresSqlFilterTranslator(useJsonAttributes: true).Translate(
+            new BinaryExpression(new PropertyReference("ts_offset_col"), op, new Literal(literalValue, literalType)), resource);
+        result.Sql.Should().NotContain("regexp_replace(").And.Contain("::timestamptz");
+        result.Parameters.Should().ContainSingle().Which.Should().Be(literalValue);
+    }
 }
