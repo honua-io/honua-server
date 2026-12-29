@@ -104,41 +104,48 @@ public class TestQualityValidationTests : IAsyncLifetime
     {
         using var client = _fixture.CreateClient(_schema);
 
-        // Fuzz CQL2 filter expressions
         var cqlFuzzResult = await FuzzTestScenarios.FuzzCql2FilterExpressions(
-            client, "/rest/services/test/FeatureServer/0/query", iterations: 50);
-
+            client, "/rest/services/test/FeatureServer/0/query", new FuzzQueryOptions("where", 50));
         cqlFuzzResult.SuccessRate.Should().BeGreaterThan(0.8,
             "System should handle at least 80% of malformed CQL2 inputs gracefully");
-
+        AssertNoUnknownParameterRejections(
+            cqlFuzzResult,
+            "fuzz payloads must reach the where clause parser rather than failing parameter allow-list validation");
         _output.WriteLine($"CQL2 Fuzzing: {cqlFuzzResult.SuccessRate:P1} success rate");
 
-        // Fuzz URL parameters
-        var parameterNames = new[] { "where", "geometry", "geometryType", "spatialRel", "f", "limit", "bbox" };
+        var parameterNames = new[] { "where", "geometry", "geometryType", "spatialRel", "f", "resultRecordCount", "resultOffset" };
         var urlFuzzResult = await FuzzTestScenarios.FuzzUrlParameters(
             client, "/rest/services/test/FeatureServer/0/query", parameterNames, iterations: 50);
-
         urlFuzzResult.SuccessRate.Should().BeGreaterThan(0.7,
             "System should handle malformed URL parameters gracefully");
-
+        AssertNoUnknownParameterRejections(
+            urlFuzzResult,
+            "URL fuzzing must use parameters accepted by the FeatureServer query allow-list");
         _output.WriteLine($"URL Parameter Fuzzing: {urlFuzzResult.SuccessRate:P1} success rate");
 
-        // Critical failures should be minimal
-        var criticalAttempts = cqlFuzzResult.CriticalFailures.Concat(urlFuzzResult.CriticalFailures).ToArray();
-        if (criticalAttempts.Length > 0)
+        AssertNoCriticalFuzzFailures(cqlFuzzResult, urlFuzzResult);
+    }
+
+    private static void AssertNoUnknownParameterRejections(FuzzTestResult result, string because)
+    {
+        result.Attempts.Should().NotContain(
+            a => a.ResponseContent.Contains("Unknown query parameter", StringComparison.OrdinalIgnoreCase),
+            because);
+    }
+
+    private void AssertNoCriticalFuzzFailures(params FuzzTestResult[] results)
+    {
+        var criticalAttempts = results.SelectMany(r => r.CriticalFailures).ToArray();
+        foreach (var failure in criticalAttempts)
         {
-            foreach (var failure in criticalAttempts)
+            _output.WriteLine($"Critical failure: {failure.Input} -> {(int?)failure.StatusCode} {failure.StatusCode}");
+            if (!string.IsNullOrWhiteSpace(failure.ResponseContent))
             {
-                _output.WriteLine($"Critical failure: {failure.Input} -> {(int?)failure.StatusCode} {failure.StatusCode}");
-                if (!string.IsNullOrWhiteSpace(failure.ResponseContent))
-                {
-                    _output.WriteLine($"Response: {failure.ResponseContent}");
-                }
+                _output.WriteLine($"Response: {failure.ResponseContent}");
             }
         }
 
-        var criticalFailures = criticalAttempts.Length;
-        criticalFailures.Should().Be(0, "No critical failures (500 errors) should occur during fuzzing");
+        criticalAttempts.Should().BeEmpty("No critical failures (500 errors) should occur during fuzzing");
     }
 
     [IntegrationTest]

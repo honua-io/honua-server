@@ -65,12 +65,19 @@ public static class FuzzTestScenarios
         }
     }
 
+    public static Task<FuzzTestResult> FuzzCql2FilterExpressions(
+        HttpClient client,
+        string endpoint,
+        int iterations = 100) =>
+        FuzzCql2FilterExpressions(client, endpoint, new FuzzQueryOptions("filter", iterations));
+
     public static async Task<FuzzTestResult> FuzzCql2FilterExpressions(
         HttpClient client,
         string endpoint,
-        int iterations = 100)
+        FuzzQueryOptions options)
     {
         var results = new List<FuzzTestAttempt>();
+        var target = new QueryFuzzTarget(client, endpoint, options.ParameterName);
         var validExpressions = new[]
         {
             "name = 'test'",
@@ -81,50 +88,19 @@ public static class FuzzTestScenarios
             "(name = 'test' AND status = 'active') OR priority > 5"
         };
 
-        var random = new Random(12345); // Fixed seed for reproducible results
-
-        for (int i = 0; i < iterations; i++)
+        var random = new Random(12345);
+        for (int i = 0; i < options.Iterations; i++)
         {
-            // Start with a valid expression
             var baseExpression = validExpressions[i % validExpressions.Length];
-
-            // Apply random mutations
             var mutatedExpression = ApplyRandomMutations(baseExpression, random, mutationCount: random.Next(1, 5));
-
-            try
-            {
-                var encodedFilter = Uri.EscapeDataString(mutatedExpression);
-                var url = $"{endpoint}?filter={encodedFilter}";
-
-                var response = await client.GetAsync(url);
-                using (response)
-                {
-                    results.Add(new FuzzTestAttempt
-                    {
-                        Input = mutatedExpression,
-                        StatusCode = response.StatusCode,
-                        ResponseContent = await response.Content.ReadAsStringAsync(),
-                        Exception = null,
-                        IsValidResponse = IsValidFuzzResponse(response)
-                    });
-                }
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                results.Add(new FuzzTestAttempt
-                {
-                    Input = mutatedExpression,
-                    Exception = ex,
-                    IsValidResponse = false
-                });
-            }
+            await SendQueryAttemptAsync(target, mutatedExpression, results).ConfigureAwait(false);
         }
 
         return new FuzzTestResult
         {
             TestType = "CQL2 Filter Fuzzing",
             Endpoint = endpoint,
-            Iterations = iterations,
+            Iterations = options.Iterations,
             Attempts = results
         };
     }
@@ -463,6 +439,8 @@ public class FuzzTestResult
         Attempts.Where(a => !a.IsValidResponse
             && (a.Exception is not null || (a.StatusCode.HasValue && (int)a.StatusCode.Value >= 500)));
 }
+
+public readonly record struct FuzzQueryOptions(string ParameterName = "filter", int Iterations = 100);
 
 public class FuzzTestAttempt
 {

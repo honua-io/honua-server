@@ -57,6 +57,28 @@ public sealed class TestKitScenarioHelperTests
     }
 
     [UnitTest]
+    public async Task FuzzCql2FilterExpressions_CustomParameterName_SendsConfiguredQueryParameter()
+    {
+        var requestedQueries = new List<string>();
+        var handler = new DelegateMessageHandler(request =>
+        {
+            requestedQueries.Add(request.RequestUri?.Query ?? string.Empty);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"error":{"code":400,"message":"Invalid where clause"}}""", Encoding.UTF8, "application/json"),
+            };
+        });
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
+
+        var result = await FuzzTestScenarios.FuzzCql2FilterExpressions(
+            client, "/rest/services/test/FeatureServer/0/query", new FuzzQueryOptions("where", 3));
+
+        result.SuccessfulAttempts.Should().Be(3);
+        requestedQueries.Should().HaveCount(3);
+        requestedQueries.Should().OnlyContain(query => query.StartsWith("?where=", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
     public async Task FuzzUrlParameters_ServiceUnavailableResponse_IsInvalidAndCriticalFailure()
     {
         using var client = CreateStubClient(HttpStatusCode.ServiceUnavailable, """{"error":"unavailable"}""");
