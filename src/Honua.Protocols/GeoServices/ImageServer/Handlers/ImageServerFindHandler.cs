@@ -8,6 +8,7 @@ using System.Text.Json;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Shared.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -113,7 +114,11 @@ internal sealed class ImageServerFindHandler
             scope.SetSuccess(images.Length);
             scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
 
-            var response = new ImageServerFindResponse { Images = images };
+            var response = new ImageServerFindResponse
+            {
+                Images = images,
+                ExceededTransferLimit = page.ExceededTransferLimit,
+            };
             return Results.Json(response, ImageServerJsonContext.Default.ImageServerFindResponse);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -409,11 +414,17 @@ internal sealed class ImageServerFindHandler
         CancellationToken cancellationToken)
     {
         var distances = new Dictionary<long, double>(items.Count);
-        var targetSrid = target.Point.Srid.HasValue ? NormalizeSrid(target.Point.Srid.Value) : (int?)null;
+        var targetSrid = NormalizeSrid(target.Point.Srid);
         var pendingBySrid = new Dictionary<int, List<ImageServerCatalogItem>>();
         foreach (var item in items)
         {
-            var itemSrid = item.FootprintSrid.HasValue ? NormalizeSrid(item.FootprintSrid.Value) : (int?)null;
+            var itemSrid = NormalizeSrid(item.FootprintSrid);
+            if (targetSrid.HasValue != itemSrid.HasValue)
+            {
+                distances[item.ObjectId] = double.MaxValue;
+                continue;
+            }
+
             if (targetSrid.HasValue && itemSrid.HasValue && targetSrid.Value != itemSrid.Value)
             {
                 if (!pendingBySrid.TryGetValue(itemSrid.Value, out var group))
@@ -423,11 +434,10 @@ internal sealed class ImageServerFindHandler
                 }
 
                 group.Add(item);
+                continue;
             }
-            else
-            {
-                distances[item.ObjectId] = SquaredDistance(item.CenterX, item.CenterY, target.Point);
-            }
+
+            distances[item.ObjectId] = DistanceToTarget((item.CenterX, item.CenterY), target.Point, targetSrid);
         }
 
         foreach (var (sourceSrid, group) in pendingBySrid)
@@ -453,19 +463,26 @@ internal sealed class ImageServerFindHandler
         for (var i = 0; i < batch.Items.Count; i++)
         {
             target.Distances[batch.Items[i].ObjectId] = transformed
-                ? SquaredDistance(xs[i], ys[i], target.Point)
+                ? DistanceToTarget((xs[i], ys[i]), target.Point, target.TargetSrid)
                 : double.MaxValue;
         }
     }
 
-    private static double SquaredDistance(double x, double y, FindPoint target)
+    private static double DistanceToTarget((double X, double Y) point, FindPoint target, int? targetSrid)
     {
-        var dx = x - target.X;
-        var dy = y - target.Y;
+        if (targetSrid.HasValue && ImageServerMensurationMath.IsGeographicSrid(targetSrid.Value))
+        {
+            var geodesic = ImageServerMensurationMath.GeodesicDistanceMeters(point.X, point.Y, target.X, target.Y);
+            return double.IsFinite(geodesic) ? geodesic : double.MaxValue;
+        }
+
+        var dx = point.X - target.X;
+        var dy = point.Y - target.Y;
         return (dx * dx) + (dy * dy);
     }
 
-    private static int NormalizeSrid(int srid) => srid == 102100 ? 3857 : srid;
+    private static int? NormalizeSrid(int? srid)
+        => srid.HasValue ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(srid.Value) : null;
 
     private static bool TryGetJsonDouble(JsonElement element, string propertyName, out double value)
     {
