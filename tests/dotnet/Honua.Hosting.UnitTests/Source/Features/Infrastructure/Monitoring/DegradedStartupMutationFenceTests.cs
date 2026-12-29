@@ -267,6 +267,35 @@ public sealed class DegradedStartupMutationFenceTests
             .Should().Be(ReadinessReasonCodes.DatabaseStartupDegraded);
     }
 
+    [UnitTheory]
+    [InlineData("----HonuaBoundary")]
+    [InlineData("----HonuaXmlBoundary")]
+    public async Task WfsMultipartFormPost_WithQueryGetFeatureAndFormDropStoredQuery_IsRefused(string boundary)
+    {
+        var executed = false;
+        var body = $"--{boundary}\r\n" +
+                   "Content-Disposition: form-data; name=\"request\"\r\n\r\n" +
+                   "DropStoredQuery\r\n" +
+                   $"--{boundary}\r\n" +
+                   "Content-Disposition: form-data; name=\"STOREDQUERY_ID\"\r\n\r\n" +
+                   "x\r\n" +
+                   $"--{boundary}--\r\n";
+        var context = Context(
+            HttpMethods.Post,
+            "/wfs",
+            Awaiting(null),
+            query: "?service=WFS&version=2.0.0&request=GetFeature",
+            body: body,
+            contentType: $"multipart/form-data; boundary={boundary}");
+
+        await InvokeAsync(context, () => executed = true);
+
+        executed.Should().BeFalse();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers[ReadinessReasonCodes.HeaderName].ToString()
+            .Should().Be(ReadinessReasonCodes.DatabaseStartupDegraded);
+    }
+
     [UnitTest]
     public async Task WfsTransaction_WhenDatabaseIsReady_IsNotRefused()
     {

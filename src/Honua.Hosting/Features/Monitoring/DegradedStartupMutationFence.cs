@@ -134,6 +134,11 @@ internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate nex
 
     private static async Task<string?> ReadBodyOperationAsync(HttpRequest request)
     {
+        if (IsMultipartContentType(request.ContentType))
+        {
+            return UnreadableOperation;
+        }
+
         if (request.ContentLength == 0)
         {
             return null;
@@ -201,6 +206,10 @@ internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate nex
         var text = Encoding.UTF8.GetString(buffer, 0, length);
         return text.Length > 0 && text[0] == '\uFEFF' ? text[1..] : text;
     }
+
+    private static bool IsMultipartContentType(string? contentType)
+        => !string.IsNullOrWhiteSpace(contentType)
+            && contentType.AsSpan().TrimStart().StartsWith("multipart/", StringComparison.OrdinalIgnoreCase);
 
     private static bool LooksLikeXml(string? contentType, string text)
     {
