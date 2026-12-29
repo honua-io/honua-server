@@ -492,6 +492,14 @@ internal sealed partial class OgcCoveragesHandler
                     : StandardErrorHelpers.CreateBadRequest(context, queryError);
             }
 
+            var subsetResult = await ApplySpatialSubsetAsync(context, (rasterQuery, resolution.Raster!.Value, storageSrid), cancellationToken).ConfigureAwait(false);
+            if (subsetResult.Error is not null)
+            {
+                OgcCoveragesLog.ValidationFailed(_logger, collectionId, subsetResult.Error);
+                return StandardErrorHelpers.CreateBadRequest(context, subsetResult.Error);
+            }
+            rasterQuery = subsetResult.Query;
+
             var (scaledQuery, renderSize, scalingError) = await ApplyCoverageScalingStepAsync(
                 context,
                 new CoverageScalingInput
@@ -1031,17 +1039,6 @@ internal sealed partial class OgcCoveragesHandler
             return false;
         }
 
-        if (context.Request.Query.TryGetValue("subset", out var subsets))
-        {
-            if (!OgcCoverageSpatialSubset.TryParse(subsets, raster, storageSrid, out var subset, out error))
-            {
-                return false;
-            }
-
-            var subsetCrs = ResolveStorageCrsDefinition(subset.Srid);
-            query = query with { ClipRegion = CreateClipRegion(subset.MinX, subset.MinY, subset.MaxX, subset.MaxY, subsetCrs) };
-        }
-
         if (!TryApplyOutputCrs(context, supportedCrs, ref query, out outputCrs, out error))
         {
             return false;
@@ -1054,6 +1051,27 @@ internal sealed partial class OgcCoveragesHandler
 
         rasterQuery = query;
         return true;
+    }
+
+    private async Task<(RasterQuery Query, string? Error)> ApplySpatialSubsetAsync(
+        HttpContext context,
+        (RasterQuery Query, RasterInfo Raster, int StorageSrid) target,
+        CancellationToken cancellationToken)
+    {
+        if (!context.Request.Query.TryGetValue("subset", out var subsets))
+        {
+            return (target.Query, null);
+        }
+
+        var request = new OgcCoverageSpatialSubset.ResolveRequest(target.Raster, target.StorageSrid, _coordinateTransformService);
+        var parsed = await OgcCoverageSpatialSubset.ResolveAsync(subsets, request, cancellationToken).ConfigureAwait(false);
+        if (parsed.Bounds is not { } bounds)
+        {
+            return (target.Query, parsed.Error ?? "Invalid subset.");
+        }
+
+        var clip = CreateClipRegion(bounds.MinX, bounds.MinY, bounds.MaxX, bounds.MaxY, ResolveStorageCrsDefinition(bounds.Srid));
+        return (target.Query with { ClipRegion = clip }, null);
     }
 
     private static bool TryResolveCoverageFormat(

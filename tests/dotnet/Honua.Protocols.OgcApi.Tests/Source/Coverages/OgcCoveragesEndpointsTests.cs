@@ -232,6 +232,116 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         reader.GetInt64(2).Should().Be(64);
     }
 
+    [IntegrationTheory]
+    [InlineData("Lon(-122.48:-122.38)", "Lon")]
+    [InlineData("Lat(37.72:37.80)", "Lat")]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
+    public async Task Coverages_SingleAxisGeographicSubset_ProjectedUtmRasterPreservesFullOmittedAxis(
+        string subset,
+        string constrainedAxis)
+    {
+        var utmRaster = CreateRasterInfo() with
+        {
+            Srid = 32610,
+            GeoTransform = [540000, 312.5, 0, 4190000, 0, -312.5],
+            Extent = new RasterExtent
+            {
+                XMin = 540000,
+                YMin = 4170000,
+                XMax = 560000,
+                YMax = 4190000,
+                Srid = 32610
+            }
+        };
+        _rasterStore.GetPrimaryRasterInfoAsync(WebAppFixture.TestLayerId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<RasterInfo?>(utmRaster));
+
+        using var response = await _fixture.Client.GetAsync(
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage?subset={Uri.EscapeDataString(subset)}");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+
+        var clip = _exportQueries.Single().ClipRegion!.Value;
+        clip.Srid.Should().Be(4326);
+        var (width, height, count) = await ClipProjectedRasterInPostgisAsync(utmRaster, clip);
+        if (constrainedAxis == "Lon")
+        {
+            height.Should().Be(64);
+            width.Should().BeInRange(20, 40);
+        }
+        else
+        {
+            width.Should().Be(64);
+            height.Should().BeInRange(20, 40);
+        }
+        count.Should().Be((long)width * height);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
+    public async Task Coverages_LonOnlySubset_WebMercatorRasterTransformsWithoutPoleOverflow()
+    {
+        var mercatorRaster = CreateRasterInfo() with
+        {
+            Srid = 3857,
+            GeoTransform = [-13636637, 347.875, 0, 4565378, 0, -441.125],
+            Extent = new RasterExtent
+            {
+                XMin = -13636637,
+                YMin = 4537146,
+                XMax = -13614373,
+                YMax = 4565378,
+                Srid = 3857
+            }
+        };
+        _rasterStore.GetPrimaryRasterInfoAsync(WebAppFixture.TestLayerId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<RasterInfo?>(mercatorRaster));
+
+        using var response = await _fixture.Client.GetAsync(
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage?subset={Uri.EscapeDataString("Lon(-122.48:-122.38)")}");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+
+        var clip = _exportQueries.Single().ClipRegion!.Value;
+        var (width, height, count) = await ClipProjectedRasterInPostgisAsync(mercatorRaster, clip);
+        height.Should().Be(64);
+        width.Should().BeInRange(20, 40);
+        count.Should().Be((long)width * height);
+    }
+
+    private async Task<(int Width, int Height, long Count)> ClipProjectedRasterInPostgisAsync(
+        RasterInfo raster,
+        RasterClipRegion clip)
+    {
+        var transform = raster.GeoTransform!;
+        await using var connection = await _fixture.Postgres.DataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH clipped AS (
+                SELECT ST_Clip(
+                    ST_AddBand(
+                        ST_MakeEmptyRaster(@width, @height, @ulx, @uly, @sx, @sy, 0, 0, @srid),
+                        '32BF'::text, 7, -9999),
+                    ST_Envelope(ST_Transform(ST_GeomFromWKB(@clip, @clipSrid), @srid)),
+                    TRUE) AS rast
+            )
+            SELECT ST_Width(rast), ST_Height(rast), ST_Count(rast) FROM clipped
+            """;
+        command.Parameters.AddWithValue("width", raster.Width);
+        command.Parameters.AddWithValue("height", raster.Height);
+        command.Parameters.AddWithValue("ulx", transform[0]);
+        command.Parameters.AddWithValue("uly", transform[3]);
+        command.Parameters.AddWithValue("sx", transform[1]);
+        command.Parameters.AddWithValue("sy", transform[5]);
+        command.Parameters.AddWithValue("srid", raster.Srid);
+        command.Parameters.AddWithValue("clip", clip.Geometry);
+        command.Parameters.AddWithValue("clipSrid", clip.Srid!.Value);
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        reader.IsDBNull(0).Should().BeFalse("projected subset clip must intersect the raster");
+        return (reader.GetInt32(0), reader.GetInt32(1), reader.GetInt64(2));
+    }
+
 
     [IntegrationTheory]
     [InlineData("EPSG:4326", "http://www.opengis.net/def/crs/EPSG/0/4326", "37.7,-122.5,37.9,-122.3")]
