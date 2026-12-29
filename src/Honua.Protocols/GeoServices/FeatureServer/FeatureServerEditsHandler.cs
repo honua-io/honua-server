@@ -428,15 +428,15 @@ internal sealed partial class FeatureServerEditsHandler(
             if (editCommittedRows && ambientTransaction is null)
             {
                 await handler.RunPostCommitSideEffectsAsync(
-                    serviceId, layerId, resource, editContext, cancellationToken).ConfigureAwait(false);
+                    serviceId, layerId, resource, editContext).ConfigureAwait(false);
             }
             else if (editCommittedRows)
             {
                 var committedContext = editContext;
                 var committedResource = resource;
                 ambientTransaction!.InvalidatedLayers.Add((serviceId, layerId));
-                ambientTransaction.AfterCommit.Add(ct =>
-                    handler.RunPostCommitSideEffectsAsync(serviceId, layerId, committedResource, committedContext, ct));
+                ambientTransaction.AfterCommit.Add(_ =>
+                    handler.RunPostCommitSideEffectsAsync(serviceId, layerId, committedResource, committedContext));
             }
             else if (editResult.MayHaveCommitted && ambientTransaction is null)
             {
@@ -2821,11 +2821,9 @@ internal sealed partial class FeatureServerEditsHandler(
         string serviceId,
         int layerId,
         MetadataV2Object resource,
-        EditOperationContext context,
-        CancellationToken cancellationToken = default)
+        EditOperationContext context)
     {
-        using var postCommitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        postCommitCts.CancelAfter(TimeSpan.FromSeconds(10));
+        using var postCommitCts = new CancellationTokenSource(PostCommitSideEffectTimeout);
         try
         {
             var eventTarget = new PostCommitEventTarget(
