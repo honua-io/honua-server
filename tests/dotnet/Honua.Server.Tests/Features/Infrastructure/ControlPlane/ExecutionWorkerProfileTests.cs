@@ -529,6 +529,36 @@ public sealed class ExecutionWorkerProfileTests
         ExecutionWorkerExitState.Resolve(Launch(), null).Should().Be(1);
     }
 
+    [UnitTest]
+    public void ExecutionWorkerExitStateResolve_AttemptNotYetRecorded_ExitsNonzeroWhileSupersededAttemptExitsZero()
+    {
+        var launch = Launch() with { ExecutionAttempt = 1 };
+        var unrecordedSubmission = SubmittedRemoteJob() with
+        {
+            Status = ExecutionJobStatus.Provisioning,
+            ClaimedBy = null,
+            ProviderOperationId = null,
+            AttemptCount = 0,
+        };
+        var unrecordedRetry = unrecordedSubmission with
+        {
+            AttemptCount = 1,
+            NextRetryAt = DateTimeOffset.UtcNow,
+        };
+        var superseded = SubmittedRemoteJob() with
+        {
+            Status = ExecutionJobStatus.Provisioning,
+            ClaimedBy = null,
+            AttemptCount = 2,
+        };
+        var alreadyTerminal = unrecordedSubmission with { Status = ExecutionJobStatus.Succeeded };
+
+        ExecutionWorkerExitState.Resolve(launch, unrecordedSubmission).Should().Be(1);
+        ExecutionWorkerExitState.Resolve(Launch() with { ExecutionAttempt = 2 }, unrecordedRetry).Should().Be(1);
+        ExecutionWorkerExitState.Resolve(launch, superseded).Should().Be(0);
+        ExecutionWorkerExitState.Resolve(launch, alreadyTerminal).Should().Be(0);
+    }
+
     // ---------------------------------------------------------------------
     // Serving host: the heartbeat reaper leaves provider-owned claims alone
     // ---------------------------------------------------------------------

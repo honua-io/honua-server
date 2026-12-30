@@ -47,7 +47,7 @@ internal sealed partial class ExecutionWorkerExitState(
             return 0;
         }
 
-        if (launch.ExecutionAttempt is { } attempt && job.AttemptCount != attempt)
+        if (launch.ExecutionAttempt is { } attempt && job.AttemptCount > attempt)
         {
             return 0;
         }
