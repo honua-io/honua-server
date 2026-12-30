@@ -164,6 +164,7 @@ public sealed class WmtsTileCacheTests
             .Returns(new Honua.Core.Queries.Filters.SqlFragment("tenant = @p0", ["b"]));
         var secondRls = await CloudTileCache.BuildRlsFingerprintAsync(rls, [target], CancellationToken.None);
 
+        firstRls.Should().NotBeNull();
         firstRls.Should().NotBe(secondRls);
 
         var masks = Substitute.For<IFieldMaskSource>();
@@ -176,7 +177,7 @@ public sealed class WmtsTileCacheTests
     }
 
     [UnitTest]
-    public async Task CloudTileCache_RlsFingerprint_DistinguishesByteArraysAndRejectsUnknownParameterTypes()
+    public async Task CloudTileCache_RlsFingerprint_DistinguishesByteArraysAndReturnsNullForUnknownParameterTypes()
     {
         var target = new TileCacheLayerPolicyTarget(1, new Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object());
         var rls = Substitute.For<IRowLevelSecurityFilterSource>();
@@ -198,8 +199,60 @@ public sealed class WmtsTileCacheTests
 
         rls.ResolveAsync(Arg.Any<Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object>(), Arg.Any<CancellationToken>())
             .Returns(new Honua.Core.Queries.Filters.SqlFragment("x = @p0", [new object()]));
-        var act = () => CloudTileCache.BuildRlsFingerprintAsync(rls, [target], CancellationToken.None);
-        await act.Should().ThrowAsync<NotSupportedException>();
+        var unknown = await CloudTileCache.BuildRlsFingerprintAsync(rls, [target], CancellationToken.None);
+        unknown.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task BuildPlanAsync_RlsParameterWithoutExactTextForm_SkipsCache()
+    {
+        var rls = Substitute.For<IRowLevelSecurityFilterSource>();
+        rls.ResolveAsync(Arg.Any<Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new Honua.Core.Queries.Filters.SqlFragment("tenant = @p0", [new object()]));
+        var storage = Substitute.For<ICloudFileStorage>();
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, storage);
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, Microsoft.Extensions.Options.Options.Create(EnabledOptions));
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, rls);
+        await using var provider = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services);
+        var input = CreatePlanInput();
+
+        var plan = await WmtsTileCache.BuildPlanAsync(
+            new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = provider },
+            input,
+            CancellationToken.None);
+
+        plan.Should().BeNull();
+        await storage.DidNotReceiveWithAnyArgs().GetMetadataAsync(default!, default);
+    }
+
+    private static WmtsTileCachePlanInput CreatePlanInput()
+    {
+        var resource = new Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object
+        {
+            Metadata = new Honua.Core.Features.Metadata.Domain.V2.MetadataV2ObjectMetadata { Id = "res-1", Name = "Parcels" },
+            Type = Honua.Core.Features.Metadata.Domain.V2.MetadataV2ObjectType.FeatureDataset
+        };
+        return new WmtsTileCachePlanInput
+        {
+            Service = new Honua.Core.Features.Metadata.Domain.V2.MetadataV2Service { Metadata = new() { Id = "svc-1", Name = "parcels" } },
+            ServiceId = "parcels",
+            Publication = new Honua.Core.Features.Metadata.Domain.V2.MetadataV2Layer { Metadata = new() { Id = "pub-1", Name = "parcels" } },
+            Resource = resource,
+            StorageLayerId = 7,
+            Snapshot = new Honua.Core.Features.Metadata.Domain.V2.MetadataV2GraphSnapshot(
+                new Honua.Core.Features.Metadata.Domain.V2.MetadataV2Graph { Revision = 1, Environment = "test" },
+                "etag-1",
+                DateTimeOffset.UnixEpoch),
+            ServiceSrid = 3857,
+            MaxFeatures = 1000,
+            Style = "default",
+            Format = "image/png",
+            TileMatrixSet = "WebMercatorQuad",
+            TileMatrix = 4,
+            TileCol = 2,
+            TileRow = 5
+        };
     }
 
     private static ICloudFileStorage CreateStorage(string key, byte[] payload, Action<FileUploadRequest> onUpload)

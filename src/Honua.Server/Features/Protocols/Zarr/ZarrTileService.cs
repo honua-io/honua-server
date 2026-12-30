@@ -116,7 +116,7 @@ internal sealed partial class ZarrTileService : IZarrTileService
                 $"Zoom level {z.ToString(CultureInfo.InvariantCulture)} is outside supported range ({minZoom.ToString(CultureInfo.InvariantCulture)}-{maxZoom.ToString(CultureInfo.InvariantCulture)}).");
         }
 
-        var denied = await AuthorizeLayerIndexAsync(context, layerId, cancellationToken).ConfigureAwait(false);
+        var denied = await AuthorizeStorageLayerAsync(context, layerId, cancellationToken).ConfigureAwait(false);
         if (denied is not null)
         {
             return denied;
@@ -257,11 +257,22 @@ internal sealed partial class ZarrTileService : IZarrTileService
             result);
     }
 
-    private Task<IResult?> AuthorizeLayerIndexAsync(HttpContext context, int layerId, CancellationToken cancellationToken)
-        => LayerIndexPublicationAuthorizer.AuthorizeQueryAsync(
-            context,
-            new LayerIndexAuthContext(_graphProvider, _layerAccessAuthorizer, layerId),
-            cancellationToken);
+    private async Task<IResult?> AuthorizeStorageLayerAsync(HttpContext context, int layerId, CancellationToken cancellationToken)
+    {
+        var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var tenantId = TenantScopeHelpers.ResolveRequestTenantId(context);
+        var publications = ZarrPublicationScope.ResolveVisibleStoragePublications(snapshot, layerId, tenantId);
+        if (publications.IsDefaultOrEmpty)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, "Access to this resource is forbidden.");
+        }
+
+        return await LayerIndexPublicationAuthorizer.AuthorizeEachQueryAsync(
+                context,
+                new PublicationAuthTarget(snapshot, _layerAccessAuthorizer, publications),
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
 
     private static (RasterAdmissionDecision? Lease, IResult? Error) TryAdmitSlice(HttpContext context, ZarrTileSlicePlan slice)
         => RasterAdmissionHttpResults.TryAdmit(

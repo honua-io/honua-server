@@ -479,22 +479,22 @@ public sealed class AuditFixServer_Batch3FeaturesTests
         var now = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
         var inMemory = new InMemoryConsoleShareStore(new FixedTimeProvider(now));
 
-        await inMemory.SetEmbedAsync("item-1", ConsoleShareAccessTier.Private, enabled: true, ConsoleEmbedAudience.Content, "admin-1");
-        var token = await inMemory.MintEmbedTokenAsync("item-1", ConsoleShareAccessTier.Private, ConsoleEmbedAudience.Content, TimeSpan.FromMinutes(30), "admin-1");
+        await inMemory.SetEmbedAsync("item-1", ConsoleShareAccessTier.PublicLink, enabled: true, ConsoleEmbedAudience.Content, "admin-1");
+        var token = await inMemory.MintEmbedTokenAsync("item-1", ConsoleShareAccessTier.PublicLink, ConsoleEmbedAudience.Content, TimeSpan.FromMinutes(30), "admin-1");
         token.Token.Should().NotBeNullOrEmpty();
 
         (await inMemory.RedeemEmbedTokenAsync(token.Token!)).Should().NotBeNull();
 
         // Operator changes embed audience from Content to Map — previously minted Content token must no longer redeem.
-        await inMemory.SetEmbedAsync("item-1", ConsoleShareAccessTier.Private, enabled: true, ConsoleEmbedAudience.Map, "admin-1");
+        await inMemory.SetEmbedAsync("item-1", ConsoleShareAccessTier.PublicLink, enabled: true, ConsoleEmbedAudience.Map, "admin-1");
         (await inMemory.RedeemEmbedTokenAsync(token.Token!)).Should().BeNull(
             "InMemoryConsoleShareStore must reject embed tokens whose audience no longer matches the share's EmbedAudience");
 
-        // Verify PostgresConsoleShareStore validation predicate enforces identical audience check.
+        // Verify PostgresConsoleShareStore validation predicate enforces identical audience and private-tier checks.
         var pgShare = new StoredConsoleShare
         {
             ItemId = "item-1",
-            AccessTier = ConsoleShareAccessTier.Private,
+            AccessTier = ConsoleShareAccessTier.PublicLink,
             EmbedEnabled = true,
             EmbedAudience = ConsoleEmbedAudience.Map,
         };
@@ -506,10 +506,13 @@ public sealed class AuditFixServer_Batch3FeaturesTests
             ExpiresAt = now.AddMinutes(30),
         };
         var staleAudienceToken = matchingToken with { Audience = ConsoleEmbedAudience.Content };
+        var privateShare = pgShare with { AccessTier = ConsoleShareAccessTier.Private };
 
         PostgresConsoleShareStore.IsEmbedTokenValid(pgShare, matchingToken, now).Should().BeTrue();
         PostgresConsoleShareStore.IsEmbedTokenValid(pgShare, staleAudienceToken, now).Should().BeFalse(
             "PostgresConsoleShareStore must reject embed tokens whose audience no longer matches share.EmbedAudience");
+        PostgresConsoleShareStore.IsEmbedTokenValid(privateShare, matchingToken, now).Should().BeFalse(
+            "PostgresConsoleShareStore must reject embed tokens when share access tier is Private");
     }
 
     [UnitTest]

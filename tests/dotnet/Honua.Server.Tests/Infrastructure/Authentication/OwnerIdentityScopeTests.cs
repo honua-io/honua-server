@@ -164,11 +164,34 @@ public sealed class OwnerIdentityScopeTests
                 services)
             .TransformAsync(principal);
 
+    [UnitTest]
+    public async Task OneProviderBesideAnUnreadableOne_IsStillMultiProvider()
+    {
+        var services = Services(GoogleOnly(), new UnreadableSavedProvider());
+
+        var caller = await TransformAsync(services, Bearer(GoogleIssuer, Subject));
+
+        var owner = ServiceDataEditorAuthorization.ResolveOwnerSubject(caller);
+        Assert.Equal(OwnerIdentityScope.Qualify(OwnerIdentityScope.ProviderTag(GoogleIssuer), Subject), owner);
+        Assert.False(ReplicaSecurity.CanAccess(Subject, owner, isAdmin: false));
+    }
+
+    [UnitTest]
+    public void OnlyProviderUnreadable_IsStillASingleProvider()
+    {
+        var services = Services(new OidcAuthenticationOptions { Enabled = true }, new UnreadableSavedProvider());
+
+        Assert.False(services.GetRequiredService<OwnerIdentityScope>().IsMultiProvider);
+    }
+
     private static ServiceProvider Services(OidcAuthenticationOptions options, params IExternalIdentityProviderSource[] external)
+        => Services(options, new NoRuntimeProviders(), external);
+
+    private static ServiceProvider Services(OidcAuthenticationOptions options, IOidcRuntimeProviderSource saved, params IExternalIdentityProviderSource[] external)
     {
         var services = new ServiceCollection();
         services.AddSingleton(Options.Create(options));
-        services.AddSingleton<IOidcRuntimeProviderSource>(new NoRuntimeProviders());
+        services.AddSingleton(saved);
         foreach (var source in external)
         {
             services.AddSingleton(source);
@@ -194,6 +217,11 @@ public sealed class OwnerIdentityScopeTests
     private sealed class NoRuntimeProviders : IOidcRuntimeProviderSource
     {
         public IReadOnlyList<OidcRuntimeProvider> Current => [];
+    }
+
+    private sealed class UnreadableSavedProvider : IOidcRuntimeProviderSource
+    {
+        public IReadOnlyList<OidcRuntimeProvider> Current { get; } = [OidcRuntimeProvider.Unreadable("lost-provider")];
     }
 
     private sealed class SamlSource : IExternalIdentityProviderSource

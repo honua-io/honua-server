@@ -26,8 +26,9 @@ internal sealed partial class HonuaFeatureService
             RelatedTokenBinding(request, plan.Origin, context));
         var cursor = string.IsNullOrEmpty(request.PageToken) ? (RelatedPageCursor?)null :
             tokens.Decode(request.PageToken, now);
+        var (localKey, relatedKey) = ResolveJoinKeys(plan.Relationship);
         var relationship = RelatedQuery.ForObjects(request.ObjectIds.Order().ToArray(), plan.Related.StorageLayerId,
-            plan.Relationship.OriginKeyField, plan.Relationship.DestinationKeyField) with
+            localKey, relatedKey) with
         {
             SqlFilter = plan.Query.Query.SqlFilter,
             OutFields = plan.Query.Query.OutFields,
@@ -51,6 +52,11 @@ internal sealed partial class HonuaFeatureService
             .ConfigureAwait(false);
         return BuildRelatedResponse(plan, page, tokens);
     }
+
+    private static (string LocalKey, string RelatedKey) ResolveJoinKeys(Proto.RelationshipDescriptor relationship)
+        => relationship.Role == Proto.RelationshipRole.Destination
+            ? (relationship.DestinationKeyField, relationship.OriginKeyField)
+            : (relationship.OriginKeyField, relationship.DestinationKeyField);
 
     private void ValidateRelatedRequest(Proto.QueryRelatedRecordsRequest request)
     {
