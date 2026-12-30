@@ -5,6 +5,7 @@ using System.Net;
 using FluentAssertions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.Shared.Models;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -75,7 +76,7 @@ public sealed partial class OgcServiceMigrationScannerTests
         });
 
         var resource = artifact.Resources.Should().ContainSingle(r => r.Name == "ns:elevation").Subject;
-        resource.Fields.Should().ContainSingle(f => f.Name == "elevation" && f.FieldType == "xsd:double" && f.Nullable);
+        resource.Fields.Should().ContainSingle(f => f.Name == "elevation" && f.FieldType == "xsd:double" && f.Nullable == true);
         resource.Fields.Should().ContainSingle(f => f.Name == "id" && f.FieldType == "xsd:int");
         resource.Fields.Should().ContainSingle(f => f.Name == "the_geom");
     }
