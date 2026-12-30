@@ -154,11 +154,51 @@ def _check_spec_validate(_content_type: str, body: bytes) -> Verdict:
     return True, "ok"
 
 
-def _check_spec_apply_sse(_content_type: str, body: bytes) -> Verdict:
-    text = body.decode("utf-8", errors="replace")
-    if "event: ApplyCompleted" not in text:
-        return False, "spec apply SSE stream missing ApplyCompleted event"
+def _parse_sse_block(block: str) -> tuple[str | None, str]:
+    event_name: str | None = None
+    data_lines: list[str] = []
+    for line in block.splitlines():
+        if line.startswith("event:"):
+            event_name = line[6:].strip()
+        elif line.startswith("data:"):
+            data_lines.append(line[5:].strip())
+    return event_name, "\n".join(data_lines)
+
+
+def _is_error_diagnostic(diagnostic: object) -> bool:
+    if not isinstance(diagnostic, dict):
+        return False
+    severity = str(diagnostic.get("severity", "")).lower()
+    return severity == "error" or diagnostic.get("code") == "spec-apply-unhandled"
+
+
+def _validate_apply_completed_json(payload: str) -> Verdict:
+    try:
+        parsed = json.loads(payload)
+    except json.JSONDecodeError as exc:
+        return False, f"spec apply ApplyCompleted payload is not valid JSON: {exc}"
+    if not isinstance(parsed, dict):
+        return False, "spec apply ApplyCompleted payload is not a JSON object"
+    if _is_error_diagnostic(parsed.get("diagnostic")):
+        code = parsed["diagnostic"].get("code") or parsed["diagnostic"].get("severity")
+        return False, f"spec apply completed with error diagnostic: {code}"
+    summary = parsed.get("summary")
+    if not isinstance(summary, dict):
+        return False, "spec apply ApplyCompleted payload missing summary object"
+    failed_nodes = summary.get("failedNodes")
+    if not isinstance(failed_nodes, int) or isinstance(failed_nodes, bool) or failed_nodes != 0:
+        return False, f"spec apply reported failedNodes={failed_nodes!r}"
+    if summary.get("cancelled") is True:
+        return False, "spec apply reported cancelled=true"
     return True, "ok"
+
+
+def _check_spec_apply_sse(_content_type: str, body: bytes) -> Verdict:
+    blocks = body.decode("utf-8", errors="replace").replace("\r\n", "\n").split("\n\n")
+    completed = [data for event, data in (_parse_sse_block(b) for b in blocks) if event == "ApplyCompleted"]
+    if not completed:
+        return False, "spec apply SSE stream missing ApplyCompleted event"
+    return _validate_apply_completed_json(completed[-1])
 
 
 def _check_json_array(_content_type: str, body: bytes) -> Verdict:
