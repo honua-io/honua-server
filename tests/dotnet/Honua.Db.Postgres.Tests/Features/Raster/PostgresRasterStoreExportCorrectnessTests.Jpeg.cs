@@ -36,7 +36,7 @@ public sealed partial class PostgresRasterStoreExportCorrectnessTests
                 new RasterQuery
                 {
                     OutputFormat = RasterFormat.TIFF,
-                    Compression = TiffCompression.JPEG,
+                    TiffCompression = TiffCompression.JPEG,
                     Quality = 80
                 });
 
