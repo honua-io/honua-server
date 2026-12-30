@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using Honua.Protocols.Ogc.Classic.Wfs20.Models;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
@@ -25,19 +26,38 @@ internal sealed partial class Wfs20Handler
         public string? SrsName { get; init; }
     }
 
-    private static MultiQueryPagingParameters ExpandMultiQueryPagingParameters(
-        IReadOnlyList<Wfs20XmlQueryParameters> xmlQueries,
-        string? fallbackSortBy,
-        string? fallbackSrsName)
+    private static bool NeedsMultiQueryPagingLinks(MultiQueryRequest request, long totalMatched)
     {
-        var expanded = xmlQueries
-            .SelectMany(query => Wfs20Utilities.ParseTypeNames(query.TypeNames)
-                .Select(typeName => (
-                    TypeName: typeName,
+        if (request.MaxFeatures <= 0)
+        {
+            return false;
+        }
+
+        if (request.IsHitsRequest)
+        {
+            return request.Offset < totalMatched;
+        }
+
+        var nextOffset = (long)request.Offset + request.MaxFeatures;
+        return (nextOffset < totalMatched && nextOffset <= int.MaxValue) || request.Offset > 0;
+    }
+
+    private static string? ResolveMultiQueryExportSortBy(MultiQueryRequest request) =>
+        request.Queries.FirstOrDefault(static query => !string.IsNullOrWhiteSpace(query.SortBy))?.SortBy
+            ?? request.SortBy;
+
+    private static MultiQueryPagingParameters ExpandMultiQueryPagingParameters(
+        ImmutableArray<WfsFeatureTypeDescriptor> publishedTypes,
+        MultiQueryRequest request)
+    {
+        var expanded = request.Queries
+            .SelectMany(query => ResolveRequestedFeatureTypes(publishedTypes, Wfs20Utilities.ParseTypeNames(query.TypeNames))
+                .Select(featureType => (
+                    TypeName: featureType.QualifiedName,
                     query.Filter,
                     query.PropertyName,
-                    SortBy: query.SortBy ?? fallbackSortBy,
-                    SrsName: query.SrsName ?? fallbackSrsName)))
+                    SortBy: query.SortBy ?? request.SortBy,
+                    SrsName: query.SrsName ?? request.FallbackSrsName)))
             .ToArray();
 
         return new MultiQueryPagingParameters

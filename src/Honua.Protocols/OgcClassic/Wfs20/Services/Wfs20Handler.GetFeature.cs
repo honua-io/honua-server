@@ -432,9 +432,11 @@ internal sealed partial class Wfs20Handler
         RecordWfsLayerUsage(context, Wfs20Utilities.Operations.GetFeature, selectedTypes);
         var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{BaseUrlResolver.GetBaseUrl(context)}/wfs");
 
-        // Expand per-query continuation parameters once per type name so KVP multi-query
-        // token counts align one-for-one with TYPENAMES (WFS 2.0 §8.8.6.5).
-        var pagingParams = ExpandMultiQueryPagingParameters(xmlQueries, request.SortBy, request.FallbackSrsName);
+        // Expand per-query continuation parameters over the deduplicated resolved types
+        // only when paging links are needed, keeping token counts aligned and bounded.
+        var pagingParams = NeedsMultiQueryPagingLinks(request, planSet.TotalMatched)
+            ? ExpandMultiQueryPagingParameters(publishedTypes, request)
+            : new MultiQueryPagingParameters { TypeNames = [] };
 
         if (planSet.TotalMatched == 0)
         {
@@ -486,7 +488,7 @@ internal sealed partial class Wfs20Handler
                 responseMetadata.PagingLinks.Next);
         }
 
-        return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (request.NormalizedFormat, responseMetadata, [.. selectedTypes], pagingParams.SortBy)), cancellationToken);
+        return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (request.NormalizedFormat, responseMetadata, [.. selectedTypes], ResolveMultiQueryExportSortBy(request))), cancellationToken);
     }
 
     private sealed class PlanFormatOptions

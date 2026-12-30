@@ -97,6 +97,45 @@ public sealed partial class Wfs20EndpointsTests
         AssertSingleFeature(page3Doc, "Related_Test_Layer_1", ("PageSortGamma", "4326"));
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_MultiQueryXmlWithRepeatedTypeName_NextLinkDeduplicatesAndKeepsMatchTotal()
+    {
+        await using var fixture = await StartIsolatedApplicationAsync();
+        const string firstMarker = "RepeatedTypeFirst";
+        const string secondMarker = "RepeatedTypeSecond";
+        await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, $"{firstMarker}-1");
+        await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, $"{firstMarker}-2");
+        await fixture.InsertFeatureAsync(1, secondMarker);
+
+        using var requestContent = new StringContent(
+            BuildRepeatedTypePagingXml(firstMarker, secondMarker),
+            Encoding.UTF8,
+            "application/xml");
+        using var page1Response = await fixture.Client.PostAsync("/wfs", requestContent);
+        var page1Doc = await ReadXmlOkAsync(page1Response);
+        ReadNumberMatched(page1Doc).Should().Be("3");
+        var page1Next = ReadNextPathAndQuery(page1Doc);
+        ReadTypeNameTokens(page1Next).Should().HaveCount(2);
+        var page1Names = ReadFeatureNames(page1Doc);
+        page1Names.Should().HaveCount(1);
+
+        using var page2Response = await fixture.Client.GetAsync(page1Next);
+        var page2Doc = await ReadXmlOkAsync(page2Response);
+        ReadNumberMatched(page2Doc).Should().Be("3");
+        var page2Names = ReadFeatureNames(page2Doc);
+        page2Names.Should().HaveCount(1);
+
+        using var page3Response = await fixture.Client.GetAsync(ReadNextPathAndQuery(page2Doc));
+        var page3Doc = await ReadXmlOkAsync(page3Response);
+        ReadNumberMatched(page3Doc).Should().Be("3");
+        ReadNextAttribute(page3Doc).Should().BeNull();
+        page1Names.Concat(page2Names).Concat(ReadFeatureNames(page3Doc))
+            .Should().BeEquivalentTo([$"{firstMarker}-1", $"{firstMarker}-2", secondMarker]);
+    }
+
     private static async Task<XDocument> ReadXmlOkAsync(HttpResponseMessage response)
     {
         var content = await response.Content.ReadAsStringAsync();
@@ -104,13 +143,62 @@ public sealed partial class Wfs20EndpointsTests
         return XDocument.Parse(content);
     }
 
+    private static XAttribute? ReadNextAttribute(XDocument doc) =>
+        doc.Root?.Attributes()
+            .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "next", StringComparison.OrdinalIgnoreCase));
+
     private static string ReadNextPathAndQuery(XDocument doc)
     {
-        var nextAttr = doc.Root?.Attributes()
-            .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "next", StringComparison.OrdinalIgnoreCase));
+        var nextAttr = ReadNextAttribute(doc);
         nextAttr.Should().NotBeNull();
         return new Uri(nextAttr!.Value).PathAndQuery;
     }
+
+    private static string ReadNumberMatched(XDocument doc)
+    {
+        var attr = doc.Root?.Attribute("numberMatched");
+        attr.Should().NotBeNull();
+        return attr!.Value;
+    }
+
+    private static string[] ReadFeatureNames(XDocument doc)
+    {
+        XNamespace featureNamespace = WebAppFixture.TestWfsNamespaceUri;
+        return doc.Descendants(featureNamespace + "name").Select(element => element.Value).ToArray();
+    }
+
+    private static string[] ReadTypeNameTokens(string nextPathAndQuery)
+    {
+        var rawQuery = new Uri($"http://localhost{nextPathAndQuery}").Query.TrimStart('?');
+        var typeNamesParam = rawQuery
+            .Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault(part => part.StartsWith("TYPENAMES=", StringComparison.OrdinalIgnoreCase));
+        typeNamesParam.Should().NotBeNull(nextPathAndQuery);
+        var value = Uri.UnescapeDataString(typeNamesParam!["TYPENAMES=".Length..]);
+        return value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    private static string BuildRepeatedTypePagingXml(string firstMarker, string secondMarker) => $$"""
+        <wfs:GetFeature service="WFS" version="2.0.0" count="1"
+            xmlns:wfs="http://www.opengis.net/wfs/2.0"
+            xmlns:fes="http://www.opengis.net/fes/2.0">
+          <wfs:Query typeNames="Test_Layer,Test_Layer,Test_Layer">
+            <fes:Filter><fes:Or>
+              <fes:PropertyIsEqualTo>
+                <fes:ValueReference>name</fes:ValueReference><fes:Literal>{{firstMarker}}-1</fes:Literal>
+              </fes:PropertyIsEqualTo>
+              <fes:PropertyIsEqualTo>
+                <fes:ValueReference>name</fes:ValueReference><fes:Literal>{{firstMarker}}-2</fes:Literal>
+              </fes:PropertyIsEqualTo>
+            </fes:Or></fes:Filter>
+          </wfs:Query>
+          <wfs:Query typeNames="Related_Test_Layer_1">
+            <fes:Filter><fes:PropertyIsEqualTo>
+              <fes:ValueReference>name</fes:ValueReference><fes:Literal>{{secondMarker}}</fes:Literal>
+            </fes:PropertyIsEqualTo></fes:Filter>
+          </wfs:Query>
+        </wfs:GetFeature>
+        """;
 
     private static void AssertSingleFeature(
         XDocument doc,
