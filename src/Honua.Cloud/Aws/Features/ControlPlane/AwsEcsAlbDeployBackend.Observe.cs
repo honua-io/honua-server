@@ -68,7 +68,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
         CancellationToken cancellationToken)
     {
         var spec = operation.Deploy!;
-        _ = TryResolveCanaryWeightPercentage(spec, out var desiredCanaryWeight, out _);
+        var desiredCanaryWeight = ResolveCanaryWeightPercentage(spec).Weight;
 
         var ruleState = await AlbClient.GetListenerRuleWeightsAsync(
                 target.ListenerRuleArn!,

@@ -102,11 +102,12 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             warnings.Add("No artifact reference is configured for this target.");
         }
 
-        if (!TryResolveCanaryWeightPercentage(spec, out var canaryWeight, out var canaryError))
+        var canaryWeight = ResolveCanaryWeightPercentage(spec);
+        if (!canaryWeight.IsValid)
         {
-            blockingReasons.Add(canaryError ?? "AWS ECS/ALB canary weight is invalid.");
+            blockingReasons.Add(canaryWeight.Error ?? "AWS ECS/ALB canary weight is invalid.");
         }
-        else if (canaryWeight.HasValue &&
+        else if (canaryWeight.Weight.HasValue &&
             (!spec.Parameters.TryGetValue("telemetry.connection", out var telemetryConnection) ||
              string.IsNullOrWhiteSpace(telemetryConnection)))
         {
@@ -163,7 +164,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             };
         }
 
-        _ = TryResolveCanaryWeightPercentage(spec, out var canaryWeight, out _);
+        var canaryWeight = ResolveCanaryWeightPercentage(spec).Weight;
 
         using var activity = StartActivity(ControlPlaneTelemetry.Activities.BackendStart, operation, target);
 
