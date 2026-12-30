@@ -192,13 +192,18 @@ internal static class MvtTileCache
             cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<MvtTileCachePlan> BuildAuthorizedPlanAsync(
+    private static async Task<MvtTileCachePlan?> BuildAuthorizedPlanAsync(
         (IServiceProvider Provider, (ICloudFileStorage Storage, CloudStorageOptions? Options, IMetadataV2GraphProvider GraphProvider) Cache) env,
         (string MetadataEtag, MvtTileCachePlanRequest Request, TileCacheLayerPolicyTarget Target) target,
         CancellationToken cancellationToken)
     {
         var (rlsFingerprint, maskFingerprint) = await ResolvePolicyFingerprintsAsync(
             env.Provider, target.Target, cancellationToken).ConfigureAwait(false);
+        if (rlsFingerprint is null)
+        {
+            return null;
+        }
+
         return await BuildPlanAsync(
             new MvtTileCachePlanBuildInput
             {
@@ -313,7 +318,7 @@ internal static class MvtTileCache
         };
     }
 
-    private static async Task<(string RlsFingerprint, string FieldMaskFingerprint)> ResolvePolicyFingerprintsAsync(
+    private static async Task<(string? RlsFingerprint, string FieldMaskFingerprint)> ResolvePolicyFingerprintsAsync(
         IServiceProvider services,
         TileCacheLayerPolicyTarget target,
         CancellationToken cancellationToken)
@@ -321,6 +326,10 @@ internal static class MvtTileCache
         var rlsSource = services.GetService<IRowLevelSecurityFilterSource>();
         var rlsFingerprint = await CloudTileCache.BuildRlsFingerprintAsync(
             rlsSource, [target], cancellationToken).ConfigureAwait(false);
+        if (rlsFingerprint is null)
+        {
+            return (null, string.Empty);
+        }
 
         var maskSource = services.GetService<IFieldMaskSource>();
         var maskSnapshot = await CloudTileCache.ResolveFieldMaskSnapshotAsync(
