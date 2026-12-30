@@ -1569,7 +1569,7 @@ public class PostgresSqlFilterTranslatorTests
         var result = _translator.Translate(spatial, resource);
 
         result.Sql.Should().Contain("ST_Transform(\"geom\"::geometry, 4326)::geography");
-        result.Sql.Should().NotContain("COALESCE");
+        result.Sql.Should().NotContain("spatial_ref_sys");
         result.Parameters.Should().Contain(1000d);
     }
 }
