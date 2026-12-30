@@ -60,12 +60,47 @@ class ReceiptTests(unittest.TestCase):
             output = Path(directory, "receipt", "cite.json")
             subprocess.run([sys.executable, str(SCRIPT), "--summary", str(summary), "--output", str(output),
                             "--source-sha", SHA, "--run-url", "https://runs/1",
-                            "--image", f"ghcr.io/honua-io/honua-server@{DIGEST}", "--verdict-outcome", "success",
-                            "--status-page-fresh", "false"],
+                            "--image", f"ghcr.io/honua-io/honua-server@{DIGEST}", "--architecture", "arm64",
+                            "--verdict-outcome", "success", "--status-page-fresh", "false"],
                            check=True, capture_output=True)
             document = json.loads(output.read_text(encoding="utf-8"))
-        self.assertEqual((document["contract"], document["imageDigest"], document["sourceSha"], document["verdict"],
-                          document["statusPageFresh"]), (MODULE.CONTRACT, DIGEST, SHA, "passed", False))
+        self.assertEqual((document["contract"], document["imageDigest"], document["sourceSha"],
+                          document["architecture"], document["verdict"], document["statusPageFresh"]),
+                         (MODULE.CONTRACT, DIGEST, SHA, "arm64", "passed", False))
+
+    def test_candidate_receipt_requires_arm64_while_source_build_allows_amd64(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory, "conformance-summary.json")
+            summary.write_text(json.dumps({"suites": [suite("KML 2.2", 3, 3)]}), encoding="utf-8")
+            cand_out = Path(directory, "candidate-amd64.json")
+            subprocess.run([sys.executable, str(SCRIPT), "--summary", str(summary), "--output", str(cand_out),
+                            "--source-sha", SHA, "--run-url", "https://runs/1",
+                            "--image", f"ghcr.io/honua-io/honua-server@{DIGEST}", "--architecture", "amd64",
+                            "--candidate", "--verdict-outcome", "success", "--status-page-fresh", "true"],
+                           check=True, capture_output=True)
+            cand_doc = json.loads(cand_out.read_text(encoding="utf-8"))
+            src_out = Path(directory, "source-amd64.json")
+            subprocess.run([sys.executable, str(SCRIPT), "--summary", str(summary), "--output", str(src_out),
+                            "--source-sha", SHA, "--run-url", "https://runs/2",
+                            "--image-id", DIGEST, "--architecture", "amd64",
+                            "--verdict-outcome", "success", "--status-page-fresh", "true"],
+                           check=True, capture_output=True)
+            src_doc = json.loads(src_out.read_text(encoding="utf-8"))
+        self.assertEqual((cand_doc["architecture"], cand_doc["verdict"]), ("amd64", "failed"))
+        self.assertEqual(cand_doc["requiredArchitectures"], ["arm64"])
+        self.assertEqual((src_doc["architecture"], src_doc["verdict"]), ("amd64", "passed"))
+
+    def test_wcs20_core_only_scope_is_recorded_in_receipt(self):
+        summary = {"suites": [suite("WCS 2.0", 82, 82), suite("KML 2.2", 42, 42)]}
+        document = MODULE.receipt(summary, {"sourceSha": SHA, "architecture": "arm64",
+                                            "verdict": "passed", "statusPageFresh": True})
+        wcs = next(entry for entry in document["suites"] if entry["name"] == "WCS 2.0")
+        self.assertEqual(wcs["scope"]["profile"], "core")
+        self.assertEqual(wcs["scope"]["scope"], "core-only")
+        self.assertIn("eo-wcs", wcs["scope"]["excludedExtensions"])
+        self.assertEqual(document["suiteScopeLimitations"]["WCS 2.0"], wcs["scope"])
+        wcs_script = (ROOT / "docker/cite/shared/scripts/execute-wcs20-tests.sh").read_text(encoding="utf-8")
+        self.assertIn("WCS 2.0 CITE Thin-Slice Limitations", wcs_script)
 
 
 class WorkflowTests(unittest.TestCase):
@@ -74,6 +109,70 @@ class WorkflowTests(unittest.TestCase):
                              Loader=yaml.BaseLoader)
         self.evidence = workflow["jobs"]["evidence"]
         self.steps = {step.get("id") or step.get("name"): step for step in self.evidence["steps"]}
+
+    def test_candidate_runs_use_arm64_runner_and_pass_architecture_to_receipts(self):
+        runs_on = self.evidence["runs-on"]
+        self.assertIn("ubuntu-24.04-arm", runs_on)
+        self.assertIn("inputs.server_image", runs_on)
+        self.assertIn("inputs.candidate_id", runs_on)
+        self.assertIn("ubuntu-latest", runs_on)
+        receipt = self.steps["receipt"]
+        self.assertIn("--architecture", receipt["run"])
+        self.assertIn("--candidate", receipt["run"])
+        release_receipt = self.steps["Write the release promise receipt"]
+        self.assertIn("--architecture", release_receipt["run"])
+        qemu = self.steps["Set up QEMU for cross-arch CITE harness images"]
+        self.assertIn("runner.arch == 'ARM64'", qemu["if"])
+
+    @staticmethod
+    def _write_receipt_fixture(directory: Path) -> tuple[Path, Path]:
+        stub_bin = directory / "bin"
+        stub_bin.mkdir()
+        docker_stub = stub_bin / "docker"
+        docker_stub.write_text(
+            "#!/usr/bin/env bash\n"
+            "case \"$*\" in\n"
+            "  *'{{.Architecture}}'*) printf '%s\\n' \"$FAKE_ARCH\" ;;\n"
+            "  *'{{.Id}}'*) printf '%s\\n' \"$FAKE_ID\" ;;\n"
+            "  *) exit 1 ;;\n"
+            "esac\n",
+            encoding="utf-8",
+        )
+        docker_stub.chmod(0o755)
+        work = directory / "work"
+        (work / "artifacts/cite-evidence").mkdir(parents=True)
+        (work / "artifacts/cite-evidence/conformance-summary.json").write_text(
+            json.dumps({"suites": [suite("WCS 2.0", 82, 82)]}), encoding="utf-8")
+        (work / "scripts").symlink_to(ROOT / "scripts")
+        return stub_bin, work
+
+    def test_receipt_step_script_records_tested_arch_and_enforces_candidate_arm64(self):
+        script = self.steps["receipt"]["run"]
+        with tempfile.TemporaryDirectory() as directory:
+            stub_bin, work = self._write_receipt_fixture(Path(directory))
+            gh_out, gh_sum = Path(directory, "gh_out.txt"), Path(directory, "gh_sum.txt")
+            for fake_arch, expected_verdict in (("arm64", "passed"), ("amd64", "failed")):
+                gh_out.write_text("", encoding="utf-8")
+                gh_sum.write_text("", encoding="utf-8")
+                env = {
+                    "PATH": f"{stub_bin}:/usr/bin:/bin",
+                    "SERVER_IMAGE": f"ghcr.io/honua-io/honua-server@{DIGEST}",
+                    "CANDIDATE_ID": DIGEST,
+                    "SOURCE_SHA": SHA,
+                    "RUN_URL": "https://runs/42",
+                    "STATUS_PAGE_FRESH": "true",
+                    "VERDICT_OUTCOME": "success",
+                    "RUNNER_ARCH": "ARM64" if fake_arch == "arm64" else "X64",
+                    "FAKE_ARCH": fake_arch,
+                    "FAKE_ID": DIGEST,
+                    "GITHUB_OUTPUT": str(gh_out),
+                    "GITHUB_STEP_SUMMARY": str(gh_sum),
+                }
+                subprocess.run(["bash", "-c", script], cwd=work, env=env, check=True, capture_output=True)
+                doc = json.loads((work / "artifacts/cite-receipt/cite.json").read_text(encoding="utf-8"))
+                self.assertEqual((doc["architecture"], doc["verdict"]), (fake_arch, expected_verdict))
+                self.assertEqual(doc["suiteScopeLimitations"]["WCS 2.0"]["profile"], "core")
+                self.assertIn(f"tested_arch={fake_arch}", gh_out.read_text(encoding="utf-8"))
 
     def test_freshness_is_a_separate_signal_that_never_fails_the_run(self):
         freshness = self.steps["freshness"]

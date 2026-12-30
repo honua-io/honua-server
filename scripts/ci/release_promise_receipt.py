@@ -36,6 +36,8 @@ DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 SUCCESS = "success"
 FULL_SCOPE = "full"
+REQUIRED_CITE_CANDIDATE_ARCH = "arm64"
+CITE_ARCHITECTURES = frozenset({"amd64", "arm64"})
 
 Inspect = Callable[[list[str]], str]
 
@@ -161,7 +163,14 @@ def _full_ci(args: argparse.Namespace) -> dict[str, Any]:
 def _cite(args: argparse.Namespace) -> dict[str, Any]:
     checks = cite_checks(_read_json(args.summary))
     digest = verified_index_digest(_image_digest(args.server_image), args.source_sha) if args.server_image else None
-    return build_receipt("cite", args.candidate_id, Measurement(checks, digest, args.verdict_outcome == SUCCESS))
+    architecture = args.architecture.strip().lower()
+    if architecture and architecture not in CITE_ARCHITECTURES:
+        raise ValueError(f"--architecture must be amd64 or arm64 (got {args.architecture!r})")
+    verdict_passed = args.verdict_outcome == SUCCESS and architecture == REQUIRED_CITE_CANDIDATE_ARCH
+    receipt = build_receipt("cite", args.candidate_id, Measurement(checks, digest, verdict_passed))
+    if architecture:
+        receipt["architecture"] = architecture
+    return receipt
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -177,6 +186,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     cite.add_argument("--summary", type=Path, required=True, help="conformance-summary.json")
     cite.add_argument("--verdict-outcome", required=True, help="outcome of the run's conformance verdict step")
     cite.add_argument("--server-image", default="", help=f"{SERVER_REPOSITORY}@<index digest> the suites ran")
+    cite.add_argument("--architecture", default="", help="tested container architecture (arm64 required for candidates)")
     cite.set_defaults(build=_cite)
     for command in (full_ci, cite):
         command.add_argument("--candidate-id", required=True)
