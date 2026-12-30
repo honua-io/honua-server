@@ -385,10 +385,11 @@ internal sealed partial class GeoservicesImportService
 
             await IndexAndAnalyzeAsync((connection, targetSchema, loadTable), layerInfo, cancellationToken);
 
+            IReadOnlyList<int> replacedLayerIds = [];
             if (replacingExistingTarget)
             {
                 var replacement = new GeoservicesLayerPublicationService.StagedLayer(intendedLayer, intendedPublication.Table, loadTable);
-                await ReplaceTargetAsync(transaction, (intendedPublication, replacement), cancellationToken);
+                replacedLayerIds = await ReplaceTargetAsync(transaction, (intendedPublication, replacement), cancellationToken);
             }
 
             await PrepareImportCommitAsync(receiptContext with
@@ -424,7 +425,13 @@ internal sealed partial class GeoservicesImportService
             else if (replacingExistingTarget)
             {
                 await _layerPublicationService.RefreshLayersOfReplacedTableAsync(
-                    new(_connectionProvider.GetConnectionString(), targetSchema, request.TableName));
+                    new(_connectionProvider.GetConnectionString(), targetSchema, request.TableName)
+                    {
+                        LayerIds = replacedLayerIds,
+                        ReplacedSourceObjectIds = objectIdMap,
+                        ImportedAttachmentStore = _attachmentStore as IImportedAttachmentStore,
+                        Warnings = warnings
+                    });
             }
 
             // Attachment accounting is kept on its own evidence (advertised / copied / failed /
