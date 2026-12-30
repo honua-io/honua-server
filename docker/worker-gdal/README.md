@@ -118,8 +118,10 @@ CLIs. It is **opt-in** and auto-selected only when the image is already present
 locally, so the managed loop is never blocked on a pull (`--in-process` forces the
 fast path). The runner is correct-by-construction:
 
-- Each native executor does all file I/O inside a per-job scratch workspace under
-  `GdalWorker:ScratchRoot` and passes absolute workspace paths to the tool.
+- Each native executor except `coverage.multidim.metadata` does all file I/O inside a
+  per-job scratch workspace under `GdalWorker:ScratchRoot` and passes absolute workspace
+  paths to the tool. `coverage.multidim.metadata` reads its source in place under
+  `GdalWorker:LocalCoverageRoot` and writes the Zarr store beside it.
 - `DockerGdalCommandRunner` bind-mounts that workspace at the **identical absolute
   path** (`docker run --rm --network none --user 1001:1001 -v <ws>:<ws> -w <ws>
   --entrypoint <tool> honua-worker-etl <args…>`), so the executor's absolute paths
