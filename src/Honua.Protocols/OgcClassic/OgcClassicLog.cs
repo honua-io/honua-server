@@ -62,4 +62,16 @@ internal static partial class OgcClassicLog
         Level = LogLevel.Warning,
         Message = "WMS COG tile read failed for registration {RegistrationId} at z{Zoom} row {Row} col {Column}")]
     public static partial void CogTileReadForMapFailed(ILogger logger, long registrationId, int zoom, int row, int column, Exception exception);
+
+    [LoggerMessage(
+        EventId = 5649,
+        Level = LogLevel.Warning,
+        Message = "WMS COG tile decode failed for registration {RegistrationId} at z{Zoom} row {Row} col {Column}")]
+    public static partial void CogTileDecodeForMapFailed(ILogger logger, long registrationId, int zoom, int row, int column);
+
+    [LoggerMessage(
+        EventId = 5654,
+        Level = LogLevel.Warning,
+        Message = "WMS COG tile decode failed for layer {LayerId} at z{Zoom} row {Row} col {Column}")]
+    public static partial void CogTileDecodeForLayerMapFailed(ILogger logger, int layerId, int zoom, int row, int column);
 }

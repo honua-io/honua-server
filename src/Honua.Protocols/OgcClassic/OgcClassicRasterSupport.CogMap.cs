@@ -55,6 +55,12 @@ internal static partial class OgcClassicRasterSupport
         public required RasterMapRenderInput RenderInput { get; init; }
         public required IReadOnlyList<CogTileRead> Reads { get; init; }
         public required ConcurrentDictionary<CogTileRead, CogTilePixels> Tiles { get; init; }
+        public required ILogger Logger { get; init; }
+    }
+
+    private readonly record struct CogMapDrawOutcome(int DrawnCount, int DecodeFailures)
+    {
+        public bool OnlyFailed => DrawnCount == 0 && DecodeFailures > 0;
     }
 
     private sealed class CogTileReadTarget(ICogTileResolver resolver, ILogger logger)
@@ -214,7 +220,8 @@ internal static partial class OgcClassicRasterSupport
             return new RasterMapRenderResult(null, CreateTooManyCogReadsError(context));
         }
 
-        var target = new CogTileReadTarget(plan.Resolver, CreateCogMapLogger(context));
+        var logger = CreateCogMapLogger(context);
+        var target = new CogTileReadTarget(plan.Resolver, logger);
         await ReadRegisteredCogTilesAsync(target, reads, cancellationToken).ConfigureAwait(false);
         if (DescribeUnreadableMap(context, target) is { } error)
         {
@@ -223,13 +230,14 @@ internal static partial class OgcClassicRasterSupport
 
         return target.Tiles.IsEmpty
             ? default
-            : new RasterMapRenderResult(ComposeCogMapPng(new CogMapComposeInput
+            : ComposeCogMap(context, new CogMapComposeInput
             {
                 MercatorExtent = plan.Extent,
                 RenderInput = plan.Input,
                 Reads = reads,
-                Tiles = target.Tiles
-            }), null);
+                Tiles = target.Tiles,
+                Logger = logger,
+            });
     }
 
     // Null when the tiles that were read make a map, or when the files hold nothing here.
@@ -241,9 +249,12 @@ internal static partial class OgcClassicRasterSupport
         }
 
         return target.OnlyFailed
-            ? StandardErrorHelpers.CreateServiceUnavailable(context, "The layer's COG imagery could not be read.")
+            ? CreateUnreadableCogImageryError(context)
             : null;
     }
+
+    private static IResult CreateUnreadableCogImageryError(HttpContext context) =>
+        StandardErrorHelpers.CreateServiceUnavailable(context, "The layer's COG imagery could not be read.");
 
     private static IResult CreateTooManyCogReadsError(HttpContext context) =>
         StandardErrorHelpers.CreatePayloadTooLarge(
@@ -275,14 +286,14 @@ internal static partial class OgcClassicRasterSupport
             return new RasterMapRenderResult(null, error);
         }
 
-        var bytes = ComposeCogMapPng(new CogMapComposeInput
+        return ComposeCogMap(context, new CogMapComposeInput
         {
             MercatorExtent = plan.Extent,
             RenderInput = plan.Input,
             Reads = reads,
-            Tiles = tiles
+            Tiles = tiles,
+            Logger = CreateCogMapLogger(context),
         });
-        return new RasterMapRenderResult(bytes, null);
     }
 
     private static async Task<(ConcurrentDictionary<CogTileRead, CogTilePixels> Tiles, IResult? Error)> ReadFallbackCogTilesAsync(
@@ -366,12 +377,22 @@ internal static partial class OgcClassicRasterSupport
             : null;
     }
 
-    private static byte[]? ComposeCogMapPng(CogMapComposeInput compose)
+    private static RasterMapRenderResult ComposeCogMap(HttpContext context, CogMapComposeInput compose)
     {
         var info = new SKImageInfo(compose.RenderInput.Width, compose.RenderInput.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         using var surface = SKSurface.Create(info);
-        DrawCogTilesOntoSurface(surface.Canvas, compose);
+        var outcome = DrawCogTilesOntoSurface(surface.Canvas, compose);
+        if (outcome.OnlyFailed)
+        {
+            return new RasterMapRenderResult(null, CreateUnreadableCogImageryError(context));
+        }
+
         using var snapshot = surface.Snapshot();
+        return new RasterMapRenderResult(EncodeComposedCogSnapshot(snapshot, compose), null);
+    }
+
+    private static byte[]? EncodeComposedCogSnapshot(SKImage snapshot, CogMapComposeInput compose)
+    {
         if (!GeographicSridClassifier.IsGeographicSrid(compose.RenderInput.RequestSrid))
         {
             using var encoded = snapshot.Encode(SKEncodedImageFormat.Png, 100);
@@ -381,12 +402,14 @@ internal static partial class OgcClassicRasterSupport
         return ResampleMercatorToGeographicPng(snapshot, compose.MercatorExtent, compose.RenderInput);
     }
 
-    private static void DrawCogTilesOntoSurface(SKCanvas canvas, CogMapComposeInput compose)
+    private static CogMapDrawOutcome DrawCogTilesOntoSurface(SKCanvas canvas, CogMapComposeInput compose)
     {
         canvas.Clear(SKColors.Transparent);
         var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
         var scaleX = compose.RenderInput.Width / (compose.MercatorExtent.XMax - compose.MercatorExtent.XMin);
         var scaleY = compose.RenderInput.Height / (compose.MercatorExtent.YMax - compose.MercatorExtent.YMin);
+        var drawn = 0;
+        var decodeFailures = 0;
         foreach (var read in compose.Reads.Reverse())
         {
             if (!compose.Tiles.TryGetValue(read, out var pixels))
@@ -397,6 +420,8 @@ internal static partial class OgcClassicRasterSupport
             using var image = DecodeCogTileImage(pixels.Data, pixels.RawLayout);
             if (image is null)
             {
+                LogCogTileDecodeFailure(compose, read);
+                decodeFailures++;
                 continue;
             }
 
@@ -407,6 +432,20 @@ internal static partial class OgcClassicRasterSupport
                 (float)((bounds.XMax - compose.MercatorExtent.XMin) * scaleX),
                 (float)((compose.MercatorExtent.YMax - bounds.YMin) * scaleY));
             canvas.DrawImage(image, destination, sampling);
+            drawn++;
         }
+
+        return new CogMapDrawOutcome(drawn, decodeFailures);
+    }
+
+    private static void LogCogTileDecodeFailure(CogMapComposeInput compose, CogTileRead read)
+    {
+        if (read.Registration is { } registration)
+        {
+            OgcClassicLog.CogTileDecodeForMapFailed(compose.Logger, registration.Id, read.Tile.Z, read.Tile.Y, read.Tile.X);
+            return;
+        }
+
+        OgcClassicLog.CogTileDecodeForLayerMapFailed(compose.Logger, compose.RenderInput.StorageLayerId, read.Tile.Z, read.Tile.Y, read.Tile.X);
     }
 }

@@ -261,6 +261,109 @@ public sealed class WmsCogMapRenderTests
         map.GetPixel(32, 32).Should().Be(SKColors.Red);
     }
 
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_AllEncodedTilesUndecodable_ReturnsUncachedServiceUnavailableAndLogsTileAddress()
+    {
+        var requested = (Zoom: -1, Row: -1, Col: -1);
+        _resolver.GetTileAsync(default!, default, default, default, default, default)
+            .ReturnsForAnyArgs(call =>
+            {
+                requested = (call.ArgAt<int>(1), call.ArgAt<int>(2), call.ArgAt<int>(3));
+                return new RasterResult { Data = [0x00, 0x01, 0x02, 0x03], ContentType = "image/png", Width = 256, Height = 256 };
+            });
+        var context = CreateContext();
+
+        var result = await RenderAsync(context, [ReprojectedRegistration(4326) with { Id = 41 }]);
+
+        result.ImageBytes.Should().BeNull();
+        result.ErrorResult.Should().NotBeNull("undecodable imagery must not answer with a blank 200 PNG");
+        (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("could not be read");
+        BypassOutputCacheOnErrorEnvelopePolicy.TryGetErrorEnvelopeCode(context, out var code)
+            .Should().BeTrue("an undecodable map must not be replayed from the cache");
+        code.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        var warnings = LoggedWarnings();
+        warnings.Should().ContainSingle();
+        warnings[0].Should().Contain("41");
+        warnings[0].Should().Contain($"z{requested.Zoom}");
+        warnings[0].Should().Contain($"row {requested.Row}");
+        warnings[0].Should().Contain($"col {requested.Col}");
+    }
+
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_AllRawSampleTilesUndecodable_ReturnsUncachedServiceUnavailableAndLogsTileAddress()
+    {
+        _resolver.GetTileAsync(default!, default, default, default, default, default)
+            .ReturnsForAnyArgs(new RasterResult { Data = [0x01, 0x02, 0x03], ContentType = "application/octet-stream", Width = 256, Height = 256 });
+        var context = CreateContext();
+
+        var result = await RenderAsync(context, [Registration(41)]);
+
+        result.ImageBytes.Should().BeNull();
+        result.ErrorResult.Should().NotBeNull("undecodable raw sample tiles must not answer with a blank 200 PNG");
+        (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("could not be read");
+        BypassOutputCacheOnErrorEnvelopePolicy.TryGetErrorEnvelopeCode(context, out var code).Should().BeTrue();
+        code.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        var warnings = LoggedWarnings();
+        warnings.Should().ContainSingle();
+        warnings[0].Should().Contain("41");
+        warnings[0].Should().Contain("z11");
+        warnings[0].Should().Contain("row 791");
+        warnings[0].Should().Contain("col 327");
+    }
+
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_OneTileUndecodableBesideValidTile_LogsFailureAndDrawsValidTile()
+    {
+        _resolver.GetTileAsync(default!, default, default, default, default, default)
+            .ReturnsForAnyArgs(call => call.Arg<CogRegistration>().Id == 41
+                ? new RasterResult { Data = [0x01, 0x02, 0x03], ContentType = "application/octet-stream", Width = 256, Height = 256 }
+                : new RasterResult { Data = SolidPng(SKColors.Red), ContentType = "image/png", Width = 256, Height = 256 });
+        var context = CreateContext();
+
+        var result = await RenderAsync(context, [Registration(41), ReprojectedRegistration(4326) with { Id = 42 }]);
+
+        result.ErrorResult.Should().BeNull();
+        using var map = SKBitmap.Decode(result.ImageBytes);
+        map.GetPixel(32, 32).Should().Be(SKColors.Red);
+        var warnings = LoggedWarnings();
+        warnings.Should().ContainSingle();
+        warnings[0].Should().Contain("41");
+        warnings[0].Should().Contain("z11");
+        warnings[0].Should().Contain("row 791");
+        warnings[0].Should().Contain("col 327");
+    }
+
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_FallbackAllTilesUndecodable_ReturnsUncachedServiceUnavailableAndLogsLayerAddress()
+    {
+        var requested = (Zoom: -1, Row: -1, Col: -1);
+        _resolver.GetTileForLayerAsync(default!, default)
+            .ReturnsForAnyArgs(call =>
+            {
+                var request = call.Arg<CogLayerTileRequest>();
+                requested = (request.Level, request.Row, request.Col);
+                return new CogTileLookup(
+                    new RasterResult { Data = [0x00, 0x01, 0x02, 0x03], ContentType = "image/png", Width = 256, Height = 256 },
+                    false);
+            });
+        var context = CreateContext();
+
+        var result = await RenderAsync(context, [.. Enumerable.Repeat(ReprojectedRegistration(4326), 65)]);
+
+        result.ImageBytes.Should().BeNull();
+        result.ErrorResult.Should().NotBeNull("undecodable fallback tiles must not answer with a blank 200 PNG");
+        (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("could not be read");
+        BypassOutputCacheOnErrorEnvelopePolicy.TryGetErrorEnvelopeCode(context, out var code).Should().BeTrue();
+        code.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        var warnings = LoggedWarnings();
+        warnings.Should().NotBeEmpty();
+        warnings.Should().Contain(message =>
+            message.Contains("layer 1", StringComparison.Ordinal)
+            && message.Contains($"z{requested.Zoom}", StringComparison.Ordinal)
+            && message.Contains($"row {requested.Row}", StringComparison.Ordinal)
+            && message.Contains($"col {requested.Col}", StringComparison.Ordinal));
+    }
+
     // 700 x 700 pixels do not divide the tile grid, whatever the projection.
     private static CogRegistration ReprojectedRegistration(int srid)
     {
