@@ -112,7 +112,7 @@ public sealed class RepeatedAgentRequestTests : IAsyncLifetime
     private async Task<string[]> OpenProposalIdsAsync()
     {
         var active = await _host.Fixture.Services.GetRequiredService<IOperationProposalStore>().ListActiveAsync();
-        return [.. active.Where(proposal => proposal.ExecutionPayload?.Contains(_dataset, StringComparison.Ordinal) == true)
+        return [.. active.Where(proposal => proposal.Plan.ExecutionPayload?.Contains(_dataset, StringComparison.Ordinal) == true)
             .Select(static proposal => proposal.ProposalId)];
     }
 
