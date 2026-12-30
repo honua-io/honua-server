@@ -67,7 +67,7 @@ public static partial class FeatureAttributeValidator
 
     // One instant has several spellings, and a value may be judged after it was put in canonical form.
     private static bool MatchesTemporalCode(MetadataV2Field field, MetadataV2FieldDomain domain, object value)
-        => field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date &&
+        => field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.Time &&
            TryCanonicalizeTemporalValue(field.Type, value, AttributeValidationProfile.GeoServices) is { } canonical &&
            domain.CodedValues.Any(coded => TryCanonicalizeTemporalValue(
                field.Type, JsonElementConverter.ConvertToScalar(coded.Code), AttributeValidationProfile.GeoServices) == canonical);
@@ -98,7 +98,7 @@ public static partial class FeatureAttributeValidator
                 ? $"Field '{field.Name}' value is outside the allowed range."
                 : null;
         }
-        var numeric = field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.TimestampOffset
+        var numeric = IsTemporalRangeField(field.Type)
             ? ReadTemporalRangeValue(field.Type, value)
             : ReadDouble(value);
         if (numeric is not { } resolved)
@@ -107,34 +107,46 @@ public static partial class FeatureAttributeValidator
             // already covers the canonical-type case; let it pass.
             return null;
         }
-        if (ReadRangeBound(field.Type, domain.Range[0]) is not { } min ||
-            ReadRangeBound(field.Type, domain.Range[1]) is not { } max)
+        if (ReadRangeBound(domain.Range[0]) is not { } min ||
+            ReadRangeBound(domain.Range[1]) is not { } max)
         {
             return null;
         }
         if (resolved < min || resolved > max)
         {
-            return $"Field '{field.Name}' value {resolved} is outside the allowed range [{min}, {max}].";
+            return $"Field '{field.Name}' value {FormatRangeBound(field.Type, resolved)} is outside the allowed range " +
+                   $"[{FormatRangeBound(field.Type, min)}, {FormatRangeBound(field.Type, max)}].";
         }
         return null;
     }
 
-    private static double? ReadTemporalRangeValue(MetadataV2FieldType fieldType, object value)
-        => ReadDouble(value) ?? TryReadTemporalEpochMilliseconds(fieldType, value);
+    private static bool IsTemporalRangeField(MetadataV2FieldType fieldType)
+        => fieldType is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.TimestampOffset;
 
-    private static double? ReadRangeBound(MetadataV2FieldType fieldType, JsonElement bound)
+    private static double? ReadTemporalRangeValue(MetadataV2FieldType fieldType, object value)
     {
-        if (ReadRangeBound(bound) is { } numeric)
+        if (ReadDouble(value) is { } epochMs)
         {
-            return numeric;
+            if (fieldType == MetadataV2FieldType.Date && IsWholeEpochInRange(epochMs))
+            {
+                var date = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds((long)epochMs).UtcDateTime);
+                return new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+            }
+            return epochMs;
         }
-        if (fieldType is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.TimestampOffset &&
-            bound.ValueKind == JsonValueKind.String &&
-            bound.GetString() is { } text)
+        return TryReadTemporalEpochMilliseconds(fieldType, value);
+    }
+
+    private static string FormatRangeBound(MetadataV2FieldType fieldType, double value)
+    {
+        if (IsTemporalRangeField(fieldType) && IsWholeEpochInRange(value))
         {
-            return TryReadTemporalEpochMilliseconds(fieldType, text);
+            var instant = DateTimeOffset.FromUnixTimeMilliseconds((long)value);
+            return fieldType == MetadataV2FieldType.Date
+                ? ExactAttributeValues.FormatDate(DateOnly.FromDateTime(instant.UtcDateTime))
+                : instant.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture);
         }
-        return null;
+        return value.ToString(CultureInfo.InvariantCulture);
     }
 
     private static decimal? ReadDecimalBound(JsonElement bound)

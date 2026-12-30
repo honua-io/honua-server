@@ -163,21 +163,34 @@ public static partial class FeatureAttributeValidator
 
     private static double? TryReadTemporalEpochMilliseconds(MetadataV2FieldType fieldType, object value)
     {
-        return value switch
+        DateTimeOffset? instant = value switch
         {
-            DateTimeOffset offset => offset.ToUnixTimeMilliseconds(),
-            DateTime dateTime => ToUtcOffset(dateTime).ToUnixTimeMilliseconds(),
-            DateOnly dateOnly => new DateTimeOffset(dateOnly.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)).ToUnixTimeMilliseconds(),
+            DateTimeOffset offset => offset.ToUniversalTime(),
+            DateTime dateTime => ToUtcOffset(dateTime),
+            DateOnly dateOnly => new DateTimeOffset(dateOnly.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)),
             string text when fieldType == MetadataV2FieldType.Date &&
                 DateOnly.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate) =>
-                new DateTimeOffset(parsedDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)).ToUnixTimeMilliseconds(),
+                new DateTimeOffset(parsedDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)),
             string text when DateTimeOffset.TryParse(
                 text,
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                out var parsedOffset) => parsedOffset.ToUnixTimeMilliseconds(),
+                out var parsedOffset) => parsedOffset,
             _ => null
         };
+
+        if (instant is not { } resolved)
+        {
+            return null;
+        }
+
+        if (fieldType == MetadataV2FieldType.Date)
+        {
+            var date = DateOnly.FromDateTime(resolved.UtcDateTime);
+            resolved = new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+        }
+
+        return resolved.ToUnixTimeMilliseconds();
     }
 
     private static string? TryCanonicalizeTime(object value)
@@ -222,6 +235,13 @@ public static partial class FeatureAttributeValidator
         => value >= TimeSpan.Zero && value < TimeSpan.FromDays(1);
 
     private static TimeOnly? ParseTimeString(string value)
-        => TimeOnly.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? time : null;
+    {
+        var trimmed = value.Trim();
+        if (trimmed.StartsWith("24", StringComparison.Ordinal))
+        {
+            return null;
+        }
+        return TimeOnly.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? time : null;
+    }
 
 }
