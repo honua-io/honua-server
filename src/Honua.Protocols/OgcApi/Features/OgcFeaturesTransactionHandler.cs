@@ -306,14 +306,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
-        catch (ResourceAccessDeniedException ex)
-        {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
-        }
-        catch (Exception ex) when (ex is NotSupportedException
-            || ExceptionMapper.IsLayerSourceRefusal(ex)
-            || ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        catch (Exception ex) when (HasClientFacingMapping(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -327,6 +320,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while processing the batch operation.");
         }
     }
+
+    private static bool HasClientFacingMapping(Exception exception)
+        => exception is ResourceAccessDeniedException or NotSupportedException
+            || ExceptionMapper.IsLayerSourceRefusal(exception)
+            || ExceptionMapper.IsRetryableServiceUnavailable(exception);
 
     private static async Task<IResult?> AuthorizeBatchOperationKindsAsync(
         HttpContext context,
@@ -686,24 +684,12 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 HonuaTelemetry.RecordException(Activity.Current, ex);
                 return StandardErrorHelpers.CreateBadRequest(context, "Invalid feature payload.");
             }
-            catch (NotSupportedException ex)
-            {
-                HonuaTelemetry.RecordException(Activity.Current, ex);
-                return StandardErrorHelpers.CreateFromException(context, ex);
-            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (ResourceAccessDeniedException ex)
-        {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
-        }
-        catch (Exception ex) when (ex is NotSupportedException
-            || ExceptionMapper.IsLayerSourceRefusal(ex)
-            || ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        catch (Exception ex) when (HasClientFacingMapping(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -1022,24 +1008,12 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 HonuaTelemetry.RecordException(Activity.Current, ex);
                 return StandardErrorHelpers.CreateBadRequest(context, "Invalid feature payload.");
             }
-            catch (NotSupportedException ex)
-            {
-                HonuaTelemetry.RecordException(Activity.Current, ex);
-                return StandardErrorHelpers.CreateFromException(context, ex);
-            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (ResourceAccessDeniedException ex)
-        {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
-        }
-        catch (Exception ex) when (ex is NotSupportedException
-            || ExceptionMapper.IsLayerSourceRefusal(ex)
-            || ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        catch (Exception ex) when (HasClientFacingMapping(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
