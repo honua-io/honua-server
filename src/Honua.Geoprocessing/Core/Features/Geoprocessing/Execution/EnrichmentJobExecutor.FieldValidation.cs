@@ -5,6 +5,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Geoprocessing.Execution;
