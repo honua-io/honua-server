@@ -15,14 +15,12 @@ public interface IZarrStore
 
     Task<ZarrRegistration[]> ListByLayerAsync(int layerId, CancellationToken cancellationToken = default);
 
-    Task UpdateMetadataAsync(long id, ZarrStoreMetadata metadata, CancellationToken cancellationToken = default);
-
     Task<bool> UpdateMetadataAsync(ZarrMetadataUpdate update, CancellationToken cancellationToken = default);
 
     // Records the store root's provider version and discards cached metadata when it differs from the
-    // recorded one, so a rewritten root is never served from the previous scan.
+    // recorded one, so a rewritten root is never served from the previous scan. A refresh that started
+    // from an older recorded version changes nothing.
     Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
-        long id,
-        string? rootVersion,
+        ZarrRootVersionChange change,
         CancellationToken cancellationToken = default);
 }

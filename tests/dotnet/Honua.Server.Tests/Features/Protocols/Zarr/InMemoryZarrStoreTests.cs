@@ -28,15 +28,15 @@ public sealed class InMemoryZarrStoreTests
             RootPath = "cube.zarr"
         });
 
-        (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "v1")).Should().BeTrue();
-        await store.UpdateMetadataAsync(created.Id, CreateMetadata());
+        (await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, null, "v1"))).Should().BeTrue();
+        (await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, CreateMetadata(), "v1"))).Should().BeTrue();
 
-        (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "v1")).Should().BeFalse();
+        (await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, "v1", "v1"))).Should().BeFalse();
         var unchanged = await store.GetAsync(created.Id);
         unchanged!.Metadata.Should().NotBeNull();
         unchanged.RootVersion.Should().Be("v1");
 
-        (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "v2")).Should().BeTrue();
+        (await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, "v1", "v2"))).Should().BeTrue();
         var invalidated = await store.GetAsync(created.Id);
         invalidated!.Metadata.Should().BeNull();
         invalidated.MetadataScannedAt.Should().BeNull();
@@ -48,7 +48,7 @@ public sealed class InMemoryZarrStoreTests
     {
         var store = new InMemoryZarrStore();
 
-        (await store.InvalidateMetadataIfRootVersionChangedAsync(404, "v1")).Should().BeFalse();
+        (await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(404, null, "v1"))).Should().BeFalse();
     }
 
     [UnitTest]
@@ -66,14 +66,36 @@ public sealed class InMemoryZarrStoreTests
         var stale = CreateMetadata() with { PrimaryVariable = "v1" };
         var newer = CreateMetadata() with { PrimaryVariable = "v2" };
 
-        await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "v1");
-        await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "v2");
+        await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, null, "v1"));
+        await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, "v1", "v2"));
         (await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, newer, "v2"))).Should().BeTrue();
 
         (await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, stale, "v1"))).Should().BeFalse();
         var loaded = await store.GetAsync(created.Id);
         loaded!.RootVersion.Should().Be("v2");
         loaded.Metadata!.PrimaryVariable.Should().Be("v2");
+    }
+
+    [UnitTest]
+    public async Task InvalidateMetadataIfRootVersionChangedAsync_StaleRecordedVersion_KeepsNewerVersionAndMetadata()
+    {
+        var store = new InMemoryZarrStore();
+        var created = await store.RegisterAsync(new ZarrRegistrationRequest
+        {
+            LayerId = 1,
+            Name = "late-invalidation",
+            Provider = CloudStorageProvider.AwsS3,
+            Bucket = "bucket",
+            RootPath = "late.zarr"
+        });
+        await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, null, "v2"));
+        await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, CreateMetadata(), "v2"));
+
+        (await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, null, "v1"))).Should().BeFalse();
+
+        var loaded = await store.GetAsync(created.Id);
+        loaded!.RootVersion.Should().Be("v2");
+        loaded.Metadata.Should().NotBeNull();
     }
 
     private static ZarrStoreMetadata CreateMetadata() => new(

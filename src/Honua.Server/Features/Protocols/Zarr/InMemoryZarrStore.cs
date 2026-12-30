@@ -65,21 +65,6 @@ internal sealed class InMemoryZarrStore : IZarrStore
         return Task.FromResult(results);
     }
 
-    public Task UpdateMetadataAsync(long id, ZarrStoreMetadata metadata, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(metadata);
-        _registrations.AddOrUpdate(
-            id,
-            _ => throw new InvalidOperationException($"Zarr registration {id} does not exist."),
-            (_, existing) => existing with
-            {
-                Metadata = metadata,
-                RetainedMetadata = null,
-                MetadataScannedAt = DateTimeOffset.UtcNow
-            });
-        return Task.CompletedTask;
-    }
-
     public Task<bool> UpdateMetadataAsync(ZarrMetadataUpdate update, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(update.Metadata);
@@ -106,25 +91,25 @@ internal sealed class InMemoryZarrStore : IZarrStore
     }
 
     public Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
-        long id,
-        string? rootVersion,
+        ZarrRootVersionChange change,
         CancellationToken cancellationToken = default)
     {
-        while (_registrations.TryGetValue(id, out var existing))
+        while (_registrations.TryGetValue(change.RegistrationId, out var existing))
         {
-            if (string.Equals(existing.RootVersion, rootVersion, StringComparison.Ordinal))
+            if (!string.Equals(existing.RootVersion, change.RecordedRootVersion, StringComparison.Ordinal)
+                || string.Equals(existing.RootVersion, change.ResolvedRootVersion, StringComparison.Ordinal))
             {
                 return Task.FromResult(false);
             }
 
             var invalidated = existing with
             {
-                RootVersion = rootVersion,
+                RootVersion = change.ResolvedRootVersion,
                 RetainedMetadata = existing.Metadata ?? existing.RetainedMetadata,
                 Metadata = null,
                 MetadataScannedAt = null,
             };
-            if (_registrations.TryUpdate(id, invalidated, existing))
+            if (_registrations.TryUpdate(change.RegistrationId, invalidated, existing))
             {
                 return Task.FromResult(true);
             }

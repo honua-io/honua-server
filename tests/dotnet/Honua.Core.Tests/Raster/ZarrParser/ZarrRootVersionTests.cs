@@ -109,6 +109,48 @@ public sealed class ZarrRootVersionTests
         rewritten.Should().NotBeNull().And.NotBe(initial);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ResolveAsync_UnconsolidatedV2Multiscale_ChangesVersionWhenALevelArrayChanges()
+    {
+        var rootAttrs = Encoding.UTF8.GetBytes("""{"multiscales":{"layout":[{"asset":"0"},{"asset":"1"}]}}""");
+        var levelAttrs = Encoding.UTF8.GetBytes("""{"variables":["temp"]}""");
+        var objects = new Dictionary<string, (CloudObjectMetadata Meta, byte[]? Body)>
+        {
+            ["cube.zarr/.zgroup"] = (new CloudObjectMetadata { SizeBytes = 18, ETag = "\"group-static\"" }, null),
+            ["cube.zarr/.zattrs"] = (new CloudObjectMetadata { SizeBytes = rootAttrs.Length, ETag = "\"root-attrs\"" }, rootAttrs),
+            ["cube.zarr/0/.zattrs"] = (new CloudObjectMetadata { SizeBytes = levelAttrs.Length, ETag = "\"level-0\"" }, levelAttrs),
+            ["cube.zarr/1/.zattrs"] = (new CloudObjectMetadata { SizeBytes = levelAttrs.Length, ETag = "\"level-1\"" }, levelAttrs),
+            ["cube.zarr/0/temp/.zarray"] = (new CloudObjectMetadata { SizeBytes = 64, ETag = "\"temp-0\"" }, null),
+            ["cube.zarr/1/temp/.zarray"] = (new CloudObjectMetadata { SizeBytes = 64, ETag = "\"temp-1\"" }, null),
+        };
+        var root = new ZarrStoreRoot("bucket", "cube.zarr");
+
+        var initial = await ZarrRootVersion.ResolveAsync(ReaderWithBodies(objects), root);
+        objects["cube.zarr/1/temp/.zarray"] = (new CloudObjectMetadata { SizeBytes = 64, ETag = "\"temp-1-rewritten\"" }, null);
+        var rewritten = await ZarrRootVersion.ResolveAsync(ReaderWithBodies(objects), root);
+
+        initial.Should().NotBeNull();
+        rewritten.Should().NotBeNull().And.NotBe(initial);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ResolveAsync_UnconsolidatedV2StoreAbovePathLimit_ThrowsInvalidData()
+    {
+        var names = string.Join(',', Enumerable.Range(0, 2081).Select(index => $"\"v{index}\""));
+        var rootAttrs = Encoding.UTF8.GetBytes($$"""{"variables":[{{names}}]}""");
+        var objects = new Dictionary<string, (CloudObjectMetadata Meta, byte[]? Body)>
+        {
+            ["cube.zarr/.zgroup"] = (new CloudObjectMetadata { SizeBytes = 18, ETag = "\"group-static\"" }, null),
+            ["cube.zarr/.zattrs"] = (new CloudObjectMetadata { SizeBytes = rootAttrs.Length, ETag = "\"root-attrs\"" }, rootAttrs),
+        };
+
+        var resolve = () => ZarrRootVersion.ResolveAsync(ReaderWithBodies(objects), new ZarrStoreRoot("bucket", "cube.zarr"));
+
+        await resolve.Should().ThrowAsync<InvalidDataException>();
+    }
+
     private static ICloudRangeReader ReaderWith(Dictionary<string, CloudObjectMetadata> objects)
         => ReaderWithBodies(objects.ToDictionary(pair => pair.Key, pair => (pair.Value, (byte[]?)null)));
 

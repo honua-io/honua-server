@@ -135,31 +135,6 @@ internal sealed class PostgresZarrStore : IZarrStore
         return results.ToArray();
     }
 
-    public async Task UpdateMetadataAsync(
-        long id,
-        ZarrStoreMetadata metadata,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(metadata);
-
-        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand($"""
-            UPDATE {_tableName}
-            SET metadata = @metadata,
-                scan_provenance = NULL,
-                metadata_scanned_at = NOW()
-            WHERE id = @id
-            """, connection);
-        command.Parameters.AddWithValue("id", id);
-        command.Parameters.AddWithValue("metadata", NpgsqlDbType.Jsonb, ZarrStoreCatalogJsonContext.Serialize(metadata));
-
-        var rows = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        if (rows == 0)
-        {
-            throw new InvalidOperationException($"Zarr registration {id} does not exist.");
-        }
-    }
-
     public async Task<bool> UpdateMetadataAsync(
         ZarrMetadataUpdate update,
         CancellationToken cancellationToken = default)
@@ -183,8 +158,7 @@ internal sealed class PostgresZarrStore : IZarrStore
     }
 
     public async Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
-        long id,
-        string? rootVersion,
+        ZarrRootVersionChange change,
         CancellationToken cancellationToken = default)
     {
         // scan_provenance retains the pre-invalidation metadata copy so a retry after a failed
@@ -197,15 +171,17 @@ internal sealed class PostgresZarrStore : IZarrStore
                 metadata = NULL,
                 metadata_scanned_at = NULL
             WHERE id = @id
+              AND root_version IS NOT DISTINCT FROM @recordedRootVersion
               AND root_version IS DISTINCT FROM @rootVersion
             """, connection);
-        command.Parameters.AddWithValue("id", id);
-        command.Parameters.AddWithValue("rootVersion", (object?)rootVersion ?? DBNull.Value);
+        command.Parameters.AddWithValue("id", change.RegistrationId);
+        command.Parameters.AddWithValue("recordedRootVersion", NpgsqlDbType.Text, (object?)change.RecordedRootVersion ?? DBNull.Value);
+        command.Parameters.AddWithValue("rootVersion", NpgsqlDbType.Text, (object?)change.ResolvedRootVersion ?? DBNull.Value);
 
         var invalidated = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
         if (invalidated)
         {
-            PostgresRasterLog.ZarrMetadataInvalidated(_logger, id);
+            PostgresRasterLog.ZarrMetadataInvalidated(_logger, change.RegistrationId);
         }
 
         return invalidated;

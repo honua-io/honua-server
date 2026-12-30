@@ -228,6 +228,7 @@ public sealed class MultidimCoverageScanJobTests
         enriched.Temporal.Should().Be(source.Temporal);
         enriched.Axes.Should().ContainSingle().Which.Name.Should().Be("elevation");
         enriched.YAxisAscending.Should().BeTrue();
+        enriched.EnrichedFromSource.Should().BeTrue();
     }
 
     private const string NetCdfLevels =
@@ -526,12 +527,6 @@ public sealed class MultidimCoverageScanJobTests
         public Task<ZarrRegistration[]> ListByLayerAsync(int layerId, CancellationToken cancellationToken = default)
             => Task.FromResult(initial.Where(r => r.LayerId == layerId).ToArray());
 
-        public Task UpdateMetadataAsync(long id, ZarrStoreMetadata metadata, CancellationToken cancellationToken = default)
-        {
-            Updated.Add((id, metadata));
-            return Task.CompletedTask;
-        }
-
         public Task<bool> UpdateMetadataAsync(ZarrMetadataUpdate update, CancellationToken cancellationToken = default)
         {
             Updated.Add((update.RegistrationId, update.Metadata));
@@ -544,7 +539,7 @@ public sealed class MultidimCoverageScanJobTests
             return Task.FromResult(true);
         }
 
-        public Task<bool> InvalidateMetadataIfRootVersionChangedAsync(long id, string? rootVersion, CancellationToken cancellationToken = default)
+        public Task<bool> InvalidateMetadataIfRootVersionChangedAsync(ZarrRootVersionChange change, CancellationToken cancellationToken = default)
             => Task.FromResult(false);
     }
 

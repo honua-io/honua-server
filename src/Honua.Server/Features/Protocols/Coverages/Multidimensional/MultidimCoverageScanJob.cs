@@ -345,7 +345,8 @@ internal static class MultidimCoverageScanJob
         if (rootVersion is not null)
         {
             await input.ZarrStore
-                .InvalidateMetadataIfRootVersionChangedAsync(zarr.Id, rootVersion, cancellationToken)
+                .InvalidateMetadataIfRootVersionChangedAsync(
+                    new ZarrRootVersionChange(zarr.Id, zarr.RootVersion, rootVersion), cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -466,6 +467,7 @@ internal static class MultidimCoverageScanJob
             Axes = axes,
             YAxisAscending = sourceMetadata.HasYAxisOrientation || hasSourceGrid
                 ? sourceMetadata.YAxisAscending : zarrMetadata.YAxisAscending,
+            EnrichedFromSource = true,
         };
     }
 

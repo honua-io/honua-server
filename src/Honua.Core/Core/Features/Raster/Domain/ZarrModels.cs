@@ -85,6 +85,8 @@ public sealed record ZarrStoreMetadata(
     public ZarrAxis[] Axes { get; init; } = Axes ?? [];
 
     public GeoZarrConventionsMetadata? GeoZarr { get; init; }
+
+    public bool EnrichedFromSource { get; init; }
 }
 
 public sealed record ZarrRegistration
@@ -133,6 +135,11 @@ public readonly record struct ZarrMetadataUpdate(
     long RegistrationId,
     ZarrStoreMetadata Metadata,
     string? ExpectedRootVersion = null);
+
+public readonly record struct ZarrRootVersionChange(
+    long RegistrationId,
+    string? RecordedRootVersion,
+    string? ResolvedRootVersion);
 
 public sealed record ZarrSubsetRequest
 {

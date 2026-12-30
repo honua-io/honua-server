@@ -329,7 +329,9 @@ internal static class ZarrEndpoints
         var rootVersion = await ZarrRootVersion
             .ResolveAsync(reader, new ZarrStoreRoot(registration.Bucket, registration.RootPath), cancellationToken)
             .ConfigureAwait(false);
-        await store.InvalidateMetadataIfRootVersionChangedAsync(registration.Id, rootVersion, cancellationToken)
+        await store
+            .InvalidateMetadataIfRootVersionChangedAsync(
+                new ZarrRootVersionChange(registration.Id, registration.RootVersion, rootVersion), cancellationToken)
             .ConfigureAwait(false);
 
         var metadata = await extractor
@@ -352,27 +354,33 @@ internal static class ZarrEndpoints
             ?? throw new InvalidOperationException($"Zarr registration {registration.Id} was removed during refresh.");
     }
 
-    // Derived Zarr stores carry source georeferencing and vertical axes only in registered metadata,
-    // so refresh preserves those fields when the refreshed files omit them and array dimensions still match.
+    // Vertical axes are retained whenever the refreshed files omit them. Georeferencing and time are
+    // retained only for stores enriched from a multidimensional source; other stores follow their files.
     internal static ZarrStoreMetadata PreserveDerivedAxes(ZarrStoreMetadata? previous, ZarrStoreMetadata refreshed)
     {
-        if (previous is null)
+        if (previous is null || FindPrimaryArray(refreshed) is not { } primary)
         {
             return refreshed;
         }
 
-        var primary = FindPrimaryArray(refreshed);
-        if (primary is null)
-        {
-            return refreshed;
-        }
+        var withAxes = refreshed with { Axes = MergeMatchingDerivedAxes(previous.Axes, refreshed.Axes, primary) };
+        return previous.EnrichedFromSource ? RetainSourceEnrichment(previous, withAxes, primary) : withAxes;
+    }
 
-        var axes = MergeMatchingDerivedAxes(previous.Axes, refreshed.Axes, primary);
+    private static ZarrStoreMetadata RetainSourceEnrichment(
+        ZarrStoreMetadata previous,
+        ZarrStoreMetadata refreshed,
+        ZarrArrayMetadata primary)
+    {
         var spatialXDim = refreshed.SpatialXDimension ?? MatchExistingDimension(primary, previous.SpatialXDimension);
         var spatialYDim = refreshed.SpatialYDimension ?? MatchExistingDimension(primary, previous.SpatialYDimension);
-        var preserveGeoreferencing = ShouldPreserveGeoreferencing(previous, refreshed, (primary, spatialXDim, spatialYDim));
         var temporalDim = refreshed.TemporalDimension ?? MatchExistingDimension(primary, previous.TemporalDimension);
-        var temporal = refreshed.Temporal ?? MatchTemporalExtent(previous.Temporal, primary, temporalDim);
+        var preserveGeoreferencing = ShouldPreserveGeoreferencing(previous, refreshed, (primary, spatialXDim, spatialYDim));
+
+        // Files that resolve a time dimension without an extent declare an axis readers cannot index.
+        var retainedTemporal = refreshed.TemporalDimension is null
+            ? MatchTemporalExtent(previous.Temporal, primary, temporalDim)
+            : null;
 
         return refreshed with
         {
@@ -381,9 +389,9 @@ internal static class ZarrEndpoints
             SpatialXDimension = spatialXDim,
             SpatialYDimension = spatialYDim,
             TemporalDimension = temporalDim,
-            Temporal = temporal,
-            Axes = axes,
+            Temporal = refreshed.Temporal ?? retainedTemporal,
             YAxisAscending = preserveGeoreferencing ? previous.YAxisAscending : refreshed.YAxisAscending,
+            EnrichedFromSource = preserveGeoreferencing || retainedTemporal is not null,
         };
     }
 
@@ -397,7 +405,7 @@ internal static class ZarrEndpoints
         ZarrStoreMetadata refreshed,
         (ZarrArrayMetadata Primary, string? XDim, string? YDim) target)
     {
-        if (refreshed.Srid > 0 || previous.Srid <= 0 || !IsUnsetOrPixelFallbackExtent(refreshed.Extent, target.Primary))
+        if (refreshed.Srid > 0 || previous.Srid <= 0 || !IsUnsetOrPixelFallbackExtent(refreshed))
         {
             return false;
         }
@@ -413,8 +421,10 @@ internal static class ZarrEndpoints
         return previousSize is { } prev && currentSize is { } curr && prev == curr;
     }
 
-    private static bool IsUnsetOrPixelFallbackExtent(RasterExtent extent, ZarrArrayMetadata primary)
+    // The reader sizes its fallback extent from the first array, which need not be the primary one.
+    private static bool IsUnsetOrPixelFallbackExtent(ZarrStoreMetadata refreshed)
     {
+        var (extent, sizingArray) = (refreshed.Extent, refreshed.Arrays[0]);
         if (extent.Srid is > 0)
         {
             return false;
@@ -425,8 +435,8 @@ internal static class ZarrEndpoints
             return true;
         }
 
-        var fallbackWidth = primary.Shape.Length >= 1 ? primary.Shape[^1] : 0;
-        var fallbackHeight = primary.Shape.Length >= 2 ? primary.Shape[^2] : 0;
+        var fallbackWidth = sizingArray.Shape.Length >= 1 ? sizingArray.Shape[^1] : 0;
+        var fallbackHeight = sizingArray.Shape.Length >= 2 ? sizingArray.Shape[^2] : 0;
         return extent.XMin == 0d && extent.YMin == 0d && extent.XMax == fallbackWidth && extent.YMax == fallbackHeight;
     }
 

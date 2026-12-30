@@ -17,10 +17,17 @@ namespace Honua.Server.Tests.Features.Protocols.Zarr;
 
 public sealed class ZarrEndpointsPreserveAxesTests
 {
+    private static readonly ZarrAxis LevelAxis = new("level", 3, [100d, 500d, 1000d], 100d, 1000d, "hPa");
+
+    private static readonly TemporalExtent TwoStepTemporal = new(
+        new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+        new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero),
+        2);
+
     [UnitTest]
     public void PreserveDerivedAxes_KeepsMatchingLevelAxisAndDropsMismatchedOne()
     {
-        var levelAxis = new ZarrAxis("level", 3, [100d, 500d, 1000d], 100d, 1000d, "hPa");
+        var levelAxis = LevelAxis;
         var previous = Metadata(shape: [3, 2, 2], axes: [levelAxis]);
         var refreshedSame = Metadata(shape: [3, 2, 2], axes: []);
         var refreshedShrunk = Metadata(shape: [2, 2, 2], axes: []);
@@ -35,11 +42,8 @@ public sealed class ZarrEndpointsPreserveAxesTests
     [UnitTest]
     public void PreserveDerivedAxes_RawRefreshWithoutCrs_PreservesGeoreferencingDimensionsTemporalAndOrientation()
     {
-        var levelAxis = new ZarrAxis("level", 3, [100d, 500d, 1000d], 100d, 1000d, "hPa");
-        var temporal = new TemporalExtent(
-            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
-            new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero),
-            2);
+        var levelAxis = LevelAxis;
+        var temporal = TwoStepTemporal;
         var previous = EnrichedDerivedMetadata(levelAxis, temporal);
         var rawRefreshed = RawUngeoreferencedMetadata();
 
@@ -69,11 +73,8 @@ public sealed class ZarrEndpointsPreserveAxesTests
     [UnitTest]
     public void PreserveDerivedAxes_RewrittenSpatialShapeOrExplicitExtentOrRemovedTime_DoesNotCarryStaleFields()
     {
-        var levelAxis = new ZarrAxis("level", 3, [100d, 500d, 1000d], 100d, 1000d, "hPa");
-        var temporal = new TemporalExtent(
-            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
-            new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero),
-            2);
+        var levelAxis = LevelAxis;
+        var temporal = TwoStepTemporal;
         var previous = EnrichedDerivedMetadata(levelAxis, temporal);
 
         var resizedArray = new ZarrArrayMetadata(
@@ -105,14 +106,68 @@ public sealed class ZarrEndpointsPreserveAxesTests
     }
 
     [UnitTest]
+    public void PreserveDerivedAxes_OrdinaryStoreRewrittenAtSameShape_FollowsRefreshedFiles()
+    {
+        var previous = EnrichedDerivedMetadata(LevelAxis, TwoStepTemporal) with { EnrichedFromSource = false };
+        var irregularLatitude = RawUngeoreferencedMetadata();
+        var irregularTime = RawUngeoreferencedMetadata() with
+        {
+            Srid = 4326,
+            Extent = previous.Extent,
+            SpatialXDimension = "lon",
+            SpatialYDimension = "lat",
+            TemporalDimension = "time",
+        };
+
+        var afterIrregularLatitude = ZarrEndpoints.PreserveDerivedAxes(previous, irregularLatitude);
+        afterIrregularLatitude.Srid.Should().Be(0);
+        afterIrregularLatitude.Extent.Should().Be(irregularLatitude.Extent);
+        afterIrregularLatitude.Temporal.Should().BeNull();
+
+        var afterIrregularTime = ZarrEndpoints.PreserveDerivedAxes(previous, irregularTime);
+        afterIrregularTime.TemporalDimension.Should().Be("time");
+        afterIrregularTime.Temporal.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void PreserveDerivedAxes_EnrichedStoreFilesResolveUnusableTimeAxis_DoesNotRestoreSourceTime()
+    {
+        var previous = EnrichedDerivedMetadata(LevelAxis, TwoStepTemporal);
+        var irregularTime = RawUngeoreferencedMetadata() with { TemporalDimension = "time" };
+
+        var refreshed = ZarrEndpoints.PreserveDerivedAxes(previous, irregularTime);
+
+        refreshed.Temporal.Should().BeNull();
+        refreshed.Srid.Should().Be(4326);
+        refreshed.EnrichedFromSource.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void PreserveDerivedAxes_FallbackExtentSizedFromNonPrimaryFirstArray_PreservesGeoreferencing()
+    {
+        var previous = EnrichedDerivedMetadata(LevelAxis, TwoStepTemporal);
+        var raw = RawUngeoreferencedMetadata();
+        var bounds = new ZarrArrayMetadata(
+            "lat_bnds", ZarrFormatVersion.V2, "lat_bnds", [7, 5], [7, 5],
+            "<f8", "C", null, null, ["lat_edge", "bnds"], ZarrChunkKeyEncoding.V2);
+        var boundsFirst = raw with
+        {
+            Arrays = [bounds, .. raw.Arrays],
+            Extent = new RasterExtent { XMin = 0d, YMin = 0d, XMax = 5d, YMax = 7d, Srid = 0 },
+        };
+
+        var refreshed = ZarrEndpoints.PreserveDerivedAxes(previous, boundsFirst);
+
+        refreshed.Srid.Should().Be(4326);
+        refreshed.Extent.Should().Be(previous.Extent);
+    }
+
+    [UnitTest]
     public async Task RescanAsync_FailedRefreshAfterRootChangeFollowedByRetry_RetainsDerivedAxesAndGeoreferencing()
     {
         var store = new InMemoryZarrStore();
-        var levelAxis = new ZarrAxis("level", 3, [100d, 500d, 1000d], 100d, 1000d, "hPa");
-        var temporal = new TemporalExtent(
-            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
-            new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero),
-            2);
+        var levelAxis = LevelAxis;
+        var temporal = TwoStepTemporal;
         var enriched = EnrichedDerivedMetadata(levelAxis, temporal);
         var seeded = await RegisterSeededDerivedStoreAsync(store, enriched);
 
@@ -142,7 +197,7 @@ public sealed class ZarrEndpointsPreserveAxesTests
             Bucket = "bucket",
             RootPath = "derived/cube",
         });
-        await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "v1");
+        await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, null, "v1"));
         await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, enriched, "v1"));
         return (await store.GetAsync(created.Id))!;
     }
@@ -191,7 +246,10 @@ public sealed class ZarrEndpointsPreserveAxesTests
             TemporalDimension: "time",
             Temporal: temporal,
             Axes: [levelAxis],
-            YAxisAscending: true);
+            YAxisAscending: true)
+        {
+            EnrichedFromSource = true,
+        };
     }
 
     private static ZarrStoreMetadata RawUngeoreferencedMetadata()
