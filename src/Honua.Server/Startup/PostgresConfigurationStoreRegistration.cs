@@ -80,7 +80,8 @@ internal static class PostgresConfigurationStoreRegistration
         if (HasDatabase(provider))
         {
             var trustStore = provider.GetRequiredService<PostgresClientCertificateTrustStore>();
-            refresh.RegisterClientCertificateTrustRefresh(trustStore.RefreshSnapshotAsync);
+            var logger = provider.GetService<ILogger<ConfigurationRuntimeRefresh>>();
+            refresh.RegisterClientCertificateTrustRefresh(trustStore.RefreshSnapshotAsync, logger);
         }
 
         return refresh;

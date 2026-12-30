@@ -15,11 +15,9 @@ internal sealed partial class PostgresClientCertificateTrustStore(
     IOptions<ClientCertificateAuthenticationOptions>? options = null,
     IHttpContextAccessor? contexts = null) : IClientCertificateTrustStore, IClientCertificateTrustSnapshot, IDisposable
 {
-    private static readonly ConfigurationCollection<ClientCertificateTrustProfile> Collection =
-        new("client-certificate-trust", SharedConfigurationJsonContext.Default.ClientCertificateTrustProfile);
-
     private readonly ConfiguredClientCertificateTrustBootstrap _bootstrap = new(documents, options?.Value);
-    private readonly ConfigurationCollectionStore<ClientCertificateTrustProfile> _store = new(documents, Collection, contexts);
+    private readonly ConfigurationCollectionStore<ClientCertificateTrustProfile> _store =
+        new(documents, ConfiguredClientCertificateTrustBootstrap.Profiles, contexts);
 
     private readonly SemaphoreSlim _seedGate = new(1, 1);
     private readonly object _snapshotGate = new();
@@ -32,32 +30,39 @@ internal sealed partial class PostgresClientCertificateTrustStore(
 
     internal void ReplaceSnapshot(IReadOnlyList<ClientCertificateTrustProfile> profiles)
     {
-        if (!_seeded)
-        {
-            return;
-        }
-
         lock (_snapshotGate)
         {
             _cachedProfiles = profiles.ToArray();
         }
     }
 
-    internal async Task RefreshSnapshotAsync(CancellationToken cancellationToken)
+    // Read-only projection for the TLS handshake cache; startup polling must not write encrypted
+    // records or trigger key-custody checks on databases with no trust-store activity.
+    internal async Task<bool> RefreshSnapshotAsync(CancellationToken cancellationToken)
     {
-        try
+        for (var attempt = 0; attempt < ConfiguredClientCertificateTrustBootstrap.MaximumAttempts; attempt++)
         {
-            await SeedProfilesAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (CryptographicException)
-        {
-            // Keep the last known snapshot until the unreadable document is repaired;
-            // request-time validation still fails closed through ListProfilesAsync.
-            return;
+            var profiles = await documents
+                .ReadReadableAsync(ConfiguredClientCertificateTrustBootstrap.Profiles, cancellationToken)
+                .ConfigureAwait(false);
+            var manifests = await documents
+                .ReadReadableAsync(ConfiguredClientCertificateTrustBootstrap.Manifests, cancellationToken)
+                .ConfigureAwait(false);
+            if (profiles.Generation != manifests.Generation)
+            {
+                continue;
+            }
+
+            if (profiles.UnreadableKeys.Count > 0 || manifests.UnreadableKeys.Count > 0)
+            {
+                return false;
+            }
+
+            ReplaceSnapshot(_bootstrap.ProjectEffectiveProfiles(profiles, manifests));
+            return true;
         }
 
-        var snapshot = await documents.ReadReadableAsync(Collection, cancellationToken).ConfigureAwait(false);
-        ReplaceSnapshot(snapshot.Documents.Select(document => document.Value).ToArray());
+        return false;
     }
 
     public async Task<IReadOnlyList<ClientCertificateTrustProfile>> ListProfilesAsync(string? environmentId = null, CancellationToken cancellationToken = default)

@@ -4,6 +4,8 @@
 using Honua.Core.Features.Identity.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Infrastructure.Configuration;
@@ -12,7 +14,7 @@ namespace Honua.Server.Features.Infrastructure.Configuration;
 // interval, so a read request takes it from memory. A write committed through this task, or an
 // observation older than the stale bound, sends the next caller to Postgres first, so a task whose
 // poll keeps failing confirms the configuration it serves on every request.
-internal sealed class ConfigurationRuntimeRefresh(
+internal sealed partial class ConfigurationRuntimeRefresh(
     PostgresConfigurationDocuments documents,
     OidcRuntimeProviderRegistry registry,
     IOptions<ConfigurationGenerationOptions>? options = null) : IConfigurationGenerationRefresher, IDisposable
@@ -22,10 +24,18 @@ internal sealed class ConfigurationRuntimeRefresh(
     private long _generation = -1;
     private long _observedLocalWrites = -1;
     private long _observedAt;
-    private Func<CancellationToken, Task>? _refreshClientCertificateTrust;
+    private Func<CancellationToken, Task<bool>>? _refreshClientCertificateTrust;
+    private ILogger _trustRefreshLogger = NullLogger.Instance;
+    private int _trustRefreshPending;
+    private int _trustRefreshFailing;
 
-    internal void RegisterClientCertificateTrustRefresh(Func<CancellationToken, Task> refreshTrust)
-        => Volatile.Write(ref _refreshClientCertificateTrust, refreshTrust);
+    internal void RegisterClientCertificateTrustRefresh(
+        Func<CancellationToken, Task<bool>> refreshTrust,
+        ILogger? logger = null)
+    {
+        Volatile.Write(ref _trustRefreshLogger, logger ?? NullLogger.Instance);
+        Volatile.Write(ref _refreshClientCertificateTrust, refreshTrust);
+    }
 
     public long? ObservedGeneration
     {
@@ -43,7 +53,7 @@ internal sealed class ConfigurationRuntimeRefresh(
     {
         var localWrites = documents.CommittedWrites;
         var generation = await documents.GetGenerationAsync(cancellationToken).ConfigureAwait(false);
-        if (generation == Interlocked.Read(ref _generation))
+        if (generation == Interlocked.Read(ref _generation) && Volatile.Read(ref _trustRefreshPending) == 0)
         {
             MarkObserved(localWrites);
             return generation;
@@ -52,7 +62,7 @@ internal sealed class ConfigurationRuntimeRefresh(
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await ReloadAsync(cancellationToken).ConfigureAwait(false);
+            return await RefreshUnderGateAsync(generation, localWrites, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -72,6 +82,22 @@ internal sealed class ConfigurationRuntimeRefresh(
         return trusted ? generation : null;
     }
 
+    private async Task<long> RefreshUnderGateAsync(long generation, long localWrites, CancellationToken cancellationToken)
+    {
+        if (generation != Interlocked.Read(ref _generation))
+        {
+            return await ReloadAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (Volatile.Read(ref _trustRefreshPending) != 0)
+        {
+            await TryRefreshClientCertificateTrustAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        MarkObserved(localWrites);
+        return generation;
+    }
+
     private async Task<long> ReloadAsync(CancellationToken cancellationToken)
     {
         var localWrites = documents.CommittedWrites;
@@ -82,13 +108,62 @@ internal sealed class ConfigurationRuntimeRefresh(
             document.Value.ProviderId.ToString("D"), document.Value.ProviderType, document.Value.Name,
             document.Value.Authority, document.Value.ClientId, document.Value.Enabled, document.Value.ClientSecret))
             .Concat(snapshot.UnreadableKeys.Select(OidcRuntimeProvider.Unreadable)).ToArray());
-        if (Volatile.Read(ref _refreshClientCertificateTrust) is { } refreshTrust)
-        {
-            await refreshTrust(cancellationToken).ConfigureAwait(false);
-        }
+        await TryRefreshClientCertificateTrustAsync(cancellationToken).ConfigureAwait(false);
         Interlocked.Exchange(ref _generation, snapshot.Generation);
         MarkObserved(localWrites);
         return snapshot.Generation;
+    }
+
+    private async Task TryRefreshClientCertificateTrustAsync(CancellationToken cancellationToken)
+    {
+        if (Volatile.Read(ref _refreshClientCertificateTrust) is not { } refreshTrust)
+        {
+            Volatile.Write(ref _trustRefreshPending, 0);
+            return;
+        }
+
+        try
+        {
+            if (await refreshTrust(cancellationToken).ConfigureAwait(false))
+            {
+                RecordTrustRefreshSuccess();
+                return;
+            }
+
+            RecordTrustRefreshIncomplete();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException
+            && !(exception is OperationCanceledException && cancellationToken.IsCancellationRequested))
+        {
+            RecordTrustRefreshFailure(exception);
+        }
+    }
+
+    private void RecordTrustRefreshSuccess()
+    {
+        Volatile.Write(ref _trustRefreshPending, 0);
+        if (Interlocked.Exchange(ref _trustRefreshFailing, 0) != 0)
+        {
+            LogTrustSnapshotRefreshRecovered(Volatile.Read(ref _trustRefreshLogger));
+        }
+    }
+
+    private void RecordTrustRefreshIncomplete()
+    {
+        Volatile.Write(ref _trustRefreshPending, 1);
+        if (Interlocked.Exchange(ref _trustRefreshFailing, 1) == 0)
+        {
+            LogTrustSnapshotIncomplete(Volatile.Read(ref _trustRefreshLogger));
+        }
+    }
+
+    private void RecordTrustRefreshFailure(Exception exception)
+    {
+        Volatile.Write(ref _trustRefreshPending, 1);
+        if (Interlocked.Exchange(ref _trustRefreshFailing, 1) == 0)
+        {
+            LogTrustSnapshotRefreshFailed(Volatile.Read(ref _trustRefreshLogger), exception);
+        }
     }
 
     private void MarkObserved(long localWrites)
@@ -98,4 +173,16 @@ internal sealed class ConfigurationRuntimeRefresh(
     }
 
     public void Dispose() => _gate.Dispose();
+
+    [LoggerMessage(EventId = 10433, Level = LogLevel.Warning,
+        Message = "Client certificate trust snapshot refresh could not read all stored profiles; keeping the previous TLS snapshot and retrying on later polls.")]
+    private static partial void LogTrustSnapshotIncomplete(ILogger logger);
+
+    [LoggerMessage(EventId = 10434, Level = LogLevel.Warning,
+        Message = "Client certificate trust snapshot refresh failed; keeping the previous TLS snapshot and retrying on later polls.")]
+    private static partial void LogTrustSnapshotRefreshFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 10435, Level = LogLevel.Information,
+        Message = "Client certificate trust snapshot refresh recovered.")]
+    private static partial void LogTrustSnapshotRefreshRecovered(ILogger logger);
 }
