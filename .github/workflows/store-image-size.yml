@@ -65,7 +65,9 @@ jobs:
     needs: runner-select
     name: Measure ${{ matrix.profile }} (${{ matrix.compilation }}, ${{ matrix.arch }})
     if: ${{ always() && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '"ubuntu-24.04"') || 'ubuntu-latest' }}
+    # The single-threaded native compile gets a hosted machine of its own for both architectures;
+    # the JIT images may use the build host.
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || matrix.compilation == 'aot' && 'ubuntu-24.04' || (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '"ubuntu-24.04"') || 'ubuntu-latest' }}
     # Cold native code generation needs the nightly AOT budget; JIT builds
     # retain their shorter ceiling.
     timeout-minutes: ${{ matrix.compilation == 'aot' && 180 || 30 }}

@@ -115,8 +115,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
         var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
         var rule = await AlbClient.GetListenerRuleWeightsAsync(target.ListenerRuleArn!, target.Region, cancellationToken).ConfigureAwait(false);
         var weights = SummarizeAlbWeights(rule, target);
-        _ = TryResolveCanaryWeightPercentage(spec.Parameters, out var configuredWeight, out _);
-        var share = spec.CanaryRamp is { IsValid: true } ramp ? ramp.CurrentStepWeight ?? 100 : configuredWeight ?? 100;
+        var share = ResolveCanaryWeightPercentage(spec).Weight ?? 100;
         if (!weights.MatchesExpectedShare(0) && !weights.MatchesExpectedShare(share))
         {
             throw new InvalidOperationException("ECS routing changed before cutover.");

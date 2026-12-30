@@ -172,6 +172,20 @@ public sealed class DuckDbSqlFilterTranslatorTests
         return wkb;
     }
 
+    [Fact]
+    public void Translate_NestedComparisonPredicate_ParenthesizesInnerComparison()
+    {
+        var translator = new DuckDbSqlFilterTranslator();
+        var resource = CreateResource();
+        var inner = new BinaryExpression(new PropertyReference("name"), BinaryOperator.Equal, new Literal("a", LiteralType.Text));
+        var flag = new Literal(true, LiteralType.Boolean);
+
+        Assert.Equal("(\"name\" = $1) = $2", translator.Translate(new BinaryExpression(inner, BinaryOperator.Equal, flag), resource).Sql);
+        Assert.Equal("$1 = (\"name\" = $2)", translator.Translate(new BinaryExpression(flag, BinaryOperator.Equal, inner), resource).Sql);
+        Assert.Equal("(\"name\" IS NULL) IS NULL", translator.Translate(new UnaryExpression(UnaryOperator.IsNull, new UnaryExpression(UnaryOperator.IsNull, new PropertyReference("name"))), resource).Sql);
+        Assert.Equal("(\"name\" = $1) IS NOT NULL", translator.Translate(new UnaryExpression(UnaryOperator.IsNotNull, inner), resource).Sql);
+    }
+
     private static MetadataV2Object CreateResource()
         => new()
         {
