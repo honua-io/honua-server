@@ -13,9 +13,10 @@ public static partial class CommittedEditReadback
     public static async Task<T> ReadOrFallbackAsync<T>(
         Func<Task<T>> read,
         T fallback,
-        ILogger? logger = null)
+        ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(read);
+        ArgumentNullException.ThrowIfNull(logger);
         try
         {
             return await read().ConfigureAwait(false);
@@ -31,18 +32,15 @@ public static partial class CommittedEditReadback
         }
     }
 
-    private static void RecordReadbackFailure(Exception exception, ILogger? logger)
+    private static void RecordReadbackFailure(Exception exception, ILogger logger)
     {
         if (Activity.Current is { } activity)
         {
             activity.SetTag("honua.edit.readback_failed", true);
-            activity.AddException(exception);
+            activity.SetTag("exception.type", exception.GetType().FullName);
         }
 
-        if (logger is not null)
-        {
-            LogReadbackFallback(logger, exception);
-        }
+        LogReadbackFallback(logger, exception);
     }
 
     [LoggerMessage(

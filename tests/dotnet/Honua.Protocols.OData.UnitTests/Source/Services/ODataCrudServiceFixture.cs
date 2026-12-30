@@ -13,6 +13,7 @@ using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
 using Honua.Protocols.OData.Services;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -49,7 +50,18 @@ internal static class ODataCrudServiceFixture
 
     internal static ODataCrudService CreateCommittedService(
         IFeatureReader reader, IFeatureWriter writer, Microsoft.AspNetCore.Http.IHttpContextAccessor? httpContextAccessor = null)
+        => CreateCommittedService((reader, writer), NullLogger<ODataCrudLog>.Instance, httpContextAccessor);
+
+    internal static ODataCrudService CreateCommittedServiceWithLogger(
+        IFeatureReader reader, IFeatureWriter writer, ILogger<ODataCrudLog> logger)
+        => CreateCommittedService((reader, writer), logger, null);
+
+    private static ODataCrudService CreateCommittedService(
+        (IFeatureReader Reader, IFeatureWriter Writer) store,
+        ILogger<ODataCrudLog> logger,
+        Microsoft.AspNetCore.Http.IHttpContextAccessor? httpContextAccessor)
     {
+        var (reader, writer) = store;
         var adapter = Substitute.For<IEditParameterAdapter<ODataEditRequest>>();
         adapter.ProtocolName.Returns("OData");
         var editRequest = UnifiedEditRequest.WithCreates(ImmutableArray<EditFeature>.Empty);
@@ -71,7 +83,7 @@ internal static class ODataCrudServiceFixture
             adapter,
             new AcceptingEditProcessor(),
             httpContextAccessor);
-        return new ODataCrudService(dependencies, NullLogger<ODataCrudLog>.Instance);
+        return new ODataCrudService(dependencies, logger);
     }
 
     internal static MetadataV2Object CreateResource()

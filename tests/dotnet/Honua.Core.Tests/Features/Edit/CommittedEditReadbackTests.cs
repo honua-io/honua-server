@@ -13,29 +13,11 @@ namespace Honua.Core.Tests.Features.Edit;
 public sealed class CommittedEditReadbackTests
 {
     [UnitTest]
-    public async Task ReadOrFallbackAsync_WhenReadThrows_ReturnsFallbackAndRecordsActivityException()
+    public async Task ReadOrFallbackAsync_WhenReadThrows_ReturnsFallbackAndRecordsRedactedActivityAndWarningLog()
     {
         using var activity = new Activity("edit.readback.test").Start();
-        var failure = new InvalidOperationException("post-commit readback query failed");
-
-        var result = await CommittedEditReadback.ReadOrFallbackAsync<string>(
-            () => Task.FromException<string>(failure),
-            "fallback-value");
-
-        result.Should().Be("fallback-value");
-        activity.GetTagItem("honua.edit.readback_failed").Should().Be(true);
-        activity.Events.Should().Contain(evt =>
-            evt.Name == "exception"
-            && evt.Tags.Any(tag => tag.Key == "exception.message"
-                                   && tag.Value != null
-                                   && string.Equals(tag.Value.ToString(), failure.Message, StringComparison.Ordinal)));
-    }
-
-    [UnitTest]
-    public async Task ReadOrFallbackAsync_WhenReadThrowsWithLogger_LogsWarningAndReturnsFallback()
-    {
         var logger = CreateEnabledLogger();
-        var failure = new InvalidOperationException("readback failed");
+        var failure = new InvalidOperationException("post-commit readback query failed");
 
         var result = await CommittedEditReadback.ReadOrFallbackAsync<string>(
             () => Task.FromException<string>(failure),
@@ -43,6 +25,11 @@ public sealed class CommittedEditReadbackTests
             logger);
 
         result.Should().Be("fallback-value");
+        activity.GetTagItem("honua.edit.readback_failed").Should().Be(true);
+        activity.GetTagItem("exception.type").Should().Be(typeof(InvalidOperationException).FullName);
+        activity.GetTagItem("exception.message").Should().BeNull();
+        activity.GetTagItem("exception.stacktrace").Should().BeNull();
+        activity.Events.Should().BeEmpty();
         logger.Received(1).Log(
             LogLevel.Warning,
             Arg.Is<EventId>(id => id.Id == 7634),

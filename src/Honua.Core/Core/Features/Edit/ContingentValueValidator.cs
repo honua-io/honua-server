@@ -96,13 +96,13 @@ public static class ContingentValueValidator
             attributes.TryGetValue(field, out var value);
 
             // A field not constrained by this combination accepts any value (wildcard).
-            var allowed = FindAllowedValue(combination.Values, field);
-            if (allowed is null)
+            var (found, allowed) = FindAllowedEntry(combination.Values, field);
+            if (!found)
             {
                 continue;
             }
 
-            if (!FieldValueMatches(value, allowed))
+            if (allowed is null || !FieldValueMatches(value, allowed))
             {
                 return false;
             }
@@ -111,30 +111,30 @@ public static class ContingentValueValidator
         return true;
     }
 
-    private static MetadataV2ContingentFieldValue? FindAllowedValue(
+    private static (bool Found, MetadataV2ContingentFieldValue? Allowed) FindAllowedEntry(
         IReadOnlyDictionary<string, MetadataV2ContingentFieldValue> values,
         string field)
     {
         if (values.TryGetValue(field, out var allowed))
         {
-            return allowed;
+            return (true, allowed);
         }
 
         if (values is Dictionary<string, MetadataV2ContingentFieldValue> dictionary
             && ReferenceEquals(dictionary.Comparer, StringComparer.OrdinalIgnoreCase))
         {
-            return null;
+            return (false, null);
         }
 
         foreach (var entry in values)
         {
             if (string.Equals(entry.Key, field, StringComparison.OrdinalIgnoreCase))
             {
-                return entry.Value;
+                return (true, entry.Value);
             }
         }
 
-        return null;
+        return (false, null);
     }
 
     private static bool FieldValueMatches(object? value, MetadataV2ContingentFieldValue allowed)
