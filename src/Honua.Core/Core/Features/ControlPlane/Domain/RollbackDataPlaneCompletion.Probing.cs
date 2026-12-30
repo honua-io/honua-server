@@ -42,15 +42,7 @@ public static partial class RollbackDataPlaneCompletion
         try
         {
             return await context.Probe.ProbeFunctionalQueryAsync(
-                    new RollbackFunctionalProbeRequest
-                    {
-                        Url = expectation.Url,
-                        ExpectedContains = expectation.ExpectedContains,
-                        ForbiddenContains = expectation.ForbiddenContains,
-                        ExpectedSha256 = expectation.ExpectedSha256,
-                        ExpectedStatusCode = expectation.ExpectedStatusCode,
-                        TimeoutSeconds = expectation.TimeoutSeconds
-                    },
+                    CreateFunctionalProbeRequest(expectation),
                     cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -103,12 +95,7 @@ public static partial class RollbackDataPlaneCompletion
         try
         {
             return await context.Probe.ProbeReadinessAsync(
-                    new RollbackReadinessProbeRequest
-                    {
-                        Url = url,
-                        ExpectedStatusCode = ReadInt(context.Parameters, ReadinessExpectedStatusParameterKey, 100, 599) ?? 200,
-                        TimeoutSeconds = ReadInt(context.Parameters, ReadinessTimeoutSecondsParameterKey, 1, 60) ?? 5
-                    },
+                    CreateReadinessProbeRequest(url, context.Parameters),
                     cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -130,6 +117,27 @@ public static partial class RollbackDataPlaneCompletion
             };
         }
     }
+
+    private static RollbackFunctionalProbeRequest CreateFunctionalProbeRequest(RollbackFunctionalQueryExpectation expectation)
+        => new()
+        {
+            Url = expectation.Url!,
+            ExpectedContains = expectation.ExpectedContains,
+            ForbiddenContains = expectation.ForbiddenContains,
+            ExpectedSha256 = expectation.ExpectedSha256,
+            ExpectedStatusCode = expectation.ExpectedStatusCode,
+            TimeoutSeconds = expectation.TimeoutSeconds
+        };
+
+    private static RollbackReadinessProbeRequest CreateReadinessProbeRequest(
+        string url,
+        IReadOnlyDictionary<string, string> parameters)
+        => new()
+        {
+            Url = url,
+            ExpectedStatusCode = ReadInt(parameters, ReadinessExpectedStatusParameterKey, 100, 599) ?? 200,
+            TimeoutSeconds = ReadInt(parameters, ReadinessTimeoutSecondsParameterKey, 1, 60) ?? 5
+        };
 
     private static string FormatProbeException(Exception ex)
     {
