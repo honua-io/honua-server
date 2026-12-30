@@ -193,6 +193,20 @@ public sealed class MapServerLegendDynamicLayerLimitTests
 
     private static async Task<(IResult Result, DefaultHttpContext Context)> InvokeHandleLegendWithContextAsync(MetadataV2Graph graph)
     {
+        var services = await BuildLegendTestServicesAsync(graph);
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Method = HttpMethods.Get;
+        context.Request.QueryString = new QueryString("?f=json");
+        context.Request.RouteValues["serviceId"] = ServiceName;
+
+        var method = typeof(MapServerEndpoints).GetMethod("HandleLegend", BindingFlags.Static | BindingFlags.NonPublic);
+        method.Should().NotBeNull();
+        var result = await (Task<IResult>)method!.Invoke(null, [context])!;
+        return (result, context);
+    }
+
+    private static async Task<ServiceProvider> BuildLegendTestServicesAsync(MetadataV2Graph graph)
+    {
         var graphProvider = new TestMetadataV2GraphProvider(graph);
         var snapshot = await graphProvider.GetCurrentAsync(CancellationToken.None);
         var styleConverter = Substitute.For<IGeoServicesStyleConverter>();
@@ -211,7 +225,7 @@ public sealed class MapServerLegendDynamicLayerLimitTests
         evaluator.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<AccessPolicy?>(), Arg.Any<AccessPolicy?>(), Arg.Any<object?>())
             .Returns(AccessDecision.Allowed());
 
-        var services = new ServiceCollection()
+        return new ServiceCollection()
             .AddSingleton<IMetadataV2GraphProvider>(graphProvider)
             .AddSingleton(routeValidator)
             .AddSingleton(resourceValidator)
@@ -223,14 +237,5 @@ public sealed class MapServerLegendDynamicLayerLimitTests
             .AddSingleton(styleConverter)
             .AddLogging()
             .BuildServiceProvider();
-        var context = new DefaultHttpContext { RequestServices = services };
-        context.Request.Method = HttpMethods.Get;
-        context.Request.QueryString = new QueryString("?f=json");
-        context.Request.RouteValues["serviceId"] = ServiceName;
-
-        var method = typeof(MapServerEndpoints).GetMethod("HandleLegend", BindingFlags.Static | BindingFlags.NonPublic);
-        method.Should().NotBeNull();
-        var result = await (Task<IResult>)method!.Invoke(null, [context])!;
-        return (result, context);
     }
 }

@@ -263,27 +263,13 @@ internal static partial class MapServerEndpoints
             }
 
             remainingEntries = Math.Max(0, remainingEntries - layerResult.Entries.Count);
-
-            legendLayers.Add(new LegendLayerInfo
-            {
-                LayerId = layer.LayerId,
-                LayerName = layer.LayerName,
-                LayerType = MapGeometryTypeToLayerType(layer.GeometryType),
-                MinScale = layer.MinScale,
-                MaxScale = layer.MaxScale,
-                Legend = [.. layerResult.Entries],
-                Truncated = layerResult.Truncated ? true : null
-            });
+            legendLayers.Add(CreateLegendLayerInfo(layer, layerResult));
         }
 
         MapServerLog.LegendCompleted(logger, serviceId, legendLayers.Count);
         scope.SetSuccess(legendLayers.Count);
 
-        var response = new LegendResponse
-        {
-            Layers = [.. legendLayers],
-            Truncated = responseTruncated ? true : null
-        };
+        var response = new LegendResponse { Layers = [.. legendLayers], Truncated = responseTruncated ? true : null };
         return Results.Json(response, MapServerJsonContext.Default.LegendResponse, contentType: "application/json");
     }
 
@@ -410,7 +396,22 @@ internal static partial class MapServerEndpoints
         public CancellationToken CancellationToken { get; init; }
     }
 
-    private readonly record struct LayerLegendResult(List<LegendEntry> Entries, string? Error, bool Truncated = false);
+    private readonly record struct LayerLegendResult(List<LegendEntry> Entries, string? Error)
+    {
+        public bool Truncated { get; init; }
+    }
+
+    private static LegendLayerInfo CreateLegendLayerInfo(LegendLayerDescriptor layer, LayerLegendResult result)
+        => new()
+        {
+            LayerId = layer.LayerId,
+            LayerName = layer.LayerName,
+            LayerType = MapGeometryTypeToLayerType(layer.GeometryType),
+            MinScale = layer.MinScale,
+            MaxScale = layer.MaxScale,
+            Legend = [.. result.Entries],
+            Truncated = result.Truncated ? true : null
+        };
 
     internal static bool TryValidateDynamicLayerLegendLimits(
         string?[] dynamicDrawingInfoJsons,
@@ -516,7 +517,7 @@ internal static partial class MapServerEndpoints
     {
         if (options.MaxEntries <= 0)
         {
-            return new LayerLegendResult([], null, Truncated: true);
+            return new LayerLegendResult([], null) { Truncated = true };
         }
 
         if (layer.DrawingInfoJson is { } drawingInfoJson &&
@@ -537,7 +538,7 @@ internal static partial class MapServerEndpoints
         var entries = new List<LegendEntry>();
         if (options.MaxEntries <= 0)
         {
-            return new LayerLegendResult(entries, null, Truncated: true);
+            return new LayerLegendResult(entries, null) { Truncated = true };
         }
 
         if (styleLayers.Length == 0)
@@ -608,7 +609,7 @@ internal static partial class MapServerEndpoints
             }
         }
 
-        return new LayerLegendResult(entries, null, truncated);
+        return new LayerLegendResult(entries, null) { Truncated = truncated };
     }
 
     // The classes of the drawingInfo the layer advertises, with its class labels, so the legend lists
@@ -759,7 +760,9 @@ internal static partial class MapServerEndpoints
             }
         }
 
-        return entries.Count > 0 || truncated ? new LayerLegendResult(entries, null, truncated) : null;
+        return entries.Count > 0 || truncated
+            ? new LayerLegendResult(entries, null) { Truncated = truncated }
+            : null;
     }
 
     private static string BuildSimpleDrawingInfo(JsonElement symbol)
