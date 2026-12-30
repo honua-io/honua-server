@@ -120,6 +120,90 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         (await ObserveRolloutUnsettledForAsync(minutes: 5, withoutTargets, replacementMinutes: 4)).RollbackRecommended.Should().BeTrue();
     }
 
+    [UnitTest]
+    public async Task StartAsync_TaskDefinitionCanaryRampStepZeroWithStaticEcsWeight_RoutesCurrentStepWeight()
+    {
+        var albClient = new StubAwsAlbClient();
+        var ecsClient = new StubAwsEcsClient { ServiceState = ConvergedServiceState(PreviousTaskDefArn) };
+        var operation = TaskDefinitionRampWithStaticEcsWeight(currentStepIndex: 0);
+
+        var submission = await CreateBackend(albClient, ecsClient).StartAsync(operation);
+
+        submission.Status.Should().Be(WorkflowOperationStatus.Submitted);
+        CanaryShare(albClient).Should().Be(5);
+        submission.Message.Should().Contain("5%");
+    }
+
+    [UnitTest]
+    public async Task ResumeSubmissionAsync_TaskDefinitionCanaryRampStepZeroWithStaticEcsWeight_RoutesCurrentStepWeight()
+    {
+        var albClient = new StubAwsAlbClient();
+        var ecsClient = new StubAwsEcsClient { ServiceState = ConvergedServiceState(PreviousTaskDefArn) };
+        var operation = TaskDefinitionRampWithStaticEcsWeight(currentStepIndex: 0);
+
+        var submission = await CreateBackend(albClient, ecsClient).ResumeSubmissionAsync(operation, CancellationToken.None);
+
+        submission.Status.Should().Be(WorkflowOperationStatus.Submitted);
+        CanaryShare(albClient).Should().Be(5);
+    }
+
+    [UnitTest]
+    public async Task ObserveAsync_TaskDefinitionCanaryRampWithStaticEcsWeight_RecommendsPromotionAtCurrentStepWeight()
+    {
+        var albClient = new StubAwsAlbClient();
+        await SetCanaryShareAsync(albClient, 50);
+        var ecsClient = new StubAwsEcsClient { ServiceState = ConvergedServiceState(TaskDefArn) };
+        var operation = TaskDefinitionRampWithStaticEcsWeight(currentStepIndex: 1, WorkflowOperationStatus.Reconciling);
+
+        var observation = await CreateBackend(albClient, ecsClient).ObserveAsync(operation);
+
+        observation.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        observation.PromotionRecommended.Should().BeTrue();
+        observation.Message.Should().Contain("50%");
+    }
+
+    [UnitTest]
+    public async Task ObserveAsync_TaskDefinitionCanaryRampWithStaticEcsWeightAtStaleStaticShare_DoesNotRecommendPromotion()
+    {
+        var albClient = new StubAwsAlbClient();
+        await SetCanaryShareAsync(albClient, 10);
+        var ecsClient = new StubAwsEcsClient { ServiceState = ConvergedServiceState(TaskDefArn) };
+        var operation = TaskDefinitionRampWithStaticEcsWeight(currentStepIndex: 1, WorkflowOperationStatus.Reconciling);
+
+        var observation = await CreateBackend(albClient, ecsClient).ObserveAsync(operation);
+
+        observation.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        observation.PromotionRecommended.Should().BeFalse();
+    }
+
+    private static WorkflowOperationRecord TaskDefinitionRampWithStaticEcsWeight(
+        int currentStepIndex,
+        WorkflowOperationStatus status = WorkflowOperationStatus.Submitted)
+    {
+        var stepWeights = new[] { 5, 50, 100 };
+        var parameters = CanaryParameters();
+        parameters["aws.ecs.canary_weight_percentage"] = "10";
+        parameters["deployment.canary_weight_percentage"] =
+            stepWeights[currentStepIndex].ToString(CultureInfo.InvariantCulture);
+        var operation = CreateOperation(
+            currentRevision: PreviousTaskDefArn,
+            parameters: parameters,
+            status: status);
+        return operation with
+        {
+            Deploy = operation.Deploy! with
+            {
+                TrafficExposedAt = currentStepIndex > 0 ? DateTimeOffset.UtcNow.AddMinutes(-5) : null,
+                CanaryRamp = new CanaryRampSpec
+                {
+                    StepWeights = stepWeights,
+                    CurrentStepIndex = currentStepIndex,
+                    StepBakeDuration = TimeSpan.FromMinutes(5)
+                }
+            }
+        };
+    }
+
     private static async Task<DeployObservation> ObserveRolloutUnsettledForAsync(
         int minutes, AwsAlbTargetHealthState? targetHealth = null, int replacementMinutes = 1)
     {
