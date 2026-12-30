@@ -16,13 +16,16 @@ internal sealed record ZarrCfScan(ICloudRangeReader Reader, string Bucket, strin
 {
     public JsonDocument? Consolidated { get; init; }
 
+    public int RootSrid { get; init; }
+
     public ZarrStoreMetadata Metadata { get; init; } = null!;
 }
 
-// Georeferences a CF-convention datacube (as written by GDAL, xarray or netCDF tools) that carries
-// none of Honua's root attributes: the data variable is the first multi-dimensional array that is
-// not a coordinate variable, its axes come from the coordinate variables' CF attributes, the extent
-// is the coordinate cell edges, and the CRS comes from GDAL's _CRS attribute or the degree units.
+// Georeferences a CF-convention datacube (as written by GDAL, xarray or netCDF tools) that lacks
+// complete Honua root georeferencing (CRS and extent): the data variable is the first multi-dimensional
+// array that is not a coordinate variable, its axes come from the coordinate variables' CF attributes,
+// the extent is the coordinate cell edges, and the CRS comes from GDAL's _CRS attribute, a declared
+// root CRS, or the degree units.
 internal static partial class ZarrCfGeoreferencing
 {
     private const int GeographicSrid = 4326;
@@ -68,7 +71,10 @@ internal static partial class ZarrCfGeoreferencing
         var described = scan.Metadata with { PrimaryVariable = primary.Name };
         var xValues = await ReadValuesAsync(scan, x.Array, cancellationToken).ConfigureAwait(false);
         var yValues = await ReadValuesAsync(scan, y.Array, cancellationToken).ConfigureAwait(false);
-        var srid = ResolveSrid(await ReadAttributesAsync(scan, primary.Name, cancellationToken).ConfigureAwait(false), x, y);
+        var srid = ResolveSrid(
+            await ReadAttributesAsync(scan, primary.Name, cancellationToken).ConfigureAwait(false),
+            scan.RootSrid,
+            axes);
         if (srid == 0
             || CellEdges(xValues, ResolveRegularStep(xValues, x.Array.ServedDataType)) is not { } xEdges
             || CellEdges(yValues, ResolveRegularStep(yValues, y.Array.ServedDataType)) is not { } yEdges
@@ -77,6 +83,11 @@ internal static partial class ZarrCfGeoreferencing
             return described;
         }
 
+        var cfTemporal = axes.T is { } t
+            ? await ResolveTemporalAsync(scan, t, cancellationToken).ConfigureAwait(false)
+            : null;
+        var (temporalDimension, temporal) = ResolveEffectiveTemporal(described, axes.T, cfTemporal);
+
         return described with
         {
             Srid = srid,
@@ -84,9 +95,25 @@ internal static partial class ZarrCfGeoreferencing
             SpatialXDimension = x.Array.Name,
             SpatialYDimension = y.Array.Name,
             YAxisAscending = yEdges.Ascending,
-            TemporalDimension = axes.T?.Array.Name,
-            Temporal = axes.T is { } t ? await ResolveTemporalAsync(scan, t, cancellationToken).ConfigureAwait(false) : null,
+            TemporalDimension = temporalDimension,
+            Temporal = temporal,
         };
+    }
+
+    private static (string? Dimension, TemporalExtent? Extent) ResolveEffectiveTemporal(
+        ZarrStoreMetadata described, CfCoordinate? cfTime, TemporalExtent? cfTemporal)
+    {
+        if (cfTemporal is not null)
+        {
+            return (cfTime!.Array.Name, cfTemporal);
+        }
+
+        if (described.Temporal is not null)
+        {
+            return (described.TemporalDimension, described.Temporal);
+        }
+
+        return (cfTime?.Array.Name ?? described.TemporalDimension, null);
     }
 
     private static async Task<CfAxes> ReadAxesAsync(
@@ -129,7 +156,7 @@ internal static partial class ZarrCfGeoreferencing
         return new TemporalExtent(start, end, values.Length);
     }
 
-    private static int ResolveSrid(JsonElement? primaryAttributes, CfCoordinate x, CfCoordinate y)
+    private static int ResolveSrid(JsonElement? primaryAttributes, int rootSrid, CfAxes axes)
     {
         if (primaryAttributes is { ValueKind: JsonValueKind.Object } attributes
             && attributes.TryGetProperty("_CRS", out var crs) && crs.ValueKind == JsonValueKind.Object
@@ -139,7 +166,12 @@ internal static partial class ZarrCfGeoreferencing
             return int.Parse(match.Groups[1].ValueSpan, NumberStyles.Integer, CultureInfo.InvariantCulture);
         }
 
-        return x.Units == "degrees_east" && y.Units == "degrees_north" ? GeographicSrid : 0;
+        if (rootSrid > 0)
+        {
+            return rootSrid;
+        }
+
+        return axes.X?.Units == "degrees_east" && axes.Y?.Units == "degrees_north" ? GeographicSrid : 0;
     }
 
     // Coordinates are cell centres; the extent is their outer cell edges. A single cell has no
