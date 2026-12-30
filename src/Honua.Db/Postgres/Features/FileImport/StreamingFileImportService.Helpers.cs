@@ -7,7 +7,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    private static string FormatPostgresFailureMessage(Npgsql.PostgresException ex, string tableName) =>
+    internal static string FormatPostgresFailureMessage(Npgsql.PostgresException ex, string tableName) =>
         ImportTargetDependencies.IsFailure(ex)
             ? ImportTargetDependencies.Message
             : ex.SqlState == "HN409"

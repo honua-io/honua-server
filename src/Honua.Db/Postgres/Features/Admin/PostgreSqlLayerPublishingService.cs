@@ -475,6 +475,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         double? storageCoordinateEpoch;
         LayerExtentInsert? extent;
         UnpublishedLayerRows? unpublishedRows = null;
+        await using var copyOwnership = new CopyOwnership(connection, MetadataSchemaName);
         var copyCommitStarted = false;
         try
         {
@@ -553,7 +554,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 {
                     ConnectionString = publishConnectionString,
                     LayerId = layerId,
-                    ManagedFeaturesSchema = storage.IsManagedStore ? storage.Schema : null,
+                    FeaturesSchema = await ResolveCopySchemaAsync(copyTransaction, storage, cancellationToken).ConfigureAwait(false),
                     GlobalIdIndex = globalIdIndex,
                     GeometryFamilyView = effectiveTable == sourceTable ? null : (schema, effectiveTable),
                 };
@@ -580,6 +581,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 }
 
                 await BuildManagedGlobalIdIndexAsync(copyTransaction, globalIdIndex, cancellationToken).ConfigureAwait(false);
+                if (unpublishedRows is not null)
+                {
+                    await RecordUnpublishedCopyAsync(copyTransaction, unpublishedRows, cancellationToken).ConfigureAwait(false);
+                    await copyOwnership.HoldAsync(copyTransaction, layerId, cancellationToken).ConfigureAwait(false);
+                }
+
                 copyCommitStarted = true;
                 await FeatureDataAccess.CommitEditTransactionAsync(copyTransaction, cancellationToken).ConfigureAwait(false);
             }
@@ -592,6 +599,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 SourceSchema = schema,
                 PublishedTable = effectiveTable,
                 LayerId = layerId,
+                RowsCopied = unpublishedRows is not null,
                 Storage = storage,
                 Extent = extent,
                 GeometryType = effectiveGeometryType,
@@ -1147,6 +1155,18 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             Level = LogLevel.Warning,
             Message = "Rows copied for unpublished layer {LayerId} were not removed")]
         public static partial void UnpublishedRowsNotDiscarded(ILogger logger, int layerId, Exception exception);
+
+        [LoggerMessage(
+            EventId = 8220,
+            Level = LogLevel.Information,
+            Message = "Removed {RowCount} rows from schema {FeaturesSchema} that an interrupted publish copied for layer {LayerId}")]
+        public static partial void AbandonedCopyReclaimed(ILogger logger, long rowCount, string featuresSchema, int layerId);
+
+        [LoggerMessage(
+            EventId = 8221,
+            Level = LogLevel.Warning,
+            Message = "The features table in schema {FeaturesSchema} is gone, so only the record of the interrupted publish of layer {LayerId} is removed")]
+        public static partial void AbandonedCopyTableMissing(ILogger logger, string featuresSchema, int layerId);
     }
 
     private sealed record LayerFieldInsert(
