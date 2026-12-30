@@ -143,6 +143,8 @@ Scans a WMTS endpoint, translates its migration plan, and exports eligible XYZ/T
 
 - **Auth:** `RequireAdminAuthorization` and `RequirePlatformAdminAuthorization`.
 - **Safety gate:** Both `dryRun` and `applyMode` default to **`false`** on this endpoint (unlike coverage import). Calling without either `dryRun: true` or `applyMode: true` returns `400 Bad Request`.
+- **Tile matrix set automation eligibility:** A tile matrix set is eligible for automated export when it advertises a recognized well-known scale set (`WebMercatorQuad`, `GoogleMapsCompatible`, `WorldCRS84Quad`, `GoogleCRS84Quad`) without conflicting matrix dimensions, or when every scanned `TileMatrix` matches a standard WebMercator/CRS84/WGS84 world grid (power-of-two dimensions, square tiles, standard scale denominator, and world top-left origin). Regional or non-standard grids are classified as `manual-review`.
+- **Content-type detection:** Each fetched tile's media type is detected from its validated image signature and stored as that detected content type, which can differ from the requested `tileFormat`.
 - **Safety limits (`OgcTileCacheExportSafetyLimits`):**
   - `DefaultMinZoom = 0`, `DefaultMaxZoom = 2`.
   - `MaxAutomatedZoomLevel = 6` (zooms above `6` are reclassified as manual review with `OGC_WMTS_TILE_CACHE_ZOOM_THRESHOLD_EXCEEDED`).
@@ -194,4 +196,4 @@ Tile-set compatibility codes emitted in `tileSets[].code` include `OGC_WMTS_TILE
 
 - `400 Bad Request`: Invalid/missing body, missing `serviceUrl`, neither `dryRun` nor `applyMode` set, invalid zoom range, non-positive `requestTimeoutSeconds`, failed URL validation, or `ArgumentException`.
 - `499 Client Closed Request`: Returned if the caller cancels the request (`cancellationToken.IsCancellationRequested`).
-- `502 Bad Gateway`: Returned with the `OgcTileCacheExportResult` JSON payload when `result.Success` is `false`.
+- `502 Bad Gateway`: Returned with the `OgcTileCacheExportResult` JSON payload when `result.Success` is `false` (including non-dry-run exports where tiles were attempted, threw, or were refused by host policy and no tiles were persisted or already present).

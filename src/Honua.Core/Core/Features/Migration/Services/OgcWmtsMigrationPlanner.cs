@@ -21,6 +21,7 @@ public static class OgcWmtsMigrationPlanner
     internal const string SupportedCrsMetadataKey = "supportedCrs";
     internal const string TileMatrixCountMetadataKey = "tileMatrixCount";
     internal const string TileMatrixZoomZeroColumnsMetadataKey = "tileMatrixZoomZeroColumns";
+    internal const string TileMatrixStandardOriginAndScaleMetadataKey = "tileMatrixStandardOriginAndScale";
     internal const string TileMatrixIdentifierPrefix = "tileMatrix.";
     internal const string NonStandardGridValue = "non-standard";
     internal const string StyleIsDefaultMetadataKey = "isDefault";
@@ -302,10 +303,16 @@ public static class OgcWmtsMigrationPlanner
             return wellKnownColumns.Value == capturedColumns ? capturedColumns : null;
         }
 
-        return HasCapturedTileMatrices(dependency) && IsRecognizedStandardCrsGrid(dependency, capturedColumns)
+        return HasCapturedTileMatrices(dependency)
+               && HasVerifiedStandardOriginAndScale(dependency)
+               && IsRecognizedStandardCrsGrid(dependency, capturedColumns)
             ? capturedColumns
             : null;
     }
+
+    private static bool HasVerifiedStandardOriginAndScale(MigrationExternalDependency dependency)
+        => dependency.Metadata.TryGetValue(TileMatrixStandardOriginAndScaleMetadataKey, out var value)
+           && string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
 
     private static int? ResolveWellKnownScaleSetColumns(MigrationExternalDependency dependency)
     {
@@ -336,7 +343,7 @@ public static class OgcWmtsMigrationPlanner
         return IsGeographicWgs84Token(crs) || IsGeographicWgs84Token(dependency.Name);
     }
 
-    private static bool IsWebMercatorToken(string? value)
+    internal static bool IsWebMercatorToken(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -350,7 +357,7 @@ public static class OgcWmtsMigrationPlanner
             || value.Contains("EPSG::900913", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsGeographicWgs84Token(string? value)
+    internal static bool IsGeographicWgs84Token(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {

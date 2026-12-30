@@ -65,6 +65,74 @@ public sealed partial class OgcWmsWmtsMigrationPlannerTests
             .Which.Metadata.Should().ContainKey("defaultStyle").WhoseValue.Should().Be("generic");
     }
 
+    private const string RegionalPowerOfTwoEpsg3857Capabilities = """
+        <Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" version="1.0.0">
+          <ows:ServiceIdentification><ows:Title>Regional WMTS</ows:Title></ows:ServiceIdentification>
+          <Contents>
+            <Layer>
+              <ows:Identifier>city</ows:Identifier>
+              <TileMatrixSetLink><TileMatrixSet>city-grid</TileMatrixSet></TileMatrixSetLink>
+            </Layer>
+            <TileMatrixSet>
+              <ows:Identifier>city-grid</ows:Identifier>
+              <ows:SupportedCRS>urn:ogc:def:crs:EPSG::3857</ows:SupportedCRS>
+              <TileMatrix>
+                <ows:Identifier>0</ows:Identifier>
+                <ScaleDenominator>50000</ScaleDenominator>
+                <TopLeftCorner>-13640000 4560000</TopLeftCorner>
+                <TileWidth>256</TileWidth>
+                <TileHeight>256</TileHeight>
+                <MatrixWidth>1</MatrixWidth>
+                <MatrixHeight>1</MatrixHeight>
+              </TileMatrix>
+              <TileMatrix>
+                <ows:Identifier>1</ows:Identifier>
+                <ScaleDenominator>25000</ScaleDenominator>
+                <TopLeftCorner>-13640000 4560000</TopLeftCorner>
+                <TileWidth>256</TileWidth>
+                <TileHeight>256</TileHeight>
+                <MatrixWidth>2</MatrixWidth>
+                <MatrixHeight>2</MatrixHeight>
+              </TileMatrix>
+            </TileMatrixSet>
+          </Contents>
+        </Capabilities>
+        """;
+
+    private const string GlobalEpsg3857WithoutWellKnownScaleSetCapabilities = """
+        <Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" version="1.0.0">
+          <ows:ServiceIdentification><ows:Title>Global WMTS</ows:Title></ows:ServiceIdentification>
+          <Contents>
+            <Layer>
+              <ows:Identifier>basemap</ows:Identifier>
+              <TileMatrixSetLink><TileMatrixSet>EPSG:3857</TileMatrixSet></TileMatrixSetLink>
+            </Layer>
+            <TileMatrixSet>
+              <ows:Identifier>EPSG:3857</ows:Identifier>
+              <ows:SupportedCRS>urn:ogc:def:crs:EPSG::3857</ows:SupportedCRS>
+              <TileMatrix>
+                <ows:Identifier>EPSG:3857:0</ows:Identifier>
+                <ScaleDenominator>559082264.0287178</ScaleDenominator>
+                <TopLeftCorner>-20037508.342789244 20037508.342789244</TopLeftCorner>
+                <TileWidth>256</TileWidth>
+                <TileHeight>256</TileHeight>
+                <MatrixWidth>1</MatrixWidth>
+                <MatrixHeight>1</MatrixHeight>
+              </TileMatrix>
+              <TileMatrix>
+                <ows:Identifier>EPSG:3857:1</ows:Identifier>
+                <ScaleDenominator>279541132.0143589</ScaleDenominator>
+                <TopLeftCorner>-20037508.342789244 20037508.342789244</TopLeftCorner>
+                <TileWidth>256</TileWidth>
+                <TileHeight>256</TileHeight>
+                <MatrixWidth>2</MatrixWidth>
+                <MatrixHeight>2</MatrixHeight>
+              </TileMatrix>
+            </TileMatrixSet>
+          </Contents>
+        </Capabilities>
+        """;
+
     [UnitTest]
     public async Task WmtsPlanner_ScannedNonPowerOfTwoGrid_IsClassifiedManualReview()
     {
@@ -73,6 +141,26 @@ public sealed partial class OgcWmsWmtsMigrationPlannerTests
         var plan = OgcWmtsMigrationPlanner.Plan(inventory, WmtsContainerId);
         plan.Entries.Should().ContainSingle(e => e.Category == "tile-set" && e.Name == "WebMercatorQuad")
             .Which.AutomationStatus.Should().Be(MigrationFidelityAutomationStatuses.ManualReview);
+    }
+
+    [UnitTest]
+    public async Task WmtsPlanner_RegionalPowerOfTwoEpsg3857GridWithoutWellKnownScaleSet_IsClassifiedManualReview()
+    {
+        var inventory = await ScanWmtsCapabilitiesAsync(RegionalPowerOfTwoEpsg3857Capabilities);
+
+        var plan = OgcWmtsMigrationPlanner.Plan(inventory, WmtsContainerId);
+        plan.Entries.Should().ContainSingle(e => e.Category == "tile-set" && e.Name == "city-grid")
+            .Which.AutomationStatus.Should().Be(MigrationFidelityAutomationStatuses.ManualReview);
+    }
+
+    [UnitTest]
+    public async Task WmtsPlanner_GlobalEpsg3857GridWithStandardScaleAndOriginWithoutWellKnownScaleSet_IsClassifiedAutomated()
+    {
+        var inventory = await ScanWmtsCapabilitiesAsync(GlobalEpsg3857WithoutWellKnownScaleSetCapabilities);
+
+        var plan = OgcWmtsMigrationPlanner.Plan(inventory, WmtsContainerId);
+        plan.Entries.Should().ContainSingle(e => e.Category == "tile-set" && e.Name == "EPSG:3857")
+            .Which.AutomationStatus.Should().Be(MigrationFidelityAutomationStatuses.Automated);
     }
 
     private static async Task<MigrationSourceInventoryArtifact> ScanWmtsCapabilitiesAsync(string xml)

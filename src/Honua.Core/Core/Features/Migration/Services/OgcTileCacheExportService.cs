@@ -320,7 +320,7 @@ public sealed partial class OgcTileCacheExportService
     {
         var warnings = new List<string>();
         var tileMatrixDependency = FindTileMatrixDependency(inventory, tileSetEntry);
-        var zoomZeroColumnCount = tileMatrixDependency is null ? 1 : OgcWmtsMigrationPlanner.ResolveZoomZeroColumnCount(tileMatrixDependency) ?? 1;
+        var zoomZeroColumnCount = ResolveZoomZeroColumnCount(tileMatrixDependency);
         var descriptor = new OgcTileCacheDescriptor
         {
             LayerIdentifier = layerResource.Name,
@@ -372,7 +372,7 @@ public sealed partial class OgcTileCacheExportService
                 AddWarningIfEmpty(
                     warnings,
                     $"Tile matrix set '{descriptor.TileMatrixSetIdentifier}' does not advertise a tile matrix for zoom level {z}.");
-                failed += request.DryRun ? 0 : checked((maxCol - minCol + 1) * (maxRow - minRow + 1));
+                failed += checked((maxCol - minCol + 1) * (maxRow - minRow + 1));
                 continue;
             }
 
@@ -413,7 +413,7 @@ public sealed partial class OgcTileCacheExportService
                             Y = y,
                             ContentType = fetchedTile.ContentType,
                             Content = fetchedTile.Content,
-                            SourceUrl = ToSafeSourceUrl(tileUri.AbsoluteUri)
+                            SourceUrl = MigrationSourceUrls.ToSafeSourceUrl(tileUri)
                         }, cancellationToken).ConfigureAwait(false);
 
                         if (status == OgcTileCacheWriteStatus.Inserted)
@@ -518,11 +518,10 @@ public sealed partial class OgcTileCacheExportService
     private static int ResolveZoomZeroColumnCount(
         MigrationSourceInventoryArtifact inventory,
         MigrationManifestPlanEntry tileSetEntry)
-    {
-        var dependency = inventory.ExternalDependencies.FirstOrDefault(candidate =>
-            string.Equals(candidate.Id, tileSetEntry.SourceId, StringComparison.Ordinal));
-        return dependency is null ? 1 : OgcWmtsMigrationPlanner.ResolveZoomZeroColumnCount(dependency) ?? 1;
-    }
+        => ResolveZoomZeroColumnCount(FindTileMatrixDependency(inventory, tileSetEntry));
+
+    private static int ResolveZoomZeroColumnCount(MigrationExternalDependency? dependency)
+        => dependency is null ? 1 : OgcWmtsMigrationPlanner.ResolveZoomZeroColumnCount(dependency) ?? 1;
 
     private static (int MinCol, int MaxCol, int MinRow, int MaxRow) ResolveWindow(
         OgcTileCacheTileWindow? window,

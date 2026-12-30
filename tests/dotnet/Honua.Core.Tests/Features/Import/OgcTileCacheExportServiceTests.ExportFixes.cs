@@ -45,6 +45,10 @@ public sealed partial class OgcTileCacheExportServiceTests
         query.Should().ContainKey("layer").WhoseValue.Should().Be(LayerId);
         query.Should().ContainKey("tilematrixset").WhoseValue.Should().Be(TileMatrixSetId);
         query.Should().ContainKey("tilematrix").WhoseValue.Should().Be("0");
+
+        var storedTile = sink.Records.Should().ContainSingle().Subject;
+        storedTile.SourceUrl.Should().NotContain("api_key");
+        storedTile.SourceUrl.Should().NotContain("?");
     }
 
     [UnitTest]
@@ -72,6 +76,8 @@ public sealed partial class OgcTileCacheExportServiceTests
             MaxZoom = 0
         });
 
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().NotBeNullOrWhiteSpace();
         sink.EnsureCalls.Should().Be(0);
         sink.Records.Should().BeEmpty();
         handler.RequestUris.Should().BeEmpty();

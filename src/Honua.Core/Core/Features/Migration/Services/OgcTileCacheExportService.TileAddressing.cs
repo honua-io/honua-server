@@ -153,8 +153,18 @@ public sealed partial class OgcTileCacheExportService
             return "WMTS tile-cache export failed: all attempted tile sets failed before any tiles could be persisted.";
         }
 
+        if (context.TileSets.Any(IsPolicyRefusedTileSet))
+        {
+            return "WMTS tile-cache export failed: tile URL host was rejected by the migration host policy and no tiles were persisted.";
+        }
+
         return null;
     }
+
+    private static bool IsPolicyRefusedTileSet(OgcTileCacheExportedTileSet tileSet)
+        => string.Equals(tileSet.Code, ImportCompatibilityCodes.OgcWmtsTileCacheFetchFailed, StringComparison.Ordinal)
+           && tileSet.TilesFailed == 0
+           && tileSet.TargetTileCacheId is null;
 
     private static Uri BuildTileUri(TileAddressContext address, TileCoordinate tile)
     {

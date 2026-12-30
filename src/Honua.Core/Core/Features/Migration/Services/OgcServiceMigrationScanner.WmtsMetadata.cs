@@ -23,17 +23,43 @@ public sealed partial class OgcServiceMigrationScanner
         NonStandard
     }
 
+    private const double StandardZoomZeroScale256 = 559082264.0287178;
+    private const double StandardTileSizePixels = 256.0;
+    private const double ScaleRelativeTolerance = 0.01;
+    private const double WebMercatorWorldHalfSpanMeters = 20037508.342789244;
+    private const double WebMercatorOriginToleranceMeters = 1000.0;
+    private const double GeographicOriginToleranceDegrees = 0.01;
+
     private sealed class ParsedTileMatrix
     {
         public required string Identifier { get; init; }
 
         public double? ScaleDenominator { get; init; }
 
+        public (double X, double Y)? TopLeftCorner { get; init; }
+
+        public int? TileWidth { get; init; }
+
+        public int? TileHeight { get; init; }
+
         public int? MatrixWidth { get; init; }
 
         public int? MatrixHeight { get; init; }
 
         public int DocumentIndex { get; init; }
+    }
+
+    private readonly record struct TileMatrixSetSourceInfo(string? MatrixSetName, string? SupportedCrs);
+
+    private readonly record struct TileMatrixSetGridContext
+    {
+        public string? MatrixSetName { get; init; }
+
+        public string? SupportedCrs { get; init; }
+
+        public int ZoomZeroColumns { get; init; }
+
+        public bool IsWebMercator { get; init; }
     }
 
     private readonly record struct MatrixDimensionEvaluation
@@ -80,9 +106,12 @@ public sealed partial class OgcServiceMigrationScanner
 
     private static Dictionary<string, string> BuildWmtsTileMatrixSetMetadata(XElement tileMatrixSet)
     {
+        var sourceInfo = new TileMatrixSetSourceInfo(
+            ChildValue(tileMatrixSet, "Identifier"),
+            ChildValue(tileMatrixSet, "SupportedCRS"));
         var metadata = BuildOptionalMetadata(
             (OgcWmtsMigrationPlanner.WellKnownScaleSetMetadataKey, ChildValue(tileMatrixSet, "WellKnownScaleSet")),
-            (OgcWmtsMigrationPlanner.SupportedCrsMetadataKey, ChildValue(tileMatrixSet, "SupportedCRS")));
+            (OgcWmtsMigrationPlanner.SupportedCrsMetadataKey, sourceInfo.SupportedCrs));
 
         var parsedMatrices = ParseTileMatrices(tileMatrixSet);
         if (parsedMatrices.Count == 0)
@@ -94,7 +123,7 @@ public sealed partial class OgcServiceMigrationScanner
         metadata[OgcWmtsMigrationPlanner.TileMatrixCountMetadataKey] =
             ordered.Count.ToString(CultureInfo.InvariantCulture);
 
-        PopulateTileMatrixIdentifiersAndGrid(metadata, ordered);
+        PopulateTileMatrixIdentifiersAndGrid(metadata, ordered, sourceInfo);
         return metadata;
     }
 
@@ -114,6 +143,9 @@ public sealed partial class OgcServiceMigrationScanner
             {
                 Identifier = identifier,
                 ScaleDenominator = TryParsePositiveDouble(ChildValue(matrix, "ScaleDenominator")),
+                TopLeftCorner = TryParseTopLeftCorner(ChildValue(matrix, "TopLeftCorner")),
+                TileWidth = TryParsePositiveInt(ChildValue(matrix, "TileWidth")),
+                TileHeight = TryParsePositiveInt(ChildValue(matrix, "TileHeight")),
                 MatrixWidth = TryParsePositiveInt(ChildValue(matrix, "MatrixWidth")),
                 MatrixHeight = TryParsePositiveInt(ChildValue(matrix, "MatrixHeight")),
                 DocumentIndex = index++
@@ -147,9 +179,11 @@ public sealed partial class OgcServiceMigrationScanner
 
     private static void PopulateTileMatrixIdentifiersAndGrid(
         Dictionary<string, string> metadata,
-        IReadOnlyList<ParsedTileMatrix> ordered)
+        IReadOnlyList<ParsedTileMatrix> ordered,
+        TileMatrixSetSourceInfo sourceInfo)
     {
         var gridState = new GridCompatibilityState { Kind = GridCompatibilityKind.Unknown };
+        var resolvedMatrices = new List<(ParsedTileMatrix Matrix, int Zoom)>(ordered.Count);
 
         for (var i = 0; i < ordered.Count; i++)
         {
@@ -158,6 +192,7 @@ public sealed partial class OgcServiceMigrationScanner
             gridState = gridState.Apply(evaluation);
 
             var resolvedZoom = evaluation.Zoom ?? TryExtractTrailingZoomLevel(matrix.Identifier) ?? i;
+            resolvedMatrices.Add((matrix, resolvedZoom));
             var key = string.Create(CultureInfo.InvariantCulture, $"{OgcWmtsMigrationPlanner.TileMatrixIdentifierPrefix}{resolvedZoom}");
             metadata.TryAdd(key, matrix.Identifier);
         }
@@ -167,10 +202,135 @@ public sealed partial class OgcServiceMigrationScanner
             return;
         }
 
-        metadata[OgcWmtsMigrationPlanner.TileMatrixZoomZeroColumnsMetadataKey] =
-            gridState.Kind == GridCompatibilityKind.Compatible && gridState.ZoomZeroColumns is 1 or 2
-                ? gridState.ZoomZeroColumns.Value.ToString(CultureInfo.InvariantCulture)
-                : OgcWmtsMigrationPlanner.NonStandardGridValue;
+        var isCompatible = gridState.Kind == GridCompatibilityKind.Compatible && gridState.ZoomZeroColumns is 1 or 2;
+        metadata[OgcWmtsMigrationPlanner.TileMatrixZoomZeroColumnsMetadataKey] = isCompatible
+            ? gridState.ZoomZeroColumns!.Value.ToString(CultureInfo.InvariantCulture)
+            : OgcWmtsMigrationPlanner.NonStandardGridValue;
+
+        if (isCompatible)
+        {
+            metadata[OgcWmtsMigrationPlanner.TileMatrixStandardOriginAndScaleMetadataKey] =
+                MatchesStandardOriginAndScale(sourceInfo, gridState.ZoomZeroColumns!.Value, resolvedMatrices) ? "true" : "false";
+        }
+    }
+
+    private static bool MatchesStandardOriginAndScale(
+        TileMatrixSetSourceInfo sourceInfo,
+        int zoomZeroColumns,
+        IReadOnlyList<(ParsedTileMatrix Matrix, int Zoom)> resolvedMatrices)
+    {
+        if (resolvedMatrices.Count == 0)
+        {
+            return false;
+        }
+
+        var isWebMercator = zoomZeroColumns == 1 &&
+            (OgcWmtsMigrationPlanner.IsWebMercatorToken(sourceInfo.SupportedCrs) ||
+             OgcWmtsMigrationPlanner.IsWebMercatorToken(sourceInfo.MatrixSetName));
+        var isGeographic = !isWebMercator &&
+            (OgcWmtsMigrationPlanner.IsGeographicWgs84Token(sourceInfo.SupportedCrs) ||
+             OgcWmtsMigrationPlanner.IsGeographicWgs84Token(sourceInfo.MatrixSetName));
+        if (!isWebMercator && !isGeographic)
+        {
+            return false;
+        }
+
+        var context = new TileMatrixSetGridContext
+        {
+            MatrixSetName = sourceInfo.MatrixSetName,
+            SupportedCrs = sourceInfo.SupportedCrs,
+            ZoomZeroColumns = zoomZeroColumns,
+            IsWebMercator = isWebMercator
+        };
+        foreach (var (matrix, zoom) in resolvedMatrices)
+        {
+            if (!MatchesMatrixScaleAndOrigin(context, matrix, zoom))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool MatchesMatrixScaleAndOrigin(
+        TileMatrixSetGridContext context,
+        ParsedTileMatrix matrix,
+        int zoom)
+    {
+        if (zoom < 0 ||
+            matrix.ScaleDenominator is not { } scale ||
+            matrix.TopLeftCorner is not { } corner ||
+            matrix.TileWidth is not { } tileWidth ||
+            matrix.TileHeight is not { } tileHeight ||
+            tileWidth != tileHeight)
+        {
+            return false;
+        }
+
+        var expectedScale = (StandardZoomZeroScale256 * StandardTileSizePixels)
+            / (context.ZoomZeroColumns * tileWidth * Math.Pow(2.0, zoom));
+        if (!double.IsFinite(expectedScale) || expectedScale <= 0)
+        {
+            return false;
+        }
+
+        if (Math.Abs(scale - expectedScale) / expectedScale > ScaleRelativeTolerance)
+        {
+            return false;
+        }
+
+        return context.IsWebMercator
+            ? MatchesWebMercatorOrigin(corner)
+            : MatchesGeographicOrigin(context, corner);
+    }
+
+    private static bool MatchesWebMercatorOrigin((double X, double Y) corner)
+        => Math.Abs(corner.X + WebMercatorWorldHalfSpanMeters) <= WebMercatorOriginToleranceMeters &&
+           Math.Abs(corner.Y - WebMercatorWorldHalfSpanMeters) <= WebMercatorOriginToleranceMeters;
+
+    private static bool MatchesGeographicOrigin(TileMatrixSetGridContext context, (double X, double Y) corner)
+    {
+        if (Math.Abs(corner.X + 180.0) <= GeographicOriginToleranceDegrees &&
+            MatchesGeographicTopLatitude(corner.Y, context.ZoomZeroColumns))
+        {
+            return true;
+        }
+
+        var isStrictCrs84 = context.SupportedCrs?.Contains("CRS84", StringComparison.OrdinalIgnoreCase) == true;
+        return !isStrictCrs84 &&
+               Math.Abs(corner.Y + 180.0) <= GeographicOriginToleranceDegrees &&
+               MatchesGeographicTopLatitude(corner.X, context.ZoomZeroColumns);
+    }
+
+    private static bool MatchesGeographicTopLatitude(double latitude, int zoomZeroColumns)
+        => zoomZeroColumns == 1
+            ? Math.Abs(latitude - 180.0) <= GeographicOriginToleranceDegrees ||
+              Math.Abs(latitude - 90.0) <= GeographicOriginToleranceDegrees
+            : Math.Abs(latitude - 90.0) <= GeographicOriginToleranceDegrees;
+
+    private static (double X, double Y)? TryParseTopLeftCorner(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var parts = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2)
+        {
+            return null;
+        }
+
+        if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ||
+            !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y) ||
+            !double.IsFinite(x) ||
+            !double.IsFinite(y))
+        {
+            return null;
+        }
+
+        return (x, y);
     }
 
     private static MatrixDimensionEvaluation EvaluateMatrixDimensions(ParsedTileMatrix matrix)
@@ -198,7 +358,7 @@ public sealed partial class OgcServiceMigrationScanner
             return new MatrixDimensionEvaluation { Kind = GridDimensionKind.Standard, Zoom = zoom, ZoomZeroColumns = 1 };
         }
 
-        if (width == checked(height * 2))
+        if ((long)width == (long)height * 2L)
         {
             return new MatrixDimensionEvaluation { Kind = GridDimensionKind.Standard, Zoom = zoom, ZoomZeroColumns = 2 };
         }

@@ -198,6 +198,67 @@ public sealed partial class OgcTileCacheExportServiceTests
         uri.AbsolutePath.Should().Be("/rest/generic/EPSG%3A3857/EPSG%3A3857%3A0/0/0.png");
     }
 
+    [UnitTest]
+    public async Task ExportAsync_MissingZoomMatrixInDryRun_MarksTileSetManualReview()
+    {
+        var inventory = BuildCapturedMatrixResourceUrlInventory();
+        var handler = new CountingTileHandler();
+        using var httpClient = new HttpClient(handler);
+        var sink = new InMemoryTileCacheSink();
+        var service = new OgcTileCacheExportService(
+            new InMemoryScanner(inventory),
+            sink,
+            httpClient,
+            NullLogger<OgcTileCacheExportService>.Instance);
+
+        var result = await service.ExportAsync(new OgcTileCacheExportRequest
+        {
+            ServiceUrl = ServiceUrl,
+            DryRun = true,
+            AllowUnsafeLocalUrls = true,
+            MinZoom = 0,
+            MaxZoom = 1
+        });
+
+        result.Success.Should().BeTrue();
+        result.TilesFailed.Should().Be(4);
+        var tileSet = result.TileSets.Should().ContainSingle().Subject;
+        tileSet.Classification.Should().Be(MigrationFidelityAutomationStatuses.ManualReview);
+        tileSet.Code.Should().Be(ImportCompatibilityCodes.OgcWmtsTileCacheFetchFailed);
+        tileSet.Warnings.Should().ContainSingle().Which.Should().Contain("zoom level 1");
+    }
+
+    [UnitTest]
+    public async Task ExportAsync_MissingZoomMatrixInApplyMode_MarksTileSetManualReview()
+    {
+        var inventory = BuildCapturedMatrixResourceUrlInventory();
+        var handler = new CountingTileHandler();
+        using var httpClient = new HttpClient(handler);
+        var sink = new InMemoryTileCacheSink();
+        var service = new OgcTileCacheExportService(
+            new InMemoryScanner(inventory),
+            sink,
+            httpClient,
+            NullLogger<OgcTileCacheExportService>.Instance);
+
+        var result = await service.ExportAsync(new OgcTileCacheExportRequest
+        {
+            ServiceUrl = ServiceUrl,
+            ApplyMode = true,
+            AllowUnsafeLocalUrls = true,
+            MinZoom = 0,
+            MaxZoom = 1
+        });
+
+        result.Success.Should().BeTrue();
+        result.TilesPersisted.Should().Be(1);
+        result.TilesFailed.Should().Be(4);
+        var tileSet = result.TileSets.Should().ContainSingle().Subject;
+        tileSet.Classification.Should().Be(MigrationFidelityAutomationStatuses.ManualReview);
+        tileSet.Code.Should().Be(ImportCompatibilityCodes.OgcWmtsTileCacheFetchFailed);
+        tileSet.Warnings.Should().ContainSingle().Which.Should().Contain("zoom level 1");
+    }
+
     internal static OgcServiceMigrationScanner CreateTestScanner(HttpClient httpClient)
         => new(
             httpClient,
