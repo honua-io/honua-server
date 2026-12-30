@@ -91,7 +91,7 @@ internal sealed partial class StreamingFileImportService
 
     private sealed record TypedColumnPromotion(string Schema, string Table, List<ImportTypedColumn> Columns)
     {
-        public ImportAddedColumns.AppendedTable? Appended { get; init; }
+        public ImportAddedColumns.TableBeforeImport? Appended { get; init; }
     }
 
     // Columns are added and marked for publishing in one transaction; the backfill after it is resumable.
@@ -328,7 +328,7 @@ internal sealed partial class StreamingFileImportService
             var previousType = expectedIdentity is null ? null : await ReadImportedGeometryTypeAsync(
                 connection, transaction, schemaName, tableName, cancellationToken);
             IReadOnlyList<GeometryFamilyViews.Detached> familyViews = [];
-            ImportAddedColumns.AppendedTable? replacedTable = null;
+            ImportAddedColumns.TableBeforeImport? replacedTable = null;
             // Only create-only promotes a uniquely named table; replace keeps the shared swap,
             // including when its target does not exist yet.
             if (promotion.LoadMode == ImportLoadMode.CreateValidated)
@@ -442,6 +442,13 @@ internal sealed partial class StreamingFileImportService
         try
         {
             await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken);
+            if (append.IsNewTarget)
+            {
+                await PromoteNewStagedAppendAsync(transaction, append, cancellationToken);
+                await transaction.CommitSafelyAsync(cancellationToken);
+                return [];
+            }
+
             await ValidateDirectImportAsync(connection, transaction, append.Schema, append.LiveTable,
                 append.StorageSrid, new DirectImportGuard(append.LiveIdentity, append.CoordinateEpoch), cancellationToken);
 
@@ -469,6 +476,35 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
+    // Promotes a brand-new staged append atomically so a process kill during load never leaves an empty live table.
+    private async Task PromoteNewStagedAppendAsync(
+        NpgsqlTransaction transaction, StagedAppend append, CancellationToken cancellationToken)
+    {
+        var connection = transaction.Connection!;
+        if (await ImportTableExistsAsync(connection, append.Schema, append.LiveTable, cancellationToken, transaction))
+        {
+            throw new InvalidDataException("Import target identity changed while reading the source.");
+        }
+
+        await using (var swap = new NpgsqlCommand(SwapImportTableSql, connection, transaction))
+        {
+            swap.Parameters.AddWithValue("schema_name", append.Schema);
+            swap.Parameters.AddWithValue("table_name", append.LiveTable);
+            await swap.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await RefreshImportedGeometryTypeAsync(connection, append.Schema, append.LiveTable, cancellationToken, transaction);
+        var identity = await ImportedDatasetSpatialMetadata.LockAndResolveAsync(
+            connection, transaction, append.Schema, append.LiveTable, "geometry", cancellationToken);
+        await ImportedDatasetSpatialMetadata.WriteAsync(
+            connection, transaction, _schemaConfiguration.MetadataSchema, append.Schema, append.LiveTable, "geometry",
+            identity, append.StorageSrid, append.CoordinateEpoch, cancellationToken);
+        var promoted = append with { ExpectedIdentity = identity };
+        await RecordAppendingJobAsync(transaction, promoted, cancellationToken);
+        await RecordNewKeyFieldAsync(transaction, promoted, cancellationToken);
+        await InvokeCommitParticipantAsync(promoted.CommitParticipant, CommitScopeOf(transaction, promoted), cancellationToken);
+    }
+
     private async Task<IReadOnlyList<string>> AppendStagedRowsAsync(
         NpgsqlTransaction transaction, StagedAppend append, CancellationToken cancellationToken)
     {
@@ -492,7 +528,7 @@ internal sealed partial class StreamingFileImportService
         }
         await InsertStagedRowsAsync(transaction, append, cancellationToken);
 
-        if (append.IsNewTarget || previousType is not null)
+        if (previousType is not null)
         {
             await RefreshImportedGeometryTypeAsync(
                 connection, schemaName, liveTableName, cancellationToken, transaction, previousType);

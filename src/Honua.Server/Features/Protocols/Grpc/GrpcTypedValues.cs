@@ -72,6 +72,17 @@ internal static class GrpcTypedValues
 
     public static IReadOnlyDictionary<string, MetadataV2FieldType>? BuildExactFieldTypeMap(
         IReadOnlyList<MetadataV2Field>? fields)
+        => BuildFieldTypeMap(fields, IsExactWireType);
+
+    // Includes DateTime and Binary so read-time encoding emits datetime_value / bytes_value even when
+    // stored attributes arrive as ISO-8601 or base64 text, without altering edit-time strictness.
+    public static IReadOnlyDictionary<string, MetadataV2FieldType>? BuildReadFieldTypeMap(
+        IReadOnlyList<MetadataV2Field>? fields)
+        => BuildFieldTypeMap(fields, static type => IsExactWireType(type) || type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Binary);
+
+    private static Dictionary<string, MetadataV2FieldType>? BuildFieldTypeMap(
+        IReadOnlyList<MetadataV2Field>? fields,
+        Func<MetadataV2FieldType, bool> predicate)
     {
         if (fields is null || fields.Count == 0)
         {
@@ -82,7 +93,7 @@ internal static class GrpcTypedValues
         for (var i = 0; i < fields.Count; i++)
         {
             var field = fields[i];
-            if (IsExactWireType(field.Type))
+            if (predicate(field.Type))
             {
                 map ??= new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
                 map.TryAdd(field.Name, field.Type);

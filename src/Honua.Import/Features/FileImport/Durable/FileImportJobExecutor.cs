@@ -50,7 +50,7 @@ internal sealed partial class FileImportJobExecutor(
             return JobExecutionResult.Failed($"Invalid file-import job spec: {parseError}");
         }
 
-        var request = parsed! with { ReportId = jobId, AppendOnceId = jobId };
+        var request = parsed! with { ReportId = jobId, AppendOnceId = parsed.AppendOnceId ?? jobId };
         var runner = job.Spec.Parameters.TryGetValue(FileImportJobParameters.Runner, out var declaredRunner)
             && !string.IsNullOrWhiteSpace(declaredRunner)
                 ? declaredRunner
