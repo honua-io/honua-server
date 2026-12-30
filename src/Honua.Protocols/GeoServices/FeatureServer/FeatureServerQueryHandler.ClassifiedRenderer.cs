@@ -58,11 +58,14 @@ internal sealed partial class FeatureServerQueryHandler
         CancellationToken cancellationToken)
     {
         var (classificationDef, where) = classification;
+        var requiredProtocol = string.IsNullOrWhiteSpace(classification.RequiredProtocol)
+            ? FeatureServerProtocol
+            : classification.RequiredProtocol;
         var (layerContext, validationError) = await ResolveQueryLayerContextV2Async(
             serviceId,
             layerId,
             context,
-            FeatureServerProtocol,
+            requiredProtocol,
             cancellationToken).ConfigureAwait(false);
         if (validationError != null)
         {
