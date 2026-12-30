@@ -43,7 +43,10 @@ internal sealed class ImageServerRasterMetadataHandler
             var rasters = await _rasterStore.ListRastersAsync(layerId, cancellationToken);
             if (rasters.Length == 0)
             {
-                return await TryAnswerStatisticsFromCogsAsync(context, (layerId, snapshot, resolved), cancellationToken).ConfigureAwait(false);
+                return await AnswerStatisticsFromCogsAsync(
+                    new MetadataOperationRequest(context, layerId, "statistics"),
+                    new ImageServerCogLayer(snapshot, resolved.Publication, []),
+                    cancellationToken).ConfigureAwait(false);
             }
 
             var rasterIds = rasters.Select(r => r.Id).ToArray();
@@ -73,14 +76,14 @@ internal sealed class ImageServerRasterMetadataHandler
             return BuildStatisticsOutcome(layerId, statistics);
         }, cancellationToken);
 
-    private async Task<MetadataOperationResult> TryAnswerStatisticsFromCogsAsync(
-        HttpContext context,
-        (int LayerId, MetadataV2GraphSnapshot Snapshot, ImageServerV2Lookups.ResolvedImageLayer Resolved) target,
+    private async Task<MetadataOperationResult> AnswerStatisticsFromCogsAsync(
+        MetadataOperationRequest request,
+        ImageServerCogLayer cogLayer,
         CancellationToken cancellationToken)
     {
         var cogs = await ImageServerCogStatistics.TryComputeAsync(
-            context,
-            new ImageServerCogStatisticsRequest(new(target.Snapshot, target.Resolved.Publication, []), Bands: null, DefaultBinCount),
+            request.Context,
+            new ImageServerCogStatisticsRequest(cogLayer, Bands: null, DefaultBinCount),
             cancellationToken).ConfigureAwait(false);
         if (cogs is null)
         {
@@ -89,7 +92,7 @@ internal sealed class ImageServerRasterMetadataHandler
 
         return cogs.Refusal is { } refusal
             ? MetadataOperationResult.Failure(refusal)
-            : BuildStatisticsOutcome(target.LayerId, cogs.Statistics);
+            : BuildStatisticsOutcome(request.LayerId, cogs.Statistics);
     }
 
     private MetadataOperationResult BuildStatisticsOutcome(int layerId, RasterStatistics[] statistics)
@@ -119,10 +122,17 @@ internal sealed class ImageServerRasterMetadataHandler
                 return MetadataOperationResult.Failure(StandardErrorHelpers.CreateNotFound(context, "No rasters found for layer."));
             }
 
-            var (entries, budgetExceeded) = await ReadHistogramsCoreAsync(
-                layerId, (rasters, ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, mosaicRule: null), null), cancellationToken).ConfigureAwait(false);
+            var budgetExceeded = false;
+            var entries = await ReadHistogramsAsync(new()
+            {
+                LayerId = layerId,
+                Rasters = rasters,
+                MergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, mosaicRule: null),
+                OnBudgetExceeded = () => budgetExceeded = true,
+            }, cancellationToken).ConfigureAwait(false);
             if (budgetExceeded)
             {
+                ImageServerLog.StatisticsComputeBudgetExceeded(_logger, layerId, ImageServerStatisticsBudget.Timeout.TotalSeconds);
                 return MetadataOperationResult.Failure(StandardErrorHelpers.CreateServiceUnavailable(context, "Histograms computation exceeded the synchronous time budget.", retryable: true));
             }
 
@@ -130,33 +140,18 @@ internal sealed class ImageServerRasterMetadataHandler
             return MetadataOperationResult.Success(Results.Json(new HistogramsResourceResponse { Histograms = entries }, ImageServerJsonContext.Default.HistogramsResourceResponse), entries.Length);
         }, cancellationToken);
 
-    internal async Task<BandHistogram[]> ReadHistogramsAsync(
-        int layerId,
-        IReadOnlyList<RasterInfo> rasters,
-        RasterMergeStrategy mergeStrategy,
-        CancellationToken cancellationToken,
-        int[]? bands = null)
-        => (await ReadHistogramsCoreAsync(layerId, (rasters, mergeStrategy, bands), cancellationToken).ConfigureAwait(false)).Entries;
-
-    private async Task<(BandHistogram[] Entries, bool BudgetExceeded)> ReadHistogramsCoreAsync(
-        int layerId,
-        (IReadOnlyList<RasterInfo> Rasters, RasterMergeStrategy MergeStrategy, int[]? Bands) input,
-        CancellationToken cancellationToken)
+    internal async Task<BandHistogram[]> ReadHistogramsAsync(HistogramReadRequest request, CancellationToken cancellationToken)
     {
-        var budgetExceeded = false;
+        var (layerId, rasters, bands) = (request.LayerId, request.Rasters, request.Bands);
         var histograms = await ImageServerStatisticsBudget.ResolveCancellableAsync(
-            ct => input.Rasters.Count == 1
-                ? _rasterStore.GetHistogramsAsync(layerId, input.Rasters[0].Id, input.Bands, DefaultBinCount, cancellationToken: ct)
-                : _rasterStore.GetMosaicHistogramsAsync(layerId, input.Rasters.Select(r => r.Id).ToArray(), input.MergeStrategy, input.Bands, DefaultBinCount, cancellationToken: ct),
-            onBudgetExceeded: () =>
-            {
-                budgetExceeded = true;
-                ImageServerLog.StatisticsComputeBudgetExceeded(_logger, layerId, ImageServerStatisticsBudget.Timeout.TotalSeconds);
-            },
+            ct => rasters.Count == 1
+                ? _rasterStore.GetHistogramsAsync(layerId, rasters[0].Id, bands, DefaultBinCount, cancellationToken: ct)
+                : _rasterStore.GetMosaicHistogramsAsync(layerId, rasters.Select(r => r.Id).ToArray(), request.MergeStrategy, bands, DefaultBinCount, cancellationToken: ct),
+            request.OnBudgetExceeded,
             cancellationToken);
 
-        var ordered = histograms.Where(h => input.Bands is null || input.Bands.Contains(h.Band)).OrderBy(static h => h.Band).ToArray();
-        return (Array.ConvertAll(ordered, ImageServerHistogramProjection.Project), budgetExceeded);
+        var ordered = histograms.Where(h => bands is null || bands.Contains(h.Band)).OrderBy(static h => h.Band).ToArray();
+        return Array.ConvertAll(ordered, ImageServerHistogramProjection.Project);
     }
 
     public Task<IResult> GetRasterFunctionInfosAsync(HttpContext context, int layerId, CancellationToken cancellationToken)

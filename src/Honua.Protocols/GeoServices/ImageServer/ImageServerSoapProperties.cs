@@ -1007,8 +1007,16 @@ internal static partial class ImageServerSoapEndpoints
         }
 
         var handler = context.RequestServices.GetRequiredService<ImageServerRasterMetadataHandler>();
-        return (await handler.ReadHistogramsAsync(layerId, rasters, mergeStrategy,
-            cancellationToken, bands).ConfigureAwait(false), null);
+        var histograms = await handler.ReadHistogramsAsync(new HistogramReadRequest
+        {
+            LayerId = layerId,
+            Rasters = rasters,
+            MergeStrategy = mergeStrategy,
+            Bands = bands,
+            OnBudgetExceeded = ImageServerStatisticsBudget.MarkResponseIncomplete(
+                context.Response, context.RequestServices.GetRequiredService<ILogger<ImageServerSoapLog>>(), layerId),
+        }, cancellationToken).ConfigureAwait(false);
+        return (histograms, null);
     }
 
     private static async Task<(BandHistogram[]? Histograms, IResult? Error)> ReadServiceHistogramsAsync(

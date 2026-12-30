@@ -55,6 +55,35 @@ public sealed class MapServerExportTilesJobEndpointTests
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/estimateExportTilesSize")]
+    public async Task EstimateExportTilesSize_CompactV2StorageFormatType_ReportsTheDurablePackage()
+    {
+        var fixture = await CreateDurableFixtureAsync();
+        try
+        {
+            foreach (var storageFormat in new[] { "", "&storageFormat=zip" })
+            {
+                using var response = await fixture.Client.GetAsync(
+                    $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/estimateExportTilesSize?f=json" +
+                    $"&storageFormatType=esriMapCacheStorageModeCompactV2{storageFormat}" +
+                    "&exportExtent=-180,-85,180,85&exportExtentSR=4326&levels=0,1&maxTiles=1000");
+                var content = await response.Content.ReadAsStringAsync();
+                var estimate = JsonSerializer.Deserialize(content, MapServerJsonContext.Default.ExportTilesEstimateResponse);
+
+                estimate.Should().NotBeNull($"estimate response was: {content}");
+                estimate!.TilePackage.Should().BeTrue();
+                estimate.StorageFormat.Should().Be("tpkx");
+                estimate.ContentType.Should().Be("application/octet-stream");
+            }
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
     private static async Task<WebAppFixture> CreateDurableFixtureAsync()
     {
         var fixture = new WebAppFixture().ConfigureServices(services =>
