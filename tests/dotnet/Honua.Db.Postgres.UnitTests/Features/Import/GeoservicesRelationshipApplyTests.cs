@@ -552,8 +552,9 @@ public sealed class GeoservicesRelationshipApplyTests
             BuildSimpleReciprocalRequest(11, 10, "esriRelRoleDestination")
         ];
         var outcomeKeyMethod = typeof(PostgresMigrationCatalogWriter).GetMethod(
-            "OutcomeKey",
-            BindingFlags.NonPublic | BindingFlags.Static)!;
+            "RelationshipScope",
+            BindingFlags.NonPublic | BindingFlags.Static,
+            [typeof(MigrationRelationshipApplyRequest)])!;
         var materializeMethod = typeof(PostgresMigrationCatalogWriter).GetMethod(
             "MaterializeRelationshipOutcomes",
             BindingFlags.NonPublic | BindingFlags.Static)!;

@@ -27,7 +27,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
             FailLegacyCheck = phase == "legacy",
             FailCompleteImport = phase == "reconcile"
         };
-        var service = CreateService(new AttachmentFeatureServerHandler(), store, new StubLayerPublishingService(42), targetSchema: schemaName);
+        var service = CreateService(CreateAttachmentEnabledHandler(), store, new StubLayerPublishingService(42), targetSchema: schemaName);
 
         try
         {
@@ -180,6 +180,21 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
 
     private static GeoservicesImportRequest CreateTableOnlyRequest(string schemaName, string tableName) =>
         CreateAutoPublishRequest(schemaName, tableName) with { AutoPublish = false, ImportAttachments = false };
+
+    private static AttachmentFeatureServerHandler CreateAttachmentEnabledHandler() => new()
+    {
+        HasAttachments = true,
+        FeatureCount = 1,
+        LayerInfoJson = """
+            {"id":0,"name":"Inspections","geometryType":"esriGeometryPoint","maxRecordCount":10,"hasAttachments":true,
+             "fields":[{"name":"OBJECTID","type":"esriFieldTypeOID","nullable":false},
+                       {"name":"Name","type":"esriFieldTypeString","nullable":true}]}
+            """,
+        FeaturesJson = """
+            {"features":[{"attributes":{"OBJECTID":1,"Name":"Alpha"},"geometry":{"x":-157.1,"y":21.3}}],
+             "exceededTransferLimit":false,"spatialReference":{"wkid":4326}}
+            """
+    };
 
     private static AttachmentFeatureServerHandler CreateElevationHandler(string hasZJson) => new()
     {
