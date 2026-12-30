@@ -70,6 +70,11 @@ if [[ ! -f "${ETS_JAR}" ]]; then
     exit 2
 fi
 
+if [[ -z "${OBSERVED_ETS_SHA}" ]]; then
+    echo "Missing --observed-ets-sha (or OBSERVED_ETS_SHA) when scoring executed ETS results." >&2
+    exit 2
+fi
+
 mapfile -t OPS < <(python3 - "${CONFIG_PATH}" <<'PY'
 import json, sys
 cfg = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -114,14 +119,9 @@ for entry in "${OPS[@]}"; do
     fi
 done
 
-ETS_SHA_ARGS=()
-if [[ -n "${OBSERVED_ETS_SHA}" ]]; then
-    ETS_SHA_ARGS=(--observed-ets-sha "${OBSERVED_ETS_SHA}")
-fi
-
 python3 "${EVALUATOR}" \
     --config "${CONFIG_PATH}" \
     --results-dir "${OUTPUT_DIR}" \
     "${CANDIDATE_ARGS[@]}" \
-    "${ETS_SHA_ARGS[@]}" \
+    --observed-ets-sha "${OBSERVED_ETS_SHA}" \
     --output "${OUTPUT_DIR}/evidence.json"

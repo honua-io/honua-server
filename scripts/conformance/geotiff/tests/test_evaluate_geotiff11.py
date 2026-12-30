@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +17,8 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[4]
 GEOTIFF_DIR = REPO_ROOT / "scripts" / "conformance" / "geotiff"
 CONFIG_PATH = GEOTIFF_DIR / "config.json"
+EVALUATOR_PATH = GEOTIFF_DIR / "evaluate_geotiff11.py"
+NIGHTLY_SCRIPT_PATH = GEOTIFF_DIR / "run-geotiff11-nightly.sh"
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "geotiff11-cite-nightly.yml"
 
 sys.path.insert(0, str(GEOTIFF_DIR))
@@ -113,6 +117,7 @@ class GeoTiff11ConfigTests(unittest.TestCase):
 class GeoTiff11EvidenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.config, self.config_digest = mod.load_validated_config(CONFIG_PATH)
+        self.pinned_sha = self.config["ets"]["commitSha"]
         self.candidate = mod.CandidateIdentity(VALID_IMAGE, VALID_SOURCE_SHA, VALID_CUT_AT)
 
     def _make_request(self, results_dir: Path | None, observed_sha: str | None = None) -> mod.EvidenceRequest:
@@ -120,12 +125,24 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
 
     def test_valid_results_emit_digest_bound_evidence_and_preserve_exclusions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            results_dir = Path(tmp)
+            results_dir = Path(tmp) / "results"
+            output_path = Path(tmp) / "evidence.json"
             xml_text = _testng_xml((2, 2, 0, 0))
             _populate_results(results_dir, self.config, xml_text)
-            evidence = mod.build_evidence(self._make_request(results_dir))
+            rc = mod.main([
+                "--config", str(CONFIG_PATH),
+                "--results-dir", str(results_dir),
+                "--observed-ets-sha", self.pinned_sha,
+                "--server-image", VALID_IMAGE,
+                "--source-sha", VALID_SOURCE_SHA,
+                "--candidate-cut-at", VALID_CUT_AT,
+                "--output", str(output_path),
+            ])
+            self.assertEqual(rc, 0)
+            evidence = json.loads(output_path.read_text(encoding="utf-8"))
 
             self.assertTrue(evidence["allApplicablePassed"])
+            self.assertEqual(evidence["ets"]["observedCommitSha"], self.pinned_sha)
             self.assertEqual(evidence["configDigest"], self.config_digest)
             self.assertEqual(evidence["candidate"]["serverImage"], VALID_IMAGE)
             by_id = {op["id"]: op for op in evidence["operations"]}
@@ -141,6 +158,7 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
         evidence = mod.build_evidence(self._make_request(None))
         self.assertFalse(evidence["allApplicablePassed"])
         self.assertEqual(evidence["executionStatus"], "not-run")
+        self.assertIsNone(evidence["ets"]["observedCommitSha"])
         self.assertIsNotNone(evidence["unwiredReason"])
         for op in evidence["operations"]:
             if op["applicability"] == "applicable":
@@ -154,6 +172,7 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
             payload = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(payload["executionStatus"], "not-run")
             self.assertFalse(payload["allApplicablePassed"])
+            self.assertIsNone(payload["ets"]["observedCommitSha"])
             allowed_rc = mod.main(["--config", str(CONFIG_PATH), "--output", str(out), "--allow-unwired"])
             self.assertEqual(allowed_rc, 0)
 
@@ -167,14 +186,14 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
                 results_dir = Path(tmp)
                 _populate_results(results_dir, self.config, xml_text)
-                evidence = mod.build_evidence(self._make_request(results_dir))
+                evidence = mod.build_evidence(self._make_request(results_dir, self.pinned_sha))
                 self.assertFalse(evidence["allApplicablePassed"])
 
     def test_fails_closed_on_accounting_mismatch_and_digest_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             results_dir = Path(tmp)
             _populate_results(results_dir, self.config, _testng_xml((5, 2, 0, 0)))
-            evidence = mod.build_evidence(self._make_request(results_dir))
+            evidence = mod.build_evidence(self._make_request(results_dir, self.pinned_sha))
             self.assertFalse(evidence["allApplicablePassed"])
             first = next(op for op in evidence["operations"] if op["applicability"] == "applicable")
             self.assertTrue(any("accounting mismatch" in err for err in first["errors"]))
@@ -184,7 +203,7 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
                 results_dir = Path(tmp)
                 _populate_results(results_dir, self.config, _testng_xml((2, 2, 0, 0)))
                 _write_first_digest(results_dir, self.config, content)
-                evidence = mod.build_evidence(self._make_request(results_dir))
+                evidence = mod.build_evidence(self._make_request(results_dir, self.pinned_sha))
                 self.assertFalse(evidence["allApplicablePassed"])
                 first = next(op for op in evidence["operations"] if op["applicability"] == "applicable")
                 self.assertTrue(any("digest does not match" in err for err in first["errors"]))
@@ -198,11 +217,59 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
             first = next(op for op in evidence["operations"] if op["applicability"] == "applicable")
             self.assertEqual(first["verdict"], "ets_sha_mismatch")
 
+    def test_requires_observed_ets_sha_when_scoring_executed_results(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            results_dir = Path(tmp) / "results"
+            _populate_results(results_dir, self.config, _testng_xml((2, 2, 0, 0)))
+            for missing in (None, "", "   "):
+                with self.subTest(observed_sha=missing), self.assertRaises(ValueError):
+                    mod.build_evidence(self._make_request(results_dir, observed_sha=missing))
+            for extra_args in ([], ["--observed-ets-sha", ""]):
+                out = Path(tmp) / f"out-{len(extra_args)}.json"
+                proc = subprocess.run(
+                    [
+                        sys.executable, str(EVALUATOR_PATH),
+                        "--config", str(CONFIG_PATH),
+                        "--results-dir", str(results_dir),
+                        "--server-image", VALID_IMAGE,
+                        "--source-sha", VALID_SOURCE_SHA,
+                        "--candidate-cut-at", VALID_CUT_AT,
+                        "--output", str(out),
+                        *extra_args,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 2)
+                self.assertFalse(out.exists())
+
+    def test_nightly_script_requires_observed_ets_sha_when_scoring_results(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            jar = Path(tmp) / "ets.jar"
+            jar.write_bytes(b"fake")
+            out_dir = Path(tmp) / "out"
+            env = {**os.environ, "OBSERVED_ETS_SHA": ""}
+            proc = subprocess.run(
+                [
+                    "bash", str(NIGHTLY_SCRIPT_PATH),
+                    "--output-dir", str(out_dir),
+                    "--base-url", "http://127.0.0.1:1",
+                    "--ets-jar", str(jar),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("observed-ets-sha", proc.stderr.lower())
+
     def test_fails_closed_on_rootless_empty_testng_xml(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             results_dir = Path(tmp)
             _populate_results(results_dir, self.config, "<testng-results><suite/></testng-results>")
-            evidence = mod.build_evidence(self._make_request(results_dir))
+            evidence = mod.build_evidence(self._make_request(results_dir, self.pinned_sha))
             self.assertFalse(evidence["allApplicablePassed"])
             first = next(op for op in evidence["operations"] if op["applicability"] == "applicable")
             self.assertTrue(any("zero executed test methods" in err for err in first["errors"]))
@@ -222,7 +289,7 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
             results_dir = Path(tmp)
             _populate_results(results_dir, self.config, _testng_xml((2, 2, 0, 0)))
             with self.assertRaises(ValueError):
-                mod.build_evidence(mod.EvidenceRequest(self.config, self.config_digest, None, results_dir))
+                mod.build_evidence(mod.EvidenceRequest(self.config, self.config_digest, None, results_dir, self.pinned_sha))
 
     def test_write_test_run_props_emits_file_uri_and_includes_doctype(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
