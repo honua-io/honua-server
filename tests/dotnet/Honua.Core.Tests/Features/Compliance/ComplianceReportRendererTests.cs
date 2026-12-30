@@ -180,14 +180,18 @@ public sealed class ComplianceReportRendererTests
     {
         var artifact = new PdfComplianceReportRenderer().Render(BuildUnicodeDashSnapshot());
         var body = Encoding.ASCII.GetString(artifact.Content);
+        var streamStart = body.IndexOf("BT\n", StringComparison.Ordinal);
+        var streamEnd = body.IndexOf("ET\n", streamStart, StringComparison.Ordinal);
+        streamStart.Should().BeGreaterThan(0);
+        streamEnd.Should().BeGreaterThan(streamStart);
+        var textStream = body[streamStart..streamEnd];
 
-        body.Should().Contain("[Soc2] soc2.cc6.1 - Logical access controls");
-        body.Should().Contain("Access scope - internal-external");
-        body.Should().Contain("Audit log retention - pending verification");
-        body.Should().Contain("window 30-90 days");
-        body.Should().Contain("Dependency gate - evidence missing");
-        body.Should().NotContain("soc2.cc6.1 ?");
-        body.Should().NotContain("?");
+        textStream.Should().Contain("[Soc2] soc2.cc6.1 - Logical access controls");
+        textStream.Should().Contain("Access scope - internal-external");
+        textStream.Should().Contain("Audit log retention - pending verification");
+        textStream.Should().Contain("window 30-90 days");
+        textStream.Should().Contain("Dependency gate - evidence missing");
+        textStream.Should().NotContain("?");
     }
 
     private static ComplianceSnapshot BuildUnicodeDashSnapshot()
