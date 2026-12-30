@@ -28,7 +28,7 @@ jobs:
     runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
-      actions: read
+      actions: write
       issues: write
     steps:
       - name: Check that trunk CI is producing results
@@ -211,12 +211,15 @@ jobs:
             core.setFailed(problems.join(' '));
 
       # A fresh trunk can still be red for days. Keep one rolling issue open while the newest full
-      # ci.yml runs on trunk keep failing, and close it when a full run goes green.
+      # ci.yml runs on trunk keep failing, or while a job that failed in an affected run has not passed
+      # since. PR Gate leaves the shards over its cap to the affected runs, so nothing else reports them.
       - name: Alarm while full trunk CI is red
         if: ${{ !cancelled() }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RED_RUNS_TO_ALARM: "2"
+          # The full run repeats every job twice a day, so an older affected failure is in its verdict.
+          HOURS_OF_AFFECTED_RUNS: "48"
           RED_CONCLUSIONS: "failure timed_out startup_failure"
           ISSUE_TITLE: "Trunk CI is red"
         with:
@@ -235,12 +238,40 @@ jobs:
               }
               return verdicts.includes(attempt.conclusion) ? attempt : undefined;
             };
+            const isRed = conclusion => process.env.RED_CONCLUSIONS.split(' ').includes(conclusion);
+            // Every attempt counts, so a failed job stays red until its rerun has passed.
+            const jobsOldestAttemptFirst = async run => {
+              const jobs = [];
+              for (let page = 1; ; page++) {
+                const response = await github.rest.actions.listJobsForWorkflowRun({
+                  ...repo, run_id: run.id, filter: 'all', per_page: 100, page });
+                jobs.push(...response.data.jobs);
+                if (!/;\s*rel="next"/.test(response.headers?.link ?? '')) break;
+              }
+              return jobs.sort((a, b) => (a.run_attempt ?? 1) - (b.run_attempt ?? 1));
+            };
+            // An affected run tests only the jobs it selected, so a later green one proves nothing about the others.
+            const findUnprovenJobs = async runsOldestFirst => {
+              const unproven = new Map();
+              const isAffected = run => (run.display_title || '').startsWith('CI affected');
+              const firstRed = runsOldestFirst.findIndex(run => isAffected(run)
+                && (isRed(run.conclusion) || run.status !== 'completed' || run.run_attempt > 1));
+              for (const run of firstRed === -1 ? [] : runsOldestFirst.slice(firstRed)) {
+                for (const job of await jobsOldestAttemptFirst(run)) {
+                  if (job.conclusion === 'success') unproven.delete(job.name);
+                  else if (isAffected(run) && isRed(job.conclusion)) unproven.set(job.name, job.html_url);
+                }
+              }
+              return [...unproven].map(([name, url]) => `- ${name}: ${url}`);
+            };
             const fullTitles = ['CI full', 'CI routed '];
             const fullResults = [];
+            const trunkRuns = [];
             for (let page = 1; page <= 10; page++) {
               const response = await github.rest.actions.listWorkflowRuns({
                 ...repo, workflow_id: 'ci.yml', branch: 'trunk', per_page: 100, page,
               });
+              trunkRuns.push(...response.data.workflow_runs);
               for (const run of response.data.workflow_runs) {
                 if (!fullTitles.some(prefix => (run.display_title || '').startsWith(prefix))) continue;
                 const verdict = await attemptWithVerdict(run);
@@ -249,9 +280,15 @@ jobs:
               if (fullResults.some(run => run.conclusion === 'success')) break;
               if (!/;\s*rel="next"/.test(response.headers?.link ?? '')) break;
             }
-            fullResults.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+            const createdAt = run => Date.parse(run.created_at);
+            fullResults.sort((a, b) => createdAt(b) - createdAt(a));
             const firstGreen = fullResults.findIndex(run => run.conclusion === 'success');
             const redStreak = firstGreen === -1 ? fullResults.length : firstGreen;
+            const provenUntil = Math.max(firstGreen === -1 ? 0 : createdAt(fullResults[firstGreen]),
+              Date.now() - Number(process.env.HOURS_OF_AFFECTED_RUNS) * 3600 * 1000);
+            const unprovenJobs = await findUnprovenJobs(trunkRuns
+              .filter(run => createdAt(run) > provenUntil)
+              .sort((a, b) => createdAt(a) - createdAt(b)));
             const open = [];
             for (let page = 1; page <= 10; page++) {
               const response = await github.rest.issues.listForRepo({ ...repo, state: 'open', labels: 'trunk-signal', per_page: 100, page });
@@ -259,37 +296,40 @@ jobs:
               if (!/;\s*rel="next"/.test(response.headers?.link ?? '')) break;
             }
             const existing = open.find(issue => issue.title === process.env.ISSUE_TITLE);
-            if (fullResults.length === 0) {
-              core.info('No finished full trunk CI run in the fetched trunk runs; the staleness check covers this.');
-              return;
-            }
             const newest = fullResults[0];
-            if (newest.conclusion === 'success') {
-              core.info(`Newest full trunk CI run is green: ${newest.html_url}`);
-              if (existing) {
-                await github.rest.issues.createComment({ ...repo, issue_number: existing.number, body: `Green again: full trunk CI run ${newest.html_url} succeeded at ${newest.updated_at}.` });
+            const fullRunsAreRed = redStreak >= redRunsToAlarm;
+            if (!fullRunsAreRed && unprovenJobs.length === 0) {
+              if (!newest) {
+                core.info('No finished full trunk CI run in the fetched trunk runs; the staleness check covers this.');
+              } else if (newest.conclusion !== 'success') {
+                core.info(`${redStreak} consecutive red full trunk CI run(s); the alarm opens at ${redRunsToAlarm}.`);
+              } else if (existing) {
+                await github.rest.issues.createComment({ ...repo, issue_number: existing.number, body: `Green again: full trunk CI run ${newest.html_url} succeeded at ${newest.updated_at}, and no job of an affected run is red since.` });
                 await github.rest.issues.update({ ...repo, issue_number: existing.number, state: 'closed' });
+                // An issue closed with the Actions token starts no workflow, and held pull requests wait for this one.
+                await github.rest.actions.createWorkflowDispatch({ ...repo, workflow_id: 'trunk-red-hold-release.yml', ref: 'trunk' });
               }
               return;
             }
-            if (redStreak < redRunsToAlarm) {
-              core.info(`${redStreak} consecutive red full trunk CI run(s); the alarm opens at ${redRunsToAlarm}.`);
-              return;
-            }
             const lastGreen = firstGreen === -1 ? null : fullResults[firstGreen];
-            const streakRuns = fullResults.slice(0, redStreak);
+            const oldestRed = fullResults[redStreak - 1];
             const body = [
-              `The last ${redStreak} full ci.yml runs on trunk failed${firstGreen === -1 ? ' (no green full run in the fetched trunk runs)' : ''}.`,
-              '',
-              `- Newest red run: ${newest.html_url} (${newest.created_at}, \`${newest.head_sha.slice(0, 12)}\`)`,
-              `- First red run in this streak: ${streakRuns[streakRuns.length - 1].html_url} (${streakRuns[streakRuns.length - 1].created_at})`,
-              `- Last green full run: ${lastGreen ? `${lastGreen.html_url} (${lastGreen.created_at}, \`${lastGreen.head_sha.slice(0, 12)}\`)` : 'not in the fetched trunk runs'}`,
-              '',
-              'Owner: the trunk-red lane. Name the failing jobs, fix or revert, and keep unrelated merges out of the failing area until a full run is green. This issue closes itself on the next green full run.',
+              ...(fullRunsAreRed ? [
+                `The last ${redStreak} full ci.yml runs on trunk failed${lastGreen ? '' : ' (no green full run in the fetched trunk runs)'}.`,
+                '',
+                `- Newest red run: ${newest.html_url} (${newest.created_at}, \`${newest.head_sha.slice(0, 12)}\`)`,
+                `- First red run in this streak: ${oldestRed.html_url} (${oldestRed.created_at})`,
+                `- Last green full run: ${lastGreen ? `${lastGreen.html_url} (${lastGreen.created_at}, \`${lastGreen.head_sha.slice(0, 12)}\`)` : 'not in the fetched trunk runs'}`,
+                '',
+              ] : []),
+              ...(unprovenJobs.length > 0 ? [
+                'These jobs failed in an affected run on trunk and have not passed since:', '', ...unprovenJobs, '',
+              ] : []),
+              'Owner: the trunk-red lane. Name the failing jobs, fix or revert, and keep unrelated merges out of the failing area. This issue closes itself when the newest full run is green and every job listed here has passed on trunk.',
             ].join('\n');
             if (existing) {
               await github.rest.issues.update({ ...repo, issue_number: existing.number, body });
             } else {
               await github.rest.issues.create({ ...repo, title: process.env.ISSUE_TITLE, labels: ['trunk-signal'], body });
             }
-            core.warning(`Trunk CI is red: ${redStreak} consecutive red full runs, newest ${newest.html_url}.`);
+            core.warning(`Trunk CI is red: ${redStreak} consecutive red full run(s), ${unprovenJobs.length} red job(s) of affected runs.`);

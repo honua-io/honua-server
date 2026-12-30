@@ -18,7 +18,7 @@ RED_STEP = DEFINITION['jobs']['watch']['steps'][1]
 WATCHDOG_HARNESS = r'''
 const vm = require('node:vm');
 const input = JSON.parse(process.argv[1]);
-const now = Date.parse('2026-11-11T12:00:00Z');
+const now = Date.parse(input.now || '2026-11-11T12:00:00Z');
 const calls = [];
 const result = {status: 'completed', conclusion: 'success',
   updated_at: new Date(now - 3600000).toISOString(),
@@ -44,7 +44,8 @@ const sandbox = {
       if (start > 0) links.push(`<https://example.test/jobs?page=${params.page - 1}>; rel="prev"`);
       if (end < jobs.length) links.push(`<https://example.test/jobs?page=${params.page + 1}>; rel="next"`);
       return {data: {jobs: jobs.slice(start, end)}, headers: {link: links.join(', ')}};
-    }, async getWorkflowRunAttempt(params) {
+    }, async createWorkflowDispatch(params) { calls.push(['dispatch', params]); },
+    async getWorkflowRunAttempt(params) {
       const run = input.runs.find(candidate => candidate.id === params.run_id);
       return {data: run.earlier_attempts[params.attempt_number - 1]};
     }, async listWorkflowRuns(params) {
@@ -466,6 +467,11 @@ class WatchdogTests(unittest.TestCase):
 RED_ISSUE_NUMBER = 9
 
 
+def job(name, conclusion, attempt=1):
+    return {'name': name, 'conclusion': conclusion, 'run_attempt': attempt,
+            'html_url': f'https://example.test/{name}'}
+
+
 def full_run(run_id, conclusion, minute):
     return {'id': run_id, 'status': 'completed', 'conclusion': conclusion, 'display_title': 'CI full ',
             'created_at': f'2026-11-11T{minute // 60:02d}:{minute % 60:02d}:00Z',
@@ -478,9 +484,10 @@ def affected_run(run_id, conclusion, minute):
 
 
 class RedTrunkAlarmTests(unittest.TestCase):
-    def run_alarm(self, runs, issues=()):
-        payload = dict(scheduled=[], issues=list(issues), runs=runs, jobs={}, jobErrors={},
-                       env=RED_STEP['env'], script=RED_STEP['with']['script'])
+    def run_alarm(self, runs, issues=(), **recorded):
+        payload = dict(scheduled=[], issues=list(issues), runs=runs, jobErrors={},
+                       jobs={str(run['id']): run['jobs'] for run in runs if 'jobs' in run},
+                       now=recorded.get('now'), env=RED_STEP['env'], script=RED_STEP['with']['script'])
         completed = subprocess.run(['node', '-e', WATCHDOG_HARNESS, json.dumps(payload)],
                                    text=True, capture_output=True, check=True)
         calls = json.loads(completed.stdout)
@@ -541,6 +548,57 @@ class RedTrunkAlarmTests(unittest.TestCase):
         self.assertTrue(any(kind == 'comment' and value['issue_number'] == RED_ISSUE_NUMBER for kind, value in calls))
         self.assertIn(['update', {'owner': 'example', 'repo': 'server', 'issue_number': RED_ISSUE_NUMBER,
                                   'state': 'closed'}], calls)
+        self.assertIn(['dispatch', {'owner': 'example', 'repo': 'server', 'ref': 'trunk',
+                                    'workflow_id': 'trunk-red-hold-release.yml'}], calls)
+
+    def test_a_recorded_red_deferred_run_opens_the_issue_and_names_its_jobs(self):
+        red, later_green = json.loads((ROOT / 'scripts/ci/fixtures/red-deferred-trunk-runs.json').read_text())
+        for runs in ([red], [later_green, red]):
+            with self.subTest(newest=runs[0]['display_title']):
+                calls = self.run_alarm(runs, now='2026-12-30T16:30:00Z')
+                created = [value for kind, value in calls if kind == 'create']
+                self.assertEqual([issue['title'] for issue in created], ['Trunk CI is red'])
+                for shard, job in (3, 163063036370), (5, 163063034630), (6, 163063036507):
+                    self.assertIn(f'- Server Tests (GeoServices Catalog and ImageServer Support {shard}): '
+                                  f'{red["html_url"]}/job/{job}', created[0]['body'])
+                self.assertNotIn('ImageServer Support 1)', created[0]['body'])
+
+    def test_a_job_of_an_affected_run_stays_red_until_it_has_passed(self):
+        issue = {'number': RED_ISSUE_NUMBER, 'title': 'Trunk CI is red'}
+        green_full = full_run(1, 'success', 100)
+        red = {**affected_run(2, 'failure', 300), 'jobs': [job('Shard A', 'failure'), job('Shard B', 'success')]}
+        cases = {
+            'the job was not selected': ({**affected_run(3, 'success', 400), 'jobs': [job('Shard B', 'success')]}, False),
+            'the job was skipped': ({**affected_run(3, 'success', 400), 'jobs': [job('Shard A', 'skipped')]}, False),
+            'the job passed': ({**affected_run(3, 'success', 400), 'jobs': [job('Shard A', 'success')]}, True),
+            'the job passed in a run that is not finished': (
+                {**affected_run(3, None, 400), 'status': 'in_progress', 'jobs': [job('Shard A', 'success')]}, True),
+            'the job passed in a red full run': (
+                {**full_run(3, 'failure', 400), 'jobs': [job('Shard A', 'success'), job('Shard C', 'failure')]}, None),
+            'a later full run is green': (full_run(3, 'success', 400), True),
+        }
+        for name, (later, closes) in cases.items():
+            with self.subTest(name):
+                calls = self.run_alarm([later, red, green_full], issues=[issue])
+                updates = [value for kind, value in calls if kind == 'update']
+                self.assertEqual([update.get('state') for update in updates],
+                                 [] if closes is None else ['closed'] if closes else [None])
+
+    def test_a_failed_job_that_is_run_again_stays_red_until_the_new_attempt_passes(self):
+        run_again = {**affected_run(2, None, 300), 'status': 'in_progress', 'run_attempt': 2}
+        for latest, opens in (None, 1), ('failure', 1), ('success', 0):
+            with self.subTest(latest=latest):
+                run_again['jobs'] = [job('Shard A', latest, 2), job('Shard A', 'failure', 1)]
+                run_again['earlier_attempts'] = [{**affected_run(2, 'failure', 300), 'run_attempt': 1}]
+                calls = self.run_alarm([run_again, full_run(1, 'success', 100)])
+                self.assertEqual(sum(kind == 'create' for kind, _ in calls), opens)
+
+    def test_a_finished_affected_run_wakes_the_watchdog(self):
+        ci = yaml.load((ROOT / '.github/workflows/ci.yml').read_text(), Loader=yaml.BaseLoader)
+        step = next(step for step in ci['jobs']['ci-gate']['steps']
+                    if 'gh workflow run trunk-signal-watchdog.yml' in step.get('run', ''))
+        self.assertIn('always()', step['if'])
+        self.assertIn('inputs.deferred_shards || inputs.selective_base', step['if'])
 
     def test_the_stale_signal_issue_is_left_alone(self):
         stale = {'number': 4, 'title': 'Trunk CI signal is stale'}
