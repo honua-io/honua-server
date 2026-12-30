@@ -394,6 +394,7 @@ public sealed class FeatureServerStatisticsFieldsTests(FeatureServerStatisticsFi
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         using var document = JsonDocument.Parse(body);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
         var payload = selectPayload(document);
 
         AssertFields(payload, ("population", "esriFieldTypeInteger"), ("n", "esriFieldTypeInteger"));
@@ -545,7 +546,9 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
     {
         App.MutateV2Graph(static graph =>
         {
-            var basePub = graph.Publications.First(layer => layer.LayerIndex == WebAppFixture.TestLayerId);
+            var basePub = graph.Publications.First(layer =>
+                layer.LayerIndex == WebAppFixture.TestLayerId
+                && layer.PublicationType == MetadataV2LayerType.EsriFeatureLayer);
             var baseResource = graph.Resources.First(resource => resource.Metadata.Id == basePub.ResourceId);
             var unmappedResource = baseResource with
             {
@@ -555,10 +558,11 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
             };
             var unmappedPub = basePub with
             {
-                Metadata = basePub.Metadata with { Id = "pub-layer-99", Name = "unmapped-managed-stats" },
+                Metadata = basePub.Metadata with { Id = "pub-feature-99", Name = "unmapped-managed-stats" },
                 ResourceId = unmappedResource.Metadata.Id,
                 LayerIndex = UnmappedManagedLayerId,
                 ServiceLocalId = "99",
+                Identifier = new MetadataV2LayerIdentifier { Value = "99", IsNumeric = true },
                 StorageBindingId = null
             };
             return graph with
