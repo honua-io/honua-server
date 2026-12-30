@@ -43971,7 +43971,6 @@
         "required": [
           "eventId",
           "ruleId",
-          "source",
           "serviceId",
           "severity",
           "occurredAt",
@@ -44009,7 +44008,7 @@
               "gis",
               "ops"
             ],
-            "description": "gis for an alert rule on a layer, ops for a notice of the server about its own operation."
+            "description": "gis for an alert rule on a layer, ops for a notice of the server about its own operation. Always present."
           },
           "title": {
             "type": "string",
