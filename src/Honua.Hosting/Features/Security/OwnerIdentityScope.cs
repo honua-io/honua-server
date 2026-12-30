@@ -191,7 +191,7 @@ internal sealed class OwnerIdentityScope
 
     private bool IsMulti(TrustedProviderSet providers) => providers.Count + _externalProviders.Length > 1;
 
-    // Each valid catalog provider counts once; Entra ID v1 tokens join their v2 authority, and extra ValidIssuers are aliases of a sole provider.
+    // Each valid or unreadable catalog provider counts once; Entra ID v1 tokens join their v2 authority, and extra ValidIssuers are aliases of a sole provider.
     private TrustedProviderSet TrustedProviders()
     {
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -201,7 +201,8 @@ internal sealed class OwnerIdentityScope
         }
 
         var authorities = new List<string>();
-        foreach (var provider in OidcProviderCatalog.GetProviders(_oidc, _runtimeProviders)
+        var catalog = OidcProviderCatalog.Read(_oidc, _runtimeProviders);
+        foreach (var provider in catalog.Providers
                      .Where(static provider => provider.IsValid && !string.IsNullOrWhiteSpace(provider.Authority)))
         {
             var authority = NormalizeIssuer(provider.Authority!);
@@ -217,13 +218,14 @@ internal sealed class OwnerIdentityScope
             }
         }
 
+        var count = authorities.Count + catalog.UnreadableCount;
         foreach (var issuer in _oidc.TokenValidation.ValidIssuers.Where(static issuer => !string.IsNullOrWhiteSpace(issuer)))
         {
             var normalized = NormalizeIssuer(issuer);
-            map.TryAdd(normalized, authorities.Count == 1 ? authorities[0] : normalized);
+            map.TryAdd(normalized, count == 1 && authorities.Count == 1 ? authorities[0] : normalized);
         }
 
-        return new TrustedProviderSet(map, authorities.Count);
+        return new TrustedProviderSet(map, count);
     }
 
     private sealed record TrustedProviderSet(Dictionary<string, string> ByIssuer, int Count);
