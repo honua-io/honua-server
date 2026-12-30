@@ -111,8 +111,12 @@ class TestOapifQuery:
         exact_rows(server_spatial, expected, test_collection_id, bounds=bounds)
         exact_rows(server_nulls, expected_nulls, test_collection_id)
 
+        # OAPIF maps integer feature ids to OGR FID; GeoJSON has no FID LCO, so preserve_fid retains them.
         result: OgrResult = ogr_run(
-            ["ogr2ogr", "-f", "GeoJSON", "/vsistdout/", oapif_dsn, test_collection_id, "-spat", *map(str, bounds)],
+            [
+                "ogr2ogr", "-preserve_fid", "-f", "GeoJSON", "/vsistdout/",
+                oapif_dsn, test_collection_id, "-spat", *map(str, bounds),
+            ],
         )
         result.assert_success("spatial bbox query failed")
         exact_rows(json.loads(result.stdout), expected, test_collection_id, bounds=bounds)

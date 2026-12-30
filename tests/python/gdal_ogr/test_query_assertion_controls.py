@@ -438,6 +438,7 @@ def test_oapif_bbox_probe_enforces_server_and_ogr_filtering(monkeypatch, fault):
         else:
             OapifQueries().test_spatial_query_bbox(req, ogr)
             assert seen_bbox == ["-122.495,37.705,-122.455,37.735"]
+            assert "-preserve_fid" in captured_args
             assert captured_args[captured_args.index("-spat") + 1 : captured_args.index("-spat") + 5] == ["-122.495", "37.705", "-122.455", "37.735"]
             assert len(collector.records) == 1
 
