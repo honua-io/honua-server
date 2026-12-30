@@ -34,6 +34,8 @@ using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Schema;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
@@ -174,6 +176,18 @@ public sealed class McpProvenanceReplayTests
                 Errors = [],
                 Provenance = new ProvenanceRecord { Sources = [new ProvenanceSource { SourceId = "parcels", Version = "2026.05" }], ProcessDefinitions = ["buffer"] },
             });
+        jobService.GetJobResultsAsync("gp-failed", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .Returns(new AnalysisResultPackage
+            {
+                ResultPackageId = "pkg_failed",
+                Status = GeoprocessingWorkflowStatus.Failed,
+                Summary = new ResultSummary { Title = "Buffer failed" },
+                Artifacts = [],
+                WorkspaceRefs = [],
+                Assumptions = [],
+                Errors = [],
+                Provenance = new ProvenanceRecord { Sources = [new ProvenanceSource { SourceId = "parcels", Version = "2026.05" }], ProcessDefinitions = ["buffer"] },
+            });
         return jobService;
     }
 
@@ -209,7 +223,128 @@ public sealed class McpProvenanceReplayTests
 
         var env = ReadAndValidateEnvelope(response!);
         env.ExecutedRequests[0].Path.Should().EndWith("/MapServer/export");
+        env.ExecutedRequests[0].QueryCanonical.Should().Contain("f=image");
         env.ExecutedRequests[0].ResponseSha256.Should().Be(McpCanonicalDigest.ComputeBytes(pngBytes));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_describe_layer")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task DescribeLayer_EmitsReplayableMetadataAndCountRequestsWithoutInvalidQueryParams()
+    {
+        var store = new InMemoryMcpProvenanceReceiptStore();
+        using var services = BuildServices(new TestHostOptions { Reader = BuildStubReader(), Store = store });
+        var surface = BuildSurface(store);
+        var alice = new CallerIdentity("tenant-a", "alice");
+
+        var withCount = await surface.DispatchAsync(
+            AuthenticatedContext(services, alice),
+            ToolCall("dl-1", DescribeLayerTool.ToolName, """{"serviceId":"svc-parcels","serviceLayerIndex":0,"includeRowCount":true}"""),
+            CancellationToken.None);
+        var replay = await surface.DispatchAsync(
+            AuthenticatedContext(services, alice),
+            ToolCall("dl-2", DescribeLayerTool.ToolName, """{"serviceId":"svc-parcels","serviceLayerIndex":0,"includeRowCount":true}"""),
+            CancellationToken.None);
+        var schemaOnly = await surface.DispatchAsync(
+            AuthenticatedContext(services, alice),
+            ToolCall("dl-3", DescribeLayerTool.ToolName, """{"serviceId":"svc-parcels","serviceLayerIndex":0,"includeRowCount":false}"""),
+            CancellationToken.None);
+
+        var env = ReadAndValidateEnvelope(withCount!);
+        env.ResultDigest.Should().Be(ReadAndValidateEnvelope(replay!).ResultDigest);
+        env.ExecutedRequests.Should().HaveCount(2);
+        env.ExecutedRequests[0].Path.Should().EndWith("/FeatureServer/0");
+        env.ExecutedRequests[0].QueryCanonical.Should().Be("f=json");
+        env.ExecutedRequests[1].Path.Should().EndWith("/FeatureServer/0/query");
+        env.ExecutedRequests[1].QueryCanonical.Should().Contain("f=json").And.Contain("returnCountOnly=true");
+
+        var schemaOnlyEnv = ReadAndValidateEnvelope(schemaOnly!);
+        schemaOnlyEnv.ExecutedRequests.Should().ContainSingle();
+        schemaOnlyEnv.ExecutedRequests[0].QueryCanonical.Should().Be("f=json");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_query_features")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task QueryFeatures_CountOnly_EmitsJsonFormatAndWhereFilter()
+    {
+        var store = new InMemoryMcpProvenanceReceiptStore();
+        using var services = BuildServices(new TestHostOptions { Reader = BuildStubReader(), Store = store });
+        var surface = BuildSurface(store);
+
+        var response = await surface.DispatchAsync(
+            AuthenticatedContext(services, new CallerIdentity("tenant-a", "alice")),
+            ToolCall("qc-1", QueryFeaturesTool.ToolName, """{"serviceId":"svc-parcels","serviceLayerIndex":0,"returnCountOnly":true}"""),
+            CancellationToken.None);
+
+        var env = ReadAndValidateEnvelope(response!);
+        env.ExecutedRequests.Should().ContainSingle();
+        env.ExecutedRequests[0].QueryCanonical.Should()
+            .Contain("f=json")
+            .And.NotContain("f=geojson")
+            .And.Contain("returnCountOnly=true")
+            .And.Contain("where=1%3D1");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_get_job_results")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task GetJobResults_TerminalFailedJob_EmitsValidatedGeoprocessingFailureReceipt()
+    {
+        var store = new InMemoryMcpProvenanceReceiptStore();
+        using var services = BuildServices(new TestHostOptions { Reader = BuildStubReader(), Store = store });
+        var surface = new McpDataAccessSurface(
+            [new GetJobResultsTool(BuildStubJobService(), NullLogger<GetJobResultsTool>.Instance)],
+            [new ProvenanceReceiptResource(store, NullLogger<ProvenanceReceiptResource>.Instance)],
+            NullLogger<McpDataAccessSurface>.Instance);
+
+        var response = await surface.DispatchAsync(
+            AuthenticatedContext(services, new CallerIdentity("tenant-a", "alice")),
+            ToolCall("gp-fail", GetJobResultsTool.ToolName, """{"jobId":"gp-failed"}"""),
+            CancellationToken.None);
+
+        var env = ReadAndValidateEnvelope(response!);
+        env.Geoprocessing!.JobId.Should().Be("gp-failed");
+        env.Geoprocessing.Status.Should().Be("failed");
+        env.Geoprocessing.Artifacts.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_query_features")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task GeospatialMcpSchemaIndex_PinsAnswerProvenanceSchemaAndValidatesLiveEnvelope()
+    {
+        var schemaRoot = Path.Join(AppContext.BaseDirectory, "ConformanceSchemas", "geospatial-mcp");
+        var indexPath = Path.Join(schemaRoot, "index.json");
+        var pinnedPath = Path.Join(schemaRoot, "common", "answer-provenance.schema.json");
+        File.Exists(pinnedPath).Should().BeTrue("answer-provenance schema must be vendored under geospatial-mcp/common/");
+
+        using var indexDoc = JsonDocument.Parse(await File.ReadAllTextAsync(indexPath));
+        var pinnedEntry = indexDoc.RootElement.GetProperty("common").EnumerateArray()
+            .Single(static item => item.GetProperty("name").GetString() == "AnswerProvenance");
+        pinnedEntry.GetProperty("schema").GetString().Should().Be("common/answer-provenance.schema.json");
+
+        var store = new InMemoryMcpProvenanceReceiptStore();
+        using var services = BuildServices(new TestHostOptions { Reader = BuildStubReader(), Store = store });
+        var surface = BuildSurface(store);
+        var response = await surface.DispatchAsync(
+            AuthenticatedContext(services, new CallerIdentity("tenant-a", "alice")),
+            ToolCall("schema-1", QueryFeaturesTool.ToolName, """{"serviceId":"svc-parcels","serviceLayerIndex":0,"limit":5,"returnGeometry":false}"""),
+            CancellationToken.None);
+
+        var result = response!.Result!.Value;
+        result.GetProperty("isError").GetBoolean().Should().BeFalse(result.GetRawText());
+        var rawEnvelope = result
+            .GetProperty("structuredContent")
+            .GetProperty(McpAnswerProvenanceConstants.PropertyName)
+            .GetRawText();
+        var schema = JSchema.Parse(await File.ReadAllTextAsync(pinnedPath));
+        JObject.Parse(rawEnvelope).IsValid(schema, out IList<string> schemaErrors).Should().BeTrue(
+            string.Join("; ", schemaErrors));
     }
 
     private static McpAnswerProvenanceEnvelope ReadAndValidateEnvelope(McpJsonRpcResponse response)

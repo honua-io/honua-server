@@ -56,6 +56,7 @@ internal static partial class OgcClassicRasterSupport
         public required IReadOnlyList<CogTileRead> Reads { get; init; }
         public required ConcurrentDictionary<CogTileRead, CogTilePixels> Tiles { get; init; }
         public required ILogger Logger { get; init; }
+        public ProjectedWarpGrid? WarpGrid { get; init; }
     }
 
     private readonly record struct CogMapDrawOutcome(int DrawnCount, int DecodeFailures)
@@ -110,7 +111,18 @@ internal static partial class OgcClassicRasterSupport
             return default;
         }
 
-        var mercatorExtent = await ResolveMercatorExtentAsync(context, input, cancellationToken).ConfigureAwait(false);
+        ProjectedWarpGrid? warpGrid = null;
+        CogMercatorExtent? mercatorExtent;
+        if (RequiresProjectedWarp(input.RequestSrid))
+        {
+            warpGrid = await TryBuildProjectedWarpGridAsync(context, input, cancellationToken).ConfigureAwait(false);
+            mercatorExtent = warpGrid?.MercatorExtent;
+        }
+        else
+        {
+            mercatorExtent = await ResolveMercatorExtentAsync(context, input, cancellationToken).ConfigureAwait(false);
+        }
+
         if (mercatorExtent is null)
         {
             return default;
@@ -119,47 +131,19 @@ internal static partial class OgcClassicRasterSupport
         var registrations = await ListScannedCogsAsync(context, lookupLayerId.Value, cancellationToken)
             .ConfigureAwait(false);
         return registrations.Length > 0
-            ? await RenderFromRegisteredCogsAsync(context, (cogResolver!, registrations, mercatorExtent, input), cancellationToken).ConfigureAwait(false)
-            : await RenderFromFallbackCogResolverAsync(context, (cogResolver!, lookupLayerId.Value, mercatorExtent, input), cancellationToken).ConfigureAwait(false);
+            ? await RenderFromRegisteredCogsCoreAsync(context, (cogResolver!, registrations, mercatorExtent, input, warpGrid), cancellationToken).ConfigureAwait(false)
+            : await RenderFromFallbackCogResolverAsync(context, (cogResolver!, lookupLayerId.Value, mercatorExtent, input, warpGrid), cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<bool> HasPostGisRastersAsync(HttpContext context, int layerId, CancellationToken cancellationToken)
         => context.RequestServices.GetService<IRasterStore>() is { } rasterStore
             && await rasterStore.GetPrimaryRasterInfoAsync(layerId, cancellationToken).ConfigureAwait(false) is not null;
 
-    private static async Task<ResolvedExtent?> TryResolveCogExtentAsync(
+    internal static Task<ResolvedExtent?> TryResolveCogExtentAsync(
         HttpContext context,
         int storageLayerId,
         CancellationToken cancellationToken)
-    {
-        var cogStore = context.RequestServices.GetService<ICogStore>();
-        if (cogStore is null)
-        {
-            return null;
-        }
-
-        var scanned = (await cogStore.ListByLayerAsync(storageLayerId, cancellationToken).ConfigureAwait(false))
-            .Where(static reg => reg.Metadata is { Width: > 0, Height: > 0 })
-            .ToArray();
-        if (scanned.Length == 0)
-        {
-            return null;
-        }
-
-        var srid = ResolveEffectiveCogSrid(scanned[0].Metadata!);
-        var matching = scanned.Where(reg => ResolveEffectiveCogSrid(reg.Metadata!) == srid).ToArray();
-        return new ResolvedExtent
-        {
-            West = matching.Min(static reg => reg.Metadata!.Extent.XMin),
-            South = matching.Min(static reg => reg.Metadata!.Extent.YMin),
-            East = matching.Max(static reg => reg.Metadata!.Extent.XMax),
-            North = matching.Max(static reg => reg.Metadata!.Extent.YMax),
-            Srid = srid > 0 ? srid : 3857
-        };
-    }
-
-    private static int ResolveEffectiveCogSrid(CogMetadata metadata)
-        => metadata.Extent.Srid is > 0 ? metadata.Extent.Srid.Value : metadata.Srid;
+        => TryResolveCogExtentCoreAsync(context, storageLayerId, cancellationToken);
 
     private static int? ResolveBoundCogLayerId(MetadataV2GraphSnapshot? snapshot, string? publicationId)
     {
@@ -193,9 +177,16 @@ internal static partial class OgcClassicRasterSupport
             .ToArray();
     }
 
-    internal static async Task<RasterMapRenderResult> RenderFromRegisteredCogsAsync(
+    internal static Task<RasterMapRenderResult> RenderFromRegisteredCogsAsync(
         HttpContext context,
         (ICogTileResolver Resolver, CogRegistration[] Registrations, CogMercatorExtent Extent, RasterMapRenderInput Input) plan,
+        CancellationToken cancellationToken)
+        => RenderFromRegisteredCogsCoreAsync(
+            context, (plan.Resolver, plan.Registrations, plan.Extent, plan.Input, null), cancellationToken);
+
+    private static async Task<RasterMapRenderResult> RenderFromRegisteredCogsCoreAsync(
+        HttpContext context,
+        (ICogTileResolver Resolver, CogRegistration[] Registrations, CogMercatorExtent Extent, RasterMapRenderInput Input, ProjectedWarpGrid? WarpGrid) plan,
         CancellationToken cancellationToken)
     {
         if (!IsCogServingEntitled(context))
@@ -214,7 +205,7 @@ internal static partial class OgcClassicRasterSupport
             if (plan.Registrations.All(static cog => !CogSupportMatrix.IsOnWebMercatorGrid(cog.Metadata!)))
             {
                 return await RenderFromFallbackCogResolverAsync(
-                    context, (plan.Resolver, plan.Registrations[0].LayerId, plan.Extent, plan.Input), cancellationToken).ConfigureAwait(false);
+                    context, (plan.Resolver, plan.Registrations[0].LayerId, plan.Extent, plan.Input, plan.WarpGrid), cancellationToken).ConfigureAwait(false);
             }
 
             return new RasterMapRenderResult(null, CreateTooManyCogReadsError(context));
@@ -228,16 +219,23 @@ internal static partial class OgcClassicRasterSupport
             return new RasterMapRenderResult(null, error);
         }
 
-        return target.Tiles.IsEmpty
-            ? default
-            : ComposeCogMap(context, new CogMapComposeInput
+        if (target.Tiles.IsEmpty)
+        {
+            return default;
+        }
+
+        return await ComposeCogMapAsync(
+            context,
+            new CogMapComposeInput
             {
                 MercatorExtent = plan.Extent,
                 RenderInput = plan.Input,
                 Reads = reads,
                 Tiles = target.Tiles,
                 Logger = logger,
-            });
+                WarpGrid = plan.WarpGrid,
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     // Null when the tiles that were read make a map, or when the files hold nothing here.
@@ -267,7 +265,7 @@ internal static partial class OgcClassicRasterSupport
 
     private static async Task<RasterMapRenderResult> RenderFromFallbackCogResolverAsync(
         HttpContext context,
-        (ICogTileResolver Resolver, int LayerId, CogMercatorExtent Extent, RasterMapRenderInput Input) plan,
+        (ICogTileResolver Resolver, int LayerId, CogMercatorExtent Extent, RasterMapRenderInput Input, ProjectedWarpGrid? WarpGrid) plan,
         CancellationToken cancellationToken)
     {
         var zoom = ChooseFallbackCogZoom(plan.Extent, ComputeMercatorResolution(plan.Extent, plan.Input));
@@ -286,14 +284,18 @@ internal static partial class OgcClassicRasterSupport
             return new RasterMapRenderResult(null, error);
         }
 
-        return ComposeCogMap(context, new CogMapComposeInput
-        {
-            MercatorExtent = plan.Extent,
-            RenderInput = plan.Input,
-            Reads = reads,
-            Tiles = tiles,
-            Logger = CreateCogMapLogger(context),
-        });
+        return await ComposeCogMapAsync(
+            context,
+            new CogMapComposeInput
+            {
+                MercatorExtent = plan.Extent,
+                RenderInput = plan.Input,
+                Reads = reads,
+                Tiles = tiles,
+                Logger = CreateCogMapLogger(context),
+                WarpGrid = plan.WarpGrid,
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<(ConcurrentDictionary<CogTileRead, CogTilePixels> Tiles, IResult? Error)> ReadFallbackCogTilesAsync(
@@ -377,22 +379,45 @@ internal static partial class OgcClassicRasterSupport
             : null;
     }
 
-    private static RasterMapRenderResult ComposeCogMap(HttpContext context, CogMapComposeInput compose)
+    private static async Task<RasterMapRenderResult> ComposeCogMapAsync(
+        HttpContext context,
+        CogMapComposeInput compose,
+        CancellationToken cancellationToken)
     {
-        var info = new SKImageInfo(compose.RenderInput.Width, compose.RenderInput.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        var warpGrid = compose.WarpGrid;
+        if (warpGrid is null && RequiresProjectedWarp(compose.RenderInput.RequestSrid))
+        {
+            warpGrid = await TryBuildProjectedWarpGridAsync(context, compose.RenderInput, cancellationToken)
+                .ConfigureAwait(false);
+            if (warpGrid is null)
+            {
+                return default;
+            }
+        }
+
+        var canvasWidth = warpGrid?.MercatorWidth ?? compose.RenderInput.Width;
+        var canvasHeight = warpGrid?.MercatorHeight ?? compose.RenderInput.Height;
+        var info = new SKImageInfo(canvasWidth, canvasHeight, SKColorType.Rgba8888, SKAlphaType.Premul);
         using var surface = SKSurface.Create(info);
-        var outcome = DrawCogTilesOntoSurface(surface.Canvas, compose);
+        var outcome = DrawCogTilesOntoSurface(surface.Canvas, compose, (canvasWidth, canvasHeight));
         if (outcome.OnlyFailed)
         {
             return new RasterMapRenderResult(null, CreateUnreadableCogImageryError(context));
         }
 
         using var snapshot = surface.Snapshot();
-        return new RasterMapRenderResult(EncodeComposedCogSnapshot(snapshot, compose), null);
+        return new RasterMapRenderResult(EncodeComposedCogSnapshot(snapshot, compose, warpGrid), null);
     }
 
-    private static byte[]? EncodeComposedCogSnapshot(SKImage snapshot, CogMapComposeInput compose)
+    private static byte[]? EncodeComposedCogSnapshot(
+        SKImage snapshot,
+        CogMapComposeInput compose,
+        ProjectedWarpGrid? warpGrid)
     {
+        if (warpGrid is not null)
+        {
+            return WarpMercatorImageToProjectedPng(snapshot, compose.MercatorExtent, warpGrid);
+        }
         if (!GeographicSridClassifier.IsGeographicSrid(compose.RenderInput.RequestSrid))
         {
             using var encoded = snapshot.Encode(SKEncodedImageFormat.Png, 100);
@@ -402,12 +427,15 @@ internal static partial class OgcClassicRasterSupport
         return ResampleMercatorToGeographicPng(snapshot, compose.MercatorExtent, compose.RenderInput);
     }
 
-    private static CogMapDrawOutcome DrawCogTilesOntoSurface(SKCanvas canvas, CogMapComposeInput compose)
+    private static CogMapDrawOutcome DrawCogTilesOntoSurface(
+        SKCanvas canvas,
+        CogMapComposeInput compose,
+        (int Width, int Height) canvasSize)
     {
         canvas.Clear(SKColors.Transparent);
         var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
-        var scaleX = compose.RenderInput.Width / (compose.MercatorExtent.XMax - compose.MercatorExtent.XMin);
-        var scaleY = compose.RenderInput.Height / (compose.MercatorExtent.YMax - compose.MercatorExtent.YMin);
+        var scaleX = canvasSize.Width / (compose.MercatorExtent.XMax - compose.MercatorExtent.XMin);
+        var scaleY = canvasSize.Height / (compose.MercatorExtent.YMax - compose.MercatorExtent.YMin);
         var drawn = 0;
         var decodeFailures = 0;
         foreach (var read in compose.Reads.Reverse())

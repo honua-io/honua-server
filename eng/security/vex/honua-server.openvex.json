@@ -1,8 +1,8 @@
 {
   "@context": "https://openvex.dev/ns/v0.2.0",
-  "@id": "https://github.com/honua-io/honua-server/vex/honua-server/05d3053b02d26f4a",
+  "@id": "https://github.com/honua-io/honua-server/vex/honua-server/c2c677b241a27f1a",
   "author": "Honua security maintainers",
-  "timestamp": "2026-12-26T00:00:00Z",
+  "timestamp": "2026-12-27T00:00:00Z",
   "version": 1,
   "tooling": "honua-server scripts/security/release_images.py",
   "statements": [
@@ -205,6 +205,26 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The flaw causes AES-SIV in OpenSSL's default provider to silently omit additional authenticated data (AAD) when an application passes AAD to EVP_EncryptUpdate() or EVP_DecryptUpdate() after plaintext. Standard TLS, QUIC, and CMS do not use AES-SIV in this sequence, and Honua does not call OpenSSL AES-SIV or EVP_* APIs directly, so the vulnerable path is unreachable."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-121481"
+      },
+      "timestamp": "2026-12-27T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:deb/ubuntu/libssl3t64@3.5.5-1ubuntu3.8"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/openssl@3.5.5-1ubuntu3.8"
+        },
+        {
+          "@id": "pkg:deb/ubuntu/openssl-provider-legacy@3.5.5-1ubuntu3.8"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw is a signed integer overflow in OpenSSL EVP_EncodeBlock() when called with an input length close to INT_MAX (~2 GiB). OpenSSL rates the severity Low and states TLS, QUIC, CMS, and CLI tools never encode buffers of that size and no attacker-controlled path is known; upstream CNA affected ranges cover only 4.0.0..<4.0.5 and 4.1.0..<4.1.2 (3.5.5 is outside the affected range). Honua never calls EVP_EncodeBlock() directly, so the vulnerable code path is unreachable."
     }
   ]
 }

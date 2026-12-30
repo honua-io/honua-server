@@ -63,7 +63,7 @@ public sealed class ODataGeometryCrudTests : IAsyncLifetime
         using var document = JsonDocument.Parse(responseContent);
         var created = document.RootElement;
         created.GetProperty("ObjectId").GetInt64().Should().BeGreaterThan(0);
-        created.GetProperty("Geometry").ValueKind.Should().NotBe(JsonValueKind.Null);
+        AssertPointGeometry(created.GetProperty("Geometry"), -122.0, 37.0);
     }
 
     [IntegrationTest]
@@ -168,7 +168,7 @@ public sealed class ODataGeometryCrudTests : IAsyncLifetime
 
         var updateContent = await updateResponse.Content.ReadAsStringAsync();
         using var updateDocument = JsonDocument.Parse(updateContent);
-        updateDocument.RootElement.GetProperty("Geometry").ValueKind.Should().NotBe(JsonValueKind.Null);
+        AssertPointGeometry(updateDocument.RootElement.GetProperty("Geometry"), -118.0, 34.0);
     }
 
     [IntegrationTest]
@@ -604,11 +604,27 @@ public sealed class ODataGeometryCrudTests : IAsyncLifetime
 
         var responses = document.RootElement.GetProperty("responses");
         responses.GetArrayLength().Should().Be(2);
+        responses[0].GetProperty("status").GetInt32().Should().Be((int)HttpStatusCode.OK, batchContent);
+        responses[1].GetProperty("status").GetInt32().Should().Be((int)HttpStatusCode.NoContent, batchContent);
+
+        var verifyDeleted = await _fixture.Client.GetAsync($"/odata/Features({TestLayerId},{objectId})");
+        verifyDeleted.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     #endregion
 
     #region Helper Methods
+
+    private static void AssertPointGeometry(JsonElement geometry, double expectedX, double expectedY)
+    {
+        const double tolerance = 1e-6;
+        geometry.ValueKind.Should().Be(JsonValueKind.Object);
+        geometry.GetProperty("type").GetString().Should().Be("Point");
+        var coords = geometry.GetProperty("coordinates");
+        coords.GetArrayLength().Should().Be(2);
+        coords[0].GetDouble().Should().BeApproximately(expectedX, tolerance);
+        coords[1].GetDouble().Should().BeApproximately(expectedY, tolerance);
+    }
 
     private static ODataSpatialGeometry CreatePointGeometry(double x, double y, int? srid = null)
     {

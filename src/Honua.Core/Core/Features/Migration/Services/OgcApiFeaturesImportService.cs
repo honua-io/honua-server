@@ -370,7 +370,7 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
             Log.ImportTimedOut(_logger, request.CollectionId, MigrationSourceUrls.ToSafeSourceUrl(serviceUri));
             return Failure(
                 request,
-                "OGC API Features collection import timed out.",
+                WithStoredProgressMessage("OGC API Features collection import timed out.", tally),
                 OgcApiFeaturesImportErrorCodes.Timeout,
                 stopwatch.Elapsed,
                 target: $"{schema}.{table}",
@@ -382,7 +382,7 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
             Log.ImportFailed(_logger, request.CollectionId, MigrationSourceUrls.ToSafeSourceUrl(serviceUri), ex);
             return Failure(
                 request,
-                "OGC API Features collection items endpoint could not be reached.",
+                WithStoredProgressMessage("OGC API Features collection items endpoint could not be reached.", tally),
                 OgcApiFeaturesImportErrorCodes.SourceUnreachable,
                 stopwatch.Elapsed,
                 target: $"{schema}.{table}",
@@ -394,7 +394,7 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
             Log.ImportFailed(_logger, request.CollectionId, MigrationSourceUrls.ToSafeSourceUrl(serviceUri), ex);
             return Failure(
                 request,
-                "OGC API Features items document could not be parsed as JSON.",
+                WithStoredProgressMessage("OGC API Features items document could not be parsed as JSON.", tally),
                 OgcApiFeaturesImportErrorCodes.InvalidItemsDocument,
                 stopwatch.Elapsed,
                 target: $"{schema}.{table}",
@@ -841,6 +841,13 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
 
         public required string SecondaryAccept { get; init; }
     }
+
+    private static string WithStoredProgressMessage(string baseMessage, ImportTally tally)
+        => tally.FeaturesImported > 0
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"{baseMessage} {tally.FeaturesImported} feature(s) from {tally.PagesFetched} earlier page(s) were stored.")
+            : baseMessage;
 
     private static OgcApiFeaturesImportResult Failure(
         OgcApiFeaturesImportRequest request,
