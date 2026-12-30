@@ -175,7 +175,7 @@ internal static class GeoprocessingRasterSourceResolution
                     && !string.IsNullOrWhiteSpace(source)));
     }
 
-    private static bool DeclaresNativeRasterSource(ProcessDefinition definition)
+    internal static bool DeclaresNativeRasterSource(ProcessDefinition definition)
     {
         var hasSource = false;
         var hasRasterId = false;

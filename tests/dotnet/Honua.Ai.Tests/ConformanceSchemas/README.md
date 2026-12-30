@@ -77,3 +77,12 @@ extension, marked `x-honua-extension`. Its enum tracks supported canonical
 executor kinds, including `Geoprocess`. The runtime response remains a
 projection of registered executors. Result tests validate fixtures against live
 and reference schemas and preserve JSON text/structured-content parity.
+
+## Answer provenance envelope pin
+
+`geospatial-mcp/common/answer-provenance.schema.json` is pinned in `index.json`
+under `common` (`AnswerProvenance`) as a byte-identical copy of
+`docs/developer/api-specs/mcp-answer-provenance.v1.schema.json`
+(`honua.mcp-answer-provenance/v1`). Conformance and fixture checks enforce
+byte-for-byte parity between both copies and validate live MCP tool provenance
+envelopes against this schema.

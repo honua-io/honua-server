@@ -1809,6 +1809,15 @@
       "source": "src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresVersionManagerTelemetry.cs"
     },
     {
+      "instrument": "honua_abandoned_layer_copies_reclaimed_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_abandoned_layer_copies_reclaimed_total"
+      ],
+      "source": "src/Honua.Db/Postgres/Features/Admin/AbandonedLayerCopyMetrics.cs"
+    },
+    {
       "instrument": "honua_versioning_sessions_purged_total",
       "kind": "Counter",
       "unit": null,
