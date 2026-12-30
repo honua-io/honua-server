@@ -173,6 +173,21 @@ public sealed partial class RateLimitingMiddlewareTests
     [InlineData("POST", "/rest/services/demo/FeatureServer/0/spatialJoin")]
     [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryBufferAggregate")]
     [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryDensity")]
+    [InlineData("GET", "/rest/services/demo/FeatureServer/0/queryRelatedRecords")]
+    [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryRelatedRecords")]
+    [InlineData("POST", "/rest/services/demo/MapServer/0/queryRelatedRecords")]
+    [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryAttachments")]
+    [InlineData("POST", "/rest/services/demo/FeatureServer/0/generateRenderer")]
+    [InlineData("POST", "/rest/services/demo/MapServer/generateRenderer")]
+    [InlineData("GET", "/rest/services/demo/MapServer/exportTiles")]
+    [InlineData("POST", "/rest/services/demo/ImageServer/exportTiles")]
+    [InlineData("GET", "/rest/services/demo/MapServer/generateKml")]
+    [InlineData("GET", "/rest/services/demo/ImageServer/kml/image.kmz")]
+    [InlineData("POST", "/rest/services/demo/ImageServer/getSamples")]
+    [InlineData("POST", "/rest/services/demo/ImageServer/calculateVolume")]
+    [InlineData("POST", "/rest/services/demo/ImageServer/computeStatisticsHistograms")]
+    [InlineData("POST", "/rest/services/demo/ImageServer/computeClassStatistics")]
+    [InlineData("POST", "/rest/services/demo/ImageServer/computeHistograms")]
     [InlineData("POST", "/ogc/features/collections/demo/clusters")]
     [InlineData("POST", "/ogc/features/collections/demo/spatial-join")]
     [InlineData("POST", "/ogc/features/collections/demo/buffer-aggregate")]
@@ -207,8 +222,14 @@ public sealed partial class RateLimitingMiddlewareTests
     [InlineData("/ogc/wcs/demo?service=WCS&request=GetCapabilities")]
     [InlineData("/rest/services/demo/MapServer/WMS?service=WMS&request=GetCapabilities")]
     [InlineData("/rest/services/demo/ImageServer/WCS?service=WCS&request=GetCapabilities")]
-    [InlineData("/rest/services/find-parks/MapServer")]
     public async Task InvokeAsync_OgcGetCapabilities_EnforcesMetadataCategoryLimit(string pathAndQuery)
+        => await AssertMetadataLimitAppliesAsync(pathAndQuery);
+
+    [UnitTest]
+    public async Task InvokeAsync_ServiceDescriptionWithOperationLikeName_EnforcesMetadataCategoryLimit()
+        => await AssertMetadataLimitAppliesAsync("/rest/services/find-parks/MapServer");
+
+    private static async Task AssertMetadataLimitAppliesAsync(string pathAndQuery)
     {
         var middleware = CreateIsolatedMiddleware(new RateLimitingOptions
         {

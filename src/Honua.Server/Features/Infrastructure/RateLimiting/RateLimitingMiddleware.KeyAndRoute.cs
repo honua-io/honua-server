@@ -48,7 +48,10 @@ internal sealed partial class RateLimitingMiddleware
         "query", "items", "search", "find", "identify", "export",
         "exportImage", "queryTopFeatures", "queryDateBins", "queryBins", "queryH3",
         "queryClusters", "spatialJoin", "queryBufferAggregate", "queryDensity",
-        "clusters", "spatial-join", "buffer-aggregate", "density"
+        "clusters", "spatial-join", "buffer-aggregate", "density",
+        "queryRelatedRecords", "queryAttachments", "generateRenderer",
+        "exportTiles", "generateKml", "image.kmz", "getSamples", "calculateVolume",
+        "computeStatisticsHistograms", "computeClassStatistics", "computeHistograms"
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private static string FormatAuthenticatedSubjectKey(AuthenticatedSubjectKeyParts parts)
@@ -222,12 +225,6 @@ internal sealed partial class RateLimitingMiddleware
         return IsQueryRequest(path) ? RouteLimitCategory.Query : RouteLimitCategory.None;
     }
 
-    private static readonly FrozenSet<string> ClassicOgcCapabilitiesPaths = new[]
-    {
-        "/wfs", "/wms", "/wmts", "/wcs", "/wps",
-        "/ogc/wfs", "/ogc/wms", "/ogc/wmts", "/ogc/wcs", "/ogc/wps"
-    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
     private static readonly FrozenSet<string> ClassicOgcCapabilitiesSuffixes = new[]
     {
         "/wms", "/wcs", "/wfs", "/wmts", "/wps",
@@ -266,12 +263,7 @@ internal sealed partial class RateLimitingMiddleware
 
     private static bool IsClassicOgcCapabilitiesPath(ReadOnlySpan<char> trimmedPath)
     {
-        if (ClassicOgcCapabilitiesPaths.GetAlternateLookup<ReadOnlySpan<char>>().Contains(trimmedPath)
-            || StartsWithSegment(trimmedPath, "/ogc/wms")
-            || StartsWithSegment(trimmedPath, "/ogc/wcs")
-            || StartsWithSegment(trimmedPath, "/ogc/wfs")
-            || StartsWithSegment(trimmedPath, "/ogc/wmts")
-            || StartsWithSegment(trimmedPath, "/ogc/wps"))
+        if (StartsWithSegment(trimmedPath, "/ogc/wcs"))
         {
             return true;
         }
