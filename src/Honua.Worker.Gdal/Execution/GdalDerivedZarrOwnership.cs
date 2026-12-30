@@ -24,7 +24,7 @@ internal enum DerivedZarrMarkerWriteStatus
 
 internal static class GdalDerivedZarrOwnership
 {
-    internal const string MarkerFileName = ".honua-derived-zarr.json";
+    internal const string MarkerSuffix = ".honua-owner.json";
 
     internal const string OwnerId = "honua-multidim-derived-zarr";
 
@@ -77,26 +77,30 @@ internal static class GdalDerivedZarrOwnership
             return (DerivedZarrOwnershipStatus.Unowned, "refused Zarr conversion over symbolic-link destination");
         }
 
-        if (!Directory.Exists(destination) && !File.Exists(destination))
-        {
-            return (DerivedZarrOwnershipStatus.Absent, null);
-        }
-
-        if (!Directory.Exists(destination))
+        if (File.Exists(destination))
         {
             return (DerivedZarrOwnershipStatus.Unowned, "refused Zarr conversion over existing non-directory destination");
         }
 
-        var markerPath = Path.Join(destination, MarkerFileName);
-        if (!File.Exists(markerPath) || IsSymlink(markerPath))
+        var markerPath = MarkerPath(destination);
+        if (IsSymlink(markerPath))
         {
-            return (DerivedZarrOwnershipStatus.Unowned, "refused Zarr conversion over existing destination without ownership marker");
+            return (DerivedZarrOwnershipStatus.Unowned, "derived Zarr ownership marker path is a symbolic link");
+        }
+
+        if (!File.Exists(markerPath))
+        {
+            return Directory.Exists(destination)
+                ? (DerivedZarrOwnershipStatus.Unowned, "refused Zarr conversion over existing destination without ownership marker")
+                : (DerivedZarrOwnershipStatus.Absent, null);
         }
 
         return ReadLocalMarkerMatches(markerPath, request.SourceObjectKey, request.RegistrationId)
             ? (DerivedZarrOwnershipStatus.Owned, null)
             : (DerivedZarrOwnershipStatus.Unowned, "refused Zarr conversion over destination owned by another coverage registration");
     }
+
+    private static string MarkerPath(string destination) => destination.TrimEnd('/') + MarkerSuffix;
 
     private static bool ReadLocalMarkerMatches(string markerPath, string sourceObjectKey, string? registrationId)
     {
@@ -119,19 +123,13 @@ internal static class GdalDerivedZarrOwnership
 
     private static MarkerWriteOutcome WriteLocalMarker(OwnershipRequest request)
     {
-        var destination = request.DestinationPath;
-        if (!Directory.Exists(destination) || IsSymlink(destination))
-        {
-            return new MarkerWriteOutcome(DerivedZarrMarkerWriteStatus.Failed, "derived Zarr directory is missing or unsafe after conversion");
-        }
-
-        var markerPath = Path.Join(destination, MarkerFileName);
+        var markerPath = MarkerPath(request.DestinationPath);
         if (IsSymlink(markerPath))
         {
             return new MarkerWriteOutcome(DerivedZarrMarkerWriteStatus.Failed, "derived Zarr ownership marker path is a symbolic link");
         }
 
-        var tempPath = Path.Join(destination, $".honua-derived-zarr.{Guid.NewGuid():N}.tmp");
+        var tempPath = $"{markerPath}.{Guid.NewGuid():N}.tmp";
         try
         {
             File.WriteAllBytes(tempPath, SerializeMarker(request.SourceObjectKey, request.RegistrationId));

@@ -7,7 +7,7 @@ import sys
 
 from osgeo import gdal
 
-MARKER_NAME = ".honua-derived-zarr.json"
+MARKER_SUFFIX = ".honua-owner.json"
 OWNER_ID = "honua-multidim-derived-zarr"
 MARKER_VERSION = 1
 MAX_MARKER_BYTES = 16384
@@ -72,7 +72,7 @@ def emit_status(status):
 
 
 def check_ownership(root, source_key, registration_id):
-    marker_path = f"{root}/{MARKER_NAME}"
+    marker_path = f"{root}{MARKER_SUFFIX}"
     marker_stat = stat_vsi(marker_path, gdal.VSI_STAT_EXISTS_FLAG | gdal.VSI_STAT_SIZE_FLAG)
     if marker_stat is not None:
         if marker_stat.size < 0 or marker_stat.size > MAX_MARKER_BYTES:
@@ -88,7 +88,7 @@ def check_ownership(root, source_key, registration_id):
         return
 
     error_reset()
-    entries = gdal.ReadDirEx(root, 1)
+    entries = gdal.ReadDir(root, 1)
     if has_gdal_failure():
         sys.exit(1)
     if entries:
@@ -105,7 +105,7 @@ def check_ownership(root, source_key, registration_id):
 
 
 def write_marker(root, source_key, registration_id):
-    marker_path = f"{root}/{MARKER_NAME}"
+    marker_path = f"{root}{MARKER_SUFFIX}"
     payload = {
         "owner": OWNER_ID,
         "version": MARKER_VERSION,

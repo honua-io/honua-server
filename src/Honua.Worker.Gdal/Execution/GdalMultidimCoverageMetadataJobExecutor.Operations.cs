@@ -322,6 +322,13 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
                 : MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
         }
 
+        // Claiming before conversion keeps a partly written store retryable by its own registration.
+        if (ownershipStatus == DerivedZarrOwnershipStatus.Absent
+            && await ClaimDestinationAsync(stage, ownershipRequest, toolCancellation).ConfigureAwait(false) is { } claimFailureCode)
+        {
+            return ZarrFailure(vsiOut, claimFailureCode);
+        }
+
         var convertResult = await RunConvertAsync(CreateConvertRequest(stage, vsiOut), toolCancellation).ConfigureAwait(false);
         if (convertResult is not { Succeeded: true })
         {
@@ -331,17 +338,24 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
                 : MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
         }
 
-        var markerOutcome = await GdalDerivedZarrOwnership
-            .WriteMarkerAsync(ownershipRequest, toolCancellation).ConfigureAwait(false);
-        if (markerOutcome.Status != DerivedZarrMarkerWriteStatus.Written)
+        return (target.ZarrRootPath, vsiOut, null);
+    }
+
+    private async Task<string?> ClaimDestinationAsync(
+        ConvertStageRequest stage,
+        GdalDerivedZarrOwnership.OwnershipRequest ownership,
+        CancellationToken toolCancellation)
+    {
+        var claim = await GdalDerivedZarrOwnership.WriteMarkerAsync(ownership, toolCancellation).ConfigureAwait(false);
+        if (claim.Status == DerivedZarrMarkerWriteStatus.Written)
         {
-            Log.ZarrConvertFailed(logger, stage.OperationId, markerOutcome.Reason ?? "failed to write derived Zarr ownership marker");
-            return ZarrFailure(vsiOut, markerOutcome.Status == DerivedZarrMarkerWriteStatus.TimedOut
-                ? MultidimensionalCoverageProblemCodes.ScanTimeout
-                : MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
+            return null;
         }
 
-        return (target.ZarrRootPath, vsiOut, null);
+        Log.ZarrConvertFailed(logger, stage.OperationId, claim.Reason ?? "failed to write derived Zarr ownership marker");
+        return claim.Status == DerivedZarrMarkerWriteStatus.TimedOut
+            ? MultidimensionalCoverageProblemCodes.ScanTimeout
+            : MultidimensionalCoverageProblemCodes.DerivedZarrFailed;
     }
 
     private static (string? ZarrRootPath, string VsiOut, ZarrConversionError? ZarrError) ZarrFailure(string vsiOut, string code)
