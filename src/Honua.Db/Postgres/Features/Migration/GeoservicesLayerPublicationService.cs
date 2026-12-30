@@ -188,7 +188,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                             replacedSourceObjectIds,
                             importedAttachmentStore,
                             warnings,
-                            cancellationToken)
+                            CancellationToken.None)
                         .ConfigureAwait(false);
                     return existingLayer;
                 }

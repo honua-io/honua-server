@@ -6,6 +6,7 @@ using System.Reflection;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
@@ -22,7 +23,7 @@ public sealed partial class GeoservicesImportReplacementTests
     public enum CommitRecoveryMode { Create, Overwrite }
 
     [Fact]
-    public async Task ImportLayerAsync_AutoPublishOverwriteCanceledAfterCommit_RefreshesPublishedSnapshotAndRetryRefreshes()
+    public async Task ImportLayerAsync_AutoPublishOverwriteCanceledAfterCommit_RefreshesPublishedSnapshot()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("ImportAutoPublishCancelRefresh");
         try
@@ -51,6 +52,70 @@ public sealed partial class GeoservicesImportReplacementTests
     }
 
     [Fact]
+    public async Task ImportLayerAsync_AutoPublishOverwriteCanceledDuringPublish_RefreshesPublishedSnapshotWithoutRetry()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("ImportAutoPublishCancelDuringPublish");
+        try
+        {
+            await SeedPriorTargetAsync(schema);
+            using var source = new ReplacementFeatureServerHandler(["CCC"]);
+            using var cancellation = new CancellationTokenSource();
+            var (service, tracker) = SnapshotTrackingPublishingProxy.Create(() => ReadCodesAsync(schema), () =>
+            {
+                cancellation.Cancel();
+                throw new OperationCanceledException(cancellation.Token);
+            });
+
+            var result = await CreateServiceWithPublishing(source, schema, service)
+                .ImportLayerAsync(BuildAutoPublishOverwriteRequest(schema), progress: null, cancellation.Token);
+
+            result.DataCommitted.Should().BeTrue();
+            result.NeedsReview.Should().BeTrue();
+            tracker.SnapshotCodes.Should().Equal("CCC");
+            tracker.RefreshObservedCancelableToken.Should().BeFalse();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportLayerAsync_AutoPublishOverwritePublicationFails_RefreshesPublishedSnapshotOrWarns(bool refreshFails)
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("ImportAutoPublishFailureRefresh");
+        try
+        {
+            await SeedPriorTargetAsync(schema);
+            using var source = new ReplacementFeatureServerHandler(["CCC"]);
+            var (service, tracker) = SnapshotTrackingPublishingProxy.Create(
+                () => refreshFails ? throw new IOException("snapshot unavailable") : ReadCodesAsync(schema),
+                () => throw new LayerPublishingException(LayerPublishingErrorKind.Validation, "The layer is not publishable."));
+
+            var result = await CreateServiceWithPublishing(source, schema, service)
+                .ImportLayerAsync(BuildAutoPublishOverwriteRequest(schema));
+
+            result.DataCommitted.Should().BeTrue();
+            if (refreshFails)
+            {
+                tracker.SnapshotCodes.Should().Equal("AAA", "BBB");
+                result.Warnings.Should().Contain(ImportFailureCodes.PublishedLayerNotRefreshedMessage);
+            }
+            else
+            {
+                tracker.SnapshotCodes.Should().Equal("CCC");
+                result.Warnings.Should().NotContain(ImportFailureCodes.PublishedLayerNotRefreshedMessage);
+            }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [Fact]
     public async Task ImportLayerAsync_AutoPublishOverwriteRestartedAfterCommit_RetryRefreshesPublishedSnapshot()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("ImportAutoPublishRetryRefresh");
@@ -59,7 +124,7 @@ public sealed partial class GeoservicesImportReplacementTests
             await SeedPriorTargetAsync(schema);
             using var firstSource = new ReplacementFeatureServerHandler(["CCC"]);
             using var cancellation = new CancellationTokenSource();
-            var (firstService, firstTracker) = SnapshotTrackingPublishingProxy.Create(() => ReadCodesAsync(schema), () =>
+            var (firstService, firstTracker) = SnapshotTrackingPublishingProxy.Create(() => throw new IOException("worker stopped"), () =>
             {
                 cancellation.Cancel();
                 throw new OperationCanceledException(cancellation.Token);
