@@ -1094,7 +1094,8 @@ public static partial class OgcStylesEndpoints
         }
 
         var mediaType = media.MediaType.Value ?? string.Empty;
-        return mediaType is "application/vnd.mapbox.style+json" or "application/json";
+        return string.Equals(mediaType, "application/vnd.mapbox.style+json", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsEsriDrawingInfoContentType(string? contentType)
