@@ -84,8 +84,24 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
             BuildGraph("dev", 41, includeField: true),
             BuildGraph("staging", 7, includeField: true));
 
-        var invalidPackages = new (MetadataReleasePackage Package, string ExpectedSnippet)[]
+        foreach (var (package, expectedSnippet) in BuildInvalidInlinePackages())
         {
+            var act = () => service.PrevalidateAsync(new MetadataCompatibilityPrevalidationRequest
+            {
+                ReleasePackage = package,
+                TargetEnvironment = "staging",
+            });
+
+            var exception = await Assert.ThrowsAsync<ArgumentException>(act);
+            exception.Should().NotBeOfType<ArgumentNullException>();
+            exception.Message.Should().Contain(expectedSnippet);
+            exception.Message.Should().NotContain("affectedSemanticId");
+        }
+    }
+
+    private static (MetadataReleasePackage Package, string ExpectedSnippet)[] BuildInvalidInlinePackages()
+        =>
+        [
             (BuildPackage() with { Metadata = null! }, "ReleasePackage.Metadata"),
             (BuildPackage() with { Metadata = new MetadataV2ObjectMetadata { Id = "pkg.parcels", Name = "   " } }, "ReleasePackage.Metadata.Name"),
             (BuildPackage() with { SourceEnvironment = null! }, "ReleasePackage.SourceEnvironment"),
@@ -104,22 +120,7 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
                     ],
                 },
                 "semanticId"),
-        };
-
-        foreach (var (package, expectedSnippet) in invalidPackages)
-        {
-            var act = () => service.PrevalidateAsync(new MetadataCompatibilityPrevalidationRequest
-            {
-                ReleasePackage = package,
-                TargetEnvironment = "staging",
-            });
-
-            var exception = await Assert.ThrowsAsync<ArgumentException>(act);
-            exception.Should().NotBeOfType<ArgumentNullException>();
-            exception.Message.Should().Contain(expectedSnippet);
-            exception.Message.Should().NotContain("affectedSemanticId");
-        }
-    }
+        ];
 
     [UnitTest]
     public async Task PrevalidateAsync_WithTargetEnvironmentNotInPackageTargets_ReturnsBlockedReport()

@@ -48,16 +48,6 @@ public sealed class MetadataCompatibilityPrevalidationService(
         activity?.SetTag("metadata.package_id", resolvedPackage.PackageId);
         activity?.SetTag("metadata.source_revision", resolvedPackage.SourceRevision);
 
-        if (!IsDeclaredTargetEnvironment(resolvedPackage, targetEnvironment))
-        {
-            var disallowed = MetadataCompatibilityAnalyzer.CreateDisallowedTargetReport(
-                resolvedPackage,
-                targetEnvironment,
-                _timeProvider.GetUtcNow()) with { ScriptCount = dataScripts.Count };
-            TagReport(activity, disallowed);
-            return disallowed;
-        }
-
         var sourceSnapshot = await snapshotReader.GetByRevisionAsync(
                 resolvedPackage.SourceEnvironment,
                 resolvedPackage.SourceRevision,
@@ -149,7 +139,7 @@ public sealed class MetadataCompatibilityPrevalidationService(
         if (hasInline)
         {
             ValidateInlinePackage(request.ReleasePackage!);
-            return new PackageResolution(request.ReleasePackage, null);
+            return ResolveAllowedTarget(request.ReleasePackage!, targetEnvironment, scriptCount);
         }
 
         // hasInline is false here, and hasId != hasInline was already enforced
@@ -163,7 +153,7 @@ public sealed class MetadataCompatibilityPrevalidationService(
         var persisted = await packageStore.GetAsync(releasePackageId, cancellationToken).ConfigureAwait(false);
         if (persisted is not null)
         {
-            return new PackageResolution(persisted, null);
+            return ResolveAllowedTarget(persisted, targetEnvironment, scriptCount);
         }
 
         MetadataCompatibilityPrevalidationLog.StateUnavailable(
@@ -184,6 +174,19 @@ public sealed class MetadataCompatibilityPrevalidationService(
         return new PackageResolution(null, report);
     }
 
+    private PackageResolution ResolveAllowedTarget(
+        MetadataReleasePackage package,
+        string targetEnvironment,
+        int scriptCount)
+        => IsDeclaredTargetEnvironment(package, targetEnvironment)
+            ? new PackageResolution(package, null)
+            : new PackageResolution(
+                null,
+                MetadataCompatibilityAnalyzer.CreateDisallowedTargetReport(
+                    package,
+                    targetEnvironment,
+                    _timeProvider.GetUtcNow()) with { ScriptCount = scriptCount });
+
     private static bool IsDeclaredTargetEnvironment(MetadataReleasePackage package, string targetEnvironment)
         => package.TargetEnvironments is not null
             && package.TargetEnvironments.Any(target =>
@@ -191,37 +194,20 @@ public sealed class MetadataCompatibilityPrevalidationService(
                 && string.Equals(target.Trim(), targetEnvironment, StringComparison.OrdinalIgnoreCase));
 
     private static string NormalizeTargetEnvironment(string targetEnvironment)
-    {
-        if (string.IsNullOrWhiteSpace(targetEnvironment))
-        {
-            throw new ArgumentException("TargetEnvironment is required.", nameof(targetEnvironment));
-        }
-
-        return targetEnvironment.Trim();
-    }
+        => string.IsNullOrWhiteSpace(targetEnvironment)
+            ? throw new ArgumentException("TargetEnvironment is required.", nameof(targetEnvironment))
+            : targetEnvironment.Trim();
 
     private static void ValidateInlinePackage(MetadataReleasePackage package)
     {
         if (package.Metadata is null)
-        {
             throw new ArgumentException("ReleasePackage.Metadata is required.");
-        }
-
         if (string.IsNullOrWhiteSpace(package.Metadata.Name))
-        {
             throw new ArgumentException("ReleasePackage.Metadata.Name is required.");
-        }
-
         if (string.IsNullOrWhiteSpace(package.SourceEnvironment))
-        {
             throw new ArgumentException("ReleasePackage.SourceEnvironment is required.");
-        }
-
         if (package.Entries is null)
-        {
             throw new ArgumentException("ReleasePackage.Entries must be an array.");
-        }
-
         ValidatePackageEntries(package.Entries);
     }
 
@@ -230,14 +216,9 @@ public sealed class MetadataCompatibilityPrevalidationService(
         foreach (var entry in entries)
         {
             if (entry is null)
-            {
                 throw new ArgumentException("ReleasePackage.Entries cannot contain null entries.");
-            }
-
             if (string.IsNullOrWhiteSpace(entry.SemanticId))
-            {
                 throw new ArgumentException("ReleasePackage.Entries cannot contain an entry with a blank semanticId.");
-            }
         }
     }
 
