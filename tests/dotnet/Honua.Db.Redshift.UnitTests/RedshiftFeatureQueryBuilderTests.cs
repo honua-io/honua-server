@@ -815,6 +815,40 @@ public class RedshiftFeatureQueryBuilderTests
         Assert.DoesNotContain("ORDER BY \"REGION\"", result.Sql, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void BuildSelectQuery_PagedWithCallerOrderBy_AppendsPrimaryKeyTieBreaker()
+    {
+        var query = new FeatureQuery
+        {
+            OrderBy = ImmutableArray.Create(OrderByClause.Asc("type")),
+            Limit = 100,
+            Offset = 100
+        };
+
+        var select = RedshiftFeatureQueryBuilder.BuildSelectQuery(Mapping(), query, _attributes);
+        var objectIds = RedshiftFeatureQueryBuilder.BuildObjectIdsQuery(Mapping(), query, _attributes);
+
+        Assert.Contains("ORDER BY \"type\" ASC, \"id\" ASC LIMIT @p0 OFFSET @p1", select.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY \"type\" ASC, \"id\" ASC LIMIT @p0 OFFSET @p1", objectIds.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildSelectQuery_UnpagedOrPrimaryKeyOrdered_OmitsExtraTieBreaker()
+    {
+        var unpaged = RedshiftFeatureQueryBuilder.BuildSelectQuery(
+            Mapping(),
+            new FeatureQuery { OrderBy = ImmutableArray.Create(OrderByClause.Asc("type")) },
+            _attributes);
+        var keyOrdered = RedshiftFeatureQueryBuilder.BuildSelectQuery(
+            Mapping(),
+            new FeatureQuery { OrderBy = ImmutableArray.Create(OrderByClause.Desc("ID")), Limit = 10 },
+            _attributes);
+
+        Assert.EndsWith("ORDER BY \"type\" ASC", unpaged.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY \"id\" DESC LIMIT @p0", keyOrdered.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"id\" DESC, \"id\" ASC", keyOrdered.Sql, StringComparison.Ordinal);
+    }
+
     private static string FilterTail(string sql)
     {
         const string marker = "WHERE 1=1";

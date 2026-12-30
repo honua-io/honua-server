@@ -813,6 +813,40 @@ public partial class SnowflakeFeatureQueryBuilderTests
         Assert.Contains("order-by", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void BuildSelectQuery_PagedWithCallerOrderBy_AppendsPrimaryKeyTieBreaker()
+    {
+        var query = new FeatureQuery
+        {
+            OrderBy = ImmutableArray.Create(OrderByClause.Desc("NAME")),
+            Limit = 100,
+            Offset = 100
+        };
+
+        var select = SnowflakeFeatureQueryBuilder.BuildSelectQuery(BuildMapping(), query, _attributeColumns);
+        var objectIds = SnowflakeFeatureQueryBuilder.BuildObjectIdsQuery(BuildMapping(), query, _attributeColumns);
+
+        Assert.Contains("ORDER BY \"NAME\" DESC, \"OBJECTID\" ASC LIMIT 100 OFFSET 100", select.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY \"NAME\" DESC, \"OBJECTID\" ASC LIMIT 100 OFFSET 100", objectIds.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildSelectQuery_UnpagedOrPrimaryKeyOrdered_OmitsExtraTieBreaker()
+    {
+        var unpaged = SnowflakeFeatureQueryBuilder.BuildSelectQuery(
+            BuildMapping(),
+            new FeatureQuery { OrderBy = ImmutableArray.Create(OrderByClause.Asc("NAME")) },
+            _attributeColumns);
+        var keyOrdered = SnowflakeFeatureQueryBuilder.BuildSelectQuery(
+            BuildMapping(),
+            new FeatureQuery { OrderBy = ImmutableArray.Create(OrderByClause.Desc("objectid")), Limit = 10 },
+            _attributeColumns);
+
+        Assert.EndsWith("ORDER BY \"NAME\" ASC", unpaged.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY \"OBJECTID\" DESC LIMIT 10", keyOrdered.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"OBJECTID\" DESC, \"OBJECTID\" ASC", keyOrdered.Sql, StringComparison.Ordinal);
+    }
+
     private static string FilterTail(string sql)
     {
         const string marker = "WHERE 1=1";

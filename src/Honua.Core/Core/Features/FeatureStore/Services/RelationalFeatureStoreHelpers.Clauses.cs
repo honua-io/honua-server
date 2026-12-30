@@ -125,11 +125,13 @@ internal static partial class RelationalFeatureStoreHelpers
         }
     }
 
+    private static bool IsPaged(FeatureQuery query)
+        => query.Limit.HasValue || query.Offset is > 0 || query.AfterFeatureId.HasValue;
+
     // Rows have no defined order without ORDER BY, so a page with no caller sort is ordered by
     // the primary key; otherwise consecutive pages can repeat or skip rows.
     public static bool RequiresPrimaryKeyPageOrder(FeatureQuery query)
-        => (query.Limit.HasValue || query.Offset is > 0 || query.AfterFeatureId.HasValue)
-           && query.OrderBy is not { IsDefaultOrEmpty: false };
+        => IsPaged(query) && query.OrderBy is not { IsDefaultOrEmpty: false };
 
     public static void AppendDeclaredOrderBy(DeclaredOrderByRequest request)
     {
@@ -138,13 +140,24 @@ internal static partial class RelationalFeatureStoreHelpers
             return;
         }
 
-        var clauses = new List<string>(request.Query.OrderBy.Value.Length);
+        var clauses = new List<string>(request.Query.OrderBy.Value.Length + 1);
+        var hasPrimaryKey = false;
         foreach (var orderBy in request.Query.OrderBy.Value)
         {
             var direction = orderBy.Ascending ? "ASC" : "DESC";
             _ = request.QuoteAttribute(orderBy.Field);
             var resolved = ResolveDeclaredField(request.FieldScope, orderBy.Field, "ORDER BY");
+            if (resolved.Equals(request.FieldScope.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase))
+            {
+                hasPrimaryKey = true;
+            }
+
             clauses.Add($"{request.QuoteAttribute(resolved)} {direction}");
+        }
+
+        if (IsPaged(request.Query) && !request.Query.Distinct && !hasPrimaryKey)
+        {
+            clauses.Add($"{request.QuoteAttribute(request.FieldScope.PrimaryKeyColumn)} ASC");
         }
 
         request.Sql.Append(" ORDER BY ").Append(string.Join(", ", clauses));
