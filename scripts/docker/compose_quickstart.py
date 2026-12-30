@@ -488,6 +488,20 @@ def initialize(directory, profiles=()):
     return values
 
 
+def reload_console_edges(directory, env, marker):
+    # Renewed TLS keys get the operator's group; reapply gid 1001 before recreating the edge.
+    result = subprocess.call(['docker', 'compose', 'run', '--rm', '--no-deps', 'secrets-init'],
+                             cwd=directory, env=env)
+    if result != 0:
+        return result
+    # Single-file mounts keep the replaced file's old inode; a new container sees the new one.
+    result = subprocess.call(['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180',
+                              '--force-recreate', '--no-deps', 'console', 'console-manager'], cwd=directory, env=env)
+    if result == 0:
+        marker.unlink()
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--directory', type=Path, default=Path(__file__).resolve().parent)
@@ -504,11 +518,7 @@ def main():
                                  cwd=args.directory, env=env)
         marker = Path(args.directory) / CONSOLE_RELOAD_MARKER
         if result == 0 and marker.exists():
-            # Single-file mounts keep the replaced file's old inode; a new container sees the new one.
-            result = subprocess.call(['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180',
-                                      '--force-recreate', '--no-deps', 'console', 'console-manager'], cwd=args.directory, env=env)
-            if result == 0:
-                marker.unlink()
+            result = reload_console_edges(args.directory, env, marker)
         return result
     except (OSError, ValueError, RuntimeError, KeyError) as error:
         print('Quickstart initialization failed; check the image lock, Docker socket, OpenSSL and private install directory.',

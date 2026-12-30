@@ -4,6 +4,7 @@
 using System.Text;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Services;
+using Honua.TestKit.Attributes;
 using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Tests.Features.Import;
@@ -297,6 +298,84 @@ public sealed class KmlFormatReaderTests
         features[0].Attributes["description"].Should().Be("outer-desc");
         features[1].Attributes.Exists("name").Should().BeFalse();
         features[1].Attributes.Exists("description").Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_PlacemarkWithAtomAuthorName_KeepsPlacemarkName()
+    {
+        var features = await ReadAllAsync("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2" xmlns:atom="http://www.w3.org/2005/Atom">
+              <Document>
+                <Placemark>
+                  <name>Honolulu Harbor</name>
+                  <atom:author><atom:name>Surveyor Jane</atom:name></atom:author>
+                  <Point><coordinates>-157.86,21.31</coordinates></Point>
+                </Placemark>
+              </Document>
+            </kml>
+            """);
+
+        var feature = features.Should().ContainSingle().Subject;
+        feature.Attributes["name"].Should().Be("Honolulu Harbor");
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_GxTrackWithEmptyCoordAndExtendedData_PreservesAttributesAndSkipsEmptyCoord()
+    {
+        var features = await ReadAllAsync("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+              <Document>
+                <Placemark>
+                  <name>survey-track</name>
+                  <gx:Track>
+                    <when>2026-01-01T00:00:00Z</when>
+                    <when>2026-01-01T00:01:00Z</when>
+                    <when>2026-01-01T00:02:00Z</when>
+                    <gx:coord>-122.1 37.1 10</gx:coord>
+                    <gx:coord/>
+                    <gx:coord>-122.2 37.2 20</gx:coord>
+                    <ExtendedData>
+                      <Data name="vehicle"><value>boat-7</value></Data>
+                    </ExtendedData>
+                  </gx:Track>
+                </Placemark>
+              </Document>
+            </kml>
+            """);
+
+        var feature = features.Should().ContainSingle().Subject;
+        feature.Attributes["vehicle"].Should().Be("boat-7");
+        var line = feature.Geometry.Should().BeOfType<LineString>().Subject;
+        line.Coordinates.Select(c => (c.X, c.Y, c.Z)).Should().Equal((-122.1, 37.1, 10d), (-122.2, 37.2, 20d));
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_GxMultiTrackWithEmptyMember_KeepsValidTracksAndExtendedData()
+    {
+        var features = await ReadAllAsync("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+              <Document>
+                <Placemark>
+                  <name>mixed-tracks</name>
+                  <gx:MultiTrack>
+                    <gx:Track><gx:coord/></gx:Track>
+                    <gx:Track><gx:coord>-122.1 37.1</gx:coord><gx:coord>-122.2 37.2</gx:coord></gx:Track>
+                    <ExtendedData>
+                      <Data name="mission"><value>coastal</value></Data>
+                    </ExtendedData>
+                  </gx:MultiTrack>
+                </Placemark>
+              </Document>
+            </kml>
+            """);
+
+        var feature = features.Should().ContainSingle().Subject;
+        feature.Attributes["mission"].Should().Be("coastal");
+        var line = feature.Geometry.Should().BeOfType<LineString>().Subject;
+        line.Coordinates.Select(c => (c.X, c.Y)).Should().Equal((-122.1, 37.1), (-122.2, 37.2));
     }
 
     [Trait("Tier", "Fast")]
