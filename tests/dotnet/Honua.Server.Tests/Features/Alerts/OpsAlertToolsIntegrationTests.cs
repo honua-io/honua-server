@@ -91,7 +91,7 @@ public sealed class OpsAlertToolsIntegrationTests : IAsyncLifetime
         await RaiseAsync(notice);
 
         var alert = (await CallToolAsync("honua_alert_events", new { source = "ops" })).GetProperty("items").EnumerateArray()
-            .Should().ContainSingle(static item => item.TryGetProperty("findingId", out _)).Subject;
+            .Where(static item => item.TryGetProperty("findingId", out _)).Should().ContainSingle().Subject;
 
         alert.GetProperty("title").GetString().Should().Be(notice.Title);
         alert.GetProperty("findingId").GetString().Should().Be(notice.FindingId).And.NotBeNullOrEmpty();
