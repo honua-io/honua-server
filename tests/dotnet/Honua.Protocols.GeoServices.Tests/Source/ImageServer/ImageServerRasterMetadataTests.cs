@@ -6,15 +6,14 @@ using System.Net.Http;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Domain;
-using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
-using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using NSubstitute;
@@ -307,7 +306,7 @@ public class ImageServerRasterMetadataTests : IClassFixture<ImageServerRasterMet
     {
         var services = CreateCogOnlyStatisticsServices();
 
-        await using var entitledApp = await CreateCogAppAsync(services, licensing: null);
+        await using var entitledApp = await CreateCogAppAsync(services, HonuaEdition.Pro);
         var okResponse = await entitledApp.Client.GetAsync($"/rest/services/{TestLayerId}/ImageServer/statistics?f=json");
         okResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         using var okJson = JsonDocument.Parse(await okResponse.Content.ReadAsStringAsync());
@@ -317,10 +316,7 @@ public class ImageServerRasterMetadataTests : IClassFixture<ImageServerRasterMet
         stats[0].GetProperty("max").GetDouble().Should().Be(30);
         stats[0].GetProperty("mean").GetDouble().Should().BeApproximately(20, 1e-6);
 
-        var licensing = Substitute.For<ILicenseEntitlementService>();
-        licensing.CheckEntitlement(ImageServerCogRasters.Entitlement).Returns(new LicenseEntitlementDecision(
-            ImageServerCogRasters.Entitlement, false, default, default, RequiredEdition: null, UpgradeMessage: "not active"));
-        await using var unentitledApp = await CreateCogAppAsync(services, licensing);
+        await using var unentitledApp = await CreateCogAppAsync(services, HonuaEdition.Community);
         var deniedResponse = await unentitledApp.Client.GetAsync($"/rest/services/{TestLayerId}/ImageServer/statistics?f=json");
         await deniedResponse.AssertGeoServicesErrorAsync(402);
     }
@@ -347,22 +343,19 @@ public class ImageServerRasterMetadataTests : IClassFixture<ImageServerRasterMet
 
     private static async Task<WebAppFixture> CreateCogAppAsync(
         (IRasterStore RasterStore, ICogStore CogStore, ICogTileResolver TileResolver) doubles,
-        ILicenseEntitlementService? licensing)
+        HonuaEdition edition)
     {
-        var app = new WebAppFixture().ConfigureServices(s =>
-        {
-            s.RemoveAll<IRasterStore>();
-            s.RemoveAll<ICogStore>();
-            s.RemoveAll<ICogTileResolver>();
-            s.AddSingleton(doubles.RasterStore);
-            s.AddSingleton(doubles.CogStore);
-            s.AddSingleton(doubles.TileResolver);
-            if (licensing is not null)
+        var app = new WebAppFixture()
+            .WithTestLicense(edition)
+            .ConfigureServices(s =>
             {
-                s.RemoveAll<ILicenseEntitlementService>();
-                s.AddSingleton(licensing);
-            }
-        });
+                s.RemoveAll<IRasterStore>();
+                s.RemoveAll<ICogStore>();
+                s.RemoveAll<ICogTileResolver>();
+                s.AddSingleton(doubles.RasterStore);
+                s.AddSingleton(doubles.CogStore);
+                s.AddSingleton(doubles.TileResolver);
+            });
         await app.InitializeAsync();
         return app;
     }
