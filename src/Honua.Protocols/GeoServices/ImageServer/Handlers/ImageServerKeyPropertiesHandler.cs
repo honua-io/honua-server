@@ -123,7 +123,7 @@ internal sealed class ImageServerKeyPropertiesHandler
             BandDefinitionKeyword = string.Empty,
             DataType = MapPixelType(raster.PixelType),
             BandCount = raster.BandCount,
-            NoDataValue = raster.NoDataValue,
+            NoDataValue = raster.NoDataValue is { } noData && double.IsFinite(noData) ? noData : null,
         };
     }
 

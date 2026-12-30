@@ -20,6 +20,8 @@ SERVER_PORT="${HONUA_CONFORMANCE_SERVER_PORT:-$HONUA_CITE_FEATURES_SERVER_PORT}"
 BASE_URL="${HONUA_BASE_URL:-http://127.0.0.1:${SERVER_PORT}}"
 RESULTS_DIR="${HONUA_CONFORMANCE_RESULTS_DIR:-ogcapi-conformance-results}"
 COLLECTION_ID="${HONUA_CONFORMANCE_COLLECTION_ID:-}"
+# The throwaway server's own password, from its Compose file.
+CONFORMANCE_ADMIN_KEY="$(sed -n 's/^ *- HONUA_ADMIN_PASSWORD=//p' "$(dirname "${BASH_SOURCE[0]}")/../../../docker/cite/ogc-api-features/compose.yml")"
 VALIDATORS_CSV="${HONUA_CONFORMANCE_VALIDATORS:-cql2,mvt,maps,schemathesis}"
 
 while [[ $# -gt 0 ]]; do
@@ -53,6 +55,8 @@ done
 export COMPOSE_PROJECT_NAME
 export HONUA_CITE_FEATURES_SERVER_PORT="$SERVER_PORT"
 export HONUA_CITE_SERVER_IMAGE="$SERVER_IMAGE"
+# The analytics operations of OGC API Features need the Pro edition, as the Maps, EDR and Processes suites do.
+export HONUA_CITE_DEV_GRANT_EDITION=Pro
 
 # Create the artifact directory before any prerequisite check so a setup
 # failure still leaves a stable artifact target for the always-run upload step.
@@ -145,6 +149,21 @@ compose down --remove-orphans --volumes >/dev/null 2>&1 || true
 compose up -d postgres
 wait_for_service postgres 180
 
+postgres_container="$(compose ps -q postgres)"
+if [[ -z "$postgres_container" ]]; then
+    echo "Postgres container was not created" >&2
+    exit 1
+fi
+# Extensions come before the first server start: they add the raster migrations, which the server refuses to
+# add to a database that is already in use. The PostGIS image has no H3 extension, and its Debian
+# release is only in the archive of the package repository.
+docker exec "$postgres_container" bash -c '
+    sed -i "s#http://apt.postgresql.org#https://apt-archive.postgresql.org#" /etc/apt/sources.list.d/pgdg.list
+    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends postgresql-16-h3
+' >/dev/null
+docker exec "$postgres_container" psql -v ON_ERROR_STOP=1 -U postgres -d honua_cite \
+    -c 'CREATE EXTENSION h3_postgis CASCADE' >/dev/null
+
 # Start once for migrations, then seed the same database before the server
 # caches the catalog. The seed is the existing deterministic Features CITE
 # fixture, shared by the CQL2 and tile validators.
@@ -152,14 +171,9 @@ compose up -d honua-server
 wait_for_service honua-server 300
 compose stop honua-server
 
-postgres_container="$(compose ps -q postgres)"
-if [[ -z "$postgres_container" ]]; then
-    echo "Postgres container was not created" >&2
-    exit 1
-fi
-docker cp "$REPO_ROOT/docker/cite/ogc-api-features/seed.sql" "$postgres_container:/tmp/ogcapi-building-blocks-seed.sql"
-docker exec "$postgres_container" psql -v ON_ERROR_STOP=1 -U postgres -d honua_cite \
-    -f /tmp/ogcapi-building-blocks-seed.sql >/dev/null
+for seed in docker/cite/ogc-api-features/seed.sql scripts/conformance/ogcapi/building-blocks-seed.sql; do
+    docker exec -i "$postgres_container" psql -v ON_ERROR_STOP=1 -U postgres -d honua_cite <"$REPO_ROOT/$seed" >/dev/null
+done
 
 compose up -d honua-server
 wait_for_service honua-server 300
@@ -282,8 +296,8 @@ for validator in "${SELECTED_VALIDATORS[@]}"; do
                 node "$HERE/maps_validator.mjs" --base-url "$BASE_URL" --collection "$COLLECTION_ID"
             ;;
         schemathesis)
-            run_validator schemathesis \
-                bash "$HERE/run-schemathesis.sh" --base-url "$BASE_URL" --max-examples "${SCHEMATHESIS_MAX_EXAMPLES:-15}"
+            HONUA_API_KEY="$CONFORMANCE_ADMIN_KEY" SCHEMATHESIS_REPORT_DIR="$RESULTS_DIR/schemathesis" run_validator schemathesis \
+                bash "$HERE/run-schemathesis.sh" --base-url "$BASE_URL" --collection "$COLLECTION_ID" --max-examples "${SCHEMATHESIS_MAX_EXAMPLES:-15}"
             ;;
     esac
 done
