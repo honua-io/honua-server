@@ -449,6 +449,8 @@ _OWS_CLIENT_EXCEPTION_MARKERS = (
     "coveragenotdefined",
 )
 _NETWORK_ERROR_MARKERS = ("timed out", "timeout", "could not resolve", "connection refused")
+_HTTP_OK_MIN = 200
+_HTTP_CLIENT_ERROR_MIN = 400
 
 
 def _is_ows_client_refusal(message: str | None, allowed_statuses: tuple[int, ...]) -> bool:
@@ -465,7 +467,7 @@ def _wcs_auth_admitted(outcome: object) -> bool:
     if outcome == "opened":
         return True
     if isinstance(outcome, int):
-        return 200 <= outcome < 400
+        return _HTTP_OK_MIN <= outcome < _HTTP_CLIENT_ERROR_MIN
     lowered = str(outcome).lower()
     return not any(marker in lowered for marker in _NETWORK_ERROR_MARKERS)
 

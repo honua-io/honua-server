@@ -315,6 +315,8 @@ def cog_serving() -> None:
 EXPECTED_SST_T0 = [22.0, 23.0, 24.0, 25.0, 18.0, 19.0, 20.0, 21.0,
                    14.0, 15.0, 16.0, 17.0, -9999.0, 11.0, 12.0, 13.0]
 EXPECTED_SST_T0_SW_EDGE = [14.0, 15.0, -9999.0, 11.0]
+MULTIDIM_FILL_VALUE = -9999.0
+MULTIDIM_FLOAT_TOLERANCE = 1e-3
 
 
 def _coverage_geotiff_url(target: str) -> str:
@@ -380,8 +382,9 @@ def _check_multidim_boundary(target: str, geotransform: tuple[float, ...], check
                f"expected (2, 2) edge subset from {subset_url}")
         subset_values = _read_float32_grid(dataset)
         del dataset
-    expect(len(subset_values) == 4 and subset_values[2] == -9999.0
-           and all(abs(a - e) < 1e-3 for a, e in zip(subset_values, EXPECTED_SST_T0_SW_EDGE)),
+    expect(len(subset_values) == len(EXPECTED_SST_T0_SW_EDGE)
+           and subset_values[2] == MULTIDIM_FILL_VALUE
+           and all(abs(a - e) < MULTIDIM_FLOAT_TOLERANCE for a, e in zip(subset_values, EXPECTED_SST_T0_SW_EDGE)),
            f"edge subset mismatch: values={subset_values}")
     check.detail = f"edge subset {subset_url} -> (2, 2) values={subset_values}"
 

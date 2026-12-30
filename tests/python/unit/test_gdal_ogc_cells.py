@@ -150,7 +150,7 @@ class _FakeVectorDataset:
 class _FakeRasterBand:
     DataType = 1
 
-    def ComputeRasterMinMax(self, _approx: bool) -> tuple[float, float]:
+    def ComputeRasterMinMax(self, *_args) -> tuple[float, float]:
         return (180.0, 180.0)
 
     def ReadRaster(self, *_args) -> bytes:
@@ -181,7 +181,7 @@ def _http_status_in(message: str | None) -> int | None:
     return None
 
 
-def _build_stub_modules(cfg: _OgcStubConfig) -> dict[str, types.ModuleType]:
+def _build_osgeo_stubs(open_ex) -> dict[str, types.ModuleType]:
     osgeo = types.ModuleType("osgeo")
     gdal = types.ModuleType("osgeo.gdal")
     ogr = types.ModuleType("osgeo.ogr")
@@ -189,13 +189,16 @@ def _build_stub_modules(cfg: _OgcStubConfig) -> dict[str, types.ModuleType]:
     gdal.OF_RASTER = 2
     gdal.OF_VECTOR = 4
     gdal.VersionInfo = lambda _flag: "GDAL 3.8.4"
-    gdal.OpenEx = cfg.open_ex
+    gdal.OpenEx = open_ex
     gdal.GetDataTypeName = lambda _dtype: "Byte"
     ogr.GeometryTypeToName = lambda _gtype: "Point"
     osgeo.gdal = gdal
     osgeo.ogr = ogr
     osgeo.osr = osr
+    return {"osgeo": osgeo, "osgeo.gdal": gdal, "osgeo.ogr": ogr, "osgeo.osr": osr}
 
+
+def _build_roster_stubs(cfg: _OgcStubConfig) -> dict[str, types.ModuleType]:
     @contextmanager
     def fake_session(_headers=None, **_cfg):
         class _Record:
@@ -221,14 +224,11 @@ def _build_stub_modules(cfg: _OgcStubConfig) -> dict[str, types.ModuleType]:
     rosterenv.api_key_headers = lambda: {"X-API-Key": "valid"}
     rosterenv.bearer_headers = lambda: {"Authorization": "Bearer valid"}
     rosterenv.url = lambda path: "http://honua:5000" + path
-    return {
-        "osgeo": osgeo,
-        "osgeo.gdal": gdal,
-        "osgeo.ogr": ogr,
-        "osgeo.osr": osr,
-        "gdalkit": gdalkit,
-        "rosterenv": rosterenv,
-    }
+    return {"gdalkit": gdalkit, "rosterenv": rosterenv}
+
+
+def _build_stub_modules(cfg: _OgcStubConfig) -> dict[str, types.ModuleType]:
+    return {**_build_osgeo_stubs(cfg.open_ex), **_build_roster_stubs(cfg)}
 
 
 def _load_and_run(cell_fn_name: str, cfg: _OgcStubConfig) -> dict[str, dict]:
