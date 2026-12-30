@@ -7,6 +7,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Figures;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -92,7 +93,28 @@ internal sealed class SourceBackedRelationshipStore(
             EnforcedMaskedFields = destinationValidationMasks
         });
         return await QueryReadersAsync(originReader.Reader, destinationReader.Reader, layerId, query, cancellationToken,
-            originMasks, destinationMasks, destinationReader.IsPostgres).ConfigureAwait(false);
+            originMasks, destinationMasks, SelectJoin(destinationReader.IsPostgres, destination.Resource, query)).ConfigureAwait(false);
+    }
+
+    internal enum RelationshipJoin
+    {
+        CanonicalWhere,
+        PostgresText,
+        PostgresNumeric,
+    }
+
+    private static RelationshipJoin SelectJoin(bool isPostgres, MetadataV2Object destination, RelatedQuery query)
+    {
+        if (!isPostgres)
+        {
+            return RelationshipJoin.CanonicalWhere;
+        }
+
+        var key = destination.SchemaFields.FirstOrDefault(field =>
+            field.Name.Equals(query.DestinationForeignKeyField, StringComparison.OrdinalIgnoreCase));
+        return key is not null && FeatureFigureRules.IsNumeric(key.Type)
+            ? RelationshipJoin.PostgresNumeric
+            : RelationshipJoin.PostgresText;
     }
 
     private async Task<(ImmutableArray<string>? LogicalMasks, ImmutableArray<string>? ValidationMasks)> ResolveMasksAsync(
@@ -166,7 +188,7 @@ internal sealed class SourceBackedRelationshipStore(
         CancellationToken cancellationToken,
         ImmutableArray<string>? originMasks = null,
         ImmutableArray<string>? destinationMasks = null,
-        bool usePostgresJoin = false)
+        RelationshipJoin joinKind = RelationshipJoin.CanonicalWhere)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(query.OriginForeignKeyField);
         ArgumentException.ThrowIfNullOrWhiteSpace(query.DestinationForeignKeyField);
@@ -205,7 +227,8 @@ internal sealed class SourceBackedRelationshipStore(
         var literalsByKey = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var origin in origins.Items)
         {
-            if (!TryKey(origin, query.OriginForeignKeyField, out var key, out var value))
+            if (!TryKey(origin, query.OriginForeignKeyField, out var key, out var value) ||
+                !TryNormalizeKey(ref key, joinKind))
             {
                 continue;
             }
@@ -227,11 +250,12 @@ internal sealed class SourceBackedRelationshipStore(
 
         var joinWhere = $"\"{query.DestinationForeignKeyField}\" IN ({string.Join(",", literalsByKey.Values)})";
         SqlFragment? sqlFilter = null;
-        if (usePostgresJoin || query.SqlFilter is not null)
+        if (joinKind != RelationshipJoin.CanonicalWhere || query.SqlFilter is not null)
         {
             var parameters = idsByKey.Keys.Cast<object?>().ToArray();
-            var placeholders = Enumerable.Range(0, parameters.Length).Select(index => "@p" + index.ToString(CultureInfo.InvariantCulture));
-            var join = new SqlFragment($"attributes->>'{query.DestinationForeignKeyField}' IN ({string.Join(",", placeholders)})", parameters);
+            var cast = joinKind == RelationshipJoin.PostgresNumeric ? "::numeric" : string.Empty;
+            var placeholders = Enumerable.Range(0, parameters.Length).Select(index => "@p" + index.ToString(CultureInfo.InvariantCulture) + cast);
+            var join = new SqlFragment($"(attributes->>'{query.DestinationForeignKeyField}'){cast} IN ({string.Join(",", placeholders)})", parameters);
             sqlFilter = SqlFragmentHelpers.CombineSqlFilters(query.SqlFilter, join);
         }
         var outFields = query.OutFields;
@@ -259,7 +283,9 @@ internal sealed class SourceBackedRelationshipStore(
         var joinFieldToRemove = removeJoinField ? query.DestinationForeignKeyField : null;
         foreach (var child in children.Items)
         {
-            if (!TryKey(child, query.DestinationForeignKeyField, out var key, out _) || !idsByKey.TryGetValue(key, out var ids))
+            if (!TryKey(child, query.DestinationForeignKeyField, out var key, out _) ||
+                !TryNormalizeKey(ref key, joinKind) ||
+                !idsByKey.TryGetValue(key, out var ids))
             {
                 continue;
             }
@@ -314,6 +340,34 @@ internal sealed class SourceBackedRelationshipStore(
             ? (boolean ? "true" : "false")
             : Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
         return value is not null;
+    }
+
+    // Numeric columns keep their scale in text (5.00) but reach the attributes as 5, so both sides
+    // of a numeric join use one spelling. A key that is not a number cannot match a numeric column.
+    private static bool TryNormalizeKey(ref string key, RelationshipJoin joinKind)
+    {
+        if (joinKind != RelationshipJoin.PostgresNumeric)
+        {
+            return true;
+        }
+
+        if (!double.TryParse(key, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
+        {
+            return false;
+        }
+
+        if (key.Contains('E', StringComparison.OrdinalIgnoreCase) &&
+            decimal.TryParse(key, NumberStyles.Float, CultureInfo.InvariantCulture, out var expanded))
+        {
+            key = expanded.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (key.Contains('.', StringComparison.Ordinal) && !key.Contains('E', StringComparison.OrdinalIgnoreCase))
+        {
+            key = number == 0 ? "0" : key.TrimEnd('0').TrimEnd('.');
+        }
+
+        return true;
     }
 
     private sealed record BoundResource(MetadataV2Object Resource, MetadataV2StorageBinding Binding, FeatureStorageMapping Mapping);
