@@ -24,8 +24,9 @@ public sealed class ContentPublicationService : IContentPublicationService
     // ever leaks, so enforce a minimum length at the capture point.
     private const int MinPublicLinkTokenLength = 16;
 
-    // Links (including revoked ones, kept for audit) are persisted inside the route's
-    // policy document; cap the list so repeated policy updates cannot grow it unbounded.
+    // Links are persisted inside the route's policy document; cap active links and prune
+    // inactive (revoked/expired) entries once the list reaches capacity so repeated
+    // rotations stay bounded while revocation history remains in the events table.
     private const int MaxPublicLinksPerRoute = 100;
 
     // Canonical WGS 84 lon/lat (EPSG:4326) and CRS84 identifiers, matched exactly so
@@ -450,7 +451,8 @@ public sealed class ContentPublicationService : IContentPublicationService
 
         var access = request.Access ?? current.Access;
 
-        // Public-link mutations operate on a copy of the existing link list.
+        ValidatePublicLinkMutations(request);
+
         var links = current.PublicLink.Links.ToList();
         var publicLinkEnabled = request.PublicLinkEnabled ?? current.PublicLink.Enabled;
         string? createdLinkId = null;
@@ -474,13 +476,7 @@ public sealed class ContentPublicationService : IContentPublicationService
 
         if (request.CreatePublicLink is { } linkRequest)
         {
-            if (links.Count >= MaxPublicLinksPerRoute)
-            {
-                throw new ContentPublicationValidationException(
-                    $"A publication route supports at most {MaxPublicLinksPerRoute} public links (including revoked links).",
-                    code: "publication.publicLink.create.limitExceeded",
-                    path: "/createPublicLink");
-            }
+            EnsurePublicLinkCapacity(links, now);
 
             var (linkExpiresAt, expiryError) = PublicLinkLifetime.Resolve(linkRequest.ExpiresAt, now);
             if (expiryError is not null)
@@ -566,6 +562,56 @@ public sealed class ContentPublicationService : IContentPublicationService
 
         return await _store.GetRouteBySlugAsync(slug, cancellationToken).ConfigureAwait(false);
     }
+
+    private static void ValidatePublicLinkMutations(UpdatePublicationPolicyRequest request)
+    {
+        if (request.CreatePublicLink is null)
+        {
+            return;
+        }
+
+        if (request.RevokePublicLinkId is { Length: > 0 })
+        {
+            throw new ContentPublicationValidationException(
+                "Cannot revoke and create a public link in the same policy update.",
+                code: "publication.publicLink.conflictingMutations",
+                path: "/createPublicLink");
+        }
+
+        if (request.PublicLinkEnabled == false)
+        {
+            throw new ContentPublicationValidationException(
+                "Cannot disable public links while creating a public link.",
+                code: "publication.publicLink.disabledWithCreate",
+                path: "/publicLinkEnabled");
+        }
+    }
+
+    private static void EnsurePublicLinkCapacity(List<ContentPublicLink> links, DateTimeOffset now)
+    {
+        var activeCount = links.Count(l => IsActivePublicLink(l, now));
+        if (activeCount >= MaxPublicLinksPerRoute)
+        {
+            throw new ContentPublicationValidationException(
+                $"A publication route supports at most {MaxPublicLinksPerRoute} active public links.",
+                code: "publication.publicLink.create.limitExceeded",
+                path: "/createPublicLink");
+        }
+
+        while (links.Count >= MaxPublicLinksPerRoute)
+        {
+            var inactiveIndex = links.FindIndex(l => !IsActivePublicLink(l, now));
+            if (inactiveIndex < 0)
+            {
+                break;
+            }
+
+            links.RemoveAt(inactiveIndex);
+        }
+    }
+
+    private static bool IsActivePublicLink(ContentPublicLink link, DateTimeOffset now)
+        => !link.Revoked && (!link.ExpiresAt.HasValue || link.ExpiresAt.Value > now);
 
     private static void EnsureEtagMatches(ContentPublicationRouteState route, string? expectedEtag)
     {
