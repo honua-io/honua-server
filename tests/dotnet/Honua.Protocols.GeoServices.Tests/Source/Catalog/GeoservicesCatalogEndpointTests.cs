@@ -810,11 +810,11 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("POST /services/{serviceId}/ImageServer")]
-    public async Task PostSoapImageServer_RasterProbeFailure_ReturnsSoapFault()
+    public async Task PostSoapImageServer_RasterStoreFailure_ReturnsSoapFault()
     {
         var rasterStore = Substitute.For<IRasterStore>();
-        rasterStore.GetPrimaryRasterInfoAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromException<RasterInfo?>(new InvalidOperationException("probe failed")));
+        rasterStore.ListRastersAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<RasterInfo[]>(new InvalidOperationException("raster store unavailable")));
         var fixture = await _soapRaster.BorrowAsync(rasterStore);
         try
         {
