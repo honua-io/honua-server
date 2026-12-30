@@ -12,6 +12,7 @@ using Honua.Db.MySql.Features.FeatureStore;
 using Honua.Db.MySql.Features.FeatureStore.Services;
 using Honua.Db.MySql.Features.Infrastructure;
 using Honua.Tests.ProviderUnitSupport;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Db.MySql.Tests;
 
@@ -249,6 +250,72 @@ public class MySqlFeatureStoreTests
 
         Assert.NotNull(dataAccess.LastFeatureQuery!.Value.EnforcedSqlFilter);
         Assert.Contains("`name` =", dataAccess.LastSql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExecuteSelectQueryAsync_Distinct_DoesNotInjectObjectIdAttribute()
+    {
+        var dataAccess = CreateDataAccess([[0L, DBNull.Value, "commercial"]]);
+        var query = new FeatureQuery { Distinct = true, OutFields = ImmutableArray.Create("name") };
+
+        var features = await dataAccess.ExecuteSelectQueryAsync(
+            new ParameterizedQuery("SELECT DISTINCT 0, NULL, `name`", []), query, LayerId, CancellationToken.None);
+
+        var feature = Assert.Single(features);
+        Assert.False(feature.Attributes.ContainsKey("objectid"));
+        Assert.Equal("commercial", feature.Attributes["c2"]);
+    }
+
+    [Fact]
+    public async Task ExecuteSelectQueryAsync_ExcludeAttributes_DoesNotInjectObjectIdAttribute()
+    {
+        var dataAccess = CreateDataAccess([[42L, DBNull.Value]]);
+        var query = new FeatureQuery { ExcludeAttributes = true };
+
+        var features = await dataAccess.ExecuteSelectQueryAsync(
+            new ParameterizedQuery("SELECT `id`, NULL", []), query, LayerId, CancellationToken.None);
+
+        var feature = Assert.Single(features);
+        Assert.Empty(feature.Attributes);
+    }
+
+    [Fact]
+    public async Task ExecuteSelectQueryAsync_OutFieldsOmittingObjectId_DoesNotInjectObjectIdAttribute()
+    {
+        var dataAccess = CreateDataAccess([[42L, DBNull.Value, "parcel-a"]]);
+        var query = new FeatureQuery { OutFields = ImmutableArray.Create("name") };
+
+        var features = await dataAccess.ExecuteSelectQueryAsync(
+            new ParameterizedQuery("SELECT `id`, NULL, `name`", []), query, LayerId, CancellationToken.None);
+
+        var feature = Assert.Single(features);
+        Assert.False(feature.Attributes.ContainsKey("objectid"));
+        Assert.Equal("parcel-a", feature.Attributes["c2"]);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("objectid")]
+    [InlineData("id")]
+    public async Task ExecuteSelectQueryAsync_DefaultOrKeyOutFields_IncludesObjectIdAttribute(string? requestedField)
+    {
+        var dataAccess = CreateDataAccess([[42L, DBNull.Value, "parcel-a"]]);
+        var query = requestedField is null
+            ? new FeatureQuery()
+            : new FeatureQuery { OutFields = ImmutableArray.Create(requestedField) };
+
+        var features = await dataAccess.ExecuteSelectQueryAsync(
+            new ParameterizedQuery("SELECT `id`, NULL, `name`", []), query, LayerId, CancellationToken.None);
+
+        var feature = Assert.Single(features);
+        Assert.Equal(42L, feature.Attributes["objectid"]);
+    }
+
+    private static MySqlFeatureDataAccess CreateDataAccess(object[][] rows, Exception? throwOnExecute = null)
+    {
+        var provider = new ScriptedConnectionProvider(new ScriptedDbConnection(rows, throwOnExecute));
+        var registry = new MySqlLayerMappingRegistry([CreateMapping()]);
+        return new MySqlFeatureDataAccess(provider, registry, null, NullLogger<MySqlFeatureDataAccess>.Instance);
     }
 
     private static LayerReadSecurityResolver CreateResolver(

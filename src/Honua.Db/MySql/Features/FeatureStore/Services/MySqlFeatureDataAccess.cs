@@ -74,7 +74,7 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
             var features = ImmutableArray.CreateBuilder<Feature>();
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                features.Add(ReadFeature(reader, mapping));
+                features.Add(ReadFeature(reader, mapping, featureQuery));
             }
 
             sw.Stop();
@@ -268,11 +268,11 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
         return cmd;
     }
 
-    private static Feature ReadFeature(DbDataReader reader, MySqlLayerMapping mapping)
+    private static Feature ReadFeature(DbDataReader reader, MySqlLayerMapping mapping, FeatureQuery? featureQuery = null)
     {
         var id = reader.GetInt64(0);
         var geometry = reader.IsDBNull(1) ? null : ReadBinaryValue(reader, 1);
-        var attributes = ReadAttributes(reader, mapping, startIndex: 2);
+        var attributes = ReadAttributes(reader, mapping, featureQuery);
         return Feature.Create(id, geometry, attributes);
     }
 
@@ -296,18 +296,38 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
     }
 
     private static ImmutableDictionary<string, object?> ReadAttributes(
-        DbDataReader reader, MySqlLayerMapping mapping, int startIndex)
+        DbDataReader reader, MySqlLayerMapping mapping, FeatureQuery? featureQuery)
     {
         var builder = ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);
-        builder[FieldNames.ObjectId] = reader.GetInt64(0);
+        if (featureQuery is null || ShouldIncludeObjectIdAttribute(mapping, featureQuery.Value))
+        {
+            builder[FieldNames.ObjectId] = reader.GetInt64(0);
+        }
 
-        for (var i = startIndex; i < reader.FieldCount; i++)
+        for (var i = 2; i < reader.FieldCount; i++)
         {
             var fieldName = reader.GetName(i);
             builder[fieldName] = reader.IsDBNull(i) ? null : ConvertValue(reader.GetValue(i));
         }
 
         return builder.ToImmutable();
+    }
+
+    internal static bool ShouldIncludeObjectIdAttribute(MySqlLayerMapping mapping, FeatureQuery query)
+    {
+        if (query.Distinct || query.ExcludeAttributes)
+        {
+            return false;
+        }
+
+        if (!query.OutFields.HasValue || query.OutFields.Value.IsDefault)
+        {
+            return true;
+        }
+
+        return query.OutFields.Value.Any(field =>
+            field.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
+            || field.Equals(mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase));
     }
 
     private static object? ConvertValue(object value) => value switch
