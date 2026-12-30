@@ -102,7 +102,7 @@ public sealed partial class OData401Wave3RegressionTests
 
         var leftForm = service.ApplyBasicFilter(textRows, "not (indexof(name, 'a') eq 5)").Select(r => r["name"]).ToArray();
         var rightForm = service.ApplyBasicFilter(textRows, "not (5 eq indexof(name, 'a'))").Select(r => r["name"]).ToArray();
-        leftForm.Should().Equal("beta", null);
+        leftForm.Should().Equal(new object?[] { "beta", null });
         rightForm.Should().Equal(leftForm);
     }
 
