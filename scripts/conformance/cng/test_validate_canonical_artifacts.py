@@ -1094,5 +1094,52 @@ class FlatGeobufConsumerMetadataTests(unittest.TestCase):
         self.assertFalse(normalized[0]["budget_results"]["met"])
 
 
+class FailureIdentityRetentionTests(unittest.TestCase):
+    @staticmethod
+    def _passing_row(identity: tuple[str, str, str], run_args: Namespace) -> dict:
+        assignment = MODULE.GOVERNED_ASSIGNMENTS[identity]
+        return {**MODULE._observation(*identity, assignment.lane, "2026-10-28T00:00:00Z", run_args),
+                "observed_metadata": dict(MODULE.FORMAT_BUDGET_PROFILES[assignment.budget_profile]["expected_metadata"]),
+                "observed_transfer": {"requests": 8, "range_requests": 8, "full_object_downloads": 0, "transferred_bytes": 3_386}}
+
+    def _run_main(self, overrides: dict) -> tuple[int, dict]:
+        import sys
+        validators = {k: (lambda _p, _a: []) for k in (*MODULE.FAILURE_IDENTITIES, *MODULE.DIAGNOSTIC_FAILURE_IDENTITIES)}
+        validators.update(validate_cog=lambda _p, a: [self._passing_row(i, a) for i in MODULE.HARD_GATED_CELLS if i[0] == "cog"],
+                          validate_honua_zarr_subset=lambda _p, a: [self._passing_row(("zarr", "subset-transcode", "xarray"), a)], **overrides)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output, a = Path(tmp), Path(tmp) / "fragment.json", args()
+            (root / "artifacts").mkdir()
+            (root / "native").mkdir()
+            argv = ["validate-canonical-artifacts.py", "--artifacts", str(root / "artifacts"), "--native-results", str(root / "native"),
+                    "--output", str(output), "--source-sha", a.source_sha, "--image-digest", a.image_digest, "--base-url", a.base_url,
+                    "--candidate-cut-at", "2026-10-28T00:00:00Z", "--fixture-revision", a.fixture_revision, "--evidence-uri", a.evidence_uri]
+            with unittest.mock.patch.object(sys, "argv", argv), unittest.mock.patch.dict("os.environ", {}, clear=True), \
+                    unittest.mock.patch.multiple(MODULE, **validators):
+                return MODULE.main(), json.loads(output.read_text(encoding="utf-8"))
+
+    def test_every_failure_identity_exists_in_governed_assignments(self):
+        self.assertTrue(MODULE.FAILURE_IDENTITIES)
+        for name, identity in MODULE.FAILURE_IDENTITIES.items():
+            self.assertIn(identity, MODULE.GOVERNED_ASSIGNMENTS, name)
+
+    def test_validator_exceptions_produce_failing_normalized_result_and_nonzero_exit(self):
+        self.assertEqual(0, self._run_main({})[0])
+        stac_ok = MODULE._observation("stac", "collection-discovery", "PySTAC-Client", "pystac-client-live", "2026-10-28T00:00:00Z", args())
+        self.assertEqual([], MODULE._normalize_observations([stac_ok], args()))
+        for name, expected in (("validate_javascript", ("flatgeobuf", "feature-read", "flatgeobuf-js")),
+                               ("validate_stac", ("stac", "collection-discovery", "PySTAC-Client")),
+                               ("validate_hdf5_netcdf", ("hdf5-netcdf", "dataset-read", "h5py"))):
+            def exploding(_p, _a, label=name): raise RuntimeError(f"{label} exploded")
+            exploding.__name__ = name
+            rows = []
+            MODULE._collect(rows, exploding, Path("unused"), args())
+            norm = [r for r in MODULE._normalize_observations(rows, args()) if (r["surface"], r["operation"], r["canonical_client"]) == expected]
+            code, fragment = self._run_main({name: exploding})
+            hit = [r for r in fragment["observations"] if (r["surface"], r["operation"], r["canonical_client"]) == expected]
+            self.assertEqual((["fail"], 1, ["fail"]), ([r["result"] for r in norm], code, [r["result"] for r in hit]))
+            self.assertIn(f"{name} exploded", hit[0]["failure_reason"])
+
+
 if __name__ == "__main__":
     unittest.main()
