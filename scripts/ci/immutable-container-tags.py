@@ -15,7 +15,7 @@ REVISION_LABEL = 'org.opencontainers.image.revision'
 DEV_TAG_PREFIX = 'dev-'
 RETRY_DELAYS_SECONDS = (10, 20, 40)
 TRANSIENT_REGISTRY_ERROR = re.compile(
-    r'\b429\b|toomanyrequests|too many requests|\b50[0-4]\b|timeout|timed out|temporar(?:y failure|ily unavailable)'
+    r'\b429 too many|status.*: (?:429|50[0-9])\b|toomanyrequests|too many requests|timeout|timed out|temporar(?:y failure|ily unavailable)'
     r'|connection reset|unexpected EOF', re.I)
 MISSING_MANIFEST = re.compile(r'manifest unknown|manifest_unknown|: not found|404 not found', re.I)
 
