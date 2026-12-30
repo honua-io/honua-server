@@ -80,13 +80,13 @@ public sealed partial class ODataSearchServiceSqlTests
         context.Request.Host = new HostString("example.test");
         context.Request.Path = "/odata/Features(1)";
         context.Request.QueryString = new QueryString(
-            "?$search=Alpha&$top=1&$format=application%2Fjson%3Bodata.metadata%3Dnone");
+            "?$search=Alpha&$top=2&$format=application%2Fjson%3Bodata.metadata%3Dnone");
         context.Response.Body = new MemoryStream();
 
         var result = await handler.HandleGetFeaturesAsync(
             context,
             layerId: 1,
-            top: "1",
+            top: "2",
             search: "Alpha",
             format: "application/json;odata.metadata=none",
             cancellationToken: CancellationToken.None);
@@ -142,6 +142,7 @@ public sealed partial class ODataSearchServiceSqlTests
         services.AddSingleton<IOptions<RbacOptions>>(Options.Create(new RbacOptions()));
         services.AddSingleton<IOptions<LimitsOptions>>(Options.Create(new LimitsOptions()));
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddSingleton(new ODataFeatureProviderResolver(reader, Substitute.For<IFeatureWriter>(), providerQueryRouter: null));
         services.AddSingleton(queryHandler);
         return (streamingHandler, services.BuildServiceProvider());
     }

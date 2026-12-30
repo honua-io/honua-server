@@ -91,6 +91,7 @@ public sealed partial class OData401Wave3RegressionTests
     {
         var services = new ServiceCollection().AddLogging().BuildServiceProvider();
         var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Path = "/odata/Features(1,1)";
         context.Response.Body = new MemoryStream();
 
         var result = ODataUtilityService.CreateResultFromCrudResult(
