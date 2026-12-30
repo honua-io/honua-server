@@ -622,7 +622,7 @@ internal sealed partial class McpDataAccessSurface
 
         if (invocationStarted) result = McpInputGuidance.Enrich(tool, parameters.Arguments, result);
         var errorCode = result.IsError ? ExtractErrorCode(result) : null;
-        if (errorCode == McpErrorMapper.Codes.InvalidArgument
+        if (IsHelpedByAnotherView(errorCode)
             && McpWorkflowViewGuide.OtherViewNote(httpContext.Request, EffectiveView(httpContext, requestView: null), tool.Name) is { } note)
         {
             result.Content = [.. result.Content, new McpContentBlock { Text = note }];
@@ -642,6 +642,13 @@ internal sealed partial class McpDataAccessSurface
             ? new McpJsonRpcResponse { Id = request.Id, Result = McpModernResults.InputRequired(inputRequired) }
             : ToolResultResponse(request.Id, tool, result);
     }
+
+    // An operation result carries its own status and no error code. A caller refused for access needs
+    // another credential, not another view.
+    private static bool IsHelpedByAnotherView(string? errorCode)
+        => errorCode is not (null or McpErrorMapper.Codes.Unauthenticated
+            or McpErrorMapper.Codes.PermissionDenied
+            or McpErrorMapper.Codes.InsufficientScope);
 
     private static McpJsonRpcResponse ToolResultResponse(JsonElement? id, IMcpTool? tool, McpToolsCallResult result)
         => SuccessResponse(id, McpUntrustedDataFrame.FrameToolResult(tool, result), McpJsonContext.Default.McpToolsCallResult);

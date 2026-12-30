@@ -8,6 +8,8 @@ using FluentAssertions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Extensions;
+using Microsoft.AspNetCore.Hosting;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
 
@@ -18,18 +20,18 @@ namespace Honua.Server.Tests.Features.OperationsToolset;
 public sealed class McpWorkflowViewDiscoveryTests : IAsyncLifetime
 {
     private const string Tool = "honua_diagnose_job";
-    private readonly WebAppFixture _fixture = new();
-    private HttpClient _client = null!;
+    private readonly WebAppFixture _fixture = new WebAppFixture().WithTestAuthorization();
+    private HttpClient? _client;
 
     public async Task InitializeAsync()
     {
         await _fixture.InitializeAsync();
-        _client = _fixture.CreateAdminClient();
+        await ConnectAsync(_fixture, "*", "agent");
     }
 
     public async Task DisposeAsync()
     {
-        _client.Dispose();
+        _client?.Dispose();
         await _fixture.DisposeAsync();
     }
 
@@ -67,6 +69,44 @@ public sealed class McpWorkflowViewDiscoveryTests : IAsyncLifetime
         (await ErrorTextAsync("/mcp?view=operate", call)).Should().NotContain("view lists it");
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /mcp")]
+    public async Task CallTool_ForAnUnknownJobOutsideTheView_NamesTheViewThatListsTheTool()
+    {
+        var call = new { name = Tool, arguments = new { jobId = Guid.NewGuid().ToString("D") } };
+
+        (await ErrorTextAsync("/mcp", call)).Should().Contain("The 'operate' view lists it").And.Contain("/mcp?view=operate");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /mcp")]
+    public async Task CallTool_RefusedForAccess_NamesNoView()
+    {
+        await ConnectAsync(_fixture, "read:features", "agent");
+        var call = new { name = Tool, arguments = new { jobId = Guid.NewGuid().ToString("D") } };
+
+        (await ErrorTextAsync("/mcp", call)).Should().Contain("permission_denied").And.NotContain("view lists it");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /mcp")]
+    public async Task Initialize_BehindAPathPrefix_GivesThePublicAddress()
+    {
+        await using var published = new WebAppFixture().WithTestAuthorization()
+            .ConfigureWebHost(static builder => builder.UseSetting("Public:BaseUrl", "https://example.org:8443/gis"));
+        await published.InitializeAsync();
+        await ConnectAsync(published, "*", "agent");
+
+        (await InitializeAsync("/mcp")).GetProperty("instructions").GetString()
+            .Should().Contain("- operate (https://example.org:8443/gis/mcp?view=operate): ");
+    }
+
+    private async Task ConnectAsync(WebAppFixture server, params string[] permissions)
+    {
+        _client?.Dispose();
+        _client = await HumanApprovedOperation.CreateKeyClientAsync(server, permissions);
+    }
+
     private Task<JsonElement> InitializeAsync(string address) => ResultAsync(
         address,
         "initialize",
@@ -85,7 +125,7 @@ public sealed class McpWorkflowViewDiscoveryTests : IAsyncLifetime
 
     private async Task<JsonElement> ResultAsync(string address, string method, object parameters)
     {
-        using var response = await _client.PostAsJsonAsync(address, new { jsonrpc = "2.0", id = 1, method, @params = parameters });
+        using var response = await _client!.PostAsJsonAsync(address, new { jsonrpc = "2.0", id = 1, method, @params = parameters });
         var payload = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
         using var document = JsonDocument.Parse(payload);

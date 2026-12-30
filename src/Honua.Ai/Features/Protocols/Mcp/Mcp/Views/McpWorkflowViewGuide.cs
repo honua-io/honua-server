@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Ai.Protocols.Mcp.Discovery;
+using Honua.Infrastructure.Helpers;
 
 namespace Honua.Ai.Protocols.Mcp.Views;
 
@@ -11,7 +12,8 @@ internal static class McpWorkflowViewGuide
     public static string Address(HttpRequest request, string viewName)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return $"{request.PathBase}{request.Path}?{McpWorkflowViewNegotiation.ViewParameterName}={viewName}";
+        var prefix = BaseUrlResolver.TryGetConfiguredBaseUrl(request, out var baseUrl) ? baseUrl : request.PathBase.Value;
+        return $"{prefix}{request.Path}?{McpWorkflowViewNegotiation.ViewParameterName}={viewName}";
     }
 
     public static string Instructions(HttpRequest request, string? currentView)
@@ -21,6 +23,7 @@ internal static class McpWorkflowViewGuide
             $"\n- {name} ({Address(request, name)}): {McpWorkflowViewCatalog.All[name].Description}");
         return $"The tools of this server are grouped in views. This connection lists {listed}. "
             + "If no listed tool fits the task, look for it in another view: connect to that view's address, or give the address to the person. "
+            + "Every view checks each call for access, so another view does not help a call that was refused. "
             + $"{ListCapabilitiesTool.ToolName} names the tools of each view."
             + string.Concat(views);
     }
