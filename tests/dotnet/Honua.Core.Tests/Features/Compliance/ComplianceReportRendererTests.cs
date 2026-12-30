@@ -174,6 +174,66 @@ public sealed class ComplianceReportRendererTests
         body.Should().Contain("\\(build 1\\)");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Pdf_Renderer_NormalizesUnicodeDashesToAsciiInsteadOfQuestionMarks()
+    {
+        var artifact = new PdfComplianceReportRenderer().Render(BuildUnicodeDashSnapshot());
+        var body = Encoding.ASCII.GetString(artifact.Content);
+
+        body.Should().Contain("[Soc2] soc2.cc6.1 - Logical access controls");
+        body.Should().Contain("Access scope - internal-external");
+        body.Should().Contain("Audit log retention - pending verification");
+        body.Should().Contain("window 30-90 days");
+        body.Should().Contain("Dependency gate - evidence missing");
+        body.Should().NotContain("soc2.cc6.1 ?");
+        body.Should().NotContain("?");
+    }
+
+    private static ComplianceSnapshot BuildUnicodeDashSnapshot()
+    {
+        var now = DateTimeOffset.Parse("2026-05-22T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        return new ComplianceSnapshot
+        {
+            GeneratedAt = now,
+            ServerVersion = "0.1.0-test",
+            Encryption = SampleEncryption(),
+            Residency = SampleResidency(),
+            Summary = new ComplianceReadinessSummary
+            {
+                PartiallyImplemented = 1,
+                ReadinessPercent = 0,
+            },
+            Controls =
+            [
+                new ComplianceControlEvidenceRow
+                {
+                    Control = new ComplianceControl
+                    {
+                        ControlId = "soc2.cc6.1",
+                        Framework = ComplianceFramework.Soc2,
+                        Title = "Logical access controls",
+                        Description = "Access scope \u2013 internal\u2014external",
+                    },
+                    Status = ComplianceControlStatus.PartiallyImplemented,
+                    Evidence =
+                    [
+                        new ComplianceEvidence
+                        {
+                            ControlId = "soc2.cc6.1",
+                            CollectedAt = now,
+                            Source = "dependency-gate",
+                            Claim = "Audit log retention \u2014 pending verification",
+                            Status = ComplianceControlStatus.PartiallyImplemented,
+                            Detail = "window 30\u201390 days",
+                        },
+                    ],
+                    Gaps = ["Dependency gate \u2014 evidence missing"],
+                },
+            ],
+        };
+    }
+
     private static ComplianceSnapshot BuildSampleSnapshot()
     {
         var now = DateTimeOffset.Parse("2026-05-22T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
