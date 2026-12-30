@@ -38,30 +38,28 @@ internal sealed class GeoServicesRestFeatureClient : IGeoServicesRestFeatureClie
     }
 
     public Task<GeoServicesRestQueryResponse> QueryAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
-        => GetAsync(url, authorizationHeader, GeoServicesRestJsonContext.Default.GeoServicesRestQueryResponse, cancellationToken);
+        => GetAsync(new JsonGetRequest<GeoServicesRestQueryResponse>(url, authorizationHeader, GeoServicesRestJsonContext.Default.GeoServicesRestQueryResponse), cancellationToken);
 
     public Task<GeoServicesRestCountResponse> QueryCountAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
-        => GetAsync(url, authorizationHeader, GeoServicesRestJsonContext.Default.GeoServicesRestCountResponse, cancellationToken);
+        => GetAsync(new JsonGetRequest<GeoServicesRestCountResponse>(url, authorizationHeader, GeoServicesRestJsonContext.Default.GeoServicesRestCountResponse), cancellationToken);
 
     public Task<GeoServicesRestExtentResponse> QueryExtentAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
-        => GetAsync(url, authorizationHeader, GeoServicesRestJsonContext.Default.GeoServicesRestExtentResponse, cancellationToken);
+        => GetAsync(new JsonGetRequest<GeoServicesRestExtentResponse>(url, authorizationHeader, GeoServicesRestJsonContext.Default.GeoServicesRestExtentResponse), cancellationToken);
 
     public Task<GeoServicesRestObjectIdsResponse> QueryObjectIdsAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
-        => GetAsync(url, authorizationHeader, GeoServicesRestJsonContext.Default.GeoServicesRestObjectIdsResponse, cancellationToken);
+        => GetAsync(new JsonGetRequest<GeoServicesRestObjectIdsResponse>(url, authorizationHeader, GeoServicesRestJsonContext.Default.GeoServicesRestObjectIdsResponse), cancellationToken);
 
     public Task<GeoServicesRestLayerResponse> GetLayerMetadataAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
-        => GetAsync(url, authorizationHeader, GeoServicesRestJsonContext.Default.GeoServicesRestLayerResponse, cancellationToken);
+        => GetAsync(new JsonGetRequest<GeoServicesRestLayerResponse>(url, authorizationHeader, GeoServicesRestJsonContext.Default.GeoServicesRestLayerResponse), cancellationToken);
 
     private async Task<T> GetAsync<T>(
-        string url,
-        string? authorizationHeader,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo,
+        JsonGetRequest<T> getRequest,
         CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        if (authorizationHeader is not null)
+        using var request = new HttpRequestMessage(HttpMethod.Get, getRequest.Url);
+        if (getRequest.AuthorizationHeader is not null)
         {
-            request.Headers.TryAddWithoutValidation(GeoServicesAuthorizationHeader, authorizationHeader);
+            request.Headers.TryAddWithoutValidation(GeoServicesAuthorizationHeader, getRequest.AuthorizationHeader);
         }
 
         // HttpClient.Timeout stops applying once headers arrive under ResponseHeadersRead;
@@ -74,7 +72,7 @@ internal sealed class GeoServicesRestFeatureClient : IGeoServicesRestFeatureClie
         {
             using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, effectiveToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
-            return await ReadResponseAsync(response, typeInfo, effectiveToken).ConfigureAwait(false);
+            return await ReadResponseAsync(response, getRequest.TypeInfo, effectiveToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -89,6 +87,11 @@ internal sealed class GeoServicesRestFeatureClient : IGeoServicesRestFeatureClie
             throw new ServiceUnavailableException(FormatHttpFailureMessage(ex), ex);
         }
     }
+
+    private readonly record struct JsonGetRequest<T>(
+        string Url,
+        string? AuthorizationHeader,
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> TypeInfo);
 
     private static async Task<T> ReadResponseAsync<T>(
         HttpResponseMessage response,

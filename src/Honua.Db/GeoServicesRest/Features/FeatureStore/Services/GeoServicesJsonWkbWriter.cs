@@ -43,24 +43,7 @@ internal static class GeoServicesJsonWkbWriter
 
         if (element.TryGetProperty("x", out var xProp))
         {
-            // GeoServices REST represents empty points as {"x":null} or {"x":"NaN"} (often without "y").
-            // Treat either form as a null geometry (feature retained with attributes).
-            if (!TryReadPointOrdinate(xProp, out var x))
-            {
-                return null;
-            }
-
-            if (!element.TryGetProperty("y", out var yProp))
-            {
-                throw new InvalidOperationException("GeoServices REST point geometry with 'x' is missing 'y'.");
-            }
-
-            if (!TryReadPointOrdinate(yProp, out var y))
-            {
-                return null;
-            }
-
-            return WritePoint(x, y);
+            return WritePointElement(element, xProp);
         }
 
         if (element.TryGetProperty("points", out var pointsArray))
@@ -84,6 +67,28 @@ internal static class GeoServicesJsonWkbWriter
 
         throw new InvalidOperationException(
             "ArcGIS REST geometry payload did not contain a recognised x/y, points, paths, or rings field.");
+    }
+
+    private static byte[]? WritePointElement(JsonElement element, JsonElement xProp)
+    {
+        // GeoServices REST represents empty points as {"x":null} or {"x":"NaN"} (often without "y").
+        // Treat either form as a null geometry (feature retained with attributes).
+        if (!TryReadPointOrdinate(xProp, out var x))
+        {
+            return null;
+        }
+
+        if (!element.TryGetProperty("y", out var yProp))
+        {
+            throw new InvalidOperationException("GeoServices REST point geometry with 'x' is missing 'y'.");
+        }
+
+        if (!TryReadPointOrdinate(yProp, out var y))
+        {
+            return null;
+        }
+
+        return WritePoint(x, y);
     }
 
     private static byte[] WritePoint(double x, double y)
