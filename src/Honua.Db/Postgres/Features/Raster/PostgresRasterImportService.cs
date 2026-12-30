@@ -148,9 +148,15 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
                     tilesGenerated = await GenerateAndStoreTilesAsync(
                         new TileGenerationRequest
                         {
-                            Connection = connection, Transaction = transaction, RasterId = rasterId, SourceSrid = srid,
-                            ZoomLevels = request.TileZoomLevels, Progress = progress, OperationId = operationId,
-                            StartedAt = startedAt, Warnings = warnings
+                            Connection = connection,
+                            Transaction = transaction,
+                            RasterId = rasterId,
+                            SourceSrid = srid,
+                            ZoomLevels = request.TileZoomLevels,
+                            Progress = progress,
+                            OperationId = operationId,
+                            StartedAt = startedAt,
+                            Warnings = warnings
                         },
                         cancellationToken).ConfigureAwait(false);
 
