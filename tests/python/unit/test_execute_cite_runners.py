@@ -109,6 +109,38 @@ class ExecuteWfs1RunnerTests(unittest.TestCase):
             report_text = report.read_text(encoding="utf-8") if report.is_file() else ""
             return proc, report_text
 
+    def _run_ctl_parse_and_gate(
+        self,
+        ctl_logs: dict[str, tuple[str, str]],
+        result_prefix: str = "wfs-1.1.0-",
+    ) -> tuple[subprocess.CompletedProcess[str], str]:
+        body = _extract_section(SCRIPTS_DIR / "execute-wfs1-tests.sh", "extract_ctl_counts()")
+        with tempfile.TemporaryDirectory() as tmp:
+            results_dir = Path(tmp) / "results"
+            results_dir.mkdir()
+            te_base_dir = Path(tmp) / "te_base"
+            logs_root = te_base_dir / "users" / "cite" / "logs"
+            for idx, (folder, (local_name, result_code)) in enumerate(ctl_logs.items()):
+                test_dir = logs_root / f"t{idx}_{folder}"
+                test_dir.mkdir(parents=True, exist_ok=True)
+                (test_dir / "log.xml").write_text(
+                    '<?xml version="1.0" encoding="UTF-8"?>\n<log>\n'
+                    f'  <starttest local-name="{local_name}" prefix="wfs"/>\n'
+                    f'  <endtest result="{result_code}"/>\n</log>\n',
+                    encoding="utf-8",
+                )
+            preamble = (
+                f'set -euo pipefail\nBLUE=""; RED=""; GREEN=""; YELLOW=""; NC=""\n'
+                f'SCRIPT_DIR="{SCRIPTS_DIR}"\n. "$SCRIPT_DIR/cite-testng-counts.sh"\n'
+                f'TESTNG_RESULTS=""\nRESULTS_DIR="{results_dir}"\nTE_BASE_DIR="{te_base_dir}"\n'
+                f'CTL_RESULT_PREFIX="{result_prefix}"\nSUITE_LABEL="WFS 1.1"\n'
+                f'SUMMARY_FILE="summary.md"\nWFS_CAPABILITIES_URL="http://example.invalid"\n'
+                'TEST_EXIT_CODE=0\nTEST_PROFILE="default"\n'
+            )
+            proc = subprocess.run(["bash", "-c", preamble + body], capture_output=True, text=True, check=False)
+            report = results_dir / "cite-compliance-report.xml"
+            return proc, (report.read_text(encoding="utf-8") if report.is_file() else "")
+
     def test_passing_run_is_compliant_and_exits_zero(self) -> None:
         proc, report = self._run_parse_and_gate(_testng((4, 4, 0, 0), 0), test_exit_code=0)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -126,6 +158,35 @@ class ExecuteWfs1RunnerTests(unittest.TestCase):
                 proc, report = self._run_parse_and_gate(xml, test_exit_code=exit_code)
                 self.assertNotEqual(proc.returncode, 0, f"{label} exited 0:\n{proc.stdout}\n{proc.stderr}")
                 self.assertNotIn("<status>COMPLIANT</status>", report)
+
+    def test_ctl_out_of_prefix_nonpassing_results_fail(self) -> None:
+        for code in ("2", "3", "4", "5", "6"):
+            with self.subTest(result_code=code):
+                proc, report = self._run_ctl_parse_and_gate(
+                    {
+                        "in_prefix": ("wfs-1.1.0-basic-getcapabilities", "1"),
+                        "out_of_prefix": ("setup-check-capabilities", code),
+                    }
+                )
+                self.assertNotEqual(
+                    proc.returncode,
+                    0,
+                    f"out-of-prefix result={code} exited 0:\n{proc.stdout}\n{proc.stderr}",
+                )
+                self.assertIn("setup-check-capabilities", proc.stdout)
+                self.assertIn("<uncountedTestsFailed>1</uncountedTestsFailed>", report)
+                self.assertNotIn("<status>COMPLIANT</status>", report)
+
+    def test_ctl_out_of_prefix_passing_result_is_not_flagged(self) -> None:
+        proc, report = self._run_ctl_parse_and_gate(
+            {
+                "in_prefix": ("wfs-1.1.0-basic-getcapabilities", "1"),
+                "out_of_prefix": ("setup-check-capabilities", "1"),
+            }
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("<uncountedTestsFailed>0</uncountedTestsFailed>", report)
+        self.assertIn("<status>COMPLIANT</status>", report)
 
 
 class ExecuteWfs20RunnerTests(unittest.TestCase):
