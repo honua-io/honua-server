@@ -58,6 +58,9 @@ internal sealed partial class GdbGeometryReader
     private readonly int _maxVertices;
     private readonly int _maxRings;
 
+    // The coordinate system the import uses for the source; the table's own when null.
+    public int? SourceSrid { get; init; }
+
     public GdbGeometryReader(GeometryFactory factory, GdbGeometryDef geomDef, ImportLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(factory);
@@ -540,11 +543,16 @@ internal sealed partial class GdbGeometryReader
             return _factory.CreatePolygon(rings[0]);
         }
 
+        return AntimeridianRingAssembly.Assemble(rings, SourceSrid ?? _factory.SRID, AssemblePolygons);
+    }
+
+    private NtsGeometry AssemblePolygons(IReadOnlyList<LinearRing> rings)
+    {
         // GSR/FileGDB convention: clockwise rings are exterior shells, counter-clockwise
         // are holes. Rings may appear in any order, so classify all rings first and then
         // assign each hole to the smallest-area containing shell.
         // NTS IsCCW uses the signed-area test; GSR CW = !IsCCW = shell.
-        var shells = rings.FindAll(static ring => !NetTopologySuite.Algorithm.Orientation.IsCCW(ring.Coordinates));
+        var shells = rings.Where(static ring => !NetTopologySuite.Algorithm.Orientation.IsCCW(ring.Coordinates)).ToList();
         if (shells.Count == 0)
         {
             // Fallback: if no CW exterior shell was detected, preserve all rings as shells
@@ -552,7 +560,7 @@ internal sealed partial class GdbGeometryReader
             return _factory.CreateMultiPolygon(rings.Select(ring => _factory.CreatePolygon(ring)).ToArray());
         }
 
-        var holes = rings.FindAll(static ring => NetTopologySuite.Algorithm.Orientation.IsCCW(ring.Coordinates));
+        var holes = rings.Where(static ring => NetTopologySuite.Algorithm.Orientation.IsCCW(ring.Coordinates)).ToList();
         var polygons = AssembleShellsAndHoles(shells, holes);
         return polygons.Length == 1 ? polygons[0] : _factory.CreateMultiPolygon(polygons);
     }

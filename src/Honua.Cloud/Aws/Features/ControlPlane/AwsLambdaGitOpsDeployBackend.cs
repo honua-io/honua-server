@@ -71,11 +71,12 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
             warnings.Add("No artifact reference is configured for this target.");
         }
 
-        if (!TryResolveCanaryWeightFraction(spec.Parameters, out var canaryWeightFraction, out var canaryWeightError))
+        var canaryWeight = ResolveCanaryWeightFraction(spec);
+        if (!canaryWeight.IsValid)
         {
-            blockingReasons.Add(canaryWeightError ?? "AWS Lambda canary weight is invalid.");
+            blockingReasons.Add(canaryWeight.Error ?? "AWS Lambda canary weight is invalid.");
         }
-        else if (canaryWeightFraction.HasValue &&
+        else if (canaryWeight.Fraction.HasValue &&
             (!spec.Parameters.TryGetValue("telemetry.connection", out var telemetryConnection) ||
              string.IsNullOrWhiteSpace(telemetryConnection)))
         {
@@ -109,7 +110,7 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
         try
         {
             var aliasState = await aliasClient.GetAliasAsync(functionName, aliasName, region, serviceUrl, cancellationToken).ConfigureAwait(false);
-            _ = TryResolveCanaryWeightFraction(spec.Parameters, out var canaryWeightFraction, out _);
+            var canaryWeightFraction = ResolveCanaryWeightFraction(spec).Fraction;
             var currentStableVersion = aliasState.FunctionVersion;
 
             if (canaryWeightFraction.HasValue &&
@@ -187,7 +188,7 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
             var serviceUrl = ResolveServiceUrl(spec.Parameters);
             var aliasState = await aliasClient.GetAliasAsync(functionName, aliasName, region, serviceUrl, cancellationToken).ConfigureAwait(false);
             var hasWeightedTraffic = aliasState.AdditionalVersionWeights.Count > 0;
-            _ = TryResolveCanaryWeightFraction(spec.Parameters, out var desiredWeightFraction, out _);
+            var desiredWeightFraction = ResolveCanaryWeightFraction(spec).Fraction;
             var routesDesiredRevision = aliasState.AdditionalVersionWeights.TryGetValue(spec.DesiredRevision, out var currentCanaryWeight);
 
             if (operation.Status == WorkflowOperationStatus.RollbackRequested)
@@ -446,38 +447,42 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
             ? value.Trim()
             : null;
 
-    private static bool TryResolveCanaryWeightFraction(
-        IReadOnlyDictionary<string, string> parameters,
-        out double? fraction,
-        out string? error)
+    private readonly record struct CanaryWeightResolution(double? Fraction, string? Error)
+    {
+        public bool IsValid => Error is null;
+    }
+
+    private static CanaryWeightResolution ResolveCanaryWeightFraction(DeployOperationSpec spec)
+    {
+        if (spec.CanaryRamp is { IsValid: true } ramp)
+        {
+            return new(ramp.CurrentStepWeight is int stepWeight and < 100 ? stepWeight / 100d : null, null);
+        }
+
+        return ParseStaticCanaryWeightFraction(spec.Parameters);
+    }
+
+    private static CanaryWeightResolution ParseStaticCanaryWeightFraction(IReadOnlyDictionary<string, string> parameters)
     {
         var rawValue = GetParameter(parameters, "aws.lambda.canary_weight_percentage")
             ?? GetParameter(parameters, "lambda.canary_weight_percentage")
             ?? GetParameter(parameters, "deployment.canary_weight_percentage");
         if (string.IsNullOrWhiteSpace(rawValue))
         {
-            fraction = null;
-            error = null;
-            return true;
+            return new(null, null);
         }
 
         if (!double.TryParse(rawValue, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var parsedPercentage))
         {
-            fraction = null;
-            error = "AWS Lambda canary weight must be a numeric percentage between 0 and 100.";
-            return false;
+            return new(null, "AWS Lambda canary weight must be a numeric percentage between 0 and 100.");
         }
 
         if (!double.IsFinite(parsedPercentage) || parsedPercentage <= 0 || parsedPercentage >= 100)
         {
-            fraction = null;
-            error = "AWS Lambda canary weight must be greater than 0 and less than 100 percent.";
-            return false;
+            return new(null, "AWS Lambda canary weight must be greater than 0 and less than 100 percent.");
         }
 
-        fraction = parsedPercentage / 100d;
-        error = null;
-        return true;
+        return new(parsedPercentage / 100d, null);
     }
 
     private static bool IsTransientAwsError(Exception ex)

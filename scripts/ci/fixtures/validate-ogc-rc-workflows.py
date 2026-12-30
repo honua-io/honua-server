@@ -266,6 +266,14 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         text = (WORKFLOWS / "ogc-api-building-block-conformance.yml").read_text()
         self.assertNotIn("pull_request", text)
 
+    def test_building_blocks_run_every_night(self):
+        nightly = workflow("client-interop-nightly.yml")
+        self.assertTrue(nightly["on"]["schedule"])
+        job = nightly["jobs"]["ogc-api-building-blocks"]
+        self.assertEqual(job["uses"], "./.github/workflows/ogc-api-building-block-conformance.yml")
+        self.assertEqual(job["if"], "${{ inputs.lanes == '' }}")
+        self.assertNotIn("continue-on-error", job)
+
     def test_maps_conformance_receives_candidate_image_and_fails_closed(self):
         call = workflow("ogc-rc-conformance.yml")["jobs"]["ogc-maps-conformance"]
         self.assertEqual(call["with"], {
