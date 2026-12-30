@@ -35,9 +35,13 @@ class PullRequestLaneSelectionTests(unittest.TestCase):
 
     def test_any_file_that_can_reach_the_image_keeps_the_routed_lanes(self) -> None:
         for path in ("src/Honua.Server/Program.cs", "Dockerfile", ".dockerignore", "Directory.Packages.props",
-                     "eng/nuget-locks/server.json", "tests/fixtures/ai-builder/plan.json", "tests/python/requirements.txt"):
+                     "eng/nuget-locks/server.json", "tests/fixtures/ai-builder/plan.json"):
             with self.subTest(path=path):
                 self.assertEqual(["gdal", "owslib"], self.select("tests/dotnet/A.cs", path))
+        self.assertEqual(
+            ["gdal", "pyqgis", "owslib"],
+            self.select("tests/dotnet/A.cs", "tests/python/requirements.txt"),
+        )
 
     def test_an_unknown_change_keeps_the_routed_lanes(self) -> None:
         self.assertEqual(["gdal", "owslib"], self.select())
@@ -49,17 +53,44 @@ class PullRequestLaneSelectionTests(unittest.TestCase):
         for path in (
             "tests/js/package.json",
             "tests/js/package-lock.json",
+            "tests/js/tsconfig.json",
             "tests/js/vitest.config.ts",
             "tests/js/vitest.global.ts",
             "tests/shared/js-bootstrap.ts",
+            "tests/shared/package.json",
             "scripts/ci/owned-server.py",
             "tests/js-browser/package.json",
             "tests/js-browser/package-lock.json",
+            "tests/js-browser/tsconfig.json",
             "tests/js-browser/playwright.maplibre.config.ts",
         ):
             with self.subTest(path=path):
                 selected = client_lanes.pull_request_lanes(self.manifest, [], [path])
                 self.assertIn("openlayers", selected)
+
+    def test_sibling_lanes_select_shared_configs_requirements_and_fixtures(self) -> None:
+        cases = (
+            ("tests/shared/js-bootstrap.ts", {"openlayers", "leaflet-gsr"}),
+            ("tests/shared/package.json", {"openlayers", "leaflet-gsr"}),
+            ("tests/js-browser/tsconfig.json", {"openlayers", "leaflet-gsr"}),
+            ("tests/js-browser/fixtures/test-page.html", {"leaflet-gsr"}),
+            ("tests/python/requirements.txt", {"gdal", "pyqgis"}),
+            ("tests/python/conftest.py", {"gdal", "pyqgis", "geopandas", "pystac"}),
+            (
+                "tests/python/pytest.ini",
+                {"gdal", "pyqgis", "geopandas", "owslib", "duckdb", "pystac", "rustgis"},
+            ),
+            ("tests/python/unit/test_pyqgis_evidence_output.py", {"pyqgis"}),
+            ("tests/python/unit/test_stac_validation_outcomes.py", {"pystac"}),
+            ("tests/baselines/client-compat/expected-pairs.json", set(self.manifest["lanes"])),
+        )
+        for path, expected_lanes in cases:
+            with self.subTest(path=path):
+                selected = set(client_lanes.pull_request_lanes(self.manifest, [], [path]))
+                self.assertTrue(
+                    expected_lanes.issubset(selected),
+                    f"{path} selected {sorted(selected)}, missing {sorted(expected_lanes - selected)}",
+                )
 
     def test_the_image_leaves_out_every_path_named_as_outside(self) -> None:
         patterns = [line.strip() for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()]
