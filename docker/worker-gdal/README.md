@@ -118,14 +118,20 @@ CLIs. It is **opt-in** and auto-selected only when the image is already present
 locally, so the managed loop is never blocked on a pull (`--in-process` forces the
 fast path). The runner is correct-by-construction:
 
-- Each native executor does all file I/O inside a per-job scratch workspace under
-  `GdalWorker:ScratchRoot` and passes absolute workspace paths to the tool.
+- Inline inputs, staged inputs and ordinary outputs are files in a per-job scratch
+  workspace under `GdalWorker:ScratchRoot`. The executor passes their absolute paths to
+  the tool.
 - `DockerGdalCommandRunner` bind-mounts that workspace at the **identical absolute
   path** (`docker run --rm --network none --user 1001:1001 -v <ws>:<ws> -w <ws>
   --entrypoint <tool> honua-worker-etl <args…>`), so the executor's absolute paths
   resolve to the same files inside the container, and outputs land back on the host
   workspace for read-back. The executor code path is byte-for-byte unchanged — only
   the `IGdalCommandRunner` implementation differs.
+- A job that refers to a stored coverage reads it in place, not from the workspace: a local
+  coverage under `GdalWorker:LocalCoverageRoot`, an S3 or Azure one in object storage. Only
+  `coverage.multidim.metadata` also writes there: it puts the Zarr store beside its source.
+  The container gets the workspace mount only and has no network, so `--real-worker` cannot
+  read a stored coverage. Use an inline input where the operation accepts one.
 
 The `docker run` invocation (image ref, mount, working dir, user, entrypoint
 override, arg ordering) is unit-tested offline against a fake container-runtime seam

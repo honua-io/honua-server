@@ -171,12 +171,15 @@ def test_wmts_raster_layer_loads_and_renders(
     image = render_with_custom_painter(layer, params["crs"])
     assert not image.isNull(), "WMTS render produced a null QImage."
     assert (image.width(), image.height()) == (RENDER_SIZE_PX, RENDER_SIZE_PX)
+    drawn = count_non_transparent_pixels(image)
+    assert drawn > 0, "WMTS render via QgsMapRendererCustomPainterJob produced a blank image."
 
     wmts_evidence.record(
         "CERT-RNDR-01",
         "pass",
         duration_ms=int((time.monotonic() - started) * 1000),
-        notes=f"WMTS layer {params['layer']!r} ({params['tile_matrix_set']}) rendered cleanly.",
+        measured_count=drawn,
+        notes=f"WMTS layer {params['layer']!r} ({params['tile_matrix_set']}) rendered {drawn} non-transparent pixels.",
     )
 
 

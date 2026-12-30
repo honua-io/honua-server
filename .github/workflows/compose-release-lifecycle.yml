@@ -1,66 +1,26 @@
 name: Compose Release Lifecycle
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-    branches: [trunk]
-    paths:
-      - 'src/Honua.Server/Features/ControlPlane/**'
-      - 'src/Honua.Server/Features/Infrastructure/Monitoring/McpPlatformOpsReader.cs'
-      - 'src/Honua.Core/Core/Features/ControlPlane/**'
-      - 'src/Honua.Cloud/Aws/Security/**'
-      - 'src/Honua.Jobs/Features/Security/**'
-      - 'src/Honua.Server/Startup/ManagedSecret*.cs'
-      - 'src/Honua.Db/Postgres/Migrations/**'
-      - 'src/Honua.Server/Migrations/**'
-      - 'docs/get-started/compose.executor.yaml'
-      - 'docs/get-started/compose.console.yaml'
-      - 'docs/get-started/quickstart.md'
-      - 'docs/guides/connect/working-with-ai-agents.md'
-      - 'docs/guides/connect/operating-skills.md'
-      - 'tests/integration/test_compose_managed_custody_lifecycle.py'
-      - 'tests/integration/test_compose_release_lifecycle.py'
-      - 'tests/integration/test_compose_manual_rc1_rollback.py'
-      - 'scripts/docker/prepare_lifecycle_prior.py'
-      - 'scripts/docker/test_lifecycle_prior.py'
-      - '.github/workflows/compose-release-lifecycle.yml'
-      - '.github/workflows/nightly-container-build.yml'
-      - 'Dockerfile'
-      - 'docker/runtime/**'
-      - 'docker/Dockerfile.aot'
-      - 'docker/Dockerfile.compose-executor'
-      - 'scripts/docker/*quickstart*.py'
-      - 'scripts/docker/*shipped_images.py'
-      - 'docs/get-started/linux-packages.md'
-      - 'docs/get-started/windows-packages.md'
-      - 'docs/guides/deploy/docker-compose.md'
-      - 'docker/proj-grids/Dockerfile'
-      - 'docker/compose/docker-compose.production.yml'
-      - 'scripts/docker/test_compose_release_lifecycle_polling.py'
-      - 'scripts/docker/*readiness_diagnostics.py'
-      - 'scripts/docker/*compose_contract_migrations.py'
-      - 'scripts/docker/*lifecycle*approval*.py'
-      - 'scripts/docker/lifecycle_identity_provider.py'
-      - 'scripts/docker/test_operating_skills.py'
-      - 'skills/**'
+  schedule:
+    # Nightly full Compose release lifecycle qualification.
+    - cron: '23 4 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
   packages: read
 
 concurrency:
-  group: compose-release-lifecycle-${{ github.event.pull_request.number }}
+  group: compose-release-lifecycle-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   compose-release-lifecycle:
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - name: Prepare runner disk space
         run: |
@@ -86,7 +46,6 @@ jobs:
         with:
           use: false
       - name: Log in to GHCR for build cache
-        if: github.event.pull_request.head.repo.full_name == github.repository
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
