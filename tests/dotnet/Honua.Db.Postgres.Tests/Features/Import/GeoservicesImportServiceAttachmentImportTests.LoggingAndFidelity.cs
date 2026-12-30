@@ -166,7 +166,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
 
     private static GeoservicesImportRequest CreateAutoPublishRequest(string schemaName, string tableName) => new()
     {
-        ServiceUrl = "https://example.com/arcgis/rest/services/Inspections/FeatureServer",
+        ServiceUrl = "https://example.com/geoservices/rest/services/Inspections/FeatureServer",
         LayerId = 0,
         TableName = tableName,
         TargetSchema = schemaName,
