@@ -7,6 +7,15 @@ namespace Honua.Core.Features.Raster.ZarrParser;
 
 public static class CfTimeAxisIndexer
 {
+    private const double Epsilon = 1e-9;
+    private const double MaxIndexTolerance = 1e-5;
+    private const double TickRoundingTolerance = 100d;
+
+    private readonly record struct TimeAxisRange(DateTimeOffset Start, DateTimeOffset End, int LastIndex)
+    {
+        public long TotalTicks => (End - Start).Ticks;
+    }
+
     // An instant more than half a step outside the axis is rejected, and an interval that clamps to nothing is rejected.
     public static bool TryResolveTimeIndexRange(
         DateTimeOffset start,
@@ -42,45 +51,53 @@ public static class CfTimeAxisIndexer
             return ResolveSingleSampleAxis(start, reqStart, reqEnd, out lowInclusive, out highInclusive, out error);
         }
 
-        var stepTicks = (end - start).Ticks / (stepCount - 1);
-        if (stepTicks <= 0)
+        var totalTicks = (end - start).Ticks;
+        if (totalTicks <= 0)
         {
             error = "The coverage time axis is not evenly spaced or has unknown spacing; temporal subsetting is unavailable.";
             return false;
         }
 
-        var step = TimeSpan.FromTicks(stepTicks);
+        var axis = new TimeAxisRange(start, end, lastIndex);
 
         // Instant request: round to the nearest index.
         if (reqStart is { } instantStart && reqEnd is { } instantEnd && instantStart == instantEnd)
         {
-            return ResolveInstant(start, end, lastIndex, step, instantStart, out lowInclusive, out highInclusive, out error);
+            return ResolveInstant(axis, instantStart, out lowInclusive, out highInclusive, out error);
         }
 
-        // Interval request (possibly open-ended on either side). Compute the
-        // unclamped index bounds first so a request that lies entirely outside
-        // the axis is rejected rather than silently clamped to an endpoint.
-        var low = 0;
-        if (reqStart is { } t0)
+        var interval = ResolveInterval(axis, reqStart, reqEnd);
+        lowInclusive = interval.Low;
+        highInclusive = interval.High;
+        error = interval.Error;
+        return interval.Ok;
+    }
+
+    private static (bool Ok, int Low, int High, string? Error) ResolveInterval(
+        TimeAxisRange axis,
+        DateTimeOffset? reqStart,
+        DateTimeOffset? reqEnd)
+    {
+        if (reqStart is { } startBound && reqEnd is { } endBound && startBound > endBound)
         {
-            low = CeilDiv(t0 - start, step);
+            return (false, 0, 0, "The requested datetime interval does not intersect the coverage time axis.");
         }
 
-        var high = lastIndex;
-        if (reqEnd is { } t1)
+        var tolerance = IndexTolerance(axis);
+        var lowBound = reqStart is { } t0
+            ? Math.Ceiling(FractionalIndex(t0 - axis.Start, axis) - tolerance)
+            : 0d;
+        var highBound = reqEnd is { } t1
+            ? Math.Floor(FractionalIndex(t1 - axis.Start, axis) + tolerance)
+            : axis.LastIndex;
+
+        if (!double.IsFinite(lowBound) || !double.IsFinite(highBound)
+            || highBound < 0d || lowBound > axis.LastIndex || highBound < lowBound)
         {
-            high = FloorDiv(t1 - start, step);
+            return (false, 0, 0, "The requested datetime interval does not intersect the coverage time axis.");
         }
 
-        if (high < 0 || low > lastIndex || high < low)
-        {
-            error = "The requested datetime interval does not intersect the coverage time axis.";
-            return false;
-        }
-
-        lowInclusive = Math.Clamp(low, 0, lastIndex);
-        highInclusive = Math.Clamp(high, 0, lastIndex);
-        return true;
+        return (true, ClampToAxisIndex(lowBound, axis.LastIndex), ClampToAxisIndex(highBound, axis.LastIndex), null);
     }
 
     private static bool ResolveSingleSampleAxis(
@@ -108,10 +125,7 @@ public static class CfTimeAxisIndexer
     }
 
     private static bool ResolveInstant(
-        DateTimeOffset start,
-        DateTimeOffset end,
-        int lastIndex,
-        TimeSpan step,
+        TimeAxisRange axis,
         DateTimeOffset instant,
         out int lowInclusive,
         out int highInclusive,
@@ -121,61 +135,32 @@ public static class CfTimeAxisIndexer
         highInclusive = 0;
         error = null;
 
-        var halfStep = TimeSpan.FromTicks(step.Ticks / 2);
-        var tooEarly = instant < start && (start - instant) > halfStep;
-        var tooLate = instant > end && (instant - end) > halfStep;
+        var halfStepTicks = (double)axis.TotalTicks / (2d * axis.LastIndex);
+        var tooEarly = instant < axis.Start && (axis.Start - instant).Ticks > halfStepTicks;
+        var tooLate = instant > axis.End && (instant - axis.End).Ticks > halfStepTicks;
         if (tooEarly || tooLate)
         {
             error = string.Create(
                 CultureInfo.InvariantCulture,
-                $"The requested datetime is outside the coverage time axis [{start:O}, {end:O}].");
+                $"The requested datetime is outside the coverage time axis [{axis.Start:O}, {axis.End:O}].");
             return false;
         }
 
-        var index = RoundDiv(instant - start, step);
-        index = Math.Clamp(index, 0, lastIndex);
+        var index = ClampToAxisIndex(Math.Round(FractionalIndex(instant - axis.Start, axis), MidpointRounding.AwayFromZero), axis.LastIndex);
         lowInclusive = index;
         highInclusive = index;
         return true;
     }
 
-    private static int CeilDiv(TimeSpan offset, TimeSpan step)
+    private static double FractionalIndex(TimeSpan offset, TimeAxisRange axis)
+        => ((double)offset.Ticks * axis.LastIndex) / axis.TotalTicks;
+
+    private static double IndexTolerance(TimeAxisRange axis)
     {
-        var ticks = offset.Ticks;
-        var stepTicks = step.Ticks;
-        if (ticks <= 0)
-        {
-            // Floor division toward negative infinity keeps below-axis requests at/under index 0.
-            return (int)Math.Clamp(FloorDivTicks(ticks, stepTicks), int.MinValue, int.MaxValue);
-        }
-        return (int)Math.Min(int.MaxValue, ((ticks - 1) / stepTicks) + 1);
+        var stepTicks = (double)axis.TotalTicks / axis.LastIndex;
+        return Math.Max(Epsilon, Math.Min(MaxIndexTolerance, TickRoundingTolerance / stepTicks));
     }
 
-    private static int FloorDiv(TimeSpan offset, TimeSpan step)
-    {
-        var value = FloorDivTicks(offset.Ticks, step.Ticks);
-        return (int)Math.Clamp(value, int.MinValue, int.MaxValue);
-    }
-
-    private static int RoundDiv(TimeSpan offset, TimeSpan step)
-    {
-        var ticks = offset.Ticks;
-        var stepTicks = step.Ticks;
-        // Round half away from zero on the positive side; below-axis instants floor to 0 via clamp.
-        if (ticks <= 0)
-        {
-            return (int)Math.Clamp(FloorDivTicks(ticks + (stepTicks / 2), stepTicks), int.MinValue, int.MaxValue);
-        }
-        return (int)Math.Min(int.MaxValue, (ticks + (stepTicks / 2)) / stepTicks);
-    }
-
-    private static long FloorDivTicks(long value, long divisor)
-    {
-        var quotient = value / divisor;
-        if ((value % divisor != 0) && ((value < 0) != (divisor < 0)))
-        {
-            quotient--;
-        }
-        return quotient;
-    }
+    private static int ClampToAxisIndex(double value, int lastIndex)
+        => double.IsNaN(value) || value <= 0d ? 0 : value >= lastIndex ? lastIndex : (int)value;
 }

@@ -282,10 +282,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
     }
 
     private static int? ResolveRestStorageLayerId(MetadataV2ServiceLayerTriple triple)
-        => triple.StorageLayerId
-            ?? (triple.Snapshot is not null
-                ? triple.Snapshot.ResolveStorageLayerId(triple.Publication, triple.Resource)
-                : null);
+        => triple.Snapshot?.ResolveIndexedStorageLayerId(triple.Publication, triple.Resource);
 
     private static async Task<(int LayerId, MetadataV2Object? Resource, MetadataV2Layer? Publication, IResult? Error)> ValidateOgcResourceAsync(
         HttpContext context, string collectionId, CancellationToken cancellationToken)
@@ -301,7 +298,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
         }
 
         var storageLayerId = layerValidation.Snapshot is not null && layerValidation.Publication is not null
-            ? layerValidation.Snapshot.ResolveStorageLayerId(layerValidation.Publication, layerValidation.Resource)
+            ? layerValidation.Snapshot.ResolveIndexedStorageLayerId(layerValidation.Publication, layerValidation.Resource)
             : null;
         if (!storageLayerId.HasValue)
         {
