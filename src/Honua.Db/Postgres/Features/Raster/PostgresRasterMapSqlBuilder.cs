@@ -391,6 +391,9 @@ internal static class PostgresRasterMapSqlBuilder
             parameters.Add(($"@gdalOpt{g}", gdalOptions[g]));
         }
 
-        return $"ARRAY[{string.Join(", ", gdalOptions.Select((_, i) => $"@gdalOpt{i}"))}]";
+        var arrayExpr = $"ARRAY[{string.Join(", ", gdalOptions.Select((_, i) => $"@gdalOpt{i}"))}]";
+        return gdalOptions.Contains("COMPRESS=JPEG", StringComparer.Ordinal)
+            ? PostgresRasterStore.GuardJpegTiffOptions(arrayExpr)
+            : arrayExpr;
     }
 }

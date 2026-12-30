@@ -35,6 +35,16 @@ public sealed class PostgresRasterMapRendererOptionsTests
         options.Should().Equal("COMPRESS=JPEG", "JPEG_QUALITY=10");
     }
 
+    [Fact]
+    public void BuildRenderSql_GtiffWithQuality_GuardsJpegCompressionToEightBitBands()
+    {
+        var tables = new MapRenderTables("raster_data", new RasterBlockSql(null));
+        var sql = PostgresRasterMapRenderer.BuildRenderSql(tables, [1], CreateRequest(RasterFormat.TIFF, 80));
+
+        sql.CommandText.Should().Contain("ST_BandPixelType(rast, n) <> '8BUI'");
+        sql.CommandText.Should().Contain("NULL::text[]");
+    }
+
     private static MapRenderRequest CreateRequest(RasterFormat format, int quality)
         => new()
         {
