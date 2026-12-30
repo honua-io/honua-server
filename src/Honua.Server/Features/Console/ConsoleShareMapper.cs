@@ -23,14 +23,23 @@ internal static class ConsoleShareMapper
 
     public static ConsoleShareAccessTier CapToVisibility(ConsoleShareAccessTier tier, ConsoleVisibility visibility)
     {
-        if (visibility == ConsoleVisibility.Public || tier != ConsoleShareAccessTier.PublicIndexed)
+        if (tier == ConsoleShareAccessTier.PublicIndexed)
         {
-            return tier;
+            return visibility switch
+            {
+                ConsoleVisibility.Public => ConsoleShareAccessTier.PublicIndexed,
+                ConsoleVisibility.Organization => ConsoleShareAccessTier.Organization,
+                _ => ConsoleShareAccessTier.Private,
+            };
         }
 
-        return visibility == ConsoleVisibility.Organization
-            ? ConsoleShareAccessTier.Organization
-            : ConsoleShareAccessTier.Private;
+        if (tier == ConsoleShareAccessTier.Organization
+            && visibility is ConsoleVisibility.Personal or ConsoleVisibility.Team)
+        {
+            return ConsoleShareAccessTier.Private;
+        }
+
+        return tier;
     }
 
     // The caller must already pass redacted tokens with effective expiry applied.
@@ -44,7 +53,7 @@ internal static class ConsoleShareMapper
         var publicLinkTierEnabled = effectiveTier is ConsoleShareAccessTier.PublicLink or ConsoleShareAccessTier.PublicIndexed;
         var publicLinkEnabled = publicLinkTierEnabled && publicLinkTokens.Any(token => !token.IsExpired);
 
-        var embedEnabled = state?.EmbedEnabled ?? false;
+        var embedEnabled = (state?.EmbedEnabled ?? false) && effectiveTier != ConsoleShareAccessTier.Private;
         var openDataEligible = IsDistributableType(item.ItemType)
             && effectiveTier == ConsoleShareAccessTier.PublicIndexed;
         var anonymousEligible = effectiveTier == ConsoleShareAccessTier.PublicIndexed

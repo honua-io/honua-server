@@ -171,6 +171,73 @@ public sealed class PostgresAuthenticationFailureLedgerTests(DatabaseFixtureAdap
     }
 
     [IntegrationTest]
+    public async Task RecordFailureAsync_TableExceedsLoweredMaxTrackedSourcesWithExpiredRows_EvictsExpiredAndAdmitsNewSource()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var options = Policy(threshold: 1);
+        options.Value.MaxTrackedSources = 5;
+        var ledger = harness.CreateAuthenticationFailureLedger(options);
+        var table = harness.Table("authentication_failure_windows");
+        var policy = new AuthenticationFailurePolicy(1, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
+
+        var initialSources = new[] { "203.0.113.10", "203.0.113.11", "203.0.113.12", "203.0.113.13", "203.0.113.14" };
+        foreach (var ip in initialSources)
+        {
+            (await ledger.RecordFailureAsync(Failure(SharedAuthenticationFailures.Digest(ip), policy), CancellationToken.None))
+                .Should().NotBeNull();
+        }
+
+        // Lower MaxTrackedSources below current row count and expire 4 of the 5 rows.
+        options.Value.MaxTrackedSources = 2;
+        var keepActiveHex = Convert.ToHexStringLower(SharedAuthenticationFailures.Digest(initialSources[0]));
+        await harness.ExecuteAsync(
+            $"UPDATE {table} SET expires_at = now() - interval '1 minute', refused_until = now() - interval '1 minute' " +
+            $"WHERE encode(source_digest, 'hex') <> '{keepActiveHex}'");
+
+        var newAttacker = Failure(SharedAuthenticationFailures.Digest("203.0.113.99"), policy);
+        var admitted = await ledger.RecordFailureAsync(newAttacker, CancellationToken.None);
+
+        admitted.Should().NotBeNull("lowering MaxTrackedSources must evict excess expired rows instead of permanently dropping new attackers");
+        (await harness.ScalarAsync<long>($"SELECT count(*) FROM {table}")).Should().Be(2);
+        var refusals = await ledger.ReadRefusalsAsync(CancellationToken.None);
+        refusals.Should().HaveCount(2)
+            .And.Contain(item => item.Key.SequenceEqual(newAttacker.SourceDigest));
+    }
+
+    [IntegrationTest]
+    public async Task RecordFailureAsync_TableExceedsLoweredMaxTrackedSourcesWithExcessActiveRows_TrimsExpiredWithoutExceedingLimit()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var options = Policy(threshold: 1);
+        options.Value.MaxTrackedSources = 4;
+        var ledger = harness.CreateAuthenticationFailureLedger(options);
+        var table = harness.Table("authentication_failure_windows");
+        var policy = new AuthenticationFailurePolicy(1, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
+
+        var initialSources = new[] { "203.0.113.20", "203.0.113.21", "203.0.113.22", "203.0.113.23" };
+        foreach (var ip in initialSources)
+        {
+            (await ledger.RecordFailureAsync(Failure(SharedAuthenticationFailures.Digest(ip), policy), CancellationToken.None))
+                .Should().NotBeNull();
+        }
+
+        options.Value.MaxTrackedSources = 2;
+        var expiredHex = Convert.ToHexStringLower(SharedAuthenticationFailures.Digest(initialSources[3]));
+        await harness.ExecuteAsync(
+            $"UPDATE {table} SET expires_at = now() - interval '1 minute', refused_until = now() - interval '1 minute' " +
+            $"WHERE encode(source_digest, 'hex') = '{expiredHex}'");
+
+        var attacker = Failure(SharedAuthenticationFailures.Digest("203.0.113.88"), policy);
+        (await ledger.RecordFailureAsync(attacker, CancellationToken.None)).Should().BeNull(
+            "3 active rows still exceed lowered MaxTrackedSources=2");
+        (await harness.ScalarAsync<long>($"SELECT count(*) FROM {table}")).Should().Be(3);
+
+        await harness.ExecuteAsync($"UPDATE {table} SET expires_at = now() - interval '1 minute', refused_until = now() - interval '1 minute'");
+        (await ledger.RecordFailureAsync(attacker, CancellationToken.None)).Should().NotBeNull();
+        (await harness.ScalarAsync<long>($"SELECT count(*) FROM {table}")).Should().Be(2);
+    }
+
+    [IntegrationTest]
     public async Task RecordFailureAsync_ExistingCountingWindowIsActive_PreservesItsExpiry()
     {
         await using var harness = await CreateHarnessAsync();
