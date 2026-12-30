@@ -4685,7 +4685,7 @@ public sealed partial class FeatureServerEndpointTests
     {
         await UseIsolatedApplicationAsync();
         var name = $"datum-add-{Guid.NewGuid():N}";
-        var payload = $$"""{"features":[{"attributes":{"name":"{{name}}"}}],"datumTransformation":{{rawDatumTransformation}},"f":"json"}""";
+        var payload = $$$"""{"features":[{"attributes":{"name":"{{{name}}}"}}],"datumTransformation":{{{rawDatumTransformation}}},"f":"json"}""";
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         var response = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/addFeatures", content);
 
@@ -4702,22 +4702,22 @@ public sealed partial class FeatureServerEndpointTests
     {
         await UseIsolatedApplicationAsync();
         var rejectName = $"datum-reject-{Guid.NewGuid():N}";
-        using (var bad = new StringContent($$"""{"features":[{"attributes":{"name":"{{rejectName}}"}}],"datumTransformation":1241,"f":"json"}""", Encoding.UTF8, "application/json"))
+        using (var bad = new StringContent($$$"""{"features":[{"attributes":{"name":"{{{rejectName}}}"}}],"datumTransformation":1241,"f":"json"}""", Encoding.UTF8, "application/json"))
         {
             var rejected = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/addFeatures", bad);
             await rejected.AssertGeoServicesErrorAsync(400);
             (await rejected.Content.ReadAsStringAsync()).Should().Contain("datumTransformation is not supported");
         }
 
-        using var applyContent = new StringContent($$"""{"adds":[{"attributes":{"name":"datum-apply-{{Guid.NewGuid():N}}"}}],"datumTransformation":[],"f":"json"}""", Encoding.UTF8, "application/json");
+        using var applyContent = new StringContent($$$"""{"adds":[{"attributes":{"name":"datum-apply-{{{Guid.NewGuid():N}}}"}}],"datumTransformation":[],"f":"json"}""", Encoding.UTF8, "application/json");
         var applyResponse = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/applyEdits", applyContent);
         applyResponse.Be200Ok();
         var objectId = JsonSerializer.Deserialize(await applyResponse.Content.ReadAsStringAsync(), FeatureServerJsonContext.Default.ApplyEditsResponse)!.AddResults![0].ObjectId!.Value;
 
-        using var updateContent = new StringContent($$"""{"features":[{"attributes":{"objectid":{{objectId}},"name":"datum-upd-{{Guid.NewGuid():N}}"}}],"datumTransformation":[],"f":"json"}""", Encoding.UTF8, "application/json");
+        using var updateContent = new StringContent($$$"""{"features":[{"attributes":{"objectid":{{{objectId}}},"name":"datum-upd-{{{Guid.NewGuid():N}}}"}}],"datumTransformation":[],"f":"json"}""", Encoding.UTF8, "application/json");
         (await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/updateFeatures", updateContent)).Be200Ok();
 
-        using var deleteContent = new StringContent($$"""{"objectIds":[{{objectId}}],"datumTransformation":"","f":"json"}""", Encoding.UTF8, "application/json");
+        using var deleteContent = new StringContent($$$"""{"objectIds":[{{{objectId}}}],"datumTransformation":"","f":"json"}""", Encoding.UTF8, "application/json");
         var deleteResponse = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/deleteFeatures", deleteContent);
         deleteResponse.Be200Ok();
         JsonSerializer.Deserialize(await deleteResponse.Content.ReadAsStringAsync(), FeatureServerJsonContext.Default.ApplyEditsResponse)!.DeleteResults.Should().ContainSingle(item => item.Success && item.ObjectId == objectId);
