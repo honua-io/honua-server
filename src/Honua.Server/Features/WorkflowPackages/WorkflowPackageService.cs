@@ -1003,7 +1003,7 @@ internal sealed partial class WorkflowPackageService(
         WorkflowPackageGraphCompiler.ValidateScheduledCatalogBindings(steps, version.PackageHash);
 
         var now = clock.GetUtcNow();
-        var definition = new WorkflowDefinition
+        var workflowDefinition = new WorkflowDefinition
         {
             WorkflowId = workflowDefinitionId,
             Name = packageName,
@@ -1021,8 +1021,8 @@ internal sealed partial class WorkflowPackageService(
             Metadata = BuildProvenance(version, workflowDefinitionId, WorkflowPublicationTarget.Schedule, processId: null)
         };
 
-        ValidateCompiledDefinition(definition, version.PackageHash);
-        return definition;
+        ValidateCompiledDefinition(workflowDefinition, version.PackageHash);
+        return workflowDefinition;
     }
 
     private static void ValidateCompiledDefinition(WorkflowDefinition definition, string packageHash)
