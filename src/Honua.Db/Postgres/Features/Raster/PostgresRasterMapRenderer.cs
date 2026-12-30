@@ -215,24 +215,29 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
                 }
             }
 
-            if (stats.Count == 0)
-            {
-                return MapDisplayStretch.Unknown;
-            }
-
-            var bounds = DefaultDisplayStretch.Resolve(
-                stats.Count > DefaultDisplayStretch.ColorBands ? stats[..DefaultDisplayStretch.ColorBands] : stats);
-            if (bounds is { Count: > 0 })
-            {
-                return MapDisplayStretch.Stretched(bounds);
-            }
-
-            return hasRasterWithoutStatistics ? MapDisplayStretch.Unknown : MapDisplayStretch.ByteRange;
+            return ResolveDisplayStretch(stats, hasRasterWithoutStatistics);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
         {
             return MapDisplayStretch.Unknown;
         }
+    }
+
+    private static MapDisplayStretch ResolveDisplayStretch(List<RasterStatistics> stats, bool hasRasterWithoutStatistics)
+    {
+        if (stats.Count == 0)
+        {
+            return MapDisplayStretch.Unknown;
+        }
+
+        var bounds = DefaultDisplayStretch.Resolve(
+            stats.Count > DefaultDisplayStretch.ColorBands ? stats[..DefaultDisplayStretch.ColorBands] : stats);
+        if (bounds is { Count: > 0 })
+        {
+            return MapDisplayStretch.Stretched(bounds);
+        }
+
+        return hasRasterWithoutStatistics ? MapDisplayStretch.Unknown : MapDisplayStretch.ByteRange;
     }
 
     private static bool IsRasterStorageUnavailable(PostgresException exception)
