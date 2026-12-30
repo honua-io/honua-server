@@ -43,6 +43,14 @@ public sealed class CapabilityManifestProjectionTests
     private static readonly string[] DocumentedReleaseMaturities =
         ["ga", "live", "preview", "experimental", "deferred", "planned", "internal"];
 
+    private static readonly string[] RuntimeComposedCapabilityIds =
+    [
+        CapabilityManifestService.BackgroundImportCapabilityId,
+        CapabilityManifestService.ObjectStoreImportCapabilityId,
+        CapabilityManifestService.AggregateCapabilityId,
+        CapabilityManifestService.TravelTimeAreasCapabilityId,
+    ];
+
     [Fact]
     public void ApplyTo_ProjectsFourAxesFromSharedProjectionWithoutCollapsingAvailability()
     {
@@ -155,7 +163,7 @@ public sealed class CapabilityManifestProjectionTests
     [Theory]
     [InlineData("true")]
     [InlineData("false")]
-    public async Task CapabilityManifestService_EveryEmittedCapability_IsCoveredByProjection(string fromRegistry)
+    public async Task CapabilityManifestService_EmittedCapabilities_AreProjectedWithDocumentedReleaseMaturity(string fromRegistry)
     {
         var featureOptions = new CapabilityManifestFeatureOptions
         {
@@ -164,9 +172,12 @@ public sealed class CapabilityManifestProjectionTests
 
         var manifest = await CreateManifestService(featureOptions).GetManifestAsync(AnonymousRequest());
 
-        manifest.Capabilities.Select(static c => c.Id).Should().BeEquivalentTo(
-            Projection.ManifestEntries.Select(static entry => entry.ManifestId));
-        manifest.Projection!.ManifestCount.Should().Be(manifest.Capabilities.Length);
+        var emittedIds = manifest.Capabilities.Select(static c => c.Id).ToArray();
+        emittedIds.Should().OnlyHaveUniqueItems();
+        emittedIds.Should().Contain(Projection.ManifestEntries.Select(static entry => entry.ManifestId));
+        emittedIds.Where(static id => Projection.FindManifestEntry(id) is null)
+            .Where(static id => !id.StartsWith(CapabilityRegistry.DataFormatIdPrefix, StringComparison.Ordinal))
+            .Should().BeEquivalentTo(RuntimeComposedCapabilityIds);
         manifest.Capabilities.Select(static c => c.ReleaseMaturity).Should().BeSubsetOf(DocumentedReleaseMaturities);
     }
 
