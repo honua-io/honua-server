@@ -187,6 +187,30 @@ internal static partial class WmsRequestHandlers
         return dict;
     }
 
+    private readonly record struct WmsTemporalRangeRequest
+    {
+        public required HttpContext Context { get; init; }
+        public required WmsLayer Layer { get; init; }
+        public required IFeatureReader FeatureReader { get; init; }
+    }
+
+    private static async Task<MetadataV2TemporalRange?> ResolveTemporalRangeAsync(
+        WmsTemporalRangeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var layerReader = await ResolveLayerReaderAsync(
+            request.Context,
+            request.Layer,
+            request.FeatureReader,
+            cancellationToken).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.Push(request.Layer.Publication);
+        return await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
+            request.Layer.Resource,
+            request.Layer.StorageLayerId,
+            layerReader,
+            cancellationToken).ConfigureAwait(false);
+    }
+
     private static async Task<MetadataV2TemporalRange?> ResolveTemporalRangeSafeAsync(
         HttpContext context,
         WmsLayer layer,
@@ -196,13 +220,13 @@ internal static partial class WmsRequestHandlers
     {
         try
         {
-            var layerReader = await ResolveLayerReaderAsync(context, layer, featureReader, cancellationToken)
-                .ConfigureAwait(false);
-            using var layerScope = LayerDefinitionFilterScope.Push(layer.Publication);
-            return await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
-                layer.Resource,
-                layer.StorageLayerId,
-                layerReader,
+            return await ResolveTemporalRangeAsync(
+                new WmsTemporalRangeRequest
+                {
+                    Context = context,
+                    Layer = layer,
+                    FeatureReader = featureReader,
+                },
                 cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)

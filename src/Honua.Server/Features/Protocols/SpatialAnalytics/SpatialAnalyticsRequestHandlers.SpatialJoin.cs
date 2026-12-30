@@ -161,7 +161,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
         }
 
         var joinStorageLayerId = joinLayerValidation.Snapshot is not null && joinLayerValidation.Publication is not null
-            ? joinLayerValidation.Snapshot.ResolveStorageLayerId(joinLayerValidation.Publication, joinLayerValidation.Resource)
+            ? joinLayerValidation.Snapshot.ResolveIndexedStorageLayerId(joinLayerValidation.Publication, joinLayerValidation.Resource)
             : null;
         if (!joinStorageLayerId.HasValue)
         {

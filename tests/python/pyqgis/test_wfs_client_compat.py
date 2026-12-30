@@ -233,14 +233,7 @@ class TestWfsClientCompat:
         features = list(layer.getFeatures(request))
         count = len(features)
 
-        if count == EXPECTED_ACTIVE_COUNT:
-            wfs_evidence.record(
-                "CERT-QFLT-01", "pass",
-                measured_count=count,
-                notes=f"Attribute filter active=true returned {count} features.",
-            )
-        elif count == EXPECTED_TOTAL_FEATURES:
-            # Provider did not push down; client-side filtering may not apply
+        if count == EXPECTED_TOTAL_FEATURES:
             wfs_evidence.record(
                 "CERT-QFLT-01", "skip",
                 measured_count=count,
@@ -249,12 +242,20 @@ class TestWfsClientCompat:
                     "supported by this QGIS/WFS provider version."
                 ),
             )
-        else:
-            wfs_evidence.record(
-                "CERT-QFLT-01", "pass",
-                measured_count=count,
-                notes=f"Attribute filter returned {count} features (subset of {EXPECTED_TOTAL_FEATURES}).",
+            pytest.skip(
+                f"WFS attribute filter returned full set ({count} features) — "
+                f"filter push-down not confirmed for this provider version."
             )
+
+        assert count == EXPECTED_ACTIVE_COUNT, (
+            f"Expected {EXPECTED_ACTIVE_COUNT} active features, got {count}"
+        )
+
+        wfs_evidence.record(
+            "CERT-QFLT-01", "pass",
+            measured_count=count,
+            notes=f"Attribute filter active=true returned {count} features.",
+        )
 
     # ------------------------------------------------------------------
     # CERT-QFLT-02: spatial bbox filter
