@@ -1504,7 +1504,7 @@ ext_aut_03 <- function(ctx) {
   expected <- resolve_layer(ctx)
   case_verdict(
     expected %in% names,
-    sprintf(paste0("GDAL_HTTP_HEADERS carried '%s: <admin key>' through sf::st_layers() on the %s DSN: ",
+    sprintf(paste0("GDAL_HTTP_HEADERS was set to '%s: <admin key>' for sf::st_layers() on the %s DSN: ",
                    "%d layer(s) listed and the certification target '%s' is %s. Confirms setting ",
                    "GDAL_HTTP_HEADERS does not break anonymous layer discovery through sf/GDAL; ",
                    "credential enforcement is covered by NB-RSF-AUT-01 and NB-RSF-AUT-02."),
@@ -2148,6 +2148,6 @@ main <- function() {
   invisible(written)
 }
 
-if (!interactive()) {
+if (!interactive() && sys.nframe() == 0L) {
   main()
 }

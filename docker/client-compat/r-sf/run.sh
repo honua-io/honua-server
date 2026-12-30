@@ -37,6 +37,7 @@ export HONUA_R_CERT_DIR=/workspace/docker/client-compat/r-sf/certification
 # including when cases fail; its exit status is returned after the listing.
 status=0
 Rscript /workspace/docker/client-compat/r-sf/certification/run_sf_lane.R || status=$?
+Rscript /workspace/docker/client-compat/r-sf/certification/test_admin_credentials.R || status=1
 
 echo "R sf/ows4R lane complete (exit ${status}); output written to /output."
 ls -1 /output

@@ -26,7 +26,6 @@ from pathlib import Path
 from typing import Generator
 from urllib.request import urlopen
 
-import httpx
 import pytest
 from _pytest.reports import TestReport
 
@@ -609,7 +608,8 @@ def render_layer_headless(layer, width: int = 256, height: int = 256) -> bytes:
     project = QgsProject.instance()
     project.addMapLayer(layer, False)
     try:
-        # Project extent into EPSG:3857 so setExtent matches the Web Mercator canvas.
+        # setExtent does not reproject: an untransformed lon/lat extent would collapse to a
+        # tiny strip and the features would render outside the view.
         target_crs = QgsCoordinateReferenceSystem("EPSG:3857")
         extent_xform = QgsCoordinateTransform(layer.crs(), target_crs, project)
         extent_in_target = extent_xform.transformBoundingBox(layer.extent())
