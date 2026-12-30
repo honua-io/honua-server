@@ -777,7 +777,8 @@ internal static class DataEnrichmentRequestHandlers
             return true;
         }
 
-        return visibleResource.FindVisibleSchemaField(fieldName) is not null;
+        return visibleResource.SchemaFields.Count == 0
+            || visibleResource.FindVisibleSchemaField(fieldName) is not null;
     }
 
     private sealed record EnrichmentFieldSelection

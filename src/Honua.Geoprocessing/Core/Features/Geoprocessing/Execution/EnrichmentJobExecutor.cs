@@ -8,10 +8,13 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.EnrichmentCatalog.Abstractions;
 using Honua.Core.Features.EnrichmentCatalog.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.SpatialAnalytics.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -185,6 +188,9 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         try
         {
             plan = BuildPlan(inputs, dataset);
+            plan = await ValidateRequestedFieldsAsync(
+                    services, new FieldValidationTarget(dataset.LayerId, plan), cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (TransformInputException ex)
         {
@@ -500,11 +506,10 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
     // 'predicate', which falls back to the dataset default.
     private static EnrichmentPlan BuildPlan(StepInputReader inputs, EnrichmentDatasetDefinition dataset)
     {
-        var carryFields = StatisticsSupport.ParseFieldList(inputs.GetOrDefault("outputFields", string.Empty));
-        if (carryFields.Count == 0)
-        {
-            carryFields = [.. dataset.Attributes];
-        }
+        var requestedOutputFields = StatisticsSupport.ParseFieldList(inputs.GetOrDefault("outputFields", string.Empty));
+        var carryFields = requestedOutputFields.Count > 0
+            ? requestedOutputFields
+            : [.. dataset.Attributes];
 
         var stats = StatisticsSupport.ParseStatistics(inputs.GetOrDefault("aggregates", string.Empty));
 
@@ -583,7 +588,67 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
             SpatialJoinSupport.DefaultMaxCarriedMatchValues);
 
         return new EnrichmentPlan(
-            methodName, nearest, predicate, distance, carryFields, stats, maxInputFeatures, maxCarriedMatchValues);
+            methodName, nearest, predicate, distance, requestedOutputFields, carryFields, stats, maxInputFeatures, maxCarriedMatchValues);
+    }
+
+    private readonly record struct FieldValidationTarget(int DatasetLayerId, EnrichmentPlan Plan);
+
+    private static async Task<EnrichmentPlan> ValidateRequestedFieldsAsync(
+        IServiceProvider services,
+        FieldValidationTarget target,
+        CancellationToken cancellationToken)
+    {
+        var metadata = services.GetService<IMetadataV2GraphProvider>();
+        var snapshot = metadata is null ? null : await metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        if (snapshot is null
+            || !snapshot.Index.ResourcesByStorageLayerId.TryGetValue(target.DatasetLayerId, out var resource)
+            || resource.SchemaFields.Count == 0)
+        {
+            return target.Plan;
+        }
+
+        EnsureAllowedDatasetFields(resource, "outputFields", target.Plan.RequestedOutputFields);
+        EnsureAllowedDatasetFields(resource, "aggregates", target.Plan.Stats.Select(static stat => stat.Field));
+
+        if (target.Plan.RequestedOutputFields.Count > 0)
+        {
+            return target.Plan;
+        }
+
+        var filteredDefaults = target.Plan.CarryFields
+            .Where(field => IsAllowedDatasetField(resource, field))
+            .ToList();
+        return target.Plan with { CarryFields = filteredDefaults };
+    }
+
+    private static void EnsureAllowedDatasetFields(
+        MetadataV2Object resource,
+        string parameterName,
+        IEnumerable<string> fields)
+    {
+        foreach (var field in fields)
+        {
+            if (!IsAllowedDatasetField(resource, field))
+            {
+                throw new TransformInputException($"Unknown field '{field}' in '{parameterName}'.");
+            }
+        }
+    }
+
+    private static bool IsAllowedDatasetField(MetadataV2Object resource, string fieldName)
+    {
+        if (string.IsNullOrWhiteSpace(fieldName) || resource.IsHiddenSchemaField(fieldName))
+        {
+            return false;
+        }
+
+        if (string.Equals(fieldName, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fieldName, resource.FindPrimaryIdField()?.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return resource.FindVisibleSchemaField(fieldName) is not null;
     }
 
     private static void EnsureNoAggregateCollisions(
@@ -776,6 +841,7 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         bool Nearest,
         SpatialJoinPredicate Predicate,
         double Distance,
+        IReadOnlyList<string> RequestedOutputFields,
         IReadOnlyList<string> CarryFields,
         IReadOnlyList<StatisticsSupport.StatSpec> Stats,
         int MaxInputFeatures,
