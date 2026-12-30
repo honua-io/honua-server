@@ -358,6 +358,112 @@ public sealed class AwsLambdaGitOpsDeployBackendTests
         string.IsNullOrEmpty(client.Config.ServiceURL).Should().BeTrue();
     }
 
+    [UnitTest]
+    public async Task StartAsync_ProgressiveCanaryRampWithStaticLambdaWeight_HonorsCurrentStepWeight()
+    {
+        var aliasClient = new StubAwsLambdaAliasClient
+        {
+            CurrentState = new AwsLambdaAliasState
+            {
+                AliasName = "live",
+                AliasArn = "arn:aws:lambda:us-east-1:123456789012:function:honua:live",
+                FunctionVersion = "41"
+            }
+        };
+        var backend = new AwsLambdaGitOpsDeployBackend(aliasClient, NullLogger<AwsLambdaGitOpsDeployBackend>.Instance);
+
+        var submission = await backend.StartAsync(CreateProgressiveRampOperation(currentStepIndex: 1));
+
+        submission.Status.Should().Be(WorkflowOperationStatus.Submitted);
+        aliasClient.LastUpdatedVersion.Should().Be("41");
+        aliasClient.LastAdditionalVersionWeights.Should().Contain(new KeyValuePair<string, double>("42", 0.25d));
+        submission.Message.Should().Contain("25%");
+    }
+
+    [UnitTest]
+    public async Task StartAsync_ProgressiveCanaryRampFinalStepWithStaticLambdaWeight_RoutesAllTrafficToDesiredVersion()
+    {
+        var aliasClient = new StubAwsLambdaAliasClient
+        {
+            CurrentState = new AwsLambdaAliasState
+            {
+                AliasName = "live",
+                AliasArn = "arn:aws:lambda:us-east-1:123456789012:function:honua:live",
+                FunctionVersion = "41",
+                AdditionalVersionWeights = new Dictionary<string, double>(StringComparer.Ordinal)
+                {
+                    ["42"] = 0.50d
+                }
+            }
+        };
+        var backend = new AwsLambdaGitOpsDeployBackend(aliasClient, NullLogger<AwsLambdaGitOpsDeployBackend>.Instance);
+
+        var submission = await backend.StartAsync(CreateProgressiveRampOperation(currentStepIndex: 3));
+
+        submission.Status.Should().Be(WorkflowOperationStatus.Submitted);
+        aliasClient.LastUpdatedVersion.Should().Be("42");
+        aliasClient.LastAdditionalVersionWeights.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task ObserveAsync_ProgressiveCanaryRampWithStaticLambdaWeight_RecommendsPromotionAtCurrentStepWeight()
+    {
+        var aliasClient = new StubAwsLambdaAliasClient
+        {
+            CurrentState = new AwsLambdaAliasState
+            {
+                AliasName = "live",
+                AliasArn = "arn:aws:lambda:us-east-1:123456789012:function:honua:live",
+                FunctionVersion = "41",
+                AdditionalVersionWeights = new Dictionary<string, double>(StringComparer.Ordinal)
+                {
+                    ["42"] = 0.25d
+                }
+            }
+        };
+        var backend = new AwsLambdaGitOpsDeployBackend(aliasClient, NullLogger<AwsLambdaGitOpsDeployBackend>.Instance);
+
+        var observation = await backend.ObserveAsync(
+            CreateProgressiveRampOperation(currentStepIndex: 1, status: WorkflowOperationStatus.Reconciling));
+
+        observation.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        observation.PromotionRecommended.Should().BeTrue();
+        observation.Message.Should().Contain("25%");
+    }
+
+    private static WorkflowOperationRecord CreateProgressiveRampOperation(
+        int currentStepIndex,
+        WorkflowOperationStatus status = WorkflowOperationStatus.Submitted)
+    {
+        var stepWeights = new[] { 5, 25, 50, 100 };
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["lambda.alias_name"] = "live",
+            ["target.resource_id"] = "arn:aws:lambda:us-east-1:123456789012:function:honua-prod-lambda",
+            ["telemetry.connection"] = "prod-prom",
+            ["lambda.canary_weight_percentage"] = "10",
+            ["aws.lambda.canary_weight_percentage"] = "10",
+            ["deployment.canary_weight_percentage"] = stepWeights[currentStepIndex].ToString(System.Globalization.CultureInfo.InvariantCulture)
+        };
+        var operation = CreateOperation(
+            desiredRevision: "42",
+            currentRevision: "41",
+            status: status,
+            parameters: parameters);
+        return operation with
+        {
+            Deploy = operation.Deploy! with
+            {
+                CanaryRamp = new CanaryRampSpec
+                {
+                    StepWeights = stepWeights,
+                    CurrentStepIndex = currentStepIndex,
+                    StepBakeDuration = TimeSpan.FromMinutes(3)
+                }
+            }
+        };
+    }
+
     private static DeployOperationSpec CreateSpec(
         string desiredRevision,
         IReadOnlyDictionary<string, string>? parameters = null)
