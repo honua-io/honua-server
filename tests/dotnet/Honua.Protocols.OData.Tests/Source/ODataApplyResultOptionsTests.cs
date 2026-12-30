@@ -1,9 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -169,6 +172,60 @@ public sealed class ODataApplyResultOptionsTests : IClassFixture<ODataProHost>
         var row = document.RootElement.GetProperty("value").EnumerateArray().Should().ContainSingle().Subject;
         row.GetProperty("n").GetInt64().Should().Be(expectedCount);
         row.GetProperty("total").GetDouble().Should().Be(expectedTotal);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
+    [Endpoint("GET /odata/Layers({layerId})/Features")]
+    public async Task Apply_FilterOverDecimalGroupKeyAndMinMax_ReturnsMatchingGroups()
+    {
+        await using var fixture = await ODataProHost.StartPrivateAsync();
+        await SeedDecimalPriceRowsAsync(fixture);
+
+        var eqRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((price))&$filter=price eq 12.5");
+        var quotedEqRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((price))&$filter=price eq '12.50'");
+        var gtRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((price))&$filter=price gt 10&$orderby=price");
+        var quotedGtRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((price))&$filter=price gt '10'&$orderby=price");
+        var ltRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((price))&$filter=price lt 12.5");
+        var minEqRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((state),aggregate(price with min as minPrice,price with max as maxPrice,name with countdistinct as distinctNames))&$filter=minPrice eq 12.5");
+        var maxGtRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((state),aggregate(price with min as minPrice,price with max as maxPrice,name with countdistinct as distinctNames))&$filter=maxPrice gt 15");
+        var minLtRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((state),aggregate(price with min as minPrice,price with max as maxPrice,name with countdistinct as distinctNames))&$filter=minPrice lt 10");
+
+        eqRows.Select(PriceOf).Should().Equal(12.5m);
+        quotedEqRows.Select(PriceOf).Should().Equal(12.5m);
+        gtRows.Select(PriceOf).Should().Equal(12.5m, 20.0m);
+        quotedGtRows.Select(PriceOf).Should().Equal(12.5m, 20.0m);
+        ltRows.Select(PriceOf).Should().Equal(8.25m);
+        minEqRows.Select(StateOf).Should().Equal("DecB");
+        maxGtRows.Select(StateOf).Should().Equal("DecC");
+        minLtRows.Select(StateOf).Should().Equal("DecA");
+    }
+
+    private static async Task SeedDecimalPriceRowsAsync(WebAppFixture fixture)
+    {
+        fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field { Name = "price", Type = MetadataV2FieldType.Decimal, Nullable = true });
+        foreach (var (name, state, price) in new[] { ("Price A", "DecA", "8.25"), ("Price B", "DecB", "12.50"), ("Price C", "DecC", "20.0") })
+        {
+            using var content = new StringContent(
+                $$"""{"name":"{{name}}","state":"{{state}}","price":{{price}}}""",
+                Encoding.UTF8,
+                "application/json");
+            using var created = await fixture.Client.PostAsync(Features, content);
+            created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        }
+    }
+
+    private static decimal PriceOf(JsonElement row)
+        => decimal.Parse(row.GetProperty("price").ToString(), CultureInfo.InvariantCulture);
+
+    private static async Task<List<JsonElement>> GetRowsFromClientAsync(HttpClient client, string query)
+    {
+        var response = await client.GetAsync($"{Features}?{query}");
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+        using var document = JsonDocument.Parse(text);
+        return document.RootElement.GetProperty("value").EnumerateArray().Select(row => row.Clone()).ToList();
     }
 
     private static async Task<(long ExpectedTotal, long ExpectedCount)> SeedBulkCitiesAsync(
