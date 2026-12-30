@@ -31,7 +31,7 @@ public sealed class ApprovedOperationPathTests : IAsyncLifetime
     private readonly ConcurrentQueue<ReceivedRequest> _received = new();
     private WebApplication _server = null!;
 
-    private sealed record ReceivedRequest(string Method, string Path, string[] RouteValues, ClaimsPrincipal Caller);
+    private sealed record ReceivedRequest((string Method, string Path) Address, string[] RouteValues, ClaimsPrincipal Caller);
 
     public static TheoryData<string> NamedOperationIds()
         => [.. NamedChanges()];
@@ -72,7 +72,7 @@ public sealed class ApprovedOperationPathTests : IAsyncLifetime
         var caller = new ClaimsPrincipal(new ClaimsIdentity(
             key!.Record.Permissions.Select(static grant => new Claim(AdminApiKeyPermission.PermissionClaimType, grant)), "test"));
         string[] routeValues = [.. context.Request.RouteValues.Values.Select(static value => (string)value!)];
-        _received.Enqueue(new ReceivedRequest(context.Request.Method, context.Request.Path.Value!, routeValues, caller));
+        _received.Enqueue(new ReceivedRequest((context.Request.Method, context.Request.Path.Value!), routeValues, caller));
         await context.Response.WriteAsync("{}", context.RequestAborted);
     }
 
@@ -88,12 +88,12 @@ public sealed class ApprovedOperationPathTests : IAsyncLifetime
 
         var received = _received.Should().ContainSingle().Which;
         received.RouteValues.Should().NotBeEmpty().And.OnlyContain(value => value == name, "the handler acts on the approved name");
-        AdminApiKeyPermission.IsAuthorized(received.Caller, received.Method, received.Path)
-            .Should().BeTrue($"{received.Method} {received.Path} is what the person approved");
+        AdminApiKeyPermission.IsAuthorized(received.Caller, received.Address.Method, received.Address.Path)
+            .Should().BeTrue($"{received.Address.Method} {received.Address.Path} is what the person approved");
         foreach (var other in Names.Append("other").Where(other => other != name))
         {
             var otherPath = AdminApiKeyPermission.ReceivedPath(AdminApi + BindPath(definition, other));
-            AdminApiKeyPermission.IsAuthorized(received.Caller, received.Method, otherPath).Should().BeFalse(otherPath);
+            AdminApiKeyPermission.IsAuthorized(received.Caller, received.Address.Method, otherPath).Should().BeFalse(otherPath);
         }
     }
 
