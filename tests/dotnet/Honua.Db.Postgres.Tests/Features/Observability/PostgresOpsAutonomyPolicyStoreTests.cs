@@ -3,13 +3,17 @@
 
 using System.Data;
 using System.Data.Common;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Db.Postgres.Features.AuditLog;
 using Honua.Db.Postgres.Features.Observability;
+using Honua.Db.Postgres.Tests.Features.AuditLog;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Observability;
@@ -143,6 +147,115 @@ public sealed class PostgresOpsAutonomyPolicyStoreTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTest]
+    public async Task SetPolicyAndSettings_WithControlCharactersInReason_PersistValidJsonOnSingleConnection()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresOpsAutonomyPolicyStoreTests));
+        try
+        {
+            await EnsureAuditedSchemaAsync(schema);
+            var provider = new TestConnectionProvider(fixture.DataSource, schema);
+            var store = CreateAuditedStore(provider, schema);
+            const string policyReason = "line1\nline2\t\"quoted\"\r\n\u0001end";
+            const string settingsReason = "stop\tnow\n\u0002urgent";
+
+            provider.ResetOpenCount();
+            await store.SetPolicyAsync(new OpsAutonomyPolicy { Rule = Rule, Mode = OpsAutonomyMode.AutoApply }, "ops-admin", policyReason);
+            provider.OpenCount.Should().Be(1);
+
+            provider.ResetOpenCount();
+            await store.SetSettingsAsync(new OpsAutonomySettings { KillSwitchEnabled = true }, "ops-admin", settingsReason);
+            provider.OpenCount.Should().Be(1);
+
+            var details = await ReadAuditDetailsAsync(schema);
+            details.Should().HaveCount(2);
+            using var policyDoc = JsonDocument.Parse(details[0]);
+            policyDoc.RootElement.GetProperty("current").GetProperty("mode").GetString().Should().Be("AutoApply");
+            policyDoc.RootElement.GetProperty("reason").GetString().Should().Be(policyReason);
+
+            using var settingsDoc = JsonDocument.Parse(details[1]);
+            settingsDoc.RootElement.GetProperty("current").GetProperty("killSwitchEnabled").GetBoolean().Should().BeTrue();
+            settingsDoc.RootElement.GetProperty("reason").GetString().Should().Be(settingsReason);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task SetPolicyAndSettings_WhenCommitFails_RollBackAuditLogAtomicallyWithoutSecondConnection()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresOpsAutonomyPolicyStoreTests));
+        try
+        {
+            await EnsureAuditedSchemaAsync(schema);
+            await InstallDeferredCommitFailureTriggerAsync(schema, "ops_autonomy_policies");
+            await InstallDeferredCommitFailureTriggerAsync(schema, "ops_autonomy_settings");
+            var provider = new TestConnectionProvider(fixture.DataSource, schema);
+            var store = CreateAuditedStore(provider, schema);
+
+            provider.ResetOpenCount();
+            var policyAct = () => store.SetPolicyAsync(new OpsAutonomyPolicy { Rule = Rule, Mode = OpsAutonomyMode.AutoApply }, "ops-admin", "rollback");
+            await policyAct.Should().ThrowAsync<PostgresException>();
+            provider.OpenCount.Should().Be(1);
+            (await store.GetPolicyAsync(Rule)).Should().BeNull();
+            (await ReadAuditDetailsAsync(schema)).Should().BeEmpty();
+
+            provider.ResetOpenCount();
+            var settingsAct = () => store.SetSettingsAsync(new OpsAutonomySettings { KillSwitchEnabled = true }, "ops-admin", "rollback");
+            await settingsAct.Should().ThrowAsync<PostgresException>();
+            provider.OpenCount.Should().Be(1);
+            (await store.GetSettingsAsync()).KillSwitchEnabled.Should().BeFalse();
+            (await ReadAuditDetailsAsync(schema)).Should().BeEmpty();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static PostgresOpsAutonomyPolicyStore CreateAuditedStore(TestConnectionProvider provider, string schema) =>
+        new(provider, new PostgresAuditLog(provider, NullLogger<PostgresAuditLog>.Instance, schemaName: schema), schemaName: schema);
+
+    private async Task EnsureAuditedSchemaAsync(string schema)
+    {
+        await EnsureSchemaAsync(schema);
+        await fixture.ExecuteAsync($"""
+            CREATE TABLE IF NOT EXISTS "{schema}".audit_log ({AuditLogTestTable.Columns} entry_hash CHAR(64));
+            """);
+    }
+
+    private async Task InstallDeferredCommitFailureTriggerAsync(string schema, string tableName)
+    {
+        var fn = $"fail_commit_{tableName}";
+        await fixture.ExecuteAsync($"""
+            CREATE OR REPLACE FUNCTION "{schema}".{fn}() RETURNS trigger AS $$
+            BEGIN
+                RAISE EXCEPTION 'simulated commit failure on %', TG_TABLE_NAME USING ERRCODE = 'P0001';
+            END;
+            $$ LANGUAGE plpgsql;
+            CREATE CONSTRAINT TRIGGER trg_{fn}
+                AFTER INSERT OR UPDATE ON "{schema}".{tableName}
+                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION "{schema}".{fn}();
+            """);
+    }
+
+    private async Task<List<string>> ReadAuditDetailsAsync(string schema)
+    {
+        await using var conn = await fixture.GetConnectionAsync(schema);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"""SELECT details FROM "{schema}".audit_log ORDER BY audit_id ASC;""";
+        await using var reader = await cmd.ExecuteReaderAsync();
+        var details = new List<string>();
+        while (await reader.ReadAsync())
+        {
+            details.Add(reader.GetString(0));
+        }
+
+        return details;
+    }
+
     private static OpsAutonomyReservationRequest Reservation(string findingId)
         => new()
         {
@@ -233,10 +346,17 @@ public sealed class PostgresOpsAutonomyPolicyStoreTests(PostgresFixture fixture)
 
     private sealed class TestConnectionProvider(NpgsqlDataSource dataSource, string schema) : IAdoNetDatabaseConnectionProvider
     {
+        private int _openCount;
+
+        public int OpenCount => Volatile.Read(ref _openCount);
+
+        public void ResetOpenCount() => Interlocked.Exchange(ref _openCount, 0);
+
         public string GetConnectionString() => dataSource.ConnectionString;
 
         public async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _openCount);
             var conn = await dataSource.OpenConnectionAsync(cancellationToken);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = $"SET search_path TO \"{schema}\", public;";
