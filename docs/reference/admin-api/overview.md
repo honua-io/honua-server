@@ -108,7 +108,9 @@ values, missing required fields within structured inputs, and missing conditiona
 cache targets. Metadata prevalidation requires a target environment and exactly
 one persisted package ID or inline release package. This input validation does
 not establish that a referenced package exists or replace live compatibility
-prevalidation.
+prevalidation, which returns a `Blocked` report with
+`metadata.compat.target_environment.not_allowed` when the requested target
+environment is not declared by the package.
 
 Supply declared text directly: a title of `2026`, `true`, or `null` stays a JSON
 string when sent to the Admin API. Supply numbers, booleans, arrays, and objects

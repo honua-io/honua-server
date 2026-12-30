@@ -178,15 +178,28 @@ public sealed class MetadataCompatibilityPrevalidationService(
         MetadataReleasePackage package,
         string targetEnvironment,
         int scriptCount)
-        => IsDeclaredTargetEnvironment(package, targetEnvironment)
-            ? new PackageResolution(package, null)
-            : new PackageResolution(
-                null,
-                MetadataCompatibilityAnalyzer.CreateDisallowedTargetReport(
-                    package,
-                    targetEnvironment,
-                    _timeProvider.GetUtcNow()) with
-                { ScriptCount = scriptCount });
+    {
+        if (IsDeclaredTargetEnvironment(package, targetEnvironment))
+        {
+            return new PackageResolution(package, null);
+        }
+
+        var report = MetadataCompatibilityAnalyzer.CreateDisallowedTargetReport(
+            package,
+            targetEnvironment,
+            _timeProvider.GetUtcNow(),
+            scriptCount);
+        MetadataCompatibilityPrevalidationLog.Completed(
+            logger,
+            package.PackageId,
+            targetEnvironment,
+            report.Status,
+            report.Findings.Count,
+            report.UncoveredErrorCount,
+            report.CoveredErrorCount,
+            report.AffectedDependents.Count);
+        return new PackageResolution(null, report);
+    }
 
     private static bool IsDeclaredTargetEnvironment(MetadataReleasePackage package, string targetEnvironment)
         => package.TargetEnvironments is not null
@@ -220,6 +233,8 @@ public sealed class MetadataCompatibilityPrevalidationService(
                 throw new ArgumentException("ReleasePackage.Entries cannot contain null entries.");
             if (string.IsNullOrWhiteSpace(entry.SemanticId))
                 throw new ArgumentException("ReleasePackage.Entries cannot contain an entry with a blank semanticId.");
+            if (entry.SourceField is not null && string.IsNullOrWhiteSpace(entry.SourceField.ParentResourceId))
+                throw new ArgumentException("ReleasePackage.Entries cannot contain a sourceField with a blank parentResourceId.");
         }
     }
 

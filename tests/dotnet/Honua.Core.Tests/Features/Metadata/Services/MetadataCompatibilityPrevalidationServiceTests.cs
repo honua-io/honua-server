@@ -96,6 +96,7 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
             exception.Should().NotBeOfType<ArgumentNullException>();
             exception.Message.Should().Contain(expectedSnippet);
             exception.Message.Should().NotContain("affectedSemanticId");
+            exception.Message.Should().NotContain("Parameter 'key'");
         }
     }
 
@@ -120,6 +121,26 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
                     ],
                 },
                 "semanticId"),
+            (
+                BuildPackage() with
+                {
+                    Entries =
+                    [
+                        new MetadataReleaseEntry
+                        {
+                            SemanticId = "field.parcels.apn",
+                            ArtifactKind = MetadataSemanticArtifactKind.Field,
+                            DesiredMetadataRevision = 41,
+                            SourceField = new MetadataBoundFieldSummary
+                            {
+                                SemanticId = "field.parcels.apn",
+                                ParentResourceId = null!,
+                                FieldName = "apn",
+                            },
+                        },
+                    ],
+                },
+                "parentResourceId"),
         ];
 
     [UnitTest]
@@ -142,6 +163,29 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
             finding.Code == MetadataCompatibilityCode.TargetEnvironmentNotAllowed
             && finding.Severity == MetadataCompatibilityFindingSeverity.Error
             && finding.Message.Contains("production", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [UnitTest]
+    public async Task PrevalidateAsync_WithPersistedPackageAndDisallowedTarget_ReturnsBlockedReport()
+    {
+        var store = new InMemoryMetadataReleasePackageStore();
+        var package = BuildPackage();
+        await store.CreateAsync(package);
+        var service = CreateService(
+            store,
+            BuildGraph("dev", 41, includeField: true),
+            BuildGraph("production", 12, includeField: true));
+
+        var report = await service.PrevalidateAsync(new MetadataCompatibilityPrevalidationRequest
+        {
+            ReleasePackageId = package.PackageId,
+            TargetEnvironment = "production",
+        });
+
+        report.Status.Should().Be(MetadataCompatibilityStatus.Blocked);
+        report.CanPromote.Should().BeFalse();
+        report.Findings.Should().ContainSingle(finding =>
+            finding.Code == MetadataCompatibilityCode.TargetEnvironmentNotAllowed);
     }
 
     [UnitTest]
