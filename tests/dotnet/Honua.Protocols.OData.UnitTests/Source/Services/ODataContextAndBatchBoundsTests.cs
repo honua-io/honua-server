@@ -5,10 +5,9 @@ using System.Collections.Immutable;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
-using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Protocols.OData.Models;
 using Honua.Protocols.OData.Services;
-using Honua.Protocols.OData.UnitTests.Services;
+using Honua.Protocols.OData.UnitTests;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -93,6 +92,8 @@ public sealed class ODataContextAndBatchBoundsTests
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
         await writer.DidNotReceiveWithAnyArgs().ApplyEditsAsync(default, default!, default);
+        await writer.DidNotReceiveWithAnyArgs().CreateAsync(default, default, default);
+        await writer.DidNotReceiveWithAnyArgs().UpdateAsync(default, default, default);
     }
 
     private static ImmutableArray<ODataBatchRequestItem> BuildInvalidChain(int length, int duplicates)
