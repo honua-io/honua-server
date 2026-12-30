@@ -2,11 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Frozen;
-using System.Globalization;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Rendering;
-using Honua.Db.Postgres.Features.FeatureStore.Services;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
@@ -21,6 +19,8 @@ internal readonly record struct MapRenderSql(
 
 internal static class PostgresRasterMapSqlBuilder
 {
+    private readonly record struct RasterSelection(string BboxCte, string BboxColumn, string BboxJoin, string RasterExpr);
+
     private static readonly FrozenSet<string> _allowedOutputFormats =
         new[] { "GTiff", "PNG", "JPEG" }.ToFrozenSet(StringComparer.Ordinal);
 
@@ -52,9 +52,9 @@ internal static class PostgresRasterMapSqlBuilder
             ("@height", request.Height)
         };
 
-        var filter = BuildClipAndProjectionExpressions(
+        var selection = BuildRasterSelection(
             new MapClipPlan(tables.Blocks, bboxSrid, effectiveOutputSrid), request, parameters);
-        var timeAndWindowCtes = BuildTimeAndWindowCtes(request, filter, parameters);
+        var timeAndWindowCtes = BuildTimeAndWindowCtes(request, selection, parameters);
         var outputCtes = hasBbox
             ? BuildFramedOutputCtes(bboxSrid, effectiveOutputSrid)
             : layerIds.Length > 1
@@ -124,20 +124,22 @@ internal static class PostgresRasterMapSqlBuilder
     }
 
     // The window CTEs read the rows of `filtered`: each raster's header and the blocks it needs.
-    private static (string SelectionPredicate, string RasterExpr) BuildClipAndProjectionExpressions(
+    private static RasterSelection BuildRasterSelection(
         MapClipPlan spatial,
         MapRenderRequest request,
         List<(string Name, object Value)> parameters)
     {
-        var rasterExpr = spatial.Blocks.All("filtered");
-        var selectionPredicate = string.Empty;
+        var selection = new RasterSelection(string.Empty, string.Empty, string.Empty, spatial.Blocks.All("filtered"));
         var hasBbox = request.BoundingBox is { Length: 4 };
 
         if (hasBbox)
         {
-            var expandedBboxExpr = ExpandedByOneCell(BboxGeometry(spatial.BboxSrid, "filtered.srid"), "filtered");
-            rasterExpr = $"ST_Clip({spatial.Blocks.NativeWindow("filtered", expandedBboxExpr)}, {expandedBboxExpr})";
-            selectionPredicate = $" AND ST_Intersects(convex_hull, {BboxGeometry(spatial.BboxSrid, "srid")})";
+            var expandedBboxExpr = ExpandedByOneCell("filtered.bbox", "filtered");
+            selection = new RasterSelection(
+                BboxCte: BuildBboxPerSridCte(spatial.BboxSrid),
+                BboxColumn: ", bbox",
+                BboxJoin: "INNER JOIN bbox_per_srid ON raster_srid = srid AND ST_Intersects(convex_hull, bbox)",
+                RasterExpr: $"ST_Clip({spatial.Blocks.NativeWindow("filtered", expandedBboxExpr)}, {expandedBboxExpr})");
             AppendBboxParameters(request.BoundingBox, spatial.BboxSrid, parameters);
         }
 
@@ -145,72 +147,25 @@ internal static class PostgresRasterMapSqlBuilder
         {
             if (!hasBbox)
             {
-                rasterExpr = RasterProjectionSql.TransformIfNeeded(rasterExpr, "@outputSrid");
+                selection = selection with { RasterExpr = RasterProjectionSql.TransformIfNeeded(selection.RasterExpr, "@outputSrid") };
             }
 
             parameters.Add(("@outputSrid", spatial.EffectiveOutputSrid.Value));
         }
 
-        return (selectionPredicate, rasterExpr);
+        return selection;
     }
+
+    private static string BuildBboxPerSridCte(int? bboxSrid)
+        => $"""
+            bbox_per_srid AS MATERIALIZED (
+                SELECT raster_srid, {BboxGeometry(bboxSrid, "raster_srid")} AS bbox
+                FROM (SELECT DISTINCT srid AS raster_srid FROM source) srids
+            ),
+            """;
 
     private static string BboxGeometry(int? bboxSrid, string sridExpr)
-        => bboxSrid is > 0
-            ? TransformEnvelope("ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid)", "@bboxSrid", sridExpr)
-            : $"ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, {sridExpr})";
-
-    private static string TransformEnvelope(string envelopeExpr, string sourceSridExpr, string targetSridExpr)
-    {
-        var mercatorSrid = RasterWebMercatorSql.TileSrid.ToString(CultureInfo.InvariantCulture);
-        var geoSrids = DatumTransformSql.GeographicSridListLiteral;
-        var mercatorClip = DatumTransformSql.BuildWebMercatorClipEnvelope(4326);
-        var segmentize = "ST_Segmentize(clipped, GREATEST(ST_XMax(clipped) - ST_XMin(clipped), ST_YMax(clipped) - ST_YMin(clipped), 1e-9) / 64.0)";
-        var sourceSegmentize = "ST_Segmentize(a.env, GREATEST(ST_XMax(a.env) - ST_XMin(a.env), ST_YMax(a.env) - ST_YMin(a.env), 1e-9) / 64.0)";
-        var areaOfUseLookup = BuildAreaOfUseBoxSql("a.dst_srid", mercatorSrid, geoSrids);
-        return $"""
-            (SELECT CASE WHEN src_srid = dst_srid THEN env
-                         WHEN ST_IsEmpty(clipped) THEN ST_SetSRID('POLYGON EMPTY'::geometry, dst_srid)
-                         WHEN should_segmentize THEN ST_Envelope(ST_Transform({segmentize}, dst_srid))
-                         ELSE ST_Envelope(ST_Transform(clipped, dst_srid))
-                    END
-             FROM (SELECT a.env, a.src_srid, a.dst_srid,
-                          CASE WHEN a.dst_srid = {mercatorSrid} AND a.src_srid IN ({geoSrids})
-                               THEN ST_CollectionExtract(ST_Intersection(a.env, ST_SetSRID({mercatorClip}, a.src_srid)), 3)
-                               WHEN aou.box IS NOT NULL AND a.src_srid IN ({geoSrids})
-                               THEN ST_CollectionExtract(ST_Intersection(a.env, ST_SetSRID(aou.box, a.src_srid)), 3)
-                               WHEN aou.box IS NOT NULL
-                               THEN ST_CollectionExtract(ST_Intersection(ST_Transform({sourceSegmentize}, 4326), ST_SetSRID(aou.box, 4326)), 3)
-                               ELSE a.env
-                          END AS clipped,
-                          (a.dst_srid = {mercatorSrid} OR a.dst_srid IN ({geoSrids}) OR aou.box IS NOT NULL) AS should_segmentize
-                   FROM (SELECT {envelopeExpr} AS env, {sourceSridExpr} AS src_srid, {targetSridExpr} AS dst_srid) a
-                   LEFT JOIN LATERAL ({areaOfUseLookup}) aou ON true) b)
-            """;
-    }
-
-    private static string BuildAreaOfUseBoxSql(string dstSridExpr, string mercatorSrid, string geoSrids)
-    {
-        var margin = DatumTransformSql.AreaOfUseMarginDegrees.ToString(CultureInfo.InvariantCulture);
-        var polar = DatumTransformSql.PolarLatitudeLimit.ToString(CultureInfo.InvariantCulture);
-        return "SELECT ST_MakeEnvelope("
-            + $"CASE WHEN u.w > u.e OR u.e - u.w + 2 * {margin} >= 360 THEN -180 ELSE GREATEST(u.w - {margin}, -180) END, "
-            + $"GREATEST(u.s - {margin}, LEAST(u.s, -{polar})), "
-            + $"CASE WHEN u.w > u.e OR u.e - u.w + 2 * {margin} >= 360 THEN 180 ELSE LEAST(u.e + {margin}, 180) END, "
-            + $"LEAST(u.n + {margin}, GREATEST(u.n, {polar}))) AS box "
-            + "FROM (SELECT "
-            + "(xpath('/table/row/w/text()', x.doc))[1]::text::float8 AS w, "
-            + "(xpath('/table/row/s/text()', x.doc))[1]::text::float8 AS s, "
-            + "(xpath('/table/row/e/text()', x.doc))[1]::text::float8 AS e, "
-            + "(xpath('/table/row/n/text()', x.doc))[1]::text::float8 AS n "
-            + "FROM (SELECT query_to_xml("
-            + "'SELECT ST_X(p.point_sw) AS w, ST_Y(p.point_sw) AS s, ST_X(p.point_ne) AS e, ST_Y(p.point_ne) AS n "
-            + "FROM spatial_ref_sys r CROSS JOIN LATERAL postgis_srs(r.auth_name::text, r.auth_srid::text) p "
-            + "WHERE r.srid = ' || (" + dstSridExpr + ")::integer || ' AND r.auth_name IS NOT NULL "
-            + "AND p.point_sw IS NOT NULL AND p.point_ne IS NOT NULL LIMIT 1', false, false, '') AS doc "
-            + $"WHERE a.src_srid <> {dstSridExpr} AND {dstSridExpr} <> {mercatorSrid} "
-            + $"AND {dstSridExpr} NOT IN ({geoSrids}) AND to_regproc('postgis_srs') IS NOT NULL) x) u "
-            + "WHERE u.w IS NOT NULL";
-    }
+        => bboxSrid is > 0 ? RasterMapBboxSql.TransformedTo(sridExpr, bboxSrid.Value) : RasterMapBboxSql.In(sridExpr);
 
     // Edge cells only partly inside the bbox still reach the frame.
     private static string ExpandedByOneCell(string geometry, string alias)
@@ -234,34 +189,36 @@ internal static class PostgresRasterMapSqlBuilder
 
     private static string BuildTimeAndWindowCtes(
         MapRenderRequest request,
-        (string SelectionPredicate, string RasterExpr) filter,
+        RasterSelection selection,
         List<(string Name, object Value)> parameters)
         => !request.DateTime.HasValue && !request.DateTimeFrom.HasValue
-            ? BuildUnfilteredWindowCtes(filter)
-            : BuildTemporalWindowCtes(request, filter, parameters);
+            ? BuildUnfilteredWindowCtes(selection)
+            : BuildTemporalWindowCtes(request, selection, parameters);
 
-    private static string BuildUnfilteredWindowCtes((string SelectionPredicate, string RasterExpr) filter)
-        => BuildFilteredAndWindowedCtes("TRUE", filter);
+    private static string BuildUnfilteredWindowCtes(RasterSelection selection)
+        => BuildFilteredAndWindowedCtes("TRUE", selection);
 
     private static string BuildFilteredAndWindowedCtes(
         string sourcePredicate,
-        (string SelectionPredicate, string RasterExpr) filter)
+        RasterSelection selection)
         => $$"""
+            {{selection.BboxCte}}
             filtered AS MATERIALIZED (
                 SELECT id, srid, scale_x, scale_y, skew_x, skew_y, effective_acquisition, created_at, layer_order,
-                       fourth_band_is_alpha
+                       fourth_band_is_alpha{{selection.BboxColumn}}
                 FROM source
-                WHERE {{sourcePredicate}}{{filter.SelectionPredicate}}
+                {{selection.BboxJoin}}
+                WHERE {{sourcePredicate}}
             ),
             windowed AS (
-                SELECT {{filter.RasterExpr}} AS rast, effective_acquisition, created_at, id, layer_order
+                SELECT {{selection.RasterExpr}} AS rast, effective_acquisition, created_at, id, layer_order
                 FROM filtered
             )
             """;
 
     private static string BuildTemporalWindowCtes(
         MapRenderRequest request,
-        (string SelectionPredicate, string RasterExpr) filter,
+        RasterSelection selection,
         List<(string Name, object Value)> parameters)
     {
         var hasUpper = request.DateTime.HasValue;
@@ -291,7 +248,7 @@ internal static class PostgresRasterMapSqlBuilder
             ),
             {BuildFilteredAndWindowedCtes(
                 "EXISTS (SELECT 1 FROM selected_time st WHERE st.layer_id = source.layer_id AND source.effective_acquisition = st.target_acquisition)",
-                filter)}
+                selection)}
             """;
     }
 
@@ -360,18 +317,11 @@ internal static class PostgresRasterMapSqlBuilder
         int? bboxSrid,
         int? effectiveOutputSrid)
     {
-        var hasBboxSrid = bboxSrid is > 0;
-        var hasOutputSrid = effectiveOutputSrid is > 0;
-        var targetSridExpr = hasOutputSrid ? "@outputSrid" : "ST_SRID(frame_sample.rast)";
-        var sourceSridExpr = hasBboxSrid ? "@bboxSrid" : "ST_SRID(frame_sample.rast)";
-        var envelopeExpr = $"ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, {sourceSridExpr})";
-
-        if ((hasBboxSrid && hasOutputSrid && bboxSrid == effectiveOutputSrid) || (!hasBboxSrid && !hasOutputSrid))
-        {
-            return (envelopeExpr, targetSridExpr);
-        }
-
-        return (TransformEnvelope(envelopeExpr, sourceSridExpr, targetSridExpr), targetSridExpr);
+        const string RasterSrid = "ST_SRID(frame_sample.rast)";
+        var targetSridExpr = effectiveOutputSrid is > 0 ? "@outputSrid" : RasterSrid;
+        return bboxSrid is > 0
+            ? (RasterMapBboxSql.TransformedTo(targetSridExpr, bboxSrid.Value), targetSridExpr)
+            : ($"ST_Envelope(ST_Transform({RasterMapBboxSql.In(RasterSrid)}, {targetSridExpr}))", targetSridExpr);
     }
 
     private static string BuildSingleLayerUnframedOutputCtes()

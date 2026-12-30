@@ -13,7 +13,7 @@ internal sealed partial class PostGisCoordinateTransformService
 {
     // PROJ refuses points far from a projection's area of use (for transverse Mercator, those near the equator a
     // quarter turn away). Data often reaches past the published area of use, but not this far past it.
-    private const double AreaOfUseMarginDegrees = 60;
+    internal const double AreaOfUseMarginDegrees = 60;
 
     // The straight edges of a wider box curve by more than a pixel between the few points TransformExtentAsync samples.
     private const double CoarselySampledSpanDegrees = 5;

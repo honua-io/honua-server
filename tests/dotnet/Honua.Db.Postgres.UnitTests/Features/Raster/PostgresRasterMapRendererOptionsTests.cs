@@ -45,6 +45,18 @@ public sealed class PostgresRasterMapRendererOptionsTests
         sql.CommandText.Should().Contain("NULL::text[]");
     }
 
+    [Fact]
+    public void BuildRenderSql_BboxInKnownCrs_LooksUpAreaOfUseOncePerRasterSrid()
+    {
+        var request = CreateRequest(RasterFormat.PNG, 80) with { BoundingBoxCrs = 4326, Crs = 4326 };
+        var tables = new MapRenderTables("raster_data", new RasterBlockSql(null));
+
+        var sql = PostgresRasterMapRenderer.BuildRenderSql(tables, [1], request).CommandText;
+
+        sql.Should().Contain("FROM (SELECT DISTINCT srid AS raster_srid FROM source)");
+        sql.Split("CROSS JOIN LATERAL postgis_srs(").Should().HaveCount(3, "only the raster selection and the frame look it up");
+    }
+
     private static MapRenderRequest CreateRequest(RasterFormat format, int quality)
         => new()
         {
