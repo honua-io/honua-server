@@ -296,7 +296,7 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 2)
             self.assertIn("observed-ets-sha", proc.stderr.lower())
 
-    def test_nightly_script_fetches_imageserver_tiff_tile_without_400(self) -> None:
+    def _run_nightly_against_stub(self, extra_env: dict[str, str]) -> tuple[subprocess.CompletedProcess[str], list[str], dict]:
         seen_paths: list[str] = []
         server = _start_stub_tiff_server(seen_paths)
         try:
@@ -309,9 +309,11 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
                 _write_stub_java(bin_dir)
                 out_dir = tmp_path / "out"
                 env = {
-                    **os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                    **{k: v for k, v in os.environ.items() if k != "HONUA_GEOTIFF_COG_LAYER_ID"},
+                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
                     "SERVER_IMAGE": VALID_IMAGE, "SOURCE_SHA": VALID_SOURCE_SHA,
                     "CANDIDATE_CUT_AT": VALID_CUT_AT, "HONUA_GEOTIFF_COG_ARTIFACT_ID": "artifact-1",
+                    **extra_env,
                 }
                 cmd = [
                     "bash", str(NIGHTLY_SCRIPT_PATH), "--output-dir", str(out_dir),
@@ -319,13 +321,25 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
                     "--ets-jar", str(jar), "--observed-ets-sha", self.pinned_sha,
                 ]
                 proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                self.assertIn("/rest/services/1/ImageServer/tile/0/0/0?format=tiff", seen_paths)
-                evidence = json.loads((out_dir / "evidence.json").read_text(encoding="utf-8"))
-                self.assertTrue(evidence["allApplicablePassed"])
+                evidence = json.loads((out_dir / "evidence.json").read_text(encoding="utf-8")) if (out_dir / "evidence.json").is_file() else {}
+                return proc, seen_paths, evidence
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_nightly_script_fetches_imageserver_tiff_tile_with_layer_id(self) -> None:
+        cases = (
+            ("default_layer_id", {"HONUA_GEOTIFF_LAYER_ID": "7", "HONUA_GEOTIFF_CLOUD_RASTER_ID": "99"}, "7"),
+            ("cog_layer_override", {"HONUA_GEOTIFF_LAYER_ID": "7", "HONUA_GEOTIFF_COG_LAYER_ID": "12", "HONUA_GEOTIFF_CLOUD_RASTER_ID": "99"}, "12"),
+        )
+        for label, extra_env, expected_tile_layer in cases:
+            with self.subTest(case=label):
+                proc, seen_paths, evidence = self._run_nightly_against_stub(extra_env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn(f"/rest/services/{expected_tile_layer}/ImageServer/tile/0/0/0?format=tiff", seen_paths)
+                self.assertNotIn("/rest/services/99/ImageServer/tile/0/0/0?format=tiff", seen_paths)
+                self.assertTrue(any(p.startswith("/rest/services/7/ImageServer/exportImage?") for p in seen_paths))
+                self.assertTrue(evidence["allApplicablePassed"])
 
     def test_fails_closed_on_rootless_empty_testng_xml(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

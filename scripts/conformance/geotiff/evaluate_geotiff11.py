@@ -223,8 +223,6 @@ def _evaluate_operation(op: dict, ctx: EvaluationContext) -> dict:
         return {**base, "verdict": "ets_sha_mismatch", "errors": [f"expected {ctx.expected_sha}, got {ctx.observed_sha}"]}
     if ctx.results_dir is None:
         return {**base, "verdict": "missing_raw_result"}
-    if ctx.observed_sha != ctx.expected_sha:
-        return {**base, "verdict": "ets_sha_mismatch", "errors": [f"expected {ctx.expected_sha}, got {ctx.observed_sha}"]}
     return _score_executed_operation(base, op["id"], ctx.results_dir)
 
 

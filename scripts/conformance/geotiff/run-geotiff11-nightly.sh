@@ -11,7 +11,7 @@ SERVICE_ID="${HONUA_GEOTIFF_SERVICE_ID:-cite}"
 COVERAGE_ID="${HONUA_GEOTIFF_COVERAGE_ID:-canonical}"
 COLLECTION_ID="${HONUA_GEOTIFF_COLLECTION_ID:-${COVERAGE_ID}}"
 LAYER_ID="${HONUA_GEOTIFF_LAYER_ID:-0}"
-CLOUD_RASTER_ID="${HONUA_GEOTIFF_CLOUD_RASTER_ID:-1}"
+COG_LAYER_ID="${HONUA_GEOTIFF_COG_LAYER_ID:-${LAYER_ID}}"
 COG_ARTIFACT_ID="${HONUA_GEOTIFF_COG_ARTIFACT_ID:-}"
 SERVER_IMAGE="${SERVER_IMAGE:-}"
 SOURCE_SHA="${SOURCE_SHA:-}"
@@ -92,7 +92,7 @@ for entry in "${OPS[@]}"; do
 
     target_id="${LAYER_ID}"
     if [[ "${op_id}" == "cloud-raster.get-tile.tiff" ]]; then
-        target_id="${CLOUD_RASTER_ID}"
+        target_id="${COG_LAYER_ID}"
     fi
     url="${template//\{baseUrl\}/${BASE_URL}}"
     url="${url//\{serviceId\}/${SERVICE_ID}}"

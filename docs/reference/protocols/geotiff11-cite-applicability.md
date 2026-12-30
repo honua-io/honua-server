@@ -73,5 +73,8 @@ artifacts, their SHA-256 files, and raw `testng-results.xml` outputs, and emits
 - `candidate` (`serverImage`, `sourceSha`, `candidateCutAt`)
 - per-operation `artifactSha256`, `rawResultsSha256`, TestNG counts, and verdict
 
-Missing raw results, accounting mismatches, digest mismatches, ETS SHA mismatches,
-failures, skips, and `CantTell` verdicts never produce a pass.
+Scoring executed results requires an explicit `--observed-ets-sha` (or `OBSERVED_ETS_SHA`)
+rather than defaulting to `ets.pinnedCommitSha`; `ets.observedCommitSha` is `null` for a
+`not-run` record emitted without one. Missing raw results, accounting mismatches, digest
+mismatches, ETS SHA mismatches, failures, skips, and `CantTell` verdicts never produce a
+pass.
