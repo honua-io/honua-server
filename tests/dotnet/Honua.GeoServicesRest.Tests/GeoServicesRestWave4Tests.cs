@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -126,6 +128,79 @@ public sealed class GeoServicesRestWave4Tests
             / GeoServicesRestFeatureStore.DefaultPageSize;
         Assert.Equal(GeoServicesRestFeatureStore.MaxAccumulatedObjectIds, ids.Length);
         Assert.Equal(expectedCalls, client.ObjectIdsCalls);
+    }
+
+    [Fact]
+    public async Task Client_StalledResponseBodyAfterHeaders_ThrowsTimeoutExceptionWithinDeadline()
+    {
+        using var httpClient = new HttpClient(new StalledBodyHandler())
+        {
+            Timeout = TimeSpan.FromMilliseconds(100)
+        };
+        var client = new GeoServicesRestFeatureClient(httpClient);
+        using var callerCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+
+        await Assert.ThrowsAsync<TimeoutException>(
+            () => client.QueryAsync($"{ServiceUrl}/1/query?f=json", authorizationHeader: null, callerCts.Token));
+    }
+
+    [Fact]
+    public async Task Client_CallerCancellation_PropagatesOperationCanceledException()
+    {
+        using var httpClient = new HttpClient(new StalledBodyHandler())
+        {
+            Timeout = TimeSpan.FromSeconds(30)
+        };
+        var client = new GeoServicesRestFeatureClient(httpClient);
+        using var callerCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => client.QueryAsync($"{ServiceUrl}/1/query?f=json", authorizationHeader: null, callerCts.Token));
+    }
+
+    [Fact]
+    public async Task Client_TransportError_ThrowsServiceUnavailableWithInnerException()
+    {
+        var transportFailure = new HttpRequestException("Upstream host unreachable");
+        using var httpClient = new HttpClient(new FailingHandler(() => throw transportFailure));
+        var client = new GeoServicesRestFeatureClient(httpClient);
+
+        var ex = await Assert.ThrowsAsync<ServiceUnavailableException>(
+            () => client.QueryAsync($"{ServiceUrl}/1/query?f=json", authorizationHeader: null, CancellationToken.None));
+
+        Assert.Same(transportFailure, ex.InnerException);
+    }
+
+    [Theory]
+    [InlineData(500)]
+    [InlineData(503)]
+    [InlineData(498)]
+    [InlineData(499)]
+    public async Task Client_TransientHttpStatus_ThrowsServiceUnavailableWithInnerException(int statusCode)
+    {
+        using var httpClient = new HttpClient(new FailingHandler(() => new HttpResponseMessage((HttpStatusCode)statusCode)));
+        var client = new GeoServicesRestFeatureClient(httpClient);
+
+        var ex = await Assert.ThrowsAsync<ServiceUnavailableException>(
+            () => client.QueryAsync($"{ServiceUrl}/1/query?f=json", authorizationHeader: null, CancellationToken.None));
+
+        var inner = Assert.IsType<HttpRequestException>(ex.InnerException);
+        Assert.Equal((HttpStatusCode)statusCode, inner.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(500)]
+    [InlineData(503)]
+    [InlineData(498)]
+    [InlineData(499)]
+    public async Task QueryAsync_TransientUpstreamErrorPayload_ThrowsServiceUnavailable(int errorCode)
+    {
+        var reader = CreateReader(new ErrorPayloadClient(errorCode));
+
+        var ex = await Assert.ThrowsAsync<ServiceUnavailableException>(
+            () => reader.QueryAsync(LayerId, new FeatureQuery()));
+
+        Assert.Contains(errorCode.ToString(CultureInfo.InvariantCulture), ex.Message, StringComparison.Ordinal);
     }
 
     private static IFeatureReader CreateReader(IGeoServicesRestFeatureClient client)
@@ -311,6 +386,65 @@ public sealed class GeoServicesRestWave4Tests
 
         public Task<GeoServicesRestExtentResponse> QueryExtentAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
             => Task.FromResult(new GeoServicesRestExtentResponse());
+
+        public Task<GeoServicesRestLayerResponse> GetLayerMetadataAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
+            => Task.FromResult(new GeoServicesRestLayerResponse());
+    }
+
+    private sealed class StalledBodyHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new StalledStream())
+            };
+            return Task.FromResult(response);
+        }
+    }
+
+    private sealed class StalledStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+    }
+
+    private sealed class FailingHandler(Func<HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(responder());
+    }
+
+    private sealed class ErrorPayloadClient(int errorCode) : IGeoServicesRestFeatureClient
+    {
+        public Task<GeoServicesRestQueryResponse> QueryAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
+            => Task.FromResult(new GeoServicesRestQueryResponse
+            {
+                Error = new GeoServicesRestError { Code = errorCode, Message = "Upstream transient failure" }
+            });
+
+        public Task<GeoServicesRestCountResponse> QueryCountAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
+            => Task.FromResult(new GeoServicesRestCountResponse());
+
+        public Task<GeoServicesRestExtentResponse> QueryExtentAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
+            => Task.FromResult(new GeoServicesRestExtentResponse());
+
+        public Task<GeoServicesRestObjectIdsResponse> QueryObjectIdsAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
+            => Task.FromResult(new GeoServicesRestObjectIdsResponse());
 
         public Task<GeoServicesRestLayerResponse> GetLayerMetadataAsync(string url, string? authorizationHeader, CancellationToken cancellationToken)
             => Task.FromResult(new GeoServicesRestLayerResponse());

@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text.Json;
 using Honua.Db.GeoServicesRest.Features.FeatureStore.Models;
 using Honua.Db.GeoServicesRest.Features.FeatureStore.Services;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -687,6 +688,9 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
             _ => value.GetRawText()
         };
 
+    internal static bool IsTransientUpstreamErrorCode(int code)
+        => code >= 500 || code is 498 or 499;
+
     private static void EnsureNoUpstreamError(GeoServicesRestError? error)
     {
         if (error is null)
@@ -700,9 +704,14 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         var detail = string.IsNullOrWhiteSpace(error.Message)
             ? string.Empty
             : $": {error.Message}";
+        var message = $"GeoServices REST service returned error {error.Code}{detail}";
 
-        throw new InvalidOperationException(
-            $"ArcGIS REST service returned error {error.Code}{detail}");
+        if (IsTransientUpstreamErrorCode(error.Code))
+        {
+            throw new ServiceUnavailableException(message);
+        }
+
+        throw new InvalidOperationException(message);
     }
 
     private static NotSupportedException NotSupported(string operation, int layerId)
