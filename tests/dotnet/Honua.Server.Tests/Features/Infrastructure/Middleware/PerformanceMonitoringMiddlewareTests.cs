@@ -609,7 +609,7 @@ public class PerformanceMonitoringMiddlewareTests
         return (response.StatusCode, logger);
     }
 
-    private static IReadOnlyList<NSubstitute.Core.ICall> GetSlowRequestWarningCalls(
+    private static NSubstitute.Core.ICall[] GetSlowRequestWarningCalls(
         ILogger<PerformanceMonitoringMiddleware> logger,
         int eventId)
         => logger.ReceivedCalls()
