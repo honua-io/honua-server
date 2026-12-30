@@ -225,37 +225,41 @@ internal sealed partial class AwsEcsAlbDeployBackend
             ? value.Trim()
             : null;
 
-    private static bool TryResolveCanaryWeightPercentage(
-        IReadOnlyDictionary<string, string> parameters,
-        out int? weight,
-        out string? error)
+    private readonly record struct CanaryWeightResolution(int? Weight, string? Error)
+    {
+        public bool IsValid => Error is null;
+    }
+
+    private static CanaryWeightResolution ResolveCanaryWeightPercentage(DeployOperationSpec spec)
+    {
+        if (spec.CanaryRamp is { IsValid: true } ramp)
+        {
+            return new(ramp.CurrentStepWeight is int stepWeight and < 100 ? stepWeight : null, null);
+        }
+
+        return ParseStaticCanaryWeightPercentage(spec.Parameters);
+    }
+
+    private static CanaryWeightResolution ParseStaticCanaryWeightPercentage(IReadOnlyDictionary<string, string> parameters)
     {
         var rawValue = GetParameter(parameters, "aws.ecs.canary_weight_percentage")
             ?? GetParameter(parameters, "deployment.canary_weight_percentage");
         if (string.IsNullOrWhiteSpace(rawValue))
         {
-            weight = null;
-            error = null;
-            return true;
+            return new(null, null);
         }
 
         if (!int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedPercentage))
         {
-            weight = null;
-            error = "AWS ECS/ALB canary weight must be an integer percentage between 1 and 99.";
-            return false;
+            return new(null, "AWS ECS/ALB canary weight must be an integer percentage between 1 and 99.");
         }
 
         if (parsedPercentage <= 0 || parsedPercentage >= 100)
         {
-            weight = null;
-            error = "AWS ECS/ALB canary weight must be greater than 0 and less than 100 percent.";
-            return false;
+            return new(null, "AWS ECS/ALB canary weight must be greater than 0 and less than 100 percent.");
         }
 
-        weight = parsedPercentage;
-        error = null;
-        return true;
+        return new(parsedPercentage, null);
     }
 
     private static Activity? StartActivity(string activityName, WorkflowOperationRecord operation, AwsEcsAlbDeployTarget target)

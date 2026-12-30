@@ -187,7 +187,7 @@ internal static partial class AdminAuthEndpoints
         return string.IsNullOrWhiteSpace(options.AdminPassword) ? "notConfigured" : null;
     }
 
-    private static async Task<AdminAuthClientCertificateInfo> BuildClientCertificateInfoAsync(
+    internal static async Task<AdminAuthClientCertificateInfo> BuildClientCertificateInfoAsync(
         ClientCertificateAuthenticationOptions options,
         IClientCertificateTrustStore trustStore,
         CancellationToken cancellationToken)
@@ -195,8 +195,7 @@ internal static partial class AdminAuthEndpoints
         // Pull from the live trust store so admin-API mutations (profile create/update/disable)
         // are reflected in the bootstrap hints. Configuration-only profiles are seeded into
         // the store at startup, so the store is the single source of truth for the active set.
-        var profiles = await trustStore.ListProfilesAsync(options.EnvironmentId, cancellationToken)
-            .ConfigureAwait(false);
+        var profiles = await ReadProfilesForHintsAsync(options, trustStore, cancellationToken).ConfigureAwait(false);
         var enabledProfiles = profiles
             .Where(static profile => profile.Enabled)
             .ToArray();
@@ -227,6 +226,22 @@ internal static partial class AdminAuthEndpoints
                 : enabledProfiles.Min(static profile => profile.ExpirationWarningThresholdDays),
             ForwardedCertificateEnabled = options.ForwardedCertificate.Enabled,
         };
+    }
+
+    // The sign-in page needs this answer for every way of signing in, so an unreadable profile only drops the hints.
+    private static async Task<IReadOnlyList<ClientCertificateTrustProfile>> ReadProfilesForHintsAsync(
+        ClientCertificateAuthenticationOptions options,
+        IClientCertificateTrustStore trustStore,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await trustStore.ListProfilesAsync(options.EnvironmentId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is CryptographicException or JsonException)
+        {
+            return [];
+        }
     }
 
     private static async Task<Microsoft.AspNetCore.Http.HttpResults.Ok<AdminAuthSessionResponse>> HandleGetSession(
