@@ -151,6 +151,12 @@ internal static class CloudTileCache
         return Convert.ToHexString(bytes)[..16].ToLowerInvariant();
     }
 
+    internal static string HashFull(string value)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(value));
+        return Convert.ToHexString(bytes).ToLowerInvariant();
+    }
+
     internal static string FormatScopeKey(string? tenantId, string? activeSchema)
     {
         var normalizedTenant = tenantId ?? string.Empty;
@@ -160,7 +166,10 @@ internal static class CloudTileCache
             $"t:{normalizedTenant.Length}:{normalizedTenant}|s:{normalizedSchema.Length}:{normalizedSchema}");
     }
 
-    internal static async Task<string> BuildRlsFingerprintAsync(
+    // Returns "none" when no layer has a row policy, the full SHA-256 hex digest of every layer's
+    // policy SQL and exact typed parameter values when all values have an exact text form, or null
+    // when any parameter cannot be represented exactly (signaling callers to skip the tile cache).
+    internal static async Task<string?> BuildRlsFingerprintAsync(
         IRowLevelSecurityFilterSource? rlsFilterSource,
         IReadOnlyList<TileCacheLayerPolicyTarget> layers,
         CancellationToken cancellationToken)
@@ -180,10 +189,15 @@ internal static class CloudTileCache
                 hasFilter = true;
             }
 
-            parts.Add(EncodeRlsFragment(layer.StorageLayerId, fragment));
+            if (EncodeRlsFragment(layer.StorageLayerId, fragment) is not { } encoded)
+            {
+                return null;
+            }
+
+            parts.Add(encoded);
         }
 
-        return hasFilter ? Hash(string.Join('|', parts)) : "none";
+        return hasFilter ? HashFull(string.Join('|', parts)) : "none";
     }
 
     internal static async Task<TileFieldMaskSnapshot> ResolveFieldMaskSnapshotAsync(
@@ -277,57 +291,145 @@ internal static class CloudTileCache
         }, current?.ETag, cancellationToken).ConfigureAwait(false);
     }
 
-    private static string EncodeRlsFragment(int storageLayerId, SqlFragment? fragment)
+    private const int MaxRlsValueDepth = 8;
+
+    private static string? EncodeRlsFragment(int storageLayerId, SqlFragment? fragment)
     {
         if (fragment is null)
         {
             return $"{storageLayerId.ToString(CultureInfo.InvariantCulture)}:none";
         }
 
-        // Length-prefix SQL and parameters so delimiters inside claim values cannot collide.
-        var encodedParams = string.Concat(fragment.Parameters.Select(EncodeRlsParameter));
+        var encodedParams = new StringBuilder();
+        foreach (var parameter in fragment.Parameters)
+        {
+            if (TryEncodeRlsValue(parameter, 0) is not { } encoded)
+            {
+                return null;
+            }
+
+            encodedParams.Append(encoded);
+        }
+
         var sql = fragment.Sql ?? string.Empty;
+        var dialect = fragment.Dialect is null
+            ? "n"
+            : string.Create(CultureInfo.InvariantCulture, $"v:{fragment.Dialect.Length}:{fragment.Dialect}");
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"{storageLayerId}:sql:{sql.Length}:{sql}:p:{fragment.Parameters.Count}:{encodedParams}");
+            $"{storageLayerId}:d:{dialect}:sql:{sql.Length}:{sql}:p:{fragment.Parameters.Count}:{encodedParams}");
     }
 
-    private static string EncodeRlsParameter(object? parameter) => parameter switch
+    // Encodes only values with an exact, type-tagged, injective text representation so two
+    // distinct parameter values can never collapse onto one cache key. Returns null otherwise.
+    private static string? TryEncodeRlsValue(object? value, int depth)
     {
-        null => "n;",
-        string text => string.Create(CultureInfo.InvariantCulture, $"s:{text.Length}:{text};"),
-        byte[] bytes => string.Create(CultureInfo.InvariantCulture, $"b:{bytes.Length}:{Convert.ToHexStringLower(bytes)};"),
-        bool flag => flag ? "bool:1;" : "bool:0;",
-        DateTime dt => string.Create(CultureInfo.InvariantCulture, $"dt:{dt.Kind}:{dt.Ticks};"),
-        DateTimeOffset dto => string.Create(CultureInfo.InvariantCulture, $"dto:{dto.UtcTicks}:{dto.Offset.Ticks};"),
-        DateOnly d => string.Create(CultureInfo.InvariantCulture, $"d:{d.DayNumber};"),
-        TimeOnly t => string.Create(CultureInfo.InvariantCulture, $"t:{t.Ticks};"),
-        TimeSpan ts => string.Create(CultureInfo.InvariantCulture, $"ts:{ts.Ticks};"),
-        Guid g => string.Create(CultureInfo.InvariantCulture, $"g:{g:D};"),
-        float f => $"f:{f.ToString("R", CultureInfo.InvariantCulture)};",
-        double d => $"dbl:{d.ToString("R", CultureInfo.InvariantCulture)};",
-        decimal m => $"dec:{m.ToString(CultureInfo.InvariantCulture)};",
-        sbyte or byte or short or ushort or int or uint or long or ulong or char
-            => FormatScalarParameter(parameter),
-        Array items => EncodeArrayParameter(items),
-        _ => throw new NotSupportedException(
-            $"Cannot build an exact tile cache RLS fingerprint for parameter type '{parameter.GetType().FullName}'."),
+        if (depth > MaxRlsValueDepth)
+        {
+            return null;
+        }
+
+        return value switch
+        {
+            null => "n;",
+            DBNull => "dbn;",
+            bool b => b ? "b:1;" : "b:0;",
+            char c => string.Create(CultureInfo.InvariantCulture, $"c:{(int)c};"),
+            string s => string.Create(CultureInfo.InvariantCulture, $"s:{s.Length}:{s};"),
+            Guid g => string.Create(CultureInfo.InvariantCulture, $"g:{g:D};"),
+            byte[] bytes => string.Create(CultureInfo.InvariantCulture, $"bytes:{bytes.Length}:{Convert.ToBase64String(bytes)};"),
+            Enum e => TryEncodeRlsEnum(e, depth),
+            Array array when array.Rank == 1 => TryEncodeRlsSequence(array, array.GetType().FullName ?? "arr", depth),
+            _ => TryEncodeRlsScalar(value) ?? TryEncodeRlsList(value, depth),
+        };
+    }
+
+    private static string? TryEncodeRlsScalar(object value) => value switch
+    {
+        sbyte v => string.Create(CultureInfo.InvariantCulture, $"i8:{v};"),
+        byte v => string.Create(CultureInfo.InvariantCulture, $"u8:{v};"),
+        short v => string.Create(CultureInfo.InvariantCulture, $"i16:{v};"),
+        ushort v => string.Create(CultureInfo.InvariantCulture, $"u16:{v};"),
+        int v => string.Create(CultureInfo.InvariantCulture, $"i32:{v};"),
+        uint v => string.Create(CultureInfo.InvariantCulture, $"u32:{v};"),
+        long v => string.Create(CultureInfo.InvariantCulture, $"i64:{v};"),
+        ulong v => string.Create(CultureInfo.InvariantCulture, $"u64:{v};"),
+        Int128 v => string.Create(CultureInfo.InvariantCulture, $"i128:{v};"),
+        UInt128 v => string.Create(CultureInfo.InvariantCulture, $"u128:{v};"),
+        decimal v => string.Create(CultureInfo.InvariantCulture, $"dec:{v};"),
+        Half v => string.Create(CultureInfo.InvariantCulture, $"f16:{BitConverter.HalfToInt16Bits(v)};"),
+        float v => string.Create(CultureInfo.InvariantCulture, $"f32:{BitConverter.SingleToInt32Bits(v)};"),
+        double v => string.Create(CultureInfo.InvariantCulture, $"f64:{BitConverter.DoubleToInt64Bits(v)};"),
+        _ => TryEncodeRlsTemporal(value),
     };
 
-    private static string FormatScalarParameter(object parameter)
+    private static string? TryEncodeRlsTemporal(object value) => value switch
     {
-        var typeName = parameter.GetType().Name;
-        var text = Convert.ToString(parameter, CultureInfo.InvariantCulture) ?? string.Empty;
-        return string.Create(CultureInfo.InvariantCulture, $"{typeName}:{text.Length}:{text};");
+        DateTime dt => string.Create(CultureInfo.InvariantCulture, $"dt:{(int)dt.Kind}:{dt.Ticks};"),
+        DateTimeOffset dto => string.Create(CultureInfo.InvariantCulture, $"dto:{dto.Ticks}:{dto.Offset.Ticks};"),
+        DateOnly d => string.Create(CultureInfo.InvariantCulture, $"date:{d.DayNumber};"),
+        TimeOnly t => string.Create(CultureInfo.InvariantCulture, $"time:{t.Ticks};"),
+        TimeSpan ts => string.Create(CultureInfo.InvariantCulture, $"ts:{ts.Ticks};"),
+        _ => null,
+    };
+
+    private static string? TryEncodeRlsEnum(Enum value, int depth)
+    {
+        var type = value.GetType();
+        var underlying = Convert.ChangeType(value, Enum.GetUnderlyingType(type), CultureInfo.InvariantCulture);
+        var encoded = TryEncodeRlsValue(underlying, depth + 1);
+        var typeName = type.FullName ?? type.Name;
+        return encoded is null
+            ? null
+            : string.Create(CultureInfo.InvariantCulture, $"enum:{typeName.Length}:{typeName}:{encoded}");
     }
 
-    private static string EncodeArrayParameter(Array items)
+    private static string? TryEncodeRlsList(object value, int depth)
     {
-        var elementType = items.GetType().GetElementType()?.FullName ?? string.Empty;
-        var encoded = string.Concat(items.Cast<object?>().Select(EncodeRlsParameter));
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $"arr:{elementType.Length}:{elementType}:{items.Length}:{encoded};");
+        var type = value.GetType();
+        if (!type.IsGenericType)
+        {
+            return null;
+        }
+
+        var definition = type.GetGenericTypeDefinition();
+        if (definition != typeof(List<>) && definition != typeof(ImmutableArray<>))
+        {
+            return null;
+        }
+
+        return value is System.Collections.IList list
+            ? TryEncodeRlsSequence(list, type.FullName ?? definition.Name, depth)
+            : null;
+    }
+
+    private static string? TryEncodeRlsSequence(System.Collections.IList items, string typeName, int depth)
+    {
+        int count;
+        try
+        {
+            count = items.Count;
+        }
+        catch (InvalidOperationException)
+        {
+            // default(ImmutableArray<T>) throws InvalidOperationException on IList.Count; skip caching.
+            return null;
+        }
+
+        var builder = new StringBuilder();
+        builder.Append(CultureInfo.InvariantCulture, $"seq:{typeName.Length}:{typeName}:{count}:");
+        for (var i = 0; i < count; i++)
+        {
+            if (TryEncodeRlsValue(items[i], depth + 1) is not { } encoded)
+            {
+                return null;
+            }
+
+            builder.Append(encoded);
+        }
+
+        builder.Append(';');
+        return builder.ToString();
     }
 
     private static string EncodeFieldMaskEntry(int storageLayerId, ImmutableArray<string> fields)

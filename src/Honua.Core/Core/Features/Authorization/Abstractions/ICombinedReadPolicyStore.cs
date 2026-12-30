@@ -38,6 +38,29 @@ public interface ILayerFieldMaskPolicyLookup
         CancellationToken cancellationToken = default);
 }
 
+public interface IScopedFieldMaskAttributeLookup
+{
+    bool CanReadScopedAttributes { get; }
+
+    Task<IReadOnlyList<ScopedFieldMaskMatch>> GetScopedAttributesAsync(
+        FieldMaskScope scope,
+        CancellationToken cancellationToken = default);
+}
+
+public readonly record struct FieldMaskScope(
+    IReadOnlyList<string> Roles,
+    IReadOnlySet<string> Services,
+    string Layer);
+
+public readonly record struct ScopedFieldMaskMatch(string Attribute)
+{
+    public bool MatchesRole { get; init; }
+
+    public bool MatchesNamedRole { get; init; }
+
+    public bool IsScopedLayerPolicy { get; init; }
+}
+
 public readonly record struct EffectiveReadPolicies(
     IReadOnlyList<RlsPolicy> RowPolicies,
     IReadOnlyList<FieldMaskPolicy> FieldPolicies)

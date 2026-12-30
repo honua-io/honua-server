@@ -11,7 +11,10 @@ using NetTopologySuite.IO.Esri.Shapefiles.Readers;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
-internal readonly record struct ShapefileSource(string ShpPath, Encoding Encoding, ImportLimits Limits);
+internal readonly record struct ShapefileSource(string ShpPath, Encoding Encoding, ImportLimits Limits)
+{
+    public int? SourceSrid { get; init; }
+}
 
 // Reads a shapefile only after its structure is validated. Invalid polygons are rebuilt from the record's rings
 // instead of being emptied, and a record that cannot be read becomes a reported row failure.
@@ -24,7 +27,7 @@ internal static class ShapefileFeatureReader
         ShapefileSource source,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var (shpPath, encoding, limits) = source;
+        var (shpPath, encoding, _) = source;
         var structure = ShapefileStructure.Validate(shpPath, encoding, cancellationToken);
         var options = new ShapefileReaderOptions
         {
@@ -36,7 +39,7 @@ internal static class ShapefileFeatureReader
         var dbfPath = Path.ChangeExtension(shpPath, ".dbf");
         using var commaValues = new DbfDecimalCommaValues(dbfPath, structure.Dbf, cancellationToken);
         using var cutUtf8Values = new DbfCutUtf8Values(dbfPath, structure.Dbf, encoding);
-        var recordSource = new RecordSource(structure, commaValues, limits) { CutUtf8Values = cutUtf8Values };
+        var recordSource = new RecordSource(structure, commaValues, source) { CutUtf8Values = cutUtf8Values };
         for (var recordIndex = 0; ReadRecord(reader, recordIndex) is { } record; recordIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -53,7 +56,7 @@ internal static class ShapefileFeatureReader
         }
     }
 
-    private readonly record struct RecordSource(ShapefileStructure Structure, DbfDecimalCommaValues CommaValues, ImportLimits Limits)
+    private readonly record struct RecordSource(ShapefileStructure Structure, DbfDecimalCommaValues CommaValues, ShapefileSource File)
     {
         public required DbfCutUtf8Values CutUtf8Values { get; init; }
     }
@@ -78,9 +81,10 @@ internal static class ShapefileFeatureReader
 
         AsCalendarDates(feature.Attributes);
         var isWithinLimits = ImportGeometrySizeGuard
-            .Check(feature.Geometry, source.Limits.MaxVertices, source.Limits.MaxRings).IsWithinLimits;
+            .Check(feature.Geometry, source.File.Limits.MaxVertices, source.File.Limits.MaxRings).IsWithinLimits;
         return isWithinLimits
-            ? UnreadableSourceFeature.AtIndex(ShapefilePolygons.Normalize(feature, () => source.Structure.ReadRings(recordIndex)), recordIndex)
+            ? UnreadableSourceFeature.AtIndex(
+                ShapefilePolygons.Normalize(feature, () => source.Structure.ReadRings(recordIndex), source.File.SourceSrid), recordIndex)
             : feature;
     }
 

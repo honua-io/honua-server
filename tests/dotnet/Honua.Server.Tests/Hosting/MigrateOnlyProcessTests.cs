@@ -23,7 +23,7 @@ public sealed class MigrateOnlyProcessTests
         run.Summary.GetProperty("code").GetString().Should().Be("invalid-configuration");
         run.Summary.GetProperty("message").GetString().Should().Contain("ConnectionStrings:DefaultConnection");
         run.StandardError.Should().NotContain("Now listening on:", "migrate-only mode never starts Kestrel");
-        run.StandardError.Should().NotContain("Unhandled exception");
+        RefusedBootRun.AssertNoUnhandledError(run.StandardError);
     }
 
     [IntegrationTest]

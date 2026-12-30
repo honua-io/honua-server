@@ -90,7 +90,7 @@ class ReplayTests(unittest.TestCase):
             changed.flush()
             selection = select_shards(changed.name)
         self.assertEqual(selection["shards"][:2], ADMIN_SHARDS)
-        pins = selection["run_all_pins"]
+        pins = selection["pins"]
         self.assertEqual(selection["shards"][-len(pins):] if pins else [], pins)
         capped = selection["shards"][2:len(selection["shards"]) - len(pins)]
         self.assertEqual(len(capped), 6)

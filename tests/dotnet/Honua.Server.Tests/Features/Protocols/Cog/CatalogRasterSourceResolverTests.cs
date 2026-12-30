@@ -227,6 +227,20 @@ public sealed class CatalogRasterSourceResolverTests
         result.Should().Be(RasterSourceLayerResolution.Success(900));
     }
 
+    // A catalog in which the layer has one stored raster.
+    internal static ServiceProvider CatalogWithRasterOf(int layerId, MetadataV2GraphSnapshot snapshot)
+    {
+        var store = Substitute.For<ICogStore>();
+        store.ListByLayerAsync(layerId, Arg.Any<CancellationToken>()).Returns([CreateRegistration(91, layerId)]);
+        store.GetAsync(91, Arg.Any<CancellationToken>()).Returns(CreateRegistration(91, layerId));
+        return BuildServices(
+            store,
+            snapshot,
+            HeaderProbeReader(
+                new CloudObjectMetadata { SizeBytes = 4_096, Version = "s3-version-9", ETag = "etag-9" },
+                Task.FromResult(BuildMinimalTiffHeader(width: 64, height: 64, bands: 1, bitsPerSample: 16))));
+    }
+
     private static ICogStore StoreWithRegistration()
     {
         var store = Substitute.For<ICogStore>();
@@ -267,7 +281,7 @@ public sealed class CatalogRasterSourceResolverTests
         return services.BuildServiceProvider();
     }
 
-    private static CatalogRasterSourceResolver CreateResolver(
+    internal static CatalogRasterSourceResolver CreateResolver(
         ServiceProvider services,
         long? maxDecodedRasterBytes = null)
     {

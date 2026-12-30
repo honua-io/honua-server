@@ -758,8 +758,7 @@ public sealed class ZarrMetadataExtractor
         ResolveStoreGeoreferencing(JsonElement? attrsElement, List<ZarrArrayMetadata> arrays)
     {
         var srid = 0;
-        double xMin = 0, yMin = 0, xMax = 0, yMax = 0;
-        bool hasExtent = false;
+        RasterExtent? parsedExtent = null;
         string? primary = null;
         string? xDim = null;
         string? yDim = null;
@@ -769,37 +768,8 @@ public sealed class ZarrMetadataExtractor
 
         if (attrsElement is { ValueKind: JsonValueKind.Object } root)
         {
-            if (root.TryGetProperty("crs_wkid", out var crsEl) && crsEl.ValueKind == JsonValueKind.Number && crsEl.TryGetInt32(out var crsValue))
-            {
-                srid = crsValue;
-            }
-            else if (root.TryGetProperty("crs", out var crsStringEl) && crsStringEl.ValueKind == JsonValueKind.String &&
-                     TryParseEpsg(crsStringEl.GetString(), out var parsedSrid))
-            {
-                srid = parsedSrid;
-            }
-
-            if (root.TryGetProperty("extent", out var extentEl) && extentEl.ValueKind == JsonValueKind.Array)
-            {
-                var coords = new List<double>();
-                coords.AddRange(extentEl.EnumerateArray()
-                    .Select(entry =>
-                        entry.ValueKind == JsonValueKind.Number &&
-                        entry.TryGetDouble(out var value)
-                            ? (double?)value
-                            : null)
-                    .Where(value => value.HasValue)
-                    .Select(value => value.GetValueOrDefault()));
-                if (coords.Count == 4)
-                {
-                    xMin = coords[0];
-                    yMin = coords[1];
-                    xMax = coords[2];
-                    yMax = coords[3];
-                    hasExtent = true;
-                }
-            }
-
+            srid = ResolveStoreSrid(root);
+            parsedExtent = TryReadFiniteExtent(root, srid);
             primary = ReadOptionalString(root, "primary_variable");
             xDim = ReadOptionalString(root, "x_dimension");
             yDim = ReadOptionalString(root, "y_dimension");
@@ -813,16 +783,70 @@ public sealed class ZarrMetadataExtractor
             primary = arrays[0].Name;
         }
 
-        var extent = new RasterExtent
+        var extent = parsedExtent ?? new RasterExtent
         {
-            XMin = hasExtent ? xMin : 0,
-            YMin = hasExtent ? yMin : 0,
-            XMax = hasExtent ? xMax : (arrays.Count > 0 && arrays[0].Shape.Length >= 1 ? arrays[0].Shape[^1] : 0),
-            YMax = hasExtent ? yMax : (arrays.Count > 0 && arrays[0].Shape.Length >= 2 ? arrays[0].Shape[^2] : 0),
+            XMin = 0,
+            YMin = 0,
+            XMax = arrays.Count > 0 && arrays[0].Shape.Length >= 1 ? arrays[0].Shape[^1] : 0,
+            YMax = arrays.Count > 0 && arrays[0].Shape.Length >= 2 ? arrays[0].Shape[^2] : 0,
             Srid = srid
         };
 
         return (srid, extent, primary, xDim, yDim, tDim, temporal, axes);
+    }
+
+    private static int ResolveStoreSrid(JsonElement root)
+    {
+        if (root.TryGetProperty("crs_wkid", out var crsEl) && crsEl.ValueKind == JsonValueKind.Number && crsEl.TryGetInt32(out var crsValue))
+        {
+            return crsValue;
+        }
+
+        if (root.TryGetProperty("crs", out var crsStringEl) && crsStringEl.ValueKind == JsonValueKind.String &&
+            TryParseEpsg(crsStringEl.GetString(), out var parsedSrid))
+        {
+            return parsedSrid;
+        }
+
+        return 0;
+    }
+
+    private static RasterExtent? TryReadFiniteExtent(JsonElement root, int srid)
+    {
+        if (!root.TryGetProperty("extent", out var extentEl) || extentEl.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var coords = new List<double>(4);
+        foreach (var entry in extentEl.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Number || !entry.TryGetDouble(out var value))
+            {
+                continue;
+            }
+
+            if (!double.IsFinite(value))
+            {
+                throw new InvalidDataException("Zarr extent coordinates must be finite numbers.");
+            }
+
+            coords.Add(value);
+        }
+
+        if (coords.Count != 4)
+        {
+            return null;
+        }
+
+        return new RasterExtent
+        {
+            XMin = coords[0],
+            YMin = coords[1],
+            XMax = coords[2],
+            YMax = coords[3],
+            Srid = srid
+        };
     }
 
     internal static (string? TemporalDimension, TemporalExtent? Temporal, ZarrAxis[] Axes) ResolveTemporalAndAdditionalAxes(
@@ -921,7 +945,7 @@ public sealed class ZarrMetadataExtractor
         var values = new List<double>();
         foreach (var entry in element.EnumerateArray())
         {
-            if (entry.ValueKind == JsonValueKind.Number && entry.TryGetDouble(out var d))
+            if (entry.ValueKind == JsonValueKind.Number && entry.TryGetDouble(out var d) && double.IsFinite(d))
             {
                 values.Add(d);
             }
@@ -935,10 +959,17 @@ public sealed class ZarrMetadataExtractor
 
     private static bool TryReadDouble(JsonElement root, string property, out double value)
     {
+        if (root.TryGetProperty(property, out var el) &&
+            el.ValueKind == JsonValueKind.Number &&
+            el.TryGetDouble(out var parsed) &&
+            double.IsFinite(parsed))
+        {
+            value = parsed;
+            return true;
+        }
+
         value = 0;
-        return root.TryGetProperty(property, out var el) &&
-               el.ValueKind == JsonValueKind.Number &&
-               el.TryGetDouble(out value);
+        return false;
     }
 
     private static TemporalExtent? ResolveTemporalExtent(JsonElement root, string? tDim, List<ZarrArrayMetadata> arrays)
@@ -1006,6 +1037,7 @@ public sealed class ZarrMetadataExtractor
         if (root.TryGetProperty("t_step_seconds", out var secEl) &&
             secEl.ValueKind == JsonValueKind.Number &&
             secEl.TryGetDouble(out var parsedSeconds) &&
+            double.IsFinite(parsedSeconds) &&
             parsedSeconds > 0)
         {
             seconds = parsedSeconds;
@@ -1014,7 +1046,10 @@ public sealed class ZarrMetadataExtractor
 
         if (root.TryGetProperty("t_step", out var stepEl))
         {
-            if (stepEl.ValueKind == JsonValueKind.Number && stepEl.TryGetDouble(out var numericStep) && numericStep > 0)
+            if (stepEl.ValueKind == JsonValueKind.Number &&
+                stepEl.TryGetDouble(out var numericStep) &&
+                double.IsFinite(numericStep) &&
+                numericStep > 0)
             {
                 seconds = numericStep;
                 return true;

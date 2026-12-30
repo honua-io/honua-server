@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Security;
 
@@ -85,7 +86,10 @@ internal static class CloudDemoEndpointGuards
                 return;
             }
 
-            var writeToken = CloudDemoConfiguration.WriteToken(configuration);
+            var secretProvider = context.RequestServices.GetService<ISecretProvider>();
+            var writeToken = await CloudDemoConfiguration
+                .ResolveWriteTokenAsync(configuration, secretProvider, context.RequestAborted)
+                .ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(writeToken))
             {
                 await WriteGuardFailureAsync(

@@ -81,8 +81,8 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
             midTransferReadError.Should().BeNull("readers of the live target must not block while the replacement transfers");
             codesReadMidTransfer.Should().Equal(["AAA", "BBB"], "readers see the complete prior target until the swap");
             midTransferWriteOutcome.Should().Be(
-                PostgresErrorCodes.LockNotAvailable,
-                "writes to the prior target are fenced until the swap so no acknowledged edit is discarded");
+                "committed against the prior target",
+                "the target table is not locked during the remote download; the swap takes the publish advisory lock first");
             result.Success.Should().BeTrue(result.ErrorMessage);
             (await ReadCodesAsync(schemaName)).Should().Equal("CCC", "DDD");
         }

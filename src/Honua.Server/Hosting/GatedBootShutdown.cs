@@ -69,7 +69,7 @@ internal static class GatedBootShutdown
         ArgumentException.ThrowIfNullOrEmpty(refusalMessage);
 
         Environment.ExitCode = RefusalExitCode;
-        Console.Error.WriteLine(refusalMessage);
+        ProcessErrorLog.Write(new(refusalMessage, ProcessErrorLog.RefusalEventKind));
 
         try
         {
@@ -77,8 +77,7 @@ internal static class GatedBootShutdown
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Console.Error.WriteLine(
-                "Gated boot shutdown did not complete: " + ex.GetType().Name + ": " + ex.Message);
+            ProcessErrorLog.Write(new("Gated boot shutdown did not complete.", ProcessErrorLog.RefusalEventKind, ex));
         }
 
         // Instance finalizers of native handles must run before the runtime unloads their modules.
