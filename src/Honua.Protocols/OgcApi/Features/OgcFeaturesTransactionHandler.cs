@@ -2103,7 +2103,9 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     properties = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
                     foreach (var property in propertiesProperty.EnumerateObject())
                     {
-                        properties[property.Name] = JsonElementConverter.ConvertToObject(property.Value);
+                        properties[property.Name] = property.Value.ValueKind == JsonValueKind.Null
+                            ? null
+                            : OgcPatchPayloadHelpers.ReadMember(property.Value);
                     }
                 }
                 else
