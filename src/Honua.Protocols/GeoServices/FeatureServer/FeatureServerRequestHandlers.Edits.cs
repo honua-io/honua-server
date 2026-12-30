@@ -1865,7 +1865,7 @@ internal static partial class FeatureServerEndpoints
         Dictionary<string, StringValues>? filter = null;
         foreach (var key in DeleteFilterParameterKeys)
         {
-            if (!FeatureServerJsonMembers.TryGetIgnoringCase(root, key, out var element))
+            if (FeatureServerJsonMembers.FindIgnoringCase(root, key) is not { } element)
             {
                 continue;
             }
@@ -2081,17 +2081,17 @@ internal static partial class FeatureServerEndpoints
 
     private static void ReadJsonTextOptions(JsonElement root, ApplyEditsRequest request)
     {
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "f", out var formatElement) && formatElement.ValueKind == JsonValueKind.String)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "f") is { } formatElement && formatElement.ValueKind == JsonValueKind.String)
         {
             request.F = formatElement.GetString();
         }
 
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "gdbVersion", out var gdbVersionElement) && gdbVersionElement.ValueKind == JsonValueKind.String)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "gdbVersion") is { } gdbVersionElement && gdbVersionElement.ValueKind == JsonValueKind.String)
         {
             request.GdbVersion = gdbVersionElement.GetString();
         }
 
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "attachments", out var attachmentsElement) && !IsEmptyEditPayload(attachmentsElement.GetRawText()))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "attachments") is { } attachmentsElement && !IsEmptyEditPayload(attachmentsElement.GetRawText()))
         {
             request.Attachments = [attachmentsElement.GetRawText()];
         }
@@ -2101,7 +2101,7 @@ internal static partial class FeatureServerEndpoints
 
     private static void ReadJsonInputSpatialReference(JsonElement root, ApplyEditsRequest request)
     {
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "inSR", out var inSrElement) && inSrElement.ValueKind != JsonValueKind.Null)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "inSR") is { } inSrElement && inSrElement.ValueKind != JsonValueKind.Null)
         {
             request.InSr = inSrElement.ValueKind == JsonValueKind.String ? inSrElement.GetString() : inSrElement.GetRawText();
         }
@@ -2114,7 +2114,7 @@ internal static partial class FeatureServerEndpoints
     {
         error = null;
 
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "rollbackOnFailure", out var rollbackElement))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "rollbackOnFailure") is { } rollbackElement)
         {
             request.RollbackOnFailureExplicitlySet = true;
             if (!TryParseBooleanElement(rollbackElement, out var rollbackOnFailure))
@@ -2126,7 +2126,7 @@ internal static partial class FeatureServerEndpoints
             request.RollbackOnFailure = rollbackOnFailure;
         }
 
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "useGlobalIds", out var globalIdsElement))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "useGlobalIds") is { } globalIdsElement)
         {
             if (!TryParseBooleanElement(globalIdsElement, out var useGlobalIds))
             {
@@ -2137,7 +2137,7 @@ internal static partial class FeatureServerEndpoints
             request.UseGlobalIds = useGlobalIds;
         }
 
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "returnEditMoment", out var editMomentElement))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "returnEditMoment") is { } editMomentElement)
         {
             if (!TryParseBooleanElement(editMomentElement, out var returnEditMoment))
             {
@@ -2151,7 +2151,7 @@ internal static partial class FeatureServerEndpoints
         ReadJsonTextOptions(root, request);
 
         // Unsupported GSR controls: read them so a non-default value is rejected, not dropped.
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "async", out var asyncElement))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "async") is { } asyncElement)
         {
             if (!TryParseBooleanElement(asyncElement, out var isAsync))
             {
@@ -2162,7 +2162,7 @@ internal static partial class FeatureServerEndpoints
             request.Async = isAsync;
         }
 
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "useUniqueIds", out var uniqueIdsElement))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "useUniqueIds") is { } uniqueIdsElement)
         {
             if (!TryParseBooleanElement(uniqueIdsElement, out var useUniqueIds))
             {
@@ -2173,22 +2173,22 @@ internal static partial class FeatureServerEndpoints
             request.UseUniqueIds = useUniqueIds;
         }
 
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "editsUploadId", out var uploadIdElement) && uploadIdElement.ValueKind != JsonValueKind.Null)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "editsUploadId") is { } uploadIdElement && uploadIdElement.ValueKind != JsonValueKind.Null)
         {
             request.EditsUploadId = uploadIdElement.ToString();
         }
 
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "editsUploadFormat", out var uploadFormatElement) && uploadFormatElement.ValueKind != JsonValueKind.Null)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "editsUploadFormat") is { } uploadFormatElement && uploadFormatElement.ValueKind != JsonValueKind.Null)
         {
             request.EditsUploadFormat = uploadFormatElement.ToString();
         }
 
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "assetMaps", out var assetMapsElement) && !IsEmptyEditPayload(assetMapsElement.GetRawText()))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "assetMaps") is { } assetMapsElement && !IsEmptyEditPayload(assetMapsElement.GetRawText()))
         {
             request.AssetMaps = [assetMapsElement.GetRawText()];
         }
 
-        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "datumTransformation", out var datumElement) && !IsEmptyEditPayload(datumElement.GetRawText()))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "datumTransformation") is { } datumElement && !IsEmptyEditPayload(datumElement.GetRawText()))
         {
             request.DatumTransformation = datumElement.GetRawText();
         }
@@ -2237,7 +2237,7 @@ internal static partial class FeatureServerEndpoints
         features = null;
         error = null;
 
-        if (!FeatureServerJsonMembers.TryGetIgnoringCase(root, key, out var element))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, key) is not { } element)
         {
             return true;
         }
@@ -2352,7 +2352,7 @@ internal static partial class FeatureServerEndpoints
         deletes = null;
         error = null;
 
-        if (!FeatureServerJsonMembers.TryGetIgnoringCase(root, key, out var element) || element.ValueKind == JsonValueKind.Null)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, key) is not { } element || element.ValueKind == JsonValueKind.Null)
         {
             return true;
         }
