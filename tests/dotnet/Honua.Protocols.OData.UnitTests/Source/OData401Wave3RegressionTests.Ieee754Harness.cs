@@ -77,11 +77,21 @@ public sealed partial class OData401Wave3RegressionTests
         reader.GetAsync(1, 9007199254740993L, Arg.Any<CancellationToken>()).Returns(feature);
         reader.QueryStatisticsAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(default(ImmutableArray<IReadOnlyDictionary<string, object?>>));
+        var streamingStore = Substitute.For<IStreamingFeatureStore>();
+        streamingStore.StreamFeaturesAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ToAsyncEnumerable(feature));
 
         var services = new ServiceCollection();
         RegisterIeee754Dependencies(services, graphProvider, reader);
+        services.AddSingleton(streamingStore);
         services.AddOData();
         return services.BuildServiceProvider();
+    }
+
+    private static async IAsyncEnumerable<Feature> ToAsyncEnumerable(Feature feature)
+    {
+        yield return feature;
+        await Task.CompletedTask;
     }
 
     private static void RegisterIeee754Dependencies(
@@ -106,7 +116,6 @@ public sealed partial class OData401Wave3RegressionTests
         services.AddSingleton(Substitute.For<IFeatureWriter>());
         services.AddSingleton(new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>()));
         services.AddSingleton(Substitute.For<IRelationshipStore>());
-        services.AddSingleton(Substitute.For<IStreamingFeatureStore>());
         services.AddSingleton(Substitute.For<IResponseCache>());
         services.AddSingleton(Options.Create(new CacheOptions()));
         services.AddSingleton(Substitute.For<IFilterExpressionTranslator>());
