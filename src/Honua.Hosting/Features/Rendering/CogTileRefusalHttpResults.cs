@@ -27,7 +27,7 @@ internal static class CogTileRefusalHttpResults
         return lookup.Result is null && lookup.ReadFailed ? CreateUnavailable(context) : null;
     }
 
-    private static IResult CreateUnavailable(HttpContext context)
+    internal static IResult CreateUnavailable(HttpContext context)
         => StandardErrorResponseFormatter.FormatError(
             context,
             new StandardErrorResponse(

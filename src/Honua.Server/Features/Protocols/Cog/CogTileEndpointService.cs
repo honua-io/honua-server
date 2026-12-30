@@ -232,6 +232,11 @@ internal sealed class CogTileEndpointService
                 .ConfigureAwait(false);
         }
 
+        if (outcome.ReadFailed)
+        {
+            return CogTileRefusalHttpResults.CreateUnavailable(context);
+        }
+
         if (outcome.Tile is not { } tile)
         {
             return StandardErrorHelpers.CreateNotFound(context, "Tile not found for the registered cloud raster.");
