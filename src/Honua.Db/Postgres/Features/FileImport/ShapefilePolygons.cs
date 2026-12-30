@@ -55,13 +55,14 @@ internal static class ShapefilePolygons
 
     private static IFeature RebuildUnwrapped(IFeature feature, IReadOnlyList<Coordinate[]> rings)
     {
+        var unwrapped = AntimeridianCutter.UnwrapRings(rings);
         var (written, asWritten) = Assemble(rings, feature.Geometry, RingWinding.Standard);
-        if (asWritten && (written.IsValid || HasHoleInLongPolygon(written)))
+        if (asWritten && (written.IsValid || (HasHoleInLongPolygon(written) && !FitsWithoutChange(unwrapped, feature.Geometry))))
         {
             return Rebuild(feature, rings);
         }
 
-        var rebuilt = Rebuild(feature, AntimeridianCutter.UnwrapRings(rings));
+        var rebuilt = Rebuild(feature, unwrapped);
         if (rebuilt.Geometry is { } geometry)
         {
             if (rebuilt is RepairedSourceGeometryFeature repaired)
@@ -75,7 +76,9 @@ internal static class ShapefilePolygons
         return rebuilt;
     }
 
-    // A shell that crosses the short way is written counter-clockwise in longitudes of -180 to 180, so no hole lies in it there.
+    private static bool FitsWithoutChange(IReadOnlyList<Coordinate[]> rings, NtsGeometry read)
+        => Assemble(rings, read, RingWinding.Standard).AsWritten;
+
     private static bool HasHoleInLongPolygon(NtsGeometry written)
         => Enumerable.Range(0, written.NumGeometries).Select(index => (Polygon)written.GetGeometryN(index))
             .Any(static polygon => polygon.NumInteriorRings > 0

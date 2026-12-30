@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Import.Domain;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit.Attributes;
@@ -103,6 +104,31 @@ public sealed class AntimeridianShapefileImportTests
         stored.Coordinates.Where(point => Math.Abs(point.X) < 171).Select(point => point.M).Should().BeSubsetOf([1, 2, 3, 4]).And.Contain([1, 2, 3, 4]);
     }
 
+    public static TheoryData<string, (double X, double Y)[][], double> CoastlineShapefileRings => new()
+    {
+        { "level crossing below the hole", [Coastline(4, 5), Hole(165, 10)], 274 },
+        { "sloped crossing below the hole", [Coastline(4, 6), Hole(165, 10)], 279 },
+        { "level crossing above the hole", [Coastline(16, 17), Hole(165, 2)], 274 },
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(CoastlineShapefileRings))]
+    public async Task ReadShapefile_ShellThatCrossesOnlyPartOfItsHeight_IsStoredWithItsHoleInEveryMode(
+        string shape, (double X, double Y)[][] rings, double area)
+    {
+        foreach (var mode in new[] { ValidationMode.Repair, ValidationMode.Strict })
+        {
+            var outcome = await ImportShapeAsync(rings, mode);
+
+            outcome.Skipped.Should().BeFalse(shape);
+            new WKBReader().Read(outcome.Wkb!).Area.Should().BeApproximately(area, 1e-6, shape);
+            outcome.RepairedCount.Should().Be(0, shape);
+        }
+    }
+
+    private static (double X, double Y)[] Coastline(double crossingSouth, double crossingNorth)
+        => [(160, 0), (160, 20), (175, 20), (175, crossingNorth), (185, crossingSouth + 1), (185, crossingSouth), (175, crossingSouth), (175, 0), (160, 0)];
+
     [UnitTest]
     public async Task ReadShapefile_CrossingPolygonThatIntersectsItself_IsRepairedAroundTheAntimeridian()
     {
@@ -113,7 +139,8 @@ public sealed class AntimeridianShapefileImportTests
         outcome.SplitCount.Should().Be(1);
     }
 
-    private static async Task<WkbTallyOutcome> ImportShapeAsync((double X, double Y)[][] rings)
+    private static async Task<WkbTallyOutcome> ImportShapeAsync(
+        (double X, double Y)[][] rings, ValidationMode mode = ValidationMode.Repair)
     {
         var shapefile = new ShapefileTestFiles { ShapeType = 5 };
         shapefile.Shapes.Add(ShapefileTestFiles.PolygonRecord(
@@ -121,21 +148,21 @@ public sealed class AntimeridianShapefileImportTests
         shapefile.Rows.Add(["shape"]);
         var feature = (await shapefile.ReadFeaturesAsync(sourceSrid: 4326)).Should().ContainSingle().Subject;
         feature.Geometry!.SRID = 4326;
-        return ImportedGeometry.CreateWkbWithTally(CreateService(), feature, targetSrid: 4326);
+        return ImportedGeometry.CreateWkbWithTally(CreateService(mode), feature, targetSrid: 4326);
     }
 
     private static (double X, double Y)[] Clockwise(double west, double width)
         => [(west, 0), (west, 10), (west + width, 10), (west + width, 0), (west, 0)];
 
-    private static (double X, double Y)[] Hole(double west)
-        => [(west, 2), (west + 6, 2), (west + 6, 8), (west, 8), (west, 2)];
+    private static (double X, double Y)[] Hole(double west, double south = 2)
+        => [(west, south), (west + 6, south), (west + 6, south + 6), (west, south + 6), (west, south)];
 
-    private static StreamingFileImportService CreateService()
+    private static StreamingFileImportService CreateService(ValidationMode mode = ValidationMode.Repair)
         => new(
             new ThrowingConnectionProvider(),
             new NoopCrsDetectionService(),
             new TestFileFormatDetectionService(),
             new NoopPerformanceMonitor(),
             NullLogger<StreamingFileImportService>.Instance,
-            limits: new ImportLimits());
+            limits: new ImportLimits { GeometryValidityMode = mode, SkipInvalidGeometry = true });
 }
