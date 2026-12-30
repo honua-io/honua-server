@@ -961,9 +961,7 @@ public sealed class Fes20ParserTests
         var typedDto = ParseTypedLiteral("xs:dateTime", "2026-06-01T12:00:00").Value.Should().BeOfType<DateTimeOffset>().Subject;
         var instantDto = instant.Should().BeOfType<TemporalPredicate>().Which.Right.Should().BeOfType<Literal>().Which.Value.Should().BeOfType<DateTimeOffset>().Subject;
         var interval = period.Should().BeOfType<TemporalPredicate>().Which.Right.Should().BeOfType<IntervalLiteral>().Subject;
-        var startDto = interval.Start!.Value.Should().BeOfType<DateTimeOffset>().Subject;
-        var endDto = interval.End!.Value.Should().BeOfType<DateTimeOffset>().Subject;
-
+        var (startDto, endDto) = (interval.Start!.Value.Should().BeOfType<DateTimeOffset>().Subject, interval.End!.Value.Should().BeOfType<DateTimeOffset>().Subject);
         dateOnly.Should().BeOfType<TemporalPredicate>().Which.Right.Should().BeOfType<Literal>().Which.Value.Should().Be(new DateOnly(2026, 6, 1));
         (instantDto, instantDto.Offset).Should().Be((new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero), TimeSpan.Zero));
         (startDto, startDto.Offset).Should().Be((new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero), TimeSpan.Zero));
