@@ -392,7 +392,9 @@ public sealed class ObservabilityAlertEndpointsPostgresTests : IAsyncLifetime
             $"""SELECT suppressed_until FROM "{_schema}".alert_event_lifecycle WHERE event_id = @event_id""",
             connection);
         cmd.Parameters.AddWithValue("event_id", _eventId);
-        var persisted = (DateTimeOffset)(await cmd.ExecuteScalarAsync())!;
+        await using var reader = await cmd.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        var persisted = reader.GetFieldValue<DateTimeOffset>(0);
         persisted.Should().Be(expectedUtc);
     }
 }
