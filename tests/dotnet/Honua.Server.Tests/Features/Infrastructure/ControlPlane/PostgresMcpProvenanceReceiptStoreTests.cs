@@ -152,32 +152,35 @@ public sealed class PostgresMcpProvenanceReceiptStoreTests(DatabaseFixtureAdapte
     private static McpAnswerProvenanceEnvelope CreateEnvelope(
         string receiptId,
         string resultDigest,
-        DateTimeOffset executedAt) => new()
+        DateTimeOffset executedAt)
     {
-        Schema = McpAnswerProvenanceConstants.Schema,
-        Candidate = new McpProvenanceCandidate
+        return new McpAnswerProvenanceEnvelope
         {
-            SourceSha = SampleSha,
-            ImageDigest = SampleImageDigest,
-            CandidateCutAt = BaseTime.AddDays(-1),
-        },
-        Layers = [new McpProvenanceLayerReference { LayerId = "parcels", Version = "rev:1" }],
-        ExecutedRequests =
-        [
-            new McpReplayableRequest
+            Schema = McpAnswerProvenanceConstants.Schema,
+            Candidate = new McpProvenanceCandidate
             {
-                Protocol = "geoservices-rest",
-                Method = "GET",
-                Path = "/rest/services/test/FeatureServer/0/query",
-                QueryCanonical = "f=json&limit=10",
-                ResponseSha256 = SampleResponseDigest,
+                SourceSha = SampleSha,
+                ImageDigest = SampleImageDigest,
+                CandidateCutAt = BaseTime.AddDays(-1),
             },
-        ],
-        ResultDigest = resultDigest,
-        ReceiptId = receiptId,
-        EvidenceReceiptSchema = McpAnswerProvenanceConstants.EvidenceReceiptSchema,
-        ExecutedAt = executedAt,
-    };
+            Layers = [new McpProvenanceLayerReference { LayerId = "parcels", Version = "rev:1" }],
+            ExecutedRequests =
+            [
+                new McpReplayableRequest
+                {
+                    Protocol = "geoservices-rest",
+                    Method = "GET",
+                    Path = "/rest/services/test/FeatureServer/0/query",
+                    QueryCanonical = "f=json&limit=10",
+                    ResponseSha256 = SampleResponseDigest,
+                },
+            ],
+            ResultDigest = resultDigest,
+            ReceiptId = receiptId,
+            EvidenceReceiptSchema = McpAnswerProvenanceConstants.EvidenceReceiptSchema,
+            ExecutedAt = executedAt,
+        };
+    }
 
     private sealed record ReceiptSpec
     {
