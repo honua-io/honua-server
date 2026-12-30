@@ -104,4 +104,101 @@ public sealed class LeaseHolderTests
         allowCallbackExit.Set();
         (await renewTask.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeFalse();
     }
+
+    [UnitTest]
+    public async Task TryAcquireOrExtendAsync_AfterTransientRenewalFailure_RenewsOwnLeaseInsteadOfLockingOut()
+    {
+        var store = new NonReentrantLeaseStore();
+        using var holder = new LeaseHolder(store, "feature-change-webhook", TimeSpan.FromMinutes(10));
+        using var peer = new LeaseHolder(store, "feature-change-webhook", TimeSpan.FromMinutes(10));
+
+        (await holder.TryAcquireOrExtendAsync()).Should().BeTrue();
+        var firstLostToken = holder.LeaseLostToken;
+
+        store.FailNextRenewal();
+        (await holder.TryAcquireOrExtendAsync()).Should().BeFalse();
+        holder.HasLease.Should().BeFalse();
+        firstLostToken.IsCancellationRequested.Should().BeTrue();
+        (await peer.TryAcquireOrExtendAsync()).Should().BeFalse("the lease is still owned in the store");
+
+        (await holder.TryAcquireOrExtendAsync()).Should().BeTrue();
+        holder.HasLease.Should().BeTrue();
+        holder.LeaseLostToken.IsCancellationRequested.Should().BeFalse();
+        store.TryAcquireCalls.Should().Be(2, "recovery renews the holder's own unexpired lease");
+    }
+
+    [UnitTest]
+    public async Task TryAcquireOrExtendAsync_AfterRenewalFailureAndExpiry_AcquiresWhenFreeOrWaitsWhenTaken()
+    {
+        var store = new NonReentrantLeaseStore();
+        using var holder = new LeaseHolder(store, "feature-change-webhook", TimeSpan.FromMinutes(10));
+        using var peer = new LeaseHolder(store, "feature-change-webhook", TimeSpan.FromMinutes(10));
+
+        (await holder.TryAcquireOrExtendAsync()).Should().BeTrue();
+        store.FailNextRenewal();
+        (await holder.TryAcquireOrExtendAsync()).Should().BeFalse();
+
+        store.Expire("feature-change-webhook");
+        (await peer.TryAcquireOrExtendAsync()).Should().BeTrue();
+        (await holder.TryAcquireOrExtendAsync()).Should().BeFalse();
+
+        store.Expire("feature-change-webhook");
+        (await holder.TryAcquireOrExtendAsync()).Should().BeTrue();
+        holder.HasLease.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task ReleaseAsync_AfterTransientRenewalFailure_ReleasesLeaseForPeers()
+    {
+        var store = new NonReentrantLeaseStore();
+        using var holder = new LeaseHolder(store, "feature-change-webhook", TimeSpan.FromMinutes(10));
+        using var peer = new LeaseHolder(store, "feature-change-webhook", TimeSpan.FromMinutes(10));
+
+        (await holder.TryAcquireOrExtendAsync()).Should().BeTrue();
+        store.FailNextRenewal();
+        (await holder.TryAcquireOrExtendAsync()).Should().BeFalse();
+
+        await holder.ReleaseAsync();
+
+        (await peer.TryAcquireOrExtendAsync()).Should().BeTrue();
+    }
+
+    private sealed class NonReentrantLeaseStore : ILeaseStore
+    {
+        private readonly Dictionary<string, string> _owners = new(StringComparer.Ordinal);
+        private int _failNextRenewal;
+        private int _tryAcquireCalls;
+
+        public int TryAcquireCalls => Volatile.Read(ref _tryAcquireCalls);
+
+        public void FailNextRenewal() => Interlocked.Exchange(ref _failNextRenewal, 1);
+
+        public void Expire(string leaseKey) => _owners.Remove(leaseKey);
+
+        public Task<bool> TryAcquireAsync(LeaseClaim claim, TimeSpan duration, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _tryAcquireCalls);
+            return Task.FromResult(_owners.TryAdd(claim.LeaseKey, claim.OwnerId));
+        }
+
+        public Task<bool> RenewAsync(LeaseClaim claim, TimeSpan duration, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Exchange(ref _failNextRenewal, 0) == 1)
+            {
+                throw new IOException("Transient lease store error.");
+            }
+
+            return Task.FromResult(_owners.TryGetValue(claim.LeaseKey, out var owner) && owner == claim.OwnerId);
+        }
+
+        public Task ReleaseAsync(LeaseClaim claim, CancellationToken cancellationToken = default)
+        {
+            if (_owners.TryGetValue(claim.LeaseKey, out var owner) && owner == claim.OwnerId)
+            {
+                _owners.Remove(claim.LeaseKey);
+            }
+
+            return Task.CompletedTask;
+        }
+    }
 }
