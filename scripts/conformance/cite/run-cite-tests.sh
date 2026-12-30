@@ -19,7 +19,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/cite-result-gate.sh"
 honua_isolate_test_compose "$CITE_COMPOSE_FILE"
 CITE_RESULTS_DIR="cite-results"
 CITE_RESULTS_CONTAINER_DIR="/root/te_base/users/cite/logs"
-CITE_TIMEOUT=1800  # 30 minutes timeout
+CITE_TIMEOUT="${CITE_TIMEOUT:-1800}"
 HONUA_HEALTHCHECK_TIMEOUT=300  # 5 minutes
 POSTGRES_HEALTHCHECK_TIMEOUT=120  # 2 minutes
 HONUA_CITE_FEATURES_SERVER_PORT="${HONUA_CITE_FEATURES_SERVER_PORT:-8091}"
@@ -362,11 +362,8 @@ echo "This may take several minutes..."
 # Start the CITE runner with test profile
 CITE_RUNNER_EXIT_CODE=0
 $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" rm -f -s cite-runner >/dev/null 2>&1 || true
-$COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner || CITE_RUNNER_EXIT_CODE=$?
-
-# Wait for tests to complete
-echo -e "${YELLOW}Waiting for CITE tests to complete...${NC}"
-cite_wait_for_runner
+timeout "$CITE_TIMEOUT" $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner || CITE_RUNNER_EXIT_CODE=$?
+cite_handle_runner_timeout
 
 # Copy results from Docker volume
 echo -e "${YELLOW}Extracting CITE test results...${NC}"

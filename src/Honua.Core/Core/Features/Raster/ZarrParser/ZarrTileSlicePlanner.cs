@@ -94,7 +94,7 @@ public static class ZarrTileSlicePlanner
         ArgumentOutOfRangeException.ThrowIfNegative(request.CellMargin);
 
         var metadata = request.Metadata;
-        if (metadata.Srid <= 0)
+        if (metadata.Srid <= 0 || !HasDeclaredExtent(metadata.Extent))
         {
             return new ZarrTileSlicePlanResult(null, "The coverage is not georeferenced; tile rendering requires a declared CRS and extent.");
         }
@@ -121,6 +121,17 @@ public static class ZarrTileSlicePlanner
 
         return PlanAgainstArray(request, effectiveMetadata, (array, selectedLevel?.AssetPath));
     }
+
+    private static bool HasDeclaredExtent(RasterExtent extent)
+        => HasFiniteOrderedExtent(extent) && extent.Srid is not <= 0;
+
+    private static bool HasFiniteOrderedExtent(RasterExtent extent)
+        => double.IsFinite(extent.XMin)
+           && double.IsFinite(extent.YMin)
+           && double.IsFinite(extent.XMax)
+           && double.IsFinite(extent.YMax)
+           && extent.XMax > extent.XMin
+           && extent.YMax > extent.YMin;
 
     private readonly record struct GridWindow
     {
@@ -174,6 +185,7 @@ public static class ZarrTileSlicePlanner
         ZarrArrayMetadata array,
         ZarrTileSliceRequest request)
     {
+        var bounds = request.Bounds;
         var xDim = FindSpatialDimension(metadata, array, isX: true);
         var yDim = FindSpatialDimension(metadata, array, isX: false);
         if (xDim < 0 || yDim < 0)
@@ -181,20 +193,29 @@ public static class ZarrTileSlicePlanner
             return (null, "The coverage variable does not declare resolvable X and Y dimensions for tile rendering.");
         }
 
-        var bounds = request.Bounds;
-        if (!HasFiniteBounds(bounds)) return (null, "The requested tile bounds must be finite.");
+        if (!double.IsFinite(bounds.MinX) || !double.IsFinite(bounds.MinY)
+            || !double.IsFinite(bounds.MaxX) || !double.IsFinite(bounds.MaxY))
+        {
+            return (null, "The requested tile bounds must be finite.");
+        }
 
         var extent = metadata.Extent;
-        var (width, height) = (array.Shape[xDim], array.Shape[yDim]);
-        if (!HasValidGrid(extent, width, height))
+        var width = array.Shape[xDim];
+        var height = array.Shape[yDim];
+        if (width <= 0 || height <= 0 || !HasFiniteOrderedExtent(extent))
         {
             return (null, "The coverage extent or grid dimensions are degenerate; tile rendering is unavailable.");
         }
 
         var (xStart, xStop) = ZarrSpatialAxisCells.AlongX(metadata, width).Overlapping(bounds.MinX, bounds.MaxX, request.CellMargin);
         var (yStart, yStop) = ZarrSpatialAxisCells.AlongY(metadata, height).Overlapping(bounds.MinY, bounds.MaxY, request.CellMargin);
-        if (xStop <= xStart || yStop <= yStart) return (null, "The requested tile does not intersect the coverage extent.");
+        if (xStop <= xStart || yStop <= yStart)
+        {
+            return (null, "The requested tile does not intersect the coverage extent.");
+        }
 
+        var cellWidth = (extent.XMax - extent.XMin) / width;
+        var cellHeight = (extent.YMax - extent.YMin) / height;
         return (new GridWindow
         {
             Array = array,
@@ -204,18 +225,10 @@ public static class ZarrTileSlicePlanner
             XStop = xStop,
             YStart = yStart,
             YStop = yStop,
-            CellWidth = (extent.XMax - extent.XMin) / width,
-            CellHeight = (extent.YMax - extent.YMin) / height,
+            CellWidth = cellWidth,
+            CellHeight = cellHeight,
         }, null);
     }
-
-    private static bool HasFiniteBounds(ZarrTileBounds b)
-        => double.IsFinite(b.MinX) && double.IsFinite(b.MinY) && double.IsFinite(b.MaxX) && double.IsFinite(b.MaxY);
-
-    private static bool HasValidGrid(RasterExtent e, int width, int height)
-        => width > 0 && height > 0
-           && double.IsFinite(e.XMin) && double.IsFinite(e.XMax) && double.IsFinite(e.YMin) && double.IsFinite(e.YMax)
-           && e.XMax > e.XMin && e.YMax > e.YMin;
 
     private static ZarrTileSlicePlan BuildSlicePlan(
         ZarrStoreMetadata metadata,

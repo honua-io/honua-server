@@ -390,6 +390,45 @@ public class ZarrTileSlicePlannerTests
             sample: sample ?? (static (r, c) => r + c),
             srid: 4326, xMin: 0, yMin: 0, xMax: size, yMax: size);
 
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task TryPlan_MissingOrUngeoreferencedExtent_RejectedAsNotGeoreferenced()
+    {
+        var metadata = await BuildMetadataAsync(
+            ZarrFixtureBuilder.BuildGroupedZlib(
+                root: "tiles/missing-extent",
+                rows: 8,
+                cols: 8,
+                chunkRows: 4,
+                chunkCols: 4,
+                sample: (r, c) => r + c,
+                srid: 4326,
+                xMin: 0,
+                yMin: 0,
+                xMax: 8,
+                yMax: 8),
+            "tiles/missing-extent");
+
+        var missingExtent = metadata with { Extent = default };
+        var fallbackExtent = metadata with { Extent = new RasterExtent { XMin = 0, YMin = 0, XMax = 8, YMax = 8, Srid = 0 } };
+        var bounds = new ZarrTileBounds(0, 0, 4, 4);
+
+        var missingOk = ZarrTileSlicePlanner.TryPlan(
+            missingExtent, variable: null, bounds, datetime: null, verticalIndex: null,
+            maxOutputBytes: 1024 * 1024, out var missingSlice, out var missingError);
+        var fallbackOk = ZarrTileSlicePlanner.TryPlan(
+            fallbackExtent, variable: null, bounds, datetime: null, verticalIndex: null,
+            maxOutputBytes: 1024 * 1024, out var fallbackSlice, out var fallbackError);
+
+        missingOk.Should().BeFalse();
+        missingSlice.Should().BeNull();
+        missingError.Should().Contain("not georeferenced");
+        fallbackOk.Should().BeFalse();
+        fallbackSlice.Should().BeNull();
+        fallbackError.Should().Contain("not georeferenced");
+    }
+
     private static async Task<ZarrStoreMetadata> BuildMetadataAsync(System.Collections.Generic.Dictionary<string, byte[]> objects, string root)
     {
         var reader = new InMemoryZarrRangeReader(objects);

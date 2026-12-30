@@ -18,6 +18,13 @@ from derived_zarr import has_derived_binding, observe_array
 from derived_fsspec import observe_fsspec
 from producer_run import DISPATCH_ENV, producer_run
 from cng_receipts import Candidate, ReceiptRun, load_requirements, with_receipt
+from cog_metadata import (
+    field_value as _field,
+    gdal_cog_metadata as _gdal_cog_metadata,
+    normalize_crs as _normalize_crs,
+    rasterio_cog_metadata as _rasterio_cog_metadata,
+    rio_cogeo_metadata as _rio_cogeo_metadata,
+)
 from flatgeobuf_readback import read_flatgeobuf
 
 CLIENTS = {
@@ -210,6 +217,15 @@ def _budget_profile(
     }
 
 
+_COG_METADATA_KEYS = [
+    "crs", "dimensions", "band_count", "nodata", "overview_count", "bounds",
+]
+_COG_EXPECTED_METADATA = {
+    "crs": "EPSG:3857", "dimensions": [256, 256], "band_count": 1,
+    "nodata": -9999.0, "overview_count": 0,
+    "bounds": [-20037508.342789244, 0.0, 0.0, 20037508.342789244],
+}
+
 FORMAT_BUDGET_PROFILES = {
     "3d-tiles": _budget_profile(
         max_requests=64,
@@ -239,20 +255,23 @@ FORMAT_BUDGET_PROFILES = {
         max_transferred_bytes=16_777_216,
         max_full_object_downloads=0,
         min_range_requests=1,
-        required_metadata=[
-            "crs", "dimensions", "band_count", "nodata", "overview_count",
-            "bounds", "samples", "pixel_mismatches",
-        ],
+        required_metadata=[*_COG_METADATA_KEYS, "samples", "pixel_mismatches"],
         expected_metadata={
-            "crs": "EPSG:3857", "dimensions": [256, 256], "band_count": 1,
-            "nodata": -9999.0, "overview_count": 0,
-            "bounds": [-20037508.342789244, 0.0, 0.0, 20037508.342789244],
+            **_COG_EXPECTED_METADATA,
             "samples": {
                 "0,0": 0.0, "0,255": 255.0, "255,0": 130560.0,
                 "255,255": 130815.0, "3,7": -9999.0,
             },
             "pixel_mismatches": 0,
         },
+    ),
+    "cog-metadata": _budget_profile(
+        max_requests=32,
+        max_transferred_bytes=16_777_216,
+        max_full_object_downloads=0,
+        min_range_requests=1,
+        required_metadata=list(_COG_METADATA_KEYS),
+        expected_metadata=dict(_COG_EXPECTED_METADATA),
     ),
     "flatgeobuf": _budget_profile(
         max_requests=8,
@@ -392,10 +411,10 @@ GOVERNED_ASSIGNMENTS = {
         "3d-tiles-1.1", "format.3d-tiles", "3d-tiles"),
     ("cog", "dataset-read", "GDAL"): _assignment(
         "3.8.4", "gdal-cog", ("positive", "metadata", "crs-axis"),
-        "cog-1.0", "format.cog", "cog"),
+        "cog-1.0", "format.cog", "cog-metadata"),
     ("cog", "structure-validate", "rio-cogeo"): _assignment(
         "7.0.2", "rio-cogeo", ("positive", "metadata", "range-efficiency"),
-        "cog-1.0", "format.cog", "cog"),
+        "cog-1.0", "format.cog", "cog-metadata"),
     ("cog", "window-read", "Rasterio"): _assignment(
         "1.5.1", "rasterio-cog", ("positive", "metadata", "crs-axis", "range-efficiency"),
         "cog-1.0", "format.cog", "cog"),
@@ -1087,22 +1106,6 @@ def _pmtiles_tile_type(raw) -> str:
     return {0: "unknown", 1: "mvt", 2: "png", 3: "jpeg", 4: "webp", 5: "avif"}.get(raw, str(raw))
 
 
-def _normalize_crs(raw) -> str | None:
-    """Renders a PROJJSON / pyproj / string CRS as the profile's ``AUTHORITY:CODE``."""
-    if raw is None:
-        return None
-    if isinstance(raw, str):
-        return raw
-    to_string = getattr(raw, "to_string", None)
-    if callable(to_string):
-        return to_string()
-    if isinstance(raw, dict):
-        authority = raw.get("id") or {}
-        if authority.get("authority") and authority.get("code") is not None:
-            return f"{authority['authority']}:{authority['code']}"
-    return str(raw)
-
-
 def _expected_transcoded_tile():
     """
     Recomputes the tile Honua must have transcoded, from the fixture's declared formula.
@@ -1121,66 +1124,40 @@ def _expected_transcoded_tile():
 
 
 def validate_cog(path: Path, args: argparse.Namespace) -> list[dict]:
-    """
-    Validates the COG **Honua transcoded**, not the fixture a third party wrote.
-
-    #4398: this cell used to open `canonical.cog.tif` — `rio_cogeo.cog_translate`
-    output — so rasterio, rio-cogeo and GDAL were validating Python's own file and no
-    Honua code was in the loop. `path` is now `honua.cog.tif`, produced by
-    `CogMetadataExtractor` + `TileDecompressor` + `CogTiffTileEncoder` reading the
-    third-party fixture over counted HTTP range requests.
-    """
-    import numpy
-    import rasterio
-    from rio_cogeo.cogeo import cog_validate
+    from rio_cogeo.cogeo import cog_info, cog_validate
 
     observations: list[dict] = []
-
-    metadata_seen: dict[str, Any] = {}
+    rasterio_seen: dict[str, Any] = {}
+    rio_cogeo_seen: dict[str, Any] = {}
+    gdal_seen: dict[str, Any] = {}
     transfer = _consumer_transfer(args, "cog")
 
     def rasterio_check() -> None:
-        expected = _expected_transcoded_tile()
-        with rasterio.open(path) as dataset:
-            if dataset.driver != "GTiff" or dataset.crs is None or dataset.count < 1:
-                raise ValueError("Rasterio did not recover a georeferenced COG")
-            pixels = dataset.read(1)
-            bounds = dataset.bounds
-            metadata_seen.update({
-                "crs": _normalize_crs(dataset.crs),
-                "dimensions": [dataset.width, dataset.height],
-                "band_count": dataset.count,
-                "nodata": dataset.nodata,
-                "overview_count": len(dataset.overviews(1)),
-                "bounds": [bounds.left, bounds.bottom, bounds.right, bounds.top],
-            })
-        if pixels.shape != expected.shape:
-            raise ValueError(
-                f"Honua transcoded a {pixels.shape} tile, expected {expected.shape}")
-        metadata_seen["pixel_mismatches"] = int(numpy.count_nonzero(pixels != expected))
-        metadata_seen["samples"] = {
-            f"{row},{col}": float(pixels[row, col])
-            for row, col in ((0, 0), (0, 255), (255, 0), (255, 255), (3, 7))
-        }
+        rasterio_seen.update(_rasterio_cog_metadata(path, _expected_transcoded_tile()))
 
     def rio_cogeo_check() -> None:
         valid, errors, _warnings = cog_validate(path, strict=True)
         if not valid:
             raise ValueError(f"rio-cogeo validation failed: {errors}")
+        info = cog_info(path, strict=True)
+        if _field(info, "COG") is False:
+            raise ValueError(f"rio-cogeo info validation failed: {_field(info, 'COG_errors')}")
+        rio_cogeo_seen.update(_rio_cogeo_metadata(info))
 
     def gdal_check() -> str:
-        _run("gdalinfo", "-json", str(path))
+        completed = _run("gdalinfo", "-json", str(path))
+        gdal_seen.update(_gdal_cog_metadata(json.loads(completed.stdout)))
         return _command_version("GDAL", "gdalinfo", "--version")
 
     _collect_client(
         observations, "cog", "window-read", "Rasterio", "rasterio-cog", args, rasterio_check,
-        observed_metadata=metadata_seen, observed_transfer=transfer)
+        observed_metadata=rasterio_seen, observed_transfer=transfer)
     _collect_client(
         observations, "cog", "structure-validate", "rio-cogeo", "rio-cogeo", args, rio_cogeo_check,
-        observed_metadata=metadata_seen, observed_transfer=transfer)
+        observed_metadata=rio_cogeo_seen, observed_transfer=transfer)
     _collect_client(
         observations, "cog", "dataset-read", "GDAL", "gdal-cog", args, gdal_check,
-        observed_metadata=metadata_seen)
+        observed_metadata=gdal_seen)
     return observations
 
 
