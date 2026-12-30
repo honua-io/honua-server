@@ -4,6 +4,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -219,9 +220,70 @@ public sealed class GeoZarrMultiscaleResolverTests
         selected.Array.RelativePath.Should().Be("r0/temperature");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Plan_ConsolidatedStoreWithCoordinateAndBoundsArrays_ResolvesDataArrayWhenVariableOmitted()
+    {
+        var objects = BuildConsolidatedStoreWithCoordinateAndBoundsArrays("geo/coords");
+        var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(
+            new InMemoryZarrRangeReader(objects), "bucket", "geo/coords");
+
+        metadata.PrimaryVariable.Should().Be("temperature");
+        var matrices = metadata.GeoZarr!.TileMatrixSet!.TileMatrices;
+        matrices[0].Should().Match<GeoZarrTileMatrixDescriptor>(m =>
+            m.AssetPath == "1" && m.TileWidth == 4 && m.TileHeight == 4 && m.MatrixWidth == 4 && m.MatrixHeight == 2);
+        matrices[1].Should().Match<GeoZarrTileMatrixDescriptor>(m =>
+            m.AssetPath == "0" && m.TileWidth == 8 && m.TileHeight == 8 && m.MatrixWidth == 4 && m.MatrixHeight == 2);
+
+        var fullBounds = new ZarrTileBounds(-10.0, 40.0, 10.0, 60.0);
+
+        var finest = PlanVariable(metadata, null, (fullBounds, null));
+        finest.MultiscaleAssetPath.Should().Be("0");
+        finest.Plan.Array.Name.Should().Be("temperature");
+
+        var overview = PlanVariable(metadata, null, (fullBounds, 8));
+        overview.MultiscaleAssetPath.Should().Be("1");
+        overview.Plan.Array.Name.Should().Be("1/temperature");
+    }
+
+    private static Dictionary<string, byte[]> BuildConsolidatedStoreWithCoordinateAndBoundsArrays(string root)
+    {
+        const string json = """
+        {
+          "zarr_format": 3,
+          "node_type": "group",
+          "attributes": {
+            "proj:code": "EPSG:4326",
+            "spatial:bbox": [-10.0, 40.0, 10.0, 60.0],
+            "multiscales": {
+              "layout": [
+                { "asset": "0" },
+                { "asset": "1", "derived_from": "0", "transform": { "scale": [2.0, 2.0] } }
+              ]
+            }
+          },
+          "consolidated_metadata": {
+            "must_understand": false,
+            "kind": "inline",
+            "metadata": {
+              "0": { "zarr_format": 3, "node_type": "group", "attributes": { "spatial:dimensions": ["lat", "lon"] } },
+              "0/lat": { "zarr_format": 3, "node_type": "array", "shape": [16], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [16] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lat"] },
+              "0/lat_bnds": { "zarr_format": 3, "node_type": "array", "shape": [16, 2], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [16, 2] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lat", "bnds"] },
+              "0/temperature": { "zarr_format": 3, "node_type": "array", "shape": [16, 32], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [8, 8] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lat", "lon"] },
+              "1": { "zarr_format": 3, "node_type": "group", "attributes": { "spatial:dimensions": ["lat", "lon"] } },
+              "1/lat": { "zarr_format": 3, "node_type": "array", "shape": [8], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [8] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lat"] },
+              "1/lat_bnds": { "zarr_format": 3, "node_type": "array", "shape": [8, 2], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [8, 2] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lat", "bnds"] },
+              "1/temperature": { "zarr_format": 3, "node_type": "array", "shape": [8, 16], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [4, 4] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lat", "lon"] }
+            }
+          }
+        }
+        """;
+        return new(System.StringComparer.Ordinal) { [$"{root}/zarr.json"] = Encoding.UTF8.GetBytes(json) };
+    }
+
     private static ZarrTileSlicePlan PlanVariable(
         ZarrStoreMetadata metadata,
-        string variable,
+        string? variable,
         (ZarrTileBounds Bounds, int? TargetPixels) target)
     {
         var result = ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest

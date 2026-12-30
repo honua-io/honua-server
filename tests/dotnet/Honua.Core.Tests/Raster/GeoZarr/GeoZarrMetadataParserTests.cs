@@ -258,14 +258,14 @@ public sealed class GeoZarrMetadataParserTests
             new InMemoryZarrRangeReader(BuildV2MultiscaleConsolidatedStore("geo/v2ms")),
             "bucket",
             "geo/v2ms");
-        multiscale.PrimaryVariable.Should().Be("temperature");
-        multiscale.GeoZarr!.Multiscales!.Layout.Select(static l => l.AssetPath).Should().Equal("0", "1");
+        AssertConsolidatedMultiscaleMetadata(multiscale);
 
         var singleScale = await extractor.ReadMetadataAsync(
             new InMemoryZarrRangeReader(BuildV2SingleScaleConsolidatedStore("geo/v2ss")),
             "bucket",
             "geo/v2ss");
         singleScale.PrimaryVariable.Should().Be("temperature");
+        singleScale.GeoZarr!.Spatial.SpatialShape.Should().Equal(16, 32);
     }
 
     [Trait("Tier", "Fast")]
@@ -278,14 +278,30 @@ public sealed class GeoZarrMetadataParserTests
             new InMemoryZarrRangeReader(BuildV3MultiscaleConsolidatedStore("geo/v3ms")),
             "bucket",
             "geo/v3ms");
-        multiscale.PrimaryVariable.Should().Be("temperature");
-        multiscale.GeoZarr!.Multiscales!.Layout.Select(static l => l.AssetPath).Should().Equal("0", "1");
+        AssertConsolidatedMultiscaleMetadata(multiscale);
 
         var singleScale = await extractor.ReadMetadataAsync(
             new InMemoryZarrRangeReader(BuildV3SingleScaleConsolidatedStore("geo/v3ss")),
             "bucket",
             "geo/v3ss");
         singleScale.PrimaryVariable.Should().Be("temperature");
+        singleScale.GeoZarr!.Spatial.SpatialShape.Should().Equal(16, 32);
+    }
+
+    private static void AssertConsolidatedMultiscaleMetadata(ZarrStoreMetadata metadata)
+    {
+        metadata.PrimaryVariable.Should().Be("temperature");
+        var layout = metadata.GeoZarr!.Multiscales!.Layout;
+        layout.Select(static l => l.AssetPath).Should().Equal("0", "1");
+        layout[0].SpatialShape.Should().Equal(16, 32);
+        layout[1].SpatialShape.Should().Equal(8, 16);
+
+        var matrices = metadata.GeoZarr.TileMatrixSet!.TileMatrices;
+        matrices.Should().HaveCount(2);
+        matrices[0].Should().Match<GeoZarrTileMatrixDescriptor>(m =>
+            m.AssetPath == "1" && m.TileWidth == 4 && m.TileHeight == 4 && m.MatrixWidth == 4 && m.MatrixHeight == 2);
+        matrices[1].Should().Match<GeoZarrTileMatrixDescriptor>(m =>
+            m.AssetPath == "0" && m.TileWidth == 8 && m.TileHeight == 8 && m.MatrixWidth == 4 && m.MatrixHeight == 2);
     }
 
     private const string TwoLevelMultiscalesAttribute =
@@ -298,14 +314,14 @@ public sealed class GeoZarrMetadataParserTests
             $$"""
             "0/.zgroup": { "zarr_format": 2 },
             "0/.zattrs": {},
-            {{V2GroupArrays("0/", 8)}},
+            {{V2GroupArrays("0/", (16, 32, 8))}},
             "1/.zgroup": { "zarr_format": 2 },
             "1/.zattrs": {},
-            {{V2GroupArrays("1/", 4)}}
+            {{V2GroupArrays("1/", (8, 16, 4))}}
             """);
 
     private static Dictionary<string, byte[]> BuildV2SingleScaleConsolidatedStore(string root)
-        => BuildV2ConsolidatedStore(root, string.Empty, V2GroupArrays(string.Empty, 8));
+        => BuildV2ConsolidatedStore(root, string.Empty, V2GroupArrays(string.Empty, (16, 32, 8)));
 
     private static Dictionary<string, byte[]> BuildV2ConsolidatedStore(string root, string multiscalesAttr, string entries)
     {
@@ -326,13 +342,13 @@ public sealed class GeoZarrMetadataParserTests
         return new(StringComparer.Ordinal) { [$"{root}/.zmetadata"] = Encoding.UTF8.GetBytes(json) };
     }
 
-    private static string V2GroupArrays(string prefix, int size)
+    private static string V2GroupArrays(string prefix, (int Rows, int Cols, int Chunk) grid)
         => $$"""
-            "{{prefix}}lat/.zarray": { "zarr_format": 2, "shape": [{{size}}], "chunks": [{{size}}], "dtype": "<f4", "compressor": null, "fill_value": null, "filters": null, "order": "C" },
+            "{{prefix}}lat/.zarray": { "zarr_format": 2, "shape": [{{grid.Rows}}], "chunks": [{{grid.Rows}}], "dtype": "<f4", "compressor": null, "fill_value": null, "filters": null, "order": "C" },
             "{{prefix}}lat/.zattrs": { "_ARRAY_DIMENSIONS": ["lat"] },
-            "{{prefix}}lon/.zarray": { "zarr_format": 2, "shape": [{{size}}], "chunks": [{{size}}], "dtype": "<f4", "compressor": null, "fill_value": null, "filters": null, "order": "C" },
+            "{{prefix}}lon/.zarray": { "zarr_format": 2, "shape": [{{grid.Cols}}], "chunks": [{{grid.Cols}}], "dtype": "<f4", "compressor": null, "fill_value": null, "filters": null, "order": "C" },
             "{{prefix}}lon/.zattrs": { "_ARRAY_DIMENSIONS": ["lon"] },
-            "{{prefix}}temperature/.zarray": { "zarr_format": 2, "shape": [{{size}}, {{size}}], "chunks": [{{size}}, {{size}}], "dtype": "<f4", "compressor": null, "fill_value": null, "filters": null, "order": "C" },
+            "{{prefix}}temperature/.zarray": { "zarr_format": 2, "shape": [{{grid.Rows}}, {{grid.Cols}}], "chunks": [{{grid.Chunk}}, {{grid.Chunk}}], "dtype": "<f4", "compressor": null, "fill_value": null, "filters": null, "order": "C" },
             "{{prefix}}temperature/.zattrs": { "_ARRAY_DIMENSIONS": ["lat", "lon"] }
             """;
 
@@ -342,13 +358,13 @@ public sealed class GeoZarrMetadataParserTests
             TwoLevelMultiscalesAttribute,
             $$"""
             "0": { "zarr_format": 3, "node_type": "group", "attributes": {} },
-            {{V3GroupArrays("0/", 8)}},
+            {{V3GroupArrays("0/", (16, 32, 8))}},
             "1": { "zarr_format": 3, "node_type": "group", "attributes": {} },
-            {{V3GroupArrays("1/", 4)}}
+            {{V3GroupArrays("1/", (8, 16, 4))}}
             """);
 
     private static Dictionary<string, byte[]> BuildV3SingleScaleConsolidatedStore(string root)
-        => BuildV3ConsolidatedStore(root, string.Empty, V3GroupArrays(string.Empty, 8));
+        => BuildV3ConsolidatedStore(root, string.Empty, V3GroupArrays(string.Empty, (16, 32, 8)));
 
     private static Dictionary<string, byte[]> BuildV3ConsolidatedStore(string root, string multiscalesAttr, string entries)
     {
@@ -373,10 +389,10 @@ public sealed class GeoZarrMetadataParserTests
         return new(StringComparer.Ordinal) { [$"{root}/zarr.json"] = Encoding.UTF8.GetBytes(json) };
     }
 
-    private static string V3GroupArrays(string prefix, int size)
+    private static string V3GroupArrays(string prefix, (int Rows, int Cols, int Chunk) grid)
         => $$"""
-            "{{prefix}}lat": { "zarr_format": 3, "node_type": "array", "shape": [{{size}}], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [{{size}}] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lat"] },
-            "{{prefix}}lon": { "zarr_format": 3, "node_type": "array", "shape": [{{size}}], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [{{size}}] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lon"] },
-            "{{prefix}}temperature": { "zarr_format": 3, "node_type": "array", "shape": [{{size}}, {{size}}], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [{{size}}, {{size}}] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lat", "lon"] }
+            "{{prefix}}lat": { "zarr_format": 3, "node_type": "array", "shape": [{{grid.Rows}}], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [{{grid.Rows}}] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lat"] },
+            "{{prefix}}lon": { "zarr_format": 3, "node_type": "array", "shape": [{{grid.Cols}}], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [{{grid.Cols}}] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lon"] },
+            "{{prefix}}temperature": { "zarr_format": 3, "node_type": "array", "shape": [{{grid.Rows}}, {{grid.Cols}}], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [{{grid.Chunk}}, {{grid.Chunk}}] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lat", "lon"] }
             """;
 }
