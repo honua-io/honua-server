@@ -15,6 +15,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Validation;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
@@ -247,8 +248,13 @@ public sealed class ODataComputeServiceTests
                 [
                     new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false },
                     new MetadataV2Field { Name = "population", Type = MetadataV2FieldType.BigInteger }
-                ])
-            .AddService("svc-1", "cities", protocols: ["OData"])
+                ],
+                accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddService(
+                "svc-1",
+                "cities",
+                protocols: ["OData"],
+                accessPolicy: new AccessPolicy { AllowAnonymous = true })
             .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 1, publicationType: MetadataV2LayerType.ODataEntitySet)
             .BuildProvider();
 

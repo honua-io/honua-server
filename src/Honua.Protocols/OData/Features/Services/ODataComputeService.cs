@@ -90,7 +90,7 @@ internal static partial class ODataComputeService
             return null;
         }
 
-        var existingNames = resource.SchemaFields
+        var existingNames = resource.VisibleSchemaFields()
             .Select(static field => field.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -106,7 +106,7 @@ internal static partial class ODataComputeService
     }
 
     private static bool IsReservedComputeAlias(string alias)
-        => alias.Equals("ObjectId", StringComparison.OrdinalIgnoreCase)
+        => alias.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
             || alias.Equals("LayerId", StringComparison.OrdinalIgnoreCase)
             || alias.Equals("Geometry", StringComparison.OrdinalIgnoreCase);
 
