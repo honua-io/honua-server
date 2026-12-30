@@ -252,11 +252,26 @@ public sealed record TemporalExtent(DateTimeOffset Start, DateTimeOffset End, lo
 
 public sealed record VerticalExtent(double Min, double Max, long StepCount, string Units)
 {
+    private static readonly HashSet<string> RecognizedDimensionNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "z", "level", "levels", "lev", "plev", "depth", "altitude", "alt",
+        "height", "elevation", "elev", "pressure", "stdz", "isobaric", "sigma", "hybrid", "eta",
+    };
+
     public double[]? StoredLevels { get; init; }
 
-    public static VerticalExtent FromStoredLevels(double[] levels, string units)
+    public string? DimensionName { get; init; }
+
+    public static bool IsRecognizedDimensionName(string? name)
+        => !string.IsNullOrWhiteSpace(name) && RecognizedDimensionNames.Contains(name.Trim());
+
+    public static VerticalExtent FromStoredLevels(double[] levels, string units, string? dimensionName = null)
     {
         ArgumentNullException.ThrowIfNull(levels);
-        return new VerticalExtent(levels.Min(), levels.Max(), levels.Length, units) { StoredLevels = levels };
+        return new VerticalExtent(levels.Min(), levels.Max(), levels.Length, units)
+        {
+            StoredLevels = levels,
+            DimensionName = string.IsNullOrWhiteSpace(dimensionName) ? null : dimensionName,
+        };
     }
 }

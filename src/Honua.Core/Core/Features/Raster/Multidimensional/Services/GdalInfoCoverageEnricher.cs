@@ -201,7 +201,7 @@ public static partial class GdalInfoCoverageEnricher
         }
 
         TemporalExtent? temporal = null;
-        VerticalExtent? vertical = null;
+        VerticalCandidate? bestVertical = null;
 
         foreach (var dim in extraDims)
         {
@@ -218,19 +218,21 @@ public static partial class GdalInfoCoverageEnricher
                 continue;
             }
 
-            if (vertical is null && verticalMatcher.IsVertical(dim, units, defaultDomain))
+            var priority = verticalMatcher.MatchPriority(dim, units, defaultDomain);
+            if (priority > (bestVertical?.Priority ?? 0))
             {
-                vertical = VerticalExtent.FromStoredLevels([.. values], units ?? string.Empty);
+                bestVertical = new VerticalCandidate(priority, dim, values, units);
             }
         }
 
-        return (temporal, vertical);
+        return (temporal, bestVertical?.ToExtent());
     }
 
     private static (TemporalExtent? Temporal, VerticalExtent? Vertical) ReadBandAxes(
         JsonElement root,
         VerticalAxisMatcher verticalMatcher)
     {
+        var defaultDomain = TryGetDefaultMetadataDomain(root);
         var axes = new Dictionary<string, AxisSamples>(StringComparer.Ordinal);
         CollectDimensionMetadata(root, axes);
         if (root.TryGetProperty("bands", out var bands) && bands.ValueKind == JsonValueKind.Array)
@@ -242,7 +244,7 @@ public static partial class GdalInfoCoverageEnricher
         }
 
         TemporalExtent? temporal = null;
-        VerticalExtent? vertical = null;
+        VerticalCandidate? bestVertical = null;
         foreach (var (axisName, samples) in axes)
         {
             if (samples.Unit is not null && samples.Unit.Contains(" since ", StringComparison.OrdinalIgnoreCase))
@@ -258,16 +260,28 @@ public static partial class GdalInfoCoverageEnricher
                 continue;
             }
 
-            if (vertical is null &&
-                samples.Numeric.Count > 0 &&
-                verticalMatcher.IsVertical(axisName, samples.Unit))
+            if (samples.Numeric.Count == 0)
             {
-                vertical = VerticalExtent.FromStoredLevels([.. samples.Numeric], samples.Unit ?? string.Empty);
+                continue;
+            }
+
+            var priority = verticalMatcher.MatchPriority(axisName, samples.Unit, defaultDomain);
+            if (priority > (bestVertical?.Priority ?? 0))
+            {
+                bestVertical = new VerticalCandidate(priority, axisName, samples.Numeric, samples.Unit);
             }
         }
 
-        return (temporal, vertical);
+        return (temporal, bestVertical?.ToExtent());
     }
+
+    private static JsonElement? TryGetDefaultMetadataDomain(JsonElement root)
+        => root.TryGetProperty("metadata", out var metadata)
+            && metadata.ValueKind == JsonValueKind.Object
+            && metadata.TryGetProperty("", out var domain)
+            && domain.ValueKind == JsonValueKind.Object
+            ? domain
+            : null;
 
     private static TemporalExtent? TryDecodeCfTemporal(string units, List<double> values)
         => values.Count > 0 && TryDecodeCfTime(units, values.Min(), values.Max(), out var start, out var end)
@@ -431,12 +445,6 @@ public static partial class GdalInfoCoverageEnricher
         return false;
     }
 
-    private static readonly HashSet<string> VerticalDimensionNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "z", "level", "levels", "lev", "plev", "depth", "altitude", "alt",
-        "height", "elevation", "elev", "pressure", "stdz", "isobaric", "sigma", "hybrid", "eta",
-    };
-
     private static readonly HashSet<string> VerticalUnits = new(StringComparer.OrdinalIgnoreCase)
     {
         "pa", "hpa", "kpa", "mb", "mbar", "bar", "millibar", "millibars",
@@ -462,6 +470,12 @@ public static partial class GdalInfoCoverageEnricher
         var positive = GetString(domain, $"{dimensionName}#positive");
         return string.Equals(positive, "up", StringComparison.OrdinalIgnoreCase)
             || string.Equals(positive, "down", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private readonly record struct VerticalCandidate(int Priority, string Name, List<double> Values, string? Units)
+    {
+        public VerticalExtent ToExtent()
+            => VerticalExtent.FromStoredLevels([.. Values], Units ?? string.Empty, Name);
     }
 
     private sealed class VerticalAxisMatcher(
@@ -492,21 +506,29 @@ public static partial class GdalInfoCoverageEnricher
             return new VerticalAxisMatcher(vertical, nonVertical);
         }
 
-        public bool IsVertical(string dimensionName, string? units, JsonElement? netCdfDomain = null)
+        public int MatchPriority(string dimensionName, string? units, JsonElement? netCdfDomain = null)
         {
             if (classifiedVertical.Count > 0)
             {
-                return classifiedVertical.Contains(dimensionName);
+                return classifiedVertical.Contains(dimensionName) ? 4 : 0;
             }
 
             if (classifiedNonVertical.Contains(dimensionName) || IsGeographicUnit(units))
             {
-                return false;
+                return 0;
             }
 
-            return (netCdfDomain is { } domain && HasCfVerticalAttributes(domain, dimensionName))
-                || VerticalDimensionNames.Contains(dimensionName)
-                || IsVerticalUnit(units);
+            if (netCdfDomain is { } domain && HasCfVerticalAttributes(domain, dimensionName))
+            {
+                return 3;
+            }
+
+            if (VerticalExtent.IsRecognizedDimensionName(dimensionName))
+            {
+                return 2;
+            }
+
+            return IsVerticalUnit(units) ? 1 : 0;
         }
     }
 

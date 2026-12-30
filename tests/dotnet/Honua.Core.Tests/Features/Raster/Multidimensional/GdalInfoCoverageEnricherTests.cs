@@ -344,8 +344,101 @@ public sealed class GdalInfoCoverageEnricherTests
         var enriched = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), fallbackInfo);
 
         enriched.Vertical.Should().NotBeNull();
-        enriched.Vertical!.Units.Should().Be("hPa");
+        enriched.Vertical!.DimensionName.Should().Be("iso_layer");
+        enriched.Vertical.Units.Should().Be("hPa");
         enriched.Vertical.StoredLevels.Should().Equal(925, 700);
+    }
+
+    [UnitTest]
+    public void Enrich_UnclassifiedFallback_PrefersVerticalNameOverEarlierUnitMatch()
+    {
+        const string info =
+            """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{particle_size,lev}",
+                  "particle_size#units": "mm",
+                  "NETCDF_DIM_particle_size_VALUES": "{1,2,5}",
+                  "lev#units": "hPa",
+                  "NETCDF_DIM_lev_VALUES": "{1000,850,500}"
+                }
+              }
+            }
+            """;
+
+        var enriched = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), info);
+
+        enriched.Vertical.Should().NotBeNull();
+        enriched.Vertical!.DimensionName.Should().Be("lev");
+        enriched.Vertical.Units.Should().Be("hPa");
+        enriched.Vertical.StoredLevels.Should().Equal(1000, 850, 500);
+    }
+
+    [UnitTest]
+    public void Enrich_UnclassifiedCfVerticalAttributes_MatchOnNetCdfAndBandPaths()
+    {
+        const string netCdfCfAxisInfo =
+            """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{ensemble,model_k}",
+                  "NETCDF_DIM_ensemble_VALUES": "{1,2}",
+                  "model_k#axis": "Z",
+                  "model_k#units": "1",
+                  "NETCDF_DIM_model_k_VALUES": "{10,20,30}"
+                }
+              }
+            }
+            """;
+        const string bandCfPositiveInfo =
+            """
+            {
+              "metadata": {
+                "": {
+                  "ocean_k#positive": "down"
+                }
+              },
+              "bands": [
+                { "metadata": { "": { "DIM_ensemble_VALUE": "1", "DIM_ocean_k_VALUE": "5", "DIM_ocean_k_UNIT": "1" } } },
+                { "metadata": { "": { "DIM_ensemble_VALUE": "2", "DIM_ocean_k_VALUE": "15", "DIM_ocean_k_UNIT": "1" } } }
+              ]
+            }
+            """;
+
+        var fromNetCdf = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), netCdfCfAxisInfo);
+        fromNetCdf.Vertical.Should().NotBeNull();
+        fromNetCdf.Vertical!.DimensionName.Should().Be("model_k");
+        fromNetCdf.Vertical.StoredLevels.Should().Equal(10, 20, 30);
+
+        var fromBands = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), bandCfPositiveInfo);
+        fromBands.Vertical.Should().NotBeNull();
+        fromBands.Vertical!.DimensionName.Should().Be("ocean_k");
+        fromBands.Vertical.StoredLevels.Should().Equal(5, 15);
+    }
+
+    [UnitTest]
+    public void Enrich_NonVerticalClassifiedDimension_IsRejectedEvenWithVerticalNameOrUnit()
+    {
+        const string info =
+            """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{height}",
+                  "height#units": "m",
+                  "NETCDF_DIM_height_VALUES": "{10,20}"
+                }
+              }
+            }
+            """;
+
+        var baseMetadata = MetadataWithDimensions(
+            new MultidimensionalCoverageDimension("height", 2) { Axis = MultidimensionalAxisKind.HorizontalY },
+            new MultidimensionalCoverageDimension("lon", 5) { Axis = MultidimensionalAxisKind.HorizontalX });
+
+        GdalInfoCoverageEnricher.Enrich(baseMetadata, info).Vertical.Should().BeNull();
     }
 
     private static MultidimensionalCoverageMetadata MetadataWithDimensions(
