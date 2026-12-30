@@ -44,7 +44,7 @@ class Tally:
 class EvaluationContext:
     results_dir: Path | None
     expected_sha: str
-    observed_sha: str
+    observed_sha: str | None
 
 
 @dataclass(frozen=True)
@@ -219,7 +219,7 @@ def _evaluate_operation(op: dict, ctx: EvaluationContext) -> dict:
     }
     if applicability in {"excluded", "not_applicable"}:
         return {**base, "verdict": applicability}
-    if ctx.observed_sha != ctx.expected_sha:
+    if ctx.observed_sha is not None and ctx.observed_sha != ctx.expected_sha:
         return {**base, "verdict": "ets_sha_mismatch", "errors": [f"expected {ctx.expected_sha}, got {ctx.observed_sha}"]}
     if ctx.results_dir is None:
         return {**base, "verdict": "missing_raw_result"}
@@ -260,13 +260,22 @@ def _score_executed_operation(base: dict, op_id: str, results_dir: Path) -> dict
     }
 
 
+def _resolve_observed_sha(observed_ets_sha: str | None, results_dir: Path | None) -> str | None:
+    normalized = observed_ets_sha.strip() if observed_ets_sha is not None else ""
+    if normalized:
+        return normalized
+    if results_dir is not None:
+        raise ValueError("observed_ets_sha is required when scoring executed results")
+    return None
+
+
 def build_evidence(request: EvidenceRequest) -> dict:
     expected_sha = request.config["ets"]["commitSha"]
-    effective_sha = request.observed_ets_sha if request.observed_ets_sha is not None else expected_sha
+    observed_sha = _resolve_observed_sha(request.observed_ets_sha, request.results_dir)
     candidate_block = validate_candidate_identity(request.candidate) if request.candidate is not None else None
     if request.results_dir is not None and candidate_block is None:
         raise ValueError("candidate identity is required when scoring executed results")
-    ctx = EvaluationContext(request.results_dir, expected_sha, effective_sha)
+    ctx = EvaluationContext(request.results_dir, expected_sha, observed_sha)
     operations = [_evaluate_operation(op, ctx) for op in request.config["operations"]]
     applicable = [op for op in operations if op["applicability"] == "applicable"]
     all_applicable_passed = bool(applicable) and all(op["verdict"] == "pass" for op in applicable)
@@ -284,7 +293,7 @@ def build_evidence(request: EvidenceRequest) -> dict:
             "repository": request.config["ets"]["repository"],
             "ref": request.config["ets"]["ref"],
             "pinnedCommitSha": expected_sha,
-            "observedCommitSha": effective_sha,
+            "observedCommitSha": observed_sha,
             "specVersion": request.config["ets"]["specVersion"],
         },
         "candidate": candidate_block,
