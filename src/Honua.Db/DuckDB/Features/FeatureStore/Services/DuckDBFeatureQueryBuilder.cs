@@ -412,7 +412,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         foreach (var clause in request.Query.OrderBy.Value)
         {
             var expression = ResolveStatisticsOrderByExpression(clause.Field, request.Statistics, request.GroupByFields);
-            terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}");
+            var nullOrdering = GetNullOrderingSuffix(clause.NullOrdering);
+            terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}{nullOrdering}");
         }
 
         sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", terms)}");
@@ -1223,12 +1224,21 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
 
             var resolved = ResolveDeclaredField(orderBy.Field, mapping, "ORDER BY");
             var direction = orderBy.Ascending ? "ASC" : "DESC";
-            clauses.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {direction}");
+            var nullOrdering = GetNullOrderingSuffix(orderBy.NullOrdering);
+            clauses.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {direction}{nullOrdering}");
         }
 
         sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", clauses)}");
         AppendPrimaryKeyTiebreakerIfPaged(sb, mapping, query);
     }
+
+    private static string GetNullOrderingSuffix(NullOrdering nullOrdering)
+        => nullOrdering switch
+        {
+            NullOrdering.NullsFirst => " NULLS FIRST",
+            NullOrdering.NullsLast => " NULLS LAST",
+            _ => string.Empty
+        };
 
     private static void AppendPrimaryKeyTiebreakerIfPaged(StringBuilder sb, DuckDBLayerMapping mapping, FeatureQuery query)
     {

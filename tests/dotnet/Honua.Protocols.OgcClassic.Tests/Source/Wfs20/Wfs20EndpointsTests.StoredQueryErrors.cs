@@ -2,8 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text;
 using FluentAssertions;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 
@@ -52,5 +55,101 @@ public sealed partial class Wfs20EndpointsTests
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
         content.Should().Contain("exceptionCode=\"MissingParameterValue\"");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetPropertyValue")]
+    public async Task Wfs_GetPropertyValue_WithManagedStoredQuery_ReturnsOnlyMatchingValues()
+    {
+        await using var fixture = await StartIsolatedApplicationAsync();
+        var matchedMarker = $"StoredQueryMatched_{Guid.NewGuid():N}";
+        var unmatchedMarker = $"StoredQueryUnmatched_{Guid.NewGuid():N}";
+        var storedQueryId = $"urn:honua:test:gpv:{Guid.NewGuid():N}";
+        await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, matchedMarker);
+        await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, unmatchedMarker);
+        await CreateStaticFilterStoredQueryAsync(fixture, storedQueryId, matchedMarker);
+
+        try
+        {
+            var kvpResponse = await fixture.Client.GetAsync(
+                $"/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(storedQueryId)}&TYPENAMES=Test_Layer&VALUEREFERENCE=name");
+            var kvpContent = await kvpResponse.Content.ReadAsStringAsync();
+            kvpResponse.StatusCode.Should().Be(HttpStatusCode.OK, kvpContent);
+            kvpContent.Should().Contain(matchedMarker).And.NotContain(unmatchedMarker).And.Contain("numberMatched=\"1\"");
+
+            var postBody = $$"""
+                <wfs:GetPropertyValue service="WFS" version="2.0.0" valueReference="name"
+                    xmlns:wfs="http://www.opengis.net/wfs/2.0">
+                  <wfs:StoredQuery id="{{storedQueryId}}" />
+                </wfs:GetPropertyValue>
+                """;
+            using var postContent = new StringContent(postBody, Encoding.UTF8, "application/xml");
+            var postResponse = await fixture.Client.PostAsync("/wfs", postContent);
+            var postXml = await postResponse.Content.ReadAsStringAsync();
+            postResponse.StatusCode.Should().Be(HttpStatusCode.OK, postXml);
+            postXml.Should().Contain(matchedMarker).And.NotContain(unmatchedMarker).And.Contain("numberMatched=\"1\"");
+        }
+        finally
+        {
+            await fixture.Client.GetAsync(
+                $"/wfs?SERVICE=WFS&REQUEST=DropStoredQuery&VERSION=2.0.0&STOREDQUERY_ID={Uri.EscapeDataString(storedQueryId)}");
+        }
+    }
+
+    private static async Task CreateStaticFilterStoredQueryAsync(
+        WebAppFixture fixture, string storedQueryId, string expectedName)
+    {
+        var createBody = $$"""
+            <wfs:CreateStoredQuery service="WFS" version="2.0.0"
+                xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:fes="http://www.opengis.net/fes/2.0">
+              <wfs:StoredQueryDefinition id="{{storedQueryId}}">
+                <wfs:QueryExpressionText returnFeatureTypes="test:Test_Layer"
+                    language="urn:ogc:def:queryLanguage:OGC-WFS::WFSQueryExpression">
+                  <wfs:Query typeNames="Test_Layer">
+                    <fes:Filter><fes:PropertyIsEqualTo>
+                      <fes:ValueReference>name</fes:ValueReference><fes:Literal>{{expectedName}}</fes:Literal>
+                    </fes:PropertyIsEqualTo></fes:Filter>
+                  </wfs:Query>
+                </wfs:QueryExpressionText>
+              </wfs:StoredQueryDefinition>
+            </wfs:CreateStoredQuery>
+            """;
+        using var createContent = new StringContent(createBody, Encoding.UTF8, "application/xml");
+        var createResponse = await fixture.Client.PostAsync("/wfs", createContent);
+        createResponse.StatusCode.Should().Be(HttpStatusCode.OK, await createResponse.Content.ReadAsStringAsync());
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetPropertyValue")]
+    public async Task Wfs_GetPropertyValue_WithUnknownStoredQueryId_ReturnsInvalidParameterValue()
+    {
+        var response = await _fixture.Client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&STOREDQUERY_ID=urn:honua:test:no-such-gpv&TYPENAMES=Test_Layer&VALUEREFERENCE=name");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
+        content.Should().Contain("ExceptionReport");
+        content.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
+        content.Should().Contain("locator=\"storedquery_id\"");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetPropertyValue")]
+    public async Task Wfs_GetPropertyValue_WithoutTypeNamesOrResourceId_ReturnsMissingParameterValue()
+    {
+        var response = await _fixture.Client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&VALUEREFERENCE=name");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
+        content.Should().Contain("ExceptionReport");
+        content.Should().Contain("exceptionCode=\"MissingParameterValue\"");
+        content.Should().Contain("locator=\"typeNames\"");
     }
 }
