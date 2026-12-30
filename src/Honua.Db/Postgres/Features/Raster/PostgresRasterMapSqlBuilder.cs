@@ -116,7 +116,7 @@ internal static class PostgresRasterMapSqlBuilder
         var selected = PostgresRasterStore.SelectDisplayBands("rast", alpha);
         return displayStretch.Bounds is { Count: > 0 } stretchBounds
             ? PostgresRasterStore.BuildStretchedDisplayExpression(selected, stretchBounds, format)
-            : !displayStretch.HasStatistics
+            : displayStretch.Mode != MapDisplayStretchMode.ByteRange
                 ? selected
                 : $"(WITH map_display AS MATERIALIZED (SELECT {selected} AS rast) "
                     + "SELECT CASE WHEN ST_NumBands(map_display.rast) IN (1, 2) "

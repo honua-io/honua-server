@@ -13,13 +13,21 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
-internal readonly record struct MapDisplayStretch(bool HasStatistics, IReadOnlyList<StretchBounds>? Bounds)
+internal enum MapDisplayStretchMode
 {
-    internal static MapDisplayStretch Unknown => new(false, null);
+    Unknown,
+    ByteRange,
+    Stretched
+}
 
-    internal static MapDisplayStretch ByteRange => new(true, null);
+internal readonly record struct MapDisplayStretch(MapDisplayStretchMode Mode, IReadOnlyList<StretchBounds>? Bounds)
+{
+    internal static MapDisplayStretch Unknown => new(MapDisplayStretchMode.Unknown, null);
 
-    internal static MapDisplayStretch Stretched(IReadOnlyList<StretchBounds> bounds) => new(true, bounds);
+    internal static MapDisplayStretch ByteRange => new(MapDisplayStretchMode.ByteRange, null);
+
+    internal static MapDisplayStretch Stretched(IReadOnlyList<StretchBounds> bounds)
+        => new(MapDisplayStretchMode.Stretched, bounds);
 }
 
 internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
