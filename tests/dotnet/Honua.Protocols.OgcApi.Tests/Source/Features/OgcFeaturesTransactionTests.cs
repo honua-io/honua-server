@@ -13,6 +13,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
@@ -288,9 +289,77 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
         (await ReadStoredAttributeAsync(featureId, "name")).Should().Be(expectedName);
     }
 
-    private async Task<long> InsertStoredAttributesAsync(string attributes)
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("PATCH /ogc/features/collections/{collectionId}/items/{featureId}")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task PatchFeature_HighPrecisionDecimalAndJsonNumbers_PreservesExactDigits()
     {
-        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var fixture = await CreateExactNumberFixtureAsync();
+        var featureId = await InsertStoredAttributesAsync(
+            fixture,
+            """{"name":"a","amount":"1.000000","details":{"keep":987654321098765432109876}}""");
+        using var request = new HttpRequestMessage(
+            HttpMethod.Patch,
+            $"/ogc/features/collections/{TestLayerId}/items/{featureId}")
+        {
+            Content = new StringContent(
+                """{"properties":{"amount":123456789012345678.123456,"details":{"pin":123456789012345678901234,"nested":{"ratio":0.12345678901234567890}}}}""",
+                Encoding.UTF8,
+                "application/merge-patch+json")
+        };
+
+        var response = await fixture.Client.SendAsync(request);
+        var patchBody = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, patchBody);
+        AssertExactNumbers(patchBody);
+
+        var getResponse = await fixture.Client.GetAsync($"/ogc/features/collections/{TestLayerId}/items/{featureId}");
+        var getBody = await getResponse.Content.ReadAsStringAsync();
+        getResponse.StatusCode.Should().Be(HttpStatusCode.OK, getBody);
+        AssertExactNumbers(getBody);
+    }
+
+    private static async Task<WebAppFixture> CreateExactNumberFixtureAsync()
+    {
+        var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Community);
+        await fixture.InitializeAsync();
+        fixture.UpdateV2ResourceSchemaField(TestLayerId, new MetadataV2Field
+        {
+            Name = "amount",
+            Type = MetadataV2FieldType.Decimal,
+            Precision = 24,
+            Scale = 6,
+            Nullable = true,
+            Editable = true
+        });
+        fixture.UpdateV2ResourceSchemaField(TestLayerId, new MetadataV2Field
+        {
+            Name = "details",
+            Type = MetadataV2FieldType.Json,
+            Nullable = true,
+            Editable = true
+        });
+        return fixture;
+    }
+
+    private static void AssertExactNumbers(string geoJson)
+    {
+        using var document = JsonDocument.Parse(geoJson);
+        var properties = document.RootElement.GetProperty("properties");
+        properties.GetProperty("amount").GetRawText().Should().Be("123456789012345678.123456");
+        var details = properties.GetProperty("details");
+        details.GetProperty("keep").GetRawText().Should().Be("987654321098765432109876");
+        details.GetProperty("pin").GetRawText().Should().Be("123456789012345678901234");
+        details.GetProperty("nested").GetProperty("ratio").GetRawText().Should().Be("0.12345678901234567890");
+    }
+
+    private Task<long> InsertStoredAttributesAsync(string attributes)
+        => InsertStoredAttributesAsync(_fixture, attributes);
+
+    private static async Task<long> InsertStoredAttributesAsync(WebAppFixture fixture, string attributes)
+    {
+        await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
         await using var command = connection.CreateCommand();
         command.CommandText = "INSERT INTO features (layer_id, attributes) VALUES (@layerId, @attributes::jsonb) RETURNING objectid";
         command.Parameters.AddWithValue("layerId", TestLayerId);
