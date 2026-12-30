@@ -17,6 +17,10 @@ from urllib.parse import parse_qsl, unquote
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_SCHEMA_PATH = ROOT / "docs/developer/api-specs/mcp-answer-provenance.v1.schema.json"
+VENDORED_SCHEMA_PATH = (
+    ROOT / "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/common/answer-provenance.schema.json"
+)
+VENDORED_INDEX_PATH = ROOT / "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/index.json"
 
 SCHEMA_CONST = "honua.mcp-answer-provenance/v1"
 RECEIPT_SCHEMA_CONST = "honua.certification-evidence-receipt/v2"
@@ -107,6 +111,26 @@ def validate_schema_file(schema_path: Path = DEFAULT_SCHEMA_PATH) -> dict[str, A
     except ImportError:
         pass
     return schema
+
+
+def validate_vendored_schema_pin(
+    canonical_schema_path: Path = DEFAULT_SCHEMA_PATH,
+    vendored_schema_path: Path = VENDORED_SCHEMA_PATH,
+    vendored_index_path: Path = VENDORED_INDEX_PATH,
+) -> None:
+    if not vendored_schema_path.is_file():
+        raise ValueError(f"vendored geospatial-mcp provenance schema missing: {vendored_schema_path}")
+    if vendored_schema_path.read_bytes() != canonical_schema_path.read_bytes():
+        raise ValueError("vendored geospatial-mcp provenance schema drifted from canonical api-spec schema")
+    index = json.loads(vendored_index_path.read_text(encoding="utf-8"))
+    common_entries = index.get("common", [])
+    pinned = [
+        entry
+        for entry in common_entries
+        if isinstance(entry, dict) and entry.get("schema") == "common/answer-provenance.schema.json"
+    ]
+    if len(pinned) != 1 or pinned[0].get("name") != "AnswerProvenance":
+        raise ValueError("geospatial-mcp index.json must pin AnswerProvenance -> common/answer-provenance.schema.json")
 
 
 def _validate_candidate(envelope: dict[str, Any]) -> None:
@@ -270,6 +294,7 @@ class McpProvenanceContractTests(unittest.TestCase):
     def test_checked_in_schema_is_valid(self) -> None:
         schema = validate_schema_file()
         self.assertEqual(schema["properties"]["schema"]["const"], SCHEMA_CONST)
+        validate_vendored_schema_pin()
 
     def test_valid_query_envelope_and_digest(self) -> None:
         payload = {"count": 2, "ids": [1, 2]}
@@ -381,6 +406,8 @@ def main() -> int:
 
     try:
         validate_schema_file(args.schema)
+        if args.schema == DEFAULT_SCHEMA_PATH:
+            validate_vendored_schema_pin()
         if args.input is not None:
             envelope = json.loads(args.input.read_text(encoding="utf-8"))
             validate_envelope(envelope)
