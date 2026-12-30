@@ -18,7 +18,8 @@ reject approval by the requester or accept credential types that rc.2 rejects.
 ## What an agent must have approved
 
 An agent is any caller on the MCP endpoint, or a request made with an API key
-that carries the `agent` grant. When an agent changes a service access policy
+that carries the `agent` grant. A standard key, password or token that was used on
+`/mcp` also counts, as described below. When an agent changes a service access policy
 or a published layer's metadata (access, editing, attribution, licence or time
 settings), or publishes (a layer, a service or Studio content), the server files a
 proposal instead of making the change, and the agent receives `RequiresApproval` with the proposal
@@ -37,8 +38,13 @@ owner of Console content. Make those changes yourself in Console.
 Give each agent its own agent key (`"kind": "agent"`, which always carries the
 `agent` grant) and only the grants its task needs. Do not give an agent the
 bootstrap admin password, your own sign-in token or a standard key: the server
-cannot tell an agent using them over the REST API from you, so none of these
-rules apply. An API key created from a proposal an agent made is an agent key even
+cannot tell an agent that uses them only over the REST API from you, so none of
+these rules apply. Once one of them is used on `/mcp`, the server treats your own
+REST requests with it as an agent's too, for at least an hour: direct admin
+changes and feature edits are refused, and changes sent as operations can be held
+as proposals. Use a separate key for your own scripts; see
+[a key used on `/mcp` counts as an agent everywhere](../connect/ai-agents-mcp.md#a-key-used-on-mcp-counts-as-an-agent-everywhere).
+An API key created from a proposal an agent made is an agent key even
 after you approve it. An agent key cannot manage API keys or client-certificate credentials, or exchange its credentials
 for a portal token. Studio rollback requests also require approval because they
 can change the published version. Under the default policy an agent edits and saves
