@@ -213,9 +213,8 @@ class WorkflowTests(unittest.TestCase):
         for spec in probes:
             if not spec.capabilities:
                 continue
-            statuses = spec.expected_status if isinstance(spec.expected_status, tuple) else (spec.expected_status,)
-            self.assertNotIn(401, statuses, f"{spec.name} must not pass on 401")
-            self.assertNotIn(402, statuses, f"{spec.name} must not pass on 402")
+            self.assertIsInstance(spec.expected_status, int, f"{spec.name} must assert a single HTTP status")
+            self.assertNotIn(spec.expected_status, (401, 402), f"{spec.name} must not pass on 401 or 402")
             self.assertNotEqual(spec.validator, "error_envelope", f"{spec.name} must not pass on an error envelope")
             if spec.category == "ga_capability":
                 self.assertEqual(spec.expected_status, 200, f"{spec.name} must assert HTTP 200")

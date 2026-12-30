@@ -185,6 +185,11 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
             b'"diagnostic":{"code":"spec-apply-unhandled","severity":"Error"},'
             b'"summary":{"totalNodes":0,"failedNodes":1,"cancelled":false}}\n\n'
         )
+        error_diagnostic_only = (
+            b'id: 2\nevent: ApplyCompleted\ndata: {"kind":"ApplyCompleted",'
+            b'"diagnostic":{"code":"spec-apply-error","severity":"Error"},'
+            b'"summary":{"totalNodes":0,"failedNodes":0,"cancelled":false}}\n\n'
+        )
         failed_node = (
             b'id: 2\nevent: ApplyCompleted\ndata: {"kind":"ApplyCompleted",'
             b'"summary":{"totalNodes":1,"failedNodes":1,"cancelled":false}}\n\n'
@@ -193,7 +198,12 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
             b'id: 2\nevent: ApplyCompleted\ndata: {"kind":"ApplyCompleted",'
             b'"summary":{"totalNodes":0,"failedNodes":0,"cancelled":true}}\n\n'
         )
-        for label, payload in (("crashed", crashed), ("failed_node", failed_node), ("cancelled", cancelled)):
+        for label, payload in (
+            ("crashed", crashed),
+            ("error_diagnostic_only", error_diagnostic_only),
+            ("failed_node", failed_node),
+            ("cancelled", cancelled),
+        ):
             with self.subTest(case=label):
                 passed, _ = self.mod.validate_reply(
                     spec,

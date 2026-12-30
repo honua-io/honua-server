@@ -14,6 +14,7 @@ from aot_ga_capability_probes import (
     GA_CAPABILITY_FIXTURE_EXCEPTIONS,
     GA_CAPABILITY_ROWS,
     GA_CAPABILITY_VALIDATORS,
+    check_nonempty_member,
 )
 from feature_response_checks import (
     Verdict,
@@ -77,7 +78,7 @@ class ProbeSpec:
     category: str
     method: str
     path: str
-    expected_status: int | tuple[int, ...]
+    expected_status: int
     validator: str
     body: bytes | None = None
     headers: dict[str, str] = field(default_factory=dict)
@@ -104,7 +105,7 @@ class ProbeResult:
     method: str
     path: str
     status_code: int
-    expected_status: int | tuple[int, ...]
+    expected_status: int
     latency_ms: float
     passed: bool
     detail: str
@@ -199,10 +200,8 @@ def validate_reply(spec: ProbeSpec, reply: HttpReply) -> Verdict:
     """Validate an HTTP probe reply against status and payload invariants."""
     if reply.error:
         return False, f"transport error: {reply.error}"
-    expected = spec.expected_status
-    matched = reply.status in expected if isinstance(expected, tuple) else reply.status == expected
-    if not matched:
-        return False, f"expected HTTP {expected}, got {reply.status}"
+    if reply.status != spec.expected_status:
+        return False, f"expected HTTP {spec.expected_status}, got {reply.status}"
     validator_fn = VALIDATORS.get(spec.validator)
     if validator_fn is None:
         return False, f"unknown validator: {spec.validator}"
@@ -223,20 +222,7 @@ def check_ready(_content_type: str, body: bytes) -> Verdict:
 
 def check_json_list(member: str) -> Callable[[str, bytes], Verdict]:
     """Build a check that accepts only a JSON object whose member is a non-empty list."""
-    return _json_member_check(member, list)
-
-
-def _json_member_check(member: str, member_type: type) -> Callable[[str, bytes], Verdict]:
-    def check(_content_type: str, body: bytes) -> Verdict:
-        try:
-            value = parse_json_object(body).get(member)
-        except ValueError as exc:
-            return False, str(exc)
-        if not isinstance(value, member_type) or not value:
-            return False, f"missing or empty {member!r} {member_type.__name__}"
-        return True, "ok"
-
-    return check
+    return check_nonempty_member(member, list)
 
 
 def _check_capabilities(_content_type: str, body: bytes) -> Verdict:
@@ -305,7 +291,7 @@ def _check_bad_request_body(content_type: str, body: bytes) -> Verdict:
 VALIDATORS: dict[str, Callable[[str, bytes], Verdict]] = {
     "non_empty": _check_non_empty,
     "ready_text": check_ready,
-    "openapi_document": _json_member_check("paths", dict),
+    "openapi_document": check_nonempty_member("paths", dict),
     "conformance_list": check_json_list("conformsTo"),
     "collection_list": check_json_list("collections"),
     "tile_matrix_set_list": check_json_list("tileMatrixSets"),
