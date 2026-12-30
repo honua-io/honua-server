@@ -22,7 +22,7 @@ internal sealed class ListImportsTool(ILogger<ListImportsTool> logger) : IMcpToo
         Name = ToolName,
         Title = "List imports",
         Description =
-            "Read-only list of durable file import jobs visible to the caller, newest first, with status filtering and cursor paging.",
+            "Read-only list of imports visible to the caller, newest first: the dataset, the file, the outcome and the number of rejected rows. Filter by status and page with the cursor.",
         InputSchema = McpOperatorReadSchemas.ListImportsInputSchema,
         OutputSchema = McpOperatorReadSchemas.ListImportsOutputSchema,
         Annotations = McpToolAnnotationSets.ReadOnly("List imports")
@@ -64,7 +64,7 @@ internal sealed class GetImportReportTool(ILogger<GetImportReportTool> logger) :
         Name = ToolName,
         Title = "Get import report",
         Description =
-            "Read-only import report summary and paged rejected or repaired row reasons for a file import visible to the caller.",
+            "Read-only report of one import: the count of rows for each cause, the warnings, and the rejected or repaired rows with the reason for each, in pages.",
         InputSchema = McpOperatorReadSchemas.GetImportReportInputSchema,
         OutputSchema = McpOperatorReadSchemas.GetImportReportOutputSchema,
         Annotations = McpToolAnnotationSets.ReadOnly("Get import report")

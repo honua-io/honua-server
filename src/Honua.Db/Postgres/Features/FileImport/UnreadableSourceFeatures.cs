@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Import.Reports;
 using NetTopologySuite.Features;
 
 namespace Honua.Db.Postgres.Features.FileImport;
@@ -13,7 +14,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 // in a warning and returned as row issues; without it the first one fails the import.
 internal sealed class UnreadableSourceFeatures(ImportLimits limits)
 {
-    private const int MaxReportedFeatures = 100;
+    private const int MaxReturnedIssues = 100;
     private const int MaxListedInWarning = 5;
 
     private readonly List<UnreadableSourceFeature> _reported = [];
@@ -59,6 +60,27 @@ internal sealed class UnreadableSourceFeatures(ImportLimits limits)
         return [.. rowIssues, .. Issues()];
     }
 
+    // The reader kept nothing of these rows but their number and the reason.
+    public async ValueTask RecordAsync(ImportReportRecorder recorder, CancellationToken cancellationToken)
+    {
+        foreach (var feature in _reported)
+        {
+            await recorder.RecordAsync(new ImportRowIssue
+            {
+                SourceRow = feature.FeatureIndex + 1,
+                Category = ImportRowCategories.UnreadableRow,
+                Action = ImportRowActions.Rejected,
+                Reason = feature.Reason,
+                SourceOmitted = true,
+            }, cancellationToken);
+        }
+
+        if (Count > _reported.Count)
+        {
+            recorder.RecordUnlisted(ImportRowCategories.UnreadableRow, Count - _reported.Count);
+        }
+    }
+
     private bool Skip(IFeature feature)
     {
         if (feature is not UnreadableSourceFeature unreadable)
@@ -72,7 +94,7 @@ internal sealed class UnreadableSourceFeatures(ImportLimits limits)
         }
 
         Count++;
-        if (_reported.Count < MaxReportedFeatures)
+        if (_reported.Count < ImportReportRecorder.MaxListedRows)
         {
             _reported.Add(unreadable);
         }
@@ -95,7 +117,7 @@ internal sealed class UnreadableSourceFeatures(ImportLimits limits)
     }
 
     private IEnumerable<ImportValidationIssue> Issues()
-        => _reported.Select(feature => ImportValidationIssue.Create(
+        => _reported.Take(MaxReturnedIssues).Select(feature => ImportValidationIssue.Create(
             ImportValidationErrorCodes.SourceFeatureUnreadable,
             feature.Reason,
             featureIndex: feature.FeatureIndex));

@@ -31,31 +31,17 @@ public sealed class McpOperatorReadServiceTests
         new ClaimsIdentity([new Claim(ClaimTypes.Name, "ops-reader"), new Claim(AdminApiKeyPermission.PermissionClaimType, "admin:read")], "ApiKey"));
 
     [UnitTest]
-    public async Task ListImportsAsync_ReturnsOnlyFileImportsVisibleToTenant()
+    public async Task ListImportsAsync_ReturnsOnlyImportsVisibleToTenant()
     {
-        var jobs = new[]
-        {
-            ImportJob(new() { Id = "imp-a", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed, Error = "Missing CRS" }),
-            ImportJob(new() { Id = "imp-b", TenantId = "tenant-b", Status = ExecutionJobStatus.Succeeded }),
-        };
-        ExecutionJobQuery? lastQuery = null;
-        var jobStore = Substitute.For<IExecutionJobStore>();
-        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                lastQuery = call.Arg<ExecutionJobQuery>();
-                return new ExecutionJobPage { Items = jobs.Where(j => !lastQuery.Kind.HasValue || j.Spec.Kind == lastQuery.Kind).ToArray() };
-            });
-
-        var service = BuildAuthorizedService(services =>
-        {
-            services.AddSingleton(jobStore);
-            services.AddSingleton(TenantContextFor("tenant-a"));
-        });
+        var service = ImportService(
+            [new("imp-a", "Failed"), new("imp-b", "Succeeded"), new("no-job-left", "Failed")],
+            [
+                ImportJob(new() { Id = "imp-a", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed, Error = "Missing CRS" }),
+                ImportJob(new() { Id = "imp-b", TenantId = "tenant-b", Status = ExecutionJobStatus.Succeeded }),
+            ]);
 
         var result = await service.ListImportsAsync(AdminPrincipal, new McpListImportsArgument(), CancellationToken.None);
 
-        lastQuery!.Kind.Should().Be(ExecutionJobKind.FileImport);
         result.GetProperty("importCount").GetInt32().Should().Be(1);
         var item = result.GetProperty("imports")[0];
         item.GetProperty("jobId").GetString().Should().Be("imp-a");
@@ -65,25 +51,56 @@ public sealed class McpOperatorReadServiceTests
     [UnitTest]
     public async Task ListImportsAsync_FailedImport_GivesItsErrorCodeAndCorrelationId()
     {
-        var jobStore = Substitute.For<IExecutionJobStore>();
-        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>()).Returns(new ExecutionJobPage
-        {
-            Items = [ImportJob(new ImportJobFixture { Id = "job-a", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed }) with
+        var service = ImportService(
+            [new("job-a", "Failed")],
+            [ImportJob(new ImportJobFixture { Id = "job-a", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed }) with
             {
                 ErrorCode = "object_forbidden",
                 Audit = new OperationAuditInfo { TenantId = "tenant-a", CorrelationId = "corr-a" },
-            }],
-        });
-        var service = BuildAuthorizedService(services =>
-        {
-            services.AddSingleton(jobStore);
-            services.AddSingleton(TenantContextFor("tenant-a"));
-        });
+            }]);
 
         var result = await service.ListImportsAsync(AdminPrincipal, new McpListImportsArgument(), CancellationToken.None);
 
         result.GetProperty("imports")[0].GetProperty("errorCode").GetString().Should().Be("object_forbidden");
         result.GetProperty("imports")[0].GetProperty("correlationId").GetString().Should().Be("corr-a");
+    }
+
+    [UnitTest]
+    public async Task ListImportsAsync_ImportWithoutAJob_NamesItsDatasetAndItsRejectedRows()
+    {
+        var service = ImportService([new("imp-a", "Succeeded") { Report = SampleReport() }], []);
+
+        var item = (await service.ListImportsAsync(AdminPrincipal, new McpListImportsArgument(), CancellationToken.None)).GetProperty("imports")[0];
+
+        item.GetProperty("reportId").GetString().Should().Be("imp-a");
+        item.GetProperty("dataset").GetProperty("table").GetString().Should().Be("parcels");
+        item.GetProperty("sourceName").GetString().Should().Be("parcels.geojson");
+        item.GetProperty("outcome").GetString().Should().Be("succeeded-with-issues");
+        item.GetProperty("rowsRejected").GetInt32().Should().Be(2);
+        (item.TryGetProperty("jobId", out var jobId) && jobId.ValueKind != JsonValueKind.Null).Should().BeFalse("it ran during its request");
+    }
+
+    [UnitTest]
+    public async Task ListImportsAsync_CursorThatIsNotFromAnEarlierAnswer_IsRefused()
+    {
+        var service = ImportService([], []);
+
+        var act = () => service.ListImportsAsync(AdminPrincipal, new McpListImportsArgument { Cursor = "imp-a" }, CancellationToken.None);
+
+        await act.Should().ThrowAsync<GeoprocessingValidationException>().WithMessage("*nextCursor*");
+    }
+
+    private static McpOperatorReadService ImportService(ImportListEntry[] imports, ExecutionJobRecord[] jobs)
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => jobs.SingleOrDefault(job => job.OperationId == call.Arg<string>()));
+        return BuildAuthorizedService(services =>
+        {
+            services.AddSingleton<IImportReportStore>(new StubImportReportStore(SampleReport(), []) { Imports = imports });
+            services.AddSingleton(jobStore);
+            services.AddSingleton(TenantContextFor("tenant-a"));
+        });
     }
 
     [UnitTest]
@@ -128,11 +145,10 @@ public sealed class McpOperatorReadServiceTests
                 Entry = 1, SourceRow = 4, FeatureId = value, Category = ImportRowCategories.TypeMismatch,
                 Action = ImportRowActions.Rejected, Reason = $"Column 'score' holds '{value}'.", Field = "score",
             }]);
+        reports.Imports = [new("imp-a", "Failed") { Report = await reports.GetAsync("imp-a", CancellationToken.None) }, new("imp-b", "Failed")];
         var jobStore = Substitute.For<IExecutionJobStore>();
-        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>()).Returns(new ExecutionJobPage
-        {
-            Items = [ImportJob(new() { Id = "imp-a", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed, Error = $"Row 4 holds '{value}'." })],
-        });
+        jobStore.GetAsync("imp-b", Arg.Any<CancellationToken>())
+            .Returns(ImportJob(new() { Id = "imp-b", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed, Error = $"Row 4 holds '{value}'." }));
         var service = BuildAuthorizedService(services =>
         {
             services.AddSingleton<IImportReportStore>(reports);
@@ -144,7 +160,7 @@ public sealed class McpOperatorReadServiceTests
         var (fullReport, fullImports) = await ReadImportsAsync(service, AdminPrincipal);
 
         report.GetRawText().Should().Contain("type-mismatch").And.Contain("score").And.NotContain(value);
-        imports.GetRawText().Should().Contain("imp-a").And.NotContain(value);
+        imports.GetRawText().Should().Contain("imp-a").And.Contain("imp-b").And.NotContain(value);
         fullReport.GetRawText().Should().Contain(value);
         fullImports.GetRawText().Should().Contain(value);
     }
@@ -379,6 +395,9 @@ public sealed class McpOperatorReadServiceTests
 
     private sealed class StubImportReportStore(ImportReport report, IReadOnlyList<ImportReportRow> rows) : IImportReportStore
     {
+        public IReadOnlyList<ImportListEntry> Imports { get; set; } = [];
+
+        public Task<ImportListPage> ListImportsAsync(ImportListQuery query, CancellationToken ct) => Task.FromResult(new ImportListPage(Imports, null));
         public Task BeginAsync(ImportReport r, CancellationToken ct) => throw new NotSupportedException();
         public Task AppendRowsAsync(ImportReportRowBatch b, CancellationToken ct) => throw new NotSupportedException();
         public Task CompleteAsync(ImportReport r, CancellationToken ct) => throw new NotSupportedException();

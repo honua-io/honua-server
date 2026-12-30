@@ -16,9 +16,25 @@ internal sealed class McpImportListDto
 
 internal sealed class McpImportSummaryDto
 {
-    public required string JobId { get; init; }
+    // Null for an import that ran during its request.
+    public string? JobId { get; init; }
+
+    // Null for a job that has saved no report.
+    public string? ReportId { get; init; }
+
+    public McpImportDatasetDto? Dataset { get; init; }
+
+    public string? SourceName { get; init; }
 
     public required string Status { get; init; }
+
+    public string? Outcome { get; init; }
+
+    public int? RowsStored { get; init; }
+
+    public int? RowsRejected { get; init; }
+
+    public int? RowsRepaired { get; init; }
 
     public string? Phase { get; init; }
 
@@ -32,8 +48,6 @@ internal sealed class McpImportSummaryDto
 
     public string? RequestedBy { get; init; }
 
-    public required string ReportId { get; init; }
-
     public required DateTimeOffset CreatedAt { get; init; }
 
     public required DateTimeOffset UpdatedAt { get; init; }
@@ -41,9 +55,18 @@ internal sealed class McpImportSummaryDto
     public DateTimeOffset? CompletedAt { get; init; }
 }
 
+internal sealed class McpImportDatasetDto
+{
+    public string? Schema { get; init; }
+
+    public required string Table { get; init; }
+}
+
 internal sealed class McpImportReportDto
 {
     public required string ReportId { get; init; }
+
+    public required McpImportDatasetDto Dataset { get; init; }
 
     public required string SourceName { get; init; }
 
@@ -62,6 +85,10 @@ internal sealed class McpImportReportDto
     public required int RowsRejected { get; init; }
 
     public required int RowsRepaired { get; init; }
+
+    public required IReadOnlyDictionary<string, int> Categories { get; init; }
+
+    public required IReadOnlyList<string> Warnings { get; init; }
 
     public required bool RowListTruncated { get; init; }
 
