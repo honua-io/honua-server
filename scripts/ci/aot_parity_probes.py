@@ -10,6 +10,12 @@ from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
 
+from aot_ga_capability_probes import (
+    GA_CAPABILITY_FIXTURE_EXCEPTIONS,
+    GA_CAPABILITY_ROWS,
+    GA_CAPABILITY_VALIDATORS,
+    check_nonempty_member,
+)
 from feature_response_checks import (
     Verdict,
     check_entity,
@@ -60,6 +66,7 @@ class ParityConfig:
     postgis_image: str = "postgis/postgis:16-3.4"
     api_key: str | None = None
     mcp_api_key: str | None = None
+    ga_api_key: str | None = None
     scorecard: Path | None = None
 
 
@@ -75,6 +82,7 @@ class ProbeSpec:
     validator: str
     body: bytes | None = None
     headers: dict[str, str] = field(default_factory=dict)
+    capabilities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -104,10 +112,11 @@ class ProbeResult:
 
 
 def build_probes(cfg: ParityConfig) -> list[ProbeSpec]:
-    """Build the ordered health, protocol, and error-path probe suite."""
+    """Build the ordered health, protocol, capability, and error-path probe suite."""
     return (
         _health_discovery_probes()
         + _geoservices_and_ogc_api_probes(cfg)
+        + _ga_capability_probes(cfg)
         + _ogc_classic_odata_mcp_probes(cfg)
         + _error_path_probes()
     )
@@ -115,10 +124,10 @@ def build_probes(cfg: ParityConfig) -> list[ProbeSpec]:
 
 def _health_discovery_probes() -> list[ProbeSpec]:
     return [
-        ProbeSpec("health_live", "health", "GET", "/healthz/live", 200, "non_empty"),
-        ProbeSpec("health_ready", "health", "GET", "/healthz/ready", 200, "ready_text"),
+        ProbeSpec("health_live", "health", "GET", "/healthz/live", 200, "non_empty", capabilities=("ops.health",)),
+        ProbeSpec("health_ready", "health", "GET", "/healthz/ready", 200, "ready_text", capabilities=("ops.health",)),
         ProbeSpec("openapi", "discovery", "GET", "/openapi.json", 200, "openapi_document"),
-        ProbeSpec("conformance", "discovery", "GET", "/ogc/features/conformance", 200, "conformance_list"),
+        ProbeSpec("conformance", "discovery", "GET", "/ogc/features/conformance", 200, "conformance_list", capabilities=("serve.ogc-api-features",)),
     ]
 
 
@@ -130,16 +139,16 @@ def _geoservices_and_ogc_api_probes(cfg: ParityConfig) -> list[ProbeSpec]:
     )
     json_hdr = {"Content-Type": "application/json"}
     return [
-        ProbeSpec("featureserver_json", "geoservices", "GET", f"{fs}&f=json", 200, "feature_query_json"),
-        ProbeSpec("featureserver_pbf", "geoservices", "GET", f"{fs}&f=pbf", 200, "feature_query_pbf"),
-        ProbeSpec("featureserver_geojson", "geoservices", "GET", f"{fs}&f=geojson", 200, "feature_collection"),
-        ProbeSpec("featureserver_parquet", "geoservices", "GET", f"{fs}&f=parquet", 200, "feature_query_parquet"),
-        ProbeSpec("mapserver_png_export", "geoservices", "GET", ms, 200, "png_image"),
-        ProbeSpec("ogc_api_features", "ogc_api", "GET", "/ogc/features/collections", 200, "collection_list"),
-        ProbeSpec("ogc_api_tiles", "ogc_api", "GET", "/ogc/tiles/tileMatrixSets", 200, "tile_matrix_set_list"),
-        ProbeSpec("ogc_api_maps", "ogc_api", "GET", "/ogc/maps", 200, "landing_page"),
+        ProbeSpec("featureserver_json", "geoservices", "GET", f"{fs}&f=json", 200, "feature_query_json", capabilities=("serve.geoservices-featureserver",)),
+        ProbeSpec("featureserver_pbf", "geoservices", "GET", f"{fs}&f=pbf", 200, "feature_query_pbf", capabilities=("serve.geoservices-featureserver",)),
+        ProbeSpec("featureserver_geojson", "geoservices", "GET", f"{fs}&f=geojson", 200, "feature_collection", capabilities=("serve.geoservices-featureserver",)),
+        ProbeSpec("featureserver_parquet", "geoservices", "GET", f"{fs}&f=parquet", 200, "feature_query_parquet", capabilities=("serve.geoservices-featureserver",)),
+        ProbeSpec("mapserver_png_export", "geoservices", "GET", ms, 200, "png_image", capabilities=("serve.geoservices-mapserver",)),
+        ProbeSpec("ogc_api_features", "ogc_api", "GET", "/ogc/features/collections", 200, "collection_list", capabilities=("serve.ogc-api-features",)),
+        ProbeSpec("ogc_api_tiles", "ogc_api", "GET", "/ogc/tiles/tileMatrixSets", 200, "tile_matrix_set_list", capabilities=("serve.ogc-api-tiles",)),
+        ProbeSpec("ogc_api_maps", "ogc_api", "GET", "/ogc/maps", 200, "landing_page", capabilities=("serve.ogc-api-maps",)),
         ProbeSpec("ogc_api_coverages", "ogc_api", "GET", "/ogc/coverages", 200, "landing_page"),
-        ProbeSpec("stac_search", "stac", "POST", "/stac/search", 200, "single_feature_collection", b'{"limit":1}', json_hdr),
+        ProbeSpec("stac_search", "stac", "POST", "/stac/search", 200, "single_feature_collection", b'{"limit":1}', json_hdr, ("serve.stac",)),
     ]
 
 
@@ -154,17 +163,28 @@ def _ogc_classic_odata_mcp_probes(cfg: ParityConfig) -> list[ProbeSpec]:
     if cfg.mcp_api_key:
         mcp_hdr["X-API-Key"] = cfg.mcp_api_key
     return [
-        ProbeSpec("wfs_20", "ogc_classic", "GET", "/wfs?service=WFS&version=2.0.0&request=GetCapabilities", 200, "capabilities_document"),
-        ProbeSpec("wms_130", "ogc_classic", "GET", f"/rest/services/{ms}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities", 200, "capabilities_document"),
-        ProbeSpec("wms_get_map", "ogc_classic", "GET", wms_map, 200, "png_image"),
-        ProbeSpec("wmts", "ogc_classic", "GET", f"/rest/services/{ms}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetCapabilities", 200, "capabilities_document"),
-        ProbeSpec("wcs_20", "ogc_classic", "GET", f"/ogc/services/{ms}/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCapabilities", 200, "capabilities_document"),
-        ProbeSpec("ogc_weak_etag_304", "ogc_api", "GET", f"/ogc/features/collections/{cfg.layer_id}/items?limit=1", 304, "conditional_weak_etag_304"),
-        ProbeSpec("odata", "odata", "GET", "/odata", 200, "service_document"),
-        ProbeSpec("odata_conditional", "odata", "GET", f"/odata/Layers({cfg.layer_id})/Features(1)", 304, "conditional_etag_304"),
-        ProbeSpec("oidc_oauth_callback", "auth", "GET", "/sharing/rest/oauth2/callback", 200, "bad_request_body"),
-        ProbeSpec("mcp_tools_list", "mcp", "POST", "/mcp", 200, "mcp_tools", mcp_body, mcp_hdr),
+        ProbeSpec("wfs_20", "ogc_classic", "GET", "/wfs?service=WFS&version=2.0.0&request=GetCapabilities", 200, "capabilities_document", capabilities=("serve.wfs",)),
+        ProbeSpec("wms_130", "ogc_classic", "GET", f"/rest/services/{ms}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities", 200, "capabilities_document", capabilities=("serve.wms",)),
+        ProbeSpec("wms_get_map", "ogc_classic", "GET", wms_map, 200, "png_image", capabilities=("serve.wms",)),
+        ProbeSpec("wmts", "ogc_classic", "GET", f"/rest/services/{ms}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetCapabilities", 200, "capabilities_document", capabilities=("serve.wms",)),
+        ProbeSpec("wcs_20", "ogc_classic", "GET", f"/ogc/services/{ms}/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCapabilities", 200, "capabilities_document", capabilities=("serve.wcs",)),
+        ProbeSpec("ogc_weak_etag_304", "ogc_api", "GET", f"/ogc/features/collections/{cfg.layer_id}/items?limit=1", 304, "conditional_weak_etag_304", capabilities=("serve.ogc-api-features",)),
+        ProbeSpec("odata", "odata", "GET", "/odata", 200, "service_document", capabilities=("serve.odata",)),
+        ProbeSpec("odata_conditional", "odata", "GET", f"/odata/Layers({cfg.layer_id})/Features(1)", 304, "conditional_etag_304", capabilities=("serve.odata",)),
+        ProbeSpec("oidc_oauth_callback", "auth", "GET", "/sharing/rest/oauth2/callback", 200, "bad_request_body", capabilities=("identity.oidc",)),
+        ProbeSpec("mcp_tools_list", "mcp", "POST", "/mcp", 200, "mcp_tools", mcp_body, mcp_hdr, ("ai.mcp-discovery",)),
     ]
+
+
+def _ga_capability_probes(cfg: ParityConfig) -> list[ProbeSpec]:
+    probes: list[ProbeSpec] = []
+    for row in GA_CAPABILITY_ROWS:
+        path = row.path_template.format(svc=cfg.service_id, layer=cfg.layer_id)
+        headers = dict(row.headers)
+        if cfg.ga_api_key:
+            headers.setdefault("X-API-Key", cfg.ga_api_key)
+        probes.append(ProbeSpec(row.name, "ga_capability", row.method, path, 200, row.validator, row.body, headers, (row.capability,)))
+    return probes
 
 
 def _error_path_probes() -> list[ProbeSpec]:
@@ -202,20 +222,7 @@ def check_ready(_content_type: str, body: bytes) -> Verdict:
 
 def check_json_list(member: str) -> Callable[[str, bytes], Verdict]:
     """Build a check that accepts only a JSON object whose member is a non-empty list."""
-    return _json_member_check(member, list)
-
-
-def _json_member_check(member: str, member_type: type) -> Callable[[str, bytes], Verdict]:
-    def check(_content_type: str, body: bytes) -> Verdict:
-        try:
-            value = parse_json_object(body).get(member)
-        except ValueError as exc:
-            return False, str(exc)
-        if not isinstance(value, member_type) or not value:
-            return False, f"missing or empty {member!r} {member_type.__name__}"
-        return True, "ok"
-
-    return check
+    return check_nonempty_member(member, list)
 
 
 def _check_capabilities(_content_type: str, body: bytes) -> Verdict:
@@ -284,12 +291,13 @@ def _check_bad_request_body(content_type: str, body: bytes) -> Verdict:
 VALIDATORS: dict[str, Callable[[str, bytes], Verdict]] = {
     "non_empty": _check_non_empty,
     "ready_text": check_ready,
-    "openapi_document": _json_member_check("paths", dict),
+    "openapi_document": check_nonempty_member("paths", dict),
     "conformance_list": check_json_list("conformsTo"),
     "collection_list": check_json_list("collections"),
     "tile_matrix_set_list": check_json_list("tileMatrixSets"),
     "landing_page": check_json_list("links"),
     "service_document": check_json_list("value"),
+    **GA_CAPABILITY_VALIDATORS,
     "feature_query_json": check_feature_query_json,
     "feature_query_pbf": check_feature_query_pbf,
     "feature_collection": check_feature_collection,

@@ -41,12 +41,13 @@ internal static class ODataApplyResultShaper
         }
 
         var rows = result.Value.Cast<Dictionary<string, object?>>().ToList();
+        var decimalFields = ResultDecimalFields(schema);
         if (!string.IsNullOrWhiteSpace(options.Filter) && options.ApplyFilter is not null)
         {
-            rows = options.ApplyFilter(rows, options.Filter).ToList();
+            rows = FilterRows(rows, decimalFields, options);
         }
 
-        var columns = new OrderingColumns(ResultProperties(schema.Terminal, rows), schema.DecimalFields);
+        var columns = new OrderingColumns(ResultProperties(schema.Terminal, rows), decimalFields);
         IEnumerable<Dictionary<string, object?>> shaped = Order(rows, columns, options.OrderBy);
         if (options.Page.Skip is > 0)
         {
@@ -97,7 +98,7 @@ internal static class ODataApplyResultShaper
             => new(
                 item.Property,
                 columns.DecimalFields.Contains(item.Property)
-                    ? row => DecimalOrderingValue(row.GetValueOrDefault(item.Property))
+                    ? row => DecimalResultValue(row.GetValueOrDefault(item.Property))
                     : row => row.GetValueOrDefault(item.Property),
                 ResultValueComparer.Instance)
             { Descending = item.Descending };
@@ -135,8 +136,71 @@ internal static class ODataApplyResultShaper
     private static bool IsPropertyName(string name)
         => (char.IsLetter(name[0]) || name[0] == '_') && name.All(c => char.IsLetterOrDigit(c) || c == '_');
 
-    private static object? DecimalOrderingValue(object? value)
+    private static object? DecimalResultValue(object? value)
         => value is string text && ODataDecimalText.Parse(text) is { } exact ? exact : value;
+
+    private static IReadOnlySet<string> ResultDecimalFields(ODataApplyResultSchema schema)
+    {
+        if (schema.DecimalFields.Count == 0 || schema.Terminal.Aggregates is not { Length: > 0 } aggregates)
+        {
+            return schema.DecimalFields;
+        }
+
+        var fields = new HashSet<string>(schema.DecimalFields, StringComparer.OrdinalIgnoreCase);
+        foreach (var aggregate in aggregates)
+        {
+            if (IsDecimalExtremum(aggregate, schema.DecimalFields))
+            {
+                fields.Add(aggregate.Alias);
+            }
+        }
+
+        return fields;
+    }
+
+    private static bool IsDecimalExtremum(AggregateExpression aggregate, IReadOnlySet<string> decimalFields)
+        => (aggregate.Function.Equals("min", StringComparison.OrdinalIgnoreCase)
+            || aggregate.Function.Equals("max", StringComparison.OrdinalIgnoreCase))
+           && !string.IsNullOrWhiteSpace(aggregate.Field)
+           && decimalFields.Contains(aggregate.Field);
+
+    private static List<Dictionary<string, object?>> FilterRows(
+        List<Dictionary<string, object?>> rows,
+        IReadOnlySet<string> decimalFields,
+        ODataApplyResultOptions options)
+    {
+        if (decimalFields.Count == 0 || rows.Count == 0)
+        {
+            return options.ApplyFilter!(rows, options.Filter!).ToList();
+        }
+
+        var originalByView = new Dictionary<Dictionary<string, object?>, Dictionary<string, object?>>(
+            rows.Count, ReferenceEqualityComparer.Instance);
+        var views = new List<Dictionary<string, object?>>(rows.Count);
+        foreach (var row in rows)
+        {
+            var view = CreateFilterView(row, decimalFields);
+            originalByView[view] = row;
+            views.Add(view);
+        }
+
+        return options.ApplyFilter!(views, options.Filter!)
+            .Select(view => originalByView.TryGetValue(view, out var original) ? original : view)
+            .ToList();
+    }
+
+    private static Dictionary<string, object?> CreateFilterView(
+        Dictionary<string, object?> row,
+        IReadOnlySet<string> decimalFields)
+    {
+        var view = new Dictionary<string, object?>(row.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in row)
+        {
+            view[key] = decimalFields.Contains(key) ? DecimalResultValue(value) : value;
+        }
+
+        return view;
+    }
 
     private sealed record OrderingColumns(HashSet<string>? Names, IReadOnlySet<string> DecimalFields);
 

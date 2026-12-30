@@ -11,7 +11,7 @@ SERVICE_ID="${HONUA_GEOTIFF_SERVICE_ID:-cite}"
 COVERAGE_ID="${HONUA_GEOTIFF_COVERAGE_ID:-canonical}"
 COLLECTION_ID="${HONUA_GEOTIFF_COLLECTION_ID:-${COVERAGE_ID}}"
 LAYER_ID="${HONUA_GEOTIFF_LAYER_ID:-0}"
-CLOUD_RASTER_ID="${HONUA_GEOTIFF_CLOUD_RASTER_ID:-1}"
+COG_LAYER_ID="${HONUA_GEOTIFF_COG_LAYER_ID:-${LAYER_ID}}"
 COG_ARTIFACT_ID="${HONUA_GEOTIFF_COG_ARTIFACT_ID:-}"
 SERVER_IMAGE="${SERVER_IMAGE:-}"
 SOURCE_SHA="${SOURCE_SHA:-}"
@@ -70,6 +70,11 @@ if [[ ! -f "${ETS_JAR}" ]]; then
     exit 2
 fi
 
+if [[ -z "${OBSERVED_ETS_SHA}" ]]; then
+    echo "Missing --observed-ets-sha (or OBSERVED_ETS_SHA) when scoring executed ETS results." >&2
+    exit 2
+fi
+
 mapfile -t OPS < <(python3 - "${CONFIG_PATH}" <<'PY'
 import json, sys
 cfg = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -87,7 +92,7 @@ for entry in "${OPS[@]}"; do
 
     target_id="${LAYER_ID}"
     if [[ "${op_id}" == "cloud-raster.get-tile.tiff" ]]; then
-        target_id="${CLOUD_RASTER_ID}"
+        target_id="${COG_LAYER_ID}"
     fi
     url="${template//\{baseUrl\}/${BASE_URL}}"
     url="${url//\{serviceId\}/${SERVICE_ID}}"
@@ -114,14 +119,9 @@ for entry in "${OPS[@]}"; do
     fi
 done
 
-ETS_SHA_ARGS=()
-if [[ -n "${OBSERVED_ETS_SHA}" ]]; then
-    ETS_SHA_ARGS=(--observed-ets-sha "${OBSERVED_ETS_SHA}")
-fi
-
 python3 "${EVALUATOR}" \
     --config "${CONFIG_PATH}" \
     --results-dir "${OUTPUT_DIR}" \
     "${CANDIDATE_ARGS[@]}" \
-    "${ETS_SHA_ARGS[@]}" \
+    --observed-ets-sha "${OBSERVED_ETS_SHA}" \
     --output "${OUTPUT_DIR}/evidence.json"
