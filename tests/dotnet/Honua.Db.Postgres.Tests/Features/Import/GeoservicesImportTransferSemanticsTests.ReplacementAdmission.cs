@@ -160,7 +160,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests
     }
 
     [Fact]
-    public async Task ImportLayerAsync_ReplacingExistingTarget_HoldsTheLockAPublishOfTheTableTakes()
+    public async Task ImportLayerAsync_ReplacingExistingTarget_ReleasesPublishLockDuringRemoteDownload()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferPublishLock");
         try
@@ -176,12 +176,86 @@ public sealed partial class GeoservicesImportTransferSemanticsTests
             var result = await CreateService(handler, targetSchema: schemaName).ImportLayerAsync(BuildRequest(schemaName) with { BatchSize = 1 });
 
             result.Success.Should().BeTrue(result.ErrorMessage);
-            publishCouldStart.Should().BeFalse("a publish must not read rows the import is about to replace");
+            publishCouldStart.Should().BeTrue("publishing must not wait for a remote download");
             PublishLockIsFree(schemaName).Should().BeTrue("the import releases the table when it commits");
         }
         finally
         {
             await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ImportLayerAsync_ReplacingExistingTarget_AcquiresPublishLockBeforeTableLock()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferLockOrder");
+        var lockTaken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseLock = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await SeedPriorTargetAsync(schemaName);
+            var lockHolder = Task.Run(() => HoldPublishThenTableLockAsync(schemaName, lockTaken, releaseLock));
+            var transferFinished = false;
+            var handler = new TransferFeatureServerHandler(["CCC", "DDD"])
+            {
+                SupportsPagination = false,
+                OnObjectIdWindow = objectId =>
+                {
+                    if (objectId == 1)
+                    {
+                        lockTaken.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+                        return;
+                    }
+
+                    transferFinished = true;
+                    releaseLock.SetResult();
+                }
+            };
+            var result = await CreateService(handler, targetSchema: schemaName)
+                .ImportLayerAsync(BuildRequest(schemaName) with { BatchSize = 1 });
+            await lockHolder;
+            transferFinished.Should().BeTrue("remote download must not block on the publish advisory lock");
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            (await ReadCodesAsync(schemaName)).Should().Equal("CCC", "DDD");
+            (await ReadRelationsAsync(schemaName)).Should().NotContain(relation =>
+                relation.Name.StartsWith(GeoservicesImportService.StagingTablePrefix, StringComparison.Ordinal));
+        }
+        finally
+        {
+            releaseLock.TrySetResult();
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private async Task HoldPublishThenTableLockAsync(
+        string schemaName, TaskCompletionSource lockTaken, TaskCompletionSource releaseLock)
+    {
+        try
+        {
+            await using var conn = await fixture.DataSource.OpenConnectionAsync();
+            await using var tx = await conn.BeginTransactionAsync();
+            await using (var lockCmd = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))", conn, tx))
+            {
+                lockCmd.Parameters.AddWithValue("key", $"honua.file-import.replace:{schemaName}.{TableName}");
+                await lockCmd.ExecuteNonQueryAsync();
+            }
+
+            // Mirror publishers and WFS/file imports: acquire ACCESS EXCLUSIVE after the advisory lock
+            // while the import is still downloading. Any table lock held before the advisory lock deadlocks (40P01).
+            await using (var tableLock = new NpgsqlCommand(
+                $"""LOCK TABLE "{schemaName}"."{TableName}" IN ACCESS EXCLUSIVE MODE""", conn, tx))
+            {
+                await tableLock.ExecuteNonQueryAsync();
+            }
+
+            lockTaken.SetResult();
+            await releaseLock.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await tx.RollbackAsync();
+        }
+        catch (Exception ex)
+        {
+            lockTaken.TrySetException(ex);
+            throw;
         }
     }
 
