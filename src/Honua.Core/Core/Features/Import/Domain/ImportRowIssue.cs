@@ -9,6 +9,8 @@ public static class ImportRowCategories
 
     public const string RepairedGeometry = "repaired-geometry";
 
+    public const string AntimeridianSplit = "antimeridian-split";
+
     public const string GeometryTooLarge = "geometry-too-large";
 
     public const string CoordinateOutOfRange = "coordinate-out-of-range";

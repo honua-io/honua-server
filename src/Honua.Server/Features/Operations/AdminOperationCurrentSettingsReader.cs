@@ -151,13 +151,14 @@ internal static class AdminOperationCurrentSettingsReader
         try
         {
             using var document = JsonDocument.Parse(json);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || ResolveSettingsObject(document.RootElement) is not { } settingsObject)
             {
                 return null;
             }
 
             var values = new Dictionary<string, string?>(StringComparer.Ordinal);
-            foreach (var property in document.RootElement.EnumerateObject())
+            foreach (var property in settingsObject.EnumerateObject())
             {
                 values[property.Name] = property.Value.ValueKind switch
                 {
@@ -173,6 +174,28 @@ internal static class AdminOperationCurrentSettingsReader
         {
             return null;
         }
+    }
+
+    private static JsonElement? ResolveSettingsObject(JsonElement root)
+    {
+        if (!root.TryGetProperty("success", out var successProperty)
+            || successProperty.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            return root;
+        }
+
+        if (root.TryGetProperty("data", out var dataProperty))
+        {
+            return successProperty.ValueKind == JsonValueKind.True
+                && dataProperty.ValueKind == JsonValueKind.Object
+                ? dataProperty
+                : null;
+        }
+
+        return successProperty.ValueKind == JsonValueKind.False
+            && (root.TryGetProperty("message", out _) || root.TryGetProperty("timestamp", out _))
+            ? null
+            : root;
     }
 
     private static OperationDescriptor? FindDescriptor(string operationId)
