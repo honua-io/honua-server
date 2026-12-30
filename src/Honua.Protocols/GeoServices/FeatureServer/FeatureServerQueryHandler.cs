@@ -2209,6 +2209,11 @@ internal sealed partial class FeatureServerQueryHandler(
             quantizationTransform: quantizationTransform).ConfigureAwait(false);
 
         var response = (QueryResponse)formattedResponse!;
+        if (quantizationTransform is not null)
+        {
+            response = FeatureQuantizer.Apply(response, quantizationTransform);
+        }
+
         FeatureServerLog.QueryCompleted(_logger, serviceId, layerId, queryResult.Items.Length, queryResult.TotalCount);
         return response;
     }

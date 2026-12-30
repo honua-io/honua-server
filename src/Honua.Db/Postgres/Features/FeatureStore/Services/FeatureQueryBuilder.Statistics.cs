@@ -223,12 +223,19 @@ internal sealed partial class FeatureQueryBuilder
             return fieldExpr;
         }
 
+        var lenientNumeric = BuildLenientNumericGroupExpression(fieldExpr);
         return fieldType switch
         {
-            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger or MetadataV2FieldType.Decimal => $"({fieldExpr})::numeric",
-            MetadataV2FieldType.Float or MetadataV2FieldType.Double => $"({fieldExpr})::double precision",
+            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => $"({lenientNumeric})::bigint",
+            MetadataV2FieldType.Float or MetadataV2FieldType.Double => $"({lenientNumeric})::double precision",
             _ => fieldExpr
         };
+    }
+
+    private static string BuildLenientNumericGroupExpression(string fieldExpr)
+    {
+        var text = $"btrim(({fieldExpr})::text)";
+        return $"(CASE WHEN {text} ~ '^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$' THEN {text}::numeric END)";
     }
 
     private static void AppendGroupByClause(

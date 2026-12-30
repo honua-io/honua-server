@@ -358,7 +358,7 @@ public sealed class FeatureServerStatisticsFieldsTests(FeatureServerStatisticsFi
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public Task Statistics_GroupedByNumericField_LayerQuery_EmitsJsonNumbersInNumericOrder()
         => AssertNumericGroupByOrderAsync(
-            Path(serviceQuery: false),
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{FeatureServerStatisticsFieldsFixture.UnmappedManagedLayerId}/query",
             layersParam: null,
             document => document.RootElement);
 
@@ -368,7 +368,7 @@ public sealed class FeatureServerStatisticsFieldsTests(FeatureServerStatisticsFi
     public Task Statistics_GroupedByNumericField_ServiceQuery_EmitsJsonNumbersInNumericOrder()
         => AssertNumericGroupByOrderAsync(
             Path(serviceQuery: true),
-            layersParam: "0",
+            layersParam: FeatureServerStatisticsFieldsFixture.UnmappedManagedLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture),
             document => document.RootElement.GetProperty("layers")[0]);
 
     private async Task AssertNumericGroupByOrderAsync(
@@ -500,6 +500,8 @@ public sealed class FeatureServerStatisticsResponseTests
 
 public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
 {
+    public const int UnmappedManagedLayerId = 99;
+
     public WebAppFixture App { get; } = new WebAppFixture()
         .WithTestLicense(HonuaEdition.Pro)
         .ReplaceService<IFieldMaskSource>(new StatisticsFieldMaskSource());
@@ -534,6 +536,30 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
             Type = MetadataV2FieldType.Boolean,
             Nullable = true
         });
+        App.MutateV2Graph(static graph =>
+        {
+            var basePub = graph.Publications.First(layer => layer.LayerIndex == WebAppFixture.TestLayerId);
+            var baseResource = graph.Resources.First(resource => resource.Metadata.Id == basePub.ResourceId);
+            var unmappedResource = baseResource with
+            {
+                Metadata = baseResource.Metadata with { Id = "res-layer-99", Name = "unmapped-managed-stats" },
+                StorageBindingIds = [],
+                PrimaryStorageBindingId = null
+            };
+            var unmappedPub = basePub with
+            {
+                Metadata = basePub.Metadata with { Id = "pub-layer-99", Name = "unmapped-managed-stats" },
+                ResourceId = unmappedResource.Metadata.Id,
+                LayerIndex = UnmappedManagedLayerId,
+                ServiceLocalId = "99",
+                StorageBindingId = null
+            };
+            return graph with
+            {
+                Resources = [.. graph.Resources, unmappedResource],
+                Publications = [.. graph.Publications, unmappedPub]
+            };
+        });
         await App.InsertFeatureAsync(0, "statistics-null-input");
         await SeedTypedStatisticsFeaturesAsync();
     }
@@ -551,9 +577,9 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
               (0, NULL, '{"name":"statistics-bool-true","active":true}'),
               (0, NULL, '{"name":"statistics-bool-false","active":false}'),
               (0, NULL, '{"name":"statistics-bool-null","active":null}'),
-              (0, NULL, '{"name":"statistics-num-group-10","population":10}'),
-              (0, NULL, '{"name":"statistics-num-group-2","population":2}'),
-              (0, NULL, '{"name":"statistics-num-group-9","population":9}');
+              (99, NULL, '{"name":"statistics-num-group-10","population":10}'),
+              (99, NULL, '{"name":"statistics-num-group-2","population":2}'),
+              (99, NULL, '{"name":"statistics-num-group-9","population":9}');
             """;
         await command.ExecuteNonQueryAsync();
     }
