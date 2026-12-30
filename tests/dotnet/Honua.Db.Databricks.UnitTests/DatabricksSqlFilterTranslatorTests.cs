@@ -246,6 +246,18 @@ public sealed class DatabricksSqlFilterTranslatorTests
             => new("1 = 1", []);
     }
 
+    [Fact]
+    public void Translate_NestedComparisonPredicate_ParenthesizesInnerComparison()
+    {
+        var translator = new DatabricksSqlFilterTranslator();
+        var context = FilterTranslationContext.FromResource(CreateResource());
+        var inner = new BinaryExpression(new PropertyReference("name"), BinaryOperator.Equal, new Literal("a", LiteralType.Text));
+        var flag = new Literal(true, LiteralType.Boolean);
+
+        Assert.Equal("(`name` = :p0) = :p1", translator.Translate(new BinaryExpression(inner, BinaryOperator.Equal, flag), context).Sql);
+        Assert.Equal(":p0 = (`name` = :p1)", translator.Translate(new BinaryExpression(flag, BinaryOperator.Equal, inner), context).Sql);
+    }
+
     private static MetadataV2Object CreateSpatialResource()
         => new()
         {
