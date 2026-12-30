@@ -364,6 +364,41 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
     [IntegrationTest]
     [Operation(Operations.Identify)]
     [Endpoint("GET /rest/services/{id}/ImageServer/identify")]
+    public async Task Identify_UnquotedPointLiteral_ReturnsSeededRaster()
+    {
+        var geometry = Uri.EscapeDataString("{x: 3.5, y: 1}");
+        var response = await GetSeededAsync(
+            $"/rest/services/{TestLayerId}/ImageServer/identify?geometry={geometry}&f=json");
+
+        await AssertIdentifyAsync(response);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Identify)]
+    [Endpoint("GET /rest/services/{id}/ImageServer/identify")]
+    [Endpoint("POST /rest/services/{id}/ImageServer/identify")]
+    public async Task Identify_PolygonOverTheTextParameterLimit_ReturnsSeededRaster()
+    {
+        var topEdge = Enumerable.Range(0, 1001).Select(step => new[] { 3.75 - (step / 2000d), 1.25 });
+        var ring = new[] { new[] { 3.25, 0.75 }, [3.75, 0.75] }.Concat(topEdge).Append([3.25, 0.75]).ToArray();
+        var geometry = JsonSerializer.Serialize(new { rings = new[] { ring } });
+        geometry.Length.Should().BeGreaterThan(8192);
+        var url = $"/rest/services/{TestLayerId}/ImageServer/identify";
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["geometry"] = geometry,
+            ["geometryType"] = "esriGeometryPolygon",
+            ["f"] = "json",
+        });
+
+        await AssertIdentifyAsync(await PostSeededAsync(url, form));
+        await AssertIdentifyAsync(await GetSeededAsync(
+            $"{url}?geometry={Uri.EscapeDataString(geometry)}&geometryType=esriGeometryPolygon&f=json"));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Identify)]
+    [Endpoint("GET /rest/services/{id}/ImageServer/identify")]
     public async Task Identify_WithSrid_ReturnsSeededRaster()
     {
         var response = await GetSeededAsync(
