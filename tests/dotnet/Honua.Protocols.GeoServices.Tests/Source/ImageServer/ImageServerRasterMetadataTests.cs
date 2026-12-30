@@ -332,7 +332,7 @@ public class ImageServerRasterMetadataTests : IClassFixture<ImageServerRasterMet
     {
         var store = CreateRasterStoreSubstitute();
         store.GetHistogramsAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<int[]?>(), Arg.Any<int>(), Arg.Any<RasterIdentifyRendering?>(), Arg.Any<CancellationToken>())
-            .Returns<RasterHistogram[]>(_ => throw new TimeoutException("simulated budget expiry"));
+            .Returns(_ => Task.FromException<RasterHistogram[]>(new TimeoutException("simulated budget expiry")));
 
         await using var timeoutApp = new WebAppFixture().ConfigureServices(s =>
         {
