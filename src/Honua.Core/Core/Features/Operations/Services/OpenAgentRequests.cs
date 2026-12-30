@@ -43,9 +43,10 @@ internal sealed class OpenAgentRequests(
     // Two equal calls at the same moment take turns, so the second one finds what the first one filed.
     internal async Task<IAsyncDisposable?> TakeTurnAsync(string requestHash, CancellationToken cancellationToken)
     {
-        var turn = new Turn(instances, "same-request:" + requestHash);
+        var leaseId = "same-request:" + requestHash;
+        var owner = Guid.NewGuid().ToString("N");
         var giveUpAt = clock.GetUtcNow() + TurnTimeout;
-        while (!await instances.TryAcquireLeaseAsync(turn.LeaseId, turn.Owner, TurnDuration, cancellationToken).ConfigureAwait(false))
+        while (!await instances.TryAcquireLeaseAsync(leaseId, owner, TurnDuration, cancellationToken).ConfigureAwait(false))
         {
             if (clock.GetUtcNow() >= giveUpAt)
             {
@@ -55,13 +56,11 @@ internal sealed class OpenAgentRequests(
             await Task.Delay(TurnRetryDelay, clock, cancellationToken).ConfigureAwait(false);
         }
 
-        return turn;
+        return new Turn(instances, leaseId, owner);
     }
 
-    private sealed record Turn(IOperationInstanceStore Instances, string LeaseId) : IAsyncDisposable
+    private sealed record Turn(IOperationInstanceStore Instances, string LeaseId, string Owner) : IAsyncDisposable
     {
-        public string Owner { get; } = Guid.NewGuid().ToString("N");
-
         public async ValueTask DisposeAsync()
             => await Instances.ReleaseLeaseAsync(LeaseId, Owner, CancellationToken.None).ConfigureAwait(false);
     }
