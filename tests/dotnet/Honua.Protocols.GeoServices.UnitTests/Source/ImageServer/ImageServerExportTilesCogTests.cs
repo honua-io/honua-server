@@ -315,14 +315,23 @@ public sealed class ImageServerExportTilesCogTests
         await _rasterStore.DidNotReceiveWithAnyArgs().GetMosaicImageTileAsync(default, default);
     }
 
+    public sealed record MosaicOrderingCase(
+        string MosaicRule, long[] RasterIds, RasterMosaicOrdering Ordering, RasterMosaicAttributeSort? AttributeSort);
+
+    public static TheoryData<MosaicOrderingCase> MosaicOrderingCases => new()
+    {
+        new MosaicOrderingCase("""{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[102,101]}""", [102, 101], RasterMosaicOrdering.LockOrder, null),
+        new MosaicOrderingCase("""{"mosaicMethod":"esriMosaicNorthwest"}""", [101, 102], RasterMosaicOrdering.Northwest, null),
+        new MosaicOrderingCase("""{"mosaicMethod":"esriMosaicNadir"}""", [101, 102], RasterMosaicOrdering.Nadir, null),
+        new MosaicOrderingCase(
+            """{"mosaicMethod":"esriMosaicAttribute","sortField":"OBJECTID","ascending":true}""",
+            [101, 102], RasterMosaicOrdering.Attribute, new RasterMosaicAttributeSort("id", Ascending: true)),
+    };
+
     [UnitTheory]
     [Operation(Operations.Export)]
-    [InlineData("""{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[102,101]}""", new long[] { 102, 101 }, RasterMosaicOrdering.LockOrder, null)]
-    [InlineData("""{"mosaicMethod":"esriMosaicNorthwest"}""", new long[] { 101, 102 }, RasterMosaicOrdering.Northwest, null)]
-    [InlineData("""{"mosaicMethod":"esriMosaicNadir"}""", new long[] { 101, 102 }, RasterMosaicOrdering.Nadir, null)]
-    [InlineData("""{"mosaicMethod":"esriMosaicAttribute","sortField":"OBJECTID","ascending":true}""", new long[] { 101, 102 }, RasterMosaicOrdering.Attribute, "id")]
-    public async Task ExportTiles_NonCogOverlappingRasters_CompositesInMosaicRuleOrder(
-        string mosaicRule, long[] expectedRasterIds, RasterMosaicOrdering expectedOrdering, string? expectedSortColumn)
+    [MemberData(nameof(MosaicOrderingCases))]
+    public async Task ExportTiles_NonCogOverlappingRasters_CompositesInMosaicRuleOrder(MosaicOrderingCase expected)
     {
         ConfigureNonCogLockedRasters();
         ConfigureArchiveUpload(_ => { });
@@ -337,29 +346,26 @@ public sealed class ImageServerExportTilesCogTests
             ["format"] = "png",
             ["levels"] = "0",
             ["exportExtent"] = "-180,-85,180,85",
-            ["mosaicRule"] = mosaicRule,
+            ["mosaicRule"] = expected.MosaicRule,
         };
         await handler.ExportTilesAsync(CreateContext(), 1, values, CancellationToken.None);
-        AssertCompositedInOrder(compositedTiles, (expectedRasterIds, expectedOrdering, expectedSortColumn));
+        AssertCompositedInOrder(compositedTiles, expected);
 
         compositedTiles.Clear();
         await using var output = new MemoryStream();
-        await CreateProducer().ProduceAsync(await CreateDurablePlanAsync(mosaicRule, null), output, CancellationToken.None);
-        AssertCompositedInOrder(compositedTiles, (expectedRasterIds, expectedOrdering, expectedSortColumn));
+        await CreateProducer().ProduceAsync(await CreateDurablePlanAsync(expected.MosaicRule, null), output, CancellationToken.None);
+        AssertCompositedInOrder(compositedTiles, expected);
     }
 
-    private static void AssertCompositedInOrder(
-        List<RasterMosaicTileRequest> compositedTiles,
-        (long[] RasterIds, RasterMosaicOrdering Ordering, string? SortColumn) expected)
+    private static void AssertCompositedInOrder(List<RasterMosaicTileRequest> compositedTiles, MosaicOrderingCase expected)
     {
-        RasterMosaicAttributeSort? expectedSort = expected.SortColumn is { } column ? new(column, Ascending: true) : null;
         compositedTiles.Should().NotBeEmpty();
         compositedTiles.Should().AllSatisfy(tile =>
         {
             tile.LayerId.Should().Be(1);
             tile.RasterIds.Should().Equal(expected.RasterIds);
             tile.Ordering.Should().Be(expected.Ordering);
-            tile.AttributeSort.Should().Be(expectedSort);
+            tile.AttributeSort.Should().Be(expected.AttributeSort);
         });
     }
 
