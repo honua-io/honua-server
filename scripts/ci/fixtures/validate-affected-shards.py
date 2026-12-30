@@ -273,6 +273,21 @@ def check_run_all_pins_survive_the_cap(config: dict[str, Any]) -> None:
         raise FixtureError("the time budget deferred or displaced a pinned shard")
 
 
+def check_schema_changes_run_the_migration_tests(cap: int) -> None:
+    """A migration, or the code that applies it, runs every shard of DatabaseMigrationTests before merge."""
+    owners = {"Core and Cloud Contracts 5", "Core and Cloud Contracts 6"}
+    for changed in (
+        "src/Honua.Server/Migrations/999_NewMigration.sql",
+        "src/Honua.Server/Migrations/083_AddNetworkDatasetTravelProfiles.sql",
+        "src/Honua.Db/Postgres/Migrations/999_NewMigration.sql",
+        "src/Honua.Db/Postgres/Features/Infrastructure/Migrations/PostgresDatabaseMigrationRunner.cs",
+        "src/Honua.Core/Core/Features/Infrastructure/Migrations/MigrationSafetyClassifier.cs",
+    ):
+        missing = owners - set(run_selector([changed], cap=cap)["shards"])
+        if missing:
+            raise FixtureError(f"{changed} does not run {sorted(missing)}")
+
+
 def check_run_all_pins_scope(config: dict[str, Any]) -> None:
     """The CLI passes pins to run_all only, and a pinned class no shard runs stops the selector."""
     pins = set(selector.resolve_run_all_pins(REPO_ROOT, config))
@@ -995,6 +1010,9 @@ PROTOCOL_CLIENT_LANES = {
     "src/Honua.Protocols/OgcClassic/Wmts/RoutedClientLane.cs": {"owslib", "pyqgis"},
     "src/Honua.Protocols/OgcApi/Features/RoutedClientLane.cs": {"gdal", "owslib"},
     "src/Honua.Protocols/Stac/RoutedClientLane.cs": {"pystac"},
+    "src/Honua.Server/Features/Protocols/Elevation/RoutedClientLane.cs": {"cesium", "openlayers"},
+    "src/Honua.Server/Features/Protocols/Terrain/RoutedClientLane.cs": {"cesium", "openlayers"},
+    "src/Honua.Hosting/Features/Validation/LayerValidationHelpers.cs": {"cesium", "openlayers"},
 }
 
 
@@ -1015,6 +1033,7 @@ def main() -> int:
     check_temporal_source_survives_the_cap(config)
     check_run_all_pins_survive_the_cap(config)
     check_run_all_pins_scope(config)
+    check_schema_changes_run_the_migration_tests(cap=6)
     check_explicit_source_priority(config)
     check_largest_impact_first(config)
     owned = check_changed_test_file_selects_its_running_shard(config)

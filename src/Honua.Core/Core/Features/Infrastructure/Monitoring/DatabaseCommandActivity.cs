@@ -3,20 +3,23 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using QueryExecutionData = Honua.Core.Features.Infrastructure.Monitoring.DatabaseQueryPerformanceMonitor.QueryExecutionData;
 
 namespace Honua.Core.Features.Infrastructure.Monitoring;
 
 // Reads one completed database command from the OpenTelemetry database client
 // attributes that Npgsql and MySqlConnector put on their command activities.
-internal static class DatabaseCommandActivity
+internal static partial class DatabaseCommandActivity
 {
     private const string FallbackQueryType = "COMMAND";
     private const int MaxQueryTypeLength = 32;
+    private const int MaxTableNameLength = 128;
 
     private static readonly string[] OperationTags = ["db.operation.name", "db.operation"];
     private static readonly string[] QueryTextTags = ["db.query.text", "db.statement"];
     private static readonly string[] RowCountTags = ["db.npgsql.rows", "db.response.returned_rows"];
+    private static readonly string[] LayerIdTags = ["honua.layer.id", "honua.layer_id"];
 
     // Null when the activity is not a command, for example a connection open, which
     // carries no operation or query text.
@@ -32,6 +35,8 @@ internal static class DatabaseCommandActivity
         {
             QueryType = QueryType(operation, queryText, storedProcedure),
             CorrelationId = activity.TraceId.ToHexString(),
+            LayerId = FirstAncestryTag(activity, LayerIdTags),
+            TableName = ExtractTableName(queryText),
             ExecutionTimeMs = activity.Duration.TotalMilliseconds,
             Success = activity.Status != ActivityStatusCode.Error && activity.GetTagItem("error.type") is null,
             RowCount = RowCount(activity),
@@ -39,6 +44,37 @@ internal static class DatabaseCommandActivity
             QueryText = queryText,
         };
     }
+
+    internal static string? ExtractTableName(string? queryText)
+    {
+        if (string.IsNullOrWhiteSpace(queryText))
+            return null;
+
+        var match = TableNameRegex().Match(queryText);
+        if (!match.Success)
+            return null;
+
+        var first = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+        var second = match.Groups[3].Success ? match.Groups[3].Value : match.Groups[4].Value;
+        var table = string.IsNullOrEmpty(second) ? first : $"{first}.{second}";
+        return table.Length <= MaxTableNameLength ? table : table[..MaxTableNameLength];
+    }
+
+    private static string? FirstAncestryTag(Activity activity, string[] names)
+    {
+        for (var current = activity; current is not null; current = current.Parent)
+        {
+            if (FirstTag(current, names) is { } value)
+                return value;
+        }
+
+        return null;
+    }
+
+    [GeneratedRegex(
+        @"\b(?:FROM|INTO|UPDATE)\s+(?:""([^""]+)""|([A-Za-z_][A-Za-z0-9_$]*))(?:\s*\.\s*(?:""([^""]+)""|([A-Za-z_][A-Za-z0-9_$]*)))?",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TableNameRegex();
 
     private static string QueryType(string? operation, string? queryText, string? storedProcedure)
     {

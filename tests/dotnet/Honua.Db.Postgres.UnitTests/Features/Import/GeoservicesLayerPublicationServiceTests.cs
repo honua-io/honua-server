@@ -469,7 +469,7 @@ public sealed class GeoservicesLayerPublicationServiceTests
 
         result.Should().BeSameAs(published);
         warnings.Should().ContainSingle()
-            .Which.Should().Be("Existing attachments could not be remapped onto the replaced object ids.");
+            .Which.Should().Be($"Existing attachments of layer {published.StorageLayerId} could not be remapped onto the replaced object ids.");
         publishing.Verify(service => service.RewritePublishedLayerFieldsAsync(
             It.IsAny<string>(), It.IsAny<int>(), It.IsAny<LayerPublishRequest>(), It.IsAny<CancellationToken>()), Times.Never);
         publishing.VerifyAll();

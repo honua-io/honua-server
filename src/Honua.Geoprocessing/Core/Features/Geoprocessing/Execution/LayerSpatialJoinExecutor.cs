@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Configuration;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -149,8 +150,9 @@ internal sealed class LayerSpatialJoinExecutor : LayerSourcedFeatureExecutor
         }
         catch (DagSourceSelectionException ex)
         {
-            // Raised only for a caller-written selector, with fixed guidance; name which one.
-            throw new TransformInputException($"joinWhere on join layer {joinLayerId}: {ex.Message}", ex);
+            // Raised with fixed guidance for a caller-written selector or a layer that is gone; name which input it is about.
+            var input = joinRequest.Where is null ? "join layer" : "joinWhere on join layer";
+            throw new TransformInputException($"{input} {joinLayerId}: {ex.Message}", ex);
         }
         catch (TransformInputException ex) when (joinRequest.Where is null)
         {
@@ -181,7 +183,7 @@ internal sealed class LayerSpatialJoinExecutor : LayerSourcedFeatureExecutor
         if (metadata is not null && context.Request.LayerId is { } layerId)
         {
             var snapshot = await metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var storageSrid = snapshot.ResolveStorageSrid(layerId);
+            var storageSrid = LayerDefinitionFilterScope.ResolveJobInputSrid(snapshot, layerId);
             if (storageSrid is > 0)
             {
                 return storageSrid;
