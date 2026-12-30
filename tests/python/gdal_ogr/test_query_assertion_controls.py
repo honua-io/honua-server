@@ -389,6 +389,8 @@ def test_discovery_feature_count_accepts_positive(cls):
 def _corrupt_oapif_subset(document, subset, fault):
     if fault == "ogr-unfiltered":
         return deepcopy(document)
+    if fault == "ogr-includes-null":
+        return {"type": "FeatureCollection", "features": [*subset["features"], deepcopy(document["features"][-1])]}
     if fault == "empty":
         return {"type": "FeatureCollection", "features": []}
     if fault == "wrong-name":
@@ -398,12 +400,23 @@ def _corrupt_oapif_subset(document, subset, fault):
     return subset
 
 
-@pytest.mark.parametrize("fault", [None, "server-unfiltered", "ogr-unfiltered", "empty", "wrong-name", "shifted-geometry"])
+@pytest.mark.parametrize(
+    "fault",
+    [None, "server-unfiltered", "server-missing-null", "ogr-unfiltered", "ogr-includes-null", "empty", "wrong-name", "shifted-geometry"],
+)
 def test_oapif_bbox_probe_enforces_server_and_ogr_filtering(monkeypatch, fault):
     monkeypatch.setenv("HONUA_BASE_URL", "http://controlled")
     document = source_document()
     selected = {"type": "FeatureCollection", "features": deepcopy(document["features"][:3])}
-    server_bbox = deepcopy(document) if fault == "server-unfiltered" else deepcopy(selected)
+    null_feature = deepcopy(document["features"][-1])
+    assert null_feature["geometry"] is None
+    server_expected = {"type": "FeatureCollection", "features": [*deepcopy(selected["features"]), null_feature]}
+    if fault == "server-unfiltered":
+        server_bbox = deepcopy(document)
+    elif fault == "server-missing-null":
+        server_bbox = deepcopy(selected)
+    else:
+        server_bbox = server_expected
     ogr_output = _corrupt_oapif_subset(document, deepcopy(selected), fault)
     seen_bbox, captured_args, collector = [], [], _collector()
 

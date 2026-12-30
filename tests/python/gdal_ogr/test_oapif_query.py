@@ -13,7 +13,27 @@ import httpx
 import pytest
 
 from .conftest import EvidenceCollector, OgrResult
-from .query_oracles import exact_rows, source_subset
+from .query_oracles import exact_rows, identity, source_subset
+
+
+def _null_geometry_rows(document: dict, collection_id: str) -> dict[int, dict[str, str]]:
+    return {
+        identity(feature, collection_id): {"name": feature["properties"]["name"]}
+        for feature in document["features"]
+        if feature.get("geometry") is None
+    }
+
+
+def _partition_by_geometry(document: dict) -> tuple[dict, dict]:
+    assert document.get("type") == "FeatureCollection", "expected a GeoJSON feature collection"
+    features = document.get("features")
+    assert isinstance(features, list), "expected a GeoJSON feature list"
+    spatial = [feature for feature in features if feature.get("geometry") is not None]
+    null_geometry = [feature for feature in features if feature.get("geometry") is None]
+    return (
+        {"type": "FeatureCollection", "features": spatial},
+        {"type": "FeatureCollection", "features": null_geometry},
+    )
 
 
 @pytest.mark.integration
@@ -77,32 +97,26 @@ class TestOapifQuery:
             params={"limit": 100},
         )
         assert baseline.status_code == 200, baseline.text
-        expected, bounds = source_subset(baseline.json(), test_collection_id)
+        baseline_doc = baseline.json()
+        expected, bounds = source_subset(baseline_doc, test_collection_id)
+        expected_nulls = _null_geometry_rows(baseline_doc, test_collection_id)
 
         server_response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
-            params={
-                "bbox": ",".join(map(str, bounds)),
-                "limit": 100,
-            },
+            params={"bbox": ",".join(map(str, bounds)), "limit": 100},
         )
         assert server_response.status_code == 200, server_response.text
-        exact_rows(server_response.json(), expected, test_collection_id, bounds=bounds)
+        # OGC API - Features Part 1 Req 24 C: bbox matches null-geometry features too.
+        server_spatial, server_nulls = _partition_by_geometry(server_response.json())
+        exact_rows(server_spatial, expected, test_collection_id, bounds=bounds)
+        exact_rows(server_nulls, expected_nulls, test_collection_id)
 
         result: OgrResult = ogr_run(
-            [
-                "ogr2ogr", "-f", "GeoJSON",
-                "/vsistdout/", oapif_dsn, test_collection_id,
-                "-spat", *map(str, bounds),
-            ],
+            ["ogr2ogr", "-f", "GeoJSON", "/vsistdout/", oapif_dsn, test_collection_id, "-spat", *map(str, bounds)],
         )
         result.assert_success("spatial bbox query failed")
-
-        data = json.loads(result.stdout)
-        exact_rows(data, expected, test_collection_id, bounds=bounds)
-        evidence_collector.record(
-            "test_spatial_query_bbox", "oapif", "spatial_query", "pass",
-        )
+        exact_rows(json.loads(result.stdout), expected, test_collection_id, bounds=bounds)
+        evidence_collector.record("test_spatial_query_bbox", "oapif", "spatial_query", "pass")
 
     def test_spatial_query_empty_bbox(
         self,
