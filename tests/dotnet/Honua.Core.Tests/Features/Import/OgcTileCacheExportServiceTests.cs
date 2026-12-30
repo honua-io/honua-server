@@ -19,7 +19,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Core.Tests.Features.Import;
 
-public sealed class OgcTileCacheExportServiceTests
+public sealed partial class OgcTileCacheExportServiceTests
 {
     private const string ServiceUrl = "https://wmts.example.test/wmts";
     private const string LayerId = "basemap";
@@ -469,72 +469,6 @@ public sealed class OgcTileCacheExportServiceTests
             .Be("https://tiles.example.test/wmts/WebMercatorQuad/0/0/0.png?style=blue%20sky&layer=basemap");
     }
 
-    [UnitTest]
-    public async Task ExportAsync_LayerAndTileMatrixSetFilters_MatchRawWmtsIdentifiers()
-    {
-        var inventory = BuildMultiLayerWmtsInventory();
-        using var handler = new CountingTileHandler();
-        using var httpClient = new HttpClient(handler, disposeHandler: false);
-        var sink = new InMemoryTileCacheSink();
-        var service = new OgcTileCacheExportService(
-            new InMemoryScanner(inventory),
-            sink,
-            httpClient,
-            NullLogger<OgcTileCacheExportService>.Instance);
-
-        var result = await service.ExportAsync(new OgcTileCacheExportRequest
-        {
-            ServiceUrl = ServiceUrl,
-            LayerIdentifiers = ["topp:states"],
-            TileMatrixSetIdentifiers = ["WebMercatorQuad"],
-            ApplyMode = true,
-            AllowUnsafeLocalUrls = true,
-            MinZoom = 0,
-            MaxZoom = 0
-        });
-
-        result.Success.Should().BeTrue();
-        result.TileSetsPlanned.Should().Be(1);
-        result.TileSetsExported.Should().Be(1);
-        result.TilesPersisted.Should().Be(1);
-        var tileSet = result.TileSets.Should().ContainSingle().Subject;
-        tileSet.LayerIdentifier.Should().Be("topp:states");
-        tileSet.TileMatrixSetIdentifier.Should().Be("WebMercatorQuad");
-    }
-
-    [UnitTest]
-    public async Task ExportAsync_LayerAndTileMatrixSetFilters_ContinueToMatchSyntheticInventoryIds()
-    {
-        var inventory = BuildMultiLayerWmtsInventory();
-        using var handler = new CountingTileHandler();
-        using var httpClient = new HttpClient(handler, disposeHandler: false);
-        var sink = new InMemoryTileCacheSink();
-        var service = new OgcTileCacheExportService(
-            new InMemoryScanner(inventory),
-            sink,
-            httpClient,
-            NullLogger<OgcTileCacheExportService>.Instance);
-
-        var result = await service.ExportAsync(new OgcTileCacheExportRequest
-        {
-            ServiceUrl = ServiceUrl,
-            LayerIdentifiers = ["wmts-layer:topp-states"],
-            TileMatrixSetIdentifiers = ["tile-matrix-set:worldcrs84quad"],
-            ApplyMode = true,
-            AllowUnsafeLocalUrls = true,
-            MinZoom = 0,
-            MaxZoom = 0
-        });
-
-        result.Success.Should().BeTrue();
-        result.TileSetsPlanned.Should().Be(1);
-        result.TileSetsExported.Should().Be(1);
-        result.TilesPersisted.Should().Be(2);
-        var tileSet = result.TileSets.Should().ContainSingle().Subject;
-        tileSet.LayerIdentifier.Should().Be("topp:states");
-        tileSet.TileMatrixSetIdentifier.Should().Be("WorldCRS84Quad");
-    }
-
     private static MigrationSourceInventoryArtifact WithResourceUrl(MigrationSourceInventoryArtifact inventory, string template) =>
         inventory with
         {
@@ -566,64 +500,6 @@ public sealed class OgcTileCacheExportServiceTests
 
     private static MigrationSourceInventoryArtifact BuildCustomGridWmtsInventory() =>
         BuildWmtsInventory("CustomGrid", "tile-matrix-set:custom-grid");
-
-    private static readonly string[] MultiLayerMatrixSetIds =
-        ["tile-matrix-set:webmercatorquad", "tile-matrix-set:worldcrs84quad"];
-
-    private static MigrationSourceInventoryArtifact BuildMultiLayerWmtsInventory()
-    {
-        var resources = new[]
-        {
-            BuildWmtsLayerResource("wmts-layer:topp-states", "topp:states", "States"),
-            BuildWmtsLayerResource($"wmts-layer:{LayerId}", LayerId, "Basemap")
-        };
-
-        var dependencies = new[]
-        {
-            BuildTileMatrixSetDependency("tile-matrix-set:webmercatorquad", "WebMercatorQuad"),
-            BuildTileMatrixSetDependency("tile-matrix-set:worldcrs84quad", "WorldCRS84Quad")
-        };
-
-        var baseInventory = BuildWebMercatorQuadWmtsInventory();
-        return baseInventory with
-        {
-            Summary = new MigrationInventorySummary
-            {
-                ContainerCount = baseInventory.Containers.Length,
-                ResourceCount = resources.Length,
-                ExternalDependencyCount = dependencies.Length
-            },
-            Resources = resources,
-            ExternalDependencies = dependencies
-        };
-    }
-
-    private static MigrationInventoryResource BuildWmtsLayerResource(string id, string name, string title) => new()
-    {
-        Id = id,
-        ContainerId = "service:wmts",
-        Kind = "tile-layer",
-        Name = name,
-        Title = title,
-        Capabilities = ["wmts:GetCapabilities", "wmts:GetTile"],
-        ExternalDependencyIds = MultiLayerMatrixSetIds,
-        Compatibility = new MigrationCompatibilityAssessment
-        {
-            Level = "incompatible",
-            Code = ImportCompatibilityCodes.OgcWmtsTileOnlySource,
-            Reason = "WMTS exposes pre-rendered tiles."
-        }
-    };
-
-    private static MigrationExternalDependency BuildTileMatrixSetDependency(string id, string name) => new()
-    {
-        Id = id,
-        ContainerId = "service:wmts",
-        Kind = "tile-matrix-set",
-        Name = name,
-        DependencyType = "WMTS TileMatrixSet",
-        Compatibility = Partial("Tile matrix set captured.", ImportCompatibilityCodes.OgcWmtsTileOnlySource)
-    };
 
     private static MigrationSourceInventoryArtifact BuildWmtsInventory(string tileMatrixName, string tileMatrixIdValue)
     {
