@@ -76,23 +76,30 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
         WriteUtf8(stream, $"--{boundary}\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n");
         if (!string.IsNullOrWhiteSpace(item.Id))
         {
-            WriteUtf8(stream, $"Content-ID: {item.Id}\r\n");
+            WriteUtf8(stream, $"Content-ID: {SanitizeHeaderValue(item.Id)}\r\n");
         }
 
         var reason = ReasonPhrases.GetReasonPhrase(item.Status);
         WriteUtf8(stream, $"\r\nHTTP/1.1 {item.Status.ToString(CultureInfo.InvariantCulture)} {reason}\r\n");
-        WriteUtf8(stream, $"OData-Version: {odataVersion}\r\n");
-        foreach (var header in item.Headers ?? [])
+        WriteUtf8(stream, $"OData-Version: {SanitizeHeaderValue(odataVersion)}\r\n");
+        AppendResponseHeaders(stream, item.Headers);
+        WritePartBody(stream, item);
+    }
+
+    private static void AppendResponseHeaders(MemoryStream stream, Dictionary<string, string>? headers)
+    {
+        foreach (var header in headers ?? [])
         {
-            if (header.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
+            var key = SanitizeHeaderValue(header.Key);
+            if (key.Length == 0 ||
+                key.Contains(':', StringComparison.Ordinal) ||
+                key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            WriteUtf8(stream, $"{header.Key}: {header.Value}\r\n");
+            WriteUtf8(stream, $"{key}: {SanitizeHeaderValue(header.Value)}\r\n");
         }
-
-        WritePartBody(stream, item);
     }
 
     private static void WritePartBody(MemoryStream stream, ODataBatchResponseItem item)
@@ -101,7 +108,7 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
         {
             var contentType = string.IsNullOrWhiteSpace(item.RawContentType)
                 ? "application/octet-stream"
-                : item.RawContentType;
+                : SanitizeHeaderValue(item.RawContentType);
             WriteUtf8(stream, $"Content-Type: {contentType}\r\n");
             WriteUtf8(stream, $"Content-Length: {rawBody.Length.ToString(CultureInfo.InvariantCulture)}\r\n\r\n");
             stream.Write(rawBody, 0, rawBody.Length);
@@ -122,6 +129,11 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
         stream.Write(jsonBytes, 0, jsonBytes.Length);
         WriteUtf8(stream, "\r\n");
     }
+
+    private static string SanitizeHeaderValue(string value)
+        => value.Contains('\r') || value.Contains('\n')
+            ? value.Replace("\r", string.Empty, StringComparison.Ordinal).Replace("\n", string.Empty, StringComparison.Ordinal)
+            : value;
 
     private static void WriteUtf8(MemoryStream stream, string value)
     {
