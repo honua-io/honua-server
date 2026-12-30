@@ -453,16 +453,22 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
     {
         if (spec.CanaryRamp is { IsValid: true } ramp)
         {
-            fraction = ramp.CurrentStepWeight is int stepWeight and < 100
-                ? stepWeight / 100d
-                : null;
+            fraction = ramp.CurrentStepWeight is int stepWeight and < 100 ? stepWeight / 100d : null;
             error = null;
             return true;
         }
 
-        var rawValue = GetParameter(spec.Parameters, "aws.lambda.canary_weight_percentage")
-            ?? GetParameter(spec.Parameters, "lambda.canary_weight_percentage")
-            ?? GetParameter(spec.Parameters, "deployment.canary_weight_percentage");
+        return TryParseStaticCanaryWeightFraction(spec.Parameters, out fraction, out error);
+    }
+
+    private static bool TryParseStaticCanaryWeightFraction(
+        IReadOnlyDictionary<string, string> parameters,
+        out double? fraction,
+        out string? error)
+    {
+        var rawValue = GetParameter(parameters, "aws.lambda.canary_weight_percentage")
+            ?? GetParameter(parameters, "lambda.canary_weight_percentage")
+            ?? GetParameter(parameters, "deployment.canary_weight_percentage");
         if (string.IsNullOrWhiteSpace(rawValue))
         {
             fraction = null;
