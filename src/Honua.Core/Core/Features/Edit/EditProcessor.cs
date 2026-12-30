@@ -772,9 +772,37 @@ public sealed class EditProcessor : IEditProcessor
             return RequiresAttributes(resource) ? "Attributes required for create operation" : null;
         }
 
-        var missingFields = FindMissingRequiredFields(resource, attributes);
+        var missingFields = FindMissingRequiredFields(resource, attributes, CreateDeferredFields(resource));
         return missingFields.Count > 0
             ? $"Required attribute(s) missing for create operation: {string.Join(", ", missingFields)}"
+            : null;
+    }
+
+    // Checks non-nullable fields deferred to insert calculation rules after rules have run.
+    public static string? DescribeMissingCalculatedCreateFields(
+        MetadataV2Object resource,
+        IReadOnlyDictionary<string, object?> attributes)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        ArgumentNullException.ThrowIfNull(attributes);
+
+        var calculatedFields = ImmediateInsertCalculationFields(resource);
+        if (calculatedFields.Count == 0)
+        {
+            return null;
+        }
+
+        var stamped = ServerStampedFields(resource);
+        var primaryIdFieldName = resource.FindPrimaryIdField()?.Name;
+        var missing = resource.SchemaFields
+            .Where(field => calculatedFields.Contains(field.Name)
+                && IsClientRequiredSchemaField(field, primaryIdFieldName, stamped)
+                && !attributes.Keys.Any(key => string.Equals(key, field.Name, StringComparison.OrdinalIgnoreCase)))
+            .Select(static field => field.Name)
+            .ToList();
+
+        return missing.Count > 0
+            ? $"Required attribute(s) missing for create operation: {string.Join(", ", missing)}"
             : null;
     }
 
@@ -786,7 +814,7 @@ public sealed class EditProcessor : IEditProcessor
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(attributes);
 
-        var missingFields = FindMissingRequiredFields(resource, attributes)
+        var missingFields = FindMissingRequiredFields(resource, attributes, ReplaceServerFields(resource))
             .Where(name => resource.FindVisibleSchemaField(name) is { } field && !AttributeMutationPolicy.IsReadOnlyOnUpdate(resource, field))
             .ToList();
         return missingFields.Count > 0
@@ -799,67 +827,33 @@ public sealed class EditProcessor : IEditProcessor
         // V2 fields carry Nullable but no DefaultValue — match the v1 contract by
         // treating any non-nullable, non-geometry, non-system field as required.
         var primaryIdFieldName = resource.FindPrimaryIdField()?.Name;
-        var serverStampedFields = ServerStampedFields(resource);
-        foreach (var field in resource.SchemaFields)
-        {
-            if (field.Nullable || serverStampedFields.Contains(field.Name))
-            {
-                continue;
-            }
-            if (field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
-            {
-                continue;
-            }
-            // Skip server-assigned identifier fields — they are generated server-side on create.
-            if (IsServerAssignedIdField(field, primaryIdFieldName))
-            {
-                continue;
-            }
-            return true;
-        }
-        return false;
+        var deferredFields = CreateDeferredFields(resource);
+        return resource.SchemaFields.Any(field => IsClientRequiredSchemaField(field, primaryIdFieldName, deferredFields));
     }
 
     private static List<string> FindMissingRequiredFields(
         MetadataV2Object resource,
-        IReadOnlyDictionary<string, object?> attributes)
+        IReadOnlyDictionary<string, object?> attributes,
+        IReadOnlySet<string> exemptFields)
     {
-        var missing = new List<string>();
         var primaryIdFieldName = resource.FindPrimaryIdField()?.Name;
-        var serverStampedFields = ServerStampedFields(resource);
-
-        foreach (var field in resource.SchemaFields)
-        {
-            if (field.Nullable || serverStampedFields.Contains(field.Name))
-            {
-                continue;
-            }
-            if (field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
-            {
-                continue;
-            }
-
-            // Skip server-assigned identifier fields — they are generated server-side on create.
-            if (IsServerAssignedIdField(field, primaryIdFieldName))
-            {
-                continue;
-            }
-
-            // Check presence using case-insensitive comparison regardless of the dictionary's
-            // own key comparer (attributes may arrive from different protocol paths).
-            var present = attributes.Keys.Any(key => string.Equals(key, field.Name, StringComparison.OrdinalIgnoreCase));
-
-            if (!present)
-            {
-                missing.Add(field.Name);
-            }
-        }
-
-        return missing;
+        return resource.SchemaFields
+            .Where(field => IsClientRequiredSchemaField(field, primaryIdFieldName, exemptFields)
+                && !attributes.Keys.Any(key => string.Equals(key, field.Name, StringComparison.OrdinalIgnoreCase)))
+            .Select(static field => field.Name)
+            .ToList();
     }
 
-    // Tracking values and the GlobalID are stamped on insert, after required fields are checked.
-    private static HashSet<string> ServerStampedFields(MetadataV2Object resource)
+    private static bool IsClientRequiredSchemaField(
+        MetadataV2Field field,
+        string? primaryIdFieldName,
+        IReadOnlySet<string> exemptFields)
+        => !field.Nullable
+            && !exemptFields.Contains(field.Name)
+            && field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
+            && !IsServerAssignedIdField(field, primaryIdFieldName);
+
+    private static HashSet<string> ReplaceServerFields(MetadataV2Object resource)
     {
         var names = EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (resource.Editing?.GlobalIdField is { Length: > 0 } globalIdField)
@@ -869,4 +863,45 @@ public sealed class EditProcessor : IEditProcessor
 
         return names;
     }
+
+    // Tracking values, GlobalID and stamped owner are filled on insert after required fields are checked.
+    private static HashSet<string> ServerStampedFields(MetadataV2Object resource)
+    {
+        var names = ReplaceServerFields(resource);
+        if (OwnerEditPolicyEvaluator.ShouldStampOwnerOnInsert(resource.OwnerEditPolicy))
+        {
+            names.Add(resource.OwnerEditPolicy!.OwnerField);
+        }
+
+        return names;
+    }
+
+    private static HashSet<string> CreateDeferredFields(MetadataV2Object resource)
+    {
+        var names = ServerStampedFields(resource);
+        names.UnionWith(ImmediateInsertCalculationFields(resource));
+        return names;
+    }
+
+    private static HashSet<string> ImmediateInsertCalculationFields(MetadataV2Object resource)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rule in resource.AttributeRules)
+        {
+            if (rule.IsEnabled
+                && !rule.Batch
+                && rule.Type == MetadataV2AttributeRuleType.Calculation
+                && !string.IsNullOrWhiteSpace(rule.FieldName)
+                && AppliesToInsert(rule))
+            {
+                names.Add(rule.FieldName);
+            }
+        }
+
+        return names;
+    }
+
+    private static bool AppliesToInsert(MetadataV2AttributeRule rule)
+        => rule.TriggeringEvents.Count == 0
+            || rule.TriggeringEvents.Any(static ev => string.Equals(ev, "insert", StringComparison.OrdinalIgnoreCase));
 }
