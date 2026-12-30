@@ -98,6 +98,38 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
     }
 
     [UnitTest]
+    public async Task HandlePatchFeatureAsync_HighPrecisionDecimalAndJsonNumbers_PreservesExactDigits()
+    {
+        using var stored = JsonDocument.Parse("""{"keep":987654321098765432109876,"note":"a"}""");
+        var existing = Feature.Create(42, null, ImmutableDictionary<string, object?>.Empty
+            .Add("name", "before")
+            .Add("amount", "1.000000")
+            .Add("details", stored.RootElement));
+
+        var result = await ExecuteProtectedPatchAsync(
+            """{"properties":{"amount":123456789012345678.123456,"details":{"pin":123456789012345678901234,"nested":{"ratio":0.12345678901234567890}}}}""",
+            existing,
+            ProtectedPatchProvider(tracking: null, static resource => resource with
+            {
+                SchemaFields =
+                [
+                    .. resource.SchemaFields,
+                    new() { Name = "amount", Type = MetadataV2FieldType.Decimal, Precision = 24, Scale = 6, Nullable = true, Editable = true },
+                    new() { Name = "details", Type = MetadataV2FieldType.Json, Nullable = true, Editable = true }
+                ]
+            }));
+
+        result.Status.Should().Be(StatusCodes.Status200OK);
+        var update = result.Batch!.Value.Updates.Single();
+        update.Attributes["amount"].Should().Be("123456789012345678.123456");
+        var details = update.Attributes["details"].Should().BeOfType<JsonElement>().Subject;
+        details.GetProperty("keep").GetRawText().Should().Be("987654321098765432109876");
+        details.GetProperty("pin").GetRawText().Should().Be("123456789012345678901234");
+        details.GetProperty("nested").GetProperty("ratio").GetRawText().Should().Be("0.12345678901234567890");
+        details.GetProperty("note").GetString().Should().Be("a");
+    }
+
+    [UnitTest]
     public async Task HandlePatchFeatureAsync_EditableChangeWithProtectedFields_NullRemovalOfNonnullableEditableFieldSucceeds()
     {
         var existing = ImmutableDictionary<string, object?>.Empty.Add("name", "before");
