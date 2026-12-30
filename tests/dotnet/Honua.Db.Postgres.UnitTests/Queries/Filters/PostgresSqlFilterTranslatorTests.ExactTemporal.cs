@@ -247,4 +247,49 @@ public partial class PostgresSqlFilterTranslatorTests
         rightTime.Should().Throw<ArgumentException>();
         inList.Should().Throw<ArgumentException>();
     }
+
+    [Theory]
+    [InlineData("COALESCE")]
+    [InlineData("NULLIF")]
+    [InlineData("IIF")]
+    [InlineData("CASE")]
+    public void Translate_TimestampOffsetComparedToConditionalTemporal_ConvertsBothOrdersAndInListToEpochSeconds(string functionName)
+    {
+        var resource = CreateResource() with
+        {
+            SchemaFields = [Field("ts_offset_col", MetadataV2FieldType.TimestampOffset), Field("dt_col", MetadataV2FieldType.DateTime)],
+        };
+        var translator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
+        var conditional = Conditional(functionName, new PropertyReference("dt_col"), new FunctionCall("NOW", []));
+        var left = translator.Translate(new BinaryExpression(new PropertyReference("ts_offset_col"), BinaryOperator.GreaterThan, conditional), resource);
+        var right = translator.Translate(new BinaryExpression(conditional, BinaryOperator.LessThan, new PropertyReference("ts_offset_col")), resource);
+        var inList = translator.Translate(new BinaryExpression(new PropertyReference("ts_offset_col"), BinaryOperator.In, new ValueList([conditional])), resource);
+        var difference = () => translator.Translate(new BinaryExpression(new PropertyReference("ts_offset_col"), BinaryOperator.Subtract, conditional), resource);
+        left.Sql.Split(" > ")[1].Should().StartWith("EXTRACT(EPOCH FROM (").And.EndWith("::timestamptz)");
+        right.Sql.Should().StartWith("EXTRACT(EPOCH FROM (").And.Contain("::timestamptz) < ");
+        inList.Sql.Should().Contain(" IN (EXTRACT(EPOCH FROM (");
+        difference.Should().NotThrow();
+    }
+
+    [Fact]
+    public void Translate_TimeComparedToConditional_FollowsConditionalResultType()
+    {
+        var resource = CreateResource() with
+        {
+            SchemaFields = [Field("time_col", MetadataV2FieldType.Time), Field("other_time", MetadataV2FieldType.Time), Field("dt_col", MetadataV2FieldType.DateTime)],
+        };
+        var translator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
+        var ofTime = Conditional("COALESCE", new PropertyReference("other_time"), new FunctionCall("CURRENT_TIME", []));
+        var ofTimestamp = Conditional("COALESCE", new PropertyReference("dt_col"), new Literal(null, LiteralType.Null));
+        var matching = translator.Translate(new BinaryExpression(new PropertyReference("time_col"), BinaryOperator.GreaterThan, ofTime), resource);
+        var mismatched = () => translator.Translate(new BinaryExpression(new PropertyReference("time_col"), BinaryOperator.GreaterThan, ofTimestamp), resource);
+        matching.Sql.Split(" > ")[1].Should().StartWith("EXTRACT(EPOCH FROM (").And.EndWith("::time)");
+        mismatched.Should().Throw<ArgumentException>();
+    }
+
+    private static FunctionCall Conditional(string functionName, FilterExpression value, FilterExpression fallback)
+    {
+        var hasValue = new UnaryExpression(UnaryOperator.IsNotNull, value);
+        return new FunctionCall(functionName, functionName is "IIF" or "CASE" ? [hasValue, value, fallback] : [value, fallback]);
+    }
 }

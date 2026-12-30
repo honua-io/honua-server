@@ -618,7 +618,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
                 ? "CURRENT_TIMESTAMP"
                 : throw new ArgumentException("CURRENT_TIMESTAMP does not accept arguments"),
             "CURRENT_TIME" => args.Length == 0
-                ? "CURRENT_TIME"
+                ? "LOCALTIME"
                 : throw new ArgumentException("CURRENT_TIME does not accept arguments"),
             "COALESCE" => $"COALESCE({argString})",
             "NULLIF" => $"NULLIF({argString})",
