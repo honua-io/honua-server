@@ -7,6 +7,8 @@ Tests for MVT (vector tile) endpoint.
 Endpoint: GET /tiles/{layerId}/{z}/{x}/{y}.mvt
 """
 
+from collections.abc import Mapping
+
 import pytest
 import httpx
 
@@ -20,7 +22,7 @@ def _has_non_negative_max_age(directives: set[str]) -> bool:
     return False
 
 
-def _assert_valid_tile_cache_headers(headers: object) -> None:
+def _assert_valid_tile_cache_headers(headers: Mapping[str, str]) -> None:
     cache_control = headers.get("cache-control", "")
     assert cache_control.strip(), "Expected Cache-Control header on MVT tile response"
     directives = {
@@ -37,8 +39,8 @@ def _assert_valid_tile_cache_headers(headers: object) -> None:
     assert is_public_cacheable or is_private_guarded, (
         f"Unexpected Cache-Control directives: {cache_control!r}"
     )
-    if "etag" in headers:
-        assert headers["etag"].strip(), "ETag header must not be blank when present"
+    etag = headers.get("etag", "")
+    assert etag.strip(), "Expected non-blank ETag header on MVT tile response"
 
 
 class TestMvtTiles:

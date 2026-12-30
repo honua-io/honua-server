@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from feature_server.test_aux_gp_tiles_controls import (
+from shared.http_test_doubles import (
     UNAVAILABLE_503_ENVELOPE,
     FakeHttpClient,
     FakeHttpResponse,

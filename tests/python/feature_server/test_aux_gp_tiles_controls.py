@@ -3,68 +3,20 @@
 """Negative controls for ImageServer statistics, GPServer smoke, and MVT tile assertions."""
 from __future__ import annotations
 
-import json
-
 import pytest
 
-from . import test_auxiliary_services, test_gpserver_smoke, test_tiles
+from shared.http_test_doubles import (
+    UNAVAILABLE_503_ENVELOPE,
+    FakeHttpClient,
+    FakeHttpResponse,
+)
 
-UNAVAILABLE_503_ENVELOPE: dict[str, object] = {
-    "error": {
-        "code": 503,
-        "message": "Service Unavailable",
-        "details": ["dependency-unavailable", "missingDependency: system-database"],
-    }
-}
+from . import test_auxiliary_services, test_gpserver_smoke, test_tiles
 
 
 @pytest.fixture(autouse=True)
 def reset_worker_state() -> None:
     """Shadow the shared PostGIS worker-reset fixture; these controls run in-process."""
-
-
-class FakeHttpResponse:
-    def __init__(
-        self,
-        status_code: int,
-        payload: object = None,
-        headers: dict[str, str] | None = None,
-    ) -> None:
-        self.status_code = status_code
-        self._payload = payload
-        default_headers = {"content-type": "application/json"}
-        if headers is not None:
-            default_headers = {k.lower(): v for k, v in headers.items()}
-        self.headers = default_headers
-        if isinstance(payload, bytes):
-            self.content = payload
-            self.text = ""
-        else:
-            self.text = "" if payload is None else json.dumps(payload)
-            self.content = self.text.encode("utf-8")
-
-    def json(self) -> object:
-        return self._payload
-
-
-class FakeHttpClient:
-    def __init__(
-        self,
-        *,
-        get_responses: list[FakeHttpResponse] | None = None,
-        post_responses: list[FakeHttpResponse] | None = None,
-    ) -> None:
-        self._get_responses = list(get_responses or [])
-        self._post_responses = list(post_responses or [])
-        self.get_calls: list[tuple[str, dict[str, object] | None]] = []
-
-    def get(self, url: str, params: dict[str, object] | None = None) -> FakeHttpResponse:
-        self.get_calls.append((url, params))
-        return self._get_responses.pop(0)
-
-    def post(self, _url: str, data: dict[str, object] | None = None) -> FakeHttpResponse:
-        del data
-        return self._post_responses.pop(0)
 
 
 def _valid_stats_payload() -> dict[str, object]:
@@ -116,7 +68,7 @@ def test_imageserver_stats_rejects_error_envelope_and_accepts_constant_128() -> 
 def test_gpserver_smoke_submit_fails_on_503_system_database_envelope(status_code: int) -> None:
     client = FakeHttpClient(post_responses=[FakeHttpResponse(status_code, UNAVAILABLE_503_ENVELOPE)])
     with pytest.raises(AssertionError):
-        test_gpserver_smoke.TestGPServerSmoke().test_gpserver_submit_job_accepts_canonical_payload_before_store_check(
+        test_gpserver_smoke.TestGPServerSmoke().test_gpserver_submit_job_accepts_canonical_payload(
             client, "svc"
         )
 
@@ -125,7 +77,7 @@ def test_gpserver_smoke_submit_passes_for_accepted_job() -> None:
     client = FakeHttpClient(
         post_responses=[FakeHttpResponse(200, {"jobId": "job-123", "jobStatus": "esriJobSubmitted"})]
     )
-    test_gpserver_smoke.TestGPServerSmoke().test_gpserver_submit_job_accepts_canonical_payload_before_store_check(
+    test_gpserver_smoke.TestGPServerSmoke().test_gpserver_submit_job_accepts_canonical_payload(
         client, "svc"
     )
 
@@ -165,23 +117,50 @@ def test_mvt_where_clause_passes_when_filter_narrows_and_empties_tile() -> None:
         ]
     )
     test_tiles.TestMvtTiles().test_mvt_tile_with_where_clause(client, 1000)
-    assert len(client.get_calls) == 3
+    assert [params for _, params in client.get_calls] == [
+        {"where": "1=1"},
+        {"where": "name = 'alpha'"},
+        {"where": "name = '__nonexistent_mvt_feature__'"},
+    ]
 
 
 def test_mvt_cache_headers_rejects_missing_and_contradictory_directives() -> None:
-    missing = FakeHttpClient(get_responses=[FakeHttpResponse(200, b"\x1a\x04test")])
+    missing = FakeHttpClient(
+        get_responses=[FakeHttpResponse(200, b"\x1a\x04test", headers={"ETag": '"tile-v1"'})]
+    )
     with pytest.raises(AssertionError):
         test_tiles.TestMvtTiles().test_mvt_tile_cache_headers(missing, 1000)
 
     contradictory = FakeHttpClient(
         get_responses=[
             FakeHttpResponse(
-                200, b"\x1a\x04test", headers={"Cache-Control": "public, private, max-age=60"}
+                200,
+                b"\x1a\x04test",
+                headers={
+                    "Cache-Control": "public, private, max-age=60",
+                    "ETag": '"tile-v1"',
+                },
             )
         ]
     )
     with pytest.raises(AssertionError):
         test_tiles.TestMvtTiles().test_mvt_tile_cache_headers(contradictory, 1000)
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Cache-Control": "public, max-age=60"},
+        {"Cache-Control": "public, max-age=60", "ETag": ""},
+        {"Cache-Control": "private, no-store", "ETag": "   "},
+    ],
+)
+def test_mvt_cache_headers_rejects_missing_and_blank_etag(headers: dict[str, str]) -> None:
+    client = FakeHttpClient(
+        get_responses=[FakeHttpResponse(200, b"\x1a\x04test", headers=headers)]
+    )
+    with pytest.raises(AssertionError):
+        test_tiles.TestMvtTiles().test_mvt_tile_cache_headers(client, 1000)
 
 
 @pytest.mark.parametrize(
@@ -193,6 +172,12 @@ def test_mvt_cache_headers_rejects_missing_and_contradictory_directives() -> Non
 )
 def test_mvt_cache_headers_passes_for_valid_tile_policies(header_value: str) -> None:
     client = FakeHttpClient(
-        get_responses=[FakeHttpResponse(200, b"\x1a\x04test", headers={"Cache-Control": header_value})]
+        get_responses=[
+            FakeHttpResponse(
+                200,
+                b"\x1a\x04test",
+                headers={"Cache-Control": header_value, "ETag": '"tile-0-0-0-v1"'},
+            )
+        ]
     )
     test_tiles.TestMvtTiles().test_mvt_tile_cache_headers(client, 1000)

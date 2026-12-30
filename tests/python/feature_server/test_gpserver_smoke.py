@@ -100,7 +100,7 @@ class TestGPServerSmoke:
 
     @pytest.mark.integration
     @pytest.mark.featureserver
-    def test_gpserver_submit_job_accepts_canonical_payload_before_store_check(
+    def test_gpserver_submit_job_accepts_canonical_payload(
         self, http_client: httpx.Client, test_service_id: str
     ):
         response = http_client.post(
