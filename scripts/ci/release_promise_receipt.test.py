@@ -107,8 +107,11 @@ def full_ci(scope: str = "full", inspect=None, **results: str) -> dict:
                          "--server-digest", INDEX], inspect)
 
 
-def cite(summary: dict | None, verdict: str = "success",
-         image: str = f"{producer.SERVER_REPOSITORY}@{INDEX}", architecture: str = "arm64") -> dict:
+def cite(summary: dict | None, verdict: str = "success", **options: str) -> dict:
+    image = options.pop("image", f"{producer.SERVER_REPOSITORY}@{INDEX}")
+    architecture = options.pop("architecture", "arm64")
+    if options:
+        raise TypeError(f"unexpected cite options: {sorted(options)}")
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory, "conformance-summary.json")
         if summary is not None:
