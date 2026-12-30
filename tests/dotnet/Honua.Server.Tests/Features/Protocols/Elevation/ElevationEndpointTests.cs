@@ -361,15 +361,17 @@ public sealed class ElevationEndpointTests : IAsyncLifetime
         }
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("NOT_VALID_WKT")]
+    [InlineData("LINESTRING(0 0, 1 1)\ufffd")]
     [Operation(Operations.ErrorHandling)]
     [Endpoint("GET /elevation/{datasetId}/profile")]
-    public async Task GetElevationProfile_WithInvalidWkt_ReturnsUnprocessableEntity()
+    public async Task GetElevationProfile_WithInvalidWkt_ReturnsUnprocessableEntity(string line)
     {
         await using var heldRasters = await HoldFullWorldRasterAsync(1);
 
         var response = await _fixture.Client.GetAsync(
-            $"/elevation/0/profile?line={Uri.EscapeDataString("NOT_VALID_WKT")}");
+            $"/elevation/0/profile?line={Uri.EscapeDataString(line)}");
 
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
     }
