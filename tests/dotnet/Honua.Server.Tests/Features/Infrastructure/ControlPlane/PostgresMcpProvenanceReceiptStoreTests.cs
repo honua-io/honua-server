@@ -120,6 +120,10 @@ public sealed class PostgresMcpProvenanceReceiptStoreTests(DatabaseFixtureAdapte
 
         var act = () => store.SaveAsync(mismatched, CancellationToken.None);
         await act.Should().ThrowAsync<ArgumentException>();
+
+        var owner = new McpProvenanceReceiptAccessContext { TenantId = "tenant-a", ActorId = "principal:alice" };
+        (await store.TryGetAuthorizedAsync(mismatched.ReceiptId, owner, CancellationToken.None)).Should().BeNull();
+        (await store.TryGetAuthorizedAsync(valid.ReceiptId, owner, CancellationToken.None)).Should().BeNull();
     }
 
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()
@@ -162,7 +166,7 @@ public sealed class PostgresMcpProvenanceReceiptStoreTests(DatabaseFixtureAdapte
         [
             new McpReplayableRequest
             {
-                Protocol = "geoservices",
+                Protocol = "geoservices-rest",
                 Method = "GET",
                 Path = "/rest/services/test/FeatureServer/0/query",
                 QueryCanonical = "f=json&limit=10",
