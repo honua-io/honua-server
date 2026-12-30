@@ -289,6 +289,9 @@ The result carries a warning, and the import report counts these rows under `ant
 To keep an edge that goes the long way round, add vertices along it. In GeoParquet with planar
 edges, such an edge is not read as the shorter path.
 
+In a Web Mercator shapefile, File Geodatabase or GeoServices JSON file, the holes of a polygon that
+crosses the antimeridian can be lost. Export such data in longitude and latitude (EPSG:4326).
+
 The Admin preview includes `coordinateSystem` with detected-source provenance, an optional
 registry name, the effective source and planned storage SRID, and whether an override is
 required. The authenticated read-only coordinate-system lookup,

@@ -69,6 +69,22 @@ public sealed class AntimeridianRandomShapeImportTests
         }
     }
 
+    [UnitTheory]
+    [InlineData("equator")]
+    [InlineData("north pole")]
+    [InlineData("south pole")]
+    public async Task ReadRings_ValidPolygonNearTheAntimeridian_KeepsItsAreaUnrepaired(string place)
+    {
+        foreach (var shape in Shapes(place))
+        {
+            (double X, double Y)[][] rings = [Clockwise(shape.Shell), [.. Clockwise(shape.Holes[0]).Reverse()]];
+            foreach (var (_, feature) in await RingFormatFiles.ReadInEachFormatAsync(rings))
+            {
+                AssertStored(shape, feature);
+            }
+        }
+    }
+
     private static void AssertStored(Polygon shape, IFeature feature)
     {
         var outcome = ImportedGeometry.CreateWkbWithTally(Service, feature, targetSrid: 4326);

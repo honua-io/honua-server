@@ -193,7 +193,7 @@ internal sealed partial class StreamingFileImportService
             var featureStream = format.Value switch
             {
                 SupportedFileFormat.GeoJson => _geoJsonReader.ReadFeaturesAsync(fileStream, cancellationToken),
-                SupportedFileFormat.GeoServicesJson => GeoServicesJsonFormatReader.ReadStreamingAsync(fileStream, _limits, cancellationToken),
+                SupportedFileFormat.GeoServicesJson => GeoServicesJsonFormatReader.ReadStreamingAsync(fileStream, new(_limits, detectedSrid), cancellationToken),
                 SupportedFileFormat.Wkb => WkbFormatReader.ReadStreamingAsync(fileStream, _limits, cancellationToken),
                 SupportedFileFormat.Wkt => WktFormatReader.ReadStreamingAsync(fileStream, WktOptionsFor(diagnostics: null), cancellationToken),
                 SupportedFileFormat.Kml => KmlFormatReader.ReadStreamingAsync(fileStream, _limits, cancellationToken),
@@ -207,7 +207,7 @@ internal sealed partial class StreamingFileImportService
                     previewGeoPackageLayer ?? throw new InvalidOperationException("GeoPackage preview layer was not prepared."),
                     cancellationToken),
                 SupportedFileFormat.FileGdb => previewFileGdbLayer.HasValue
-                    ? FileGdb.FileGdbReader.ReadLayerStreamingAsync(fileGdbScratch!.GdbPath, previewFileGdbLayer.Value, cancellationToken)
+                    ? FileGdb.FileGdbReader.ReadLayerStreamingAsync(fileGdbScratch!.GdbPath, previewFileGdbLayer.Value with { SourceSrid = detectedSrid }, cancellationToken)
                     : EmptyFeatureStream(cancellationToken),
                 SupportedFileFormat.GeoParquet => GeoParquetReader.ReadStreamingAsync(fileStream, _limits, cancellationToken),
                 _ => throw new NotSupportedException($"Preview not supported for format: {format}")

@@ -238,7 +238,7 @@ internal sealed partial class StreamingFileImportService
     {
         if (tracking.WasCut)
         {
-            // The cut shape carries the target SRID, so the insert does not transform its ordinates a second time.
+            // The insert transforms from the SRID of the shape it stores, which the cut can change.
             context.Feature.Geometry = context.Geometry;
         }
 
