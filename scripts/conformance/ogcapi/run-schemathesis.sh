@@ -64,9 +64,11 @@ echo "   base-url: $BASE_URL"
 echo "   examples: $MAX_EXAMPLES, workers: $WORKERS, strict: $STRICT"
 
 # Blocking pass: a response that violates its own declared schema, or any 5xx,
-# is a genuine server defect. Run single-worker for connection stability — under
-# many concurrent workers the live server intermittently resets connections,
-# which schemathesis reports as a (non-defect) "Network Error".
+# is a genuine server defect. A single worker and request retries absorb the
+# connection resets a loaded server produces, so every other non-zero exit
+# (an unreadable schema, a crash, a rejected option) fails the gate.
+BLOCKING_JUNIT="$REPORT_DIR/schemathesis-blocking.xml"
+rm -f "$BLOCKING_JUNIT"
 echo
 echo "-- blocking checks: response_schema_conformance, not_a_server_error --"
 set +e
@@ -75,25 +77,30 @@ st run "$SCHEMA_URL" \
   --checks response_schema_conformance,not_a_server_error \
   --phases fuzzing \
   --workers 1 \
+  --request-retries 3 \
   --max-examples "$MAX_EXAMPLES" \
   --suppress-health-check all \
-  --report junit --report-dir "$REPORT_DIR" \
+  --report junit --report-junit-path "$BLOCKING_JUNIT" \
   2>&1 | tee "$REPORT_DIR/schemathesis-blocking.log"
 BLOCKING_RC=${PIPESTATUS[0]}
-set -e
 
-# Distinguish genuine schema/server-error failures from transient connection
-# resets: only the former should fail the gate. schemathesis prints a
-# "Failures:" section header when a check actually failed.
-BLOCKING_FAILURES=0
-if grep -qE "^Failures:" "$REPORT_DIR/schemathesis-blocking.log"; then
-  BLOCKING_FAILURES=1
-fi
-if [[ "$BLOCKING_RC" -ne 0 && "$BLOCKING_FAILURES" -eq 0 ]]; then
-  echo "   note: blocking pass exited non-zero with no Failures section" \
-       "(transient network/errors only); treating as pass."
-  BLOCKING_RC=0
-fi
+# An exit code of 0 proves nothing when no operation was exercised.
+"$PYTHON_BIN" - "$BLOCKING_JUNIT" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except (OSError, ET.ParseError) as error:
+    raise SystemExit(f"   no usable JUnit report: {error}")
+cases = list(root.iter("testcase"))
+skipped = [case for case in cases if case.find("skipped") is not None]
+failed = [case for case in cases if case.find("failure") is not None or case.find("error") is not None]
+print(f"   operations exercised: {len(cases) - len(skipped)}, skipped: {len(skipped)}, failed: {len(failed)}")
+raise SystemExit(0 if len(cases) > len(skipped) and not failed else 1)
+PY
+BLOCKING_REPORT_RC=$?
+set -e
 
 # Advisory pass: status-code / content-type documentation completeness.
 echo
@@ -112,11 +119,11 @@ set -e
 
 echo
 echo "== Schemathesis summary =="
-echo "   blocking checks exit: $BLOCKING_RC"
+echo "   blocking checks exit: $BLOCKING_RC, report check exit: $BLOCKING_REPORT_RC"
 echo "   advisory checks exit: $ADVISORY_RC (documentation gaps; non-blocking unless --strict)"
 
-if [[ "$BLOCKING_RC" -ne 0 || "$BLOCKING_FAILURES" -ne 0 ]]; then
-  echo "FAIL: response_schema_conformance / not_a_server_error found defects."
+if [[ "$BLOCKING_RC" -ne 0 || "$BLOCKING_REPORT_RC" -ne 0 ]]; then
+  echo "FAIL: response_schema_conformance / not_a_server_error found defects, or the checks did not run."
   exit 1
 fi
 if [[ "$STRICT" == "true" && "$ADVISORY_RC" -ne 0 ]]; then
