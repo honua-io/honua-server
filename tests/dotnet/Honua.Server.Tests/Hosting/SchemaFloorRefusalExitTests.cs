@@ -133,7 +133,7 @@ public sealed class SchemaFloorRefusalExitTests
             run.Tail);
         run.Output.Should().Contain("SchemaExistsWithoutJournal");
         run.Output.Should().Contain("Honua.Postgres.Migrations.001_CreateRasterTables.sql");
-        run.Output.Should().NotContain("Unhandled exception", "the floor refusal must be handled by the entry point");
+        RefusedBootRun.AssertNoUnhandledError(run.Output);
         run.Output.Should().NotContain("Now listening on:", "a refused boot must never start serving");
     }
 

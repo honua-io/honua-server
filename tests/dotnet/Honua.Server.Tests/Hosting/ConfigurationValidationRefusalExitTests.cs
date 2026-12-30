@@ -45,7 +45,7 @@ public sealed class ConfigurationValidationRefusalExitTests
             Environment.NewLine,
             run.Tail);
         run.Output.Should().Contain("Configuration validation failed").And.Contain("HONUA_DEV_AUTH");
-        run.Output.Should().NotContain("Unhandled exception");
+        RefusedBootRun.AssertNoUnhandledError(run.Output);
         run.Output.Should().NotContain("Now listening on:");
     }
 

@@ -296,6 +296,35 @@ public class NetworkDatasetAdminEndpointsTests
         Assert.Equal("public.ways", dto.EdgeTable);
     }
 
+    [IntegrationTheory]
+    [InlineData("disabled")]
+    [InlineData("building")]
+    [Endpoint("PUT /api/v1/admin/network-datasets/{id}")]
+    [Endpoint("GET /rest/services/{serviceId}/NAServer")]
+    public async Task Update_DefaultDatasetNotActive_TakesTheRoutingServiceOutOfUse(string status)
+    {
+        await SetDefaultStatusAsync(status);
+        try
+        {
+            var body = await _fixture.Client.GetStringAsync("/rest/services/Routing/NAServer?f=json");
+
+            using var answer = JsonDocument.Parse(body);
+            Assert.True(answer.RootElement.TryGetProperty("error", out var error), body);
+            Assert.Equal((int)HttpStatusCode.ServiceUnavailable, error.GetProperty("code").GetInt32());
+        }
+        finally
+        {
+            await SetDefaultStatusAsync("active");
+        }
+    }
+
+    private async Task SetDefaultStatusAsync(string status)
+    {
+        using var response = await _client.PutAsJsonAsync(
+            "/api/v1/admin/network-datasets/default", new UpdateNetworkDatasetRequest { Status = status }, _jsonOptions);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
     [IntegrationTest]
     [Endpoint("PUT /api/v1/admin/network-datasets/{id}")]
     public async Task Update_LegacyTopologyMapping_RecordsReplacementActiveGeneration()
