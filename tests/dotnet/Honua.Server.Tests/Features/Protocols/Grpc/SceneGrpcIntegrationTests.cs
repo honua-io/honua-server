@@ -410,22 +410,22 @@ public sealed partial class SceneGrpcIntegrationTests : IAsyncLifetime, IClassFi
     [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("POST /geospatial.v1.TileService/GetTile")]
-    public async Task GetTile_ForExternalSubTilesetNode_StreamsOpaqueUnspecifiedContent()
+    public async Task GetTile_ForExternalSubTilesetNode_ServesTheNestedTilesAsItsChildren()
     {
-        // The fixture's LOD-1 child node's content uri is an external .json
-        // sub-tileset (nested/sub-tileset.json). The contract (documented on
-        // HonuaTileGrpcService.BuildTileAsync) is to stream it as OPAQUE bytes
-        // with TileContentType.Unspecified — the server does not expand the
-        // sub-tileset; the client follows it.
-        var response = await _tileClient!.GetTileAsync(
-            new Proto.GetTileRequest { SceneId = FixtureSceneId, NodeId = "0-0" },
-            _headers);
+        // nested/sub-tileset.json names ../tiles/0.b3dm. The server expands the nested tileset, so the node that
+        // refers to it has no content of its own.
+        var reference = await GetFixtureTileAsync("0-0");
+        var nested = await GetFixtureTileAsync("0-0-ext");
 
-        response.Tile.Should().NotBeNull();
-        response.Tile.Node.NodeId.Should().Be("0-0");
-        response.Tile.ContentType.Should().Be(Proto.TileContentType.Unspecified);
-        response.Tile.Content.Length.Should().BeGreaterThan(0, "the external sub-tileset is streamed verbatim as opaque bytes");
+        reference.Content.Length.Should().Be(0);
+        reference.Node.ChildNodeIds.Should().Equal("0-0-ext");
+        nested.ContentType.Should().Be(Proto.TileContentType.B3Dm);
+        nested.Content.Should().Equal((await GetFixtureTileAsync("0")).Content);
     }
+
+    private async Task<Proto.Tile> GetFixtureTileAsync(string nodeId)
+        => (await _tileClient!.GetTileAsync(
+            new Proto.GetTileRequest { SceneId = FixtureSceneId, NodeId = nodeId }, _headers)).Tile;
 
     [IntegrationTest]
     [Operation(Operations.Streaming)]

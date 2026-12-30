@@ -306,6 +306,112 @@ public sealed class McpOpsObservabilityReaderTests
         result.GetProperty("findings")[0].GetProperty("detectedAt").GetDateTimeOffset().Should().Be(firstSeen);
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ListAlertEvents_EventsOlderThanFiveMinutes_ReportsCompletePostureWithReturnedWindow()
+    {
+        var occurredAt = DateTimeOffset.UtcNow.AddMinutes(-10);
+        var beforeCall = DateTimeOffset.UtcNow.AddSeconds(-1);
+        var alertQuery = Substitute.For<IAlertEventQuery>();
+        alertQuery.ListAsync(Arg.Any<AlertEventFilter>(), Arg.Any<CancellationToken>())
+            .Returns(new AlertEventPage
+            {
+                Items =
+                [
+                    new AlertEventSummary
+                    {
+                        EventId = 101,
+                        RuleId = 7,
+                        RuleName = "stale-check",
+                        ServiceId = "vessels",
+                        LayerId = 0,
+                        ObjectId = 1,
+                        TriggerType = AlertTriggerType.Enter,
+                        Severity = AlertSeverity.Warning,
+                        OccurredAt = occurredAt,
+                        IncidentStatus = AlertIncidentStatus.Ongoing,
+                        IncidentDurationMs = 1_000,
+                        LifecycleStatus = AlertLifecycleStatus.Open,
+                    },
+                ],
+            });
+        using var services = CreateServices(alertQuery);
+        var reader = CreateReader(services: services);
+
+        var result = await reader.ListAlertEventsAsync(CreatePrincipal(), new McpAlertEventsArgument(), CancellationToken.None);
+
+        AssertHealthyEventPosture(result.GetProperty("evidencePosture"), beforeCall, occurredAt);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ListOperateEvents_EventsOlderThanFiveMinutes_ReportsCompletePostureWithReturnedWindow()
+    {
+        var occurredAt = DateTimeOffset.UtcNow.AddMinutes(-10);
+        var beforeCall = DateTimeOffset.UtcNow.AddSeconds(-1);
+        var operateEvents = Substitute.For<IOperateEventFeed>();
+        operateEvents.ListAsync(Arg.Any<OperateEventFilter>(), Arg.Any<CancellationToken>())
+            .Returns(new OperateEventPage
+            {
+                Items =
+                [
+                    new OperateEvent
+                    {
+                        EventId = "release:2026.12.28",
+                        Kind = OperateEventKind.Release,
+                        Severity = OperateEventSeverity.Notice,
+                        OccurredAt = occurredAt,
+                        Title = "Release promoted",
+                    },
+                ],
+                PartialResult = false,
+            });
+        using var services = CreateServices();
+        var reader = CreateReader(operateEvents: operateEvents, services: services);
+
+        var result = await reader.ListOperateEventsAsync(CreatePrincipal(), new McpOperateEventsArgument(), CancellationToken.None);
+
+        AssertHealthyEventPosture(result.GetProperty("evidencePosture"), beforeCall, occurredAt);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void BuildEventPosture_EventsOlderThanFiveMinutesAndPartial_ReportsPartialWithoutStale()
+    {
+        var occurredAt = DateTimeOffset.UtcNow.AddMinutes(-10);
+
+        var posture = McpOpsObservabilityReader.BuildEventPosture(
+            EvidencePostureVocabulary.SourceIds.OperateEvents,
+            "operate-event-feed",
+            requestedFrom: null,
+            requestedTo: null,
+            observations: [occurredAt],
+            hasMore: false,
+            partial: true);
+
+        posture.Status.Should().Be(EvidencePostureVocabulary.Completeness.Partial);
+        var source = posture.Sources.Should().ContainSingle().Subject;
+        source.Completeness.Should().Be(EvidencePostureVocabulary.Completeness.Partial);
+        source.ReasonCodes.Should().Contain(EvidencePostureVocabulary.ReasonCodes.PartialResult);
+        source.ReasonCodes.Should().NotContain(EvidencePostureVocabulary.ReasonCodes.Stale);
+        source.Coverage!.ReturnedTo.Should().Be(occurredAt);
+    }
+
+    private static void AssertHealthyEventPosture(
+        JsonElement posture,
+        DateTimeOffset beforeCall,
+        DateTimeOffset expectedReturnedAt)
+    {
+        posture.GetProperty("status").GetString().Should().Be(EvidencePostureVocabulary.Completeness.Complete);
+        var source = posture.GetProperty("sources").EnumerateArray().Should().ContainSingle().Subject;
+        source.GetProperty("completeness").GetString().Should().Be(EvidencePostureVocabulary.Completeness.Complete);
+        source.GetProperty("reasonCodes").EnumerateArray().Should().BeEmpty();
+        source.GetProperty("observedAt").GetDateTimeOffset().Should().BeOnOrAfter(beforeCall);
+        source.GetProperty("lastSuccessfulAt").GetDateTimeOffset().Should().BeOnOrAfter(beforeCall);
+        source.GetProperty("coverage").GetProperty("returnedFrom").GetDateTimeOffset().Should().Be(expectedReturnedAt);
+        source.GetProperty("coverage").GetProperty("returnedTo").GetDateTimeOffset().Should().Be(expectedReturnedAt);
+    }
+
     private static McpOpsObservabilityReader CreateReader(
         IOpsHealthSnapshotService? health = null,
         IAuthorizationService? authorization = null,

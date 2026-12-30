@@ -239,6 +239,192 @@ public sealed partial class GrpcFeatureServiceTests
         await store.DidNotReceiveWithAnyArgs().BeginAsync(default!);
     }
 
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData("image/svg+xml")]
+    [InlineData("image/svg+xml; charset=utf-8")]
+    [InlineData("text/html")]
+    [InlineData("application/xhtml+xml")]
+    [InlineData("text/javascript")]
+    [InlineData("application/javascript")]
+    [Endpoint("POST /geospatial.v1.FeatureService/BeginAttachmentUpload")]
+    public async Task BeginAttachmentUpload_BlocksActiveMimeTypesEvenUnderWildcards(string contentType)
+    {
+        ArrangeAttachmentEditing();
+        var store = Substitute.For<IAttachmentUploadSessionStore>();
+        using var context = CreateCallContext(null, null, null, services =>
+        {
+            services.AddSingleton(store);
+            services.AddSingleton(Options.Create(new LimitsOptions
+            {
+                Attachments = new AttachmentLimits { AllowedMimeTypes = "image/*, text/*, application/*" }
+            }));
+        });
+        var upload = ValidAttachmentUpload();
+        upload.ContentType = contentType;
+        var action = () => _sut.BeginAttachmentUpload(new Proto.BeginAttachmentUploadRequest { Upload = upload }, context);
+        (await action.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        await store.DidNotReceiveWithAnyArgs().BeginAsync(default!);
+    }
+
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData("../escape.png")]
+    [InlineData("nested/photo.png")]
+    [InlineData("nested\\photo.png")]
+    [InlineData("bad\0name.png")]
+    [InlineData("bad\r\nname.png")]
+    [InlineData("payload.exe")]
+    [InlineData("script.js")]
+    [Endpoint("POST /geospatial.v1.FeatureService/BeginAttachmentUpload")]
+    public async Task BeginAttachmentUpload_RejectsUnsafeFilenames(string fileName)
+    {
+        ArrangeAttachmentEditing();
+        var store = Substitute.For<IAttachmentUploadSessionStore>();
+        using var context = CreateCallContext(null, null, null, services => services.AddSingleton(store));
+        var upload = ValidAttachmentUpload();
+        upload.Name = fileName;
+
+        var action = () => _sut.BeginAttachmentUpload(new Proto.BeginAttachmentUploadRequest { Upload = upload }, context);
+
+        (await action.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        await store.DidNotReceiveWithAnyArgs().BeginAsync(default!);
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/UploadAttachment")]
+    public async Task UploadAttachment_RejectsForgedPngMagicBytesBeforeSessionCreation()
+    {
+        ArrangeAttachmentEditing();
+        var store = Substitute.For<IAttachmentUploadSessionStore>();
+        var svgBytes = System.Text.Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>");
+        var upload = ValidAttachmentUpload();
+        upload.Name = "disguised.png";
+        upload.ContentType = "image/png";
+        upload.SizeBytes = svgBytes.Length;
+        upload.Sha256 = ByteString.CopyFrom(SHA256.HashData(svgBytes));
+
+        using var context = CreateCallContext(null, null, null, services =>
+        {
+            services.AddSingleton(store);
+            services.AddSingleton(Options.Create(new LimitsOptions
+            {
+                Attachments = new AttachmentLimits { AllowedMimeTypes = "image/*" }
+            }));
+        });
+
+        var action = () => _sut.UploadAttachment(new Proto.UploadAttachmentRequest
+        {
+            Upload = upload,
+            Content = ByteString.CopyFrom(svgBytes),
+        }, context);
+
+        (await action.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        await store.DidNotReceiveWithAnyArgs().BeginAsync(default!);
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/UploadAttachment")]
+    public async Task UploadAttachment_AcceptsValidPngMagicBytes()
+    {
+        ArrangeAttachmentEditing();
+        byte[] pngBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D];
+        var upload = BuildValidPngUpload(pngBytes);
+        var (store, publisher, metadata) = CreateValidPngAttachmentMocks(pngBytes.Length);
+
+        using var context = CreateCallContext(null, null, null, services =>
+        {
+            services.AddSingleton(store);
+            services.AddSingleton(publisher);
+            services.AddSingleton(metadata);
+            services.AddSingleton(Options.Create(new LimitsOptions
+            {
+                Attachments = new AttachmentLimits { AllowedMimeTypes = "image/*" }
+            }));
+        });
+
+        var response = await _sut.UploadAttachment(new Proto.UploadAttachmentRequest
+        {
+            Upload = upload,
+            Content = ByteString.CopyFrom(pngBytes),
+        }, context);
+
+        response.Attachment.AttachmentId.Should().Be(24);
+        await store.Received(1).BeginAsync(Arg.Is<AttachmentUploadRequest>(r => r.Filename == "photo.png"), Arg.Any<CancellationToken>());
+    }
+
+    private static Proto.AttachmentUpload BuildValidPngUpload(byte[] pngBytes)
+    {
+        var upload = ValidAttachmentUpload();
+        upload.Name = "photo.png";
+        upload.ContentType = "image/png";
+        upload.SizeBytes = pngBytes.Length;
+        upload.Sha256 = ByteString.CopyFrom(SHA256.HashData(pngBytes));
+        return upload;
+    }
+
+    private static (
+        IAttachmentUploadSessionStore Store,
+        IAttachmentUploadPublisher Publisher,
+        IAttachmentNativeMetadataStore Metadata) CreateValidPngAttachmentMocks(int length)
+    {
+        var store = Substitute.For<IAttachmentUploadSessionStore>();
+        store.BeginAsync(Arg.Any<AttachmentUploadRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(NewAttachmentSession(call.Arg<AttachmentUploadRequest>())));
+        store.AppendAsync(Arg.Any<AttachmentUploadChunk>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(NewAttachmentSession(
+                TestUploadRequest(call.Arg<AttachmentUploadChunk>().Key.OwnerId, "unary")) with
+            { NextOffsetBytes = length }));
+        var publisher = Substitute.For<IAttachmentUploadPublisher>();
+        publisher.PublishAsync(Arg.Any<AttachmentUploadSession>(), Arg.Any<CancellationToken>())
+            .Returns(Attachment.CreateForUpload(24, 900, 42, "photo.png", "image/png", length, "private/file"));
+        var metadata = Substitute.For<IAttachmentNativeMetadataStore>();
+        metadata.GetNativeMetadataAsync(Arg.Any<AttachmentNativeMetadataQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<long, AttachmentNativeMetadata>());
+        return (store, publisher, metadata);
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/UploadAttachmentChunk")]
+    public async Task UploadAttachmentChunk_OffsetZero_RejectsForgedMagicBytesBeforeAppending()
+    {
+        ArrangeAttachmentEditing();
+        var forgedBytes = System.Text.Encoding.UTF8.GetBytes("<html><script>alert(1)</script></html>");
+        var request = TestUploadRequest() with
+        {
+            Filename = "photo.png",
+            ContentType = "image/png",
+            ExpectedSize = forgedBytes.Length,
+            Sha256 = SHA256.HashData(forgedBytes),
+        };
+        var session = NewAttachmentSession(request);
+        var store = Substitute.For<IAttachmentUploadSessionStore>();
+        store.GetAsync(Arg.Any<AttachmentUploadSessionKey>(), Arg.Any<CancellationToken>()).Returns(session);
+
+        using var context = CreateCallContext(null, null, null, services =>
+        {
+            services.AddSingleton(store);
+            services.AddSingleton(Options.Create(new LimitsOptions
+            {
+                Attachments = new AttachmentLimits { AllowedMimeTypes = "image/*" }
+            }));
+        });
+
+        var action = () => _sut.UploadAttachmentChunk(new Proto.UploadAttachmentChunkRequest
+        {
+            SessionId = session.SessionId.ToString("D"),
+            OffsetBytes = 0,
+            Content = ByteString.CopyFrom(forgedBytes),
+            Sha256 = ByteString.CopyFrom(SHA256.HashData(forgedBytes)),
+        }, context);
+
+        (await action.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        await store.DidNotReceiveWithAnyArgs().AppendAsync(default!);
+    }
+
     [UnitTest]
     [Endpoint("POST /geospatial.v1.FeatureService/CommitAttachmentUpload")]
     public async Task CommitAttachmentUpload_ChangedMimePolicy_DoesNotPublish()

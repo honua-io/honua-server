@@ -755,8 +755,14 @@ internal static partial class ExpressionEvaluator
         float number => EcmaScriptNumberFormatter.Format(double.Parse(number.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)),
         decimal number when decimal.IsInteger(number) => decimal.Truncate(number).ToString(CultureInfo.InvariantCulture),
         decimal number => EcmaScriptNumberFormatter.Format((double)number),
+        SKColor color => FormatCssColor(color),
         _ => value.ToString()
     };
+
+    private static string FormatCssColor(SKColor color) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"rgba({color.Red},{color.Green},{color.Blue},{EcmaScriptNumberFormatter.Format(color.Alpha / 255d)})");
 
     private static bool CompareNotEqual(object? a, object? b) => !CompareEqual(a, b);
 
