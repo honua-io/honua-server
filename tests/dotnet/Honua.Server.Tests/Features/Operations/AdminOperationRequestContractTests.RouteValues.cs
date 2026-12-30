@@ -78,7 +78,6 @@ public sealed partial class AdminOperationRequestContractTests
     [InlineData("roads.v2", "roads.v2")]
     [InlineData("...", "...")]
     [InlineData("%2e%2e", "%252e%252e")]
-    [InlineData("a/b", "a%2Fb")]
     [InlineData("roads west", "roads%20west")]
     public async Task BindPath_OrdinaryRouteValue_PreservesEscaping(string value, string escaped)
     {

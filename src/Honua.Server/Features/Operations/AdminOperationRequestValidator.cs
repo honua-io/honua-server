@@ -92,6 +92,12 @@ internal static class AdminOperationRequestValidator
             return $"Route parameter '{name}' must not be a dot segment.";
         }
 
+        // Routing leaves an encoded slash encoded, so this name would address the resource named with "%2F" instead.
+        if (value.Contains('/'))
+        {
+            return $"Route parameter '{name}' must not contain a slash.";
+        }
+
         if (value.IndexOfAny(['\\', '?', '#']) >= 0 || value.Any(char.IsControl))
         {
             return $"Route parameter '{name}' contains disallowed path characters.";

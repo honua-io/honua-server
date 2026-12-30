@@ -110,7 +110,7 @@ internal sealed class FolderReplayAuthority
         {
             var request = FolderReplayRequest.ReadSealedRequest(proposal.Plan, proposal.OperationId, proposal.TenantId).Request;
             var definition = AdminApiOperationCatalog.Definitions.Single(item => item.OperationId == request.OperationId);
-            var path = "/api/v1/admin" + AdminApiOperationExecutor.BindPath(definition, request);
+            var path = AdminApiKeyPermission.ReceivedPath("/api/v1/admin" + AdminApiOperationExecutor.BindPath(definition, request));
             return AdminApiKeyPermission.IsAuthorized(principal, definition.Method.Method, path);
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
