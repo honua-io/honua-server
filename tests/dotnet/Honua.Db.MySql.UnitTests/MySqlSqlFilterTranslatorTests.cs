@@ -496,6 +496,22 @@ public class MySqlSqlFilterTranslatorTests
         Assert.Equal(worldWkb, Assert.IsType<byte[]>(Assert.Single(projectedResult.Parameters)));
     }
 
+    [Theory]
+    [InlineData(MySqlEngineFlavor.MariaDb, 4326)]
+    [InlineData(MySqlEngineFlavor.Mysql, 0)]
+    public void Translate_SpatialDistance_NonPointLiteralOnSpherePath_ThrowsNotSupported(MySqlEngineFlavor flavor, int srid)
+    {
+        var translator = new MySqlSqlFilterTranslator(flavor);
+        var pointResource = CreateResource("stations", MetadataV2GeometryType.Point, srid: srid);
+        var filter = new SpatialDistancePredicate(
+            SpatialOperator.DWithin,
+            new PropertyReference("geometry"),
+            new GeometryLiteral(CreateEnvelopeWkb(0, 0, 1, 1), srid, "POLYGON"),
+            new Literal(100.0, LiteralType.Number));
+
+        Assert.Throws<NotSupportedException>(() => translator.Translate(filter, pointResource));
+    }
+
     private static byte[] CreateEnvelopeWkb(double minX, double minY, double maxX, double maxY)
     {
         var wkb = new byte[1 + 4 + 4 + 4 + (5 * 2 * sizeof(double))];

@@ -20,9 +20,11 @@ public sealed class MySqlGeographicEnvelopeIntegrationTests
 {
     private const string TestMySqlEnvVar = "HONUA_TEST_MYSQL";
     private const int LayerId = 7;
+    private const int NullableLayerId = 8;
     private const long InsideNearSouthEdgeId = 1;
     private const long NorthOfBoxId = 2;
     private const long InsideNearNorthEdgeId = 3;
+    private const long NullGeometryId = 4;
 
     private static readonly (double MinX, double MinY, double MaxX, double MaxY) WideBox = (-125, 25, -65, 50);
 
@@ -41,25 +43,39 @@ public sealed class MySqlGeographicEnvelopeIntegrationTests
         await using var connection = await dataSource.OpenConnectionAsync();
         await CreatePlacesAsync(connection);
 
-        var ids = await ReadIdsAsync(
-            connection, PlacesQueryBuilder().BuildObjectIdsQuery(LayerId, IntersectsEnvelope(WideBox)));
+        await AssertSpatialBuilderCasesAsync(connection);
+        await AssertCql2EnvelopeCasesAsync(connection);
+    }
 
-        Assert.Equal([InsideNearSouthEdgeId, InsideNearNorthEdgeId], ids.Order());
+    private static async Task AssertSpatialBuilderCasesAsync(MySqlConnection connection)
+    {
+        var builder = PlacesQueryBuilder();
+        var intersectsIds = await ReadIdsAsync(connection, builder.BuildObjectIdsQuery(LayerId, EnvelopeQuery(WideBox, SpatialRelationship.Intersects)));
+        Assert.Equal([InsideNearSouthEdgeId, InsideNearNorthEdgeId], intersectsIds.Order());
 
+        var containsIds = await ReadIdsAsync(connection, builder.BuildObjectIdsQuery(LayerId, EnvelopeQuery(WideBox, SpatialRelationship.Contains)));
+        Assert.Equal([InsideNearSouthEdgeId, InsideNearNorthEdgeId], containsIds.Order());
+
+        var withNulls = EnvelopeQuery(WideBox, SpatialRelationship.Intersects) with { IncludeNullGeometry = true };
+        var nullableIds = await ReadIdsAsync(connection, builder.BuildObjectIdsQuery(NullableLayerId, withNulls));
+        Assert.Equal([InsideNearSouthEdgeId, InsideNearNorthEdgeId, NullGeometryId], nullableIds.Order());
+    }
+
+    private static async Task AssertCql2EnvelopeCasesAsync(MySqlConnection connection)
+    {
+        var builder = PlacesQueryBuilder();
         var translator = new MySqlSqlFilterTranslator();
         var resource = CreatePlacesResource();
         var wideCql2 = translator.Translate(
             new SpatialPredicate(SpatialOperator.Intersects, new PropertyReference("geom"), new GeometryLiteral(EnvelopePolygonWkb((-180, -90, 2.8125, 90)), 4326, "BBOX")),
             resource);
-        var wideCql2Ids = await ReadIdsAsync(
-            connection, PlacesQueryBuilder().BuildObjectIdsQuery(LayerId, new FeatureQuery { SqlFilter = wideCql2 }));
+        var wideCql2Ids = await ReadIdsAsync(connection, builder.BuildObjectIdsQuery(LayerId, new FeatureQuery { SqlFilter = wideCql2 }));
         Assert.Equal([InsideNearSouthEdgeId, NorthOfBoxId, InsideNearNorthEdgeId], wideCql2Ids.Order());
 
         var worldCql2 = translator.Translate(
             new SpatialPredicate(SpatialOperator.Intersects, new PropertyReference("geom"), new GeometryLiteral(EnvelopePolygonWkb((-180, -90, 180, 90)), 4326, "BBOX")),
             resource);
-        var worldCql2Ids = await ReadIdsAsync(
-            connection, PlacesQueryBuilder().BuildObjectIdsQuery(LayerId, new FeatureQuery { SqlFilter = worldCql2 }));
+        var worldCql2Ids = await ReadIdsAsync(connection, builder.BuildObjectIdsQuery(LayerId, new FeatureQuery { SqlFilter = worldCql2 }));
         Assert.Equal([InsideNearSouthEdgeId, NorthOfBoxId, InsideNearNorthEdgeId], worldCql2Ids.Order());
     }
 
@@ -89,26 +105,47 @@ public sealed class MySqlGeographicEnvelopeIntegrationTests
                 ({NorthOfBoxId}, ST_SRID(POINT(-97.5, 50.5), 4326)),
                 ({InsideNearNorthEdgeId}, ST_SRID(POINT(-97.5, 49.5), 4326))
             """);
+        await ExecuteAsync(connection, "CREATE TABLE nullable_places (id BIGINT PRIMARY KEY, geom POINT NULL SRID 4326)");
+        await ExecuteAsync(connection, $"""
+            INSERT INTO nullable_places VALUES
+                ({InsideNearSouthEdgeId}, ST_SRID(POINT(-97.5, 25.9), 4326)),
+                ({NorthOfBoxId}, ST_SRID(POINT(-97.5, 50.5), 4326)),
+                ({InsideNearNorthEdgeId}, ST_SRID(POINT(-97.5, 49.5), 4326)),
+                ({NullGeometryId}, NULL)
+            """);
     }
 
     private static MySqlFeatureQueryBuilder PlacesQueryBuilder()
-        => new(new MySqlLayerMappingRegistry([new MySqlLayerMapping
-        {
-            LayerId = LayerId,
-            TableName = "places",
-            GeometryColumn = "geom",
-            PrimaryKeyColumn = "id",
-            Srid = 4326,
-            AttributeColumns = [],
-            GeometryType = GeometryType.Point
-        }]));
+        => new(new MySqlLayerMappingRegistry(
+        [
+            new MySqlLayerMapping
+            {
+                LayerId = LayerId,
+                TableName = "places",
+                GeometryColumn = "geom",
+                PrimaryKeyColumn = "id",
+                Srid = 4326,
+                AttributeColumns = [],
+                GeometryType = GeometryType.Point
+            },
+            new MySqlLayerMapping
+            {
+                LayerId = NullableLayerId,
+                TableName = "nullable_places",
+                GeometryColumn = "geom",
+                PrimaryKeyColumn = "id",
+                Srid = 4326,
+                AttributeColumns = [],
+                GeometryType = GeometryType.Point
+            }
+        ]));
 
-    private static FeatureQuery IntersectsEnvelope((double MinX, double MinY, double MaxX, double MaxY) box)
+    private static FeatureQuery EnvelopeQuery((double MinX, double MinY, double MaxX, double MaxY) box, SpatialRelationship relationship)
         => new()
         {
             SpatialFilter = SpatialFilter.Create(
                 geometry: EnvelopePolygonWkb(box),
-                spatialRelationship: SpatialRelationship.Intersects,
+                spatialRelationship: relationship,
                 srid: 4326,
                 isSimpleEnvelope: true,
                 envelopeMinX: box.MinX,

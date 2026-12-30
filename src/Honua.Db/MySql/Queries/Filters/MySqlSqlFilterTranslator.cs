@@ -152,6 +152,16 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
                 $"pre-project the layer to EPSG:4326 before issuing distance filters.");
         }
 
+        if (spatial.Left is GeometryLiteral leftLiteral)
+        {
+            MySqlSpatialSql.EnsureDistanceFilterGeometrySupported(leftLiteral.Wkb, context.Wkid, _engineFlavor);
+        }
+
+        if (spatial.Right is GeometryLiteral rightLiteral)
+        {
+            MySqlSpatialSql.EnsureDistanceFilterGeometrySupported(rightLiteral.Wkb, context.Wkid, _engineFlavor);
+        }
+
         var left = TranslateGeometryExpression(spatial.Left, context);
         var right = TranslateGeometryExpression(spatial.Right, context);
         var distance = TranslateExpression(spatial.Distance, context);
