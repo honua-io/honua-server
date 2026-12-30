@@ -354,13 +354,19 @@ public sealed class WfsLegacyEndpointsTests
         var binding = new MetadataV2StorageBinding
         {
             Metadata = new MetadataV2ObjectMetadata { Id = $"bind-{name}", Name = $"bind-{name}" },
-            ResourceId = resource.Metadata.Id, StorageLayerId = storageLayerId, Status = active
+            ResourceId = resource.Metadata.Id,
+            StorageLayerId = storageLayerId,
+            Status = active
         };
         var publication = new MetadataV2Layer
         {
             Metadata = new MetadataV2ObjectMetadata { Id = name, Name = name },
-            ServiceId = "svc-1", ResourceId = resource.Metadata.Id, StorageBindingId = binding.Metadata.Id,
-            LayerIndex = storageLayerId, ServiceLocalId = name, Status = active
+            ServiceId = "svc-1",
+            ResourceId = resource.Metadata.Id,
+            StorageBindingId = binding.Metadata.Id,
+            LayerIndex = storageLayerId,
+            ServiceLocalId = name,
+            Status = active
         };
         return (resource, binding, publication);
     }
