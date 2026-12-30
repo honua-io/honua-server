@@ -56,6 +56,8 @@ internal sealed partial class Wfs20Handler
             return valueReferenceError;
         }
 
+        var resolvedValueReference = valueReference!;
+
         if (!Wfs20Utilities.TryNormalizeResultType(resultType, out var normalizedResultType))
         {
             return Wfs20ErrorResults.CreateBadRequest(
@@ -105,7 +107,7 @@ internal sealed partial class Wfs20Handler
                 "startIndex");
         }
 
-        Wfs20Log.GetPropertyValueRequested(_logger, valueReference, typeNames ?? "ALL");
+        Wfs20Log.GetPropertyValueRequested(_logger, resolvedValueReference, typeNames ?? "ALL");
 
         try
         {
@@ -147,7 +149,7 @@ internal sealed partial class Wfs20Handler
             var wfsUrl = $"{BaseUrlResolver.GetBaseUrl(context)}/wfs";
             var planSet = await BuildLayerValuePlansAsync(
                 selectedTypes,
-                valueReference,
+                resolvedValueReference,
                 sortBy,
                 bbox,
                 filter,
@@ -162,7 +164,7 @@ internal sealed partial class Wfs20Handler
                 : BuildValueCollectionPagingLinks(
                     wfsUrl,
                     selectedTypes,
-                    valueReference,
+                    resolvedValueReference,
                     outputFormat,
                     sortBy,
                     bbox,

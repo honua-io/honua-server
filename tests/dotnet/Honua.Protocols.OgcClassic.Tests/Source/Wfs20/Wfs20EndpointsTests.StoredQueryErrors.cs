@@ -4,6 +4,7 @@
 using System.Net;
 using System.Text;
 using FluentAssertions;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 
