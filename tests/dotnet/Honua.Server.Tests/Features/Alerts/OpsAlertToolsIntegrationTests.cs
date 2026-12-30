@@ -69,7 +69,7 @@ public sealed class OpsAlertToolsIntegrationTests : IAsyncLifetime
     [Endpoint("POST /mcp")]
     public async Task OperateEvents_FailedImport_TellsTheSameAsTheAlert()
     {
-        var alert = (await CallToolAsync("honua_operate_events", new { kind = "alert" })).GetProperty("items").EnumerateArray()
+        var alert = (await CallToolAsync("honua_operate_events", new { kind = new[] { "alert" } })).GetProperty("items").EnumerateArray()
             .Should().ContainSingle().Subject;
 
         alert.GetProperty("title").GetString().Should().Be(Title);
@@ -106,8 +106,13 @@ public sealed class OpsAlertToolsIntegrationTests : IAsyncLifetime
     private async Task MarkDeliveredAsync()
     {
         await using var connection = await _fixture.Postgres.GetConnectionAsync();
-        await using var command = new NpgsqlCommand("UPDATE honua.alert_dispatch SET status = 2, delivered_at = now()", connection);
-        (await command.ExecuteNonQueryAsync()).Should().Be(1);
+        await using var command = new NpgsqlCommand(
+            """
+            UPDATE honua.alert_dispatch SET status = 1, claim_token = gen_random_uuid();
+            UPDATE honua.alert_dispatch SET status = 2, claim_token = NULL, delivered_at = now();
+            """,
+            connection);
+        (await command.ExecuteNonQueryAsync()).Should().Be(2);
     }
 
     private async Task RaiseFailedImportAlertAsync()
