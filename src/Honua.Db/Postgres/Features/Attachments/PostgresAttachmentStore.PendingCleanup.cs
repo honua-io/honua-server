@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Attachments.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
@@ -127,5 +128,113 @@ internal sealed partial class PostgresAttachmentStore
             cancellationToken.ThrowIfCancellationRequested();
             await DrainImportCleanupAsync(layer).ConfigureAwait(false);
         }
+    }
+
+    private static readonly TimeSpan CompensationCleanupTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly record struct FailedUploadCleanup
+    {
+        public required string StoragePath { get; init; }
+        public required int LayerId { get; init; }
+        public required long FeatureId { get; init; }
+        public required string Operation { get; init; }
+        public required Exception Failure { get; init; }
+    }
+
+    private readonly record struct CleanupContext(
+        NpgsqlConnection Connection,
+        (string Attachments, string Cleanup) Tables,
+        CancellationToken Token);
+
+    private async Task QueueFailedUploadCleanupAsync(FailedUploadCleanup cleanup)
+    {
+        using var timeout = new CancellationTokenSource(CompensationCleanupTimeout);
+        try
+        {
+            await using var connection = await _connectionProvider
+                .OpenNpgsqlConnectionAsync(timeout.Token).ConfigureAwait(false);
+            var tables = await ResolveTablesAsync(connection, null, true, timeout.Token).ConfigureAwait(false);
+            var context = new CleanupContext(connection, tables, timeout.Token);
+            await EnqueuePendingCleanupAsync(context, cleanup).ConfigureAwait(false);
+            await TryDrainSingleCleanupAsync(context, cleanup).ConfigureAwait(false);
+        }
+        catch (Exception cleanupException) when (cleanupException is not OutOfMemoryException)
+        {
+            AttachmentLog.AttachmentCleanupFailed(_logger, cleanupException, cleanup.StoragePath);
+            await RecordOrphanAsync(
+                cleanup.StoragePath,
+                cleanup.LayerId,
+                cleanup.FeatureId,
+                AttachmentOrphanKind.ObjectWithoutMetadata,
+                $"{cleanup.Operation} ({cleanup.Failure.GetType().Name}) and cleanup queueing failed ({cleanupException.Message})")
+                .ConfigureAwait(false);
+        }
+    }
+
+    private static async Task EnqueuePendingCleanupAsync(CleanupContext context, FailedUploadCleanup cleanup)
+    {
+        await using var queue = new NpgsqlCommand($"""
+            INSERT INTO {context.Tables.Cleanup} (storage_path, layer_id, feature_id)
+            VALUES ($1, $2, $3) ON CONFLICT (storage_path) DO NOTHING
+            """, context.Connection);
+        queue.Parameters.AddWithValue(cleanup.StoragePath);
+        queue.Parameters.AddWithValue(cleanup.LayerId);
+        queue.Parameters.AddWithValue(cleanup.FeatureId);
+        await queue.ExecuteNonQueryAsync(context.Token).ConfigureAwait(false);
+    }
+
+    private async Task TryDrainSingleCleanupAsync(CleanupContext context, FailedUploadCleanup cleanup)
+    {
+        try
+        {
+            var isReferenced = await IsStoragePathReferencedAsync(context, cleanup.StoragePath).ConfigureAwait(false);
+            if (!isReferenced)
+            {
+                await DeleteUnreferencedBlobAsync(cleanup.StoragePath, context.Token).ConfigureAwait(false);
+            }
+
+            await RemovePendingCleanupAsync(context, cleanup.StoragePath).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            AttachmentLog.AttachmentCleanupFailed(_logger, ex, cleanup.StoragePath);
+            await ScheduleCleanupRetryAsync(context.Connection, context.Tables.Cleanup, cleanup.StoragePath).ConfigureAwait(false);
+            await RecordOrphanAsync(
+                cleanup.StoragePath,
+                cleanup.LayerId,
+                cleanup.FeatureId,
+                AttachmentOrphanKind.ObjectWithoutMetadata,
+                $"{cleanup.Operation} ({cleanup.Failure.GetType().Name}) and compensating delete failed ({ex.Message})")
+                .ConfigureAwait(false);
+        }
+    }
+
+    private async Task DeleteUnreferencedBlobAsync(string storagePath, CancellationToken cancellationToken)
+    {
+        var storage = RequireFileStorage();
+        var deleted = await storage.DeleteAsync(storagePath, cancellationToken).ConfigureAwait(false);
+        if (!deleted && await storage.ExistsAsync(storagePath, cancellationToken).ConfigureAwait(false))
+        {
+            throw new IOException("Attachment object deletion did not complete.");
+        }
+    }
+
+    private static async Task<bool> IsStoragePathReferencedAsync(CleanupContext context, string storagePath)
+    {
+        await using var referenced = new NpgsqlCommand(
+            $"SELECT EXISTS (SELECT 1 FROM {context.Tables.Attachments} WHERE storage_path = $1)",
+            context.Connection);
+        referenced.Parameters.AddWithValue(storagePath);
+        return await referenced.ExecuteScalarAsync(context.Token).ConfigureAwait(false) is true;
+    }
+
+    private async Task RemovePendingCleanupAsync(CleanupContext context, string storagePath)
+    {
+        await using var remove = new NpgsqlCommand(
+            $"DELETE FROM {context.Tables.Cleanup} WHERE storage_path = $1",
+            context.Connection);
+        remove.Parameters.AddWithValue(storagePath);
+        await remove.ExecuteNonQueryAsync(context.Token).ConfigureAwait(false);
+        await ClearCleanupRetryAsync(context.Connection, context.Tables.Cleanup, storagePath).ConfigureAwait(false);
     }
 }

@@ -292,25 +292,16 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         {
             updated = await UpdateAsync(layerId, featureId, updatedAttachment, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception updateException)
+        catch (Exception updateException) when (updateException is not OutOfMemoryException)
         {
-            try
+            await QueueFailedUploadCleanupAsync(new FailedUploadCleanup
             {
-                // A false result means the object was not found, so the upload left nothing
-                // behind and the compensation is complete; only a failure leaks an object.
-                await RequireFileStorage().DeleteAsync(uploadResult.File.FileId, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                AttachmentLog.AttachmentCleanupFailed(_logger, ex, uploadResult.File.FileId);
-                await RecordOrphanAsync(
-                    uploadResult.File.FileId,
-                    layerId,
-                    featureId,
-                    AttachmentOrphanKind.ObjectWithoutMetadata,
-                    $"replace metadata update failed ({updateException.GetType().Name}) and compensating delete failed ({ex.Message})").ConfigureAwait(false);
-            }
-
+                StoragePath = uploadResult.File.FileId,
+                LayerId = layerId,
+                FeatureId = featureId,
+                Operation = "replace metadata update failed",
+                Failure = updateException
+            }).ConfigureAwait(false);
             throw;
         }
 
@@ -456,29 +447,16 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
 
             return await InsertWithinQuotaAsync(layerId, featureId, attachment, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception insertException)
+        catch (Exception insertException) when (insertException is not OutOfMemoryException)
         {
-            try
+            await QueueFailedUploadCleanupAsync(new FailedUploadCleanup
             {
-                // Best-effort compensating cleanup of the orphaned uploaded file after the metadata
-                // insert failed; a cleanup failure must not mask the original exception being rethrown.
-                // A false result means the object was not found, so nothing survived the failed
-                // insert; only a throwing cleanup leaves an object with no row.
-                await RequireFileStorage().DeleteAsync(uploadResult.File.FileId, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                AttachmentLog.AttachmentCleanupFailed(_logger, ex, uploadResult.File.FileId);
-
-                // Both halves failed: the object is live and no row will ever reference it.
-                await RecordOrphanAsync(
-                    uploadResult.File.FileId,
-                    layerId,
-                    featureId,
-                    AttachmentOrphanKind.ObjectWithoutMetadata,
-                    $"metadata insert failed ({insertException.GetType().Name}) and compensating delete failed ({ex.Message})").ConfigureAwait(false);
-            }
-
+                StoragePath = uploadResult.File.FileId,
+                LayerId = layerId,
+                FeatureId = featureId,
+                Operation = "metadata insert failed",
+                Failure = insertException
+            }).ConfigureAwait(false);
             throw;
         }
     }
