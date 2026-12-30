@@ -220,7 +220,7 @@ public sealed class ProductionHealthMetricsTests : IDisposable
         cache.GetCacheMetricsSnapshot().Returns(new CacheMetricsSnapshot());
         var requests = Substitute.For<IHttpRequestMetricsSnapshotProvider>();
         requests.GetHttpRequestMetricsSnapshot().Returns(new HttpRequestMetricsSnapshot());
-        using var services = new ServiceCollection().BuildServiceProvider();
+        using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
         using var collector = new ProductionMetricsCollector(pool, tracker, cache, requests,
             NullLogger<ProductionMetricsCollector>.Instance, services);
 
@@ -241,8 +241,8 @@ public sealed class ProductionHealthMetricsTests : IDisposable
                 CounterStore = new ShardedRateLimitCounterStore(16, 4)
             });
 
-        await middleware.InvokeAsync(CreateRateLimitContext("198.51.100.77"));
-        var rejected = CreateRateLimitContext("198.51.100.77");
+        await middleware.InvokeAsync(CreateRateLimitContext("198.51.100.77", services));
+        var rejected = CreateRateLimitContext("198.51.100.77", services);
         await middleware.InvokeAsync(rejected);
 
         rejected.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
@@ -264,12 +264,13 @@ public sealed class ProductionHealthMetricsTests : IDisposable
         tracker.Observe(11, t4).Should().Be(t3);
     }
 
-    private static DefaultHttpContext CreateRateLimitContext(string remoteIp)
+    private static DefaultHttpContext CreateRateLimitContext(string remoteIp, IServiceProvider requestServices)
     {
         var context = new DefaultHttpContext();
         context.Request.Method = HttpMethods.Get;
         context.Request.Path = "/collections";
         context.Connection.RemoteIpAddress = IPAddress.Parse(remoteIp);
+        context.RequestServices = requestServices;
         context.Response.Body = new MemoryStream();
         return context;
     }
