@@ -29,6 +29,7 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -212,6 +213,7 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
         var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
         graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(snapshot);
         var services = new ServiceCollection()
+            .AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance)
             .AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator())
             .AddSingleton(Options.Create(new RbacOptions()))
             .AddSingleton(graphProvider)
