@@ -193,7 +193,11 @@ public sealed class ImageServerMosaicIntegrationTests : IClassFixture<WebAppFixt
                          // ByAttribute OBJECTID ascending: the lowest OBJECTID ("west") wins.
                          ("{\"mosaicMethod\":\"esriMosaicAttribute\",\"sortField\":\"OBJECTID\",\"ascending\":true}", "20"),
                          // ByAttribute OBJECTID descending (GSR default): the highest OBJECTID wins.
-                         ("{\"mosaicMethod\":\"esriMosaicAttribute\",\"sortField\":\"OBJECTID\"}", "5")
+                         ("{\"mosaicMethod\":\"esriMosaicAttribute\",\"sortField\":\"OBJECTID\"}", "5"),
+                         // ByAttribute AcquisitionDate ascending: the oldest raster ("west") wins.
+                         ("{\"mosaicMethod\":\"esriMosaicAttribute\",\"sortField\":\"AcquisitionDate\",\"ascending\":true}", "20"),
+                         // ByAttribute AcquisitionDate descending: the newest raster ("overlap-newest") wins.
+                         ("{\"mosaicMethod\":\"esriMosaicAttribute\",\"sortField\":\"AcquisitionDate\",\"ascending\":false}", "5")
                      })
             {
                 using var json = await IdentifyJsonAsync(

@@ -220,6 +220,20 @@ public class ImageServerTileCacheKeyTests
     }
 
     [UnitTest]
+    public void Build_WithAcquisitionOldestOrdering_SeparatesLegacyCachedTileKey()
+    {
+        const string rule = "{\"mosaicMethod\":\"esriMosaicAttribute\",\"sortField\":\"AcquisitionDate\",\"ascending\":true}";
+        var baseRequest = new ImageServerTileCacheKeyRequest
+        {
+            MetadataEtag = "etag-1", PublicationId = "publication-7", LayerId = 7, TileMatrixSetId = "WebMercatorQuad",
+            StyleId = "default", TenantAuthKey = string.Empty, SelectedRasters = Rasters,
+            MergeStrategy = RasterMergeStrategy.Newest, MosaicRule = rule, RasterFormat = RasterFormat.PNG, Level = 3, Row = 2, Col = 1,
+        };
+        ImageServerTileCacheKey.Build(baseRequest with { MosaicOrdering = RasterMosaicOrdering.AcquisitionOldest })
+            .Should().NotBe(ImageServerTileCacheKey.Build(baseRequest));
+    }
+
+    [UnitTest]
     public void ResolveTenantAuthKey_VariesByAnonymousTenant()
     {
         ResolveTenantAuthKey("tenant-a").Should().NotBe(ResolveTenantAuthKey("tenant-b"));

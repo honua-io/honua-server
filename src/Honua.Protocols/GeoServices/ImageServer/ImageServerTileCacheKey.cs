@@ -33,6 +33,7 @@ internal sealed record ImageServerTileCacheKeyRequest
     public DateTimeOffset? TimeStart { get; init; }
     public required string MosaicRule { get; init; }
     public required RasterFormat RasterFormat { get; init; }
+    public RasterMosaicOrdering MosaicOrdering { get; init; } = RasterMosaicOrdering.AcquisitionNewest;
     public required int Level { get; init; }
     public required int Row { get; init; }
     public required int Col { get; init; }
@@ -67,6 +68,11 @@ internal static class ImageServerTileCacheKey
         {
             // Keep default-spec keys byte-identical so existing cached tiles remain valid.
             keyPayload = $"{keyPayload}|renderSpec={request.RenderSpecHash.Trim().ToLowerInvariant()}";
+        }
+
+        if (request.MosaicOrdering == RasterMosaicOrdering.AcquisitionOldest)
+        {
+            keyPayload = $"{keyPayload}|ordering=acquisition-oldest-v2";
         }
 
         return BuildObjectKeyForHash(request, GeoServicesCloudTileCache.Hash(keyPayload));

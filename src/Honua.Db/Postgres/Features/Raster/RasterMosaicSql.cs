@@ -149,7 +149,8 @@ internal static class RasterMosaicSql
     }
 
     // The ORDER BY orients the union so the desired raster sorts LAST (and therefore wins a
-    // LAST union). 'id ASC' is always appended as a unique tiebreaker for determinism.
+    // LAST union). A unique 'id' tiebreaker ('id DESC' for AcquisitionOldest, 'id ASC' otherwise)
+    // is always appended for determinism.
     private static string OrderByClause(RasterMosaicOrdering ordering, RasterMosaicAttributeSort? attributeSort) => ordering switch
     {
         // esriMosaicAttribute over a non-date attribute: the raster with the winning attribute
