@@ -30,7 +30,7 @@ internal static class ExclusiveCanonicalizer
 
         var state = new CanonicalizeState(
             new CanonicalOutput(builder, inclusive, excludedChild),
-            element.Parent is { } parent ? ElementNamespaceScope.OfAncestors(parent) : ElementNamespaceScope.Outermost,
+            element.Parent is { } parent ? XmlPrefixScope.Of(parent) : null,
             Depth: 0);
 
         // Rendered-namespace context inherited from ancestors: maps prefix -> URI that has
@@ -49,112 +49,43 @@ internal static class ExclusiveCanonicalizer
 
     private readonly record struct CanonicalizeState(
         CanonicalOutput Output,
-        ElementNamespaceScope EnclosingScope,
+        XmlPrefixScope? EnclosingScope,
         int Depth);
 
     private readonly record struct QualifiedName(string? Prefix, string LocalName, string NamespaceUri)
     {
-        public static QualifiedName ForElement(XName name, ElementNamespaceScope scope)
+        public static QualifiedName ForElement(XElement element, XmlPrefixScope scope)
         {
-            var namespaceUri = name.NamespaceUri();
-            return new QualifiedName(scope.ElementPrefixOf(namespaceUri), name.LocalName, namespaceUri);
+            var namespaceUri = element.Name.NamespaceUri();
+            if (namespaceUri.Length == 0)
+            {
+                return new QualifiedName(null, element.Name.LocalName, string.Empty);
+            }
+
+            var writtenPrefix = element.WrittenPrefix();
+            var prefix = writtenPrefix is not null
+                ? (writtenPrefix.Length == 0 ? null : writtenPrefix)
+                : scope.PrefixOf(namespaceUri);
+            return new QualifiedName(prefix, element.Name.LocalName, namespaceUri);
         }
 
-        public static QualifiedName ForAttribute(XName name, ElementNamespaceScope scope)
+        public static QualifiedName ForAttribute(XAttribute attribute, XmlPrefixScope scope)
         {
-            var namespaceUri = name.NamespaceUri();
-            return new QualifiedName(scope.AttributePrefixOf(namespaceUri), name.LocalName, namespaceUri);
+            var namespaceUri = attribute.Name.NamespaceUri();
+            if (namespaceUri.Length == 0)
+            {
+                return new QualifiedName(null, attribute.Name.LocalName, string.Empty);
+            }
+
+            var writtenPrefix = attribute.WrittenPrefix();
+            var prefix = writtenPrefix is not null
+                ? (writtenPrefix.Length == 0 ? null : writtenPrefix)
+                : scope.PrefixOf(namespaceUri);
+            return new QualifiedName(prefix, attribute.Name.LocalName, namespaceUri);
         }
 
         public override string ToString()
             => NamespaceUri.Length == 0 || string.IsNullOrEmpty(Prefix) ? LocalName : $"{Prefix}:{LocalName}";
-    }
-
-    private sealed class ElementNamespaceScope
-    {
-        public static readonly ElementNamespaceScope Outermost = new([], 0);
-
-        private readonly int _depth;
-        private readonly List<NamespaceBinding> _bindings = [];
-        private readonly Dictionary<string, NamespaceBinding> _byPrefix = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, NamespaceBinding> _byUri = new(StringComparer.Ordinal);
-
-        private ElementNamespaceScope(IEnumerable<NamespaceBinding> bindingsNearestFirst, int depth)
-        {
-            _depth = depth;
-            foreach (var binding in bindingsNearestFirst)
-            {
-                if (!_byPrefix.TryAdd(binding.Prefix, binding))
-                {
-                    continue;
-                }
-
-                _bindings.Add(binding);
-                if (binding.Prefix.Length > 0)
-                {
-                    _byUri.TryAdd(binding.NamespaceUri, binding);
-                }
-            }
-        }
-
-        public static ElementNamespaceScope OfAncestors(XElement parent)
-        {
-            var chain = parent.AncestorsAndSelf().Reverse().ToArray();
-            var scope = Outermost;
-            for (var i = 0; i < chain.Length; i++)
-            {
-                scope = scope.Enter(chain[i]);
-            }
-
-            return scope;
-        }
-
-        public ElementNamespaceScope Enter(XElement element)
-        {
-            var nextDepth = _depth + 1;
-            var localBindings = element.Attributes()
-                .Where(static attribute => attribute.DeclaresNamespace())
-                .Select(attribute => new NamespaceBinding(attribute.DeclaredPrefix(), attribute.Value, nextDepth))
-                .ToArray();
-            return localBindings.Length == 0
-                ? this
-                : new ElementNamespaceScope(localBindings.Concat(_bindings), nextDepth);
-        }
-
-        public string? ElementPrefixOf(string namespaceUri)
-        {
-            if (namespaceUri.Length == 0)
-            {
-                return null;
-            }
-
-            var prefixBinding = _byUri.TryGetValue(namespaceUri, out var foundPrefix) ? foundPrefix : (NamespaceBinding?)null;
-            if (_byPrefix.TryGetValue(string.Empty, out var defaultBinding)
-                && string.Equals(defaultBinding.NamespaceUri, namespaceUri, StringComparison.Ordinal)
-                && (prefixBinding is null || defaultBinding.Depth > prefixBinding.Value.Depth))
-            {
-                return null;
-            }
-
-            return prefixBinding?.Prefix ?? XmlPrefixFor(namespaceUri);
-        }
-
-        public string? AttributePrefixOf(string namespaceUri)
-            => _byUri.TryGetValue(namespaceUri, out var binding)
-                ? binding.Prefix
-                : XmlPrefixFor(namespaceUri);
-
-        public string? NamespaceUriOf(string prefix)
-            => prefix.Length == 0
-                ? (_byPrefix.TryGetValue(string.Empty, out var defaultBinding) ? defaultBinding.NamespaceUri : null)
-                : XmlDocumentNames.ResolvePrefix(prefix, candidate => _byPrefix.TryGetValue(candidate, out var b) ? b.NamespaceUri : null);
-
-        private static string? XmlPrefixFor(string namespaceUri)
-            => string.Equals(namespaceUri, XmlNs.NamespaceName, StringComparison.Ordinal)
-                ? XmlDocumentNames.XmlPrefix
-                : null;
-
-        private readonly record struct NamespaceBinding(string Prefix, string NamespaceUri, int Depth);
     }
 
     private readonly record struct QualifiedAttribute(QualifiedName Name, string Value);
@@ -170,11 +101,11 @@ internal static class ExclusiveCanonicalizer
         }
 
         var (builder, inclusivePrefixes, excludedChild) = state.Output;
-        var scope = state.EnclosingScope.Enter(element);
-        var elementName = QualifiedName.ForElement(element.Name, scope);
+        var scope = state.EnclosingScope is { } enclosing ? enclosing.Enter(element) : XmlPrefixScope.Of(element);
+        var elementName = QualifiedName.ForElement(element, scope);
         var attributes = element.Attributes()
             .Where(static attribute => !attribute.DeclaresNamespace())
-            .Select(attribute => new QualifiedAttribute(QualifiedName.ForAttribute(attribute.Name, scope), attribute.Value))
+            .Select(attribute => new QualifiedAttribute(QualifiedName.ForAttribute(attribute, scope), attribute.Value))
             .ToArray();
         // Determine the namespaces this element must render. Under Exclusive C14N an element
         // renders a namespace node when (a) it is "visibly utilized" by the element name or one
@@ -309,9 +240,9 @@ internal static class ExclusiveCanonicalizer
         rendered[prefix] = uri;
     }
 
-    private static string? ResolveInScopeNamespace(ElementNamespaceScope scope, string prefix)
+    private static string? ResolveInScopeNamespace(XmlPrefixScope scope, string prefix)
     {
-        var uri = scope.NamespaceUriOf(prefix);
+        var uri = prefix.Length == 0 ? scope.DefaultNamespaceUri : scope.NamespaceUriOf(prefix);
         return string.IsNullOrEmpty(uri) ? null : uri;
     }
 

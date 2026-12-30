@@ -67,6 +67,99 @@ public static class XmlDocumentNames
     public static string? PrefixOfNamespaceUri(this XElement element, string namespaceUri)
         => XmlPrefixScope.Of(element).PrefixOf(namespaceUri);
 
+    public static string? WrittenPrefix(this XElement element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return element.Document?.Annotation<XmlSourcePrefixes>()?.Find(element);
+    }
+
+    public static string? WrittenPrefix(this XAttribute attribute)
+    {
+        ArgumentNullException.ThrowIfNull(attribute);
+        return attribute.Document?.Annotation<XmlSourcePrefixes>()?.Find(attribute);
+    }
+
+    internal static void AttachWrittenPrefixes(
+        XDocument document,
+        IReadOnlyList<string> elementPrefixes,
+        IReadOnlyList<string> attributePrefixes)
+    {
+        if (document.Root is null || elementPrefixes.Count == 0)
+        {
+            return;
+        }
+
+        var collector = new WrittenPrefixCollector(elementPrefixes, attributePrefixes);
+        foreach (var element in document.Root.DescendantsAndSelf())
+        {
+            if (!collector.RecordElement(element))
+            {
+                return;
+            }
+        }
+
+        collector.AttachTo(document);
+    }
+
+    private sealed class WrittenPrefixCollector(
+        IReadOnlyList<string> elementPrefixes,
+        IReadOnlyList<string> attributePrefixes)
+    {
+        private readonly Dictionary<XObject, string> _map = [];
+        private int _elementIndex;
+        private int _attributeIndex;
+
+        public bool RecordElement(XElement element)
+        {
+            if (_elementIndex >= elementPrefixes.Count)
+            {
+                return false;
+            }
+
+            var elementPrefix = elementPrefixes[_elementIndex++];
+            if (element.Name.NamespaceUri().Length > 0)
+            {
+                _map[element] = elementPrefix;
+            }
+
+            foreach (var attribute in element.Attributes())
+            {
+                if (attribute.DeclaresNamespace())
+                {
+                    continue;
+                }
+
+                if (_attributeIndex >= attributePrefixes.Count)
+                {
+                    return false;
+                }
+
+                var attributePrefix = attributePrefixes[_attributeIndex++];
+                if (attribute.Name.NamespaceUri().Length > 0)
+                {
+                    _map[attribute] = attributePrefix;
+                }
+            }
+
+            return true;
+        }
+
+        public void AttachTo(XDocument document)
+        {
+            if (_elementIndex == elementPrefixes.Count
+                && _attributeIndex == attributePrefixes.Count
+                && _map.Count > 0)
+            {
+                document.AddAnnotation(new XmlSourcePrefixes(_map));
+            }
+        }
+    }
+
+    private sealed class XmlSourcePrefixes(Dictionary<XObject, string> prefixes)
+    {
+        public string? Find(XObject node) => prefixes.GetValueOrDefault(node);
+    }
+
     internal static string? ResolvePrefix(string prefix, Func<string, string?> findDeclaredNamespaceUri)
         => prefix switch
         {
