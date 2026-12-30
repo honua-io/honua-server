@@ -125,9 +125,15 @@ class Sta10ParserTests(unittest.TestCase):
     def test_default_profile_passes_with_exact_known_upstream_defects(self) -> None:
         report = self.evaluate(build_xml(UPSTREAM_DEFECT_OVERRIDES), profile="default")
         self.assertTrue(report["passed"])
-        self.assertEqual(report["evaluated"], {"total": 20, "passed": 20, "failed": 0, "skipped": 0, "canttell": 0})
+        self.assertEqual(
+            report["evaluated"],
+            {"total": 20, "passed": 20, "failed": 0, "knownUpstreamFailed": 2, "skipped": 0, "canttell": 0},
+        )
         self.assertEqual(report["raw"], {"total": 22, "passed": 20, "failed": 2, "skipped": 0, "canttell": 0})
         self.assertEqual(len(report["knownUpstreamDefects"]), 2)
+        summary = MODULE.render_summary(report, MODULE.RenderMeta("http://honua/sta/v1.1", "v1", "test"))
+        self.assertIn("- **Known Upstream Failures**: 2", summary)
+        self.assertIn("2 documented upstream ETS failure", summary)
 
     def test_default_profile_fails_closed_when_known_defect_has_different_error(self) -> None:
         overrides = dict(UPSTREAM_DEFECT_OVERRIDES)
@@ -159,16 +165,35 @@ class Sta10ParserTests(unittest.TestCase):
         }
         report = self.evaluate(build_xml(overrides), profile="cud")
         self.assertTrue(report["passed"])
-        self.assertEqual(report["evaluated"], {"total": 14, "passed": 14, "failed": 0, "skipped": 0, "canttell": 0})
+        self.assertEqual(
+            report["evaluated"],
+            {"total": 14, "passed": 14, "failed": 0, "knownUpstreamFailed": 0, "skipped": 0, "canttell": 0},
+        )
 
     def test_strict_profile_requires_all_22_tests(self) -> None:
         report = self.evaluate(build_xml(UPSTREAM_DEFECT_OVERRIDES), profile="strict")
         self.assertFalse(report["passed"])
         self.assertEqual(report["evaluated"]["failed"], 2)
+        self.assertEqual(report["evaluated"]["knownUpstreamFailed"], 0)
 
         all_green = self.evaluate(build_xml(), profile="strict")
         self.assertTrue(all_green["passed"])
         self.assertEqual(all_green["evaluated"]["passed"], 22)
+        self.assertEqual(all_green["evaluated"]["knownUpstreamFailed"], 0)
+
+    def test_strict_profile_fails_when_baseline_required_tests_are_missing(self) -> None:
+        truncated_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<testng-results ignored="0" total="1" passed="1" failed="0" skipped="0">'
+            '<suite name="sta10-1.5">'
+            '<test name="Conformance Level 1">'
+            '<class name="org.opengis.cite.sta10.sensingCore.Capability1Tests">'
+            '<test-method name="checkResourcePaths" status="PASS" />'
+            '</class></test></suite></testng-results>'
+        )
+        report = self.evaluate(truncated_xml, profile="strict")
+        self.assertFalse(report["passed"])
+        self.assertTrue(any("Missing baseline required tests:" in err for err in report["errors"]))
 
     def test_config_failure_in_selected_level_fails_closed(self) -> None:
         report = self.evaluate(build_xml_with_level2_config_failure(UPSTREAM_DEFECT_OVERRIDES), profile="default")
