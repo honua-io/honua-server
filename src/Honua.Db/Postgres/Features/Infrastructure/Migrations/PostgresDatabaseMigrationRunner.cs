@@ -625,6 +625,8 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
         public string? ConfiguredFeatureStoreAdoptionMigration { get; init; }
 
         public string? ConfiguredFeatureStoreMetadataAdoptionMigration { get; init; }
+
+        public ILogger Logger { get; init; } = NullLogger.Instance;
     }
 
     private async Task<ResolvedMigrationContext> ResolveMigrationContextAsync(
@@ -676,6 +678,7 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
             RegistrySchema = context.RegistrySchema,
             ConfiguredFeatureStoreAdoptionMigration = _migrations.ConfiguredFeatureStoreAdoptionMigration,
             ConfiguredFeatureStoreMetadataAdoptionMigration = _migrations.ConfiguredFeatureStoreMetadataAdoptionMigration,
+            Logger = _logger,
         });
 
     internal static UpgradeEngine BuildUpgrader(
@@ -720,7 +723,7 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
             .WithVariable("HonuaSchema", spec.MetadataSchemaVariable)
             .WithExecutionTimeout(DefaultMigrationExecutionTimeout)
             .WithTransaction()
-            .LogToConsole();
+            .LogTo(spec.Logger);
         foreach (var (name, body) in RasterSamplingSql.MigrationVariables())
             builder = builder.WithVariable(name, body);
 
