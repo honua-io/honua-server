@@ -4,7 +4,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Security;
+using Honua.Server.Features.Infrastructure.Configuration;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -49,21 +51,14 @@ internal static class ScheduledTickEndpoints
         [FromServices] IOptions<ControlPlaneTriggerOptions> options,
         [FromServices] IScheduledTickDispatcher dispatcher)
     {
-        var token = options.Value.ScheduledTickToken;
-        if (string.IsNullOrWhiteSpace(token))
+        var authFailure = await CheckAuthorizationAsync(
+                context.Request,
+                options.Value.ScheduledTickToken,
+                context.RequestAborted)
+            .ConfigureAwait(false);
+        if (authFailure is not null)
         {
-            return Problem(
-                StatusCodes.Status503ServiceUnavailable,
-                "scheduled_tick_token_not_configured",
-                "Control-plane scheduled-tick token is not configured.");
-        }
-
-        if (!TokenMatches(context.Request, token))
-        {
-            var statusCode = HasPresentedToken(context.Request)
-                ? StatusCodes.Status403Forbidden
-                : StatusCodes.Status401Unauthorized;
-            return Problem(statusCode, "scheduled_tick_token_invalid", "A valid control-plane token is required.");
+            return authFailure;
         }
 
         // A degraded start (database unreachable, or schema behind this build) answers a typed 503
@@ -115,6 +110,34 @@ internal static class ScheduledTickEndpoints
             new ScheduledTickResponse("ran", kind.ToString(), DateTimeOffset.UtcNow),
             ScheduledTickJsonContext.Default.ScheduledTickResponse,
             contentType: "application/json");
+    }
+
+    internal static async Task<IResult?> CheckAuthorizationAsync(
+        HttpRequest request,
+        string? configuredToken,
+        CancellationToken cancellationToken = default)
+    {
+        var secretProvider = request.HttpContext?.RequestServices?.GetService<ISecretProvider>();
+        var token = await SecretReferenceResolutionHelper
+            .ResolveAsync(configuredToken, new(secretProvider, "ControlPlane:ScheduledTickToken"), cancellationToken)
+            .ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return Problem(
+                StatusCodes.Status503ServiceUnavailable,
+                "scheduled_tick_token_not_configured",
+                "Control-plane scheduled-tick token is not configured.");
+        }
+
+        if (!TokenMatches(request, token))
+        {
+            var statusCode = HasPresentedToken(request)
+                ? StatusCodes.Status403Forbidden
+                : StatusCodes.Status401Unauthorized;
+            return Problem(statusCode, "scheduled_tick_token_invalid", "A valid control-plane token is required.");
+        }
+
+        return null;
     }
 
     private static IResult Problem(int statusCode, string code, string message)

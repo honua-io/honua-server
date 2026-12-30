@@ -114,7 +114,7 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
             context.CancellationToken.ThrowIfCancellationRequested();
 
             // Only nodes that carry a payload are streamable.
-            if (string.IsNullOrEmpty(entry.Node.Content?.Uri))
+            if (string.IsNullOrEmpty(GetContentUri(entry)))
             {
                 continue;
             }
@@ -158,7 +158,7 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
             Content = ByteString.Empty,
         };
 
-        var uri = entry.Node.Content?.Uri;
+        var uri = GetContentUri(entry);
         if (string.IsNullOrEmpty(uri))
         {
             return tile;
@@ -231,6 +231,31 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
         }
     }
 
+    private static string? GetContentUri(SceneTileEntry entry)
+        => entry.ContentUri;
+
+    private static bool AreSourceTimestampsUnchanged(IReadOnlyDictionary<string, DateTime> sourceTimestamps)
+    {
+        foreach (var (path, recordedUtc) in sourceTimestamps)
+        {
+            try
+            {
+                if (!File.Exists(path) || File.GetLastWriteTimeUtc(path) != recordedUtc)
+                {
+                    return false;
+                }
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private sealed record NestedLoadState(string AssetRoot, Dictionary<string, DateTime> SourceTimestamps);
+
     private static async Task<SceneTileCatalogCacheEntry> LoadCatalogAsync(SceneLocation location, CancellationToken cancellationToken)
     {
         if (!TryResolveAssetFile(location.AssetRoot, location.TilesetFileName, out var tilesetPath))
@@ -238,18 +263,9 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
             throw new RpcException(new Status(StatusCode.NotFound, "Scene tileset was not found."));
         }
 
-        DateTime lastWriteUtc;
-        try
-        {
-            lastWriteUtc = File.GetLastWriteTimeUtc(tilesetPath);
-        }
-        catch (IOException)
-        {
-            throw new RpcException(new Status(StatusCode.NotFound, "Scene tileset was not found."));
-        }
-
+        var lastWriteUtc = ReadLastWriteUtcOrThrow(tilesetPath, "Scene tileset was not found.");
         if (CatalogCache.TryGetValue(tilesetPath, out var cached)
-            && cached.LastWriteUtc == lastWriteUtc)
+            && AreSourceTimestampsUnchanged(cached.SourceTimestamps))
         {
             return cached;
         }
@@ -259,12 +275,19 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
         try
         {
             if (CatalogCache.TryGetValue(tilesetPath, out cached)
-                && cached.LastWriteUtc == lastWriteUtc)
+                && AreSourceTimestampsUnchanged(cached.SourceTimestamps))
             {
                 return cached;
             }
 
-            return await BuildAndCacheCatalogAsync(tilesetPath, lastWriteUtc, cancellationToken).ConfigureAwait(false);
+            var built = await BuildCatalogCacheEntryAsync(location, (tilesetPath, lastWriteUtc), cancellationToken).ConfigureAwait(false);
+            if (CatalogCache.Count >= CatalogCacheCapacity)
+            {
+                CatalogCache.Clear();
+            }
+
+            CatalogCache[tilesetPath] = built;
+            return built;
         }
         finally
         {
@@ -272,29 +295,76 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
         }
     }
 
-    private static async Task<SceneTileCatalogCacheEntry> BuildAndCacheCatalogAsync(
-        string tilesetPath,
-        DateTime lastWriteUtc,
+    private static async Task<SceneTileCatalogCacheEntry> BuildCatalogCacheEntryAsync(
+        SceneLocation location,
+        (string Path, DateTime LastWriteUtc) rootFile,
         CancellationToken cancellationToken)
     {
-        var document = await LoadTilesetAsync(tilesetPath, cancellationToken).ConfigureAwait(false);
-        var entries = SceneTileCatalog.Build(document);
+        var sourceTimestamps = new Dictionary<string, DateTime>(StringComparer.Ordinal)
+        {
+            [rootFile.Path] = rootFile.LastWriteUtc,
+        };
+        var state = new NestedLoadState(location.AssetRoot, sourceTimestamps);
+        var document = await LoadTilesetAsync(rootFile.Path, cancellationToken).ConfigureAwait(false);
+        var options = new NestedTilesetLoadOptions(
+            location.TilesetFileName,
+            (nestedUri, ct) => LoadNestedTilesetAsync(nestedUri, state, ct));
+        var entries = await BuildEntriesOrThrowAsync(document, options, cancellationToken).ConfigureAwait(false);
         var byId = new Dictionary<string, SceneTileEntry>(entries.Count, StringComparer.Ordinal);
         foreach (var entry in entries)
         {
-            // Node ids are deterministic and unique by tree position, so the first
-            // (and only) writer wins; the indexer keeps the dictionary build O(n).
             byId[entry.NodeId] = entry;
         }
 
-        var built = new SceneTileCatalogCacheEntry(entries, byId, lastWriteUtc);
-        if (CatalogCache.Count >= CatalogCacheCapacity)
+        return new SceneTileCatalogCacheEntry(entries, byId, sourceTimestamps);
+    }
+
+    private static async Task<IReadOnlyList<SceneTileEntry>> BuildEntriesOrThrowAsync(
+        Domain.TilesetDocument document,
+        NestedTilesetLoadOptions options,
+        CancellationToken cancellationToken)
+    {
+        try
         {
-            CatalogCache.Clear();
+            return await SceneTileCatalog.BuildAsync(document, options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, ex.Message));
+        }
+    }
+
+    private static DateTime ReadLastWriteUtcOrThrow(string path, string notFoundDetail)
+    {
+        try
+        {
+            return File.GetLastWriteTimeUtc(path);
+        }
+        catch (IOException)
+        {
+            throw new RpcException(new Status(StatusCode.NotFound, notFoundDetail));
+        }
+    }
+
+    private static async Task<Domain.TilesetDocument> LoadNestedTilesetAsync(
+        string relativeUri,
+        NestedLoadState state,
+        CancellationToken cancellationToken)
+    {
+        if (!TryResolveAssetFile(state.AssetRoot, relativeUri, out var nestedPath))
+        {
+            throw new RpcException(new Status(StatusCode.NotFound, $"Nested tileset '{relativeUri}' was not found."));
         }
 
-        CatalogCache[tilesetPath] = built;
-        return built;
+        state.SourceTimestamps[nestedPath] = ReadLastWriteUtcOrThrow(nestedPath, $"Nested tileset '{relativeUri}' was not found.");
+        try
+        {
+            return await LoadTilesetAsync(nestedPath, cancellationToken).ConfigureAwait(false);
+        }
+        catch (JsonException)
+        {
+            throw new RpcException(new Status(StatusCode.Internal, $"Nested tileset '{relativeUri}' could not be parsed."));
+        }
     }
 
     private static Task<Domain.TilesetDocument> LoadTilesetAsync(string tilesetPath, CancellationToken cancellationToken)
@@ -337,7 +407,7 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
     private sealed record SceneTileCatalogCacheEntry(
         IReadOnlyList<SceneTileEntry> Entries,
         IReadOnlyDictionary<string, SceneTileEntry> ById,
-        DateTime LastWriteUtc);
+        IReadOnlyDictionary<string, DateTime> SourceTimestamps);
 
     private static partial class Log
     {

@@ -1,1 +1,1 @@
-src/Honua.Server/Migrations/305_EnablePgTrgmExtension.sql
+src/Honua.Server/Migrations/308_EnsureHonuaRbacRoleTombstones.sql

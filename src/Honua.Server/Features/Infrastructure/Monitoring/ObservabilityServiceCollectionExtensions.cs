@@ -92,6 +92,7 @@ internal static class ObservabilityServiceCollectionExtensions
         // Singleton: the scoped engine must still report a store source's last successful collection
         // after a failed read in a later scope.
         services.AddSingleton(sp => new OpsFindingsCollectionLedger(sp.GetService<ILogger<OpsFindingsCollectionLedger>>()));
+        services.TryAddSingleton<OpsNotificationCheckHealth>();
         services.AddSingleton(sp => new LayerSourceDriftSweep(sp.GetService<TimeProvider>() ?? TimeProvider.System));
         AddOpsCacheObservabilitySignal(services);
         services.AddScoped(sp => new OpsFindingsExtendedSignals
@@ -107,6 +108,7 @@ internal static class ObservabilityServiceCollectionExtensions
                 : null,
             JobProgress = sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.IUniversalProgressStore>(),
             CollectionLedger = sp.GetRequiredService<OpsFindingsCollectionLedger>(),
+            NotificationCheckHealth = sp.GetService<OpsNotificationCheckHealth>(),
             TimeProvider = sp.GetService<TimeProvider>(),
             ManagedComposeObserver = sp.GetService<IManagedComposeObserver>(),
             SelfChecks = sp.GetRequiredService<OpsSelfChecks>(),

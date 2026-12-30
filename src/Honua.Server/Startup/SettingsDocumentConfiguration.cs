@@ -30,7 +30,7 @@ internal static partial class SettingsDocumentConfiguration
             return null;
         }
 
-        using var loggerFactory = LoggerFactory.Create(static builder => builder.AddConsole());
+        using var loggerFactory = StructuredLoggingConfiguration.CreateBootstrapLoggerFactory();
         using var lease = BootstrapSecretResolver.Create();
         return await AddSettingsDocumentAsync(
                 configuration,

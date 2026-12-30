@@ -729,7 +729,7 @@ public class DuckDBFeatureQueryBuilderTests
         var ex = Assert.Throws<ArgumentException>(() =>
             _builder.BuildSelectQuery(TestLayerId, query));
 
-        Assert.Contains("not defined on layer", ex.Message);
+        Assert.Contains("not declared on layer", ex.Message);
     }
 
     [Theory]
@@ -1053,4 +1053,131 @@ public class DuckDBFeatureQueryBuilderTests
         Assert.Contains("SELECT CAST(COALESCE(SUM(LEAST(sub.cnt, 3)), 0) AS BIGINT)", result.Sql, StringComparison.Ordinal);
         Assert.Contains("GROUP BY \"type\"", result.Sql, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void BuildTopFeaturesQuery_WithOffsetAndLimit_EmitsTiebreakerOuterOrderAndPagination()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("\"type\" = @p0", new object?[] { "residential" }),
+            TopFilter = CreateTopFilter(OrderByClause.Desc("area")),
+            Offset = 10,
+            Limit = 6
+        };
+        var result = _builder.BuildTopFeaturesQuery(TestLayerId, query);
+
+        Assert.Contains("AND (\"type\" = $1)", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY \"area\" DESC, \"id\" ASC) AS rn", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY ranked.rn, ranked.\"id\" LIMIT $2 OFFSET $3", result.Sql, StringComparison.Ordinal);
+        Assert.Equal(new object[] { "residential", 6, 10 }, result.WhereParameters);
+    }
+
+    [Fact]
+    public void BuildTopFeaturesQuery_OrderedByObjectId_DoesNotDuplicateObjectIdTiebreaker()
+    {
+        var result = _builder.BuildTopFeaturesQuery(
+            TestLayerId,
+            new FeatureQuery { TopFilter = CreateTopFilter(OrderByClause.Desc("id")) });
+
+        Assert.Contains("ORDER BY \"id\" DESC) AS rn", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"id\" DESC, \"id\" ASC", result.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildTopFeaturesQuery_WithoutPaging_EmitsWindowTiebreakerWithoutOuterOrderOrPagination()
+    {
+        var result = _builder.BuildTopFeaturesQuery(
+            TestLayerId,
+            new FeatureQuery { TopFilter = CreateTopFilter(OrderByClause.Desc("area")) });
+
+        Assert.Contains("ORDER BY \"area\" DESC, \"id\" ASC) AS rn", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ORDER BY ranked.rn", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("LIMIT", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("OFFSET", result.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildSelectQuery_WithOrderByNullOrdering_EmitsNullsFirstAndNullsLast()
+    {
+        ImmutableArray<OrderByClause> orderBy = [OrderByClause.Asc("area") with { NullOrdering = NullOrdering.NullsFirst }, OrderByClause.Desc("name") with { NullOrdering = NullOrdering.NullsLast }, OrderByClause.Asc("type")];
+        var result = _builder.BuildSelectQuery(TestLayerId, new FeatureQuery { OrderBy = orderBy });
+        Assert.Contains("ORDER BY \"area\" ASC NULLS FIRST, \"name\" DESC NULLS LAST, \"type\" ASC", result.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildStatisticsQuery_WithOrderByNullOrdering_EmitsNullsFirstAndNullsLast()
+    {
+        var stat = new StatisticDefinition { StatisticType = StatisticType.Sum, OnStatisticField = "area", OutStatisticFieldName = "total_area" };
+        var result = _builder.BuildStatisticsQuery(TestLayerId, new FeatureQuery { GroupByFields = ["type"], OutStatistics = [stat], OrderBy = [OrderByClause.Asc("total_area") with { NullOrdering = NullOrdering.NullsFirst }] });
+        Assert.Contains("ORDER BY \"total_area\" ASC NULLS FIRST", result.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildObjectIdsQuery_ExecutedWithExplicitNullOrdering_PlacesNullRowsAsRequested()
+    {
+        using var connection = new global::DuckDB.NET.Data.DuckDBConnection("Data Source=:memory:");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "CREATE TABLE parcels (id BIGINT, area DOUBLE); INSERT INTO parcels VALUES (1, 10.0), (2, NULL), (3, 5.0);";
+        command.ExecuteNonQuery();
+        (OrderByClause Order, long[] Expected)[] cases =
+        [
+            (OrderByClause.Asc("area") with { NullOrdering = NullOrdering.NullsFirst }, [2, 3, 1]),
+            (OrderByClause.Asc("area") with { NullOrdering = NullOrdering.NullsLast }, [3, 1, 2]),
+            (OrderByClause.Desc("area") with { NullOrdering = NullOrdering.NullsFirst }, [2, 1, 3]),
+            (OrderByClause.Desc("area") with { NullOrdering = NullOrdering.NullsLast }, [1, 3, 2]),
+        ];
+        foreach (var (order, expected) in cases)
+        {
+            command.CommandText = _builder.BuildObjectIdsQuery(TestLayerId, new FeatureQuery { OrderBy = [order, OrderByClause.Asc("id")] }).Sql;
+            using var reader = command.ExecuteReader();
+            var ids = new List<long>();
+            while (reader.Read())
+            {
+                ids.Add(reader.GetInt64(0));
+            }
+            Assert.Equal(expected, ids);
+        }
+    }
+
+    [Theory]
+    [InlineData("id = 1", "\"id\" = $1", 1)]
+    [InlineData("ID = 42", "\"id\" = $1", 42)]
+    [InlineData("id > 10", "\"id\" > $1", 10)]
+    [InlineData("id IS NULL", "\"id\" IS NULL", null)]
+    [InlineData("ID IS NOT NULL", "\"id\" IS NOT NULL", null)]
+    public void BuildSelectQuery_WhereReferencesObjectIdColumn_GeneratesExpectedPredicate(string where, string expectedSql, int? expectedParam)
+    {
+        var result = _builder.BuildSelectQuery(TestLayerId, new FeatureQuery { Where = where });
+        Assert.Contains(expectedSql, result.Sql, StringComparison.Ordinal);
+        Assert.Equal<object>(expectedParam is { } p ? [(decimal)p] : [], result.WhereParameters);
+    }
+
+    [Theory]
+    [InlineData("id")]
+    [InlineData("ID")]
+    public void BuildSelectQuery_TextSearchTargetingObjectIdColumn_CastsObjectIdColumnToVarchar(string field)
+    {
+        var search = new FeatureTextSearch([field], [[new FeatureSearchTerm("42", false)]]);
+        var result = _builder.BuildSelectQuery(TestLayerId, new FeatureQuery { TextSearch = search });
+        Assert.Contains("STRPOS(LOWER(CAST(\"id\" AS VARCHAR)), LOWER($1))", result.Sql, StringComparison.Ordinal);
+        Assert.Equal<object>(["42"], result.WhereParameters);
+    }
+
+    [Theory]
+    [InlineData("nonexistent")]
+    [InlineData("geom")]
+    public void BuildSelectQuery_TextSearchTargetingDisallowedField_ThrowsArgumentException(string field)
+    {
+        var search = new FeatureTextSearch([field], [[new FeatureSearchTerm("42", false)]]);
+        var ex = Assert.Throws<ArgumentException>(() => _builder.BuildSelectQuery(TestLayerId, new FeatureQuery { TextSearch = search }));
+        Assert.Contains("not declared on layer", ex.Message, StringComparison.Ordinal);
+    }
+
+    private static TopFilter CreateTopFilter(OrderByClause orderBy) => new()
+    {
+        GroupByFields = ImmutableArray.Create("type"),
+        TopCount = 2,
+        OrderByFields = ImmutableArray.Create(orderBy)
+    };
 }

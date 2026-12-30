@@ -63,6 +63,7 @@ public sealed partial class MetadataV2GraphIndex
             StorageBindingsByResourceMap = primary.Storage.ByResourceMap,
             StorageBindingsByStorageLayerId = primary.Storage.ByStorageLayerId.ToFrozenDictionary(),
             ResourcesByStorageLayerId = primary.Storage.ResourcesByStorageLayerId.ToFrozenDictionary(),
+            RastersByStorageLayerId = primary.Storage.RastersByStorageLayerId.ToFrozenDictionary(),
             ServicesById = primary.Services.ById.ToFrozenDictionary(StringComparer.Ordinal),
             ServicesByName = primary.Services.ByName.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase),
             PublicationsById = primary.Publications.ById.ToFrozenDictionary(StringComparer.Ordinal),
@@ -116,6 +117,7 @@ public sealed partial class MetadataV2GraphIndex
         var byResourceBuilders = new Dictionary<string, ImmutableArray<MetadataV2StorageBinding>.Builder>(StringComparer.Ordinal);
         var byStorageLayerId = new Dictionary<int, MetadataV2StorageBinding>();
         var resourcesByStorageLayerId = new Dictionary<int, MetadataV2Object>();
+        var rastersByStorageLayerId = new Dictionary<int, MetadataV2Object>();
 
         foreach (var binding in bindings)
         {
@@ -125,10 +127,24 @@ public sealed partial class MetadataV2GraphIndex
             if (binding.StorageLayerId.HasValue)
             {
                 var storageLayerId = binding.StorageLayerId.GetValueOrDefault();
-                byStorageLayerId.TryAdd(storageLayerId, binding);
-                if (resourcesById.TryGetValue(binding.ResourceId, out var resource))
+                var resource = resourcesById.GetValueOrDefault(binding.ResourceId);
+                var indexed = resourcesByStorageLayerId.GetValueOrDefault(storageLayerId);
+                if (indexed is null || (HoldsFeatures(resource) && !HoldsFeatures(indexed)))
                 {
-                    resourcesByStorageLayerId.TryAdd(storageLayerId, resource);
+                    if (resource is not null)
+                    {
+                        byStorageLayerId[storageLayerId] = binding;
+                        resourcesByStorageLayerId[storageLayerId] = resource;
+                    }
+                    else
+                    {
+                        byStorageLayerId.TryAdd(storageLayerId, binding);
+                    }
+                }
+
+                if (resource?.Type == MetadataV2ObjectType.RasterDataset)
+                {
+                    rastersByStorageLayerId.TryAdd(storageLayerId, resource);
                 }
             }
         }
@@ -139,8 +155,12 @@ public sealed partial class MetadataV2GraphIndex
             ByResourceMap = FreezeGroupedMap(byResourceBuilders, StringComparer.Ordinal),
             ByStorageLayerId = byStorageLayerId,
             ResourcesByStorageLayerId = resourcesByStorageLayerId,
+            RastersByStorageLayerId = rastersByStorageLayerId,
         };
     }
+
+    private static bool HoldsFeatures(MetadataV2Object? resource)
+        => resource?.Type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table;
 
     private static ServiceIndexes BuildServiceIndexes(IReadOnlyList<MetadataV2Service> services)
     {

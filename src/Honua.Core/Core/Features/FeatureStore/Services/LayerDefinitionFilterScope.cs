@@ -4,6 +4,8 @@
 using System.Collections.Immutable;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 
@@ -235,11 +237,36 @@ public static class LayerDefinitionFilterScope
         };
 
     private static MetadataV2Layer FindJobInputLayer(MetadataV2GraphSnapshot? snapshot, int storageLayerId, string layerId)
-        => snapshot?.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is { } resource
-            && snapshot.Index.PublicationsByResource[resource.Metadata.Id].FirstOrDefault(candidate =>
-                snapshot.IsRoutable(candidate) && string.Equals(candidate.Metadata.Id, layerId, StringComparison.Ordinal)) is { } layer
+        => snapshot is not null
+            && snapshot.Index.PublicationsById.TryGetValue(layerId, out var layer)
+            && snapshot.IsRoutable(layer)
+            && snapshot.ResolveResource(layer) is { Type: not MetadataV2ObjectType.RasterDataset } dataset
+            && snapshot.ResolveStorageLayerId(layer, dataset) == storageLayerId
                 ? layer
-                : throw new InvalidOperationException("The layer this job reads is no longer published.");
+                : throw new DagSourceSelectionException("The layer this job reads is no longer published.");
+
+    // The dataset a job reads under this storage layer number: that of the layer recorded for the job, otherwise the feature
+    // dataset with the number.
+    public static MetadataV2Object? ResolveJobInputDataset(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return RecordedJobInputLayer(snapshot, storageLayerId) is { } layer
+            ? snapshot.ResolveResource(layer)
+            : snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId);
+    }
+
+    // The storage layer number leads to one dataset only, and a recorded layer can belong to another one with the same number.
+    public static int? ResolveJobInputSrid(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+        => ResolveJobInputDataset(snapshot, storageLayerId) is { } dataset
+            && !ReferenceEquals(dataset, snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId))
+            && snapshot.Index.StorageBindingsByResource[dataset.Metadata.Id].FirstOrDefault(binding => binding.StorageLayerId == storageLayerId) is { } binding
+                ? FeatureStorageMapping.FromMetadata(dataset, binding).StorageSrid
+                : snapshot.ResolveStorageSrid(storageLayerId);
+
+    public static MetadataV2Layer? RecordedJobInputLayer(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+        => JobSecurityScope.Current?.InputLayerFor(storageLayerId) is { } layerId
+            ? FindJobInputLayer(snapshot, storageLayerId, layerId)
+            : null;
 
     public static IAsyncEnumerable<T> PushJobInputForStream<T>(
         MetadataV2GraphSnapshot? snapshot,
