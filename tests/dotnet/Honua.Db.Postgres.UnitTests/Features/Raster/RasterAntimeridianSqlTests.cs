@@ -16,7 +16,7 @@ public sealed class RasterAntimeridianSqlTests
         sql.Should().Contain("ST_Segmentize");
         sql.Should().Contain("ST_ShiftLongitude(g)");
         sql.Should().Contain("ST_WrapX(s, 180.0, -360.0)");
-        sql.Should().Contain("ST_CollectionExtract");
+        sql.Should().Contain("ST_ClipByBox2D");
     }
 
     [UnitTest]
