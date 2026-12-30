@@ -241,7 +241,7 @@ public static class GeoZarrMultiscaleResolver
     }
 
     private static ZarrArrayMetadata? SelectDefaultLevelArray(
-        IReadOnlyList<ZarrArrayMetadata> levelArrays,
+        List<ZarrArrayMetadata> levelArrays,
         string? primaryLogicalName,
         (string? XDim, string? YDim) axes)
     {
