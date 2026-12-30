@@ -6,33 +6,16 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Core.Configuration;
-using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.FeatureStore.Services;
-using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
-using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
-using Honua.Core.Features.Validation;
-using Honua.Infrastructure.Authentication;
-using Honua.Infrastructure.Caching;
-using Honua.Infrastructure.Events;
-using Honua.Infrastructure.Validation;
-using Honua.Protocols.OData;
-using Honua.Protocols.OData.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Protocols.OData.UnitTests.Services;
@@ -158,18 +141,7 @@ public sealed class ODataAtomicBatchHardeningTests
         var graph = (await provider.GetCurrentAsync()).Graph;
         var updatedResource = graph.Resources[0] with
         {
-            AttributeRules =
-            [
-                new MetadataV2AttributeRule
-                {
-                    Name = "no-closed-note-b",
-                    Type = MetadataV2AttributeRuleType.Constraint,
-                    ScriptExpression = "$feature.status != 'closed' || $feature.note != 'b'",
-                    ErrorMessage = "Closed features cannot carry note b.",
-                    TriggeringEvents = ["update"],
-                    IsEnabled = true,
-                },
-            ],
+            AttributeRules = [CreateNoClosedNoteBRule()],
         };
         provider.SetGraph(graph with
         {
@@ -179,11 +151,21 @@ public sealed class ODataAtomicBatchHardeningTests
         return (provider, updatedResource);
     }
 
+    private static MetadataV2AttributeRule CreateNoClosedNoteBRule() => new()
+    {
+        Name = "no-closed-note-b",
+        Type = MetadataV2AttributeRuleType.Constraint,
+        ScriptExpression = "$feature.status != 'closed' || $feature.note != 'b'",
+        ErrorMessage = "Closed features cannot carry note b.",
+        TriggeringEvents = ["update"],
+        IsEnabled = true,
+    };
+
     private static async Task<JsonElement[]> ExecuteAtomicBatchResponsesAsync(
         (IFeatureReader Reader, IFeatureWriter Writer, TestMetadataV2GraphProvider GraphProvider) deps,
         string batchJson)
     {
-        using var sp = BuildBatchServiceProvider(deps.Reader, deps.Writer, deps.GraphProvider);
+        using var sp = AuditFixODataBatch4Tests.BuildBatchServiceProvider((deps.Reader, deps.Writer), deps.GraphProvider);
         var ctx = new DefaultHttpContext
         {
             RequestServices = sp,
@@ -195,58 +177,13 @@ public sealed class ODataAtomicBatchHardeningTests
         ctx.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(batchJson));
         ctx.Response.Body = new MemoryStream();
 
-        var handler = CreateBatchHandler(deps.Reader, deps.Writer);
+        var handler = AuditFixODataBatch4Tests.CreateBatchHandler(deps.Reader, deps.Writer);
         var result = await handler.HandleBatchRequestAsync(ctx);
         await result.ExecuteAsync(ctx);
         ctx.Response.Body.Position = 0;
         using var doc = await JsonDocument.ParseAsync(ctx.Response.Body);
         return doc.RootElement.GetProperty("responses").EnumerateArray().Select(static element => element.Clone()).ToArray();
     }
-
-    private static ServiceProvider BuildBatchServiceProvider(
-        IFeatureReader reader,
-        IFeatureWriter writer,
-        TestMetadataV2GraphProvider graphProvider)
-    {
-        var postgisProvider = Substitute.For<IFeatureDataProvider>();
-        postgisProvider.ProviderName.Returns(DataProviderNames.Postgis);
-        postgisProvider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
-        postgisProvider.Reader.Returns(reader);
-        postgisProvider.Writer.Returns(writer);
-        var batchRouter = new FeatureProviderQueryRouter(
-            Substitute.For<ISecureConnectionRegistry>(),
-            new FeatureDataProviderRegistry([postgisProvider]));
-
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddValidationServices();
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
-        services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
-        services.AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator());
-        services.AddSingleton(new ODataFeatureProviderResolver(reader, writer, batchRouter));
-        services.AddSingleton(Options.Create(new ODataOptions()));
-        services.AddSingleton(Options.Create(new RbacOptions()));
-        services.AddSingleton(Options.Create(new LimitsOptions()));
-        return services.BuildServiceProvider();
-    }
-
-    private static ODataBatchOperationHandler CreateBatchHandler(IFeatureReader reader, IFeatureWriter writer) =>
-        new(
-            new ODataBatchDependencies(
-                reader,
-                writer,
-                Substitute.For<IGeometryService>(),
-                new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
-                Substitute.For<ICrsRegistry>(),
-                new EditLimits(),
-                new ODataValidationService(
-                    new CommonQueryValidator(Options.Create(new LimitsOptions())),
-                    Options.Create(new ODataOptions())),
-                new ETagService(),
-                new ODataEditParameterAdapter(NullLogger<ODataEditParameterAdapter>.Instance),
-                new EditProcessor(NullLogger<EditProcessor>.Instance),
-                new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>())),
-            NullLogger<ODataBatchOperationHandler>.Instance);
 
     private sealed class RecordingFeatureWriter : IFeatureWriter
     {
