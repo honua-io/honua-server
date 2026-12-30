@@ -88,15 +88,7 @@ public static partial class FeatureAttributeValidator
         }
         if (field.Type == MetadataV2FieldType.Decimal && value is string exactText)
         {
-            var numericDecimal = ExactAttributeValues.ParseDecimal(exactText);
-            if (ReadDecimalBound(domain.Range[0]) is not { } decimalMin ||
-                ReadDecimalBound(domain.Range[1]) is not { } decimalMax)
-            {
-                return $"Field '{field.Name}' has unsupported decimal range bounds.";
-            }
-            return numericDecimal < decimalMin || numericDecimal > decimalMax
-                ? $"Field '{field.Name}' value is outside the allowed range."
-                : null;
+            return ValidateDecimalRange(field, exactText, domain.Range);
         }
         var numeric = IsTemporalRangeField(field.Type)
             ? ReadTemporalRangeValue(field.Type, value)
@@ -120,6 +112,19 @@ public static partial class FeatureAttributeValidator
                    $"[{FormatRangeBound(field.Type, min)}, {FormatRangeBound(field.Type, max)}].";
         }
         return null;
+    }
+
+    private static string? ValidateDecimalRange(MetadataV2Field field, string exactText, IReadOnlyList<JsonElement> range)
+    {
+        var numericDecimal = ExactAttributeValues.ParseDecimal(exactText);
+        if (ReadDecimalBound(range[0]) is not { } decimalMin ||
+            ReadDecimalBound(range[1]) is not { } decimalMax)
+        {
+            return $"Field '{field.Name}' has unsupported decimal range bounds.";
+        }
+        return numericDecimal < decimalMin || numericDecimal > decimalMax
+            ? $"Field '{field.Name}' value is outside the allowed range."
+            : null;
     }
 
     private static bool IsTemporalRangeField(MetadataV2FieldType fieldType)
