@@ -147,7 +147,7 @@ internal sealed partial class HttpImageryInferenceClient
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw CreateRequestCancellationFailure(endpoint.Host, permitToken, timeout);
+            throw CreateRequestCancellationFailure(endpoint.Host, timeout, permitToken);
         }
         catch (HttpRequestException ex)
         {
@@ -188,7 +188,7 @@ internal sealed partial class HttpImageryInferenceClient
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw CreateBodyReadCancellationFailure(endpoint.Host, permitToken, timeout);
+                throw CreateBodyReadCancellationFailure(endpoint.Host, timeout, permitToken);
             }
             catch (HttpRequestException ex)
             {
@@ -373,7 +373,7 @@ internal sealed partial class HttpImageryInferenceClient
     }
 
     private ImageryInferenceException CreateRequestCancellationFailure(
-        string host, CancellationToken permitToken, TimeSpan timeout)
+        string host, TimeSpan timeout, CancellationToken permitToken)
     {
         if (permitToken.IsCancellationRequested)
         {
@@ -387,7 +387,7 @@ internal sealed partial class HttpImageryInferenceClient
     }
 
     private ImageryInferenceException CreateBodyReadCancellationFailure(
-        string host, CancellationToken permitToken, TimeSpan timeout)
+        string host, TimeSpan timeout, CancellationToken permitToken)
     {
         if (permitToken.IsCancellationRequested)
         {
