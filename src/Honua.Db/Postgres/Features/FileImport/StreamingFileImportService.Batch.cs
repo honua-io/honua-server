@@ -6,8 +6,6 @@ using Honua.Core.Features.Infrastructure.Crs;
 using System.Diagnostics;
 using System.Text.Json;
 using NetTopologySuite.Features;
-using NetTopologySuite.Geometries.Utilities;
-using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 using Npgsql;
 using NpgsqlTypes;
 using Honua.Core.Configuration;
@@ -107,8 +105,14 @@ internal sealed partial class StreamingFileImportService
         var tallyBefore = batch.RepairTally.Copy();
         // Lazy caches failures as well as WKB: SQL fast-path rollback must not repeat repair,
         // cutter mutations or tally increments when retrying the same bounded batch row.
+        var geometryGate = new WkbGateContext
+        {
+            WkbWriter = batch.WkbWriter,
+            RepairTally = batch.RepairTally,
+            TargetSrid = batch.TargetSrid
+        };
         var geometryResults = batch.Features.Select(feature => new Lazy<WkbGateResult>(
-            () => CreateWkb(feature, batch.WkbWriter, batch.RepairTally, batch.TargetSrid))).ToArray();
+            () => CreateWkb(feature, geometryGate))).ToArray();
         var writeBatch = new ImportBatchWriteRequest
         {
             Transaction = transaction,
@@ -471,209 +475,6 @@ internal sealed partial class StreamingFileImportService
         return JsonSerializer.Serialize(properties, ImportJsonContext.Default.DictionaryStringObject);
     }
 
-    private WkbGateResult CreateWkb(
-        IFeature feature,
-        GeometryWkbWriter wkbWriter,
-        GeometryRepairTally repairTally,
-        int targetSrid)
-    {
-        if (feature.Geometry == null)
-        {
-            return new WkbGateResult(null, null);
-        }
-
-        var geometry = feature.Geometry;
-        GateIssue? repairIssue = null;
-
-        // Hard memory guard: reject oversized geometries on vertex/ring count BEFORE
-        // materializing coordinate arrays or writing WKB. A single island-scale multipolygon can
-        // carry millions of vertices; copying its coordinates and serializing its WKB can allocate
-        // hundreds of MB and OOM-crash a memory-constrained serverless host. This guard runs
-        // regardless of the optional ValidateGeometry pass so the ceiling always holds, and surfaces
-        // a clear, machine-readable error (413-style) rather than crashing.
-        var sizeResult = ImportGeometrySizeGuard.Check(geometry, _limits.MaxVertices, _limits.MaxRings);
-        if (!sizeResult.IsWithinLimits)
-        {
-            return SkipTooLarge(repairTally, sizeResult.Message ?? "Geometry exceeds import size limit.");
-        }
-
-        // Mixed vertex dimensions would store NaN elevations, so they are refused even when the
-        // optional validation pass is off.
-        var validationError = VertexDimensions.MixesZ(geometry) ? VertexDimensions.MixedZMessage
-            : _limits.ValidateGeometry ? ValidateGeometry(geometry)
-            : null;
-        if (validationError != null)
-        {
-            if (_limits.SkipInvalidGeometry)
-            {
-                return WkbGateResult.Skip(repairTally, GateIssue.Rejected(ImportRowCategories.InvalidGeometry, validationError));
-            }
-
-            throw new InvalidOperationException($"Geometry validation failed: {validationError}");
-        }
-
-        // Shared topology validity gate (Accept/Strict/Repair). Repair uses the NetTopologySuite
-        // GeometryFixer, the managed form of the structure rule every bulk door applies (PostGIS
-        // ST_MakeValid with method=structure for migrations and managed copies): each ring is fixed
-        // on its own and holes are cut from the area they lie in, so no area is gained. Edits are
-        // never repaired; they are refused. Fixing here prevents a self-intersecting polygon from
-        // being stored to later blow up overlay queries with a GEOS TopologyException.
-        //
-        // Only areal geometry (Polygon/MultiPolygon and nested collections) can be topologically
-        // invalid, so points/lines skip both the coordinate walk and the expensive IsValid
-        // topology-graph build. Finiteness is required before IsValid: the earlier ValidateGeometry
-        // pass already guarantees it when enabled, otherwise walk the coordinates once here. NaN/
-        // Infinity ordinates cannot be validated or repaired meaningfully and are left to PostGIS.
-        if (_limits.GeometryValidityMode != ValidationMode.Accept
-            && geometry.OgcGeometryType is NetTopologySuite.Geometries.OgcGeometryType.Polygon
-                or NetTopologySuite.Geometries.OgcGeometryType.MultiPolygon
-                or NetTopologySuite.Geometries.OgcGeometryType.GeometryCollection)
-        {
-            var coordinatesFinite = _limits.ValidateGeometry || ValidateCoordinates(geometry);
-            if (coordinatesFinite && !geometry.IsValid)
-            {
-                if (_limits.GeometryValidityMode == ValidationMode.Strict)
-                {
-                    if (_limits.SkipInvalidGeometry)
-                    {
-                        ImportLog.GeometryInvalidSkipped(_logger);
-                        return WkbGateResult.Skip(repairTally, GateIssue.Rejected(
-                            ImportRowCategories.InvalidGeometry, GateReasons.InvalidTopology));
-                    }
-
-                    throw new InvalidOperationException(
-                        "Geometry validation failed: geometry topology is invalid (self-intersection, ring orientation, or hole placement).");
-                }
-
-                // ValidationMode.Repair
-                if (ImportGeometryRepair.LimitReason(geometry) is { } tooComplex)
-                {
-                    return SkipTooLarge(repairTally, tooComplex);
-                }
-
-                NtsGeometry? repaired;
-                try
-                {
-                    repaired = GeometryFixer.Fix(geometry);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    if (_limits.SkipInvalidGeometry)
-                    {
-                        ImportLog.GeometryRepairFailedSkipped(_logger, ex);
-                        return WkbGateResult.Skip(repairTally, Unrepairable);
-                    }
-
-                    throw new InvalidOperationException("Geometry repair failed.", ex);
-                }
-
-                if (repaired == null || repaired.IsEmpty)
-                {
-                    if (_limits.SkipInvalidGeometry)
-                    {
-                        ImportLog.GeometryRepairEmptySkipped(_logger);
-                        return WkbGateResult.Skip(repairTally, Unrepairable);
-                    }
-
-                    throw new InvalidOperationException("Geometry repair produced an empty geometry.");
-                }
-
-                // Re-validate the repaired geometry: for pathological input GeometryFixer can return
-                // a result that is still invalid. Treat that like the Strict/skip branch rather than
-                // counting it as a successful repair and storing a still-broken geometry.
-                if (!repaired.IsValid)
-                {
-                    if (_limits.SkipInvalidGeometry)
-                    {
-                        ImportLog.GeometryInvalidSkipped(_logger);
-                        return WkbGateResult.Skip(repairTally, Unrepairable);
-                    }
-
-                    throw new InvalidOperationException(
-                        "Geometry repair did not produce a valid geometry.");
-                }
-
-                repaired.SRID = geometry.SRID;
-
-                // Make-valid can add vertices and rings, so the size guard runs again before the repair counts.
-                if (OverSizeLimit(repaired, repairTally, "Repaired") is { } repairedTooLarge)
-                {
-                    return repairedTooLarge;
-                }
-
-                geometry = repaired;
-                repairTally.Repaired++;
-                repairIssue = GateIssue.Repaired;
-            }
-        }
-
-        if (FitToTargetRange(geometry, repairTally, ImportTargetRange.For(feature, targetSrid)) is not { } inRange)
-        {
-            return new WkbGateResult(null, OutsideTargetRange);
-        }
-
-        // Fitting can split a shape at the antimeridian and add clipping vertices, so the size guard runs again.
-        if (!ReferenceEquals(inRange, geometry) && OverSizeLimit(inRange, repairTally, "Fitted") is { } fittedTooLarge)
-        {
-            return fittedTooLarge;
-        }
-
-        geometry = inRange;
-        var sourceGeometry = feature as IImportGeometrySource;
-        var stored = geometry;
-        if (sourceGeometry?.HasPlanarEdges != true)
-        {
-            try
-            {
-                stored = AntimeridianCutter.CutStoredGeometry(geometry, targetSrid);
-            }
-            catch (NetTopologySuite.Geometries.TopologyException)
-            {
-                stored = geometry;
-            }
-        }
-        if (!ReferenceEquals(stored, geometry))
-        {
-            // A Web Mercator ring cut into the geographic target carries that target SRID,
-            // so the insert does not ST_Transform the already-cut ordinates a second time.
-            feature.Geometry = stored;
-            geometry = stored;
-            if (OverSizeLimit(geometry, repairTally, "Cut") is { } cutTooLarge)
-            {
-                return cutTooLarge;
-            }
-        }
-
-        var writer = SelectWkbWriter(geometry, wkbWriter, sourceGeometry);
-        var wkb = writer.Write(geometry);
-
-        if (wkb.Length > _limits.MaxWkbSize)
-        {
-            // The serialized WKB exceeded the per-geometry byte ceiling. This is also enforced
-            // independently of ValidateGeometry so a degenerate geometry (few vertices, huge
-            // serialized size) cannot blow the memory budget.
-            if (_limits.SkipInvalidGeometry)
-            {
-                ImportLog.GeometryTooLargeSkipped(
-                    _logger,
-                    $"Geometry WKB size ({wkb.Length:N0} bytes) exceeds maximum allowed ({_limits.MaxWkbSize:N0} bytes).");
-                return WkbGateResult.Skip(repairTally, TooLarge(null));
-            }
-
-            throw new ImportGeometryTooLargeException(
-                $"Geometry WKB size ({wkb.Length:N0} bytes) exceeds maximum allowed ({_limits.MaxWkbSize:N0} bytes). "
-                + "Explode multipart features or simplify the geometry before importing.");
-        }
-
-        if (feature is RepairedSourceGeometryFeature)
-        {
-            repairTally.Repaired++;
-            repairIssue = GateIssue.Repaired;
-        }
-
-        return new WkbGateResult(wkb, repairIssue);
-    }
-
     // A skip when a geometry derived from the source breaks the vertex or ring limit and rows may be skipped; throws otherwise.
     private WkbGateResult? OverSizeLimit(
         NetTopologySuite.Geometries.Geometry geometry,
@@ -706,9 +507,15 @@ internal sealed partial class StreamingFileImportService
         GeometryRepairTally repairTally,
         ImportTargetRange targetRange)
     {
-        if (repairTally.FitToTargetRange(geometry, targetRange) is { } inRange)
+        var fitted = targetRange.Fit(geometry);
+        if (ReferenceEquals(fitted, geometry))
         {
-            return inRange;
+            return geometry;
+        }
+
+        if (!fitted.IsEmpty)
+        {
+            return fitted;
         }
 
         if (!_limits.SkipInvalidGeometry)
@@ -745,6 +552,8 @@ internal sealed partial class StreamingFileImportService
 
     private readonly record struct WkbGateResult(byte[]? Wkb, GateIssue? Issue)
     {
+        public bool SplitAtAntimeridian { get; init; }
+
         public bool Skipped => Issue?.Action == ImportRowActions.Rejected;
 
         public static WkbGateResult Skip(GeometryRepairTally repairTally, GateIssue issue)

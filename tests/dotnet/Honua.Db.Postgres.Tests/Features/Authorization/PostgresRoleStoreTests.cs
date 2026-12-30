@@ -14,7 +14,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.Authorization;
 
 [Collection("Database")]
-public sealed class PostgresRoleStoreTests(PostgresFixture fixture)
+public sealed partial class PostgresRoleStoreTests(PostgresFixture fixture)
 {
     private static readonly Guid AdminRoleId = Guid.Parse("00000000-0000-0000-0000-000000000001");
     private static readonly Guid ViewerRoleId = Guid.Parse("00000000-0000-0000-0000-000000000002");

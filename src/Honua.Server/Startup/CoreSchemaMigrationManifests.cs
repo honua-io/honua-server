@@ -13,6 +13,9 @@ internal static class CoreSchemaMigrationManifests
     private static readonly HonuaResidentTableBinding[] ResidentTableBindings =
     [
         new HonuaResidentTableBinding(
+            "Honua.Server.Migrations.107_AddRbacRoleTombstones.sql",
+            "rbac_roles"),
+        new HonuaResidentTableBinding(
             "Honua.Server.Migrations.157_FeatureChangeRealtimeStream.sql",
             "feature_changes",
             "feature_change_outbox"),
