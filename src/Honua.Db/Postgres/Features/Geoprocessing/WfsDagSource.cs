@@ -126,7 +126,7 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
             query.Add($"CQL_FILTER={Uri.EscapeDataString(request.Where)}");
         }
 
-        builder.Query = string.Join("&", query);
+        builder.Query = GeoJsonPageReader.MergeQueryParameters(builder.Query, query);
         return builder.Uri;
     }
 

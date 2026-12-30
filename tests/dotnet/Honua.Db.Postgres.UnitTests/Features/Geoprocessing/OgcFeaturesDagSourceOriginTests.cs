@@ -77,6 +77,29 @@ public sealed class OgcFeaturesDagSourceOriginTests
         handler.Requests.Should().BeEmpty();
     }
 
+    [UnitTest]
+    public async Task ServiceUrlWithQueryParameters_PreservesPathAndExistingQueryParameters()
+    {
+        using var handler = new RecordingHandler(EmptyPage);
+        using var client = new HttpClient(handler, disposeHandler: false);
+        var reader = new OgcFeaturesDagSource(client, NullLogger<OgcFeaturesDagSource>.Instance);
+
+        await foreach (var _ in reader.ReadAsync(new DagSourceRequest
+        {
+            ServiceUrl = "https://maps.example.com/ogc?map=parcels.map&api_key=abc%2B1",
+            CollectionId = "parcels",
+            PageSize = 50,
+        }))
+        {
+        }
+
+        var requestUri = new Uri(handler.Requests.Should().ContainSingle().Subject.Uri);
+        requestUri.AbsolutePath.Should().Be("/ogc/collections/parcels/items");
+        requestUri.Query.Should().Contain("map=parcels.map")
+            .And.Contain("api_key=abc%2B1")
+            .And.Contain("limit=50");
+    }
+
     private const string EmptyPage = """{"type":"FeatureCollection","features":[]}""";
 
     private static string PageLinkingTo(string href) => $$$"""

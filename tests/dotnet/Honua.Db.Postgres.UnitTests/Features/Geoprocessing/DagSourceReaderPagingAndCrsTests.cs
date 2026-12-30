@@ -36,6 +36,31 @@ public sealed class DagSourceReaderPagingAndCrsTests
     }
 
     [UnitTest]
+    public async Task Wfs_PreservesExistingServiceUrlQueryParameters()
+    {
+        var page = """{"type":"FeatureCollection","features":[]}""";
+        var capturedUrls = new List<string>();
+        var reader = new WfsDagSource(
+            new HttpClient(new StaticJsonHandler(page, capturedUrls)),
+            NullLogger<WfsDagSource>.Instance);
+
+        var features = await CollectAsync(reader.ReadAsync(new DagSourceRequest
+        {
+            ServiceUrl = "https://example.com/wfs?map=parcels.map&api_key=abc%2B1",
+            CollectionId = "topp:states",
+            PageSize = 10,
+        }));
+
+        features.Should().BeEmpty();
+        var requestUri = new Uri(capturedUrls.Should().ContainSingle().Subject);
+        requestUri.AbsolutePath.Should().Be("/wfs");
+        requestUri.Query.Should().Contain("map=parcels.map")
+            .And.Contain("api_key=abc%2B1")
+            .And.Contain("service=WFS")
+            .And.Contain("typeNames=topp%3Astates");
+    }
+
+    [UnitTest]
     public async Task Wfs_ThrowsWhenMaxPagesReached()
     {
         var page1 = """

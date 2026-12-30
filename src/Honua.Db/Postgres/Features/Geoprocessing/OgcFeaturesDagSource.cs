@@ -110,9 +110,9 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
 
     private static Uri BuildItemsUri(DagSourceRequest request)
     {
-        var trimmed = request.ServiceUrl!.TrimEnd('/');
-        var itemsUrl = $"{trimmed}/collections/{Uri.EscapeDataString(request.CollectionId!)}/items";
-        var builder = new UriBuilder(itemsUrl);
+        var builder = new UriBuilder(request.ServiceUrl!);
+        var basePath = builder.Path.TrimEnd('/');
+        builder.Path = $"{basePath}/collections/{Uri.EscapeDataString(request.CollectionId!)}/items";
 
         var query = new List<string>
         {
@@ -137,7 +137,7 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
             query.Add($"datetime={Uri.EscapeDataString(request.Since)}/..");
         }
 
-        builder.Query = string.Join("&", query);
+        builder.Query = GeoJsonPageReader.MergeQueryParameters(builder.Query, query);
         return builder.Uri;
     }
 
