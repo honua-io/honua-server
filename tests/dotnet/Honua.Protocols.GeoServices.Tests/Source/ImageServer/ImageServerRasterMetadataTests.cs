@@ -159,8 +159,19 @@ public class ImageServerRasterMetadataTests : IClassFixture<ImageServerRasterMet
         var infos = json.RootElement.GetProperty("rasterFunctionInfos");
         infos.GetArrayLength().Should().BeGreaterThan(0);
         var names = infos.EnumerateArray().Select(e => e.GetProperty("name").GetString()).ToArray();
-        names.Should().Contain("Stretch");
-        names.Should().Contain("Clip");
+        names.Should().Contain(
+        [
+            "None",
+            "Identity",
+            "Stretch",
+            "Colormap",
+            "Clip",
+            "ExtractBand",
+            "BandArithmetic",
+            "Hillshade",
+            "Slope",
+            "Aspect",
+        ]);
 
         using var rasterFunctionInfosContent = new FormUrlEncodedContent(new[] { new KeyValuePair<string, string>("f", "json") });
         var postResponse = await _fixture.Client.PostAsync(

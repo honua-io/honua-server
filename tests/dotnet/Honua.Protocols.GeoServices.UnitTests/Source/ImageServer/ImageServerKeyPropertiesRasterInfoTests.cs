@@ -414,6 +414,17 @@ public sealed class ImageServerKeyPropertiesRasterInfoTests
         first.Should().NotBe(all).And.NotBe(third);
     }
 
+    [UnitTheory]
+    [InlineData("1BB", "U1")]
+    [InlineData("2BUI", "U2")]
+    [InlineData("4BUI", "U4")]
+    public void BuildResponse_SubBytePixelTypes_MapToCanonicalPixelType(string storedPixelType, string expectedPixelType)
+    {
+        var response = ImageServerKeyPropertiesHandler.BuildResponse(Raster with { PixelType = storedPixelType });
+
+        response.DataType.Should().Be(expectedPixelType);
+    }
+
     private static XElement ExtractBandOperation(string values)
         => XElement.Parse($"""
             <GetKeyPropertiesX xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">

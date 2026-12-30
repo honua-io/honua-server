@@ -859,4 +859,18 @@ public sealed class ImageServerRenderingRuleMappingTests
         mapping.Supported.Should().BeFalse();
         mapping.IsNotImplemented.Should().BeTrue();
     }
+
+    [UnitTheory]
+    [InlineData("""{"rasterFunction":"Colormap","rasterFunctionArguments":{"Colormap":[[10,"red",200,100]]}}""")]
+    [InlineData("""{"rasterFunction":"Colormap","rasterFunctionArguments":{"Colormap":[[10,null,200,100]]}}""")]
+    [InlineData("""{"rasterFunction":"Colormap","rasterFunctionArguments":{"Colormap":[[10,true,200,100]]}}""")]
+    [InlineData("""{"rasterFunction":"Colormap","rasterFunctionArguments":{"Colormap":[[10,{},200,100]]}}""")]
+    [InlineData("""{"rasterFunction":"Colormap","rasterFunctionArguments":{"Colormap":[[10,100,200,100,"opaque"]]}}""")]
+    public void MapRenderingRule_ColormapWithNonNumericChannel_IsInvalid(string renderingRule)
+    {
+        var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(Parse(renderingRule));
+
+        mapping.Supported.Should().BeFalse();
+        mapping.IsNotImplemented.Should().BeFalse();
+    }
 }
