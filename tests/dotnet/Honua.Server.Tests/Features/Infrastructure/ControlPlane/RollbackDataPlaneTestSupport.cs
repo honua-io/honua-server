@@ -33,21 +33,49 @@ internal sealed class ConfigurableRollbackDataPlaneProbe : IRollbackDataPlanePro
 {
     public bool ReadinessProven { get; set; } = true;
 
+    public string? ReadinessDetail { get; set; }
+
+    public Exception? ReadinessException { get; set; }
+
     public RollbackFunctionalQueryVerdict FunctionalQuery { get; set; } =
         RollbackFunctionalQueryVerdict.MatchedPriorMarker;
+
+    public string? FunctionalQueryDetail { get; set; }
+
+    public Exception? FunctionalQueryException { get; set; }
 
     public int QueryCalls { get; private set; }
 
     public Task<RollbackReadinessProbeResult> ProbeReadinessAsync(
         RollbackReadinessProbeRequest request,
         CancellationToken cancellationToken = default)
-        => Task.FromResult(new RollbackReadinessProbeResult { Proven = ReadinessProven });
+    {
+        if (ReadinessException is not null)
+        {
+            throw ReadinessException;
+        }
+
+        return Task.FromResult(new RollbackReadinessProbeResult
+        {
+            Proven = ReadinessProven,
+            Detail = ReadinessDetail
+        });
+    }
 
     public Task<RollbackFunctionalProbeResult> ProbeFunctionalQueryAsync(
         RollbackFunctionalProbeRequest request,
         CancellationToken cancellationToken = default)
     {
         QueryCalls++;
-        return Task.FromResult(new RollbackFunctionalProbeResult { Verdict = FunctionalQuery });
+        if (FunctionalQueryException is not null)
+        {
+            throw FunctionalQueryException;
+        }
+
+        return Task.FromResult(new RollbackFunctionalProbeResult
+        {
+            Verdict = FunctionalQuery,
+            Detail = FunctionalQueryDetail
+        });
     }
 }
