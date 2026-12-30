@@ -46,15 +46,11 @@ internal sealed partial class ODataBatchHandler
 
     private static Feature MergeCumulativeUpdate(Feature priorUpdate, Feature overlay)
     {
-        var attributes = MergeAttributeDictionaries(priorUpdate.Attributes, overlay.Attributes);
-        var removals = MergeExplicitAttributeRemovals(priorUpdate.ExplicitAttributeRemovals, overlay);
-        var preservedNames = MergeStringSets(priorUpdate.PreservedAttributeNames, overlay.PreservedAttributeNames);
         return overlay with
         {
-            Attributes = attributes,
+            Attributes = MergeAttributeDictionaries(priorUpdate.Attributes, overlay.Attributes),
             PreserveOmittedMaskedAttributes = priorUpdate.PreserveOmittedMaskedAttributes && overlay.PreserveOmittedMaskedAttributes,
-            ExplicitAttributeRemovals = removals,
-            PreservedAttributeNames = preservedNames,
+            PreservedAttributeNames = priorUpdate.PreservedAttributeNames,
         };
     }
 
@@ -74,32 +70,5 @@ internal sealed partial class ODataBatchHandler
         }
 
         return merged.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase);
-    }
-
-    private static ImmutableArray<string> MergeExplicitAttributeRemovals(
-        ImmutableArray<string> priorRemovals,
-        Feature overlay)
-    {
-        var retainedPrior = priorRemovals.IsDefaultOrEmpty
-            ? []
-            : priorRemovals.Where(name => !overlay.Attributes.ContainsKey(name)).ToImmutableArray();
-        return MergeStringSets(retainedPrior, overlay.ExplicitAttributeRemovals);
-    }
-
-    private static ImmutableArray<string> MergeStringSets(
-        ImmutableArray<string> first,
-        ImmutableArray<string> second)
-    {
-        if (first.IsDefaultOrEmpty)
-        {
-            return second;
-        }
-
-        if (second.IsDefaultOrEmpty)
-        {
-            return first;
-        }
-
-        return first.Concat(second).Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray();
     }
 }

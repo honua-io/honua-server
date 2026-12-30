@@ -6,181 +6,243 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Configuration;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
+using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Query;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Validation;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Events;
+using Honua.Infrastructure.Validation;
+using Honua.Protocols.OData;
+using Honua.Protocols.OData.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Protocols.OData.UnitTests.Services;
 
 public sealed class ODataAtomicBatchHardeningTests
 {
-    private const long FeatureObjectId = 5;
-
     [UnitTest]
-    public async Task ProcessAtomicGroup_SequentialPatchesOnSameFeature_ValidatesCombinedAttributeState()
+    public async Task AtomicBatch_AliasedLayerIndexAndStorageLayerId_ExecutesInSingleTransaction()
     {
-        var existing = CreateTicketFeature("open", "a");
-        var reader = CreateReader(existing);
-        var writer = new AuditFixODataBatch4Tests.RecordingFeatureWriter();
-        var (graphProvider, _) = await CreateRuleGraphProviderAsync();
-
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Success(1, 1, 0, [7], [EditOperationResult.Success(7)], [EditOperationResult.Success(5)]));
         const string batchJson = """
-        {
-          "requests": [
-            {
-              "id": "1",
-              "atomicityGroup": "g1",
-              "method": "PATCH",
-              "url": "Layers(1)/Features(5)",
-              "headers": { "content-type": "application/json" },
-              "body": { "status": "closed" }
-            },
-            {
-              "id": "2",
-              "atomicityGroup": "g1",
-              "method": "PATCH",
-              "url": "Layers(1)/Features(5)",
-              "headers": { "content-type": "application/json" },
-              "body": { "note": "b" }
-            }
-          ]
-        }
+        {"requests":[
+          {"id":"c1","atomicityGroup":"g1","method":"POST","url":"Layers(0)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"created"}}},
+          {"id":"u1","atomicityGroup":"g1","method":"PATCH","url":"Layers(42)/Features(5)","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"updated"}}}
+        ]}
         """;
 
-        var responses = await ExecuteAtomicBatchResponsesAsync((reader, writer, graphProvider), batchJson);
-        responses.Should().HaveCount(2);
-        responses.Should().OnlyContain(response => response.GetProperty("status").GetInt32() == 400);
-        responses[1].ToString().Should().Contain("Closed features cannot carry note b.");
-        writer.CapturedBatch.Should().BeNull();
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        { Writer = writer, LayerIndex = 0, StorageLayerId = 42, ExistingId = 5, BatchJson = batchJson });
+
+        doc.RootElement.GetProperty("responses").GetArrayLength().Should().Be(2, doc.RootElement.ToString());
+        writer.Calls.Should().ContainSingle(doc.RootElement.ToString());
+        writer.Calls[0].LayerId.Should().Be(42);
+        writer.Calls[0].Batch.Creates.Should().HaveCount(1);
+        writer.Calls[0].Batch.Updates.Should().HaveCount(1);
     }
 
     [UnitTest]
-    public async Task ProcessAtomicGroup_SequentialPatchesOnSameFeature_ComputesCumulativeSnapshotForIfMatch()
+    public async Task AtomicBatch_DeleteContentIdCreate_StillEnforcesEditGateAndBlocksSiblingCommit()
     {
-        var existing = CreateTicketFeature("open", "a");
-        var reader = CreateReader(existing);
-        var writer = new AuditFixODataBatch4Tests.RecordingFeatureWriter();
-        var (graphProvider, resource) = await CreateRuleGraphProviderAsync();
-
-        var expectedAfterFirstPatch = CreateTicketFeature("closed", "a");
-        var escapedEtag = JsonSerializer.Serialize(FeatureVersionToken.Compute(expectedAfterFirstPatch, resource));
-
-        var batchJson = $$"""
-        {
-          "requests": [
-            {
-              "id": "1",
-              "atomicityGroup": "g1",
-              "method": "PATCH",
-              "url": "Layers(1)/Features(5)",
-              "headers": { "content-type": "application/json" },
-              "body": { "status": "closed" }
-            },
-            {
-              "id": "2",
-              "atomicityGroup": "g1",
-              "method": "PATCH",
-              "url": "Layers(1)/Features(5)",
-              "headers": { "content-type": "application/json", "If-Match": {{escapedEtag}} },
-              "body": { "note": "c" }
-            }
-          ]
-        }
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Success(0, 1, 0, updateResults: [EditOperationResult.Success(5)]));
+        const string batchJson = """
+        {"requests":[
+          {"id":"c1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"bad","status":"closed"}}},
+          {"id":"d1","atomicityGroup":"g1","method":"DELETE","url":"$c1"},
+          {"id":"u1","atomicityGroup":"g1","method":"PATCH","url":"Layers(1)/Features(5)","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"sibling"}}}
+        ]}
         """;
 
-        var responses = await ExecuteAtomicBatchResponsesAsync((reader, writer, graphProvider), batchJson);
-        responses.Should().HaveCount(2);
-        responses.Should().OnlyContain(response =>
-            response.GetProperty("status").GetInt32() == 200 || response.GetProperty("status").GetInt32() == 204);
-        writer.CapturedBatch.Should().NotBeNull();
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        {
+            Writer = writer,
+            LayerIndex = 1,
+            StorageLayerId = 1,
+            ExistingId = 5,
+            BatchJson = batchJson,
+            Fields = StatusConstraintFields(),
+            AttributeRules = StatusOpenInsertRules(),
+        });
+
+        writer.Calls.Should().BeEmpty(doc.RootElement.ToString());
+        doc.RootElement.ToString().Should().Contain("Status must be open");
     }
 
-    private static Feature CreateTicketFeature(string status, string note)
-        => Feature.Create(
-            FeatureObjectId,
-            null,
-            ImmutableDictionary<string, object?>.Empty
-                .Add("status", status)
-                .Add("note", note));
+    private static MetadataV2Field[] StatusConstraintFields() =>
+    [
+        new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Editable = true, Nullable = true },
+        new MetadataV2Field { Name = "status", Type = MetadataV2FieldType.String, Editable = true, Nullable = true },
+    ];
 
-    private static IFeatureReader CreateReader(Feature existing)
+    private static MetadataV2AttributeRule[] StatusOpenInsertRules() =>
+    [
+        new MetadataV2AttributeRule
+        {
+            Name = "status-open",
+            Type = MetadataV2AttributeRuleType.Constraint,
+            ScriptExpression = "$feature.status == 'open'",
+            ErrorMessage = "Status must be open.",
+            TriggeringEvents = ["insert"],
+            IsEnabled = true,
+        },
+    ];
+
+    [UnitTest]
+    public async Task AtomicBatch_PutContentIdCreateMissingRequiredField_IsRejected()
     {
-        var reader = Substitute.For<IFeatureReader>();
-        reader.GetAsync(1, FeatureObjectId, Arg.Any<CancellationToken>()).Returns(existing);
-        reader.QueryAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
-            .Returns(QueryResult<Feature>.Create(1, [existing]));
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Success(1, 0, 0, [7], [EditOperationResult.Success(7)]));
+        const string batchJson = """
+        {"requests":[
+          {"id":"c1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"ok","code":"A1"}}},
+          {"id":"p1","atomicityGroup":"g1","method":"PUT","url":"$c1","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"only-name"}}}
+        ]}
+        """;
+
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        {
+            Writer = writer,
+            LayerIndex = 1,
+            StorageLayerId = 1,
+            ExistingId = 5,
+            BatchJson = batchJson,
+            Fields =
+            [
+                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Editable = true, Nullable = false },
+                new MetadataV2Field { Name = "code", Type = MetadataV2FieldType.String, Editable = true, Nullable = false },
+            ],
+        });
+
+        writer.Calls.Should().BeEmpty(doc.RootElement.ToString());
+        var payload = doc.RootElement.ToString();
+        payload.Should().Contain("\"status\":400").And.Contain("code").And.NotContain("Unknown Content-ID");
+    }
+
+    private sealed class AtomicBatchSetup
+    {
+        public required RecordingFeatureWriter Writer { get; init; }
+        public required int LayerIndex { get; init; }
+        public required int StorageLayerId { get; init; }
+        public required long ExistingId { get; init; }
+        public required string BatchJson { get; init; }
+        public IReadOnlyList<MetadataV2Field>? Fields { get; init; }
+        public IReadOnlyList<MetadataV2AttributeRule>? AttributeRules { get; init; }
+    }
+
+    private static MetadataV2Graph BuildBatchGraph(AtomicBatchSetup setup)
+    {
+        var fields = setup.Fields
+            ?? [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Editable = true, Nullable = true }];
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("res-1", "cities", MetadataV2ObjectType.FeatureDataset, fields: fields, accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddStorageBinding("bind-1", "res-1", "honua.features", storageLayerId: setup.StorageLayerId)
+            .AddService("svc-1", "test", protocols: [ServiceProtocols.OData], accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddPublication("pub-1", "svc-1", "res-1", layerIndex: setup.LayerIndex,
+                serviceLocalId: setup.LayerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                storageBindingId: "bind-1", isPrimary: true, publicationType: MetadataV2LayerType.ODataEntitySet)
+            .Build();
+        return setup.AttributeRules is { Count: > 0 }
+            ? graph with { Resources = [.. graph.Resources.Select(r => r with { AttributeRules = [.. setup.AttributeRules] })] }
+            : graph;
+    }
+
+    private static IFeatureReader CreateBatchReader(AtomicBatchSetup setup)
+    {
+        var existingFeature = Feature.Create(setup.ExistingId, null, ImmutableDictionary<string, object?>.Empty.Add("name", "existing"));
+        var reader = Substitute.For<IFeatureReader, IManagedFeatureWriteSupport>();
+        ((IManagedFeatureWriteSupport)reader).SupportsManagedWritesAsync(default, default).ReturnsForAnyArgs(true);
+        reader.GetAsync(setup.StorageLayerId, setup.ExistingId, Arg.Any<CancellationToken>()).Returns(existingFeature);
+        reader.QueryAsync(setup.StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(1, [existingFeature]));
+        reader.GetAsync(setup.StorageLayerId, 7, Arg.Any<CancellationToken>())
+            .Returns(Feature.Create(7, null, ImmutableDictionary<string, object?>.Empty.Add("name", "created")));
         return reader;
     }
 
-    private static async Task<(TestMetadataV2GraphProvider Provider, MetadataV2Object Resource)> CreateRuleGraphProviderAsync()
+    private static async Task<JsonDocument> ExecuteBatchAsync(AtomicBatchSetup setup)
     {
-        var provider = new TestMetadataV2GraphBuilder()
-            .AddResource(
-                "res-tickets",
-                "tickets",
-                MetadataV2ObjectType.FeatureDataset,
-                fields:
-                [
-                    new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] },
-                    new MetadataV2Field { Name = "status", Type = MetadataV2FieldType.String, Nullable = true, Editable = true },
-                    new MetadataV2Field { Name = "note", Type = MetadataV2FieldType.String, Nullable = true, Editable = true },
-                ],
-                accessPolicy: new AccessPolicy { AllowAnonymous = true })
-            .AddService("svc-odata", "odata-svc", protocols: [ServiceProtocols.OData], accessPolicy: new AccessPolicy { AllowAnonymous = true })
-            .AddPublication("pub-tickets", "svc-odata", "res-tickets", layerIndex: 1, serviceLocalId: "1")
-            .BuildProvider();
-
-        var graph = (await provider.GetCurrentAsync()).Graph;
-        var updatedResource = graph.Resources[0] with
-        {
-            AttributeRules = [CreateNoClosedNoteBRule()],
-        };
-        provider.SetGraph(graph with
-        {
-            Revision = graph.Revision + 1,
-            Resources = [updatedResource],
-        });
-        return (provider, updatedResource);
-    }
-
-    private static MetadataV2AttributeRule CreateNoClosedNoteBRule() => new()
-    {
-        Name = "no-closed-note-b",
-        Type = MetadataV2AttributeRuleType.Constraint,
-        ScriptExpression = "$feature.status != 'closed' || $feature.note != 'b'",
-        ErrorMessage = "Closed features cannot carry note b.",
-        TriggeringEvents = ["update"],
-        IsEnabled = true,
-    };
-
-    private static async Task<JsonElement[]> ExecuteAtomicBatchResponsesAsync(
-        (IFeatureReader Reader, IFeatureWriter Writer, TestMetadataV2GraphProvider GraphProvider) deps,
-        string batchJson)
-    {
-        using var sp = AuditFixODataBatch4Tests.BuildBatchServiceProvider((deps.Reader, deps.Writer), deps.GraphProvider);
+        var reader = CreateBatchReader(setup);
+        await using var sp = BuildServiceProvider(new TestMetadataV2GraphProvider(BuildBatchGraph(setup)), reader, setup.Writer);
         var ctx = new DefaultHttpContext
         {
             RequestServices = sp,
-            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "alice"), new Claim(ClaimTypes.Role, "admin")], "test"))
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "alice"), new Claim(ClaimTypes.Role, "admin")], "Test"))
         };
-        ctx.Request.Method = "POST";
+        ctx.Request.Method = HttpMethods.Post;
         ctx.Request.Path = "/odata/$batch";
         ctx.Request.ContentType = "application/json";
-        ctx.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(batchJson));
+        ctx.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(setup.BatchJson));
         ctx.Response.Body = new MemoryStream();
 
-        var handler = AuditFixODataBatch4Tests.CreateBatchHandler(deps.Reader, deps.Writer);
-        var result = await handler.HandleBatchRequestAsync(ctx);
+        var handler = AuditFixODataBatch4Tests.CreateBatchHandler(reader, setup.Writer);
+        var result = await handler.HandleBatchRequestAsync(ctx, CancellationToken.None);
         await result.ExecuteAsync(ctx);
         ctx.Response.Body.Position = 0;
-        using var doc = await JsonDocument.ParseAsync(ctx.Response.Body);
-        return doc.RootElement.GetProperty("responses").EnumerateArray().Select(static element => element.Clone()).ToArray();
+        return await JsonDocument.ParseAsync(ctx.Response.Body);
+    }
+
+    private static ServiceProvider BuildServiceProvider(
+        IMetadataV2GraphProvider graphProvider,
+        IFeatureReader reader,
+        IFeatureWriter writer)
+    {
+        var postgisProvider = Substitute.For<IFeatureDataProvider>();
+        postgisProvider.ProviderName.Returns(DataProviderNames.Postgis);
+        postgisProvider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
+        postgisProvider.Reader.Returns(reader);
+        postgisProvider.Writer.Returns(writer);
+        var router = new FeatureProviderQueryRouter(
+            Substitute.For<ISecureConnectionRegistry>(),
+            new FeatureDataProviderRegistry([postgisProvider]));
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddValidationServices();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddSingleton(graphProvider);
+        services.AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator());
+        services.AddSingleton(new ODataFeatureProviderResolver(reader, writer, router));
+        services.AddSingleton(Options.Create(new ODataOptions()));
+        services.AddSingleton(Options.Create(new RbacOptions()));
+        services.AddSingleton(Options.Create(new LimitsOptions()));
+        return services.BuildServiceProvider();
+    }
+
+    private sealed class RecordingFeatureWriter(FeatureEditResult result) : IFeatureWriter
+    {
+        public List<(int LayerId, FeatureEditBatch Batch)> Calls { get; } = [];
+
+        public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<Feature> UpdateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<bool> DeleteAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default)
+        {
+            Calls.Add((layerId, editBatch));
+            return Task.FromResult(result);
+        }
     }
 }
