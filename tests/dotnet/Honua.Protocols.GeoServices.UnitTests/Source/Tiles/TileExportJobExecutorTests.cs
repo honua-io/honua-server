@@ -624,23 +624,7 @@ public sealed class TileExportJobExecutorTests
     private static async Task<(MetadataV2GraphSnapshot Snapshot, ServiceProvider Services)> CreateRenamedServiceExportServicesAsync(
         string serviceName, string serviceMetadataId)
     {
-        var graphProvider = new TestMetadataV2GraphBuilder()
-            .WithRevision(7)
-            .AddResource(
-                "res-roads",
-                "roads",
-                MetadataV2ObjectType.FeatureDataset,
-                fields: [new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] }],
-                spatial: new MetadataV2ObjectSpatial
-                {
-                    SpatialReference = MetadataV2SpatialReference.Wgs84,
-                    GeometryType = MetadataV2GeometryType.LineString,
-                    Bbox = new MetadataV2Bbox { West = -10, South = -10, East = 10, North = 10 },
-                })
-            .AddStorageBinding("bind-roads", "res-roads", "public.roads", storageLayerId: 7)
-            .AddService(serviceMetadataId, serviceName, protocols: [ServiceProtocols.MapServer])
-            .AddPublication("pub-roads", serviceMetadataId, "res-roads", layerIndex: 0, storageBindingId: "bind-roads")
-            .BuildProvider();
+        var graphProvider = BuildRenamedServiceGraphProvider(serviceName, serviceMetadataId);
         var snapshot = await graphProvider.GetCurrentAsync(CancellationToken.None);
 
         var routeValidator = Substitute.For<IRouteParameterValidator>();
@@ -667,6 +651,25 @@ public sealed class TileExportJobExecutorTests
             .BuildServiceProvider();
         return (snapshot, services);
     }
+
+    private static TestMetadataV2GraphProvider BuildRenamedServiceGraphProvider(string serviceName, string serviceMetadataId)
+        => new TestMetadataV2GraphBuilder()
+            .WithRevision(7)
+            .AddResource(
+                "res-roads",
+                "roads",
+                MetadataV2ObjectType.FeatureDataset,
+                fields: [new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] }],
+                spatial: new MetadataV2ObjectSpatial
+                {
+                    SpatialReference = MetadataV2SpatialReference.Wgs84,
+                    GeometryType = MetadataV2GeometryType.LineString,
+                    Bbox = new MetadataV2Bbox { West = -10, South = -10, East = 10, North = 10 },
+                })
+            .AddStorageBinding("bind-roads", "res-roads", "public.roads", storageLayerId: 7)
+            .AddService(serviceMetadataId, serviceName, protocols: [ServiceProtocols.MapServer])
+            .AddPublication("pub-roads", serviceMetadataId, "res-roads", layerIndex: 0, storageBindingId: "bind-roads")
+            .BuildProvider();
 
     private sealed class CancellingGraphProvider(MetadataV2GraphSnapshot snapshot, CancellationTokenSource cts)
         : IMetadataV2GraphProvider

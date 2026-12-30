@@ -34,8 +34,10 @@ internal sealed record TileExportMapSourceDescriptor(
     long MetadataRevision,
     ImmutableArray<TileExportMapLayerSelection> Layers,
     string? DataWatermark,
-    string? SubmissionReuseScope,
-    string? ServiceId = null) : TileExportSourceDescriptor(MetadataRevision);
+    string? SubmissionReuseScope) : TileExportSourceDescriptor(MetadataRevision)
+{
+    public string? ServiceId { get; init; }
+}
 
 internal sealed record TileExportRasterSourceDescriptor(
     long MetadataRevision,
@@ -320,7 +322,10 @@ internal static class TileExportSourceDescriptorCodec
         var serviceId = reader.BaseStream.Position < reader.BaseStream.Length
             ? NullIfEmpty(ReadString(reader))
             : null;
-        return new(revision, layers.MoveToImmutable(), dataWatermark, submissionReuseScope, serviceId);
+        return new(revision, layers.MoveToImmutable(), dataWatermark, submissionReuseScope)
+        {
+            ServiceId = serviceId,
+        };
     }
 
     private static TileExportRasterSourceDescriptor ReadRaster(BinaryReader reader)
