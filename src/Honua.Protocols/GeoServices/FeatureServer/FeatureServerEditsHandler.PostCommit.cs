@@ -11,14 +11,12 @@ internal sealed partial class FeatureServerEditsHandler
 {
     private static readonly TimeSpan PostCommitSideEffectTimeout = TimeSpan.FromSeconds(10);
 
-    private readonly record struct ApplyEditsCompletion
-    {
-        public required HonuaTelemetryScope Scope { get; init; }
-        public required string ServiceId { get; init; }
-        public required int LayerId { get; init; }
-        public required ApplyEditsResponse Response { get; init; }
-        public required int FeatureCount { get; init; }
-    }
+    private readonly record struct ApplyEditsCompletion(
+        HonuaTelemetryScope Scope,
+        string ServiceId,
+        int LayerId,
+        ApplyEditsResponse Response,
+        int FeatureCount);
 
     private readonly record struct PostCommitEventTarget
     {
