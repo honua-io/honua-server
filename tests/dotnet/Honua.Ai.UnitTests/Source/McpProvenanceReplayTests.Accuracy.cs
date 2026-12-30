@@ -53,6 +53,18 @@ public sealed partial class McpProvenanceReplayTests
         IsMarkedPartial(requests[0]).Should().BeFalse();
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_render_map")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public void RecordRenderMap_GeographicBbox_RecordsTheRenderedImageReference()
+    {
+        var requests = RecordRender(new McpRenderedLayer { ServiceId = "svc-a", ServiceLayerIndex = 0 });
+
+        requests.Should().ContainSingle();
+        requests[0].QueryCanonical!.Split('&').Should().Contain("bboxSR=4326").And.Contain("imageSR=4326");
+    }
+
     private static bool IsMarkedPartial(McpReplayableRequest request)
         => JsonSerializer.SerializeToElement(request).TryGetProperty("partial_response", out var partial)
             && partial.ValueKind == JsonValueKind.True;

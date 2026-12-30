@@ -203,6 +203,7 @@ internal static class McpToolProvenanceRecorder
         new("bboxSR", context.BboxSrid.ToString(CultureInfo.InvariantCulture)),
         new("f", "image"),
         new("format", "png"),
+        new("imageSR", context.BboxSrid.ToString(CultureInfo.InvariantCulture)),
         new("layers", "show:" + string.Join(',', serviceLayers.Select(static layer =>
             layer.ServiceLayerIndex.ToString(CultureInfo.InvariantCulture)))),
         new("size", string.Create(CultureInfo.InvariantCulture, $"{context.Width},{context.Height}")),
