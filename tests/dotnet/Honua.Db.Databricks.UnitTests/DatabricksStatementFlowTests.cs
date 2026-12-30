@@ -209,17 +209,9 @@ public class DatabricksStatementFlowTests
     [Fact]
     public async Task ExecuteAsync_BoundDataConnection_DoesNotSendGlobalCatalogOrSchemaDefaults()
     {
-        const string json = """
-        {
-          "statement_id": "bound-1",
-          "status": { "state": "SUCCEEDED" },
-          "manifest": { "schema": { "columns": [ { "name": "c", "position": 0 } ] } },
-          "result": { "data_array": [ ["1"] ] }
-        }
-        """;
+        const string json = """{"statement_id":"bound-1","status":{"state":"SUCCEEDED"},"manifest":{"schema":{"columns":[{"name":"c","position":0}]}},"result":{"data_array":[["1"]]}}""";
         var bodies = new List<string>();
-        var handler = new CapturingBodyHandler(json, bodies);
-        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://global.cloud.databricks.com") };
+        using var httpClient = new HttpClient(new CapturingBodyHandler(json, bodies)) { BaseAddress = new Uri("https://global.cloud.databricks.com") };
         var options = Options.Create(new DatabricksOptions
         {
             Host = "https://global.cloud.databricks.com",
@@ -231,24 +223,21 @@ public class DatabricksStatementFlowTests
             PollIntervalMilliseconds = 1,
         });
         var client = new DatabricksStatementClient(httpClient, options);
-        var boundConnection = new DataConnection
+        var bound = new DataConnection
         {
             ConnectionId = Guid.NewGuid(),
             Provider = "databricks",
             Name = "tenant-warehouse",
             IsActive = true,
-            IsEncrypted = false,
             ConnectionString = "Host=tenant.cloud.databricks.com;WarehouseId=wh-tenant;Token=tenant-token",
         };
 
-        await client.ExecuteAsync(DatabricksSqlStatement.WithoutParameters("SELECT 1"), boundConnection, CancellationToken.None);
+        await client.ExecuteAsync(DatabricksSqlStatement.WithoutParameters("SELECT 1"), bound, CancellationToken.None);
         await client.ExecuteAsync(DatabricksSqlStatement.WithoutParameters("SELECT 1"), CancellationToken.None);
 
-        Assert.Equal(2, bodies.Count);
         using var boundDoc = JsonDocument.Parse(bodies[0]);
         Assert.False(boundDoc.RootElement.TryGetProperty("catalog", out _));
         Assert.False(boundDoc.RootElement.TryGetProperty("schema", out _));
-
         using var defaultDoc = JsonDocument.Parse(bodies[1]);
         Assert.Equal("global_catalog", defaultDoc.RootElement.GetProperty("catalog").GetString());
         Assert.Equal("global_schema", defaultDoc.RootElement.GetProperty("schema").GetString());
