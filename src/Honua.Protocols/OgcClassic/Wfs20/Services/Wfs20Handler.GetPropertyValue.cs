@@ -52,23 +52,12 @@ internal sealed partial class Wfs20Handler
         activity?.SetTag("wfs.type_names", typeNames ?? "ALL");
         activity?.SetTag("wfs.value_reference", valueReference ?? "unknown");
 
-        if (!valueReferenceSpecified)
+        if (ValidateGetPropertyValueReference(context, (valueReference, valueReferenceSpecified)) is { } valueReferenceError)
         {
-            return Wfs20ErrorResults.CreateBadRequest(
-                context,
-                "MissingParameterValue",
-                "Missing required 'valueReference' parameter for GetPropertyValue.",
-                "valueReference");
+            return valueReferenceError;
         }
 
-        if (string.IsNullOrWhiteSpace(valueReference))
-        {
-            return Wfs20ErrorResults.CreateBadRequest(
-                context,
-                "InvalidParameterValue",
-                "The 'valueReference' parameter must not be empty for GetPropertyValue.",
-                "valueReference");
-        }
+        var resolvedValueReference = valueReference!;
 
         if (!Wfs20Utilities.TryNormalizeResultType(resultType, out var normalizedResultType))
         {
@@ -92,6 +81,15 @@ internal sealed partial class Wfs20Handler
         }
 
         var requestedTypes = Wfs20Utilities.ParseTypeNames(typeNames);
+        if (requestedTypes.Length == 0 && string.IsNullOrWhiteSpace(resourceId))
+        {
+            return Wfs20ErrorResults.CreateBadRequest(
+                context,
+                "MissingParameterValue",
+                "GetPropertyValue requires a typeNames or resourceId parameter.",
+                "typeNames");
+        }
+
         if (!Wfs20Utilities.TryParseCount(count, Wfs20Utilities.ResolveLimits(context), out var maxFeatures))
         {
             return Wfs20ErrorResults.CreateBadRequest(
@@ -110,7 +108,7 @@ internal sealed partial class Wfs20Handler
                 "startIndex");
         }
 
-        Wfs20Log.GetPropertyValueRequested(_logger, valueReference, typeNames ?? "ALL");
+        Wfs20Log.GetPropertyValueRequested(_logger, resolvedValueReference, typeNames ?? "ALL");
 
         try
         {
@@ -152,7 +150,7 @@ internal sealed partial class Wfs20Handler
             var wfsUrl = $"{BaseUrlResolver.GetBaseUrl(context)}/wfs";
             var planSet = await BuildLayerValuePlansAsync(
                 selectedTypes,
-                new ValueQueryRequest(valueReference, offset, maxFeatures)
+                new ValueQueryRequest(resolvedValueReference, offset, maxFeatures)
                 {
                     SortBy = sortBy,
                     Bbox = bbox,
@@ -169,7 +167,7 @@ internal sealed partial class Wfs20Handler
                 {
                     WfsUrl = wfsUrl,
                     SelectedTypes = selectedTypes,
-                    ValueReference = valueReference,
+                    ValueReference = resolvedValueReference,
                     OutputFormat = outputFormat,
                     SortBy = sortBy,
                     Bbox = bbox,

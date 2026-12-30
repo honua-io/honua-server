@@ -15,12 +15,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from aot_container_fixture import (
+    REPO_ROOT,
     ContainerOptions,
     DockerSession,
     read_container_logs,
     start_container_stack,
     stop_container_stack,
 )
+from aot_ga_capability_probes import PARITY_ADMIN_KEY, PARITY_SCIM_TOKEN
 from aot_parity_probes import (
     BINARY_VALIDATORS,
     CONDITIONAL_BODY_CHECKS,
@@ -39,7 +41,7 @@ from aot_parity_probes import (
 HTTP_OK = 200
 HTTP_NOT_MODIFIED = 304
 MAX_REPORTED_EXCEPTION_LINES = 20
-PARITY_ADMIN_KEY = "AotParityAdminPassword123!"
+PARITY_SEED_SQL = REPO_ROOT / "scripts" / "ci" / "seed-aot-parity.sql"
 PARITY_ENVIRONMENT = (
     "Oidc__Enabled=true",
     "Oidc__AzureAd__Enabled=true",
@@ -48,6 +50,19 @@ PARITY_ENVIRONMENT = (
     "Oidc__TokenValidation__ValidIssuers__0=https://login.microsoftonline.com/00000000-0000-0000-0000-000000000001/v2.0",
     "Oidc__TokenValidation__ValidAudiences__0=00000000-0000-0000-0000-000000000002",
     f"HONUA_ADMIN_PASSWORD={PARITY_ADMIN_KEY}",
+    "Licensing__DevGrantEdition=Enterprise",
+    "Authentication__PortalToken__RequireHttps=false",
+    "Geocoding__Enabled=true",
+    "Geocoding__LocatorName=World",
+    "Geocoding__DefaultProvider=local",
+    "Geocoding__Providers__Local__Enabled=true",
+    "Routing__Provider=mock",
+    "Saml__Enabled=true",
+    "Saml__EntityId=https://aot-parity.honua.test/saml",
+    "Saml__IdpEntityId=https://idp.honua.test",
+    "Saml__AssertionConsumerServiceUrl=https://aot-parity.honua.test/saml/acs",
+    f"Scim__BearerToken={PARITY_SCIM_TOKEN}",
+    "Scim__OidcIssuer=https://login.microsoftonline.com/00000000-0000-0000-0000-000000000001/v2.0",
 )
 
 
@@ -105,10 +120,13 @@ def run_parity_suite(cfg: ParityConfig) -> dict[str, object]:
     try:
         if cfg.image and not base_url:
             session = start_container_stack(
-                cfg.image, cfg.postgis_image, ContainerOptions(cfg.boot_timeout, PARITY_ENVIRONMENT),
+                cfg.image,
+                cfg.postgis_image,
+                ContainerOptions(cfg.boot_timeout, PARITY_ENVIRONMENT, extra_seed_sql=(PARITY_SEED_SQL,)),
             )
             base_url = session.base_url
-            cfg = replace(cfg, mcp_api_key=cfg.api_key or PARITY_ADMIN_KEY)
+            admin_key = cfg.api_key or PARITY_ADMIN_KEY
+            cfg = replace(cfg, mcp_api_key=admin_key, ga_api_key=admin_key)
         if not base_url:
             raise ValueError("Either --base-url or --image must be provided")
         results, body_errors = _execute_probes(base_url, cfg)
