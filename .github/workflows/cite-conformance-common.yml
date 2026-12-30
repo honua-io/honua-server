@@ -1,10 +1,8 @@
 # Reusable workflow for single-suite OGC CITE conformance runs.
 #
-# The CITE suites all shared
-# the same ~100-line skeleton — this workflow consolidates them so each dispatcher
-# file only has to declare its schedule, display name, and a handful of suite-
-# specific paths. WFS 2.0 still keeps a standalone workflow because it has a
-# profile matrix, extra Team Engine setup, and custom check-summary publishing.
+# The CITE suites all share the same checkout/build/run/parse/upload/fail
+# skeleton — this workflow consolidates them so each dispatcher file only
+# declares its triggers, display name, and suite-specific paths.
 
 name: CITE Conformance (reusable)
 
@@ -100,6 +98,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.job-timeout-minutes }}
     steps:
+      - name: Validate CITE profile
+        env:
+          CITE_PROFILE: ${{ inputs.cite-profile }}
+        run: |
+          [[ "$CITE_PROFILE" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || {
+            echo "::error::cite-profile must match ^[a-z0-9][a-z0-9_-]*$"; exit 1;
+          }
+
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
