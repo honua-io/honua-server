@@ -51,9 +51,17 @@ public sealed record TemporalAsOfResult(
     TemporalCursorKind RequestedCursorKind,
     long ResolvedGeneration,
     long CurrentGeneration,
-    ImmutableArray<TemporalFeatureState> Features);
+    ImmutableArray<TemporalFeatureState> Features)
+{
+    public bool HasMore { get; init; }
+
+    public string? NextCursor { get; init; }
+}
 
 public sealed record TemporalAsOfRequest(
     long? Generation = null,
     DateTimeOffset? Timestamp = null,
-    int? Limit = null);
+    int? Limit = null)
+{
+    public string? Cursor { get; init; }
+}
