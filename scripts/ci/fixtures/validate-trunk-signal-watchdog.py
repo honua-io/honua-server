@@ -14,11 +14,12 @@ DEFINITION = yaml.load(
     Loader=yaml.BaseLoader,
 )
 STEP = DEFINITION['jobs']['watch']['steps'][0]
-RED_STEP = DEFINITION['jobs']['watch']['steps'][1]
+RED_ALARM = DEFINITION['jobs']['red-trunk-alarm']
+RED_STEP = RED_ALARM['steps'][0]
 WATCHDOG_HARNESS = r'''
 const vm = require('node:vm');
 const input = JSON.parse(process.argv[1]);
-const now = Date.parse(input.now || '2026-11-11T12:00:00Z');
+let now = Date.parse(input.now || '2026-11-11T12:00:00Z');
 const calls = [];
 const result = {status: 'completed', conclusion: 'success',
   updated_at: new Date(now - 3600000).toISOString(),
@@ -33,6 +34,7 @@ const sandbox = {
   github: {rest: {
     actions: {async listJobsForWorkflowRun(params) {
       calls.push(['jobs', params]);
+      now += input.jobReadMs ?? 0;
       const failures = input.jobErrors[`${params.run_id}:${params.page}`];
       if (failures?.length) {
         throw Object.assign(new Error('jobs request failed'), {status: failures.shift()});
@@ -47,6 +49,11 @@ const sandbox = {
     }, async createWorkflowDispatch(params) {
       calls.push(['dispatch', params]);
       if (input.dispatchFails) throw new Error('dispatch failed');
+    },
+    async getWorkflowRun(params) {
+      calls.push(['run', params.run_id]);
+      const statuses = input.askingRunStatuses;
+      return {data: {status: statuses.length > 1 ? statuses.shift() : statuses[0]}};
     },
     async getWorkflowRunAttempt(params) {
       const run = input.runs.find(candidate => candidate.id === params.run_id);
@@ -472,7 +479,7 @@ RED_ISSUE_NUMBER = 9
 
 def job(name, conclusion, attempt=1):
     return {'name': name, 'conclusion': conclusion, 'run_attempt': attempt,
-            'html_url': f'https://example.test/{name}'}
+            'id': sum(map(ord, name))}
 
 
 def full_run(run_id, conclusion, minute):
@@ -491,7 +498,9 @@ class RedTrunkAlarmTests(unittest.TestCase):
         payload = dict(scheduled=[], issues=list(issues), runs=runs, jobErrors=recorded.get('job_errors', {}),
                        closedIssues=recorded.get('closed_issues', []), dispatchFails=recorded.get('dispatch_fails', False),
                        jobs={str(run['id']): run['jobs'] for run in runs if 'jobs' in run},
-                       now=recorded.get('now'), env=RED_STEP['env'], script=RED_STEP['with']['script'])
+                       jobReadMs=recorded.get('job_read_ms', 0), askingRunStatuses=recorded.get('asking_run', []),
+                       now=recorded.get('now'), script=RED_STEP['with']['script'],
+                       env={**RED_STEP['env'], 'AFTER_RUN': '77' if 'asking_run' in recorded else ''})
         completed = subprocess.run(['node', '-e', WATCHDOG_HARNESS, json.dumps(payload)],
                                    text=True, capture_output=True, check=True)
         calls = json.loads(completed.stdout)
@@ -577,7 +586,7 @@ class RedTrunkAlarmTests(unittest.TestCase):
                 self.assertEqual([issue['title'] for issue in created], ['Trunk CI is red'])
                 for shard, job in (3, 163063036370), (5, 163063034630), (6, 163063036507):
                     self.assertIn(f'- Server Tests (GeoServices Catalog and ImageServer Support {shard}): '
-                                  f'{red["html_url"]}/job/{job}', created[0]['body'])
+                                  f'https://github.com/example/server/actions/runs/{red["id"]}/job/{job}', created[0]['body'])
                 self.assertNotIn('ImageServer Support 1)', created[0]['body'])
 
     def test_a_job_of_an_affected_run_stays_red_until_it_has_passed(self):
@@ -657,7 +666,7 @@ class RedTrunkAlarmTests(unittest.TestCase):
         calls = self.run_alarm([newest, passed, red, full_run(1, 'success', 100)], issues=[issue],
                                job_errors={'4:1': [502, 502, 502]})
         self.assertFalse(any(value.get('state') == 'closed' for kind, value in calls if kind == 'update'))
-        self.assertTrue(any(kind == 'warning' and '502' in value for kind, value in calls))
+        self.assertTrue(any(kind == 'failed' and '502' in value for kind, value in calls))
 
         calls = self.run_alarm([newest, passed, red, full_run(1, 'success', 100)], issues=[self.saved_issue(calls)])
         self.assertEqual(self.job_reads(calls), [4])
@@ -675,10 +684,49 @@ class RedTrunkAlarmTests(unittest.TestCase):
 
     def test_a_cancelled_run_lists_its_failed_jobs_only(self):
         cancelled = {**affected_run(2, 'cancelled', 300), 'jobs': [
-            job('Shard A', 'failure'), job('Shard B', 'cancelled'), job('CI Gate', 'failure')]}
+            job('Shard A', 'failure'), job('Shard B', 'cancelled'), job('CI Gate', 'cancelled')]}
         self.assertEqual(self.listed_jobs(self.run_alarm([cancelled, full_run(1, 'success', 100)])), ['Shard A'])
-        cancelled['jobs'] = [job('Shard B', 'cancelled'), job('CI Gate', 'failure')]
-        self.assertEqual(self.listed_jobs(self.run_alarm([cancelled, full_run(1, 'success', 100)])), [])
+
+    def test_a_job_stopped_by_its_time_limit_in_a_run_called_cancelled_is_listed(self):
+        stopped = {**affected_run(2, 'cancelled', 300), 'jobs': [
+            job('Shard A', 'cancelled'), job('Test Suite Summary', 'failure'), job('CI Gate', 'failure')]}
+        first = self.run_alarm([stopped, full_run(1, 'success', 100)])
+        self.assertEqual(self.listed_jobs(first), ['Shard A'])
+        other = {**affected_run(3, 'success', 400), 'jobs': [
+            job('Shard B', 'success'), job('Test Suite Summary', 'success'), job('CI Gate', 'success')]}
+        second = self.run_alarm([other, stopped, full_run(1, 'success', 100)], issues=[self.saved_issue(first)])
+        self.assertEqual(self.listed_jobs(second), ['Shard A'])
+
+    def test_a_check_stops_reading_in_time_to_save_what_it_read(self):
+        red = {**affected_run(2, 'failure', 101), 'jobs': [job('Shard A', 'failure')]}
+        many = [{**affected_run(number, 'success', 100 + number), 'jobs': [job('Shard B', 'success')]} for number in range(3, 23)]
+        calls = self.run_alarm([*reversed(many), red, full_run(1, 'success', 100)], job_read_ms=60000)
+        self.assertEqual(len(self.job_reads(calls)), int(RED_STEP['env']['MAX_READING_MINUTES']))
+        self.assertIn('still to be read', self.saved_issue(calls)['body'])
+        self.assertGreater(int(RED_ALARM['timeout-minutes']), int(RED_STEP['env']['MAX_READING_MINUTES']) + 2)
+
+    def test_an_unreadable_run_hides_no_newer_red_run(self):
+        unreadable = {**affected_run(2, 'failure', 300), 'jobs': [job('Shard A', 'failure')]}
+        newer = {**affected_run(3, 'failure', 400), 'jobs': [job('Shard B', 'failure')]}
+        calls = self.run_alarm([newer, unreadable, full_run(1, 'success', 100)], job_errors={'2:1': [404]})
+        self.assertEqual(self.listed_jobs(calls), ['Shard B'])
+        self.assertTrue(any(kind == 'failed' for kind, _ in calls))
+
+    def test_a_check_waits_for_the_run_that_asked_for_it(self):
+        red = {**affected_run(77, 'failure', 300), 'jobs': [job('Shard A', 'failure')]}
+        calls = self.run_alarm([red, full_run(1, 'success', 100)], asking_run=['in_progress', 'in_progress', 'completed'])
+        self.assertEqual([kind for kind, _ in calls[:6]], ['run', 'delay', 'run', 'delay', 'run', 'query'])
+
+    def test_the_widest_failure_fits_in_an_issue(self):
+        names = [f'Server Tests (A shard with a long name, about as long as names get {number})' for number in range(180)]
+        red = {**affected_run(52806449001, 'failure', 101), 'jobs': [{**job(name, 'failure'), 'id': 163063036370} for name in names]}
+        read = [[52806440000 + number, 1, 1798652010000] for number in range(900)]
+        memory = {'unproven': {}, 'read': read}
+        issue = {'number': RED_ISSUE_NUMBER, 'title': 'Trunk CI is red',
+                 'body': f'<!-- read by the watchdog: {json.dumps(memory)} -->'}
+        body = self.saved_issue(self.run_alarm([red], issues=[issue], now='2026-11-11T12:00:00Z'))['body']
+        self.assertLess(len(body), 65536)
+        self.assertIn('- 130 more', body)
 
     def test_a_red_run_without_a_failed_job_is_listed_by_its_summary_job(self):
         for conclusion, jobs in ('startup_failure', []), ('failure', [job('CI Gate', 'failure')]):
@@ -714,20 +762,24 @@ class RedTrunkAlarmTests(unittest.TestCase):
         readers = [step['with']['script'].split('async function readJobPage')[1].split('\n}\n')[0] for step in (STEP, RED_STEP)]
         self.assertEqual(*readers)
 
-    def test_a_finished_affected_run_wakes_the_watchdog(self):
+    def test_every_dispatched_trunk_run_wakes_the_watchdog(self):
         ci = yaml.load((ROOT / '.github/workflows/ci.yml').read_text(), Loader=yaml.BaseLoader)
         step = next(step for step in ci['jobs']['ci-gate']['steps']
                     if 'gh workflow run trunk-signal-watchdog.yml' in step.get('run', ''))
-        self.assertIn('always()', step['if'])
-        self.assertIn('inputs.deferred_shards || inputs.selective_base', step['if'])
+        self.assertEqual(step['if'], "always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk'")
+        self.assertIn('-f after_run="${GITHUB_RUN_ID}"', step['run'])
+        self.assertIn('after_run', DEFINITION['on']['workflow_dispatch']['inputs'])
 
     def test_the_stale_signal_issue_is_left_alone(self):
         stale = {'number': 4, 'title': 'Trunk CI signal is stale'}
         calls = self.run_alarm([full_run(3, 'success', 600)], issues=[stale])
         self.assertFalse(any(kind in ('update', 'comment') for kind, _ in calls))
 
-    def test_red_alarm_runs_even_when_the_staleness_check_fails(self):
-        self.assertEqual(RED_STEP['if'], '${{ !cancelled() }}')
+    def test_the_red_alarm_does_not_share_the_time_limit_of_the_staleness_check(self):
+        self.assertNotIn('needs', RED_ALARM)
+        self.assertEqual(RED_ALARM['if'], DEFINITION['jobs']['watch']['if'])
+        self.assertEqual(RED_ALARM['runs-on'], DEFINITION['jobs']['watch']['runs-on'])
+        self.assertEqual(DEFINITION['jobs']['watch']['permissions'], {'actions': 'read', 'issues': 'write'})
 
 
 if __name__ == '__main__':
