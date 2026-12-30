@@ -2,13 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Net.Http.Headers;
-using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Validation;
-using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Infrastructure.Helpers;
 using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Microsoft.Extensions.Options;
@@ -39,9 +36,9 @@ internal static class WfsXmlRequestBody
             return null;
         }
 
-        var httpEncoding = ResolveHttpCharsetEncoding(context.Request);
+        var input = new XmlPayloadInput(payload, context.Request.ContentType);
         var isTransaction = string.Equals(
-            TryReadRootElementName(payload, httpEncoding),
+            RemoteXmlDocumentParser.TryReadRootElementName(input),
             Wfs20Utilities.Operations.Transaction,
             StringComparison.OrdinalIgnoreCase);
         var limits = isTransaction && acceptsEditSizedTransaction
@@ -52,105 +49,27 @@ internal static class WfsXmlRequestBody
             throw BodyTooLarge(limits.MaxCharactersInDocument);
         }
 
-        return ParseDocument(payload, httpEncoding, (limits, isTransaction));
+        return ParseDocument(input, (limits, isTransaction));
     }
 
     private static XDocument ParseDocument(
-        byte[] payload,
-        Encoding? httpEncoding,
+        XmlPayloadInput input,
         (XmlDocumentLimits Limits, bool IsTransaction) options)
     {
         try
         {
-            var settings = CreateProhibitingDtdSettings(options.Limits.MaxCharactersInDocument);
-            using var stream = new MemoryStream(payload, writable: false);
-            using var innerReader = CreateXmlReader(stream, httpEncoding, settings);
-            using var boundedReader = new BoundedDepthXmlReader(innerReader, options.Limits.Reader);
-            return XmlDocumentLoader.Load(boundedReader, LoadOptions.PreserveWhitespace);
+            return RemoteXmlDocumentParser.ParseProhibitingDtd(
+                input, LoadOptions.PreserveWhitespace, options.Limits);
         }
         catch (XmlContentLimitException ex) when (options.IsTransaction)
         {
             throw new RequestBodyTooLargeException(ex.Message, ex);
         }
-        catch (Exception ex) when (ex is XmlException or DecoderFallbackException or ArgumentException)
+        catch (Exception ex) when (ex is XmlException or ArgumentException or NotSupportedException)
         {
             throw new InvalidDataException("Invalid WFS XML request body.", ex);
         }
     }
-
-    private static string? TryReadRootElementName(byte[] payload, Encoding? httpEncoding)
-    {
-        try
-        {
-            var settings = CreateProhibitingDtdSettings(Math.Max(1, payload.Length));
-            using var stream = new MemoryStream(payload, writable: false);
-            using var reader = CreateXmlReader(stream, httpEncoding, settings);
-            return reader.MoveToContent() == XmlNodeType.Element ? reader.LocalName : null;
-        }
-        catch (Exception ex) when (ex is XmlException or DecoderFallbackException or ArgumentException)
-        {
-            return null;
-        }
-    }
-
-    private static XmlReader CreateXmlReader(MemoryStream stream, Encoding? httpEncoding, XmlReaderSettings settings)
-    {
-        if (httpEncoding is null)
-        {
-            // codeql[cs/xml/missing-validation]: DtdProcessing is Prohibit, XmlResolver is null,
-            // MaxCharactersFromEntities is 0, and element depth, count, namespace declarations, and document size are bounded.
-            // codeql[cs/xml/insecure-dtd-handling]: DTD processing is prohibited.
-            return XmlReader.Create(stream, settings);
-        }
-
-        var textReader = new StreamReader(stream, httpEncoding, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
-        try
-        {
-            // codeql[cs/xml/missing-validation]: DtdProcessing is Prohibit, XmlResolver is null,
-            // MaxCharactersFromEntities is 0, and element depth, count, namespace declarations, and document size are bounded.
-            // codeql[cs/xml/insecure-dtd-handling]: DTD processing is prohibited.
-            return XmlReader.Create(textReader, settings);
-        }
-        catch
-        {
-            textReader.Dispose();
-            throw;
-        }
-    }
-
-    private static Encoding? ResolveHttpCharsetEncoding(HttpRequest request)
-    {
-        if (string.IsNullOrWhiteSpace(request.ContentType) ||
-            !MediaTypeHeaderValue.TryParse(request.ContentType, out var mediaType))
-        {
-            return null;
-        }
-
-        var charset = mediaType.CharSet?.Trim().Trim('"');
-        if (string.IsNullOrWhiteSpace(charset))
-        {
-            return null;
-        }
-
-        try
-        {
-            return Encoding.GetEncoding(charset, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
-        }
-        catch (ArgumentException ex)
-        {
-            throw new InvalidDataException($"Unsupported WFS XML request charset '{charset}'.", ex);
-        }
-    }
-
-    private static XmlReaderSettings CreateProhibitingDtdSettings(long maxCharactersInDocument)
-        => new()
-        {
-            DtdProcessing = DtdProcessing.Prohibit,
-            XmlResolver = null,
-            MaxCharactersFromEntities = 0,
-            MaxCharactersInDocument = maxCharactersInDocument,
-            CloseInput = true,
-        };
 
     private static bool IsAsciiWhitespaceOnly(byte[] payload)
     {

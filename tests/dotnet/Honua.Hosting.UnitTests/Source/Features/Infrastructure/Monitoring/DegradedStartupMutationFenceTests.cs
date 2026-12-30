@@ -225,6 +225,51 @@ public sealed class DegradedStartupMutationFenceTests
     }
 
     [UnitTest]
+    public async Task WfsUtf16TransactionWithReadQuery_WhileAwaitingDatabase_IsRefused()
+    {
+        const string xml = "<wfs:Transaction service=\"WFS\" version=\"2.0.0\"/>";
+        byte[] utf16LeWithBom = [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(xml)];
+        byte[] utf16BeWithBom = [.. Encoding.BigEndianUnicode.GetPreamble(), .. Encoding.BigEndianUnicode.GetBytes(xml)];
+        var utf16LeWithoutBom = Encoding.Unicode.GetBytes(xml);
+        (byte[] Body, string? ContentType)[] cases =
+        [
+            (utf16LeWithBom, "text/plain"),
+            (utf16LeWithBom, null),
+            (utf16BeWithBom, "text/plain"),
+            (utf16LeWithoutBom, "text/plain; charset=utf-16"),
+            (utf16LeWithoutBom, "text/plain"),
+            (Encoding.ASCII.GetBytes(xml), "application/xml; charset=utf-7"),
+        ];
+
+        foreach (var (body, contentType) in cases)
+        {
+            var executed = false;
+            var context = ContextWithBytes(Awaiting(null), "?request=GetFeature", (body, contentType));
+
+            await InvokeAsync(context, () => executed = true);
+
+            executed.Should().BeFalse($"contentType={contentType ?? "<null>"}");
+            context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+            context.Response.Headers[ReadinessReasonCodes.HeaderName].ToString()
+                .Should().Be(ReadinessReasonCodes.DatabaseStartupDegraded);
+        }
+    }
+
+    [UnitTest]
+    public async Task WfsUtf16GetFeatureXmlPost_WhileAwaitingDatabase_IsNotRefused()
+    {
+        const string xml = "<wfs:GetFeature service=\"WFS\" version=\"2.0.0\"/>";
+        byte[] body = [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(xml)];
+        var executed = false;
+        var context = ContextWithBytes(Awaiting(null), null, (body, "text/plain"));
+
+        await InvokeAsync(context, () => executed = true);
+
+        executed.Should().BeTrue();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status204NoContent);
+    }
+
+    [UnitTest]
     public async Task WfsTransaction_WhenDatabaseIsReady_IsNotRefused()
     {
         var executed = false;
@@ -278,6 +323,18 @@ public sealed class DegradedStartupMutationFenceTests
             context.Request.ContentLength = bytes.Length;
         }
 
+        return context;
+    }
+
+    private static DefaultHttpContext ContextWithBytes(
+        DegradedStartupContext degraded,
+        string? query,
+        (byte[] Body, string? ContentType) payload)
+    {
+        var context = Context(HttpMethods.Post, "/wfs", degraded, query);
+        context.Request.Body = new MemoryStream(payload.Body);
+        context.Request.ContentType = payload.ContentType;
+        context.Request.ContentLength = payload.Body.Length;
         return context;
     }
 

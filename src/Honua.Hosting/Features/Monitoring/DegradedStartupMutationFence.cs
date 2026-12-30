@@ -1,8 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text;
 using Honua.Core.Features.Infrastructure.Health;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http;
 
@@ -147,22 +147,22 @@ internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate nex
         var buffer = new byte[4096];
         try
         {
-            var read = await request.Body.ReadAsync(buffer.AsMemory(0, buffer.Length), request.HttpContext.RequestAborted)
-                .ConfigureAwait(false);
-            if (read == 0)
+            var totalRead = await ReadPrefixBytesAsync(request, buffer).ConfigureAwait(false);
+            if (totalRead == 0)
             {
                 return null;
             }
 
-            var text = Encoding.UTF8.GetString(buffer, 0, read);
-            if (text.Length > 0 && text[0] == '\uFEFF')
+            var text = RemoteXmlDocumentParser.TryDecodePrefixForInspection(
+                buffer.AsSpan(0, totalRead), request.ContentType);
+            if (text is null)
             {
-                text = text[1..];
+                return UnreadableOperation;
             }
 
             if (string.IsNullOrWhiteSpace(text))
             {
-                return null;
+                return totalRead == buffer.Length ? UnreadableOperation : null;
             }
 
             return LooksLikeXml(request.ContentType, text)
@@ -176,6 +176,25 @@ internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate nex
                 request.Body.Position = 0;
             }
         }
+    }
+
+    private static async Task<int> ReadPrefixBytesAsync(HttpRequest request, byte[] buffer)
+    {
+        var totalRead = 0;
+        while (totalRead < buffer.Length)
+        {
+            var chunk = await request.Body.ReadAsync(
+                buffer.AsMemory(totalRead, buffer.Length - totalRead),
+                request.HttpContext.RequestAborted).ConfigureAwait(false);
+            if (chunk == 0)
+            {
+                break;
+            }
+
+            totalRead += chunk;
+        }
+
+        return totalRead;
     }
 
     private static bool LooksLikeXml(string? contentType, string text)
