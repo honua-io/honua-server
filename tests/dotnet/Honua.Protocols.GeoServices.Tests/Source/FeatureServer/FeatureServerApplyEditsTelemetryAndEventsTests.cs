@@ -104,9 +104,9 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
         {
             var createdId = await AddFeatureAsync(app, "moved-feature");
             await UpdateFeatureAsync(app,
-                $$$"""{"updates":[{"attributes":{"objectid":{{{createdId}}},"name":"moved-feature"},"geometry":{"x":-122.42,"y":37.78,"spatialReference":{"wkid":4326}}}]}""");
+                $$$$"""{"updates":[{"attributes":{"objectid":{{{{createdId}}}},"name":"moved-feature"},"geometry":{"x":-122.42,"y":37.78,"spatialReference":{"wkid":4326}}}]}""");
             await UpdateFeatureAsync(app,
-                $$$"""{"updates":[{"attributes":{"objectid":{{{createdId}}},"name":"renamed-only"}}]}""");
+                $$$$"""{"updates":[{"attributes":{"objectid":{{{{createdId}}}},"name":"renamed-only"}}]}""");
 
             published.Should().HaveCount(3);
             published[0].Should().Match<FeatureChangeEventRequest>(e =>
@@ -168,7 +168,7 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
     private static async Task<long> AddFeatureAsync(WebAppFixture fixture, string name)
     {
         using var content = new StringContent(
-            $$$"""{"adds":[{"attributes":{"name":"{{{name}}}"},"geometry":{"x":-122.4194,"y":37.7749,"spatialReference":{"wkid":4326}}}]}""",
+            $$$$"""{"adds":[{"attributes":{"name":"{{{{name}}}}"},"geometry":{"x":-122.4194,"y":37.7749,"spatialReference":{"wkid":4326}}}]}""",
             Encoding.UTF8,
             "application/json");
         var response = await fixture.Client.PostAsync($"/rest/services/{ServiceId}/FeatureServer/{LayerId}/applyEdits", content);

@@ -282,9 +282,9 @@ public sealed class FeatureServerEditResilienceTests
                 services.AddSingleton<IStartupFilter>(new RequestAbortedOverrideFilter(requestAbortedCts.Token))))
             .ReplaceService<IFeatureReader>(featureStore)
             .ReplaceService<IFeatureWriter>(featureStore)
-            .ReplaceService<IOutputCacheStore>(CreateCancellingCacheStore(requestAbortedCts))
+            .ReplaceService<IOutputCacheStore>(new CancellingOutputCacheStore(requestAbortedCts))
             .ReplaceService<IFeatureChangeEventPublisher>(publisher)
-            .ReplaceService<IPluginEditPipeline>(CreateRecordingPluginPipeline(() => afterHooksCalled++));
+            .ReplaceService<IPluginEditPipeline>(new RecordingPluginEditPipeline(() => afterHooksCalled++));
         fixture.UseInMemoryFeatureProvider(featureStore);
 
         await RunWithFixtureAsync(fixture, async app =>
@@ -299,28 +299,36 @@ public sealed class FeatureServerEditResilienceTests
         });
     }
 
-    private static IOutputCacheStore CreateCancellingCacheStore(CancellationTokenSource requestAbortedCts)
+    private sealed class CancellingOutputCacheStore(CancellationTokenSource requestAbortedCts) : IOutputCacheStore
     {
-        var cacheStore = Substitute.For<IOutputCacheStore>();
-        cacheStore.EvictByTagAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                requestAbortedCts.Cancel();
-                call.Arg<CancellationToken>().ThrowIfCancellationRequested();
-                return ValueTask.CompletedTask;
-            });
-        return cacheStore;
+        public ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken)
+        {
+            requestAbortedCts.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken)
+            => ValueTask.FromResult<byte[]?>(null);
+
+        public ValueTask SetAsync(string key, byte[] value, string[]? tags, TimeSpan validFor, CancellationToken cancellationToken)
+            => ValueTask.CompletedTask;
     }
 
-    private static IPluginEditPipeline CreateRecordingPluginPipeline(Action onAfterHook)
+    private sealed class RecordingPluginEditPipeline(Action onAfterHook) : IPluginEditPipeline
     {
-        var pluginPipeline = Substitute.For<IPluginEditPipeline>();
-        pluginPipeline.HasPlugins.Returns(true);
-        pluginPipeline.ValidateAndRunBeforeHooksAsync(Arg.Any<EditHookContext>(), Arg.Any<CancellationToken>())
-            .Returns(ValueTask.FromResult(PluginEditOutcome.Allowed));
-        pluginPipeline.RunAfterHooksAsync(Arg.Any<EditHookContext>(), Arg.Any<CancellationToken>())
-            .Returns(_ => { onAfterHook(); return ValueTask.CompletedTask; });
-        return pluginPipeline;
+        public bool HasPlugins => true;
+
+        public ValueTask<PluginEditOutcome> ValidateAndRunBeforeHooksAsync(
+            EditHookContext context,
+            CancellationToken cancellationToken)
+            => ValueTask.FromResult(PluginEditOutcome.Allowed);
+
+        public ValueTask RunAfterHooksAsync(EditHookContext context, CancellationToken cancellationToken)
+        {
+            onAfterHook();
+            return ValueTask.CompletedTask;
+        }
     }
 
     private static async Task RunWithFixtureAsync(WebAppFixture fixture, Func<WebAppFixture, Task> test)
