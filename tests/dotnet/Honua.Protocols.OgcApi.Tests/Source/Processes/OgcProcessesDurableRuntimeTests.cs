@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -19,6 +18,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite.Features;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes;
 
@@ -124,16 +124,9 @@ public sealed class OgcProcessesDurableRuntimeTests
     [Endpoint("GET /ogc/processes/jobs/{jobId}/results")]
     public async Task GetResults_WhenFeatureStreamReadFails_ReturnsGeneric500AndLogsJobIdAndException()
     {
-        var logCapture = new CapturedLogProvider();
-        var fixture = PostgresJobHost.Create()
-            .ConfigureServices(services =>
-            {
-                services.RemoveAll<IJobExecutor>();
-                services.AddSingleton<IJobExecutor, FeatureStreamReferenceExecutor>();
-                services.RemoveAll<IGeoprocessingFeatureStreamReader>();
-                services.AddSingleton<IGeoprocessingFeatureStreamReader, FailingFeatureStreamReader>();
-                services.AddSingleton<ILoggerProvider>(logCapture);
-            });
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var fixture = CreateFailingFeatureStreamFixture(logger);
 
         await PostgresJobHost.StartAsync(fixture);
         try
@@ -150,15 +143,47 @@ public sealed class OgcProcessesDurableRuntimeTests
             result.StatusCode.Should().Be(HttpStatusCode.InternalServerError, body);
             body.Should().Contain("The feature stream output is unavailable.");
             body.Should().NotContain("secret-stream-path");
-            logCapture.Entries.Should().Contain(entry =>
-                entry.Level is LogLevel.Error or LogLevel.Warning
-                && entry.Message.Contains(jobId, StringComparison.Ordinal)
-                && entry.Exception is IOException);
+            AssertLoggedFeatureStreamFailure(logger, jobId);
         }
         finally
         {
             await fixture.DisposeAsync();
         }
+    }
+
+    private static WebAppFixture CreateFailingFeatureStreamFixture(ILogger logger)
+    {
+        var logProvider = Substitute.For<ILoggerProvider>();
+        logProvider.CreateLogger(Arg.Any<string>()).Returns(logger);
+        var streamReader = Substitute.For<IGeoprocessingFeatureStreamReader>();
+        streamReader.ReadAsync(
+                Arg.Any<string>(),
+                Arg.Any<ExecutionJobRecord>(),
+                Arg.Any<long>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new FailingAsyncEnumerable<IFeature>());
+
+        return PostgresJobHost.Create()
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<IJobExecutor>();
+                services.AddSingleton<IJobExecutor, FeatureStreamReferenceExecutor>();
+                services.RemoveAll<IGeoprocessingFeatureStreamReader>();
+                services.AddSingleton(streamReader);
+                services.AddSingleton(logProvider);
+            });
+    }
+
+    private static void AssertLoggedFeatureStreamFailure(ILogger logger, string jobId)
+    {
+        logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(call => call.GetArguments())
+            .Should().Contain(args =>
+                args[0] is LogLevel.Error or LogLevel.Warning
+                && args[2] != null
+                && args[2]!.ToString()!.Contains(jobId, StringComparison.Ordinal)
+                && args[3] is IOException);
     }
 
     private static async Task<string> SubmitAsyncBufferJobAsync(HttpClient client)
@@ -247,23 +272,6 @@ public sealed class OgcProcessesDurableRuntimeTests
         }
     }
 
-    private sealed class FailingFeatureStreamReader : IGeoprocessingFeatureStreamReader
-    {
-        public IAsyncEnumerable<IFeature> ReadAsync(
-            string reference,
-            ExecutionJobRecord authorizedJob,
-            long maximumBytes,
-            CancellationToken cancellationToken)
-            => new FailingAsyncEnumerable<IFeature>();
-
-        public IAsyncEnumerable<VerifiedFeatureRow> ReadRowsAsync(
-            string reference,
-            ExecutionJobRecord authorizedJob,
-            long maximumBytes,
-            CancellationToken cancellationToken)
-            => new FailingAsyncEnumerable<VerifiedFeatureRow>();
-    }
-
     private sealed class FailingAsyncEnumerable<T> : IAsyncEnumerable<T>, IAsyncEnumerator<T>
     {
         public T Current => throw new InvalidOperationException();
@@ -274,33 +282,5 @@ public sealed class OgcProcessesDurableRuntimeTests
             => ValueTask.FromException<bool>(new IOException("secret-stream-path /var/lib/honua/missing.ndjson"));
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-
-    private sealed record CapturedLogEntry(LogLevel Level, string Message, Exception? Exception);
-
-    private sealed class CapturedLogProvider : ILoggerProvider
-    {
-        public ConcurrentQueue<CapturedLogEntry> Entries { get; } = new();
-
-        public ILogger CreateLogger(string categoryName) => new CapturedLogger(Entries);
-
-        public void Dispose()
-        {
-        }
-
-        private sealed class CapturedLogger(ConcurrentQueue<CapturedLogEntry> entries) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter)
-                => entries.Enqueue(new CapturedLogEntry(logLevel, formatter(state, exception), exception));
-        }
     }
 }
