@@ -205,7 +205,8 @@ public sealed class WfsLegacyEndpointsTests
         var cityQuery = recordedQueries.First(q => q.LayerId == 1).Query;
         var parkQuery = recordedQueries.First(q => q.LayerId == 2).Query;
         (cityQuery.SqlFilter?.Sql).Should().Be("population = '350000'");
-        cityQuery.OrderBy.Should().Be("population DESC");
+        cityQuery.OrderBy.Should().NotBeNull();
+        cityQuery.OrderBy!.Value.Should().ContainSingle(clause => clause.Field == "population" && !clause.Ascending);
         cityQuery.OutputSrid.Should().Be(3857);
         (parkQuery.SqlFilter?.Sql).Should().Be("title = 'Diamond Head'");
         parkQuery.OrderBy.Should().BeNull();
