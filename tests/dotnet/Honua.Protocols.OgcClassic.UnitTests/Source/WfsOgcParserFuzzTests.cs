@@ -54,7 +54,7 @@ public sealed class WfsOgcParserFuzzTests
     [UnitTest]
     public void WfsXsdLexicalValues_ChangedValues_AreReadOrRefused()
         => Fuzz(20260419, LexicalValue, ValSeeds, static text =>
-            Fields.Count(field => WfsXsdLexicalValues.Parse(field, text) is not null) > 0);
+            Array.FindAll(Fields, field => WfsXsdLexicalValues.Parse(field, text) is not null).Length > 0);
 
     [UnitTest]
     public void SplitBbox_ChangedBoxes_AreReadOrRefused()
@@ -79,13 +79,13 @@ public sealed class WfsOgcParserFuzzTests
         {
             var resource = ResourceWithExtension("wms", text);
             _ = OgcClassicDeclaredDimensions.HasWmsTimeDimension(resource);
-            return OgcClassicDeclaredDimensions.ReadWmsDimensions(resource).Any();
+            return OgcClassicDeclaredDimensions.ReadWmsDimensions(resource).Length > 0;
         });
         Fuzz(20260503, WmtsDimensions, DimJsonSeeds, static text =>
         {
             var resource = ResourceWithExtension("wmts", text);
             _ = OgcClassicDeclaredDimensions.IsWmtsQueryable(resource);
-            return OgcClassicDeclaredDimensions.ReadWmtsDimensions(resource).Any();
+            return OgcClassicDeclaredDimensions.ReadWmtsDimensions(resource).Length > 0;
         });
     }
 

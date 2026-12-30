@@ -106,29 +106,29 @@ public sealed class ODataParserFuzzTests
 
     [UnitTest]
     public void ODataPathParser_ChangedPaths_AreReadOrRefused()
-        => Fuzz(20260424, Path, PathSeeds, static (_, text) => ODataPathParser.TryParse(text, out _, out _));
+        => Fuzz(20260424, Path, PathSeeds, static text => ODataPathParser.TryParse(text, out _, out _));
 
     [UnitTest]
     public void ODataSearchService_ChangedExpressions_AreReadOrRefused()
-        => Fuzz(20260425, Search, SearchSeeds, static (_, text) => ODataSearchService.ParseSearchExpression(text) is not null);
+        => Fuzz(20260425, Search, SearchSeeds, static text => ODataSearchService.ParseSearchExpression(text) is not null);
 
     [UnitTest]
     public void ODataSkipTokenService_ChangedTokens_AreReadOrRefused()
     {
         var scope = new ODataSkipTokenScope(null, "disc", null);
         string[] seeds = [ODataSkipTokenService.EncodeKeyset(12, scope), ODataSkipTokenService.Encode(40, null, null, "disc"), "0", "-1", "abc", "==", "k"];
-        Fuzz(20260426, KeysetToken, seeds, (_, text) => ODataSkipTokenService.DecodeKeyset(text, scope) is not null);
-        Fuzz(20260427, OffsetToken, seeds, static (_, text) => ODataSkipTokenService.TryDecode(text, null, null, "disc", out _, out _));
+        Fuzz(20260426, KeysetToken, seeds, text => ODataSkipTokenService.DecodeKeyset(text, scope) is not null);
+        Fuzz(20260427, OffsetToken, seeds, static text => ODataSkipTokenService.TryDecode(text, null, null, "disc", out _, out _));
     }
 
     [UnitTest]
     public void ODataTokenizer_ChangedLists_AreSplitWithoutFailing()
-        => Fuzz(20260428, Tokenizer, TokenizerSeeds, static (_, text) =>
+        => Fuzz(20260428, Tokenizer, TokenizerSeeds, static text =>
         {
             _ = ODataParsingUtilities.HasEmptyCommaSeparatedToken(text);
             _ = ODataParsingUtilities.TryParseOptionalInt(text, "$top", out _, out _);
             _ = ODataParsingUtilities.TryParseOptionalBool(text, "$count", out _, out _);
-            return ODataQueryTokenizer.SplitTopLevel(text).Any();
+            return ODataQueryTokenizer.SplitTopLevel(text).Count > 0;
         });
 
     [UnitTest]
@@ -143,6 +143,9 @@ public sealed class ODataParserFuzzTests
 
             return parsed is not null;
         });
+
+    private static void Fuzz(int randomSeed, FuzzTarget target, string[] seeds, Func<string, bool> parse)
+        => Fuzz(randomSeed, target, seeds, (_, text) => parse(text));
 
     private static void Fuzz(int randomSeed, FuzzTarget target, string[] seeds, Func<FuzzFindings, string, bool> parse)
     {
