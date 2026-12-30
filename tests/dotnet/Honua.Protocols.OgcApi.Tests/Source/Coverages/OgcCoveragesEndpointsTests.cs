@@ -24,6 +24,7 @@ using Honua.TestKit.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using NetTopologySuite.IO;
+using Npgsql;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Coverages;
@@ -798,6 +799,41 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         collectionProperties.TryGetProperty("domainset", out _).Should().BeTrue();
         collectionProperties.TryGetProperty("rangetype", out _).Should().BeTrue();
         collectionProperties.TryGetProperty("geozarr", out _).Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("GET /ogc/coverages/collections")]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}")]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/schema")]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
+    public async Task Coverages_TransientDatabaseOutage_ReturnsServiceUnavailableWithRetryAfter()
+    {
+        var outage = new PostgresException(
+            "terminating connection due to administrator command",
+            "FATAL",
+            "FATAL",
+            "57P01");
+        _rasterStore.GetPrimaryRasterInfoAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<RasterInfo?>(outage));
+
+        var paths = new[]
+        {
+            "/ogc/coverages/collections",
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}",
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/schema",
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage"
+        };
+
+        foreach (var path in paths)
+        {
+            using var response = await _fixture.Client.GetAsync(path);
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "path {0} returned: {1}", path, body);
+            response.Headers.TryGetValues("Retry-After", out var retryAfter).Should().BeTrue("path {0} should set Retry-After", path);
+            retryAfter!.Single().Should().MatchRegex("^[1-9][0-9]*$");
+            body.Should().NotContain("terminating connection");
+        }
     }
 
     private static RasterInfo CreateRasterInfo()

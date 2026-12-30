@@ -297,13 +297,10 @@ internal sealed partial class OgcCoveragesHandler
         {
             throw;
         }
-        // Intentionally generic: this is the top-level request handler boundary; any
-        // unanticipated failure must map to a generic 500 rather than crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            OgcCoveragesLog.RequestFailed(_logger, ex, "collections", null);
             HonuaTelemetry.RecordException(activity, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving coverage collections.");
+            throw;
         }
     }
 
@@ -317,57 +314,43 @@ internal sealed partial class OgcCoveragesHandler
         context.Items[RequestTelemetryClassifier.OperationItemKey] = "collection";
         OgcCoveragesLog.CollectionRequested(_logger, collectionId);
 
-        try
+        if (!OgcCoreMetadataUtilities.TryPrepareMetadataResponse(
+                context,
+                f,
+                MetadataQueryParameters,
+                out var outputFormat,
+                out var errorResult))
         {
-            if (!OgcCoreMetadataUtilities.TryPrepareMetadataResponse(
-                    context,
-                    f,
-                    MetadataQueryParameters,
-                    out var outputFormat,
-                    out var errorResult))
-            {
-                return errorResult!;
-            }
+            return errorResult!;
+        }
 
-            var resolution = await ResolveCoverageAsync(context, collectionId, cancellationToken).ConfigureAwait(false);
-            if (resolution.Error is not null)
-            {
-                return resolution.Error;
-            }
+        var resolution = await ResolveCoverageAsync(context, collectionId, cancellationToken).ConfigureAwait(false);
+        if (resolution.Error is not null)
+        {
+            return resolution.Error;
+        }
 
-            var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-            var collection = resolution.ZarrRegistration is { } zarrCollection
-                ? Services.ZarrCoverageService.CreateCollection(
+        var baseUrl = BaseUrlResolver.GetBaseUrl(context);
+        var collection = resolution.ZarrRegistration is { } zarrCollection
+            ? Services.ZarrCoverageService.CreateCollection(
+                resolution.Resource!,
+                resolution.StorageLayerId!.Value,
+                zarrCollection,
+                baseUrl)
+            : await CreateCollectionAsync(
                     resolution.Resource!,
+                    resolution.ServicePath,
                     resolution.StorageLayerId!.Value,
-                    zarrCollection,
-                    baseUrl)
-                : await CreateCollectionAsync(
-                        resolution.Resource!,
-                        resolution.ServicePath,
-                        resolution.StorageLayerId!.Value,
-                        resolution.Raster!.Value,
-                        baseUrl,
-                        cancellationToken)
-                    .ConfigureAwait(false);
+                    resolution.Raster!.Value,
+                    baseUrl,
+                    cancellationToken)
+                .ConfigureAwait(false);
 
-            return OgcCommonUtilities.FormatMetadataResponse(
-                collection,
-                OgcCoveragesJsonContext.Default.OgcCoverageCollection,
-                outputFormat,
-                "Coverage collection");
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        // Intentionally generic: this is the top-level request handler boundary; any
-        // unanticipated failure must map to a generic 500 rather than crash the request.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            OgcCoveragesLog.RequestFailed(_logger, ex, "collection", collectionId);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving the coverage collection.");
-        }
+        return OgcCommonUtilities.FormatMetadataResponse(
+            collection,
+            OgcCoveragesJsonContext.Default.OgcCoverageCollection,
+            outputFormat,
+            "Coverage collection");
     }
 
     public async Task<IResult> GetSchemaAsync(
@@ -380,54 +363,40 @@ internal sealed partial class OgcCoveragesHandler
         context.Items[RequestTelemetryClassifier.OperationItemKey] = "schema";
         OgcCoveragesLog.SchemaRequested(_logger, collectionId);
 
-        try
+        if (!OgcCoreMetadataUtilities.TryPrepareMetadataResponse(
+                context,
+                f,
+                MetadataQueryParameters,
+                out var outputFormat,
+                out var errorResult))
         {
-            if (!OgcCoreMetadataUtilities.TryPrepareMetadataResponse(
-                    context,
-                    f,
-                    MetadataQueryParameters,
-                    out var outputFormat,
-                    out var errorResult))
-            {
-                return errorResult!;
-            }
+            return errorResult!;
+        }
 
-            var resolution = await ResolveCoverageAsync(context, collectionId, cancellationToken).ConfigureAwait(false);
-            if (resolution.Error is not null)
-            {
-                return resolution.Error;
-            }
+        var resolution = await ResolveCoverageAsync(context, collectionId, cancellationToken).ConfigureAwait(false);
+        if (resolution.Error is not null)
+        {
+            return resolution.Error;
+        }
 
-            var schema = resolution.ZarrRegistration is { } zarrSchema
-                ? Services.ZarrCoverageService.CreateSchema(
+        var schema = resolution.ZarrRegistration is { } zarrSchema
+            ? Services.ZarrCoverageService.CreateSchema(
+                resolution.Resource!,
+                resolution.StorageLayerId!.Value,
+                zarrSchema)
+            : await CreateSchemaAsync(
                     resolution.Resource!,
                     resolution.StorageLayerId!.Value,
-                    zarrSchema)
-                : await CreateSchemaAsync(
-                        resolution.Resource!,
-                        resolution.StorageLayerId!.Value,
-                        resolution.Raster!.Value,
-                        cancellationToken)
-                    .ConfigureAwait(false);
+                    resolution.Raster!.Value,
+                    cancellationToken)
+                .ConfigureAwait(false);
 
-            return OgcCommonUtilities.FormatMetadataResponse(
-                schema,
-                OgcCoveragesJsonContext.Default.CoverageSchema,
-                outputFormat,
-                "Coverage schema",
-                jsonContentType: MediaTypes.SchemaJson);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        // Intentionally generic: this is the top-level request handler boundary; any
-        // unanticipated failure must map to a generic 500 rather than crash the request.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            OgcCoveragesLog.RequestFailed(_logger, ex, "schema", collectionId);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving the coverage schema.");
-        }
+        return OgcCommonUtilities.FormatMetadataResponse(
+            schema,
+            OgcCoveragesJsonContext.Default.CoverageSchema,
+            outputFormat,
+            "Coverage schema",
+            jsonContentType: MediaTypes.SchemaJson);
     }
 
     public async Task<IResult> GetCoverageAsync(
@@ -558,14 +527,10 @@ internal sealed partial class OgcCoveragesHandler
             telemetry.RecordException(ex);
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid coverage request.");
         }
-        // Intentionally generic: this is the top-level request handler boundary; any
-        // unanticipated failure not already handled by the ArgumentException case above
-        // must map to a generic 500 rather than crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            OgcCoveragesLog.RequestFailed(_logger, ex, "coverage", collectionId);
             telemetry.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving the coverage.");
+            throw;
         }
     }
 
