@@ -103,41 +103,9 @@ internal static partial class ExpressionEvaluator
             return null;
         }
 
-        return op switch
-        {
-            "get" => EvaluateGet(array, properties),
-            "has" => EvaluateHas(array, properties),
-            "zoom" => EvaluateZoom(zoom),
-            "!" => EvaluateNot(array, properties, zoom),
-            "case" => EvaluateCase(array, properties, zoom),
-            "match" => EvaluateMatch(array, properties, zoom),
-            "step" => EvaluateStep(array, properties, zoom),
-            "interpolate" => EvaluateInterpolate(array, properties, zoom),
-            "literal" => array.Length > 1 ? EvaluateLiteral(array[1]) : null,
-            "to-string" => EvaluateToString(array, properties, zoom),
-            "to-number" => EvaluateToNumber(array, properties, zoom),
-            "typeof" => EvaluateTypeof(array, properties, zoom),
-            "concat" => EvaluateConcat(array, properties, zoom),
-            "downcase" => EvaluateDowncase(array, properties, zoom),
-            "in" => EvaluateIn(array, properties, zoom),
-            "index-of" => EvaluateIndexOf(array, properties, zoom),
-            "length" => EvaluateLength(array, properties, zoom),
-            "slice" => EvaluateSlice(array, properties, zoom),
-            "==" => EvaluateComparison(array, properties, zoom, CompareEqual),
-            "!=" => EvaluateComparison(array, properties, zoom, CompareNotEqual),
-            "<" => EvaluateComparison(array, properties, zoom, CompareLessThan),
-            ">" => EvaluateComparison(array, properties, zoom, CompareGreaterThan),
-            "<=" => EvaluateComparison(array, properties, zoom, CompareLessThanOrEqual),
-            ">=" => EvaluateComparison(array, properties, zoom, CompareGreaterThanOrEqual),
-            "all" => EvaluateAll(array, properties, zoom),
-            "any" => EvaluateAny(array, properties, zoom),
-            "coalesce" => EvaluateCoalesce(array, properties, zoom),
-            "+" => EvaluateArithmetic(array, properties, zoom, (a, b) => a + b),
-            "-" => EvaluateArithmetic(array, properties, zoom, (a, b) => a - b),
-            "*" => EvaluateArithmetic(array, properties, zoom, (a, b) => a * b),
-            "/" => EvaluateArithmetic(array, properties, zoom, (a, b) => Math.Abs(b) > NumericEpsilon ? a / b : 0),
-            _ => null
-        };
+        return OperatorEvaluators.TryGetValue(op, out var evaluator)
+            ? evaluator(array, properties, zoom)
+            : null;
     }
 
     // A missing zoom throws instead of substituting a level, because a placeholder would collapse every ramp onto one stop.
@@ -712,9 +680,14 @@ internal static partial class ExpressionEvaluator
             return 0.0;
         }
 
-        var left = ConvertToFloat(Evaluate(array[1], properties, zoom), 0f);
-        var right = ConvertToFloat(Evaluate(array[2], properties, zoom), 0f);
-        return op(left, right);
+        var result = ConvertToDouble(Evaluate(array[1], properties, zoom), 0d);
+        for (int i = 2; i < array.Length; i++)
+        {
+            var next = ConvertToDouble(Evaluate(array[i], properties, zoom), 0d);
+            result = op(result, next);
+        }
+
+        return result;
     }
 
     private static bool CompareEqual(object? a, object? b) =>
@@ -752,7 +725,7 @@ internal static partial class ExpressionEvaluator
         null => null,
         bool boolean => boolean ? "true" : "false",
         double number => EcmaScriptNumberFormatter.Format(number),
-        float number => EcmaScriptNumberFormatter.Format(double.Parse(number.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)),
+        float number => EcmaScriptNumberFormatter.Format(FloatToDecimalDouble(number)),
         decimal number when decimal.IsInteger(number) => decimal.Truncate(number).ToString(CultureInfo.InvariantCulture),
         decimal number => EcmaScriptNumberFormatter.Format((double)number),
         _ => value.ToString()
@@ -760,30 +733,39 @@ internal static partial class ExpressionEvaluator
 
     private static bool CompareNotEqual(object? a, object? b) => !CompareEqual(a, b);
 
-    private static bool CompareLessThan(object? a, object? b)
+    private static bool CompareLessThan(object? a, object? b) =>
+        ToComparableDouble(a) is { } left && ToComparableDouble(b) is { } right && left < right;
+
+    private static bool CompareGreaterThan(object? a, object? b) =>
+        ToComparableDouble(a) is { } left && ToComparableDouble(b) is { } right && left > right;
+
+    private static bool CompareLessThanOrEqual(object? a, object? b) =>
+        ToComparableDouble(a) is { } left && ToComparableDouble(b) is { } right && left <= right;
+
+    private static bool CompareGreaterThanOrEqual(object? a, object? b) =>
+        ToComparableDouble(a) is { } left && ToComparableDouble(b) is { } right && left >= right;
+
+    private static double? ToComparableDouble(object? value) =>
+        ToDouble(value) is { } number && !double.IsNaN(number) ? number : null;
+
+    private static bool IsTruthy(object? value) => value switch
     {
-        var af = ConvertToFloat(a, 0f);
-        var bf = ConvertToFloat(b, 0f);
-        return af < bf;
-    }
-
-    private static bool CompareGreaterThan(object? a, object? b) => CompareLessThan(b, a);
-
-    private static bool CompareLessThanOrEqual(object? a, object? b) => !CompareGreaterThan(a, b);
-
-    private static bool CompareGreaterThanOrEqual(object? a, object? b) => !CompareLessThan(a, b);
-
-    private static bool IsTruthy(object? value)
-    {
-        return value switch
-        {
-            null => false,
-            bool b => b,
-            double d => Math.Abs(d) > NumericEpsilon,
-            string s => s.Length > 0,
-            _ => true
-        };
-    }
+        null => false,
+        bool b => b,
+        double d => !double.IsNaN(d) && Math.Abs(d) > NumericEpsilon,
+        float f => !float.IsNaN(f) && Math.Abs(f) > NumericEpsilon,
+        int i => i != 0,
+        long l => l != 0,
+        short s => s != 0,
+        byte b => b != 0,
+        sbyte sb => sb != 0,
+        ushort us => us != 0,
+        uint ui => ui != 0,
+        ulong ul => ul != 0,
+        decimal m => m != 0m,
+        string s => s.Length > 0,
+        _ => true
+    };
 
     private static bool TryGetString(MapLibreExpression expression, out string? value)
     {
@@ -1012,15 +994,29 @@ internal static partial class ExpressionEvaluator
     internal static float ConvertToFloat(object? value, float defaultValue) =>
         TryConvertToFloat(value, out var result) ? result : defaultValue;
 
-    private static double ConvertToDouble(object? value, double defaultValue) => value switch
+    private static double ConvertToDouble(object? value, double defaultValue) =>
+        ToDouble(value) ?? defaultValue;
+
+    private static double FloatToDecimalDouble(float number) =>
+        float.IsFinite(number)
+            ? double.Parse(number.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)
+            : number;
+
+    private static double? ToDouble(object? value) => value switch
     {
         double d => d,
-        float f => f,
+        float f => FloatToDecimalDouble(f),
         int i => i,
         long lng => lng,
+        short s => s,
+        byte b => b,
+        sbyte sb => sb,
+        ushort us => us,
+        uint ui => ui,
+        ulong ul => ul,
         decimal dec => (double)dec,
         string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
-        _ => defaultValue
+        _ => null
     };
 
     private static bool TryConvertToFloat(object? value, out float result)
