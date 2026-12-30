@@ -11,6 +11,7 @@ using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 using Npgsql;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
