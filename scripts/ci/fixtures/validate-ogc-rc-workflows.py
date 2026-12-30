@@ -343,6 +343,39 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             status_file.write_text("maps\t1\n")
             self.assertNotEqual(0, subprocess.run(["bash", "-c", gate["run"]], env=candidate_env, capture_output=True).returncode)
 
+    def test_release_bundle_promote_survives_skipped_conformance_and_waits_for_sdk_publishes(self):
+        jobs = workflow("release-bundle.yml")["jobs"]
+        promote = jobs["promote"]
+        promote_if = promote["if"]
+        self.assertIn("!cancelled()", promote_if)
+        self.assertIn("needs.aggregate.result == 'success'", promote_if)
+        self.assertIn("needs.sdk-cut.result == 'success'", promote_if)
+        self.assertIn("needs.release-context.outputs.candidate == 'true' && github.event.inputs.promote == 'true'", promote_if)
+
+        step = next(s for s in promote["steps"] if s.get("name") == "Publish SDKs (real) and retag the RC image as release")
+        run = step["run"]
+        self.assertNotIn("gh workflow run", run)
+        dispatch_idx = run.index("./scripts/release/dispatch-and-wait.sh")
+        self.assertIn("dry_run=false", run)
+        sha_idx = run.index(".headSha")
+        retag_idx = run.index("docker buildx imagetools create")
+        self.assertLess(dispatch_idx, retag_idx)
+        self.assertLess(sha_idx, retag_idx)
+        downloads = {s.get("with", {}).get("name") for s in promote["steps"]}
+        self.assertIn("sdk-publish-evidence", downloads)
+        self.assertIn("sdk-evidence", downloads)
+
+    def test_release_bundle_integration_never_dispatches_raw_sha_ref(self):
+        jobs = workflow("release-bundle.yml")["jobs"]
+        step = next(s for s in jobs["integration"]["steps"] if s.get("name") == "Run integration lanes against the RC image")
+        run = step["run"]
+        self.assertIn('dispatch_ref="trunk"', run)
+        self.assertNotIn('dispatch_ref="${CURRENT_SHA}"', run)
+        self.assertNotIn('--ref "${CURRENT_SHA}"', run)
+        self.assertNotIn('--ref "$CURRENT_SHA"', run)
+        self.assertIn(".headSha", run)
+        self.assertIn("${CURRENT_SHA}", run)
+
 
 if __name__ == "__main__":
     unittest.main()
