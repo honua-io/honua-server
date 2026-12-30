@@ -232,7 +232,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
                 """;
             var differentSourceRequest = ReimportRequest(schema) with
             {
-                ServiceUrl = "https://example.com/arcgis/rest/services/OtherInspections/FeatureServer",
+                ServiceUrl = "https://example.com/geoservices/rest/services/OtherInspections/FeatureServer",
                 ImportAttachments = false
             };
 
