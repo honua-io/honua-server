@@ -331,7 +331,7 @@ internal sealed partial class StreamingFileImportService
                 var stagesIntoSibling = loadMode.SwapsInWholeTable() || appendUsesStaging;
                 IReadOnlyList<ImportTypedColumn> typedColumns = [];
                 IReadOnlyList<string> appendFitWarnings = [];
-                ImportAddedColumns.AppendedTable? appendedTable = null;
+                ImportAddedColumns.TableBeforeImport? appendedTable = null;
                 if (stagesIntoSibling)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
