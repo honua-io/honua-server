@@ -7,13 +7,10 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
-using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
-using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Db.Postgres.Features.Identity;
 using Honua.Infrastructure.Authentication;
-using Honua.Infrastructure.Security;
 using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Infrastructure.Authentication;
 using Honua.Server.Features.Operations;
@@ -21,7 +18,6 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Admin;
@@ -53,24 +49,30 @@ public sealed partial class AgentProposalReplayIntegrationTests
         await AssertReplayedWithServerMintedCredentialAsync(proposalId);
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("the Layer is hidden from the key")]
+    [InlineData("the Layer does not exist")]
+    [InlineData("the key may not change administration settings")]
     [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_admin_exports_create")]
-    public async Task Export_RequesterThatMayNotExportTheLayer_IsRefusedBeforeAPersonIsAsked()
+    public async Task Export_RequesterThatMayNotExportTheLayer_IsRefusedBeforeAPersonIsAsked(string reason)
     {
-        using var agent = ApiKeyClient(await CreateKeyAsync(ReaderAgent));
-        var plan = (await _proposals.GetAsync(
-            await SubmitMcpAsync(agent, "honua_admin_exports_create", ExportArguments(NewExportId())), CancellationToken.None))!.Plan;
-
-        (await FilingRefusalAsync(plan, ["agent", $"read:{WebAppFixture.TestServiceId}/{WebAppFixture.TestLayerId + 1000}"]))
-            .Should().Be(ExportProposalAuthorization.RequesterRefused);
-        (await FilingRefusalAsync(plan, ReaderAgent)).Should().BeNull();
-        var missingLayer = plan! with
+        var exportId = NewExportId();
+        using var agent = ApiKeyClient(await CreateKeyAsync(reason switch
         {
-            ExecutionPayload = plan.ExecutionPayload!.Replace(WebAppFixture.TestServiceId, "no-such-service", StringComparison.Ordinal),
-        };
-        (await FilingRefusalAsync(missingLayer, ReaderAgent)).Should().Be(ExportProposalAuthorization.RequesterRefused, "a hidden Layer looks missing");
+            "the Layer is hidden from the key" =>
+                ["agent", "admin:read", "admin:write", $"read:{WebAppFixture.TestServiceId}/{WebAppFixture.TestLayerId + 1000}"],
+            "the key may not change administration settings" => ["agent", "ops:propose", "read:*"],
+            _ => ReaderAgent,
+        }));
+        var layerId = reason == "the Layer does not exist" ? WebAppFixture.TestLayerId + 1000 : WebAppFixture.TestLayerId;
+
+        var answer = await CallMcpAsync(agent, ExportArguments(exportId, layerId));
+
+        answer.Should().Contain(ExportProposalAuthorization.RequesterRefused, "a hidden Layer looks missing");
+        (await _proposals.ListActiveAsync()).Should().NotContain(
+            proposal => proposal.Plan!.ExecutionPayload!.Contains(exportId, StringComparison.Ordinal), "nobody is asked to approve it");
     }
 
     [IntegrationTest]
@@ -204,9 +206,9 @@ public sealed partial class AgentProposalReplayIntegrationTests
 
     private static string NewExportId() => $"agent-{Guid.NewGuid():N}"[..24];
 
-    private static object ExportArguments(string exportId) => new
+    private static object ExportArguments(string exportId, int layerId = WebAppFixture.TestLayerId) => new
     {
-        source = new { kind = "layer", serviceId = WebAppFixture.TestServiceId, layerId = WebAppFixture.TestLayerId },
+        source = new { kind = "layer", serviceId = WebAppFixture.TestServiceId, layerId },
         exportId,
         identityField = ExportIdentityField,
         minZoom = 0,
@@ -241,26 +243,6 @@ public sealed partial class AgentProposalReplayIntegrationTests
         using var scope = _fixture.Services.CreateScope();
         (await scope.ServiceProvider.GetRequiredService<IAdminApiKeyStore>().RevokeAsync(Guid.Parse(requester[^36..]), CancellationToken.None))
             .Should().NotBeNull();
-    }
-
-    private async Task<string?> FilingRefusalAsync(OperationProposalPlan? plan, IReadOnlyList<string> permissions)
-    {
-        await using var scope = _fixture.Services.CreateAsyncScope();
-        var issued = await scope.ServiceProvider.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
-            $"agent-filing-{Guid.NewGuid():N}", permissions, DateTimeOffset.UtcNow.AddHours(1), "test", CancellationToken.None);
-        var context = new DefaultHttpContext
-        {
-            RequestServices = scope.ServiceProvider,
-            User = ApiKeyAuthenticationHandler.CreatePrincipal(issued.Record)!,
-        };
-        var request = new OperationGatewayRequest
-        {
-            Kind = OperationClass.AdminConfigChange,
-            OperationId = "admin.exports.create",
-            Plan = plan,
-            RequestedBy = CanonicalSecurityActor.Resolve(context.User)!.ActorId,
-        };
-        return await ExportProposalAuthorization.RefusalAsync(request, context, CancellationToken.None);
     }
 
     private async Task<Guid> RestrictAgentsAsync(IServiceProvider services, string restriction)

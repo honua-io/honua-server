@@ -8,6 +8,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 using Honua.Server.Features.Operations;
+using Microsoft.AspNetCore.Authorization;
 
 namespace Honua.Server.Features.Admin.Exports;
 
@@ -31,6 +32,13 @@ internal static class ExportProposalAuthorization
         }
 
         if (ReadRequest(request.Plan?.ExecutionPayload ?? request.ExecutionPayload) is not { } export)
+        {
+            return RequesterRefused;
+        }
+
+        var admitted = await context.RequestServices.GetRequiredService<IAuthorizationService>()
+            .AuthorizeAsync(context.User, context, AuthenticationExtensions.AdminPolicy).ConfigureAwait(false);
+        if (!admitted.Succeeded)
         {
             return RequesterRefused;
         }

@@ -30,6 +30,8 @@ public sealed class ApprovedOperationRequesterFilterTests
     private const string Route = "/api/v1/admin/exports";
     private const string Requester = "bearer:subject:https%3A%2F%2Fidentity.example:operator";
 
+    private static readonly Guid RequesterKey = Guid.Parse("5b0c0e52-6f0e-4bb4-9a57-0a5b7f6c9a11");
+
     private static readonly ExportCreateRequest Approved = new()
     {
         Source = new ExportSourceRequest { Kind = "layer", ServiceId = "parcels", LayerId = 0 },
@@ -86,6 +88,24 @@ public sealed class ApprovedOperationRequesterFilterTests
         context.User.Should().BeSameAs(credential);
     }
 
+    [UnitTheory]
+    [InlineData("current-key", true)]
+    [InlineData("revoked-key", false)]
+    [InlineData("expired-key", false)]
+    public async Task InvokeAsync_ApiKeyRequester_RunsOnlyWhileTheKeyIsValid(string scenario, bool runs)
+    {
+        using var services = Services(scenario);
+        var ran = false;
+
+        await InvokeAsync(Context(services, scenario), scenario, _ =>
+        {
+            ran = true;
+            return ValueTask.FromResult<object?>(null);
+        });
+
+        ran.Should().Be(runs);
+    }
+
     [UnitTest]
     public async Task InvokeAsync_HandlerThrows_RestoresTheCredential()
     {
@@ -116,8 +136,10 @@ public sealed class ApprovedOperationRequesterFilterTests
         var memberships = Substitute.For<IPrincipalMembershipSource>();
         memberships.ResolveMembershipAsync("operator", "https://identity.example", Arg.Any<CancellationToken>())
             .Returns(new PrincipalMembership(scenario != "inactive", [scenario == "lost-admin-role" ? "viewer" : "admin"]));
+        var keys = Substitute.For<IAdminApiKeyStore>();
+        keys.GetAsync(RequesterKey, Arg.Any<CancellationToken>()).Returns(KeyRecord(scenario));
         return new ServiceCollection().AddLogging().AddHttpContextAccessor()
-            .AddSingleton(proposals).AddSingleton(tenant).AddSingleton(memberships).AddSingleton(TimeProvider.System)
+            .AddSingleton(proposals).AddSingleton(tenant).AddSingleton(memberships).AddSingleton(keys).AddSingleton(TimeProvider.System)
             .AddSingleton<IOperationApprovalReplayVerifier, OperationApprovalReplayVerifier>()
             .AddSingleton<IAuthorizationHandler, AdminPermissionAuthorizationHandler>()
             .Configure<RbacOptions>(static _ => { })
@@ -125,6 +147,18 @@ public sealed class ApprovedOperationRequesterFilterTests
                 AuthenticationExtensions.AdminPolicy,
                 static policy => policy.RequireRole("admin").AddRequirements(new AdminPermissionRequirement())))
             .BuildServiceProvider();
+    }
+
+    private static AdminApiKeyRecord KeyRecord(string scenario)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new AdminApiKeyRecord(
+            RequesterKey, "requester", "hnua_", [], ["agent", "admin:write", "read:*"], now.AddDays(-2), now.AddDays(-2),
+            ExpiresAt: scenario == "expired-key" ? now.AddMinutes(-1) : now.AddDays(1),
+            LastUsedAt: null,
+            RotatedAt: null,
+            RevokedAt: scenario == "revoked-key" ? now.AddMinutes(-1) : null,
+            CreatedBy: "test");
     }
 
     private static OperationProposal Proposal(string scenario)
@@ -152,7 +186,9 @@ public sealed class ApprovedOperationRequesterFilterTests
             Kind = OperationClass.AdminConfigChange,
             Status = scenario == "finished" ? OperationProposalStatus.Succeeded : OperationProposalStatus.Executing,
             ResolvedBy = "approver",
-            RequestedBy = Requester,
+            RequestedBy = scenario.EndsWith("-key", StringComparison.Ordinal)
+                ? $"{AuthenticationExtensions.ApiKeyScheme}:api-key:{RequesterKey:D}"
+                : Requester,
             RequestedByRoles = ["admin"],
             Plan = plan,
             SealedPlanHash = scenario == "changed-plan" ? "another" : OperationApprovalPlanSeal.Compute(plan),
