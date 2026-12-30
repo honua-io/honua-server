@@ -148,30 +148,30 @@ public sealed class ODataFilterParser
             return NormalizeComparison(left, op, right, opToken.Position);
         }
 
-        if (Match(ODataFilterTokenType.In))
-        {
-            var inPos = Previous().Position;
-            Consume(ODataFilterTokenType.LeftParen, "Expected '(' after 'in'");
-            var values = new List<FilterExpression>();
-            if (!Check(ODataFilterTokenType.RightParen))
-            {
-                do
-                {
-                    values.Add(ParseAdditiveExpression());
-                    // Cap the number of IN operands so a single malicious request
-                    // cannot force the parser to allocate an arbitrarily large list.
-                    EnsureWithinGuard(() => FilterParserGuard.EnsureInListSize(values.Count, "OData"), inPos);
-                } while (Match(ODataFilterTokenType.Comma));
-            }
+        return Match(ODataFilterTokenType.In) ? ParseInList(left) : left;
+    }
 
-            Consume(ODataFilterTokenType.RightParen, "Expected ')' after value list");
-            return ODataInListNormalizer.Normalize(
-                left,
-                values,
-                new ODataInListRules(IsNonNullValue, (operand, value) => NormalizeComparison(operand, BinaryOperator.Equal, value, inPos)));
+    private FilterExpression ParseInList(FilterExpression left)
+    {
+        var inPos = Previous().Position;
+        Consume(ODataFilterTokenType.LeftParen, "Expected '(' after 'in'");
+        var values = new List<FilterExpression>();
+        if (!Check(ODataFilterTokenType.RightParen))
+        {
+            do
+            {
+                values.Add(ParseAdditiveExpression());
+                // Cap the number of IN operands so a single malicious request
+                // cannot force the parser to allocate an arbitrarily large list.
+                EnsureWithinGuard(() => FilterParserGuard.EnsureInListSize(values.Count, "OData"), inPos);
+            } while (Match(ODataFilterTokenType.Comma));
         }
 
-        return left;
+        Consume(ODataFilterTokenType.RightParen, "Expected ')' after value list");
+        return ODataInListNormalizer.Normalize(
+            left,
+            values,
+            new ODataInListRules(IsNonNullValue, (operand, value) => NormalizeComparison(operand, BinaryOperator.Equal, value, inPos)));
     }
 
     private FilterExpression ParseAdditiveExpression()

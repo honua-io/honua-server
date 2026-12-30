@@ -20,37 +20,26 @@ internal static class ODataInListNormalizer
             return new BinaryExpression(left, BinaryOperator.In, new ValueList(values));
         }
 
-        var nonNullLiterals = new List<FilterExpression>(values.Count);
-        var nullSafeMatches = new List<FilterExpression>();
-        var hasNullLiteral = false;
-        foreach (var value in values)
+        var nonNullLiterals = values.Where(rules.IsNonNullValue).ToArray();
+        var matches = new List<FilterExpression>();
+        if (nonNullLiterals.Length > 0)
         {
-            if (value is Literal { Type: LiteralType.Null })
-            {
-                hasNullLiteral = true;
-            }
-            else if (rules.IsNonNullValue(value))
-            {
-                nonNullLiterals.Add(value);
-            }
-            else
-            {
-                nullSafeMatches.Add(rules.BuildNullSafeEqual(left, value));
-            }
+            matches.Add(new BinaryExpression(left, BinaryOperator.In, new ValueList(nonNullLiterals)));
         }
 
-        if (hasNullLiteral)
+        if (values.Any(IsNullLiteral))
         {
-            nullSafeMatches.Insert(0, new UnaryExpression(UnaryOperator.IsNull, left));
+            matches.Add(new UnaryExpression(UnaryOperator.IsNull, left));
         }
 
-        if (nonNullLiterals.Count > 0)
-        {
-            nullSafeMatches.Insert(0, new BinaryExpression(left, BinaryOperator.In, new ValueList(nonNullLiterals)));
-        }
-
-        return CombineBalanced(nullSafeMatches, 0, nullSafeMatches.Count);
+        matches.AddRange(values
+            .Where(value => !IsNullLiteral(value) && !rules.IsNonNullValue(value))
+            .Select(value => rules.BuildNullSafeEqual(left, value)));
+        return CombineBalanced(matches, 0, matches.Count);
     }
+
+    private static bool IsNullLiteral(FilterExpression value)
+        => value is Literal { Type: LiteralType.Null };
 
     // A balanced tree keeps a flat list within the expression depth limit.
     private static FilterExpression CombineBalanced(List<FilterExpression> matches, int start, int count)
