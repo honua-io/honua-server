@@ -25,6 +25,7 @@ public sealed class LookupConnectionBoundaryGuardTests
         "src/Honua.Db/Postgres/Features/Security/SecureConnectionAwareDatabaseProvider.cs",
 
         // Short policy, registration, and version lookups that retain the caller's gate place.
+        "src/Honua.Db/Postgres/Features/Authorization/PostgresFieldMaskPolicyStore.cs",
         "src/Honua.Db/Postgres/Features/Authorization/PostgresPolicyStoreHelpers.cs",
         "src/Honua.Db/Postgres/Features/Authorization/PostgresRlsPolicyStore.Combined.cs",
         "src/Honua.Db/Postgres/Features/Authorization/PostgresRoleStore.cs",

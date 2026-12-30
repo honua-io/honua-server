@@ -488,4 +488,24 @@ internal static class McpErrorMapper
             CorrelationId = correlationId,
         }
     };
+
+    public static McpJsonRpcError WithCorrelationId(McpJsonRpcError error, string? correlationId)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        if (string.IsNullOrWhiteSpace(correlationId))
+        {
+            return error;
+        }
+
+        if (error.Data is null)
+        {
+            error.Data = new McpErrorData { CorrelationId = correlationId };
+        }
+        else if (string.IsNullOrWhiteSpace(error.Data.CorrelationId))
+        {
+            error.Data.CorrelationId = correlationId;
+        }
+
+        return error;
+    }
 }
