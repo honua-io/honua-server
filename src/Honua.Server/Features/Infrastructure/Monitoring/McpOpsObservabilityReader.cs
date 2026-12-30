@@ -305,9 +305,6 @@ internal sealed partial class McpOpsObservabilityReader(
         var generatedAt = DateTimeOffset.UtcNow;
         var values = observations.OrderBy(value => value).ToArray();
 
-        // A successful read of an empty window is observed at query time; a non-empty page is
-        // observed no later than its newest returned event.
-        var observedAt = values.LastOrDefault(generatedAt);
         var coverage = new EvidenceSourceCoverage
         {
             RequestedFrom = requestedFrom,
@@ -323,7 +320,7 @@ internal sealed partial class McpOpsObservabilityReader(
                 sourceId,
                 EvidencePostureVocabulary.BackendKinds.DurableStore,
                 backendId,
-                observedAt,
+                generatedAt,
                 EventWindowValidity,
                 EvidencePostureVocabulary.ReasonCodes.PartialResult,
                 coverage)
@@ -331,7 +328,7 @@ internal sealed partial class McpOpsObservabilityReader(
                 sourceId,
                 EvidencePostureVocabulary.BackendKinds.DurableStore,
                 backendId,
-                observedAt,
+                generatedAt,
                 EventWindowValidity,
                 coverage);
 

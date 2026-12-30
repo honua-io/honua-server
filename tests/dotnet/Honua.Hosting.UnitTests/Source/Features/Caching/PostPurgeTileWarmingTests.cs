@@ -2,12 +2,17 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Net;
 using System.Security.Claims;
 using FluentAssertions;
+using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.SharedCaching;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Hosting.UnitTests.Source.Features.Caching;
 
@@ -60,6 +65,64 @@ public sealed class PostPurgeTileWarmingTests
         var snapshot = tracker.GetSnapshot(topLimit: 10);
         snapshot.TrackedCount.Should().Be(1);
         snapshot.TopTiles.Single().PathAndQuery.Should().Be("/tiles/1/0/0/2.mvt");
+    }
+
+    [UnitTest]
+    public void HotTileTracker_RecordHttpRequest_MatchesRegionalExternalEditPurgeTagsForNativeTiles()
+    {
+        var tracker = new HotTileTracker();
+        using var services = new ServiceCollection()
+            .Configure<TileOptions>(static options =>
+            {
+                options.TileExtent = 4096;
+                options.TileBuffer = 64;
+            })
+            .BuildServiceProvider();
+
+        var context = CreateTileContext("/tiles/4/5/10/12.mvt");
+        context.RequestServices = services;
+        tracker.RecordHttpRequest(context);
+
+        var matches = tracker.SelectHotTiles(new HotTileQuery
+        {
+            PurgeTargets = ["#honua-region:tiles/4/4/5/6"],
+        });
+
+        matches.Select(static tile => tile.PathAndQuery).Should().Equal("/tiles/4/5/10/12.mvt");
+    }
+
+    [UnitTest]
+    public async Task HttpTileCacheWarmRequester_RequestAsync_SendsAcceptEncodingHeader()
+    {
+        string[]? capturedEncodings = null;
+        using var handler = new CapturingHttpMessageHandler(request =>
+        {
+            capturedEncodings = request.Headers.AcceptEncoding
+                .Select(static header => header.Value)
+                .ToArray();
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient(HttpTileCacheWarmRequester.HttpClientName)
+            .Returns(_ => new HttpClient(handler, disposeHandler: false));
+        var requester = new HttpTileCacheWarmRequester(factory);
+
+        var outcome = await requester.RequestAsync(
+            new Uri("https://tiles.example.test/tiles/1/0/0/0.mvt"),
+            CancellationToken.None);
+
+        outcome.Should().Be(TileWarmOutcome.Warmed);
+        capturedEncodings.Should().NotBeNull();
+        capturedEncodings.Should().Contain(["gzip", "deflate", "br"]);
+
+        var services = new ServiceCollection();
+        services.AddSharedCachePolicy(new ConfigurationBuilder().Build());
+        using var provider = services.BuildServiceProvider();
+        using var configuredClient = provider.GetRequiredService<IHttpClientFactory>()
+            .CreateClient(HttpTileCacheWarmRequester.HttpClientName);
+        configuredClient.DefaultRequestHeaders.AcceptEncoding
+            .Select(static header => header.Value)
+            .Should().Contain(["gzip", "deflate", "br"]);
     }
 
     [UnitTest]
@@ -120,11 +183,13 @@ public sealed class PostPurgeTileWarmingTests
         using var cts = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requesterCompleted = false;
 
         var requester = new AsyncWarmRequester(async (_, _) =>
         {
             entered.TrySetResult();
             await release.Task;
+            requesterCompleted = true;
             return TileWarmOutcome.Warmed;
         });
         using var service = new PostPurgeTileWarmingService(
@@ -138,13 +203,21 @@ public sealed class PostPurgeTileWarmingTests
 
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await cts.CancelAsync();
+
+        await Task.Delay(50);
+        runTask.IsCompleted.Should().BeFalse();
+
         release.TrySetResult();
 
         Func<Task> act = async () => await runTask;
         await act.Should().ThrowAsync<OperationCanceledException>();
+        requesterCompleted.Should().BeTrue();
     }
 
-    private static StaticOptionsMonitor CreateWarmingOptions(int maxTilesPerWarm, int maxConcurrency)
+    private static StaticOptionsMonitor CreateWarmingOptions(
+        int maxTilesPerWarm,
+        int maxConcurrency,
+        int cooldownSeconds = 60)
         => new(new SharedCacheOptions
         {
             Warming = new SharedCacheWarmingOptions
@@ -154,6 +227,7 @@ public sealed class PostPurgeTileWarmingTests
                 MaxTilesPerWarm = maxTilesPerWarm,
                 MaxRequestsPerSecond = 500,
                 MaxConcurrency = maxConcurrency,
+                CooldownSeconds = cooldownSeconds,
             },
         });
 
@@ -161,24 +235,15 @@ public sealed class PostPurgeTileWarmingTests
     public async Task PostPurgeTileWarmingService_NotifyPurgeSubmitted_WarmsMatchingTilesAndHonorsCooldown()
     {
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
-        var options = new StaticOptionsMonitor(new SharedCacheOptions
-        {
-            Warming = new SharedCacheWarmingOptions
-            {
-                Enabled = true,
-                WarmBaseUrl = "https://tiles.example.test",
-                MaxRequestsPerSecond = 500,
-                CooldownSeconds = 60,
-            },
-        });
+        var options = CreateWarmingOptions(maxTilesPerWarm: 10, maxConcurrency: 2, cooldownSeconds: 60);
         var tracker = new HotTileTracker(options, clock);
         tracker.Record(new HotTileObservation("/tiles/4/2/1/1.mvt", new SharedCacheSubject("parcels", "4"), ["layer:4"]));
         tracker.Record(new HotTileObservation("/tiles/9/2/1/1.mvt", new SharedCacheSubject("other", "9"), ["layer:9"]));
 
-        var warmedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var warmSignals = new SemaphoreSlim(0);
         var requester = new RecordingWarmRequester(_ =>
         {
-            warmedSignal.TrySetResult();
+            warmSignals.Release();
             return TileWarmOutcome.Warmed;
         });
         using var service = new PostPurgeTileWarmingService(
@@ -186,13 +251,48 @@ public sealed class PostPurgeTileWarmingTests
             requester,
             new PostPurgeTileWarmingDependencies { Options = options, TimeProvider = clock });
 
-        service.NotifyPurgeSubmitted([$"{CdnCacheTags.InvalidationPrefix}layer:4"]);
-        await warmedSignal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await SubmitPurgeAndWaitAsync(service, warmSignals, expectedRuns: 1);
+        requester.RequestedUris.Select(static uri => uri.AbsolutePath).Should().Equal("/tiles/4/2/1/1.mvt");
+
         // Second purge inside the cooldown window must not dispatch a duplicate warm run.
         service.NotifyPurgeSubmitted([$"{CdnCacheTags.InvalidationPrefix}layer:4"]);
         await Task.Delay(50);
+        service.GetStatus().TotalRuns.Should().Be(1);
+        requester.RequestedUris.Select(static uri => uri.AbsolutePath).Should().Equal("/tiles/4/2/1/1.mvt");
 
-        requester.RequestedUris.Should().ContainSingle(uri => uri.AbsolutePath == "/tiles/4/2/1/1.mvt");
+        clock.Advance(TimeSpan.FromSeconds(61));
+        await SubmitPurgeAndWaitAsync(service, warmSignals, expectedRuns: 2);
+        service.GetStatus().TotalRuns.Should().Be(2);
+        requester.RequestedUris.Select(static uri => uri.AbsolutePath)
+            .Should().Equal("/tiles/4/2/1/1.mvt", "/tiles/4/2/1/1.mvt");
+    }
+
+    private static async Task SubmitPurgeAndWaitAsync(
+        PostPurgeTileWarmingService service,
+        SemaphoreSlim warmSignals,
+        long expectedRuns)
+    {
+        service.NotifyPurgeSubmitted([$"{CdnCacheTags.InvalidationPrefix}layer:4"]);
+        (await warmSignals.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
+        await WaitForCompletedRunsAsync(service, expectedRuns);
+    }
+
+    private static async Task WaitForCompletedRunsAsync(PostPurgeTileWarmingService service, long expectedRuns)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            var status = service.GetStatus();
+            if (status.TotalRuns >= expectedRuns && !status.IsRunning)
+            {
+                return;
+            }
+
+            await Task.Delay(10);
+        }
+
+        service.GetStatus().TotalRuns.Should().BeGreaterThanOrEqualTo(expectedRuns);
+        service.GetStatus().IsRunning.Should().BeFalse();
     }
 
     private static DefaultHttpContext CreateTileContext(string path)
@@ -235,5 +335,14 @@ public sealed class PostPurgeTileWarmingTests
         private DateTimeOffset _now = initial;
         public override DateTimeOffset GetUtcNow() => _now;
         public void Advance(TimeSpan delta) => _now += delta;
+    }
+
+    private sealed class CapturingHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> handler)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+            => Task.FromResult(handler(request));
     }
 }

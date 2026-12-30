@@ -65,14 +65,14 @@ internal sealed class AuditingFeatureWriter(
         try
         {
             deleted = await _inner.DeleteAsync(layerId, featureId, cancellationToken).ConfigureAwait(false);
-            await EmitDeleteAsync(layerId, featureId, deleted, cancellationToken).ConfigureAwait(false);
+            await EmitDeleteAsync(layerId, featureId, deleted, CancellationToken.None).ConfigureAwait(false);
             return deleted;
         }
         // Intentional: catches broadly so a failed delete is always audited (any exception
         // type from the inner writer) before being rethrown unchanged to the caller.
         catch
         {
-            await EmitDeleteFailureAsync(layerId, featureId, cancellationToken).ConfigureAwait(false);
+            await EmitDeleteFailureAsync(layerId, featureId, CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -85,14 +85,14 @@ internal sealed class AuditingFeatureWriter(
         try
         {
             var result = await _inner.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
-            await EmitBulkEditAsync(layerId, editBatch, result, cancellationToken).ConfigureAwait(false);
+            await EmitBulkEditAsync(layerId, editBatch, result, CancellationToken.None).ConfigureAwait(false);
             return result;
         }
         // Intentional: same rationale as DeleteAsync above — audit the failure broadly
         // before rethrowing unchanged.
         catch
         {
-            await EmitBulkEditFailureAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
+            await EmitBulkEditFailureAsync(layerId, editBatch, CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -109,12 +109,12 @@ internal sealed class AuditingFeatureWriter(
         {
             var application = await _inner.ApplyEditsAsync(layerId, editBatch, receipt, cancellationToken)
                 .ConfigureAwait(false);
-            await EmitBulkEditAsync(layerId, editBatch, application.Result, cancellationToken).ConfigureAwait(false);
+            await EmitBulkEditAsync(layerId, editBatch, application.Result, CancellationToken.None).ConfigureAwait(false);
             return application;
         }
         catch
         {
-            await EmitBulkEditFailureAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
+            await EmitBulkEditFailureAsync(layerId, editBatch, CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -309,16 +309,15 @@ internal sealed class AuditingFeatureWriter(
 
         public Task<FeatureWriterTransactionCommitOutcome> CommitAsync(
             CancellationToken cancellationToken = default)
-            => CommitAndAuditAsync(() => inner.CommitAsync(cancellationToken), cancellationToken);
+            => CommitAndAuditAsync(() => inner.CommitAsync(cancellationToken));
 
         public Task<FeatureWriterTransactionCommitOutcome> CommitAsync(
             FeatureWriterTransactionReceipt receipt,
             CancellationToken cancellationToken = default)
-            => CommitAndAuditAsync(() => inner.CommitAsync(receipt, cancellationToken), cancellationToken);
+            => CommitAndAuditAsync(() => inner.CommitAsync(receipt, cancellationToken));
 
         private async Task<FeatureWriterTransactionCommitOutcome> CommitAndAuditAsync(
-            Func<Task<FeatureWriterTransactionCommitOutcome>> commit,
-            CancellationToken cancellationToken)
+            Func<Task<FeatureWriterTransactionCommitOutcome>> commit)
         {
             try
             {
@@ -331,7 +330,7 @@ internal sealed class AuditingFeatureWriter(
 
                 foreach (var (layerId, batch, result) in _applied)
                 {
-                    await owner.EmitBulkEditAsync(layerId, batch, result, cancellationToken).ConfigureAwait(false);
+                    await owner.EmitBulkEditAsync(layerId, batch, result, CancellationToken.None).ConfigureAwait(false);
                 }
 
                 _auditFinalized = true;
@@ -347,7 +346,7 @@ internal sealed class AuditingFeatureWriter(
         public async Task RollbackAsync(CancellationToken cancellationToken = default)
         {
             await inner.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            await EmitRollbackFailuresAsync(cancellationToken).ConfigureAwait(false);
+            await EmitRollbackFailuresAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
         public async ValueTask DisposeAsync()
