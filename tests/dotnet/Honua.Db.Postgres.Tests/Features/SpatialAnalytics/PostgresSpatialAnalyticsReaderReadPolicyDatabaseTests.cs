@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.TestKit;
 using static Honua.Db.Postgres.Tests.Features.SpatialAnalytics.SpatialAnalyticsReadPolicyTestData;
 
@@ -56,6 +57,50 @@ public sealed class PostgresSpatialAnalyticsReaderReadPolicyDatabaseTests(Postgr
             var row = (await ExecuteAsync(harness, TargetLayerId)).Should().ContainSingle().Subject;
             row[0].Should().Be(1L);
             AssertAttributes((string)row[2]);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [Fact]
+    public async Task QueryClustersAsync_WhenConnectedTableSharesStorageLayerIdWithEarlierManagedLayer_RefusesCrossLayerRead()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("AnalyticsCollisionRefusal");
+        try
+        {
+            await SeedAsync(schema);
+            var harness = Harness.ForSharedStorageLayerIdCollision(schema);
+
+            using var sourceScope = LayerDefinitionFilterScope.Push(harness.SourceBackedTargetPublication);
+            var scopedAct = () => harness.Reader.QueryClustersAsync(
+                TargetLayerId, new FeatureQuery { SpatialReferenceSrid = 4326 }, KMeans() with { K = 1 });
+
+            await scopedAct.Should().ThrowAsync<NotSupportedException>();
+            harness.AssertNoDatabaseAccess();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [Fact]
+    public async Task QueryClustersAsync_WhenManagedPublicationSharesStorageLayerIdWithConnectedTable_ReadsManagedRows()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("AnalyticsCollisionManaged");
+        try
+        {
+            await SeedAsync(schema);
+            var harness = Harness.ForSharedStorageLayerIdCollision(schema);
+
+            using var managedScope = LayerDefinitionFilterScope.Push(harness.ManagedTargetPublication);
+            await harness.Reader.QueryClustersAsync(
+                TargetLayerId, new FeatureQuery { SpatialReferenceSrid = 4326 }, KMeans() with { K = 1 });
+
+            var rows = await ExecuteAsync(harness, TargetLayerId);
+            rows.Should().HaveCount(2);
         }
         finally
         {
