@@ -40,7 +40,8 @@ internal sealed partial class GeoservicesImportService
     // Acquires the publish advisory lock FIRST to prevent AB-BA deadlocks with concurrent publishes/imports.
     // Re-verifies tenant accessibility and the published contract against the live target under the lock (when !AutoPublish,
     // DescribeProblemsAsync also re-checks staging in case a layer was published while the transfer ran).
-    private async Task ReplaceTargetAsync(
+    // Returns the layers that read the table.
+    private async Task<IReadOnlyList<int>> ReplaceTargetAsync(
         NpgsqlTransaction transaction,
         (PublishedImportLayers.IntendedPublication Publication, GeoservicesLayerPublicationService.StagedLayer Rows) replacement,
         CancellationToken cancellationToken)
@@ -56,8 +57,12 @@ internal sealed partial class GeoservicesImportService
         }
 
         await RequireCatalogContractHoldsAsync(transaction, replacement.Rows, cancellationToken);
+        var replacedTable = await ImportAddedColumns.ReadBeforeReplaceAsync(connection, target, cancellationToken);
         await SwapStagingIntoTargetAsync(
             connection, target.Schema, replacement.Rows.StagingTable, target.Name, cancellationToken);
+        await ImportAddedColumns.MarkIfPublishedAsync(transaction, replacedTable, cancellationToken);
+        var layers = await PublishedImportLayers.ReadAsync(transaction, target, cancellationToken);
+        return [.. layers.Select(static layer => layer.Id)];
     }
 
     private static async Task RequireCatalogContractHoldsAsync(
@@ -102,7 +107,7 @@ internal sealed partial class GeoservicesImportService
         }
     }
 
-    private async Task CommitStagingAndSwapAsync(
+    private async Task<IReadOnlyList<int>> CommitStagingAndSwapAsync(
         (ReplacementSwapState State, NpgsqlTransaction StagingTransaction) context,
         (PublishedImportLayers.IntendedPublication Publication, GeoservicesLayerPublicationService.StagedLayer Rows) replacement,
         CancellationToken cancellationToken)
@@ -118,7 +123,7 @@ internal sealed partial class GeoservicesImportService
             state.SwapTransaction = await stagingTransaction.Connection!.BeginTransactionAsync(cancellationToken);
             state.ActiveTransaction = state.SwapTransaction;
             await ImportStatementBudget.ApplyToStatementsAsync(state.SwapTransaction, cancellationToken);
-            await ReplaceTargetAsync(state.SwapTransaction, replacement, cancellationToken);
+            return await ReplaceTargetAsync(state.SwapTransaction, replacement, cancellationToken);
         }
         catch
         {
