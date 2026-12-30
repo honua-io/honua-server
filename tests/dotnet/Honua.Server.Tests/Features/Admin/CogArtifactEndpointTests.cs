@@ -7,6 +7,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
@@ -170,8 +171,13 @@ public sealed class CogArtifactEndpointTests : IAsyncLifetime
         storage.GetMetadataAsync(artifactId, Arg.Any<CancellationToken>())
             .Returns(s3Metadata);
         var graphProvider = new TestMetadataV2GraphProvider(_fixture.GetCurrentV2GraphSnapshot().Graph);
-        var service = new CogArtifactService(_rasterStore, storage, graphProvider,
-            NullLogger<CogArtifactService>.Instance);
+        var services = new ServiceCollection()
+            .AddSingleton(_rasterStore)
+            .AddSingleton(storage)
+            .AddSingleton<IMetadataV2GraphProvider>(graphProvider)
+            .AddSingleton<Microsoft.Extensions.Logging.ILogger<CogArtifactService>>(NullLogger<CogArtifactService>.Instance)
+            .BuildServiceProvider();
+        var service = new CogArtifactService(services);
 
         var resolved = await service.ResolvePublishedAsync(artifactId, CancellationToken.None);
         resolved.Should().NotBeNull();
