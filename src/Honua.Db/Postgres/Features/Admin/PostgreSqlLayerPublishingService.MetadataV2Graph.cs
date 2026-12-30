@@ -1587,7 +1587,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             Srid = srid,
             Crs = $"EPSG:{srid.ToString(CultureInfo.InvariantCulture)}",
-            IsGeographic = SpatialReference.Create(srid).IsGeographic
+            IsGeographic = GeographicSridClassifier.IsGeographicSrid(srid)
         };
 
     private static MetadataV2Status ActiveReadyStatus(DateTimeOffset now)
