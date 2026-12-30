@@ -34,9 +34,10 @@ internal static class GdalProofRuntime
         return image;
     }
 
-    // Only translate host paths at the Docker transport boundary. The production
-    // runner still builds the command, applies hardening and invokes real tools.
-    // This permits Windows dotnet + Docker Desktop without a Linux build host.
+    // Translates host paths at the Docker transport boundary, so a Windows dotnet can use Docker Desktop.
+    // The production runner still builds the command, applies hardening and invokes real tools.
+    // A coverage root adds a mount at the same path, as a worker has for LocalCoverageRoot. A Windows path
+    // cannot be mounted that way, so proofs that need one run on Linux and macOS only.
     private sealed class PortableDockerInvoker(string? coverageRoot) : IDockerCommandInvoker
     {
         private readonly ProcessDockerCommandInvoker _inner = new(NullLogger<ProcessDockerCommandInvoker>.Instance);

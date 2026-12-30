@@ -256,6 +256,26 @@ public sealed class OgcServiceMigrationScannerTests
             record.AutomationStatus == MigrationFidelityAutomationStatuses.ManualReview);
     }
 
+    [UnitTest]
+    public async Task ScanSourceAsync_WmtsResourceUrlTemplate_PreservesPlaceholdersWhileRedactingSecrets()
+    {
+        using var httpClient = new HttpClient(new OgcFixtureHandler());
+        var scanner = CreateScanner(httpClient, CreateCrsRegistry());
+
+        var artifact = await scanner.ScanSourceAsync(new OgcServiceScanRequest
+        {
+            ServiceType = "WMTS",
+            ServiceUrl = "https://example.com/geoserver/gwc/service/wmts",
+            Version = "1.0.0",
+            TimeoutSeconds = 10
+        });
+
+        var dependency = artifact.ExternalDependencies.Should().ContainSingle(item =>
+            item.Id == "endpoint:wmts:tile:topp-states:image-png").Subject;
+        dependency.Address.Should().Be(
+            "https://example.com/geoserver/gwc/service/wmts/rest/topp:states/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.png?format=image%2Fpng");
+    }
+
     [Trait("Tier", "Fast")]
     [Fact]
     public async Task ScanSourceAsync_WcsCapabilitiesAndDescribeCoverage_ProducesCoverageInventory()
