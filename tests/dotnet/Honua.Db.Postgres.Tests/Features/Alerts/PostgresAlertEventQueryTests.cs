@@ -242,13 +242,13 @@ public sealed class PostgresAlertEventQueryTests(PostgresFixture fixture)
             await EnsureSchemaAsync(schema);
             var now = DateTimeOffset.UtcNow;
             var (expiredEventId, _) = await InsertEventAsync(schema, ruleId: 1, severity: "warning", occurredAt: now.AddMinutes(-20));
-            var (activeEventId, _) = await InsertEventAsync(schema, ruleId: 1, severity: "critical", occurredAt: now.AddMinutes(-10));
+            var (activeEventId, _) = await InsertEventAsync(schema, ruleId: 1, severity: "warning", occurredAt: now.AddMinutes(-10));
             var provider = new TestConnectionProvider(fixture.DataSource, schema);
             var lifecycle = new PostgresAlertLifecycleStore(provider, schema);
             var query = new PostgresAlertEventQuery(provider, schema);
 
-            await lifecycle.SuppressAsync(expiredEventId, "user-1", now.AddMinutes(-5), "expired window", now.AddMinutes(-15));
-            await lifecycle.SuppressAsync(activeEventId, "user-1", now.AddHours(1), "still suppressed", now.AddMinutes(-5));
+            (await lifecycle.SuppressAsync(expiredEventId, "user-1", now.AddMinutes(-5), "expired window", now.AddMinutes(-15))).Should().NotBeNull();
+            (await lifecycle.SuppressAsync(activeEventId, "user-1", now.AddHours(1), "still suppressed", now.AddMinutes(-5))).Should().NotBeNull();
 
             (await query.GetAsync(expiredEventId))!.LifecycleStatus.Should().Be(AlertLifecycleStatus.Open);
             (await query.GetAsync(activeEventId))!.LifecycleStatus.Should().Be(AlertLifecycleStatus.Suppressed);

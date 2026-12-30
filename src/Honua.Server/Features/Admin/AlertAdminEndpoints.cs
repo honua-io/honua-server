@@ -36,9 +36,9 @@ internal static class AlertAdminEndpoints
 
     public static void MapAlertAdminEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        // Customer alerting is Preview in 2026.1 and gated off by default
+        // (404 with the stable experimental-disabled reason until explicitly opted in).
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/alerts")
-            // Customer alerting is Preview in 2026.1 and gated off by default
-            // (404 with the stable experimental-disabled reason until explicitly opted in).
             .WithCapabilityGate("alerts.geofence")
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .AddEndpointFilter<AlertAdminIsolationFilter>()
@@ -80,12 +80,12 @@ internal static class AlertAdminEndpoints
             .WithDisplayName("Create Alert Rule")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }));
 
+        // On-demand rule evaluation is the Pro alerts.evaluation surface; the
+        // background evaluation pipeline enforces per-rule entitlements through
+        // IAlertEditionPolicy instead of a boot-time gate.
         group.MapPost("/rules/test", HandleTestRule)
             .WithDisplayName("Test Alert Rule")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            // On-demand rule evaluation is the Pro alerts.evaluation surface; the
-            // background evaluation pipeline enforces per-rule entitlements through
-            // IAlertEditionPolicy instead of a boot-time gate.
             .AddEndpointFilter((invocationContext, next) =>
             {
                 var context = invocationContext.HttpContext;
@@ -297,7 +297,11 @@ internal static class AlertAdminEndpoints
         {
             var failed = new AlertRuleTestResponse
             {
-                IsValid = false, Errors = [error], Warnings = [], DeliveryChannels = [], EvaluatedAt = DateTimeOffset.UtcNow
+                IsValid = false,
+                Errors = [error],
+                Warnings = [],
+                DeliveryChannels = [],
+                EvaluatedAt = DateTimeOffset.UtcNow
             };
             return Results.Json(ApiResponse<AlertRuleTestResponse>.CreateSuccess(failed), AlertAdminJsonContext.Default.ApiResponseAlertRuleTestResponse);
         }

@@ -9,8 +9,8 @@ using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
-using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -46,14 +46,22 @@ public sealed partial class AlertAdminEndpointsTests
         var serviceId = $"zones-geom-{Guid.NewGuid():N}";
         var createWithoutWkt = await _client.PostAsJsonAsync("/api/v1/admin/alerts/zones", new
         {
-            serviceId, zoneName = "No Geometry Zone", wkt = (string?)null, srid = 4326, isActive = true
+            serviceId,
+            zoneName = "No Geometry Zone",
+            wkt = (string?)null,
+            srid = 4326,
+            isActive = true
         });
         createWithoutWkt.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
         var zoneId = await CreateZoneAsync(serviceId);
         var updateWithoutWkt = await _client.PutAsJsonAsync($"/api/v1/admin/alerts/zones/{zoneId}", new
         {
-            serviceId, zoneName = "Renamed Zone", wkt = (string?)null, srid = 4326, isActive = false
+            serviceId,
+            zoneName = "Renamed Zone",
+            wkt = (string?)null,
+            srid = 4326,
+            isActive = false
         });
         updateWithoutWkt.StatusCode.Should().Be(HttpStatusCode.OK);
         using var updatedDoc = JsonDocument.Parse(await updateWithoutWkt.Content.ReadAsStringAsync());
@@ -68,8 +76,12 @@ public sealed partial class AlertAdminEndpointsTests
         var store = new StubAlertAdminStore();
         store.Zones[77] = new AlertZoneDefinition
         {
-            ZoneId = 77, ServiceId = "svc-nogeom", ZoneName = "Empty Geometry Zone",
-            Geometry = null, GeometrySrid = 4326, IsActive = true
+            ZoneId = 77,
+            ServiceId = "svc-nogeom",
+            ZoneName = "Empty Geometry Zone",
+            Geometry = null,
+            GeometrySrid = 4326,
+            IsActive = true
         };
         var fixture = CreateStubbedFixture(store, new CapturingAuditLog(), new StubAlertEventQuery());
         try
@@ -99,8 +111,12 @@ public sealed partial class AlertAdminEndpointsTests
         var store = new StubAlertAdminStore();
         store.Zones[10] = new AlertZoneDefinition
         {
-            ZoneId = 10, ServiceId = "Roads", ZoneName = "Roads Zone",
-            Geometry = [0x01, 0x06, 0x00, 0x00, 0x00], GeometrySrid = 4326, IsActive = true
+            ZoneId = 10,
+            ServiceId = "Roads",
+            ZoneName = "Roads Zone",
+            Geometry = [0x01, 0x06, 0x00, 0x00, 0x00],
+            GeometrySrid = 4326,
+            IsActive = true
         };
         var fixture = CreateCatalogStubFixture(store, "Roads");
         try
@@ -151,11 +167,17 @@ public sealed partial class AlertAdminEndpointsTests
         {
             rule = new
             {
-                serviceId = "unknown-service", layerId = 1, zoneId = (long?)null,
-                ruleName = "Unknown Service Rule", triggerType = "threshold",
+                serviceId = "unknown-service",
+                layerId = 1,
+                zoneId = (long?)null,
+                ruleName = "Unknown Service Rule",
+                triggerType = "threshold",
                 conditionsJson = "{\"field\":\"speedKmh\",\"operator\":\">\",\"value\":30}",
-                cooldownSeconds = 30, severity = "warning", editionRequired = "pro",
-                channels = new[] { "webhook" }, isActive = true
+                cooldownSeconds = 30,
+                severity = "warning",
+                editionRequired = "pro",
+                channels = new[] { "webhook" },
+                isActive = true
             }
         });
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -167,8 +189,16 @@ public sealed partial class AlertAdminEndpointsTests
 
     private static object CreateEnterRulePayload(string serviceId, long zoneId, string ruleName) => new
     {
-        serviceId, layerId = 1, zoneId, ruleName, triggerType = "enter",
-        conditionsJson = "{}", cooldownSeconds = 30, severity = "warning",
-        editionRequired = "pro", channels = new[] { "webhook" }, isActive = true
+        serviceId,
+        layerId = 1,
+        zoneId,
+        ruleName,
+        triggerType = "enter",
+        conditionsJson = "{}",
+        cooldownSeconds = 30,
+        severity = "warning",
+        editionRequired = "pro",
+        channels = new[] { "webhook" },
+        isActive = true
     };
 }
