@@ -9,7 +9,9 @@ using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Mobile.FieldCollection.Abstractions;
 using Honua.Core.Features.Mobile.FieldCollection.Domain;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Events;
+using Honua.Server.Features.Infrastructure.Configuration;
 
 namespace Honua.Server.Features.Mobile.FieldCollection.Automations;
 
@@ -20,10 +22,14 @@ internal sealed class WebhookFieldCollectionActionHandler : IFieldCollectionActi
     internal const string SecretKey = "secret";
 
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ISecretProvider? _secretProvider;
 
-    public WebhookFieldCollectionActionHandler(IHttpClientFactory httpClientFactory)
+    public WebhookFieldCollectionActionHandler(
+        IHttpClientFactory httpClientFactory,
+        ISecretProvider? secretProvider = null)
     {
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
+        _secretProvider = secretProvider;
     }
 
     public FieldCollectionAutomationActionType ActionType => FieldCollectionAutomationActionType.Webhook;
@@ -40,10 +46,18 @@ internal sealed class WebhookFieldCollectionActionHandler : IFieldCollectionActi
             return FieldCollectionActionResult.Failure("Webhook 'url' is not configured.", retryable: false);
         }
 
-        if (!configuration.TryGetValue(SecretKey, out var secret) || string.IsNullOrWhiteSpace(secret))
+        if (!configuration.TryGetValue(SecretKey, out var configuredSecret) || string.IsNullOrWhiteSpace(configuredSecret))
         {
             return FieldCollectionActionResult.Failure("Webhook signing 'secret' is not configured.", retryable: false);
         }
+
+        var secretResolution = await ResolveSigningSecretAsync(configuredSecret, cancellationToken).ConfigureAwait(false);
+        if (secretResolution.Failure is { } secretFailure)
+        {
+            return secretFailure;
+        }
+
+        var secret = secretResolution.Value!;
 
         var validation = await OutboundHttpUrlValidator
             .ValidateAsync(url, cancellationToken)
@@ -102,6 +116,31 @@ internal sealed class WebhookFieldCollectionActionHandler : IFieldCollectionActi
                 retryable: true);
         }
     }
+
+    private async Task<SigningSecretResolution> ResolveSigningSecretAsync(
+        string configuredSecret,
+        CancellationToken cancellationToken)
+    {
+        if (!SecretReferenceResolutionHelper.IsSecretReference(configuredSecret, _secretProvider))
+        {
+            return new SigningSecretResolution(configuredSecret, null);
+        }
+
+        var resolved = await SecretReferenceResolutionHelper
+            .ResolveAsync(configuredSecret, new(_secretProvider, "FieldCollection:Webhook:Secret"), cancellationToken)
+            .ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(resolved))
+        {
+            var retryable = _secretProvider?.IsSecretReference(configuredSecret) == true;
+            return new SigningSecretResolution(
+                null,
+                FieldCollectionActionResult.Failure("Webhook signing secret could not be resolved.", retryable));
+        }
+
+        return new SigningSecretResolution(resolved, null);
+    }
+
+    private readonly record struct SigningSecretResolution(string? Value, FieldCollectionActionResult? Failure);
 
     private static string? TryBuildPayload(FieldCollectionAutomationEvent automationEvent)
     {
