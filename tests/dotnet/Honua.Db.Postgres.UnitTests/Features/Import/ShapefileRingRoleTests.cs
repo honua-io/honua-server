@@ -133,6 +133,30 @@ public sealed class ShapefileRingRoleTests
         rejected.Reason.Should().Contain("NaN or infinite", shape);
     }
 
+    public static TheoryData<string, (double X, double Y)[]> DamagedHoles => new()
+    {
+        { "NaN closing vertex", [(double.NaN, 3), (178, 3), (178, 7), (174, 7), (double.NaN, 3)] },
+        { "NaN middle vertex", [(174, 3), (double.NaN, 3), (178, 7), (174, 7), (174, 3)] },
+    };
+
+    [UnitTheory]
+    [Operation(Operations.Import)]
+    [MemberData(nameof(DamagedHoles))]
+    public async Task ReadShapefile_AntimeridianShapeWithADamagedHole_RejectsThatRowAndReadsTheNext(string damage, (double X, double Y)[] hole)
+    {
+        var shapefile = new ShapefileTestFiles { ShapeType = 5 };
+        shapefile.Shapes.Add(ShapefileTestFiles.PolygonRecord([[(170, 0), (170, 10), (-170, 10), (-170, 0), (170, 0)], hole]));
+        shapefile.Shapes.Add(ShapefileTestFiles.PolygonRecord([Shell(0, 0, 10)]));
+        shapefile.Rows.Add(["damaged"]);
+        shapefile.Rows.Add(["sound"]);
+
+        var features = await shapefile.ReadFeaturesAsync(sourceSrid: 4326);
+
+        features.Should().HaveCount(2, damage);
+        features[0].Should().BeOfType<RejectedSourceRow>(damage).Which.Category.Should().Be(ImportRowCategories.InvalidGeometry, damage);
+        features[1].Geometry!.Area.Should().BeApproximately(100, 1e-9, damage);
+    }
+
     [UnitTheory]
     [Operation(Operations.Import)]
     [InlineData(double.PositiveInfinity, 0)]
