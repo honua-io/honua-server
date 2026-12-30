@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text;
-using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
@@ -12,6 +11,8 @@ internal sealed partial class StreamingFileImportService
         CompositeFormat.Parse("{0} feature(s) reached beyond the Web Mercator range and were fitted to it: parts beyond ±180° longitude were split at the antimeridian and moved into range, and parts beyond ±85.0511° latitude were clipped off.");
     private static readonly CompositeFormat _outsideWebMercatorWarningFormat =
         CompositeFormat.Parse("{0} feature(s) lie entirely beyond ±85.0511° latitude, which Web Mercator cannot represent, and were not imported.");
+    private static readonly CompositeFormat _splitAtAntimeridianWarningFormat =
+        CompositeFormat.Parse("{0} feature(s) crossed the ±180° antimeridian and were split there. An edge spanning more than 180° of longitude is read as the shorter path; add intermediate vertices along any edge meant to go the long way.");
 
     private sealed class GeometryRepairTally
     {
@@ -23,6 +24,8 @@ internal sealed partial class StreamingFileImportService
 
         public int OutsideWebMercator { get; private set; }
 
+        public int SplitAtAntimeridian { get; private set; }
+
         public int Failed => SkippedInvalid + OutsideWebMercator;
 
         public GeometryRepairTally Copy() => (GeometryRepairTally)MemberwiseClone();
@@ -33,27 +36,14 @@ internal sealed partial class StreamingFileImportService
             SkippedInvalid = earlier.SkippedInvalid;
             FittedToWebMercator = earlier.FittedToWebMercator;
             OutsideWebMercator = earlier.OutsideWebMercator;
+            SplitAtAntimeridian = earlier.SplitAtAntimeridian;
         }
 
-        // The geometry fitted to the target projection's range, or null when nothing of it can be represented.
-        public NtsGeometry? FitToTargetRange(NtsGeometry geometry, ImportTargetRange targetRange)
-        {
-            var fitted = targetRange.Fit(geometry);
-            if (ReferenceEquals(fitted, geometry))
-            {
-                return geometry;
-            }
-
-            if (fitted.IsEmpty)
-            {
-                return null;
-            }
-
-            FittedToWebMercator++;
-            return fitted;
-        }
+        public void CountFittedToWebMercator() => FittedToWebMercator++;
 
         public void CountOutsideTargetRange() => OutsideWebMercator++;
+
+        public void CountSplitAtAntimeridian() => SplitAtAntimeridian++;
 
         public IEnumerable<string> Warnings()
         {
@@ -62,7 +52,8 @@ internal sealed partial class StreamingFileImportService
                 (Repaired, _repairedGeometryWarningFormat),
                 (SkippedInvalid, _skippedInvalidGeometryWarningFormat),
                 (FittedToWebMercator, _fittedToWebMercatorWarningFormat),
-                (OutsideWebMercator, _outsideWebMercatorWarningFormat)
+                (OutsideWebMercator, _outsideWebMercatorWarningFormat),
+                (SplitAtAntimeridian, _splitAtAntimeridianWarningFormat)
             ];
             return warnings.Where(warning => warning.Count > 0).Select(warning => string.Format(null, warning.Format, warning.Count));
         }

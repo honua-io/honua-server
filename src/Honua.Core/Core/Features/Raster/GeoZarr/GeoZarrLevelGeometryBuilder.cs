@@ -190,13 +190,6 @@ internal static class GeoZarrLevelGeometryBuilder
                     (parentShape, actualShape),
                     input.RootSpatial.Registration);
             }
-
-            if (input.ParentLevel.SpatialBbox is { Length: 4 } parentBbox)
-            {
-                return parentTransform[4] > 0.0
-                    ? DeriveSouthUpTransform(parentBbox, actualShape)
-                    : GeoZarrSpatialParser.DeriveNorthUpTransform(parentBbox, actualShape);
-            }
         }
 
         return input.RootSpatial.AffineTransform;
@@ -235,13 +228,6 @@ internal static class GeoZarrLevelGeometryBuilder
         var childC = isNode ? parentTransform[2] + (0.5 * (childA - parentTransform[0])) : parentTransform[2];
         var childF = isNode ? parentTransform[5] + (0.5 * (childE - parentTransform[4])) : parentTransform[5];
         return [childA, 0.0, childC, 0.0, childE, childF];
-    }
-
-    private static double[] DeriveSouthUpTransform(double[] bbox, int[] shape)
-    {
-        var cellWidth = (bbox[2] - bbox[0]) / shape[1];
-        var cellHeight = (bbox[3] - bbox[1]) / shape[0];
-        return [cellWidth, 0.0, bbox[0], 0.0, cellHeight, bbox[1]];
     }
 
     private static int FindDimIndex(ZarrArrayMetadata array, string? declared, SpatialAxisKind axis)
