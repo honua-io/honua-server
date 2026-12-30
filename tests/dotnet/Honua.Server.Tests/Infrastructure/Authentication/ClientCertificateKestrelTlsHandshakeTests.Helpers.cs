@@ -12,10 +12,12 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Infrastructure.Authentication;
 
@@ -43,6 +45,85 @@ public sealed partial class ClientCertificateKestrelTlsHandshakeTests
             ClientCertificateTlsObservation.Configure(https, observationLogger);
         });
     }
+
+    private static async Task<KestrelMtlsHost> StartDirectPrivateCaServerAsync(
+        X509Certificate2? configuredCa,
+        X509Certificate2 serverCert,
+        ILogger observationLogger)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.Configuration.AddInMemoryCollection(BuildDirectPrivateCaConfiguration(configuredCa));
+        builder.Services.AddHonuaClientCertificateAuthentication(builder.Configuration);
+        ConfigureDirectPrivateCaHttps(builder.Services, observationLogger);
+        builder.WebHost.UseKestrel(kestrel =>
+            kestrel.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(https =>
+                https.ServerCertificate = serverCert)));
+
+        var app = builder.Build();
+        app.UseHonuaClientCertificateAuthentication();
+        app.MapGet("/api/v1/admin/ping", (HttpContext context) => Results.Ok(new
+        {
+            principalId = context.User.FindFirstValue("honua:principal_id"),
+            isAdmin = context.User.IsInRole("admin"),
+        }));
+
+        await app.StartAsync();
+        var baseUrl = app.Services.GetRequiredService<IServer>()
+            .Features.Get<IServerAddressesFeature>()!
+            .Addresses.Single();
+        return new KestrelMtlsHost(app, baseUrl);
+    }
+
+    private static Dictionary<string, string?> BuildDirectPrivateCaConfiguration(X509Certificate2? configuredCa)
+        => configuredCa is not null
+            ? BuildMtlsConfiguration(configuredCa)
+            : new Dictionary<string, string?>
+            {
+                ["Capabilities:Experimental:Enabled"] = "false",
+                ["Capabilities:Experimental:security.mtls:Enabled"] = "true",
+                ["Authentication:ClientCertificates:Mode"] = "RequiredForAdmin",
+                ["Authentication:ClientCertificates:EnvironmentId"] = "prod",
+            };
+
+    private static void ConfigureDirectPrivateCaHttps(IServiceCollection services, ILogger observationLogger)
+    {
+        services.AddOptions<KestrelServerOptions>()
+            .Configure<IOptionsMonitor<ClientCertificateAuthenticationOptions>, IClientCertificateTrustStore>(
+                (kestrel, certOptions, trustStore) => kestrel.ConfigureHttpsDefaults(https =>
+                {
+                    https.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
+                    ClientCertificateTlsObservation.Configure(
+                        https,
+                        observationLogger,
+                        new ClientCertificateTlsValidationContext(certOptions, trustStore));
+                }));
+    }
+
+    private static ClientCertificateTrustProfile BuildRuntimeTrustProfile(X509Certificate2 privateCa)
+        => ClientCertificateTrustProfile.FromOptions(new ClientCertificateTrustProfileOptions
+        {
+            ProfileId = "kestrel-runtime-prod",
+            EnvironmentId = "prod",
+            Enabled = true,
+            AcceptedIssuerSubjects = [privateCa.Subject],
+            CustomTrustAnchorCertificates = [privateCa.ExportCertificatePem()],
+            RequireChainTrust = true,
+            RequireClientAuthenticationEku = true,
+            AllowedSanTypes = [ClientCertificateIdentityType.SanUri],
+            PrincipalMappings =
+            [
+                new ClientCertificatePrincipalMappingOptions
+                {
+                    MappingId = "kestrel-runtime-admin",
+                    MatchType = ClientCertificateIdentityType.SanUri,
+                    MatchValue = AdminSanUri,
+                    PrincipalId = AdminPrincipalId,
+                    DisplayName = "Kestrel Runtime Admin",
+                    Roles = ["admin"],
+                },
+            ],
+        });
 
     private static async Task<KestrelMtlsHost> StartKestrelHostAsync(
         X509Certificate2 trustedCa,
@@ -242,6 +323,8 @@ public sealed partial class ClientCertificateKestrelTlsHandshakeTests
     private sealed class KestrelMtlsHost(WebApplication app, string baseUrl) : IAsyncDisposable
     {
         public string BaseUrl { get; } = baseUrl;
+
+        public IServiceProvider Services => app.Services;
 
         public async ValueTask DisposeAsync()
         {

@@ -61,7 +61,7 @@ internal sealed partial class GeoprocessingServiceSeeder(
     }
 
     private static bool IsUninitializedEmptyGraph(MetadataV2Graph graph)
-        => graph.Revision <= 1
+        => graph.Revision == 0
            && graph.Services.Count == 0
            && graph.Resources.Count == 0
            && graph.Publications.Count == 0

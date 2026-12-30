@@ -10,15 +10,19 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Authentication.ClientCertificates;
 
+internal sealed record ClientCertificateTlsValidationContext(
+    IOptionsMonitor<ClientCertificateAuthenticationOptions> Options,
+    IClientCertificateTrustStore? TrustStore = null);
+
 internal static partial class ClientCertificateTlsObservation
 {
     // Kestrel handles absent/unconvertible certificates before invoking this delegate.
     // Its default decision for a present certificate is policyErrors == None, extended here
-    // to accept chain-only errors when the leaf validates against configured custom trust anchors.
+    // to accept chain-only errors when the leaf validates against configured or runtime custom trust anchors.
     internal static void Configure(
         HttpsConnectionAdapterOptions options,
         ILogger logger,
-        IOptionsMonitor<ClientCertificateAuthenticationOptions>? certificateOptions = null)
+        ClientCertificateTlsValidationContext? context = null)
     {
         var validator = options.ClientCertificateValidation;
         options.ClientCertificateValidation = (certificate, chain, policyErrors) =>
@@ -28,7 +32,7 @@ internal static partial class ClientCertificateTlsObservation
                 ? validator.Invoke(certificate, chain, policyErrors)
                 : policyErrors == SslPolicyErrors.None
                   || (policyErrors == SslPolicyErrors.RemoteCertificateChainErrors
-                      && IsAcceptedByCustomAnchors(certificate, chain, certificateOptions?.CurrentValue));
+                      && IsAcceptedByCustomAnchors(certificate, chain, context));
             try
             {
                 if (!accepted)
@@ -54,11 +58,16 @@ internal static partial class ClientCertificateTlsObservation
     private static bool IsAcceptedByCustomAnchors(
         X509Certificate2 certificate,
         X509Chain? chain,
-        ClientCertificateAuthenticationOptions? options)
+        ClientCertificateTlsValidationContext? context)
     {
-        if (options is null ||
-            options.Mode == ClientCertificateAuthenticationMode.Disabled ||
-            options.TrustProfiles.Length == 0)
+        var options = context?.Options.CurrentValue;
+        if (options is null || options.Mode == ClientCertificateAuthenticationMode.Disabled)
+        {
+            return false;
+        }
+
+        var profiles = ResolveEffectiveProfiles(options, context?.TrustStore);
+        if (profiles.Count == 0)
         {
             return false;
         }
@@ -67,7 +76,7 @@ internal static partial class ClientCertificateTlsObservation
         using var customChain = new X509Chain();
         try
         {
-            if (!TryLoadConfiguredAnchors(options, customChain, anchors))
+            if (!TryLoadProfileAnchors(profiles, customChain, anchors))
             {
                 return false;
             }
@@ -75,6 +84,7 @@ internal static partial class ClientCertificateTlsObservation
             customChain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
             customChain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
             customChain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
+            customChain.ChainPolicy.DisableCertificateDownloads = true;
             CopyIntermediateCertificates(chain, customChain);
             return customChain.Build(certificate);
         }
@@ -84,15 +94,31 @@ internal static partial class ClientCertificateTlsObservation
         }
     }
 
-    private static bool TryLoadConfiguredAnchors(
+    private static IReadOnlyList<ClientCertificateTrustProfile> ResolveEffectiveProfiles(
         ClientCertificateAuthenticationOptions options,
+        IClientCertificateTrustStore? trustStore)
+    {
+        var environmentId = options.EnvironmentId?.Trim();
+        if (trustStore is IClientCertificateTrustSnapshot snapshot)
+        {
+            return snapshot.GetCurrentProfiles(string.IsNullOrWhiteSpace(environmentId) ? null : environmentId);
+        }
+
+        return options.TrustProfiles
+            .Select(ClientCertificateTrustProfile.FromOptions)
+            .Where(profile => string.IsNullOrWhiteSpace(environmentId)
+                || string.Equals(profile.EnvironmentId, environmentId, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+    }
+
+    private static bool TryLoadProfileAnchors(
+        IReadOnlyList<ClientCertificateTrustProfile> profiles,
         X509Chain customChain,
         List<X509Certificate2> anchors)
     {
-        var environmentId = options.EnvironmentId?.Trim();
-        foreach (var profile in options.TrustProfiles)
+        foreach (var profile in profiles)
         {
-            if (!IsEligibleProfile(profile, environmentId))
+            if (!profile.Enabled || profile.CustomTrustAnchorCertificates.Count == 0)
             {
                 continue;
             }
@@ -102,12 +128,6 @@ internal static partial class ClientCertificateTlsObservation
 
         return anchors.Count > 0;
     }
-
-    private static bool IsEligibleProfile(ClientCertificateTrustProfileOptions profile, string? environmentId)
-        => profile.Enabled
-           && profile.CustomTrustAnchorCertificates.Length > 0
-           && (string.IsNullOrWhiteSpace(environmentId)
-               || string.Equals(profile.EnvironmentId.Trim(), environmentId, StringComparison.OrdinalIgnoreCase));
 
     private static void AddProfileAnchors(
         IReadOnlyList<string> configuredAnchors,

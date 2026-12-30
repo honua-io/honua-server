@@ -46,7 +46,6 @@ internal sealed partial class GeoprocessingSeedHostedService(
 {
     private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
-    private const int MaxRetryAttempts = 10;
 
     private readonly CancellationTokenSource _shutdownCts = new();
     private Task? _retryTask;
@@ -113,7 +112,7 @@ internal sealed partial class GeoprocessingSeedHostedService(
     private async Task RetryInBackgroundAsync(CancellationToken stoppingToken)
     {
         var delay = InitialRetryDelay;
-        for (var attempt = 1; attempt <= MaxRetryAttempts && !stoppingToken.IsCancellationRequested; attempt++)
+        while (!stoppingToken.IsCancellationRequested && Volatile.Read(ref _completed) == 0)
         {
             if (!await TryDelayAsync(delay, stoppingToken).ConfigureAwait(false))
             {

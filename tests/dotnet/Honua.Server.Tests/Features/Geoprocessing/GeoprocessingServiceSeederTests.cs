@@ -24,7 +24,7 @@ public sealed class GeoprocessingServiceSeederTests
     [UnitTest]
     public async Task EnsureSeededAsync_OnBareGraph_AddsGpServerEnabledService()
     {
-        var store = new TestMetadataV2GraphProvider(new TestMetadataV2GraphBuilder().Build());
+        var store = new TestMetadataV2GraphProvider(new TestMetadataV2GraphBuilder().WithRevision(0).Build());
 
         await CreateSeeder(store).EnsureSeededAsync();
 
@@ -86,7 +86,7 @@ public sealed class GeoprocessingServiceSeederTests
     [UnitTest]
     public async Task SeedHostedService_WhenInitialSeedFailsTransiently_RetriesAndSeedsDefaultService()
     {
-        var inner = new TestMetadataV2GraphProvider(new TestMetadataV2GraphBuilder().Build());
+        var inner = new TestMetadataV2GraphProvider(new TestMetadataV2GraphBuilder().WithRevision(0).Build());
         var transientStore = new TransientFailureGraphStore(inner, failuresBeforeSuccess: 1);
         var services = new ServiceCollection();
         services.AddSingleton<IMetadataV2GraphStore>(transientStore);
@@ -113,6 +113,19 @@ public sealed class GeoprocessingServiceSeederTests
     }
 
     [UnitTest]
+    public async Task EnsureSeededAsync_OnEmptyGraphAtRevisionOne_DoesNotSeedAnonymousService()
+    {
+        var graph = new TestMetadataV2GraphBuilder().WithRevision(1).Build();
+        var store = new TestMetadataV2GraphProvider(graph);
+
+        await CreateSeeder(store).EnsureSeededAsync();
+
+        var current = (await store.GetCurrentAsync()).Graph;
+        current.Services.Should().BeEmpty();
+        current.Revision.Should().Be(1);
+    }
+
+    [UnitTest]
     public async Task EnsureSeededAsync_OnEmptyGraphAfterDeletionRevision_DoesNotReviveDeletedService()
     {
         var graph = new TestMetadataV2GraphBuilder().WithRevision(2).Build();
@@ -128,7 +141,7 @@ public sealed class GeoprocessingServiceSeederTests
     [UnitTest]
     public async Task AddGeoprocessingDefaultServiceSeeding_RegistersDeferredRecoveryCheckThatSeedsAfterTransientFailure()
     {
-        var inner = new TestMetadataV2GraphProvider(new TestMetadataV2GraphBuilder().Build());
+        var inner = new TestMetadataV2GraphProvider(new TestMetadataV2GraphBuilder().WithRevision(0).Build());
         var transientStore = new TransientFailureGraphStore(inner, failuresBeforeSuccess: 1);
         var configuration = new ConfigurationBuilder().Build();
         var services = new ServiceCollection();
@@ -154,7 +167,7 @@ public sealed class GeoprocessingServiceSeederTests
     [UnitTest]
     public async Task EnsureSeededAsync_IsIdempotent_AcrossRepeatedRuns()
     {
-        var store = new TestMetadataV2GraphProvider(new TestMetadataV2GraphBuilder().Build());
+        var store = new TestMetadataV2GraphProvider(new TestMetadataV2GraphBuilder().WithRevision(0).Build());
         var seeder = CreateSeeder(store);
 
         await seeder.EnsureSeededAsync();
@@ -168,7 +181,7 @@ public sealed class GeoprocessingServiceSeederTests
     [UnitTest]
     public async Task EnsureSeededAsync_WhenMetadataIsLoadedConcurrentlyBySql_DoesNotOverwriteIt()
     {
-        var initial = new TestMetadataV2GraphBuilder().WithRevision(1).Build();
+        var initial = new TestMetadataV2GraphBuilder().WithRevision(0).Build();
         var sqlLoaded = new TestMetadataV2GraphBuilder()
             .WithRevision(1)
             .AddService("svc-sql", "sdk_conformance", protocols: [MetadataV2ServiceProtocols.FeatureServer])

@@ -269,15 +269,15 @@ var clientCertificateMode = builder.Configuration.GetValue<ClientCertificateAuth
 if (clientCertificateMode != ClientCertificateAuthenticationMode.Disabled)
 {
     builder.Services.AddOptions<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>()
-        .Configure<ILoggerFactory, IOptionsMonitor<ClientCertificateAuthenticationOptions>>(
-            (options, loggerFactory, certificateOptions) =>
+        .Configure<ILoggerFactory, IOptionsMonitor<ClientCertificateAuthenticationOptions>, IClientCertificateTrustStore>(
+            (options, loggerFactory, certificateOptions, trustStore) =>
             {
                 options.ConfigureHttpsDefaults(httpsOptions =>
                 {
                     httpsOptions.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
                     ClientCertificateTlsObservation.Configure(httpsOptions,
                         loggerFactory.CreateLogger("Honua.ClientCertificateTls"),
-                        certificateOptions);
+                        new ClientCertificateTlsValidationContext(certificateOptions, trustStore));
                 });
             });
 }

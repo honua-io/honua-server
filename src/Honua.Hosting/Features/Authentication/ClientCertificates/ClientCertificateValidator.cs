@@ -319,6 +319,7 @@ internal sealed class ClientCertificateValidator(
             chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
             chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
             chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
+            chain.ChainPolicy.DisableCertificateDownloads = true;
 
             if (checkCustomAnchors && !TryLoadCustomTrustAnchors(profile.CustomTrustAnchorCertificates, chain, anchors))
             {
@@ -422,6 +423,7 @@ internal sealed class ClientCertificateValidator(
             chain.ChainPolicy.RevocationMode = profile.ChainRevocationMode;
             chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
             chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
+            chain.ChainPolicy.DisableCertificateDownloads = true;
 
             if (profile.CustomTrustAnchorCertificates.Count > 0 &&
                 !TryLoadCustomTrustAnchors(profile.CustomTrustAnchorCertificates, chain, anchors))

@@ -22,7 +22,7 @@ using Microsoft.Extensions.Options;
 namespace Honua.Server.Tests.Infrastructure.Authentication;
 
 [Protocol(TestProtocols.Admin)]
-public sealed class ClientCertificateTlsObservationTests
+public sealed partial class ClientCertificateTlsObservationTests
 {
     [UnitTest]
     public void DefaultValidation_ValidCertificate_RemainsAcceptedWithoutRejectionLog()
@@ -267,7 +267,8 @@ public sealed class ClientCertificateTlsObservationTests
             TrustProfiles = profiles,
         });
         var options = new HttpsConnectionAdapterOptions { ClientCertificateMode = ClientCertificateMode.AllowCertificate };
-        ClientCertificateTlsObservation.Configure(options, new RecordingLogger(), monitor);
+        ClientCertificateTlsObservation.Configure(options, new RecordingLogger(),
+            new ClientCertificateTlsValidationContext(monitor));
         return options;
     }
 

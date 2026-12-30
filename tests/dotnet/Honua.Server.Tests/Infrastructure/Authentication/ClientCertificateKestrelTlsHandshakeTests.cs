@@ -6,8 +6,10 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Infrastructure.Authentication.ClientCertificates;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Infrastructure.Authentication;
 
@@ -145,5 +147,57 @@ public sealed partial class ClientCertificateKestrelTlsHandshakeTests
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         doc.RootElement.GetProperty("code").GetString().Should().Be("client_certificate_untrusted_issuer");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/ping")]
+    public async Task DirectKestrelTls_PrivateCaInCustomTrustAnchorCertificates_CompletesHandshakeAndValidates()
+    {
+        using var privateCa = CreateCertificateAuthority(TrustedCaSubject);
+        using var serverCert = CreateServerCertificate(privateCa);
+        using var clientCert = CreateValidClientCertificate(privateCa, "CN=kestrel-private-ca", AdminSanUri);
+        var logger = new ClientCertificateTlsObservationTests.RecordingLogger();
+
+        await using var host = await StartDirectPrivateCaServerAsync(privateCa, serverCert, logger);
+        using var client = CreateTlsClient(serverCert, clientCert);
+
+        using var response = await client.GetAsync($"{host.BaseUrl}/api/v1/admin/ping");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("principalId").GetString().Should().Be(AdminPrincipalId);
+        doc.RootElement.GetProperty("isAdmin").GetBoolean().Should().BeTrue();
+        logger.Events.Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/ping")]
+    public async Task DirectKestrelTls_PrivateCaAddedAtRuntimeToTrustStore_CompletesHandshakeAndValidates()
+    {
+        using var privateCa = CreateCertificateAuthority(TrustedCaSubject);
+        using var serverCert = CreateServerCertificate(privateCa);
+        using var clientCert = CreateValidClientCertificate(privateCa, "CN=kestrel-runtime-ca", AdminSanUri);
+        var logger = new ClientCertificateTlsObservationTests.RecordingLogger();
+
+        await using var host = await StartDirectPrivateCaServerAsync(configuredCa: null, serverCert, logger);
+        var trustStore = host.Services.GetRequiredService<IClientCertificateTrustStore>();
+        await trustStore.UpsertProfileAsync(BuildRuntimeTrustProfile(privateCa));
+
+        using (var client = CreateTlsClient(serverCert, clientCert))
+        {
+            using var response = await client.GetAsync($"{host.BaseUrl}/api/v1/admin/ping");
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            doc.RootElement.GetProperty("principalId").GetString().Should().Be(AdminPrincipalId);
+            doc.RootElement.GetProperty("isAdmin").GetBoolean().Should().BeTrue();
+        }
+
+        await trustStore.DisableProfileAsync("kestrel-runtime-prod");
+
+        using (var disabledClient = CreateTlsClient(serverCert, clientCert))
+        {
+            var act = async () => await disabledClient.GetAsync($"{host.BaseUrl}/api/v1/admin/ping");
+            await act.Should().ThrowAsync<HttpRequestException>();
+        }
     }
 }

@@ -4,6 +4,7 @@
 using Honua.Core.Features.Identity.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Authentication.ClientCertificates;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Infrastructure.Configuration;
@@ -22,6 +23,11 @@ internal sealed class ConfigurationRuntimeRefresh(
     private long _generation = -1;
     private long _observedLocalWrites = -1;
     private long _observedAt;
+    private Action<IReadOnlyList<ClientCertificateTrustProfile>>? _onClientCertificateTrustRefreshed;
+
+    internal void RegisterClientCertificateTrustSnapshot(
+        Action<IReadOnlyList<ClientCertificateTrustProfile>> onRefreshed)
+        => Volatile.Write(ref _onClientCertificateTrustRefreshed, onRefreshed);
 
     public long? ObservedGeneration
     {
@@ -78,6 +84,13 @@ internal sealed class ConfigurationRuntimeRefresh(
             document.Value.ProviderId.ToString("D"), document.Value.ProviderType, document.Value.Name,
             document.Value.Authority, document.Value.ClientId, document.Value.Enabled, document.Value.ClientSecret))
             .Concat(snapshot.UnreadableKeys.Select(OidcRuntimeProvider.Unreadable)).ToArray());
+        if (Volatile.Read(ref _onClientCertificateTrustRefreshed) is { } onTrustRefreshed)
+        {
+            var trustSnapshot = await documents.ReadReadableAsync(new ConfigurationCollection<ClientCertificateTrustProfile>(
+                "client-certificate-trust", SharedConfigurationJsonContext.Default.ClientCertificateTrustProfile),
+                cancellationToken).ConfigureAwait(false);
+            onTrustRefreshed(trustSnapshot.Documents.Select(document => document.Value).ToArray());
+        }
         Interlocked.Exchange(ref _generation, snapshot.Generation);
         MarkObserved(localWrites);
         return snapshot.Generation;
