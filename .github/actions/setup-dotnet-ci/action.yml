@@ -34,6 +34,13 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Bound .NET to the runner CPU quota
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      env:
+        CI_ACTION_PATH: ${{ github.action_path }}
+      run: bash "${CI_ACTION_PATH}/bound-dotnet-processors.sh"
+
     - name: Select exact managed producer SDK
       if: inputs.artifact-sdk-version != ''
       shell: bash

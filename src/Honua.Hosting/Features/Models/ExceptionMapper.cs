@@ -212,11 +212,11 @@ internal static partial class ExceptionMapper
                 null
             ),
 
-            // Standard exceptions with generic safe messages
-            ArgumentNullException => (
-                StatusCodes.Status400BadRequest,
-                "Bad Request",
-                "A required parameter was not provided.",
+            // Internal null/range argument guards indicate a server defect rather than a client error.
+            ArgumentNullException or ArgumentOutOfRangeException => (
+                StatusCodes.Status500InternalServerError,
+                "Internal Server Error",
+                "An unexpected error occurred while processing the request.",
                 null
             ),
 
