@@ -238,6 +238,7 @@ public sealed class PostgresCombinedReadPolicyStoreTests(PostgresFixture fixture
         using (var ambient = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled))
         {
             Assert.False(combined.CanResolveWith(_fields));
+            Assert.False(Assert.IsAssignableFrom<IScopedFieldMaskAttributeLookup>(_fields).CanReadScopedAttributes);
             ambient.Complete();
         }
 
@@ -246,6 +247,7 @@ public sealed class PostgresCombinedReadPolicyStoreTests(PostgresFixture fixture
             async () =>
             {
                 Assert.False(combined.CanResolveWith(_fields));
+                Assert.False(Assert.IsAssignableFrom<IScopedFieldMaskAttributeLookup>(_fields).CanReadScopedAttributes);
                 await AddAsync("*", "*", "*", "uncommitted");
                 Assert.Single(await _rows.GetEffectivePoliciesAsync([], "alpha", "parcels"));
                 Assert.Single(await _fields.GetEffectivePoliciesAsync([], "alpha", "parcels"));
@@ -255,6 +257,50 @@ public sealed class PostgresCombinedReadPolicyStoreTests(PostgresFixture fixture
             CancellationToken.None);
         Assert.Empty(await _rows.GetEffectivePoliciesAsync([], "alpha", "parcels"));
         Assert.Empty(await _fields.GetEffectivePoliciesAsync([], "alpha", "parcels"));
+    }
+
+    [IntegrationTest]
+    [SecurityTest]
+    public async Task GetScopedAttributesAsync_ReturnsFlagsAndMatchesInOneLease()
+    {
+        await SeedScopedAttributesAsync();
+        var lookup = Assert.IsAssignableFrom<IScopedFieldMaskAttributeLookup>(_fields);
+        Assert.True(lookup.CanReadScopedAttributes);
+        _provider.Opens = _provider.Releases = 0;
+
+        var result = await lookup.GetScopedAttributesAsync(new(["READER"], new HashSet<string> { "ALPHA", "beta" }, "PARCELS"));
+
+        Assert.Equal(1, _provider.Opens);
+        Assert.Equal(1, _provider.Releases);
+        Assert.Contains(new ScopedFieldMaskMatch("shared") { MatchesRole = true, MatchesNamedRole = true, IsScopedLayerPolicy = true }, result);
+        Assert.Contains(new ScopedFieldMaskMatch("Shared") { IsScopedLayerPolicy = true }, result);
+        Assert.Contains(new ScopedFieldMaskMatch("legacy") { IsScopedLayerPolicy = true }, result);
+        Assert.Contains(new ScopedFieldMaskMatch("global_attr"), result);
+        Assert.Contains(new ScopedFieldMaskMatch("\u2003") { MatchesRole = true, IsScopedLayerPolicy = true }, result);
+        Assert.Equal(5, result.Count);
+    }
+
+    private async Task SeedScopedAttributesAsync()
+    {
+        await ResetAsync();
+        await AddAsync("alpha", "reader", "parcels", "shared");
+        await AddAsync("BETA", "other", "PARCELS", "shared");
+        await AddAsync("beta", "other", "parcels", "Shared");
+        await AddAsync("*", " reader ", "parcels", "legacy");
+        await AddAsync("*", "global_only", "*", "global_attr");
+        await AddAsync("*", "*", "*", "\u2003");
+        await AddAsync("elsewhere", "*", "*", "outside");
+        await AddAsync("*", "*", "elsewhere", "outside");
+    }
+
+    [IntegrationTest]
+    [SecurityTest]
+    public async Task GetScopedAttributesAsync_UndefinedTable_ReturnsEmpty()
+    {
+        var missing = new PostgresFieldMaskPolicyStore(_provider, "missing_scoped_masks_schema");
+        var lookup = Assert.IsAssignableFrom<IScopedFieldMaskAttributeLookup>(missing);
+        var result = await lookup.GetScopedAttributesAsync(new(["reader"], new HashSet<string> { "alpha" }, "parcels"));
+        Assert.Empty(result);
     }
 
     [IntegrationTest]

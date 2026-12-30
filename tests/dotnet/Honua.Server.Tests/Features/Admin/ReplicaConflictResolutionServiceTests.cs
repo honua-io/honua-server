@@ -141,6 +141,28 @@ public sealed partial class ReplicaConflictResolutionServiceTests
     }
 
     [UnitTest]
+    public async Task ResolveAsync_OrdinaryConflictWithAPostBaseChange_RebaselinesForReview()
+    {
+        var conflict = Conflict(clientEditApplied: false) with { ClientEditOutcomeUnknown = false };
+        var repository = new FakeConflictRepository(conflict);
+        var tracker = new FakeChangeTracker();
+        tracker.ChangesSinceBase.Add(Change(generation: 55));
+        var applier = new RecordingApplier();
+        var service = CreateService(repository, applier, tracker);
+
+        var first = await service.ResolveAsync(Request(ReplicaConflictResolutionAction.KeepServer));
+        var reviewed = await service.ResolveAsync(Request(ReplicaConflictResolutionAction.KeepServer));
+
+        first.Status.Should().Be(ReplicaConflictResolutionStatus.Stale,
+            "the operator must review the newer edit before closing the conflict");
+        repository.DetectionUpdates.Should().ContainSingle()
+            .Which.ResolutionBaseGeneration.Should().Be(FakeChangeTracker.Generation);
+        reviewed.Status.Should().Be(ReplicaConflictResolutionStatus.Applied,
+            "ordinary conflicts must not stay stranded as stale after re-baselining");
+        applier.Calls.Should().Be(0);
+    }
+
+    [UnitTest]
     public async Task ResolveAsync_CustomPublicObjectId_ProbesStoredChangeLogIdentity()
     {
         const long publicObjectId = 7001;
