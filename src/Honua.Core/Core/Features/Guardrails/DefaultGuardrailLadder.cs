@@ -10,6 +10,10 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Core.Features.Guardrails;
 
+public sealed record GuardrailLadderServices(
+    IOpsActionGuardrailCatalog? ActionCatalog = null,
+    ILogger<DefaultGuardrailLadder>? Logger = null);
+
 public sealed partial class DefaultGuardrailLadder : IGuardrailLadder
 {
     public const string DefaultPolicySource = "default-policy";
@@ -23,15 +27,23 @@ public sealed partial class DefaultGuardrailLadder : IGuardrailLadder
     public DefaultGuardrailLadder(
         ILicenseEntitlementService entitlements,
         IOptions<GuardrailLadderOptions> options,
-        IOpsActionGuardrailCatalog? actionCatalog = null,
-        ILogger<DefaultGuardrailLadder>? logger = null)
+        IOpsActionGuardrailCatalog? actionCatalog = null)
+        : this(entitlements, options, new GuardrailLadderServices(actionCatalog))
+    {
+    }
+
+    public DefaultGuardrailLadder(
+        ILicenseEntitlementService entitlements,
+        IOptions<GuardrailLadderOptions> options,
+        GuardrailLadderServices services)
     {
         ArgumentNullException.ThrowIfNull(entitlements);
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(services);
         _entitlements = entitlements;
         _options = options.Value;
-        _actionCatalog = actionCatalog;
-        _logger = logger;
+        _actionCatalog = services.ActionCatalog;
+        _logger = services.Logger;
     }
 
     public GuardrailDecision Resolve(OperationClass operationClass)

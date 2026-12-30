@@ -6,6 +6,7 @@ using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -149,7 +150,7 @@ public class DefaultGuardrailLadderTests
     [UnitTest]
     public void Resolve_InvalidOverrideValue_FailsClosedAndLogsWarning()
     {
-        var logger = new CapturingLogger<DefaultGuardrailLadder>();
+        var logger = new RecordingLogger<DefaultGuardrailLadder>();
         var options = new GuardrailLadderOptions
         {
             Overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -160,7 +161,7 @@ public class DefaultGuardrailLadderTests
         var ladder = new DefaultGuardrailLadder(
             new FixedLicenseEntitlementService(CreateSnapshot(HonuaEdition.Enterprise)),
             Options.Create(options),
-            logger: logger);
+            new GuardrailLadderServices(Logger: logger));
 
         var decision = ladder.Resolve(OperationClass.Deploy, HonuaEdition.Enterprise);
 
@@ -357,31 +358,5 @@ public class DefaultGuardrailLadderTests
             snapshot.ValidationState,
             RequiredEdition: null,
             UpgradeMessage: string.Empty);
-    }
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public List<(LogLevel Level, EventId EventId, string Message)> Entries { get; } = [];
-
-        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, eventId, formatter(state, exception)));
-
-        private sealed class NullScope : IDisposable
-        {
-            public static readonly NullScope Instance = new();
-
-            public void Dispose()
-            {
-            }
-        }
     }
 }
