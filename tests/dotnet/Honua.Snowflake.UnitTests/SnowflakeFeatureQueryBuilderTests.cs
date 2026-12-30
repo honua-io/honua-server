@@ -388,10 +388,14 @@ public partial class SnowflakeFeatureQueryBuilderTests
         Assert.Contains("ST_ASWKB(\"SHAPE\")", result.Sql, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void BuildSelectQuery_EnvelopeIntersects_MapsToIntersects()
+    [Theory]
+    [InlineData(SnowflakeGeometryColumnType.Geography, "TO_GEOGRAPHY(?, TRUE)")]
+    [InlineData(SnowflakeGeometryColumnType.Geometry, "TO_GEOMETRY(?, 4326, TRUE)")]
+    public void BuildSelectQuery_EnvelopeIntersects_EmitsBoundingBoxOverlapPredicate(
+        SnowflakeGeometryColumnType columnType,
+        string expectedFilterExpr)
     {
-        var mapping = BuildMapping();
+        var mapping = BuildMapping(columnType: columnType);
         var query = new FeatureQuery
         {
             SpatialFilter = SpatialFilter.Create([0x01], SpatialRelationship.EnvelopeIntersects, srid: 4326)
@@ -399,7 +403,12 @@ public partial class SnowflakeFeatureQueryBuilderTests
 
         var result = SnowflakeFeatureQueryBuilder.BuildSelectQuery(mapping, query, _attributeColumns);
 
-        Assert.Contains("ST_INTERSECTS(\"SHAPE\"", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ST_INTERSECTS(", result.Sql, StringComparison.Ordinal);
+        Assert.Contains(
+            $"(ST_XMAX(\"SHAPE\") >= ST_XMIN({expectedFilterExpr}) AND ST_XMIN(\"SHAPE\") <= ST_XMAX({expectedFilterExpr}) AND ST_YMAX(\"SHAPE\") >= ST_YMIN({expectedFilterExpr}) AND ST_YMIN(\"SHAPE\") <= ST_YMAX({expectedFilterExpr}))",
+            result.Sql,
+            StringComparison.Ordinal);
+        Assert.Equal(4, result.WhereParameters.Count);
     }
 
     [Fact]

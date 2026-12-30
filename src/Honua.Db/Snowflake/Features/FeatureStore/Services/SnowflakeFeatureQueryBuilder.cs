@@ -524,16 +524,18 @@ internal static partial class SnowflakeFeatureQueryBuilder
         }
 
         var filter = query.SpatialFilter.Value;
+        if (filter.SpatialRelationship == SpatialRelationship.EnvelopeIntersects)
+        {
+            sb.Append(" AND ").Append(BuildEnvelopeIntersectsClause(filter, mapping, parameters));
+            return;
+        }
+
         var geomCol = mapping.QuotedGeometryColumn!;
         var filterExpr = BuildFilterGeometryExpression(filter, mapping, parameters);
 
-        // Snowflake does not expose an envelope-only intersection predicate; treat
-        // EnvelopeIntersects as a windowing path that maps to ST_INTERSECTS (envelope-vs-geometry
-        // intersection is a superset of geometry-vs-geometry, which is acceptable for viewport
-        // windowing). All other relationships map to their exact ST_* function.
         var clause = filter.SpatialRelationship switch
         {
-            SpatialRelationship.Intersects or SpatialRelationship.EnvelopeIntersects =>
+            SpatialRelationship.Intersects =>
                 $"ST_INTERSECTS({geomCol}, {filterExpr})",
             // GSR semantics: esriSpatialRelWithin = filter geometry is within feature geometry;
             // esriSpatialRelContains = filter geometry contains feature geometry. Lead with the
@@ -550,6 +552,22 @@ internal static partial class SnowflakeFeatureQueryBuilder
         };
 
         sb.Append(" AND ").Append(clause);
+    }
+
+    private static string BuildEnvelopeIntersectsClause(
+        SpatialFilter filter,
+        SnowflakeLayerMapping mapping,
+        List<object> parameters)
+    {
+        var geomCol = mapping.QuotedGeometryColumn!;
+        var filterMinX = BuildFilterGeometryExpression(filter, mapping, parameters);
+        var filterMaxX = BuildFilterGeometryExpression(filter, mapping, parameters);
+        var filterMinY = BuildFilterGeometryExpression(filter, mapping, parameters);
+        var filterMaxY = BuildFilterGeometryExpression(filter, mapping, parameters);
+        return $"(ST_XMAX({geomCol}) >= ST_XMIN({filterMinX})"
+            + $" AND ST_XMIN({geomCol}) <= ST_XMAX({filterMaxX})"
+            + $" AND ST_YMAX({geomCol}) >= ST_YMIN({filterMinY})"
+            + $" AND ST_YMIN({geomCol}) <= ST_YMAX({filterMaxY}))";
     }
 
     private static string BuildFilterGeometryExpression(SpatialFilter filter, SnowflakeLayerMapping mapping, List<object> parameters)
