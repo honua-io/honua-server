@@ -154,9 +154,12 @@ internal static partial class ImportEndpoints
             return;
         }
 
+        // The request names the object, not its content: a replaced object is another append.
+        var contentAppendId = appendOnceId is null ? null : $"{appendOnceId}:{admission.ETag}";
         var importRequest = ImportRequester.Attach(context, admission.Request! with
         {
             TenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId,
+            AppendOnceId = contentAppendId,
         });
         try
         {
@@ -189,10 +192,8 @@ internal static partial class ImportEndpoints
                 return;
             }
 
-            // The request names the object, not its content: a replaced object is another append.
-            var contentAppendId = appendOnceId is null ? null : $"{appendOnceId}:{admission.ETag}";
             var importResult = await importService
-                .ImportFileAsync(importRequest with { AppendOnceId = contentAppendId }, cancellationToken).ConfigureAwait(false);
+                .ImportFileAsync(importRequest, cancellationToken).ConfigureAwait(false);
             importResult = importResult with
             {
                 SourceKind = importRequest.SourceKind,

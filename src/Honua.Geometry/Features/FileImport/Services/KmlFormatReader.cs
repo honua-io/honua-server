@@ -40,6 +40,8 @@ internal static partial class KmlFormatReader
         CancellationToken CancellationToken)
     {
         public required XmlFeatureBudget Budget { get; init; }
+
+        public AttributesTable? Attributes { get; init; }
     }
 
     internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(Stream stream, CancellationToken cancellationToken)
@@ -170,7 +172,7 @@ internal static partial class KmlFormatReader
                         reuseCurrentNode = true;
                         break;
                     case "Point" or "LineString" or "LinearRing" or "Polygon" or "Track" or "MultiTrack" or "MultiGeometry":
-                        geometry = await ParseGeometryAsync(context);
+                        geometry = await ParseGeometryAsync(context with { Attributes = attributes });
                         break;
                 }
             }
@@ -362,21 +364,41 @@ internal static partial class KmlFormatReader
             if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == trackDepth && reader.LocalName == "Track")
                 break;
 
-            if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "coord")
+            if (reader.NodeType != XmlNodeType.Element || reader.Depth != trackDepth + 1)
+                continue;
+
+            if (reader.LocalName == "ExtendedData" && context.Attributes is not null)
             {
-                var text = await BoundedXmlCoordinateTextReader.ReadCoordinateTextAsync(reader, FormatLabel, context.CancellationToken);
-                context.Budget.EnsureRoomForVertices(1);
-                coordinates.Add(ParseTrackCoord(text));
-                context.Budget.AddVertices(1);
+                await ParseExtendedDataAsync(context, context.Attributes);
+                continue;
+            }
+
+            if (reader.LocalName == "coord")
+            {
+                await AppendTrackCoordAsync(context, coordinates);
             }
         }
 
         return coordinates.Count switch
         {
-            0 => throw new UnreadableGeometryException("the Track has no coordinates"),
+            0 => null,
             1 => context.Factory.CreatePoint(coordinates[0]),
             _ => context.Factory.CreateLineString([.. coordinates])
         };
+    }
+
+    private static async Task AppendTrackCoordAsync(KmlParseContext context, List<Coordinate> coordinates)
+    {
+        var text = await BoundedXmlCoordinateTextReader.ReadCoordinateTextAsync(
+            context.Reader, FormatLabel, context.CancellationToken);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        context.Budget.EnsureRoomForVertices(1);
+        coordinates.Add(ParseTrackCoord(text));
+        context.Budget.AddVertices(1);
     }
 
     private static async Task<NtsGeometry?> ParseMultiTrackAsync(KmlParseContext context)
@@ -392,13 +414,18 @@ internal static partial class KmlFormatReader
             if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == multiTrackDepth && reader.LocalName == "MultiTrack")
                 break;
 
-            if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "Track")
+            if (reader.NodeType != XmlNodeType.Element || reader.Depth != multiTrackDepth + 1)
+                continue;
+
+            if (reader.LocalName == "ExtendedData" && context.Attributes is not null)
             {
-                var track = await ParseTrackAsync(context);
-                if (track != null)
-                {
-                    tracks.Add(track);
-                }
+                await ParseExtendedDataAsync(context, context.Attributes);
+                continue;
+            }
+
+            if (reader.LocalName == "Track" && await ParseTrackAsync(context) is { } track)
+            {
+                tracks.Add(track);
             }
         }
 
