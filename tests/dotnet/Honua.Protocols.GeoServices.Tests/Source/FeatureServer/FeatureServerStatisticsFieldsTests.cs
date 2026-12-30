@@ -536,6 +536,13 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
             Type = MetadataV2FieldType.Boolean,
             Nullable = true
         });
+        AddUnmappedManagedLayer();
+        await App.InsertFeatureAsync(0, "statistics-null-input");
+        await SeedTypedStatisticsFeaturesAsync();
+    }
+
+    private void AddUnmappedManagedLayer()
+    {
         App.MutateV2Graph(static graph =>
         {
             var basePub = graph.Publications.First(layer => layer.LayerIndex == WebAppFixture.TestLayerId);
@@ -560,8 +567,6 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
                 Publications = [.. graph.Publications, unmappedPub]
             };
         });
-        await App.InsertFeatureAsync(0, "statistics-null-input");
-        await SeedTypedStatisticsFeaturesAsync();
     }
 
     private async Task SeedTypedStatisticsFeaturesAsync()
