@@ -656,19 +656,21 @@ internal sealed partial class FeatureServerQueryHandler
 
     internal static double[] BuildNaturalBreaks(double[] sortedValues, int breakCount)
     {
+        if (CollectDistinctIfAtMost(sortedValues, breakCount) is { } distinctValues)
+        {
+            return distinctValues;
+        }
+
         if (sortedValues.Length > MaxNaturalBreaksInputCount)
         {
-            // Evenly downsample the sorted values (keeping the extremes) so the
-            // O(n^2 * breakCount) dynamic program below stays bounded.
             sortedValues = DownsampleSortedValues(sortedValues, MaxNaturalBreaksInputCount);
+            if (CollectDistinctIfAtMost(sortedValues, breakCount) is { } sampledDistinct)
+            {
+                return sampledDistinct;
+            }
         }
 
         var n = sortedValues.Length;
-        if (n <= breakCount)
-        {
-            // Each distinct value becomes its own class boundary.
-            return [.. sortedValues.Distinct()];
-        }
 
         // Variance only ranks candidate classes, so dividing every value by one scale keeps the breaks
         // while the squared sums of very large values stay finite.
@@ -720,22 +722,51 @@ internal sealed partial class FeatureServerQueryHandler
             mat2[l, 1] = sumSquares - ((sum * sum) / count);
         }
 
-        var breaks = new double[breakCount];
-        var k = n;
-        for (var j = breakCount; j >= 1; j--)
+        return BacktrackNaturalBreaks(sortedValues, mat1, breakCount);
+    }
+
+    private static double[]? CollectDistinctIfAtMost(double[] sortedValues, int maxCount)
+    {
+        var distinct = new List<double>(Math.Min(sortedValues.Length, maxCount));
+        for (var i = 0; i < sortedValues.Length; i++)
         {
-            var id = mat1[k, j] - 1;
-            breaks[j - 1] = j == breakCount ? sortedValues[n - 1] : sortedValues[k - 1];
+            var value = sortedValues[i];
+            if (distinct.Count > 0 && value <= distinct[^1])
+            {
+                continue;
+            }
+
+            if (distinct.Count >= maxCount)
+            {
+                return null;
+            }
+
+            distinct.Add(value);
+        }
+
+        return [.. distinct];
+    }
+
+    private static double[] BacktrackNaturalBreaks(double[] sortedValues, int[,] lowerClassLimits, int breakCount)
+    {
+        var n = sortedValues.Length;
+        var reversedBreaks = new List<double>(breakCount);
+        var k = n;
+        for (var j = breakCount; j >= 1 && k > 0; j--)
+        {
+            var id = lowerClassLimits[k, j] - 1;
+            reversedBreaks.Add(j == breakCount ? sortedValues[n - 1] : sortedValues[k - 1]);
             k = id;
         }
 
-        // Deduplicate ascending boundaries. Not a Where(): the predicate compares
-        // each value against the last *accumulated* result (result[^1]), a
-        // stateful consecutive-dedup rather than a filter over `breaks`.
-        var result = new List<double>(breakCount);
-        foreach (var value in (breaks).Where(value => result.Count == 0 || value > result[^1]))
+        var result = new List<double>(reversedBreaks.Count);
+        for (var i = reversedBreaks.Count - 1; i >= 0; i--)
         {
-            result.Add(value);
+            var value = reversedBreaks[i];
+            if (result.Count == 0 || value > result[^1])
+            {
+                result.Add(value);
+            }
         }
 
         if (result.Count == 0 || result[^1] < sortedValues[n - 1])
