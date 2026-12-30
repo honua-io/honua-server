@@ -50,7 +50,7 @@ internal sealed partial class AwsEcsAlbDeployBackend : IResumableDeployBackend
     {
         var spec = operation.Deploy!;
         var target = ResolveTarget(spec);
-        _ = TryResolveCanaryWeightPercentage(spec.Parameters, out var configuredWeight, out _);
+        _ = TryResolveCanaryWeightPercentage(spec, out var configuredWeight, out _);
         var canary = await EcsClient.DescribeServiceAsync(target.Cluster!, target.CanaryService!, target.Region, cancellationToken)
             .ConfigureAwait(false);
         if (HasFailedRollout(canary, spec.DesiredRevision))

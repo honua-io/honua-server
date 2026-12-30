@@ -68,11 +68,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
         CancellationToken cancellationToken)
     {
         var spec = operation.Deploy!;
-        _ = TryResolveCanaryWeightPercentage(spec.Parameters, out var desiredCanaryWeight, out _);
-        if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && spec.CanaryRamp is { IsValid: true } ramp)
-        {
-            desiredCanaryWeight = ramp.CurrentStepWeight;
-        }
+        _ = TryResolveCanaryWeightPercentage(spec, out var desiredCanaryWeight, out _);
 
         var ruleState = await AlbClient.GetListenerRuleWeightsAsync(
                 target.ListenerRuleArn!,

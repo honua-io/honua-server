@@ -71,7 +71,7 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
             warnings.Add("No artifact reference is configured for this target.");
         }
 
-        if (!TryResolveCanaryWeightFraction(spec.Parameters, out var canaryWeightFraction, out var canaryWeightError))
+        if (!TryResolveCanaryWeightFraction(spec, out var canaryWeightFraction, out var canaryWeightError))
         {
             blockingReasons.Add(canaryWeightError ?? "AWS Lambda canary weight is invalid.");
         }
@@ -109,7 +109,7 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
         try
         {
             var aliasState = await aliasClient.GetAliasAsync(functionName, aliasName, region, serviceUrl, cancellationToken).ConfigureAwait(false);
-            _ = TryResolveCanaryWeightFraction(spec.Parameters, out var canaryWeightFraction, out _);
+            _ = TryResolveCanaryWeightFraction(spec, out var canaryWeightFraction, out _);
             var currentStableVersion = aliasState.FunctionVersion;
 
             if (canaryWeightFraction.HasValue &&
@@ -187,7 +187,7 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
             var serviceUrl = ResolveServiceUrl(spec.Parameters);
             var aliasState = await aliasClient.GetAliasAsync(functionName, aliasName, region, serviceUrl, cancellationToken).ConfigureAwait(false);
             var hasWeightedTraffic = aliasState.AdditionalVersionWeights.Count > 0;
-            _ = TryResolveCanaryWeightFraction(spec.Parameters, out var desiredWeightFraction, out _);
+            _ = TryResolveCanaryWeightFraction(spec, out var desiredWeightFraction, out _);
             var routesDesiredRevision = aliasState.AdditionalVersionWeights.TryGetValue(spec.DesiredRevision, out var currentCanaryWeight);
 
             if (operation.Status == WorkflowOperationStatus.RollbackRequested)
@@ -447,13 +447,22 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
             : null;
 
     private static bool TryResolveCanaryWeightFraction(
-        IReadOnlyDictionary<string, string> parameters,
+        DeployOperationSpec spec,
         out double? fraction,
         out string? error)
     {
-        var rawValue = GetParameter(parameters, "aws.lambda.canary_weight_percentage")
-            ?? GetParameter(parameters, "lambda.canary_weight_percentage")
-            ?? GetParameter(parameters, "deployment.canary_weight_percentage");
+        if (spec.CanaryRamp is { IsValid: true } ramp)
+        {
+            fraction = ramp.CurrentStepWeight is int stepWeight and < 100
+                ? stepWeight / 100d
+                : null;
+            error = null;
+            return true;
+        }
+
+        var rawValue = GetParameter(spec.Parameters, "aws.lambda.canary_weight_percentage")
+            ?? GetParameter(spec.Parameters, "lambda.canary_weight_percentage")
+            ?? GetParameter(spec.Parameters, "deployment.canary_weight_percentage");
         if (string.IsNullOrWhiteSpace(rawValue))
         {
             fraction = null;

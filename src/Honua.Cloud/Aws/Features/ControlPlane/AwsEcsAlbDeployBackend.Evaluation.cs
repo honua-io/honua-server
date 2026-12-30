@@ -226,12 +226,21 @@ internal sealed partial class AwsEcsAlbDeployBackend
             : null;
 
     private static bool TryResolveCanaryWeightPercentage(
-        IReadOnlyDictionary<string, string> parameters,
+        DeployOperationSpec spec,
         out int? weight,
         out string? error)
     {
-        var rawValue = GetParameter(parameters, "aws.ecs.canary_weight_percentage")
-            ?? GetParameter(parameters, "deployment.canary_weight_percentage");
+        if (spec.CanaryRamp is { IsValid: true } ramp)
+        {
+            weight = ramp.CurrentStepWeight is int stepWeight and < 100
+                ? stepWeight
+                : null;
+            error = null;
+            return true;
+        }
+
+        var rawValue = GetParameter(spec.Parameters, "aws.ecs.canary_weight_percentage")
+            ?? GetParameter(spec.Parameters, "deployment.canary_weight_percentage");
         if (string.IsNullOrWhiteSpace(rawValue))
         {
             weight = null;
