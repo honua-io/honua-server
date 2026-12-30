@@ -80,7 +80,7 @@ public partial class ImageServerIdentifyHandlerTests
         using var doc = await JsonDocument.ParseAsync(context.Response.Body);
         var error = doc.RootElement.GetProperty("error");
         error.GetProperty("code").GetInt32().Should().Be(StatusCodes.Status400BadRequest);
-        error.GetProperty("message").GetString().Should().Contain("maximum").And.NotBe("Invalid geometry coordinates");
+        error.GetProperty("details")[0].GetString().Should().Contain("maximum").And.NotBe("Invalid geometry coordinates");
     }
 
     [UnitTheory]
@@ -122,7 +122,7 @@ public partial class ImageServerIdentifyHandlerTests
         masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
             .Returns(ImmutableArray<string>.Empty);
         var resolver = Substitute.For<IImageServerLayerResolver>();
-        var resolution = new ImageServerLayerResolution(1, "pub-1", 0, null);
+        var resolution = new ImageServerLayerResolution(1, "publication-1", 1, null);
         resolver.ValidateLayerAsync(1, Arg.Any<HttpContext>(), AuthorizationOperation.Query, Arg.Any<CancellationToken>())
             .Returns(resolution);
         resolver.ResolveFirstAccessibleLayerAsync("imagery", Arg.Any<HttpContext>(), AuthorizationOperation.Query, Arg.Any<CancellationToken>(), false)

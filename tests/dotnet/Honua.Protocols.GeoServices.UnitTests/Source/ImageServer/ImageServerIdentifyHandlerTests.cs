@@ -389,8 +389,7 @@ public partial class ImageServerIdentifyHandlerTests
         _rasterStore.GetPrimaryRasterInfoAsync(1, Arg.Any<CancellationToken>())
             .Returns(CreateTestRasterInfo());
 
-        // JSON geometry exceeding 1000 char limit
-        var padding = new string(' ', 1001);
+        var padding = new string(' ', (int)new Honua.Core.Configuration.GeometryLimits().MaxGeometrySize + 1);
         var context = CreateImageServerContext();
         var request = CreateRequest($"{{\"x\":10,\"y\":20,\"padding\":\"{padding}\"}}");
         var result = await _handler.IdentifyAsync(context, 1, request);
