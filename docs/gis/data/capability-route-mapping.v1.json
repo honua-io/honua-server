@@ -498,6 +498,13 @@
     },
     {
       "family": "MVT + TileJSON + PMTiles",
+      "routeContains": [
+        "/h3/"
+      ],
+      "capability": "analytics.h3"
+    },
+    {
+      "family": "MVT + TileJSON + PMTiles",
       "capability": "serve.vector-tiles"
     },
     {
@@ -606,6 +613,13 @@
     },
     {
       "family": "WCS 2.0.1",
+      "routeContains": [
+        "/ImageServer/"
+      ],
+      "capability": "serve.geoservices-imageserver"
+    },
+    {
+      "family": "WCS 2.0.1",
       "capability": "serve.wcs"
     },
     {
@@ -614,7 +628,21 @@
     },
     {
       "family": "WMS 1.3",
+      "routeContains": [
+        "/MapServer/"
+      ],
+      "capability": "serve.geoservices-mapserver"
+    },
+    {
+      "family": "WMS 1.3",
       "capability": "serve.wms"
+    },
+    {
+      "family": "WMTS 1.0",
+      "routeContains": [
+        "/MapServer/"
+      ],
+      "capability": "serve.geoservices-mapserver"
     },
     {
       "family": "WMTS 1.0",
