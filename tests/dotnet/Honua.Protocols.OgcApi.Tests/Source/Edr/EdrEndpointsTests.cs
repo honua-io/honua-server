@@ -106,7 +106,7 @@ public sealed class EdrEndpointsTests : IAsyncLifetime
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("application/prs.coveragejson+json");
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/prs.coverage+json");
 
         using var doc = JsonDocument.Parse(content);
         doc.RootElement.GetProperty("type").GetString().Should().Be("Coverage");
@@ -413,7 +413,13 @@ public sealed class EdrEndpointsTests : IAsyncLifetime
 
         var advertised = await _fixture.Client.GetAsync($"{position}&f=CoverageJSON");
         advertised.StatusCode.Should().Be(HttpStatusCode.OK, await advertised.Content.ReadAsStringAsync());
-        advertised.Content.Headers.ContentType?.MediaType.Should().Be("application/prs.coveragejson+json");
+        advertised.Content.Headers.ContentType?.MediaType.Should().Be("application/prs.coverage+json");
+
+        using var legacyAcceptRequest = new HttpRequestMessage(HttpMethod.Get, position);
+        legacyAcceptRequest.Headers.TryAddWithoutValidation("Accept", "application/prs.coveragejson+json");
+        var legacyAccept = await _fixture.Client.SendAsync(legacyAcceptRequest);
+        legacyAccept.StatusCode.Should().Be(HttpStatusCode.OK, await legacyAccept.Content.ReadAsStringAsync());
+        legacyAccept.Content.Headers.ContentType?.MediaType.Should().Be("application/prs.coverage+json");
     }
 
     [IntegrationTest]

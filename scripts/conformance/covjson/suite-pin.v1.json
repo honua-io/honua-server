@@ -13,8 +13,8 @@
   "auth_policy_revision": "anonymous-and-protected-v1",
   "fixture_revision_template": "docker/cng/seed.sql@{source_sha}",
   "media_types": [
-    "application/prs.coveragejson+json",
-    "application/prs.coverage+json"
+    "application/prs.coverage+json",
+    "application/prs.coveragejson+json"
   ],
   "sources": {
     "validator": {

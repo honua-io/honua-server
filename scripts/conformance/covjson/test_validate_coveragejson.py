@@ -159,9 +159,9 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
 
     def _valid_routes(self) -> dict[str, tuple[int, str, bytes]]:
         return {
-            "position": (200, "application/prs.coveragejson+json", json.dumps(valid_point_series()).encode()),
-            "multipoint": (200, "application/prs.coveragejson+json; charset=utf-8", json.dumps(valid_multipoint_collection()).encode()),
-            "cube": (200, "application/prs.coveragejson+json", json.dumps(valid_grid_cube()).encode()),
+            "position": (200, "application/prs.coverage+json", json.dumps(valid_point_series()).encode()),
+            "multipoint": (200, "application/prs.coverage+json; charset=utf-8", json.dumps(valid_multipoint_collection()).encode()),
+            "cube": (200, "application/prs.coverage+json", json.dumps(valid_grid_cube()).encode()),
         }
 
     def _run_suite(self, base_url: str, output_dir: Path, extra: dict | None = None) -> tuple[dict, dict, bool]:
@@ -200,7 +200,7 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
         mismatch["parameters"]["band_1"]["observedProperty"]["label"] = "band_1"
         mismatch["domain"]["referencing"][1]["system"] = {"type": "TemporalRS", "id": "http://www.opengis.net/def/uom/ISO-8601/0/Gregorian"}
         routes = self._valid_routes()
-        routes["position"] = (200, "application/prs.coveragejson+json", json.dumps(mismatch).encode())
+        routes["position"] = (200, "application/prs.coverage+json", json.dumps(mismatch).encode())
         _, base_url = self._serve(routes)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
@@ -254,7 +254,7 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
                 mod.verify_evidence(ev_path, raw_path, {"allow_builtin_only": True})
 
     def test_rejects_json_null_and_cli_accepts_negative_bbox(self) -> None:
-        null_routes = {k: (200, "application/prs.coveragejson+json", b"null") for k in ("position", "multipoint", "cube")}
+        null_routes = {k: (200, "application/prs.coverage+json", b"null") for k in ("position", "multipoint", "cube")}
         _, null_url = self._serve(null_routes)
         with tempfile.TemporaryDirectory() as tmp:
             raw, _, passed = self._run_suite(null_url, Path(tmp) / "null_out")
