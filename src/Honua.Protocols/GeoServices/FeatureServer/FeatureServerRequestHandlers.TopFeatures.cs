@@ -382,7 +382,8 @@ internal static partial class FeatureServerEndpoints
                 ReturnM = returnM,
                 GeometryPrecision = geometryPrecision,
                 MaxAllowableOffset = maxAllowableOffset,
-                OutFields = requestedOutFields
+                // The PBF writer declares every field for an empty list.
+                OutFields = requestedOutFields is { Length: 0 } ? [idsObjectIdField] : requestedOutFields
             });
             return pbfPayload;
         }
@@ -722,7 +723,7 @@ internal static partial class FeatureServerEndpoints
             }
 
             var groupByFields = ParseNonEmptyFieldList(groupByFieldsStr);
-            if (groupByFields is not { Length: > 0 })
+            if (groupByFields is null)
             {
                 error = "topFilter.groupByFields must not contain empty entries.";
                 return false;
@@ -755,9 +756,9 @@ internal static partial class FeatureServerEndpoints
             }
 
             var (orderByFields, orderByError) = ParseOrderByFields(orderByFieldsStr);
-            if (orderByError is not null || orderByFields is not { Length: > 0 })
+            if (orderByFields is null)
             {
-                error = orderByError ?? "topFilter.orderByFields is required and must be a non-empty comma-separated string.";
+                error = orderByError;
                 return false;
             }
 
@@ -796,7 +797,7 @@ internal static partial class FeatureServerEndpoints
     private static ImmutableArray<string>? ParseNonEmptyFieldList(string raw)
     {
         var items = raw.Split(',').Select(static part => part.Trim()).ToArray();
-        return items.Length > 0 && items.All(static item => item.Length > 0) ? [.. items] : null;
+        return items.All(static item => item.Length > 0) ? [.. items] : null;
     }
 
     private static (ImmutableArray<OrderByClause>? Clauses, string? Error) ParseOrderByFields(string orderByFieldsStr)
@@ -805,7 +806,7 @@ internal static partial class FeatureServerEndpoints
         foreach (var part in orderByFieldsStr.Split(','))
         {
             var (clause, error) = ParseOrderByClause(part);
-            if (error is not null || clause is null)
+            if (clause is null)
             {
                 return (null, error);
             }
@@ -813,9 +814,7 @@ internal static partial class FeatureServerEndpoints
             builder.Add(clause.Value);
         }
 
-        return builder.Count > 0
-            ? (builder.ToImmutable(), null)
-            : (null, "topFilter.orderByFields is required and must be a non-empty comma-separated string.");
+        return (builder.ToImmutable(), null);
     }
 
     private static (OrderByClause? Clause, string? Error) ParseOrderByClause(string rawClause)

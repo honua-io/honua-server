@@ -546,6 +546,41 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
     public async Task QueryTopFeatures_WithHiddenOnlyOutFields_ReturnsEmptyAttributes()
     {
+        using var response = await QueryTopFeaturesForHiddenFieldAsync("json");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var content = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(content);
+        var root = document.RootElement;
+
+        root.TryGetProperty("error", out _).Should().BeFalse(content);
+        root.GetProperty("fields").GetArrayLength().Should().Be(0);
+        var features = root.GetProperty("features");
+        features.GetArrayLength().Should().BeGreaterThan(0);
+        foreach (var feature in features.EnumerateArray())
+        {
+            feature.GetProperty("attributes").EnumerateObject().Should().BeEmpty();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryTopFeatures)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
+    public async Task QueryTopFeatures_WithHiddenOnlyOutFieldsAsPbf_DeclaresOnlyTheObjectId()
+    {
+        using var response = await QueryTopFeaturesForHiddenFieldAsync("pbf");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/x-protobuf");
+        var decoded = FeatureCollectionPBufferAssertions.Decode(await response.Content.ReadAsByteArrayAsync());
+        var features = decoded.QueryResult.FeatureResult;
+        features.Should().NotBeNull();
+        features!.FeatureCount.Should().BeGreaterThan(0);
+        features.FieldCount.Should().Be(1);
+    }
+
+    private async Task<HttpResponseMessage> QueryTopFeaturesForHiddenFieldAsync(string format)
+    {
         var originalSchemaFields = GetTestLayerSchemaFields();
         try
         {
@@ -559,22 +594,8 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
 
             var topFilter = JsonSerializer.Serialize(
                 new { groupByFields = "category", topCount = 1, orderByFields = "objectid asc" });
-            var response = await _fixture.Client.GetAsync(
-                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryTopFeatures?topFilter={Uri.EscapeDataString(topFilter)}&outFields=description&f=json");
-
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var content = await response.Content.ReadAsStringAsync();
-            using var document = JsonDocument.Parse(content);
-            var root = document.RootElement;
-
-            root.TryGetProperty("error", out _).Should().BeFalse(content);
-            root.GetProperty("fields").GetArrayLength().Should().Be(0);
-            var features = root.GetProperty("features");
-            features.GetArrayLength().Should().BeGreaterThan(0);
-            foreach (var feature in features.EnumerateArray())
-            {
-                feature.GetProperty("attributes").EnumerateObject().Should().BeEmpty();
-            }
+            return await _fixture.Client.GetAsync(
+                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryTopFeatures?topFilter={Uri.EscapeDataString(topFilter)}&outFields=description&f={format}");
         }
         finally
         {
