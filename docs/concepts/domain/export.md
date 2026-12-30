@@ -51,6 +51,10 @@ Every Export is readable on its signed-in route, and public CDN delivery follows
 
 Creating (`admin.exports.create`) and unpublishing (`admin.exports.delete`) an Export are governed control-plane operations. When an agent submits either operation, Honua returns a [Proposal](approval.md) awaiting human approval in Console Approvals; a pending Proposal does not start a job or remove public files.
 
+A person's approval does not add to the requester's rights. Honua checks that the requester may export the Layer before it files the Proposal, and again with the rights they hold when the approved Export starts. If those rights are gone by then, nothing is exported and the requester submits a new Proposal.
+
+The export job runs without a caller. When a row rule applies to the Layer, the job can read no rows, so the Export fails and says that it needs at least one feature.
+
 Follow [Share parcels as files](../../guides/publish/export-as-files.md) for the end-to-end workflow.
 
 [^guide]: [Share parcels as files](../../guides/publish/export-as-files.md).
