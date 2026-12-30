@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Data.Common;
 using System.Runtime.CompilerServices;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -13,6 +15,7 @@ using Honua.Db.MySql.Features.FeatureStore.Services;
 using Honua.Db.MySql.Features.Infrastructure;
 using Honua.Tests.ProviderUnitSupport;
 using Microsoft.Extensions.Logging.Abstractions;
+using MySqlConnector;
 
 namespace Honua.Db.MySql.Tests;
 
@@ -311,11 +314,51 @@ public class MySqlFeatureStoreTests
         Assert.Equal(42L, feature.Attributes["objectid"]);
     }
 
+    [Fact]
+    public void CreateSafeException_TransientDbException_ReturnsServiceUnavailableException()
+    {
+        var inner = new StubDbException("server restarting", isTransient: true);
+
+        var mapped = MySqlFeatureDataAccess.CreateSafeException(LayerId, "select", inner);
+
+        var unavailable = Assert.IsType<ServiceUnavailableException>(mapped);
+        Assert.Same(inner, unavailable.InnerException);
+    }
+
+    [Fact]
+    public void CreateSafeException_CommandTimeoutErrorCode_ReturnsTimeoutException()
+    {
+        var inner = new StubDbException("command timeout", isTransient: false, errorCode: (int)MySqlErrorCode.CommandTimeoutExpired);
+
+        var mapped = MySqlFeatureDataAccess.CreateSafeException(LayerId, "select", inner);
+
+        var timeout = Assert.IsType<TimeoutException>(mapped);
+        Assert.Same(inner, timeout.InnerException);
+    }
+
+    [Fact]
+    public async Task ExecuteCountQueryAsync_TransientAndTimeoutErrors_PropagateMappedExceptionTypes()
+    {
+        var transientAccess = CreateDataAccess([], new StubDbException("pool exhausted", isTransient: true));
+        await Assert.ThrowsAsync<ServiceUnavailableException>(() =>
+            transientAccess.ExecuteCountQueryAsync(new ParameterizedQuery("SELECT COUNT(*)", []), new FeatureQuery(), LayerId, CancellationToken.None));
+
+        var timeoutAccess = CreateDataAccess([], new StubDbException("query timed out", isTransient: false, errorCode: (int)MySqlErrorCode.CommandTimeoutExpired));
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            timeoutAccess.ExecuteCountQueryAsync(new ParameterizedQuery("SELECT COUNT(*)", []), new FeatureQuery(), LayerId, CancellationToken.None));
+    }
+
     private static MySqlFeatureDataAccess CreateDataAccess(object[][] rows, Exception? throwOnExecute = null)
     {
         var provider = new ScriptedConnectionProvider(new ScriptedDbConnection(rows, throwOnExecute));
         var registry = new MySqlLayerMappingRegistry([CreateMapping()]);
         return new MySqlFeatureDataAccess(provider, registry, null, NullLogger<MySqlFeatureDataAccess>.Instance);
+    }
+
+    private sealed class StubDbException(string message, bool isTransient, int errorCode = unchecked((int)0x80004005))
+        : DbException(message, errorCode)
+    {
+        public override bool IsTransient => isTransient;
     }
 
     private static LayerReadSecurityResolver CreateResolver(

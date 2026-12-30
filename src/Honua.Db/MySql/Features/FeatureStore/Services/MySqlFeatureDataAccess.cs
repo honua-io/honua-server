@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -16,6 +17,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Db.MySql;
 using Honua.Db.MySql.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
+using MySqlConnector;
 
 namespace Honua.Db.MySql.Features.FeatureStore.Services;
 
@@ -166,8 +168,6 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    #region Unsupported paths
-
     public Task<ImmutableArray<ProjectedPoint>> ExecuteSelectProjectedPointsAsync(
         ParameterizedQuery query, FeatureQuery featureQuery, int layerId, CancellationToken cancellationToken)
         => throw NotSupported(nameof(ExecuteSelectProjectedPointsAsync));
@@ -243,8 +243,6 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
 
     public Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken)
         => throw NotSupported(nameof(ApplyEditsAsync));
-
-    #endregion
 
     private static NotSupportedException NotSupported(string operation)
         => MySqlUnsupportedFeature.Operation(operation);
@@ -376,15 +374,17 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
         => ex is DbException or IOException or TimeoutException or InvalidOperationException;
 
     internal static Exception CreateSafeException(int layerId, string operationType, Exception ex)
-    {
-        return ex switch
+        => ex switch
         {
-            TimeoutException => new TimeoutException(
-                $"MySQL/MariaDB {operationType} query timed out for layer {layerId}.", ex),
-            _ => new InvalidOperationException(
-                $"MySQL/MariaDB {operationType} query failed for layer {layerId}.", ex)
+            TimeoutException
+                or MySqlException { ErrorCode: MySqlErrorCode.CommandTimeoutExpired }
+                or DbException { ErrorCode: (int)MySqlErrorCode.CommandTimeoutExpired } =>
+                new TimeoutException($"MySQL/MariaDB {operationType} query timed out for layer {layerId}.", ex),
+            ServiceUnavailableException => ex,
+            DbException { IsTransient: true } or IOException =>
+                new ServiceUnavailableException($"MySQL/MariaDB {operationType} query is temporarily unavailable for layer {layerId}.", ex),
+            _ => new InvalidOperationException($"MySQL/MariaDB {operationType} query failed for layer {layerId}.", ex)
         };
-    }
 
     private void RecordQueryMetrics(string operationType, int layerId, TimeSpan elapsed, int recordCount)
     {
