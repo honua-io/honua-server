@@ -16,6 +16,13 @@ public interface ILayerAccessAuthorizer
         AuthorizationOperation operation,
         CancellationToken cancellationToken = default);
 
+    // For work that reads or writes the raster with this storage layer number, which a feature dataset can share.
+    Task<AccessDecision> AuthorizeRasterLayerAsync(
+        ClaimsPrincipal principal,
+        int layerId,
+        AuthorizationOperation operation,
+        CancellationToken cancellationToken = default);
+
     Task<AccessDecision> AuthorizePublicationAsync(
         ClaimsPrincipal principal,
         MetadataV2Layer publication,

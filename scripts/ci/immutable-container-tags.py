@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from xml.etree import ElementTree
 
 VERSION_LABEL = 'org.opencontainers.image.version'
@@ -12,17 +13,33 @@ REVISION_LABEL = 'org.opencontainers.image.revision'
 # dev-<sha7> images (dev-image.yml) follow every green trunk merge for the dev stack. They are never
 # candidates: no nightly, candidate, prove or publish step may name, preserve or move such a tag.
 DEV_TAG_PREFIX = 'dev-'
+RETRY_DELAYS_SECONDS = (10, 20, 40)
+TRANSIENT_REGISTRY_ERROR = re.compile(
+    r'\b429 too many|status.*: (?:429|50[0-9])\b|toomanyrequests|too many requests|timeout|timed out|temporar(?:y failure|ily unavailable)'
+    r'|connection reset|unexpected EOF', re.I)
+MISSING_MANIFEST = re.compile(r'manifest unknown|manifest_unknown|: not found|404 not found', re.I)
 
 
 class ReleaseVersionMismatch(ValueError):
     pass
 
 
+def query_registry(reference, output_format):
+    command = ['docker', 'buildx', 'imagetools', 'inspect', reference, '--format', output_format]
+    result = subprocess.run(command, capture_output=True, text=True)
+    for delay in RETRY_DELAYS_SECONDS:
+        if not result.returncode or MISSING_MANIFEST.search(result.stderr) or not TRANSIENT_REGISTRY_ERROR.search(result.stderr):
+            break
+        print(f'::warning::Registry refused {reference}; retrying in {delay}s: {result.stderr.strip()}', file=sys.stderr)
+        time.sleep(delay)
+        result = subprocess.run(command, capture_output=True, text=True)
+    return result
+
+
 def inspect(reference):
-    result = subprocess.run(['docker', 'buildx', 'imagetools', 'inspect', reference,
-                             '--format', '{{.Manifest.Digest}}'], capture_output=True, text=True)
+    result = query_registry(reference, '{{.Manifest.Digest}}')
     if result.returncode:
-        if re.search(r'manifest unknown|manifest_unknown|: not found|404 not found', result.stderr, re.I):
+        if MISSING_MANIFEST.search(result.stderr):
             return None
         raise RuntimeError(f'Cannot inspect {reference}: {result.stderr.strip()}')
     digest = result.stdout.strip()
@@ -61,8 +78,9 @@ def _collect_image_labels(value, label):
 
 
 def image_labels(reference, label):
-    result = subprocess.run(['docker', 'buildx', 'imagetools', 'inspect', reference,
-                             '--format', '{{json .Image}}'], capture_output=True, text=True, check=True)
+    result = query_registry(reference, '{{json .Image}}')
+    if result.returncode:
+        raise RuntimeError(f'Cannot read image labels of {reference}: {result.stderr.strip()}')
     return _collect_image_labels(json.loads(result.stdout), label)
 
 

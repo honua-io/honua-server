@@ -30,11 +30,33 @@ internal sealed class LayerAccessAuthorizer : ILayerAccessAuthorizer
         _scopeFactory = scopeFactory;
     }
 
-    public async Task<AccessDecision> AuthorizeLayerAsync(
+    public Task<AccessDecision> AuthorizeLayerAsync(
         ClaimsPrincipal principal,
         int layerId,
         AuthorizationOperation operation,
         CancellationToken cancellationToken = default)
+        => AuthorizeDatasetAsync(
+            principal,
+            snapshot => snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(layerId),
+            operation,
+            cancellationToken);
+
+    public Task<AccessDecision> AuthorizeRasterLayerAsync(
+        ClaimsPrincipal principal,
+        int layerId,
+        AuthorizationOperation operation,
+        CancellationToken cancellationToken = default)
+        => AuthorizeDatasetAsync(
+            principal,
+            snapshot => snapshot.ResolveRasterDataset(layerId),
+            operation,
+            cancellationToken);
+
+    private async Task<AccessDecision> AuthorizeDatasetAsync(
+        ClaimsPrincipal principal,
+        Func<MetadataV2GraphSnapshot, MetadataV2Object?> findDataset,
+        AuthorizationOperation operation,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(principal);
 
@@ -53,7 +75,7 @@ internal sealed class LayerAccessAuthorizer : ILayerAccessAuthorizer
                 principal,
                 authorizationTenantId,
                 applyTenantScope: true,
-                layerId,
+                findDataset,
                 operation,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -78,7 +100,7 @@ internal sealed class LayerAccessAuthorizer : ILayerAccessAuthorizer
             // A tenant-less deployment resolves nothing here, and scoping on a null tenant would
             // hide every layer rather than the foreign ones. Scope only when a tenant is known.
             applyTenantScope: !string.IsNullOrWhiteSpace(tenantId),
-            layerId,
+            findDataset,
             operation,
             cancellationToken).ConfigureAwait(false);
     }
@@ -168,7 +190,7 @@ internal sealed class LayerAccessAuthorizer : ILayerAccessAuthorizer
         ClaimsPrincipal principal,
         string? tenantId,
         bool applyTenantScope,
-        int layerId,
+        Func<MetadataV2GraphSnapshot, MetadataV2Object?> findDataset,
         AuthorizationOperation operation,
         CancellationToken cancellationToken)
     {
@@ -199,8 +221,7 @@ internal sealed class LayerAccessAuthorizer : ILayerAccessAuthorizer
         // integer, while `HonuaLayerDagSource` still passes it unchanged to StreamFeaturesAsync
         // and the store queries by storage id — so the gate would have cleared one resource and
         // the executor read another.
-        if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var storageResource)
-            || !storageResource.IsServed())
+        if (findDataset(snapshot) is not { } storageResource || !storageResource.IsServed())
         {
             // Unresolvable layer ids (unknown, not served, or not a storage layer at all) return the
             // SAME denial as a permission failure so the check cannot be used to enumerate which
