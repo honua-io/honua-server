@@ -204,7 +204,7 @@ public sealed class MapLibreStyleNormalizerTests
     [InlineData("hsl(0.5turn 100% 50%)")]
     public void TryNormalize_ValidCssColor4Literal_MatchesStyleAndRenderingParsers(string color)
     {
-        var style = ParseJson($$"""{"version":8,"layers":[{"id":"c","type":"circle","paint":{"circle-color":{{JsonSerializer.Serialize(color)}}}}]}""");
+        var style = CircleColorStyle(color);
 
         MapLibreStyleNormalizer.TryNormalize(style, _layer, out _, out var error).Should().BeTrue(error);
         StyleJsonUtilities.TryParseMapLibreColor(color, out _).Should().BeTrue();
@@ -223,7 +223,7 @@ public sealed class MapLibreStyleNormalizerTests
     [InlineData("ff0000")]
     public void TryNormalize_MalformedCssColorLiteral_RejectedByValidatorAndParsers(string color)
     {
-        var style = ParseJson($$"""{"version":8,"layers":[{"id":"c","type":"circle","paint":{"circle-color":{{JsonSerializer.Serialize(color)}}}}]}""");
+        var style = CircleColorStyle(color);
 
         MapLibreStyleNormalizer.TryNormalize(style, _layer, out _, out _).Should().BeFalse();
         StyleJsonUtilities.TryParseMapLibreColor(color, out _).Should().BeFalse();
@@ -242,6 +242,9 @@ public sealed class MapLibreStyleNormalizerTests
         ExpressionEvaluator.TryParseColor(color, out var renderColor).Should().BeTrue();
         renderColor.Alpha.Should().Be(expectedAlpha);
     }
+
+    private static JsonElement CircleColorStyle(string color)
+        => ParseJson($$$"""{"version":8,"layers":[{"id":"c","type":"circle","paint":{"circle-color":{{{JsonSerializer.Serialize(color)}}}}}]}""");
 
     private static JsonElement ParseJson(string json)
         => JsonSerializer.Deserialize<JsonElement>(json);
