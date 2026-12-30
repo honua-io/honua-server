@@ -124,10 +124,13 @@ public sealed record McpGeoprocessingArtifactDigest
     public required string ArtifactId { get; init; }
 
     [JsonPropertyName("sha256")]
-    public required string Sha256 { get; init; }
+    public string? Sha256 { get; init; }
 
     [JsonPropertyName("bytes")]
     public long? Bytes { get; init; }
+
+    [JsonPropertyName("reference_sha256")]
+    public string? ReferenceSha256 { get; init; }
 }
 
 public sealed record McpProvenanceReceiptView

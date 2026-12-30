@@ -39,8 +39,11 @@ Optional fields:
 
 - `evidence_receipt_schema`: `"honua.certification-evidence-receipt/v2"` when
   linked to a v2 certification/evidence receipt.
-- `geoprocessing`: `{ job_id, status?, artifacts: [{ artifact_id, sha256, bytes? }] }`
-  for geoprocessing tool answers and terminal failure receipts.
+- `geoprocessing`: `{ job_id, status?, artifacts: [{ artifact_id, sha256?, bytes?, reference_sha256? }] }`
+  for geoprocessing tool answers and terminal failure receipts. `sha256` and
+  `bytes` describe the artifact content and appear only for inline artifacts,
+  whose content the server holds while it answers. `reference_sha256` is the
+  digest of the stored artifact reference, not of its content.
 - `legacy_provenance_uri`: pointer to `honua://results/<id>/provenance`.
 
 `query_canonical` is always complete. When the canonical query is longer than

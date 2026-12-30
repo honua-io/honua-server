@@ -6,6 +6,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Mcp.Provenance;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Models;
@@ -329,6 +330,52 @@ public sealed class McpGetJobResultsToolTests
         artifact.GetProperty("uriLength").GetInt32().Should().Be(uri.Length);
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_get_job_results")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_InlineArtifact_ProvenanceDescribesTheDecodedContent()
+    {
+        var uri = JoinResultUri(joinCounts: [1, 0], padding: 3000);
+        var content = Convert.FromBase64String(uri[(uri.IndexOf(',') + 1)..]);
+
+        var artifact = await ProvenanceArtifact(uri);
+
+        artifact.GetProperty("sha256").GetString().Should().Be(McpCanonicalDigest.ComputeBytes(content));
+        artifact.GetProperty("bytes").GetInt64().Should().Be(content.Length);
+        artifact.GetProperty("reference_sha256").GetString().Should().Be(McpCanonicalDigest.ComputeText(uri));
+    }
+
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData("honua://artifacts/artifact-1")]
+    [InlineData("data:application/geo+json;base64,not-base64")]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_get_job_results")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_ArtifactContentUnavailable_ProvenanceOmitsContentDigestAndSize(string? uri)
+    {
+        var artifact = await ProvenanceArtifact(uri);
+
+        artifact.TryGetProperty("sha256", out _).Should().BeFalse();
+        artifact.TryGetProperty("bytes", out _).Should().BeFalse();
+        artifact.TryGetProperty("reference_sha256", out _).Should().Be(uri is not null);
+    }
+
+    private async Task<JsonElement> ProvenanceArtifact(string? uri)
+    {
+        _jobService.GetJobResultsAsync("gp-artifact", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .Returns(CompletedPackage(uri));
+
+        var response = await Dispatch(ToolCall("results-artifact", """{"jobId":"gp-artifact"}"""));
+
+        return response!.Result!.Value
+            .GetProperty("structuredContent")
+            .GetProperty(McpAnswerProvenanceConstants.PropertyName)
+            .GetProperty("geoprocessing")
+            .GetProperty("artifacts")[0];
+    }
+
     private static string JoinResultUri(int[] joinCounts, int padding, string processId = "analytics.spatial-join")
     {
         var note = new string('n', padding);
@@ -339,7 +386,7 @@ public sealed class McpGetJobResultsToolTests
     }
 
     private static AnalysisResultPackage CompletedPackage(
-        string uri = "honua://artifacts/artifact-1",
+        string? uri = "honua://artifacts/artifact-1",
         string description = "5-meter parcel buffers")
         => AnalysisResultPackage.CreateCompleted(
             "pkg-123",

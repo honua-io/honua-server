@@ -242,11 +242,12 @@ def _validate_geoprocessing(gp: Any) -> None:
     if not isinstance(artifacts, list):
         raise ValueError("geoprocessing.artifacts must be an array")
     for idx, art in enumerate(artifacts):
-        if not isinstance(art, dict) or set(art) - {"artifact_id", "sha256", "bytes"}:
+        if not isinstance(art, dict) or set(art) - {"artifact_id", "sha256", "bytes", "reference_sha256"}:
             raise ValueError(f"geoprocessing.artifacts[{idx}] is invalid")
         _check_str_bounds(art.get("artifact_id"), (1, 200), f"geoprocessing.artifacts[{idx}].artifact_id")
-        if not isinstance(art.get("sha256"), str) or not SHA256_RE.fullmatch(art["sha256"]):
-            raise ValueError(f"geoprocessing.artifacts[{idx}].sha256 must be a lowercase sha256 digest")
+        for field in ("sha256", "reference_sha256"):
+            if field in art and (not isinstance(art[field], str) or not SHA256_RE.fullmatch(art[field])):
+                raise ValueError(f"geoprocessing.artifacts[{idx}].{field} must be a lowercase sha256 digest")
         if "bytes" in art and (not isinstance(art["bytes"], int) or isinstance(art["bytes"], bool) or art["bytes"] < 0):
             raise ValueError(f"geoprocessing.artifacts[{idx}].bytes must be a non-negative integer")
 
@@ -346,6 +347,16 @@ class McpProvenanceContractTests(unittest.TestCase):
         request["query_canonical_sha256"] = "truncated"
         with self.assertRaisesRegex(ValueError, "query_canonical_sha256"):
             validate_envelope(env)
+
+    def test_artifact_without_content_digest_carries_only_its_reference(self) -> None:
+        env = _sample_envelope({"ok": True})
+        artifact = {"artifact_id": "remote.tif", "reference_sha256": "sha256:" + ("f" * 64)}
+        env["geoprocessing"] = {"job_id": "gp_42", "artifacts": [artifact]}
+        validate_envelope(env)
+        for field in ("sha256", "reference_sha256"):
+            env["geoprocessing"]["artifacts"] = [{**artifact, field: "not-a-digest"}]
+            with self.assertRaisesRegex(ValueError, field):
+                validate_envelope(env)
 
     def test_partial_response_must_be_a_boolean(self) -> None:
         env = _sample_envelope({"ok": True})

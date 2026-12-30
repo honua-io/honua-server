@@ -157,7 +157,7 @@ public sealed partial class McpProvenanceReplayTests
         var env = ReadAndValidateEnvelope(response);
         env.Geoprocessing!.JobId.Should().Be("gp-42");
         env.Geoprocessing.Status.Should().Be("succeeded");
-        env.Geoprocessing.Artifacts.Should().ContainSingle(a => a.ArtifactId == "buffer.geojson" && a.Sha256.StartsWith("sha256:"));
+        env.Geoprocessing.Artifacts.Should().ContainSingle(a => a.ArtifactId == "buffer.geojson" && a.Sha256!.StartsWith("sha256:"));
         env.LegacyProvenanceUri.Should().Be("honua://results/pkg_42/provenance");
     }
 
@@ -394,6 +394,7 @@ public sealed partial class McpProvenanceReplayTests
         public required IMcpProvenanceReceiptStore Store { get; init; }
         public IRasterMapRenderer? Renderer { get; init; }
         public ITemporaryFileService? TempFiles { get; init; }
+        public IGeometryService GeometryService { get; init; } = Substitute.For<IGeometryService>();
     }
 
     private readonly record struct CallerIdentity(string TenantId, string Subject, string? Role = null);
@@ -447,7 +448,7 @@ public sealed partial class McpProvenanceReplayTests
         var services = new ServiceCollection();
         services.AddSingleton(graphProvider);
         services.AddSingleton(options.Reader);
-        services.AddSingleton(Substitute.For<IGeometryService>());
+        services.AddSingleton(options.GeometryService);
         services.AddSingleton(Substitute.For<IFilterExpressionService>());
         services.AddSingleton(evaluator);
         services.AddSingleton(options.Store);

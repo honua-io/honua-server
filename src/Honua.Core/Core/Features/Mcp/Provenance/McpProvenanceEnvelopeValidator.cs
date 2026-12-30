@@ -271,9 +271,14 @@ public static partial class McpProvenanceEnvelopeValidator
             }
 
             ValidateStringBounds(artifact.ArtifactId, new StringBounds(1, 200, $"geoprocessing.artifacts[{i}].artifact_id"), errors);
-            if (!Sha256DigestRegex().IsMatch(artifact.Sha256 ?? string.Empty))
+            if (artifact.Sha256 is not null && !Sha256DigestRegex().IsMatch(artifact.Sha256))
             {
                 errors.Add($"geoprocessing.artifacts[{i}].sha256 must be a lowercase sha256 digest.");
+            }
+
+            if (artifact.ReferenceSha256 is not null && !Sha256DigestRegex().IsMatch(artifact.ReferenceSha256))
+            {
+                errors.Add($"geoprocessing.artifacts[{i}].reference_sha256 must be a lowercase sha256 digest.");
             }
 
             if (artifact.Bytes is < 0)

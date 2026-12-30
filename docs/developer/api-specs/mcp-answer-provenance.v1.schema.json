@@ -180,17 +180,25 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["artifact_id", "sha256"],
+            "required": ["artifact_id"],
             "properties": {
               "artifact_id": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 200
               },
-              "sha256": { "$ref": "#/$defs/sha256Digest" },
+              "sha256": {
+                "$ref": "#/$defs/sha256Digest",
+                "description": "Digest of the artifact content bytes. Omitted when the server did not hold the content while answering."
+              },
               "bytes": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "description": "Length of the artifact content in bytes. Omitted together with sha256."
+              },
+              "reference_sha256": {
+                "$ref": "#/$defs/sha256Digest",
+                "description": "Digest of the stored artifact reference (URI text), not of the artifact content."
               }
             }
           }

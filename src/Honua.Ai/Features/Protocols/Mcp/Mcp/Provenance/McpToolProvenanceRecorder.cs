@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.Json;
 using Honua.Ai.Protocols.Mcp.MapTools;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
@@ -222,7 +223,8 @@ internal static class McpToolProvenanceRecorder
         }
 
         RecordJobLayers(scope, package, output.JobId);
-        var gpArtifacts = BuildGeoprocessingArtifacts(output);
+        var gpArtifacts = McpArtifactProvenance.DescribeArtifacts(
+            package.Artifacts.Take(output.Artifacts.Count));
         var normalizedStatus = NormalizeJobStatus(package.Status);
         var legacyUri = IsValidResultPackageId(package.ResultPackageId)
             ? $"honua://results/{package.ResultPackageId}/provenance"
@@ -309,6 +311,14 @@ internal static class McpToolProvenanceRecorder
             parameters.Add(new("inSR", (context.Argument.BboxSrid ?? 4326).ToString(CultureInfo.InvariantCulture)));
             parameters.Add(new("spatialRel", "esriSpatialRelIntersects"));
         }
+        else if (context.Argument.Geometry is { ValueKind: JsonValueKind.Object } geometry)
+        {
+            var filter = GeoServicesFilterGeometry.FromGeoJson(geometry);
+            parameters.Add(new("geometry", filter.Json));
+            parameters.Add(new("geometryType", filter.GeometryType));
+            parameters.Add(new("inSR", (context.Argument.GeometrySrid ?? 4326).ToString(CultureInfo.InvariantCulture)));
+            parameters.Add(new("spatialRel", "esriSpatialRelIntersects"));
+        }
 
         return parameters;
     }
@@ -344,42 +354,6 @@ internal static class McpToolProvenanceRecorder
                 Version = package.Status.ToString().ToLowerInvariant(),
             });
         }
-    }
-
-    private static List<McpGeoprocessingArtifactDigest> BuildGeoprocessingArtifacts(McpJobResultsResource output)
-    {
-        var artifacts = new List<McpGeoprocessingArtifactDigest>(output.Artifacts.Count);
-        foreach (var artifact in output.Artifacts)
-        {
-            if (string.IsNullOrWhiteSpace(artifact.ArtifactId))
-            {
-                continue;
-            }
-
-            var digest = NormalizeArtifactDigest(artifact);
-
-            artifacts.Add(new McpGeoprocessingArtifactDigest
-            {
-                ArtifactId = AgentNoteUntrustedTextSanitizer.SanitizeSingleLine(artifact.ArtifactId, 200),
-                Sha256 = digest,
-                Bytes = artifact.UriLength,
-            });
-        }
-
-        return artifacts;
-    }
-
-    private static string NormalizeArtifactDigest(McpArtifactRef artifact)
-    {
-        if (string.IsNullOrWhiteSpace(artifact.ReferenceSha256))
-        {
-            return McpCanonicalDigest.ComputeText(artifact.ArtifactId);
-        }
-
-        var normalized = artifact.ReferenceSha256.Trim().ToLowerInvariant();
-        return normalized.StartsWith(McpCanonicalDigest.Prefix, StringComparison.Ordinal)
-            ? normalized
-            : McpCanonicalDigest.Prefix + normalized;
     }
 
     private static string? NormalizeJobStatus(GeoprocessingWorkflowStatus status) => status switch
