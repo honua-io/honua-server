@@ -8,6 +8,7 @@ using FluentAssertions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Server.Features.Admin;
+using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Admin.Services;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -26,6 +27,17 @@ public sealed class RuntimeServerSettingsEndpointsTests
     private const string AdminPassword = "runtime-settings-test-admin-key";
     private const string SettingsPath = "/api/v1/admin/server/settings";
     private const string Token = "basemap-provider-token-1";
+
+    [UnitTest]
+    public void Merge_OverAnUnreadableDocument_OpensTheCatalogOnlyWhenAsked()
+    {
+        var kept = RuntimeServerSettingsEndpoints.Merge(new UpdateServerSettingsRequest { DefaultMaxRecordCount = 5 }, RuntimeServerSettings.Unreadable);
+        var opened = RuntimeServerSettingsEndpoints.Merge(new UpdateServerSettingsRequest { PublicCatalogEnabled = true }, RuntimeServerSettings.Unreadable);
+
+        kept.PublicCatalogEnabled.Should().BeFalse();
+        kept.IsUnreadable.Should().BeFalse();
+        opened.PublicCatalogEnabled.Should().BeTrue();
+    }
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/server/settings")]

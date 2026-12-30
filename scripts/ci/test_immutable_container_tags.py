@@ -30,6 +30,45 @@ class ImmutableTagsTests(unittest.TestCase):
         layout = patch.object(self.module, 'uses_jit_default', return_value=True)
         layout.start()
         self.addCleanup(layout.stop)
+        sleep = patch.object(self.module.time, 'sleep')
+        sleep.start()
+        self.addCleanup(sleep.stop)
+
+    def query(self, *results):
+        digest = 'sha256:' + 'a' * 64
+        runs = [subprocess.CompletedProcess([], bool(error), '' if error else digest, error) for error in results]
+        with patch.object(self.module.subprocess, 'run', side_effect=runs) as run, \
+             patch.object(self.module.time, 'sleep') as sleep, contextlib.redirect_stderr(io.StringIO()):
+            try:
+                outcome = self.module.inspect('docker.io/honua/server:tag')
+            except RuntimeError as error:
+                outcome = str(error)
+        return outcome, run.call_count, [call.args[0] for call in sleep.call_args_list]
+
+    def test_a_throttled_registry_is_asked_again(self):
+        throttled = 'failed to do request: HEAD manifest: 429 Too Many Requests'
+        self.assertEqual(self.query(throttled, throttled, ''), ('sha256:' + 'a' * 64, 3, [10, 20]))
+        outcome, attempts, waits = self.query(*[throttled] * 4)
+        self.assertIn(throttled, outcome)
+        self.assertEqual((attempts, waits), (4, [10, 20, 40]))
+
+    def test_an_absent_tag_or_a_refused_login_is_asked_once(self):
+        self.assertEqual(self.query('docker.io/honua/server:tag: not found'), (None, 1, []))
+        for refused in ('unexpected status: 401 Unauthorized', 'server:nightly-429-500: unexpected status: 401 Unauthorized'):
+            with self.subTest(refused=refused):
+                outcome, attempts, waits = self.query(refused)
+                self.assertIn('401', outcome)
+                self.assertEqual((attempts, waits), (1, []))
+
+    def test_labels_are_read_again_after_throttling_and_a_lasting_refusal_is_an_error(self):
+        throttled = subprocess.CompletedProcess([], 1, '', 'unexpected status from HEAD request to https://registry.example/v2: 503 Service Unavailable')
+        labels = json.dumps({'config': {'Labels': {self.module.VERSION_LABEL: '2026.1.0'}}})
+        read = subprocess.CompletedProcess([], 0, labels, '')
+        with contextlib.redirect_stderr(io.StringIO()):
+            with patch.object(self.module.subprocess, 'run', side_effect=[throttled, read]):
+                self.assertEqual(self.module.image_labels('image@digest', self.module.VERSION_LABEL), {'2026.1.0'})
+            with patch.object(self.module.subprocess, 'run', side_effect=[throttled] * 4), self.assertRaises(RuntimeError):
+                self.module.image_labels('image@digest', self.module.VERSION_LABEL)
 
     def test_legacy_candidate_does_not_require_full_variant_tags(self):
         with patch.object(self.module, 'supports_full_variant', return_value=False), patch.object(
@@ -237,6 +276,7 @@ class ImmutableTagsTests(unittest.TestCase):
 
     def test_every_platform_must_report_requested_version(self):
         with patch.object(self.module.subprocess, 'run') as run:
+            run.return_value.returncode = 0
             run.return_value.stdout = json.dumps({
                 'linux/amd64': {'config': {'Labels': {self.module.VERSION_LABEL: '2026.1.0-rc.2'}}},
                 'linux/arm64': {'config': {'Labels': {}}}})
