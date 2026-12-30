@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "Feature edits via WFS 2.0 transactions. Conflict panel is a placeholder; requires a dedicated conflict counter meter to be added (see #1144).",
+  "description": "Feature edits via WFS 2.0 transactions and database transactions, backed by honua_serving_request_duration_ms (WFS-2.0) and honua_transaction_* / honua_operation_* metrics. Conflict panel is a placeholder; requires a dedicated conflict counter meter to be added (see #1144).",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
@@ -49,9 +49,14 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(wfs20_transactions_total[5m]))",
-          "legendFormat": "transactions/s",
+          "expr": "sum(rate(honua_serving_request_duration_ms_count{honua_protocol=\"WFS-2.0\",honua_operation=\"wfs.transaction\"}[5m]))",
+          "legendFormat": "wfs transactions/s",
           "refId": "A"
+        },
+        {
+          "expr": "sum(rate(honua_transaction_total[5m]))",
+          "legendFormat": "db transactions/s",
+          "refId": "B"
         }
       ],
       "title": "WFS Transaction Rate",
@@ -84,19 +89,24 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(wfs20_transactions_total{success=\"true\"}[5m]))",
-          "legendFormat": "success/s",
+          "expr": "sum(rate(honua_serving_request_duration_ms_count{honua_protocol=\"WFS-2.0\",honua_operation=\"wfs.transaction\",status_class=\"2xx\"}[5m]))",
+          "legendFormat": "wfs 2xx/s",
           "refId": "A"
         },
         {
-          "expr": "sum(rate(wfs20_transactions_total{success=\"false\"}[5m]))",
-          "legendFormat": "failure/s",
+          "expr": "sum(rate(honua_serving_request_duration_ms_count{honua_protocol=\"WFS-2.0\",honua_operation=\"wfs.transaction\",status_class=~\"4xx|5xx\"}[5m]))",
+          "legendFormat": "wfs 4xx/5xx/s",
           "refId": "B"
         },
         {
-          "expr": "sum(rate(wfs20_transaction_errors_total[5m]))",
-          "legendFormat": "errors/s",
+          "expr": "sum(rate(honua_transaction_total{status=\"committed\"}[5m]))",
+          "legendFormat": "db committed/s",
           "refId": "C"
+        },
+        {
+          "expr": "sum(rate(honua_transaction_total{status=\"rolled_back\"}[5m]))",
+          "legendFormat": "db rolled back/s",
+          "refId": "D"
         }
       ],
       "title": "Success vs Failure",
@@ -110,7 +120,7 @@
       "fieldConfig": {
         "defaults": {
           "min": 0,
-          "unit": "s"
+          "unit": "ms"
         },
         "overrides": []
       },
@@ -129,19 +139,24 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.50, sum(rate(wfs20_transaction_duration_seconds_bucket[5m])) by (le))",
-          "legendFormat": "txn p50",
+          "expr": "histogram_quantile(0.50, sum(rate(honua_serving_request_duration_ms_bucket{honua_protocol=\"WFS-2.0\",honua_operation=\"wfs.transaction\"}[5m])) by (le))",
+          "legendFormat": "wfs txn p50",
           "refId": "A"
         },
         {
-          "expr": "histogram_quantile(0.95, sum(rate(wfs20_transaction_duration_seconds_bucket[5m])) by (le))",
-          "legendFormat": "txn p95",
+          "expr": "histogram_quantile(0.95, sum(rate(honua_serving_request_duration_ms_bucket{honua_protocol=\"WFS-2.0\",honua_operation=\"wfs.transaction\"}[5m])) by (le))",
+          "legendFormat": "wfs txn p95",
           "refId": "B"
         },
         {
-          "expr": "histogram_quantile(0.99, sum(rate(wfs20_transaction_duration_seconds_bucket[5m])) by (le))",
-          "legendFormat": "txn p99",
+          "expr": "histogram_quantile(0.99, sum(rate(honua_serving_request_duration_ms_bucket{honua_protocol=\"WFS-2.0\",honua_operation=\"wfs.transaction\"}[5m])) by (le))",
+          "legendFormat": "wfs txn p99",
           "refId": "C"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(honua_transaction_duration_ms_bucket[5m])) by (le))",
+          "legendFormat": "db txn p95",
+          "refId": "D"
         }
       ],
       "title": "Transaction Latency",
@@ -174,12 +189,12 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(wfs20_operations_total[5m])) by (operation_type)",
-          "legendFormat": "{{operation_type}}",
+          "expr": "sum(rate(honua_serving_request_duration_ms_count{honua_protocol=\"WFS-2.0\"}[5m])) by (honua_operation)",
+          "legendFormat": "{{honua_operation}}",
           "refId": "A"
         }
       ],
-      "title": "Operations by Type (Insert/Update/Delete)",
+      "title": "WFS Operations by Type",
       "type": "timeseries"
     },
     {
@@ -190,7 +205,7 @@
       "fieldConfig": {
         "defaults": {
           "min": 0,
-          "unit": "s"
+          "unit": "ms"
         },
         "overrides": []
       },
@@ -209,9 +224,14 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum(rate(wfs20_operation_duration_seconds_bucket[5m])) by (le, operation_type))",
-          "legendFormat": "p95 {{operation_type}}",
+          "expr": "histogram_quantile(0.95, sum(rate(honua_serving_request_duration_ms_bucket{honua_protocol=\"WFS-2.0\"}[5m])) by (le, honua_operation))",
+          "legendFormat": "p95 {{honua_operation}}",
           "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(honua_operation_duration_ms_bucket[5m])) by (le, operation))",
+          "legendFormat": "p95 op {{operation}}",
+          "refId": "B"
         }
       ],
       "title": "Operation Latency p95 by Type",
@@ -222,6 +242,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
+      "description": "Currently in-flight HTTP requests across the server (no WFS-specific active-transaction gauge is emitted).",
       "fieldConfig": {
         "defaults": {
           "min": 0,
@@ -244,12 +265,12 @@
       },
       "targets": [
         {
-          "expr": "sum(wfs20_active_transactions)",
-          "legendFormat": "active",
+          "expr": "sum(honua_http_active_requests)",
+          "legendFormat": "active requests",
           "refId": "A"
         }
       ],
-      "title": "Active Transactions",
+      "title": "Active HTTP Requests",
       "type": "timeseries"
     },
     {
