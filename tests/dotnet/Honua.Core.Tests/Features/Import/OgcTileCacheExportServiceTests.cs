@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using Honua.Core.Features.Import.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -12,6 +13,7 @@ using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Shared.Models;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -387,6 +389,86 @@ public sealed class OgcTileCacheExportServiceTests
             .StartWith("https://wmts.example.test/wmts?service=WMTS&version=1.0.0&request=GetTile");
     }
 
+    private const string WmtsResourceUrlCapabilitiesXml = """
+        <Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" version="1.0.0">
+          <ows:ServiceIdentification><ows:Title>Reference WMTS</ows:Title></ows:ServiceIdentification>
+          <Contents>
+            <Layer>
+              <ows:Title>States</ows:Title>
+              <ows:Identifier>topp:states</ows:Identifier>
+              <Style><ows:Identifier>default</ows:Identifier></Style>
+              <ResourceURL format="image/png" resourceType="tile" template="https://tiles.example.test/wmts/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.png?style={Style}&amp;layer={Layer}&amp;token=secret" />
+              <TileMatrixSetLink><TileMatrixSet>WebMercatorQuad</TileMatrixSet></TileMatrixSetLink>
+            </Layer>
+            <TileMatrixSet><ows:Identifier>WebMercatorQuad</ows:Identifier></TileMatrixSet>
+          </Contents>
+        </Capabilities>
+        """;
+
+    [UnitTest]
+    public async Task ExportAsync_ScannedWmtsResourceUrlTemplate_ExpandsPlaceholdersIntoTileUris()
+    {
+        using var capabilitiesHandler = new FixedXmlHandler(WmtsResourceUrlCapabilitiesXml);
+        using var capabilitiesClient = new HttpClient(capabilitiesHandler, disposeHandler: false);
+        var scanner = new OgcServiceMigrationScanner(
+            capabilitiesClient,
+            new NullCrsRegistry(),
+            NullLogger<OgcServiceMigrationScanner>.Instance,
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
+
+        using var tileHandler = new CountingTileHandler();
+        using var tileClient = new HttpClient(tileHandler, disposeHandler: false);
+        var service = new OgcTileCacheExportService(
+            scanner,
+            new InMemoryTileCacheSink(),
+            tileClient,
+            NullLogger<OgcTileCacheExportService>.Instance);
+
+        var result = await service.ExportAsync(new OgcTileCacheExportRequest
+        {
+            ServiceUrl = "https://tiles.example.test/wmts",
+            ApplyMode = true,
+            AllowUnsafeLocalUrls = true,
+            MinZoom = 0,
+            MaxZoom = 0
+        });
+
+        result.Success.Should().BeTrue();
+        result.TilesPersisted.Should().Be(1);
+        tileHandler.RequestUris.Should().ContainSingle().Which.AbsoluteUri.Should()
+            .Be("https://tiles.example.test/wmts/WebMercatorQuad/0/0/0.png?layer=topp%3Astates&style=default");
+    }
+
+    [UnitTest]
+    public async Task ExportAsync_PercentEncodedResourceUrlTemplate_ExpandsPlaceholdersAndEscapesValues()
+    {
+        var inventory = WithResourceUrl(
+            BuildWebMercatorQuadWmtsInventory(),
+            "https://tiles.example.test/wmts/%7BTileMatrixSet%7D/%7BTileMatrix%7D/%7BTileRow%7D/%7BTileCol%7D.png?style=%7BStyle%7D&layer=%7BLayer%7D");
+        using var tileHandler = new CountingTileHandler();
+        using var tileClient = new HttpClient(tileHandler, disposeHandler: false);
+        var service = new OgcTileCacheExportService(
+            new InMemoryScanner(inventory),
+            new InMemoryTileCacheSink(),
+            tileClient,
+            NullLogger<OgcTileCacheExportService>.Instance);
+
+        var result = await service.ExportAsync(new OgcTileCacheExportRequest
+        {
+            ServiceUrl = ServiceUrl,
+            StyleIdentifier = "blue sky",
+            ApplyMode = true,
+            AllowUnsafeLocalUrls = true,
+            MinZoom = 0,
+            MaxZoom = 0
+        });
+
+        result.Success.Should().BeTrue();
+        result.TilesPersisted.Should().Be(1);
+        tileHandler.RequestUris.Should().ContainSingle().Which.AbsoluteUri.Should()
+            .Be("https://tiles.example.test/wmts/WebMercatorQuad/0/0/0.png?style=blue%20sky&layer=basemap");
+    }
+
     private static MigrationSourceInventoryArtifact WithResourceUrl(MigrationSourceInventoryArtifact inventory, string template) =>
         inventory with
         {
@@ -515,6 +597,27 @@ public sealed class OgcTileCacheExportServiceTests
             OgcServiceScanRequest request,
             CancellationToken cancellationToken = default)
             => throw new HttpRequestException("simulated WMTS capabilities outage");
+    }
+
+    private sealed class FixedXmlHandler(string xml) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(xml, Encoding.UTF8, "application/xml")
+            });
+    }
+
+    private sealed class NullCrsRegistry : ICrsRegistry
+    {
+        public ValueTask<CrsDefinition?> ResolveAsync(string? crsIdentifier, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<CrsDefinition?>(null);
+
+        public ValueTask<CrsDefinition?> ResolveBySridAsync(int srid, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<CrsDefinition?>(null);
+
+        public ValueTask<bool> IsSridSupportedAsync(int srid, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(false);
     }
 
     private sealed class CountingTileHandler : HttpMessageHandler
