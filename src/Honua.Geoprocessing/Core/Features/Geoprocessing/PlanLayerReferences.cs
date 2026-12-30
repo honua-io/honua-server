@@ -13,18 +13,21 @@ internal readonly record struct PlanLayerReference(
     string ProcessId,
     string ParameterName,
     int LayerId,
-    ProcessLayerAccess Access);
+    ProcessLayerAccess Access,
+    bool IsRaster);
 
 // Declared write access permits a write-only caller without also requiring a read grant on the destination.
 internal static class PlanLayerReferences
 {
+    private const string RasterDestinationParameter = "rasterLayerId";
+
     public static IReadOnlyList<PlanLayerReference> Derive(AnalysisPlan plan, IProcessCatalog catalog)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(catalog);
 
         List<PlanLayerReference>? references = null;
-        HashSet<(int LayerId, ProcessLayerAccess Access)>? seen = null;
+        HashSet<(int LayerId, ProcessLayerAccess Access, bool IsRaster)>? seen = null;
 
         foreach (var step in plan.Steps)
         {
@@ -79,7 +82,8 @@ internal static class PlanLayerReferences
                     }
 
                     seen ??= [];
-                    if (!seen.Add((layerId, parameter.LayerAccess)))
+                    var isRaster = NamesRaster(definition, parameter);
+                    if (!seen.Add((layerId, parameter.LayerAccess, isRaster)))
                     {
                         continue;
                     }
@@ -90,7 +94,8 @@ internal static class PlanLayerReferences
                         step.ProcessId!,
                         parameter.Name,
                         layerId,
-                        parameter.LayerAccess));
+                        parameter.LayerAccess,
+                        isRaster));
                 }
             }
         }
@@ -98,13 +103,20 @@ internal static class PlanLayerReferences
         return references is null ? [] : references;
     }
 
+    // Whether the process works on the raster with this layer number and not on the features with it.
+    public static bool NamesRaster(ProcessDefinition definition, ProcessParameterSpec parameter)
+        => parameter.ValueType == ProcessParameterValueType.LayerId
+            && (string.Equals(parameter.Name, RasterDestinationParameter, StringComparison.Ordinal)
+                || (string.Equals(parameter.Name, "layerId", StringComparison.Ordinal)
+                    && GeoprocessingRasterSourceResolution.DeclaresNativeRasterSource(definition)));
+
     private static bool IsActiveLayerReference(
         AnalysisPlanStep step,
         ProcessParameterSpec parameter,
         int layerId)
     {
         if (!string.Equals(step.ProcessId, "import.dataset", StringComparison.Ordinal)
-            || !string.Equals(parameter.Name, "rasterLayerId", StringComparison.Ordinal))
+            || !string.Equals(parameter.Name, RasterDestinationParameter, StringComparison.Ordinal))
         {
             return true;
         }

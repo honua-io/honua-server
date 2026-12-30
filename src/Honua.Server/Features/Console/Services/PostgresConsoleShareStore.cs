@@ -33,7 +33,10 @@ internal sealed class PostgresConsoleShareStore(ConsoleStateStorage storage, ISe
 
     public async Task<ConsoleShareState> UpdateAccessTierAsync(
         string itemId, ConsoleShareAccessTier tier, string? principalId, CancellationToken cancellationToken = default)
-        => ToState(await ChangeAsync(new(itemId, tier, principalId), share => share with { AccessTier = tier }, cancellationToken)
+        => ToState(await ChangeAsync(new(itemId, tier, principalId),
+            share => tier == ConsoleShareAccessTier.Private
+                ? share with { AccessTier = tier, EmbedEnabled = false, EmbedAudience = null }
+                : share with { AccessTier = tier }, cancellationToken)
             .ConfigureAwait(false));
 
     public async Task<ConsolePublicLinkToken> MintPublicLinkAsync(
@@ -175,7 +178,10 @@ internal sealed class PostgresConsoleShareStore(ConsoleStateStorage storage, ISe
     }
 
     internal static bool IsEmbedTokenValid(StoredConsoleShare share, StoredConsoleEmbedToken minted, DateTimeOffset now)
-        => share.EmbedEnabled && share.EmbedAudience == minted.Audience && minted.ExpiresAt > now;
+        => share.EmbedEnabled
+            && share.AccessTier != ConsoleShareAccessTier.Private
+            && share.EmbedAudience == minted.Audience
+            && minted.ExpiresAt > now;
 
     // The first write for an item keeps the caller's effective tier instead of resetting it to private.
     private async Task<StoredConsoleShare> ChangeAsync(
