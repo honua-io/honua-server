@@ -97,11 +97,13 @@ public static partial class FeatureAttributeValidator
         }
     }
 
+    private const int MaxClrDecimalScale = 28;
+
     private static bool FitsDecimalPrecisionAndScale(decimal value, MetadataV2Field field)
     {
         if (field.Precision is not { } precision)
         {
-            return field.Scale is not { } onlyScale || onlyScale < 0 ||
+            return field.Scale is not { } onlyScale || onlyScale < 0 || onlyScale >= MaxClrDecimalScale ||
                 decimal.Round(value, onlyScale, MidpointRounding.ToEven) == value;
         }
 
@@ -111,7 +113,7 @@ public static partial class FeatureAttributeValidator
             return true;
         }
 
-        if (decimal.Round(value, scale, MidpointRounding.ToEven) != value)
+        if (scale < MaxClrDecimalScale && decimal.Round(value, scale, MidpointRounding.ToEven) != value)
         {
             return false;
         }
