@@ -46,6 +46,41 @@ public static class AttributeRuleExpression
         IReadOnlyDictionary<string, object?> attributes,
         bool expectBoolean)
     {
+        var result = EvaluateValue(expression, attributes, StoredNumberForm.AsStored);
+        if (result.Status != AttributeRuleExpressionStatus.Computed)
+        {
+            return result;
+        }
+
+        if (!expectBoolean)
+        {
+            return result.Value is ExactRuleNumber number
+                ? AttributeRuleExpressionResult.Computed(number.ToDouble())
+                : result;
+        }
+
+        return result.Value is bool boolean
+            ? (boolean ? AttributeRuleExpressionResult.Satisfied : AttributeRuleExpressionResult.Violated)
+            : AttributeRuleExpressionResult.Unsupported;
+    }
+
+    // For exact-decimal targets: stored doubles take part as their shortest decimal text, and the
+    // result is a decimal unless it has no exact decimal form.
+    internal static AttributeRuleExpressionResult EvaluateDecimal(
+        string? expression,
+        IReadOnlyDictionary<string, object?> attributes)
+    {
+        var result = EvaluateValue(expression, attributes, StoredNumberForm.ExactDecimal);
+        return result.Value is ExactRuleNumber number
+            ? AttributeRuleExpressionResult.Computed(number.Value)
+            : result;
+    }
+
+    private static AttributeRuleExpressionResult EvaluateValue(
+        string? expression,
+        IReadOnlyDictionary<string, object?> attributes,
+        StoredNumberForm storedNumbers)
+    {
         ArgumentNullException.ThrowIfNull(attributes);
 
         if (string.IsNullOrWhiteSpace(expression))
@@ -59,7 +94,7 @@ public static class AttributeRuleExpression
             return AttributeRuleExpressionResult.Unsupported;
         }
 
-        var parser = new Parser(normalized, AttributeRuleEngine.EnsureCaseInsensitive(attributes));
+        var parser = new Parser(normalized, AttributeRuleEngine.EnsureCaseInsensitive(attributes), storedNumbers);
         var outcome = parser.TryEvaluate(out var value);
         if (outcome != ParseOutcome.Success)
         {
@@ -68,14 +103,7 @@ public static class AttributeRuleExpression
                 : AttributeRuleExpressionResult.Unsupported;
         }
 
-        if (!expectBoolean)
-        {
-            return AttributeRuleExpressionResult.Computed(value);
-        }
-
-        return value is bool boolean
-            ? (boolean ? AttributeRuleExpressionResult.Satisfied : AttributeRuleExpressionResult.Violated)
-            : AttributeRuleExpressionResult.Unsupported;
+        return AttributeRuleExpressionResult.Computed(value);
     }
 
     // Strips an optional leading 'return' and a single trailing ';'. Rejects (returns null)
@@ -122,6 +150,7 @@ public static class AttributeRuleExpression
     {
         var parsed = value switch
         {
+            ExactRuleNumber exact => exact.ToDouble(),
             double d => d,
             float f => f,
             decimal m => (double)m,
@@ -145,6 +174,12 @@ public static class AttributeRuleExpression
         _ => null
     };
 
+    private enum StoredNumberForm
+    {
+        AsStored,
+        ExactDecimal
+    }
+
     private enum ParseOutcome
     {
         Success,
@@ -154,7 +189,7 @@ public static class AttributeRuleExpression
 
     // Recursive-descent parser/evaluator for the supported subset. Returns Unsupported for
     // constructs outside the grammar and EvaluationError for runtime operand failures.
-    private ref struct Parser(string text, IReadOnlyDictionary<string, object?> attributes)
+    private ref struct Parser(string text, IReadOnlyDictionary<string, object?> attributes, StoredNumberForm storedNumbers)
     {
         // Each '(' recurses ~6 frames deep (ParseOr -> ... -> ParsePrimary); without a cap a
         // pathological expression of a few thousand nested parens overflows the stack, which is
@@ -172,6 +207,7 @@ public static class AttributeRuleExpression
 
         private readonly string _text = text;
         private readonly IReadOnlyDictionary<string, object?> _attributes = attributes;
+        private readonly StoredNumberForm _storedNumbers = storedNumbers;
         private int _pos;
         private int _depth;
         private int _skipEvaluation;
@@ -540,11 +576,11 @@ public static class AttributeRuleExpression
                         ? args[0] is null || (args[0] is string s && s.Length == 0)
                         : Fail();
                 case "abs":
-                    return args.Count == 1 ? (TryToDouble(args[0], out var a) ? Math.Abs(a) : RuntimeFail()) : Fail();
+                    return EvaluateUnary(args, Math.Abs, Math.Abs);
                 case "floor":
-                    return args.Count == 1 ? (TryToDouble(args[0], out var f) ? Math.Floor(f) : RuntimeFail()) : Fail();
+                    return EvaluateUnary(args, Math.Floor, Math.Floor);
                 case "ceil":
-                    return args.Count == 1 ? (TryToDouble(args[0], out var c) ? Math.Ceiling(c) : RuntimeFail()) : Fail();
+                    return EvaluateUnary(args, Math.Ceiling, Math.Ceiling);
                 case "round":
                     return EvaluateRound(args);
 
@@ -553,24 +589,44 @@ public static class AttributeRuleExpression
             }
         }
 
-        private object? EvaluateRound(List<object?> args)
+        private object? EvaluateUnary(
+            List<object?> args, Func<decimal, decimal> exactOperation, Func<double, double> binaryOperation)
         {
-            if (args.Count == 1)
-            {
-                return TryToDouble(args[0], out var r1) ? Math.Round(r1, MidpointRounding.AwayFromZero) : RuntimeFail();
-            }
-
-            if (args.Count != 2)
+            if (args.Count != 1)
             {
                 return Fail();
             }
 
-            if (!TryToDouble(args[0], out var r2) || !TryToDouble(args[1], out var digits) || (int)digits is < 0 or > 15)
+            if (ExactRuleNumber.FromOperand(args[0]) is { } exact)
+            {
+                return new ExactRuleNumber(exactOperation(exact.Value));
+            }
+
+            return TryToDouble(args[0], out var number) ? binaryOperation(number) : RuntimeFail();
+        }
+
+        private object? EvaluateRound(List<object?> args)
+        {
+            if (args.Count is not (1 or 2))
+            {
+                return Fail();
+            }
+
+            var digits = 0d;
+            if (!TryToDouble(args[0], out var number)
+                || (args.Count == 2 && !TryToDouble(args[1], out digits))
+                || (int)digits is < 0 or > 15)
             {
                 return RuntimeFail();
             }
 
-            return Math.Round(r2, (int)digits, MidpointRounding.AwayFromZero);
+            if (ExactRuleNumber.FromOperand(args[0]) is { } exact)
+            {
+                return new ExactRuleNumber(Math.Round(exact.Value, (int)digits, MidpointRounding.AwayFromZero));
+            }
+
+            var rounded = Math.Round(number, (int)digits, MidpointRounding.AwayFromZero);
+            return ExactRuleNumber.FromBinary(rounded) is { } exactRounded ? exactRounded : rounded;
         }
 
         private static string AsString(object? value)
@@ -641,7 +697,8 @@ public static class AttributeRuleExpression
                 return Fail();
             }
 
-            return _attributes.TryGetValue(fieldName, out var fieldValue) ? fieldValue : null;
+            var fieldValue = _attributes.GetValueOrDefault(fieldName);
+            return _storedNumbers == StoredNumberForm.ExactDecimal && ExactRuleNumber.FromStoredNumber(fieldValue) is { } exact ? exact : fieldValue;
         }
 
         private object? ParseString(char quote)
@@ -703,7 +760,7 @@ public static class AttributeRuleExpression
                 return Fail();
             }
 
-            return number;
+            return ExactRuleNumber.FromOperand(slice) is { } exact ? exact : number;
         }
 
         private object? Fail()
@@ -782,12 +839,24 @@ public static class AttributeRuleExpression
                 return RuntimeFail();
             }
 
+            if (op == '/' && Math.Abs(r) <= DivisionByZeroEpsilon)
+            {
+                return RuntimeFail();
+            }
+
+            if (ExactRuleNumber.FromOperand(left) is { } exactLeft
+                && ExactRuleNumber.FromOperand(right) is { } exactRight
+                && ExactRuleNumber.Calculate(exactLeft, exactRight, op) is { } exact)
+            {
+                return exact;
+            }
+
             return op switch
             {
                 '+' => l + r,
                 '-' => l - r,
                 '*' => l * r,
-                '/' => Math.Abs(r) <= DivisionByZeroEpsilon ? RuntimeFail() : l / r,
+                '/' => l / r,
                 _ => Fail()
             };
         }
@@ -810,9 +879,9 @@ public static class AttributeRuleExpression
                 return op == "==" ? equal : !equal;
             }
 
-            if (TryParseDecimal(left) is { } ld && TryParseDecimal(right) is { } rd)
+            if (ExactRuleNumber.FromOperand(left) is { } ld && ExactRuleNumber.FromOperand(right) is { } rd)
             {
-                return EvaluateOrder(ld.CompareTo(rd), op);
+                return EvaluateOrder(ld.Value.CompareTo(rd.Value), op);
             }
 
             if (!TryToDouble(left, out var l) || !TryToDouble(right, out var r))
@@ -852,9 +921,9 @@ public static class AttributeRuleExpression
                 return string.Equals(AsString(left), AsString(right), StringComparison.Ordinal);
             }
 
-            if (TryParseDecimal(left) is { } ld && TryParseDecimal(right) is { } rd)
+            if (ExactRuleNumber.FromOperand(left) is { } ld && ExactRuleNumber.FromOperand(right) is { } rd)
             {
-                return ld == rd;
+                return ld.Value == rd.Value;
             }
 
             if (TryToDouble(left, out var l) && TryToDouble(right, out var r))

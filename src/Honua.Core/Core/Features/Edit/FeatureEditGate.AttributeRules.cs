@@ -3,7 +3,6 @@
 
 using System.Collections.Frozen;
 using System.Collections.Immutable;
-using System.Globalization;
 using Honua.Core.Features.AttributeRules;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -150,38 +149,8 @@ public static partial class FeatureEditGate
         string fieldName,
         object? value)
         => fieldsByName.TryGetValue(fieldName, out var field) && field.Type == MetadataV2FieldType.Decimal
-            ? FormatCalculatedDecimal(value) ?? value
+            ? ExactAttributeValues.FormatDecimalNumber(value) ?? value
             : value;
-
-    // Rule arithmetic runs in binary double; formatting at 15 significant digits (7 for float)
-    // drops binary rounding noise before exact precision and scale checks run.
-    private static string? FormatCalculatedDecimal(object? value) => value switch
-    {
-        decimal number => number.ToString(CultureInfo.InvariantCulture),
-        long number => number.ToString(CultureInfo.InvariantCulture),
-        int number => number.ToString(CultureInfo.InvariantCulture),
-        short number => number.ToString(CultureInfo.InvariantCulture),
-        double number when double.IsFinite(number)
-            => FormatRoundedDecimal(number.ToString("G15", CultureInfo.InvariantCulture), number),
-        float number when float.IsFinite(number)
-            => FormatRoundedDecimal(number.ToString("G7", CultureInfo.InvariantCulture), number),
-        _ => null,
-    };
-
-    private static string? FormatRoundedDecimal(string text, double source)
-    {
-        if (!decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var converted))
-        {
-            return null;
-        }
-
-        if (converted == 0m)
-        {
-            return Math.Abs(source) > 0d ? null : "0";
-        }
-
-        return converted.ToString(CultureInfo.InvariantCulture);
-    }
 
     private readonly record struct FallbackDomainCheck(
         FeatureEditCheck Check,
