@@ -27,7 +27,7 @@ internal sealed class PostgresConsoleOpenDataStore(ConsoleStateStorage storage) 
     public async Task<ConsoleOpenDataPage> SavePageAsync(ConsoleOpenDataPage page, string? principalId, CancellationToken cancellationToken = default)
     {
         var stored = page with { UpdatedAt = storage.Time.GetUtcNow(), UpdatedById = principalId };
-        await _pages.MutateAsync(page.ItemId, _ => stored, cancellationToken).ConfigureAwait(false);
+        await _pages.ReplaceAsync(page.ItemId, stored, cancellationToken).ConfigureAwait(false);
         return stored;
     }
 

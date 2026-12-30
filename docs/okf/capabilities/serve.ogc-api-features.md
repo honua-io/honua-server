@@ -17,9 +17,9 @@ Read and query collections/items through OGC API - Features. Mutation is Communi
 | Category | Serve |
 | Edition | Community |
 | Status | ga |
-| Surface maturity | 21 implemented |
-| Registry entries | 21 |
-| Proving tests | 635 |
+| Surface maturity | 22 implemented |
+| Registry entries | 22 |
+| Proving tests | 648 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 
@@ -28,4 +28,5 @@ The facts above come from the server's capability registry and capability matrix
 - [Query features](../../guides/query-analyze/query-features.md)
 - [OGC conformance](../../reference/compatibility/ogc-conformance.md)
 - [CQL2 and filtering](../../reference/cql2-and-filtering.md)
+- [Per-layer permanent filters](../../reference/layer-permanent-filters.md)
 - [OGC APIs](../../reference/protocols/ogc-apis.md)

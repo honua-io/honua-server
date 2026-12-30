@@ -33,7 +33,7 @@ internal static class BootstrapSecretResolver
         try
         {
 #pragma warning disable CA2000 // Ownership moves to the returned Lease; the catch block disposes partial allocations.
-            var loggerFactory = LoggerFactory.Create(static builder => builder.AddConsole());
+            var loggerFactory = StructuredLoggingConfiguration.CreateBootstrapLoggerFactory();
             owned.Add(loggerFactory);
             var secretsClient = CreateClient(TimeSpan.FromSeconds(10));
             owned.Add(secretsClient);
