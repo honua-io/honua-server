@@ -34,7 +34,8 @@ internal sealed record TileExportMapSourceDescriptor(
     long MetadataRevision,
     ImmutableArray<TileExportMapLayerSelection> Layers,
     string? DataWatermark,
-    string? SubmissionReuseScope) : TileExportSourceDescriptor(MetadataRevision);
+    string? SubmissionReuseScope,
+    string? ServiceId = null) : TileExportSourceDescriptor(MetadataRevision);
 
 internal sealed record TileExportRasterSourceDescriptor(
     long MetadataRevision,
@@ -203,10 +204,12 @@ internal static class TileExportSourceResourceId
     internal static string Resolve(TileExportJobPlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        return plan.SourceKind == TileExportSourceKind.Raster
-            && plan.Source is TileExportRasterSourceDescriptor raster
-                ? raster.LayerId
-                : plan.ResourceId;
+        return plan.SourceKind switch
+        {
+            TileExportSourceKind.Raster when plan.Source is TileExportRasterSourceDescriptor raster => raster.LayerId,
+            TileExportSourceKind.Map when plan.Source is TileExportMapSourceDescriptor { ServiceId: { Length: > 0 } serviceId } => serviceId,
+            _ => plan.ResourceId,
+        };
     }
 }
 
@@ -263,6 +266,10 @@ internal static class TileExportSourceDescriptorCodec
                 }
                 TileExportArtifactIdentity.WriteString(writer, map.DataWatermark ?? string.Empty);
                 TileExportArtifactIdentity.WriteString(writer, map.SubmissionReuseScope ?? string.Empty);
+                if (map.ServiceId is not null)
+                {
+                    TileExportArtifactIdentity.WriteString(writer, map.ServiceId);
+                }
                 break;
             case TileExportRasterSourceDescriptor raster:
                 writer.Write(RasterKind);
@@ -308,7 +315,12 @@ internal static class TileExportSourceDescriptorCodec
         var layers = ImmutableArray.CreateBuilder<TileExportMapLayerSelection>(count);
         for (var index = 0; index < count; index++)
             layers.Add(new(ReadString(reader), ReadString(reader), reader.ReadInt32()));
-        return new(revision, layers.MoveToImmutable(), NullIfEmpty(ReadString(reader)), NullIfEmpty(ReadString(reader)));
+        var dataWatermark = NullIfEmpty(ReadString(reader));
+        var submissionReuseScope = NullIfEmpty(ReadString(reader));
+        var serviceId = reader.BaseStream.Position < reader.BaseStream.Length
+            ? NullIfEmpty(ReadString(reader))
+            : null;
+        return new(revision, layers.MoveToImmutable(), dataWatermark, submissionReuseScope, serviceId);
     }
 
     private static TileExportRasterSourceDescriptor ReadRaster(BinaryReader reader)
@@ -525,6 +537,7 @@ internal static class TileExportExecutionSpecBuilder
                     throw new ArgumentException("Tile-export Map descriptor requires exactly one data watermark or submission reuse scope.", nameof(source));
                 ValidateOptionalDescriptorValue(map.DataWatermark, 256, "data watermark");
                 ValidateOptionalDescriptorValue(map.SubmissionReuseScope, 128, "submission reuse scope");
+                ValidateOptionalDescriptorValue(map.ServiceId, 256, "map service id");
                 break;
             case (TileExportSourceKind.Raster, TileExportRasterSourceDescriptor raster):
                 ValidateDescriptorValue(raster.LayerId, 128, "raster layer id");
