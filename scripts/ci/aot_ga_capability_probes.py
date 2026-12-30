@@ -1,53 +1,218 @@
-"""GA capability probe definitions exercised against the Native AOT image."""
+"""GA capability probe definitions, fixture exceptions, and validators for Native AOT parity."""
 
 from __future__ import annotations
 
-GA_CAPABILITY_ROWS: tuple[tuple[str, str, str, int | tuple[int, ...], str, str], ...] = (
-    ("cap_manifest", "GET", "/api/v1/capabilities/manifest", 200, "capability_manifest", "discovery.capability-manifest"),
-    ("cap_geoservices_root", "GET", "/rest/services", 200, "services_directory", "serve.geoservices-root"),
-    ("cap_geometry_server", "GET", "/rest/services/Utilities/Geometry/GeometryServer", 200, "geometry_service_info", "serve.geoservices-geometry-service"),
-    ("cap_ogc_records", "GET", "/ogc/records", 200, "landing_page", "serve.ogc-api-records"),
-    ("cap_sensorthings", "GET", "/sta/v1.1", 200, "service_document", "serve.sensorthings"),
-    ("cap_ogc_styles", "GET", "/ogc/styles", 200, "landing_page", "styling.ogc-api-styles"),
-    ("cap_portal_sharing", "GET", "/sharing/rest", 200, "sharing_root", "identity.portal-sharing"),
-    ("cap_raster_colormaps", "GET", "/api/v1/raster/colormaps", 200, "colormaps_list", "raster.cloud-cog-serving"),
-    ("cap_vector_tilejson", "GET", "/tiles/{layer}/tile.json", 200, "tilejson_document", "serve.vector-tiles"),
-    ("cap_temporal_extent", "GET", "/rest/services/{svc}/FeatureServer/{layer}/temporalExtent", 200, "json_success_object", "temporal.extent-discovery"),
-    ("cap_printing_tools", "GET", "/rest/services/Utilities/PrintingTools/GPServer/Export%20Web%20Map%20Task", 200, "print_service_info", "printing.pdf-output"),
-    ("cap_portal_token", "GET", "/sharing/rest/generateToken", (200, 400), "aot_json_response", "identity.portal-token"),
-    ("cap_geocodeserver", "GET", "/rest/services/GeocodeServer", (200, 400), "aot_json_response", "serve.geoservices-geocodeserver"),
-    ("cap_geocoding_forward", "GET", "/rest/services/GeocodeServer/findAddressCandidates", (200, 400), "aot_json_response", "geocoding.forward"),
-    ("cap_geocoding_reverse", "GET", "/rest/services/GeocodeServer/reverseGeocode", (200, 400), "aot_json_response", "geocoding.reverse"),
-    ("cap_geocoding_batch", "GET", "/rest/services/GeocodeServer/geocodeAddresses", (200, 400, 402), "aot_json_response", "geocoding.batch"),
-    ("cap_imageserver", "GET", "/rest/services/nonexistent-aot-probe/ImageServer", (200, 404), "aot_json_response", "serve.geoservices-imageserver"),
-    ("cap_vectortileserver", "GET", "/rest/services/nonexistent-aot-probe/VectorTileServer", (200, 404), "aot_json_response", "serve.geoservices-vectortileserver"),
-    ("cap_elevation_value", "GET", "/elevation/nonexistent-aot-probe/value?x=0&y=0", 404, "error_envelope", "serve.elevation"),
-    ("cap_terrain_rgb", "GET", "/terrain/nonexistent-aot-probe/tile.json", 404, "error_envelope", "raster.terrain-rgb"),
-    ("cap_terrain_quantized_mesh", "GET", "/terrain/nonexistent-aot-probe/layer.json", 404, "error_envelope", "serve.terrain-quantized-mesh"),
-    ("cap_multidim_scan", "GET", "/api/v1/datacubes/{layer}/scan", (200, 404), "aot_json_response", "raster.multidim-coverage"),
-    ("cap_analytics_buffer", "POST", "/rest/services/{svc}/FeatureServer/{layer}/queryBufferAggregate", (402, 400, 200), "aot_json_response", "analytics.buffer-aggregate"),
-    ("cap_analytics_clustering", "POST", "/rest/services/{svc}/FeatureServer/{layer}/queryClusters", (402, 400, 200), "aot_json_response", "analytics.clustering"),
-    ("cap_analytics_density", "POST", "/rest/services/{svc}/FeatureServer/{layer}/queryDensity", (402, 400, 200), "aot_json_response", "analytics.density"),
-    ("cap_analytics_h3", "GET", "/rest/services/{svc}/FeatureServer/{layer}/queryH3", (402, 400, 200), "aot_json_response", "analytics.h3"),
-    ("cap_analytics_spatial_join", "POST", "/rest/services/{svc}/FeatureServer/{layer}/spatialJoin", (402, 400, 200), "aot_json_response", "analytics.spatial-join"),
-    ("cap_analytics_los", "POST", "/elevation/nonexistent-aot-probe/line-of-sight", (402, 400, 404), "aot_json_response", "analytics.line-of-sight"),
-    ("cap_analytics_slice", "POST", "/elevation/nonexistent-aot-probe/slice", (402, 400, 404), "aot_json_response", "analytics.slice"),
-    ("cap_analytics_sun_shadow", "POST", "/elevation/nonexistent-aot-probe/sun-shadow", (402, 400, 404), "aot_json_response", "analytics.sun-shadow"),
-    ("cap_analytics_viewshed", "POST", "/elevation/nonexistent-aot-probe/viewshed", (402, 400, 404), "aot_json_response", "analytics.viewshed"),
-    ("cap_featureserver_edits", "POST", "/rest/services/{svc}/FeatureServer/{layer}/applyEdits", (402, 400, 401, 403), "aot_json_response", "editing.featureserver-edits"),
-    ("cap_enrichment_catalog", "GET", "/api/enrich/catalog", (402, 200), "aot_json_response", "enrichment.datasets"),
-    ("cap_identity_saml", "GET", "/saml/metadata", (402, 200, 503), "aot_json_or_xml_response", "identity.saml"),
-    ("cap_identity_scim", "GET", "/scim/v2/ServiceProviderConfig", (402, 401, 200), "aot_json_response", "identity.scim"),
-    ("cap_routing_solve", "GET", "/rest/services/Routing/NAServer/Route/solve", (402, 400, 200), "aot_json_response", "routing.solve"),
-    ("cap_styling_auto_suggest", "GET", "/rest/services/{svc}/FeatureServer/{layer}/generateRenderer", (402, 400, 200), "aot_json_response", "styling.auto-suggest"),
-    ("cap_temporal_histogram", "GET", "/rest/services/{svc}/FeatureServer/{layer}/queryDateBins", (402, 400, 200), "aot_json_response", "temporal.histogram"),
-    ("cap_spec_apply", "POST", "/v1/spec/apply", (401, 400, 402), "aot_json_response", "ai.spec-apply"),
-    ("cap_spec_artifacts", "POST", "/v1/spec/validate", (401, 400), "aot_json_response", "ai.spec-artifacts"),
-    ("cap_analytics_content", "GET", "/api/v1/analysis/content/definitions", (401, 200), "aot_json_response", "analytics.content"),
-    ("cap_analytics_reporting", "GET", "/api/v1/analysis/reports/nonexistent-aot-probe", (401, 404), "aot_json_response", "analytics.reporting"),
-    ("cap_fieldops_forms", "GET", "/api/v1/admin/forms", (401, 200), "aot_json_response", "fieldops.forms"),
-    ("cap_import_file", "GET", "/api/v1/admin/import/formats", (401, 200), "aot_json_response", "import.file"),
-    ("cap_import_geoservices", "GET", "/api/v1/admin/import/geoservices/jobs", (401, 402, 200), "aot_json_response", "import.geoservices"),
-    ("cap_ops_observability", "GET", "/api/v1/metrics/health", (401, 200), "aot_json_response", "ops.observability"),
-    ("cap_temporal_filtering", "GET", "/api/v1/temporal/services/{svc}/layers/{layer}/capabilities", (401, 404, 200), "aot_json_response", "temporal.filtering"),
+import json
+import urllib.parse
+import xml.etree.ElementTree as ElementTree
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from feature_response_checks import Verdict, parse_json_object
+
+PARITY_ADMIN_KEY = "AotParityAdminPassword123!"
+PARITY_SCIM_TOKEN = "AotParityScimBearerToken0123456789ABCDEF"
+
+_JSON_HEADERS: tuple[tuple[str, str], ...] = (("Content-Type", "application/json"),)
+_FORM_HEADERS: tuple[tuple[str, str], ...] = (("Content-Type", "application/x-www-form-urlencoded"),)
+_SSE_JSON_HEADERS: tuple[tuple[str, str], ...] = (
+    ("Content-Type", "application/json"),
+    ("Accept", "text/event-stream"),
 )
+_BATCH_RECORDS = urllib.parse.quote(
+    json.dumps({"records": [{"attributes": {"OBJECTID": 1, "SingleLine": "Harbor City"}}]})
+)
+_DATE_BIN = urllib.parse.quote('{"calendarBin":{"unit":"month"}}')
+_PORTAL_TOKEN_BODY = urllib.parse.urlencode(
+    {"username": "admin", "password": PARITY_ADMIN_KEY, "client": "requestip", "f": "json"}
+).encode("utf-8")
+_SPEC_VALIDATE_BODY = b'{"text":"grammar \\"v1.0\\""}'
+_SPEC_APPLY_BODY = b'{"grammarVersion":"grammar/1.0","processFamilyVersion":"family/1.0","nodes":[]}'
+
+
+@dataclass(frozen=True)
+class GaCapabilityRow:
+    """One authenticated, licensed GA capability probe expecting HTTP 200."""
+
+    name: str
+    method: str
+    path_template: str
+    validator: str
+    capability: str
+    body: bytes | None = None
+    headers: tuple[tuple[str, str], ...] = ()
+
+
+GA_CAPABILITY_ROWS: tuple[GaCapabilityRow, ...] = (
+    GaCapabilityRow("cap_manifest", "GET", "/api/v1/capabilities/manifest", "capability_manifest", "discovery.capability-manifest"),
+    GaCapabilityRow("cap_admin_connections", "GET", "/api/v1/admin/connections", "admin_connections", "admin.control-plane"),
+    GaCapabilityRow("cap_geoservices_root", "GET", "/rest/services", "services_directory", "serve.geoservices-root"),
+    GaCapabilityRow("cap_geometry_server", "GET", "/rest/services/Utilities/Geometry/GeometryServer", "geometry_service_info", "serve.geoservices-geometry-service"),
+    GaCapabilityRow("cap_ogc_records", "GET", "/ogc/records", "landing_page", "serve.ogc-api-records"),
+    GaCapabilityRow("cap_sensorthings", "GET", "/sta/v1.1", "service_document", "serve.sensorthings"),
+    GaCapabilityRow("cap_ogc_styles", "GET", "/ogc/styles", "styles_list", "styling.ogc-api-styles"),
+    GaCapabilityRow("cap_portal_sharing", "GET", "/sharing/rest", "sharing_root", "identity.portal-sharing"),
+    GaCapabilityRow("cap_raster_colormaps", "GET", "/api/v1/raster/colormaps", "colormaps_list", "raster.cloud-cog-serving"),
+    GaCapabilityRow("cap_vector_tilejson", "GET", "/tiles/{layer}/tile.json", "tilejson_document", "serve.vector-tiles"),
+    GaCapabilityRow("cap_vectortileserver", "GET", "/rest/services/cng-ogc/VectorTileServer?f=json", "vectortileserver_info", "serve.geoservices-vectortileserver"),
+    GaCapabilityRow("cap_temporal_extent", "GET", "/rest/services/{svc}/FeatureServer/{layer}/temporalExtent", "temporal_extent", "temporal.extent-discovery"),
+    GaCapabilityRow("cap_printing_tools", "GET", "/rest/services/Utilities/PrintingTools/GPServer/Export%20Web%20Map%20Task", "print_service_info", "printing.pdf-output"),
+    GaCapabilityRow("cap_portal_token", "POST", "/sharing/rest/generateToken", "portal_token", "identity.portal-token", _PORTAL_TOKEN_BODY, _FORM_HEADERS),
+    GaCapabilityRow("cap_geocodeserver", "GET", "/rest/services/GeocodeServer?f=json", "geocode_service_info", "serve.geoservices-geocodeserver"),
+    GaCapabilityRow("cap_geocoding_forward", "GET", "/rest/services/GeocodeServer/findAddressCandidates?singleLine=Harbor+City&f=json", "geocode_candidates", "geocoding.forward"),
+    GaCapabilityRow("cap_geocoding_reverse", "GET", "/rest/services/GeocodeServer/reverseGeocode?location=-122.4194,37.7749&f=json", "geocode_reverse", "geocoding.reverse"),
+    GaCapabilityRow("cap_geocoding_batch", "GET", f"/rest/services/GeocodeServer/geocodeAddresses?f=json&addresses={_BATCH_RECORDS}", "geocode_batch", "geocoding.batch"),
+    GaCapabilityRow("cap_analytics_buffer", "POST", "/rest/services/{svc}/FeatureServer/{layer}/queryBufferAggregate", "analytics_feature_collection", "analytics.buffer-aggregate", b'{"distance":1000}', _JSON_HEADERS),
+    GaCapabilityRow("cap_analytics_clustering", "POST", "/rest/services/{svc}/FeatureServer/{layer}/queryClusters", "analytics_feature_collection", "analytics.clustering", b'{"eps":50000,"minPoints":2}', _JSON_HEADERS),
+    GaCapabilityRow("cap_analytics_density", "POST", "/rest/services/{svc}/FeatureServer/{layer}/queryDensity", "analytics_feature_collection", "analytics.density", b'{"cellSize":50000}', _JSON_HEADERS),
+    GaCapabilityRow("cap_analytics_spatial_join", "POST", "/rest/services/{svc}/FeatureServer/{layer}/spatialJoin", "analytics_feature_collection", "analytics.spatial-join", b'{"joinLayerId":1001}', _JSON_HEADERS),
+    GaCapabilityRow("cap_featureserver_edits", "POST", "/rest/services/{svc}/FeatureServer/{layer}/applyEdits", "apply_edits_result", "editing.featureserver-edits", b"{}", _JSON_HEADERS),
+    GaCapabilityRow("cap_enrichment_catalog", "GET", "/api/enrich/catalog", "enrichment_catalog", "enrichment.datasets"),
+    GaCapabilityRow("cap_identity_saml", "GET", "/saml/metadata", "saml_metadata_xml", "identity.saml"),
+    GaCapabilityRow("cap_identity_scim", "GET", "/scim/v2/ServiceProviderConfig", "scim_config", "identity.scim", None, (("Authorization", f"Bearer {PARITY_SCIM_TOKEN}"),)),
+    GaCapabilityRow("cap_routing_solve", "GET", "/rest/services/Routing/NAServer/Route/solve?stops=-122.4194,37.7749;-122.2711,37.8044&f=json", "routing_solve", "routing.solve"),
+    GaCapabilityRow("cap_styling_auto_suggest", "GET", "/rest/services/{svc}/FeatureServer/{layer}/generateRenderer", "generated_renderer", "styling.auto-suggest"),
+    GaCapabilityRow("cap_temporal_histogram", "GET", f"/rest/services/{{svc}}/FeatureServer/{{layer}}/queryDateBins?binField=observed_at&f=json&bin={_DATE_BIN}", "date_bins", "temporal.histogram"),
+    GaCapabilityRow("cap_spec_apply", "POST", "/v1/spec/apply", "spec_apply_sse", "ai.spec-apply", _SPEC_APPLY_BODY, _SSE_JSON_HEADERS),
+    GaCapabilityRow("cap_spec_artifacts", "POST", "/v1/spec/validate", "spec_validate", "ai.spec-artifacts", _SPEC_VALIDATE_BODY, _JSON_HEADERS),
+    GaCapabilityRow("cap_analytics_content", "GET", "/api/v1/analysis/content/definitions", "analysis_content", "analytics.content"),
+    GaCapabilityRow("cap_fieldops_forms", "GET", "/api/v1/admin/forms", "json_array", "fieldops.forms"),
+    GaCapabilityRow("cap_import_file", "GET", "/api/v1/admin/import/formats", "import_formats", "import.file"),
+    GaCapabilityRow("cap_import_geoservices", "GET", "/api/v1/admin/import/geoservices/jobs", "import_jobs", "import.geoservices"),
+    GaCapabilityRow("cap_ops_observability", "GET", "/api/v1/metrics/health", "metrics_health", "ops.observability"),
+    GaCapabilityRow("cap_temporal_filtering", "GET", "/api/v1/temporal/services/{svc}/layers/{layer}/capabilities", "temporal_capabilities", "temporal.filtering"),
+)
+
+# GA capabilities that require database extensions, binary raster/DEM/NetCDF assets, or
+# completed job artifacts absent from the ephemeral PostGIS-only CNG parity container.
+GA_CAPABILITY_FIXTURE_EXCEPTIONS: dict[str, str] = {
+    "analytics.h3": "postgis/postgis:16-3.4 does not ship the h3-pg extension required by queryH3.",
+    "analytics.line-of-sight": "CNG parity fixture seeds vector layers only; no DEM elevation coverage is mounted.",
+    "analytics.reporting": "GET /api/v1/analysis/reports/{jobId} requires a completed analysis job artifact.",
+    "analytics.slice": "CNG parity fixture seeds vector layers only; no DEM elevation coverage is mounted.",
+    "analytics.sun-shadow": "CNG parity fixture seeds vector layers only; no DEM elevation coverage is mounted.",
+    "analytics.viewshed": "CNG parity fixture seeds vector layers only; no DEM elevation coverage is mounted.",
+    "raster.multidim-coverage": "CNG parity fixture has no S3/LocalStack NetCDF or Zarr multidimensional store.",
+    "raster.terrain-rgb": "CNG parity fixture seeds vector layers only; no terrain-RGB elevation coverage is mounted.",
+    "serve.elevation": "CNG parity fixture seeds vector layers only; no DEM elevation coverage is mounted.",
+    "serve.geoservices-imageserver": "CNG parity fixture seeds vector layers only; no COG/ImageServer mosaic is published.",
+    "serve.terrain-quantized-mesh": "CNG parity fixture seeds vector layers only; no quantized-mesh terrain dataset is mounted.",
+}
+
+
+def _check_typed_member(
+    member: str, member_type: type, *, allow_empty: bool = False
+) -> Callable[[str, bytes], Verdict]:
+    def check(_content_type: str, body: bytes) -> Verdict:
+        try:
+            parsed = parse_json_object(body)
+        except ValueError as exc:
+            return False, str(exc)
+        value = parsed.get(member)
+        if not isinstance(value, member_type):
+            return False, f"missing or invalid {member!r} {member_type.__name__}"
+        if not allow_empty and not value:
+            return False, f"empty {member!r} {member_type.__name__}"
+        return True, "ok"
+
+    return check
+
+
+def _check_apply_edits(_content_type: str, body: bytes) -> Verdict:
+    try:
+        parsed = parse_json_object(body)
+    except ValueError as exc:
+        return False, str(exc)
+    if parsed.get("success") is not True or not isinstance(parsed.get("addResults"), list):
+        return False, "applyEdits reply missing success=true and addResults list"
+    return True, "ok"
+
+
+def _check_saml_metadata(_content_type: str, body: bytes) -> Verdict:
+    try:
+        root_name = ElementTree.fromstring(body).tag.rpartition("}")[2]
+    except ElementTree.ParseError as exc:
+        return False, f"SAML metadata is not XML: {exc}"
+    return (True, "ok") if root_name == "EntityDescriptor" else (False, f"expected EntityDescriptor, got {root_name}")
+
+
+def _check_spec_validate(_content_type: str, body: bytes) -> Verdict:
+    try:
+        parsed = parse_json_object(body)
+    except ValueError as exc:
+        return False, str(exc)
+    if parsed.get("isValid") is not True or not isinstance(parsed.get("diagnostics"), list):
+        return False, "spec validate reply missing isValid=true and diagnostics list"
+    return True, "ok"
+
+
+def _check_spec_apply_sse(_content_type: str, body: bytes) -> Verdict:
+    text = body.decode("utf-8", errors="replace")
+    if "event: ApplyCompleted" not in text:
+        return False, "spec apply SSE stream missing ApplyCompleted event"
+    return True, "ok"
+
+
+def _check_json_array(_content_type: str, body: bytes) -> Verdict:
+    try:
+        parsed = json.loads(body.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        return False, f"response is not valid JSON: {exc}"
+    return (True, "ok") if isinstance(parsed, list) else (False, "response JSON is not an array")
+
+
+def _check_analytics_feature_collection(_content_type: str, body: bytes) -> Verdict:
+    try:
+        parsed = parse_json_object(body)
+    except ValueError as exc:
+        return False, str(exc)
+    features = parsed.get("features")
+    if parsed.get("type") != "FeatureCollection" or not isinstance(features, list) or not features:
+        return False, "analytics reply missing non-empty FeatureCollection"
+    return True, f"ok ({len(features)} features)"
+
+
+def _check_admin_connections(_content_type: str, body: bytes) -> Verdict:
+    try:
+        parsed = parse_json_object(body)
+    except ValueError as exc:
+        return False, str(exc)
+    if parsed.get("success") is not True or not isinstance(parsed.get("data"), list):
+        return False, "admin connections reply missing success=true and data list"
+    return True, "ok"
+
+
+GA_CAPABILITY_VALIDATORS: dict[str, Callable[[str, bytes], Verdict]] = {
+    "capability_manifest": _check_typed_member("capabilities", list),
+    "admin_connections": _check_admin_connections,
+    "services_directory": _check_typed_member("services", list),
+    "geometry_service_info": _check_typed_member("serviceDescription", str),
+    "styles_list": _check_typed_member("styles", list),
+    "sharing_root": _check_typed_member("isPortal", bool, allow_empty=True),
+    "colormaps_list": _check_typed_member("colormaps", list),
+    "tilejson_document": _check_typed_member("tilejson", str),
+    "vectortileserver_info": _check_typed_member("tiles", list),
+    "temporal_extent": _check_typed_member("startTimeField", str),
+    "print_service_info": _check_typed_member("parameters", list),
+    "portal_token": _check_typed_member("token", str),
+    "geocode_service_info": _check_typed_member("serviceDescription", str),
+    "geocode_candidates": _check_typed_member("candidates", list),
+    "geocode_reverse": _check_typed_member("address", dict),
+    "geocode_batch": _check_typed_member("locations", list),
+    "analytics_feature_collection": _check_analytics_feature_collection,
+    "apply_edits_result": _check_apply_edits,
+    "enrichment_catalog": _check_typed_member("datasets", list, allow_empty=True),
+    "saml_metadata_xml": _check_saml_metadata,
+    "scim_config": _check_typed_member("schemas", list),
+    "routing_solve": _check_typed_member("routes", dict),
+    "generated_renderer": _check_typed_member("symbol", dict),
+    "date_bins": _check_typed_member("fields", list),
+    "spec_apply_sse": _check_spec_apply_sse,
+    "spec_validate": _check_spec_validate,
+    "analysis_content": _check_typed_member("items", list, allow_empty=True),
+    "json_array": _check_json_array,
+    "import_formats": _check_typed_member("supportedExtensions", list),
+    "import_jobs": _check_typed_member("jobs", list, allow_empty=True),
+    "metrics_health": _check_typed_member("status", str),
+    "temporal_capabilities": _check_typed_member("cursorKind", str),
+}

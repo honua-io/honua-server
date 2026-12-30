@@ -10,7 +10,11 @@ from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
 
-from aot_ga_capability_probes import GA_CAPABILITY_ROWS
+from aot_ga_capability_probes import (
+    GA_CAPABILITY_FIXTURE_EXCEPTIONS,
+    GA_CAPABILITY_ROWS,
+    GA_CAPABILITY_VALIDATORS,
+)
 from feature_response_checks import (
     Verdict,
     check_entity,
@@ -61,6 +65,7 @@ class ParityConfig:
     postgis_image: str = "postgis/postgis:16-3.4"
     api_key: str | None = None
     mcp_api_key: str | None = None
+    ga_api_key: str | None = None
     scorecard: Path | None = None
 
 
@@ -110,8 +115,8 @@ def build_probes(cfg: ParityConfig) -> list[ProbeSpec]:
     return (
         _health_discovery_probes()
         + _geoservices_and_ogc_api_probes(cfg)
-        + _ogc_classic_odata_mcp_probes(cfg)
         + _ga_capability_probes(cfg)
+        + _ogc_classic_odata_mcp_probes(cfg)
         + _error_path_probes()
     )
 
@@ -171,20 +176,20 @@ def _ogc_classic_odata_mcp_probes(cfg: ParityConfig) -> list[ProbeSpec]:
 
 
 def _ga_capability_probes(cfg: ParityConfig) -> list[ProbeSpec]:
-    json_hdr = {"Content-Type": "application/json"}
     probes: list[ProbeSpec] = []
-    for name, method, template, status, validator, capability in GA_CAPABILITY_ROWS:
-        path = template.format(svc=cfg.service_id, layer=cfg.layer_id)
-        body = b"{}" if method == "POST" else None
-        headers = json_hdr if method == "POST" else {}
-        probes.append(ProbeSpec(name, "ga_capability", method, path, status, validator, body, headers, (capability,)))
+    for row in GA_CAPABILITY_ROWS:
+        path = row.path_template.format(svc=cfg.service_id, layer=cfg.layer_id)
+        headers = dict(row.headers)
+        if cfg.ga_api_key:
+            headers.setdefault("X-API-Key", cfg.ga_api_key)
+        probes.append(ProbeSpec(row.name, "ga_capability", row.method, path, 200, row.validator, row.body, headers, (row.capability,)))
     return probes
 
 
 def _error_path_probes() -> list[ProbeSpec]:
     return [
         ProbeSpec("error_400_bad_request", "error_path", "GET", "/stac/search?bbox=invalid", 400, "error_envelope"),
-        ProbeSpec("error_401_unauthorized", "error_path", "GET", "/api/v1/admin/connections", 401, "error_envelope", capabilities=("admin.control-plane",)),
+        ProbeSpec("error_401_unauthorized", "error_path", "GET", "/api/v1/admin/connections", 401, "error_envelope"),
         ProbeSpec("error_404_not_found", "error_path", "GET", "/ogc/features/collections/nonexistent-aot-probe-collection", 404, "error_envelope"),
         ProbeSpec("error_415_unsupported_media", "error_path", "POST", "/mcp", 415, "error_envelope", b"plain-text-payload", {"Content-Type": "text/plain"}),
     ]
@@ -297,52 +302,6 @@ def _check_bad_request_body(content_type: str, body: bytes) -> Verdict:
     return (True, "ok") if code == HTTPStatus.BAD_REQUEST else (False, f"expected body code 400, got {code!r}")
 
 
-def _check_aot_json_response(_content_type: str, body: bytes) -> Verdict:
-    text = body.decode("utf-8", errors="replace")
-    if scan_reflection_errors(text):
-        return False, "reflection/AOT error leaked in response body"
-    try:
-        parsed = json.loads(text)
-    except json.JSONDecodeError as exc:
-        return False, f"response is not valid JSON: {exc}"
-    return (True, "ok") if isinstance(parsed, dict) else (False, "response JSON is not an object")
-
-
-def _check_json_success_object(_content_type: str, body: bytes) -> Verdict:
-    text = body.decode("utf-8", errors="replace")
-    if scan_reflection_errors(text):
-        return False, "reflection/AOT error leaked in response body"
-    try:
-        parse_json_object(body)
-    except ValueError as exc:
-        return False, str(exc)
-    return True, "ok"
-
-
-def _check_aot_json_or_xml_response(content_type: str, body: bytes) -> Verdict:
-    text = body.decode("utf-8", errors="replace")
-    if scan_reflection_errors(text):
-        return False, "reflection/AOT error leaked in response body"
-    if "xml" in content_type.lower() or text.lstrip().startswith("<"):
-        try:
-            ElementTree.fromstring(body)
-        except ElementTree.ParseError as exc:
-            return False, f"response is not XML: {exc}"
-        return True, "ok"
-    return _check_aot_json_response(content_type, body)
-
-
-def _check_json_key(member: str) -> Callable[[str, bytes], Verdict]:
-    def check(_content_type: str, body: bytes) -> Verdict:
-        try:
-            parsed = parse_json_object(body)
-        except ValueError as exc:
-            return False, str(exc)
-        return (True, "ok") if member in parsed else (False, f"missing {member!r} member")
-
-    return check
-
-
 VALIDATORS: dict[str, Callable[[str, bytes], Verdict]] = {
     "non_empty": _check_non_empty,
     "ready_text": check_ready,
@@ -352,16 +311,7 @@ VALIDATORS: dict[str, Callable[[str, bytes], Verdict]] = {
     "tile_matrix_set_list": check_json_list("tileMatrixSets"),
     "landing_page": check_json_list("links"),
     "service_document": check_json_list("value"),
-    "capability_manifest": check_json_list("capabilities"),
-    "colormaps_list": check_json_list("colormaps"),
-    "print_service_info": check_json_list("parameters"),
-    "services_directory": check_json_list("services"),
-    "geometry_service_info": _check_json_key("serviceDescription"),
-    "sharing_root": _check_json_key("isPortal"),
-    "tilejson_document": _check_json_key("tilejson"),
-    "json_success_object": _check_json_success_object,
-    "aot_json_response": _check_aot_json_response,
-    "aot_json_or_xml_response": _check_aot_json_or_xml_response,
+    **GA_CAPABILITY_VALIDATORS,
     "feature_query_json": check_feature_query_json,
     "feature_query_pbf": check_feature_query_pbf,
     "feature_collection": check_feature_collection,

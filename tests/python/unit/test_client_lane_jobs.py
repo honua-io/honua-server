@@ -169,12 +169,16 @@ class WorkflowTests(unittest.TestCase):
                 block = self._extract_step_block((ROOT / rel_path).read_text(encoding="utf-8"), step_name)
                 self.assertRegex(block, r"(?m)^\s+file:\s+docker/Dockerfile\.aot\s*$")
                 self.assertNotRegex(block, r"(?m)^\s+file:\s+\./Dockerfile\s*$")
+                self.assertRegex(block, r"(?m)^\s+timeout-minutes:\s+\d+\s*$")
                 self.assertRegex(block, r"(?m)^\s+cache-from:.*buildcache:honua-aot-amd64\b")
                 self.assertNotIn("honua-jit-amd64", block)
                 self.assertRegex(block, r"(?m)^\s+provenance:\s+false\s*$")
                 self.assertRegex(block, r"(?m)^\s+sbom:\s+false\s*$")
                 if expects_cache_to:
                     self.assertRegex(block, r"(?m)^\s+cache-to:.*buildcache:honua-aot-amd64\b")
+        compose = (ROOT / "docker/client-compat/compose.yml").read_text(encoding="utf-8")
+        self.assertRegex(compose, r"(?m)^\s+dockerfile:\s+docker/Dockerfile\.aot\s*$")
+        self.assertNotIn("non-AOT .NET 10 app", compose)
 
     @staticmethod
     def _extract_step_block(workflow_text: str, step_name: str) -> str:
@@ -201,26 +205,33 @@ class WorkflowTests(unittest.TestCase):
         }
         probes = aot_probes.build_probes(aot_probes.ParityConfig())
         covered = {cap for spec in probes for cap in spec.capabilities}
-        self.assertEqual(ga_capabilities - covered, set())
+        exceptions = aot_probes.GA_CAPABILITY_FIXTURE_EXCEPTIONS
+        self.assertEqual(covered & set(exceptions), set())
+        self.assertEqual(ga_capabilities - covered - set(exceptions), set())
+        self.assertTrue(all(isinstance(reason, str) and reason.strip() for reason in exceptions.values()))
         self.assertEqual(len(probes), len({spec.name for spec in probes}))
+        for spec in probes:
+            if not spec.capabilities:
+                continue
+            statuses = spec.expected_status if isinstance(spec.expected_status, tuple) else (spec.expected_status,)
+            self.assertNotIn(401, statuses, f"{spec.name} must not pass on 401")
+            self.assertNotIn(402, statuses, f"{spec.name} must not pass on 402")
+            self.assertNotEqual(spec.validator, "error_envelope", f"{spec.name} must not pass on an error envelope")
+            if spec.category == "ga_capability":
+                self.assertEqual(spec.expected_status, 200, f"{spec.name} must assert HTTP 200")
 
-    def test_aot_parity_capability_validator_rejects_500_and_reflection_leaks(self) -> None:
-        spec = aot_probes.ProbeSpec(
-            "cap_enrichment_catalog", "ga_capability", "GET", "/api/enrich/catalog", (402, 200),
-            "aot_json_response", capabilities=("enrichment.datasets",),
-        )
-        self.assertTrue(aot_probes.validate_reply(
-            spec, aot_probes.HttpReply(402, {"content-type": "application/json"}, b'{"title":"Payment Required"}', 1.0)
-        )[0])
-        self.assertTrue(aot_probes.validate_reply(
-            spec, aot_probes.HttpReply(200, {"content-type": "application/json"}, b'{"datasets":[]}', 1.0)
-        )[0])
-        self.assertFalse(aot_probes.validate_reply(
-            spec, aot_probes.HttpReply(500, {"content-type": "application/json"}, b'{"title":"Error"}', 1.0)
-        )[0])
-        self.assertFalse(aot_probes.validate_reply(
-            spec, aot_probes.HttpReply(402, {"content-type": "application/json"}, b'{"error":"MissingMetadataException"}', 1.0)
-        )[0])
+    def test_aot_parity_ga_validators_reject_error_envelopes_and_500(self) -> None:
+        error_body = b'{"error":{"code":402,"message":"Payment Required"}}'
+        for spec in aot_probes.build_probes(aot_probes.ParityConfig()):
+            if spec.category != "ga_capability":
+                continue
+            with self.subTest(probe=spec.name):
+                self.assertFalse(aot_probes.validate_reply(
+                    spec, aot_probes.HttpReply(200, {"content-type": "application/json"}, error_body, 1.0)
+                )[0])
+                self.assertFalse(aot_probes.validate_reply(
+                    spec, aot_probes.HttpReply(500, {"content-type": "application/json"}, b'{"title":"Error"}', 1.0)
+                )[0])
 
 
 if __name__ == "__main__":
