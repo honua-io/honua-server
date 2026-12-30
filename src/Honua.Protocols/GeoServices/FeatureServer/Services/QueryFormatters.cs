@@ -1194,6 +1194,7 @@ internal sealed class StreamingQueryFormatter
                 MaxAllowableOffset = maxAllowableOffset,
                 GeometrySrid = SpatialReference.WGS84.Wkid
             });
+        var includeZ = returnZ || resource.Display?.HasZ == true;
         var featuresSinceFlush = 0;
 
         while (hasFeature)
@@ -1205,7 +1206,7 @@ internal sealed class StreamingQueryFormatter
                 resource,
                 returnGeometry,
                 buildOptions,
-                returnZ,
+                includeZ,
                 returnM,
                 effectiveLimits,
                 cancellationToken);

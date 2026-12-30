@@ -7,7 +7,7 @@ using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Geometries;
 
-public static class AntimeridianCutter
+public static partial class AntimeridianCutter
 {
     private static void EnsureDepth(int depth) => AntimeridianOrdinateRestorer.EnsureDepth(depth);
 
@@ -105,13 +105,13 @@ public static class AntimeridianCutter
             return false;
         }
 
-        var (hasZ, hasM) = DetectOrdinates(polygon);
         var unwrapped = TryUnwrapPolygon(polygon);
-        if (unwrapped is null || !unwrapped.IsValid)
-        {
-            return false;
-        }
+        return unwrapped is { IsValid: true } && CutIntoBands(unwrapped, output);
+    }
 
+    private static bool CutIntoBands(Polygon unwrapped, List<Polygon> output)
+    {
+        var (hasZ, hasM) = DetectOrdinates(unwrapped);
         var envelope = unwrapped.EnvelopeInternal;
         var minBandValue = Math.Floor((envelope.MinX + 180d) / 360d);
         var maxBandValue = Math.Ceiling((envelope.MaxX - 180d) / 360d);
@@ -224,6 +224,7 @@ public static class AntimeridianCutter
         var unwrapped = new Coordinate[coordinates.Length];
         unwrapped[0] = first.Copy();
         var currentX = first.X;
+        var crosses = false;
 
         for (var i = 1; i < coordinates.Length; i++)
         {
@@ -237,10 +238,12 @@ public static class AntimeridianCutter
             if (delta > 180d)
             {
                 delta -= 360d;
+                crosses = true;
             }
             else if (delta < -180d)
             {
                 delta += 360d;
+                crosses = true;
             }
 
             currentX += delta;
@@ -249,7 +252,7 @@ public static class AntimeridianCutter
             unwrapped[i] = copy;
         }
 
-        if (Math.Abs(unwrapped[^1].X - unwrapped[0].X) > 1e-9)
+        if (Math.Abs(unwrapped[^1].X - unwrapped[0].X) > 1e-9 || (crosses && HasNoWidth(unwrapped)))
         {
             return null;
         }
@@ -257,6 +260,10 @@ public static class AntimeridianCutter
         unwrapped[^1].X = unwrapped[0].X;
         return unwrapped;
     }
+
+    // A ring from -180 to 180 with vertices only at its corners, such as a world box, unwraps to a line.
+    private static bool HasNoWidth(Coordinate[] ring)
+        => ring.Max(static c => c.X) - ring.Min(static c => c.X) <= 1e-9;
 
     private static double MidpointLongitude(Coordinate[] coordinates)
     {
@@ -400,25 +407,48 @@ public static class AntimeridianCutter
     private static double InterpolateLineOrdinate(double a, double b, double fraction)
         => double.IsNaN(a) ? b : double.IsNaN(b) ? a : a + fraction * (b - a);
 
+    // Returns the geometry itself when the overlay cannot process it, for a caller that repairs or refuses it afterwards.
+    public static Geometry TryCutStoredGeometry(Geometry geometry, int targetSrid)
+    {
+        try
+        {
+            return CutStoredGeometry(geometry, targetSrid);
+        }
+        catch (TopologyException)
+        {
+            return geometry;
+        }
+    }
+
     public static Geometry CutStoredGeometry(Geometry geometry, int targetSrid)
     {
         ArgumentNullException.ThrowIfNull(geometry);
+        if (AsGeographic(geometry, targetSrid) is not { } geographic)
+        {
+            return geometry;
+        }
+
+        var cut = Cut(geographic);
+        return ReferenceEquals(cut, geographic) ? geometry : cut;
+    }
+
+    private static Geometry? AsGeographic(Geometry geometry, int targetSrid)
+    {
         if (GeographicSridClassifier.IsGeographicSrid(geometry.SRID))
         {
-            return Cut(geometry);
+            return geometry;
         }
 
         if (!GeographicSridClassifier.IsGeographicSrid(targetSrid)
             || !SpatialReferenceExtensions.IsWebMercatorSrid(geometry.SRID))
         {
-            return geometry;
+            return null;
         }
 
         var geographic = geometry.Copy();
         geographic.Apply(new WebMercatorToGeographicFilter());
         geographic.SRID = targetSrid;
-        var cut = Cut(geographic);
-        return ReferenceEquals(cut, geographic) ? geometry : cut;
+        return geographic;
     }
 
     private static GeometryCollection CutMixedCollection(GeometryCollection collection, int depth)
