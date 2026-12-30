@@ -179,8 +179,9 @@ public sealed class ZarrTileServiceWave4Tests
     {
         var graph = new TestMetadataV2GraphBuilder()
             .AddResource("res-zarr", "zarr-layer", MetadataV2ObjectType.RasterDataset)
+            .AddStorageBinding("binding-zarr", "res-zarr", "test.zarr", storageLayerId: TestLayerIndex, storageType: MetadataV2StorageType.Zarr)
             .AddService("svc-zarr", "zarr-service")
-            .AddPublication("pub-zarr", "svc-zarr", "res-zarr", layerIndex: TestLayerIndex)
+            .AddPublication("pub-zarr", "svc-zarr", "res-zarr", layerIndex: TestLayerIndex, storageBindingId: "binding-zarr")
             .Build();
 
         var authorizer = Substitute.For<ILayerAccessAuthorizer>();
