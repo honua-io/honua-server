@@ -1062,46 +1062,45 @@ public static class Fes20Parser
 
     private static Literal InferLiteralType(string value, string? typeHint)
     {
-        if (typeHint != null)
+        if (typeHint is null)
         {
-            try
-            {
-                return typeHint.ToLowerInvariant() switch
-                {
-                    "string" or "xs:string" => new Literal(value, LiteralType.Text),
-                    "int" or "xs:int" => new Literal(int.Parse(value, CultureInfo.InvariantCulture), LiteralType.Number),
-                    "integer" or "xs:integer" => new Literal(ParseTypedInteger(value), LiteralType.Number),
-                    "double" or "xs:double" or "decimal" or "xs:decimal" => new Literal(ParseFiniteDouble(value, typeHint), LiteralType.Number),
-                    "boolean" or "xs:boolean" => new Literal(ParseTypedBoolean(value), LiteralType.Boolean),
-                    "date" or "xs:date" or "datetime" or "xs:datetime" => new Literal(
-                        DateTimeOffset.Parse(
-                            value,
-                            CultureInfo.InvariantCulture,
-                            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal),
-                        LiteralType.DateTime),
-                    _ => new Literal(value, LiteralType.Text)
-                };
-            }
-            catch (FormatException ex)
-            {
-                throw new Fes20ParseException(
-                    $"Cannot parse literal value '{value}' as {typeHint}: {ex.Message}",
-                    $"Invalid literal value for type '{DescribeName(typeHint)}'.",
-                    ex);
-            }
-            catch (OverflowException ex)
-            {
-                throw new Fes20ParseException(
-                    $"Literal value '{value}' overflows type {typeHint}: {ex.Message}",
-                    $"Literal value overflows type '{DescribeName(typeHint)}'.",
-                    ex);
-            }
+            // An untyped FES literal takes its type from the property schema during
+            // normalization. Preserve its lexical form here (including leading zeroes).
+            return new Literal(value, LiteralType.Text);
         }
 
-        // An untyped FES literal takes its type from the property schema during
-        // normalization. Preserve its lexical form here (including leading zeroes).
-        return new Literal(value, LiteralType.Text);
+        try
+        {
+            return ParseTypedLiteralValue(value, typeHint);
+        }
+        catch (FormatException ex)
+        {
+            throw new Fes20ParseException(
+                $"Cannot parse literal value '{value}' as {typeHint}: {ex.Message}",
+                $"Invalid literal value for type '{DescribeName(typeHint)}'.",
+                ex);
+        }
+        catch (OverflowException ex)
+        {
+            throw new Fes20ParseException(
+                $"Literal value '{value}' overflows type {typeHint}: {ex.Message}",
+                $"Literal value overflows type '{DescribeName(typeHint)}'.",
+                ex);
+        }
     }
+
+    private static Literal ParseTypedLiteralValue(string value, string typeHint) => typeHint.ToLowerInvariant() switch
+    {
+        "string" or "xs:string" => new Literal(value, LiteralType.Text),
+        "int" or "xs:int" => new Literal(int.Parse(value, CultureInfo.InvariantCulture), LiteralType.Number),
+        "integer" or "xs:integer" => new Literal(ParseTypedInteger(value), LiteralType.Number),
+        "double" or "xs:double" or "decimal" or "xs:decimal" => new Literal(ParseFiniteDouble(value, typeHint), LiteralType.Number),
+        "boolean" or "xs:boolean" => new Literal(ParseTypedBoolean(value), LiteralType.Boolean),
+        "date" or "xs:date" or "datetime" or "xs:datetime" => new Literal(
+            DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal),
+            LiteralType.DateTime),
+        _ => new Literal(value, LiteralType.Text)
+    };
 
     private static object ParseTypedInteger(string value)
     {

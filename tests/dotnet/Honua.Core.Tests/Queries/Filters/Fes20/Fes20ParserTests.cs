@@ -955,45 +955,28 @@ public sealed class Fes20ParserTests
     {
         var instant = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2"><fes:After><fes:ValueReference>ts</fes:ValueReference><gml:TimeInstant><gml:timePosition>2026-06-01T12:00:00</gml:timePosition></gml:TimeInstant></fes:After></fes:Filter>""");
         var period = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2"><fes:During><fes:ValueReference>ts</fes:ValueReference><gml:TimePeriod><gml:beginPosition>2026-06-01T00:00:00</gml:beginPosition><gml:endPosition>2026-06-02T00:00:00</gml:endPosition></gml:TimePeriod></fes:During></fes:Filter>""");
-        var typed = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>ts</fes:ValueReference><fes:Literal type="xs:dateTime">2026-06-01T12:00:00</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""");
-
+        var typedDto = ParseTypedLiteral("xs:dateTime", "2026-06-01T12:00:00").Value.Should().BeOfType<DateTimeOffset>().Subject;
         var instantDto = instant.Should().BeOfType<TemporalPredicate>().Which.Right.Should().BeOfType<Literal>().Which.Value.Should().BeOfType<DateTimeOffset>().Subject;
         var interval = period.Should().BeOfType<TemporalPredicate>().Which.Right.Should().BeOfType<IntervalLiteral>().Subject;
-        var typedDto = typed.Should().BeOfType<BinaryExpression>().Which.Right.Should().BeOfType<Literal>().Which.Value.Should().BeOfType<DateTimeOffset>().Subject;
 
-        instantDto.Offset.Should().Be(TimeSpan.Zero);
         instantDto.Should().Be(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        instantDto.Offset.Should().Be(TimeSpan.Zero);
         interval.Start!.Value.Should().BeOfType<DateTimeOffset>().Which.Offset.Should().Be(TimeSpan.Zero);
         interval.End!.Value.Should().BeOfType<DateTimeOffset>().Which.Offset.Should().Be(TimeSpan.Zero);
-        typedDto.Offset.Should().Be(TimeSpan.Zero);
         typedDto.Should().Be(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        typedDto.Offset.Should().Be(TimeSpan.Zero);
     }
 
     [UnitTest]
     public void ParseFilter_MultilineEnvelopeAndTypedLiterals_ParseCleanly()
     {
-        var envelope = ParseGeometry("""
-            <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
-              <fes:BBOX><fes:ValueReference>geom</fes:ValueReference><gml:Envelope srsName="EPSG:3857">
-                <gml:lowerCorner>
-                  -10.5
-                  20.25</gml:lowerCorner>
-                <gml:upperCorner>
-                  10.5
-                  40.75</gml:upperCorner>
-              </gml:Envelope></fes:BBOX></fes:Filter>
-            """);
-        var boolTrue = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>f</fes:ValueReference><fes:Literal type="xs:boolean">1</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""");
-        var boolFalse = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>f</fes:ValueReference><fes:Literal type="xs:boolean">0</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""");
-        var bigInt = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>n</fes:ValueReference><fes:Literal type="xs:integer">3000000000</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""");
-        var hugeInt = Fes20Parser.ParseFilter("""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>n</fes:ValueReference><fes:Literal type="xs:integer">99999999999999999999</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""");
-
+        var envelope = ParseGeometry("<fes:Filter xmlns:fes=\"http://www.opengis.net/fes/2.0\" xmlns:gml=\"http://www.opengis.net/gml/3.2\"><fes:BBOX><fes:ValueReference>geom</fes:ValueReference><gml:Envelope srsName=\"EPSG:3857\"><gml:lowerCorner>\n  -10.5\n  20.25</gml:lowerCorner><gml:upperCorner>\n  10.5\n  40.75</gml:upperCorner></gml:Envelope></fes:BBOX></fes:Filter>");
         envelope.EnvelopeInternal.MinX.Should().Be(-10.5);
         envelope.EnvelopeInternal.MaxY.Should().Be(40.75);
-        boolTrue.Should().BeOfType<BinaryExpression>().Which.Right.Should().Be(new Literal(true, LiteralType.Boolean));
-        boolFalse.Should().BeOfType<BinaryExpression>().Which.Right.Should().Be(new Literal(false, LiteralType.Boolean));
-        bigInt.Should().BeOfType<BinaryExpression>().Which.Right.Should().Be(new Literal(3_000_000_000L, LiteralType.Number));
-        hugeInt.Should().BeOfType<BinaryExpression>().Which.Right.Should().Be(new Literal(99999999999999999999m, LiteralType.Number));
+        ParseTypedLiteral("xs:boolean", "1").Should().Be(new Literal(true, LiteralType.Boolean));
+        ParseTypedLiteral("xs:boolean", "0").Should().Be(new Literal(false, LiteralType.Boolean));
+        ParseTypedLiteral("xs:integer", "3000000000").Should().Be(new Literal(3_000_000_000L, LiteralType.Number));
+        ParseTypedLiteral("xs:integer", "99999999999999999999").Should().Be(new Literal(99999999999999999999m, LiteralType.Number));
     }
 
     [UnitTheory]
@@ -1002,14 +985,13 @@ public sealed class Fes20ParserTests
     [InlineData("xs:int", "3000000000")]
     public void ParseFilter_InvalidTypedLiterals_ThrowReportableParseException(string typeHint, string rawValue)
     {
-        var filterXml = $"""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>v</fes:ValueReference><fes:Literal type="{typeHint}">{rawValue}</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""";
-
-        var act = () => Fes20Parser.ParseFilter(filterXml);
-
-        act.Should().Throw<Fes20ParseException>()
-            .Which.ClientReason.Should().NotBeNullOrWhiteSpace()
-            .And.Contain(typeHint);
+        var act = () => ParseTypedLiteral(typeHint, rawValue);
+        act.Should().Throw<Fes20ParseException>().Which.ClientReason.Should().NotBeNullOrWhiteSpace().And.Contain(typeHint);
     }
+
+    private static Literal ParseTypedLiteral(string typeHint, string rawValue)
+        => Fes20Parser.ParseFilter($"""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>v</fes:ValueReference><fes:Literal type="{typeHint}">{rawValue}</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""")
+            .Should().BeOfType<BinaryExpression>().Which.Right.Should().BeOfType<Literal>().Subject;
 
     private static LineString ParseLine(string gmlLineString)
         => ParseGeometry($"""
