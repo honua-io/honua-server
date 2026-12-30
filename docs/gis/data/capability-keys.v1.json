@@ -1148,6 +1148,61 @@
         "clientLane": "py-pystac",
         "protocol": "stac",
         "capability": "serve.stac"
+      },
+      {
+        "clientLane": "geoservices-rest-stub",
+        "protocol": "portal",
+        "capability": "identity.portal-sharing"
+      },
+      {
+        "clientLane": "geoservices-rest-stub",
+        "protocol": "portal",
+        "capability": "identity.portal-token"
+      },
+      {
+        "clientLane": "duckdb",
+        "protocol": "ogc-features",
+        "capability": "serve.ogc-api-features"
+      },
+      {
+        "clientLane": "py-geopandas",
+        "protocol": "ogc-features",
+        "capability": "serve.ogc-api-features"
+      },
+      {
+        "clientLane": "py-geopandas",
+        "protocol": "wfs",
+        "capability": "serve.wfs"
+      },
+      {
+        "clientLane": "py-owslib",
+        "protocol": "ogc-features",
+        "capability": "serve.ogc-api-features"
+      },
+      {
+        "clientLane": "py-owslib",
+        "protocol": "wfs",
+        "capability": "serve.wfs"
+      },
+      {
+        "clientLane": "py-owslib",
+        "protocol": "wms",
+        "capability": "serve.wms"
+      },
+      {
+        "clientLane": "py-owslib",
+        "protocol": "wmts",
+        "capability": "serve.wmts"
+      },
+      {
+        "clientLane": "r-sf",
+        "protocol": "ogc-features",
+        "capability": "serve.ogc-api-features"
+      },
+      {
+        "clientLane": "r-sf",
+        "protocol": "wfs",
+        "capability": "serve.wfs"
       }
     ],
     "geoservicesCompatMatrix": [

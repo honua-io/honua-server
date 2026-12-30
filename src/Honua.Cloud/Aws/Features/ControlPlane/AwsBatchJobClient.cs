@@ -75,6 +75,8 @@ internal sealed record AwsBatchJobState
 
     public int? ExitCode { get; init; }
 
+    public string? LogStreamName { get; init; }
+
     public int? AttemptCount { get; init; }
 
     public double? ObservedRunSeconds { get; init; }
@@ -478,7 +480,7 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
         return detail == null ? null : BuildJobState(detail);
     }
 
-    private static AwsBatchJobState BuildJobState(JobDetail detail)
+    internal static AwsBatchJobState BuildJobState(JobDetail detail)
     {
         var latestAttempt = detail.Attempts?.LastOrDefault(attempt =>
             attempt.Container?.ExitCode != null
@@ -491,6 +493,9 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
         var containerReason = !string.IsNullOrWhiteSpace(latestAttempt?.Container?.Reason)
             ? latestAttempt.Container.Reason
             : latestAttempt?.StatusReason;
+        var logStreamName = latestAttempt?.Container?.LogStreamName
+            ?? detail.Attempts?.LastOrDefault()?.Container?.LogStreamName
+            ?? detail.Container?.LogStreamName;
 
         return new AwsBatchJobState
         {
@@ -500,6 +505,7 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
             StatusReason = detail.StatusReason,
             ContainerReason = containerReason,
             ExitCode = latestExitCode,
+            LogStreamName = logStreamName,
             AttemptCount = detail.Attempts is { Count: > 0 } ? detail.Attempts.Count : null,
             ObservedRunSeconds = ComputeObservedRunSeconds(detail),
         };

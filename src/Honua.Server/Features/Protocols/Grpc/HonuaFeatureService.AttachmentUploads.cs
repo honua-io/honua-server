@@ -7,6 +7,7 @@ using Grpc.Core;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Attachments.Domain;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Infrastructure.Security;
 using Proto = Geospatial.V1;
 
 namespace Honua.Server.Features.Protocols.Grpc;
@@ -32,6 +33,11 @@ internal sealed partial class HonuaFeatureService
             !CryptographicOperations.FixedTimeEquals(SHA256.HashData(request.Content.Span), request.Upload.Sha256.Span))
         {
             throw AttachmentError(StatusCode.InvalidArgument, "The unary upload exceeds its limit or does not match its metadata.");
+        }
+        ValidateAttachmentUpload(request.Upload, context);
+        if (request.Content.Length > 0)
+        {
+            ValidateAttachmentContentPrefix(request.Content.Span, request.Upload.Name, request.Upload.ContentType);
         }
         var session = await BeginAttachmentSessionAsync(request.Upload, "unary", context).ConfigureAwait(false);
         if (session.State == AttachmentUploadState.Uploading && request.Content.Length > 0)
@@ -101,7 +107,7 @@ internal sealed partial class HonuaFeatureService
             FeatureId = target.FeatureId,
             Operation = operation,
             IdempotencyKey = upload.IdempotencyKey,
-            Filename = upload.Name,
+            Filename = FileUploadSecurity.SanitizeFileName(upload.Name),
             ContentType = upload.ContentType,
             Keywords = upload.Keywords.ToArray(),
             ExpectedSize = upload.SizeBytes,
@@ -125,6 +131,10 @@ internal sealed partial class HonuaFeatureService
         {
             throw AttachmentError(StatusCode.InvalidArgument, "Valid attachment metadata and an idempotency key are required.");
         }
+        if (upload.Name.Contains('/') || upload.Name.Contains('\\') || !FileUploadSecurity.ValidateFileName(upload.Name).IsValid)
+        {
+            throw AttachmentError(StatusCode.InvalidArgument, "The attachment file name is invalid.");
+        }
         ValidateAttachmentMimeType(upload.ContentType, context);
         if (upload.SizeBytes > Math.Min(limits.MaxUploadSizeBytes, limits.Attachments.MaxAttachmentSize))
         {
@@ -137,11 +147,21 @@ internal sealed partial class HonuaFeatureService
         var limits = AttachmentUploadLimits(context);
         var mediaType = contentType.Split(';', 2)[0].Trim();
         var allowed = limits.Attachments.AllowedMimeTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (mediaType.Length == 0 || !allowed.Any(value => value.EndsWith("/*", StringComparison.Ordinal)
-            ? mediaType.StartsWith(value[..^1], StringComparison.OrdinalIgnoreCase)
-            : mediaType.Equals(value, StringComparison.OrdinalIgnoreCase)))
+        if (mediaType.Length == 0 || AttachmentContentValidation.IsBlockedMimeType(mediaType) ||
+            !allowed.Any(value => value.EndsWith("/*", StringComparison.Ordinal)
+                ? mediaType.StartsWith(value[..^1], StringComparison.OrdinalIgnoreCase)
+                : mediaType.Equals(value, StringComparison.OrdinalIgnoreCase)))
         {
             throw AttachmentError(StatusCode.InvalidArgument, "The attachment content type is not allowed.");
+        }
+    }
+
+    private static void ValidateAttachmentContentPrefix(ReadOnlySpan<byte> prefix, string fileName, string contentType)
+    {
+        var result = AttachmentContentValidation.ValidatePrefix(prefix, fileName, contentType);
+        if (!result.IsValid)
+        {
+            throw AttachmentError(StatusCode.InvalidArgument, result.ErrorMessage ?? "The attachment content is invalid.");
         }
     }
 
@@ -172,6 +192,10 @@ internal sealed partial class HonuaFeatureService
             request.OffsetBytes < 0 || request.Sha256.Length != SHA256.HashSizeInBytes)
         {
             throw AttachmentError(StatusCode.InvalidArgument, "The upload chunk is invalid or exceeds its limit.");
+        }
+        if (request.OffsetBytes == 0)
+        {
+            ValidateAttachmentContentPrefix(request.Content.Span, session.Request.Filename, session.Request.ContentType);
         }
         try
         {

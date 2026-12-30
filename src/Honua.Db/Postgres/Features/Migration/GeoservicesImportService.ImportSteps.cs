@@ -73,6 +73,7 @@ internal sealed partial class GeoservicesImportService
         // whether imported rows had already been committed. The counters are outside the try so a
         // cancellation after commit can still report how many rows landed.
         var stage = ImportFailureStage.DiscoveringLayer;
+        var swapState = new ReplacementSwapState { ActiveTransaction = transaction };
         var featuresProcessed = 0;
         var failedFeatures = 0;
         var generatedObjectIds = 0;
@@ -134,11 +135,10 @@ internal sealed partial class GeoservicesImportService
                     stopwatch.Elapsed);
             }
 
-            // A replacement must never trade a complete prior target for a weaker one. It loads
-            // into a staging table and swaps it in just before commit, so the live target stays readable
-            // for the whole transfer and is locked only for the swap. The staging table is created inside the import
-            // transaction: a failure, a refused replacement, a cancellation or a crashed worker all remove
-            // it with the rollback, and the prior target is never touched.
+            // A replacement must never trade a complete prior target for a weaker one, and publishing must
+            // not wait for a remote download. It loads and checks rows in a staging table with no lock on the
+            // live target, commits staging, and then takes the publish advisory lock FIRST followed by the
+            // table swap in a short swap transaction (matching the repo-wide lock-order invariant).
             var replacingExistingTarget = request.OverwriteExisting && targetExists;
             var loadTable = replacingExistingTarget
                 ? BuildStagingTableName(request.TableName, jobId)
@@ -146,11 +146,7 @@ internal sealed partial class GeoservicesImportService
             var intendedPublication = IntendedPublicationOf(request, targetSchema);
             if (replacingExistingTarget)
             {
-                await AdmitReplacementAsync(transaction, intendedPublication, cancellationToken);
-                // Readers keep the prior rows during the transfer; writers wait for the swap rather than
-                // committing edits the swap would silently discard.
-                await ImportTableOwnership.AssertExistingOwnedAsync(connection, targetSchema, request.TableName, cancellationToken);
-                await FenceTargetWritesAsync(connection, targetSchema, request.TableName, cancellationToken);
+                await AdmitPreDownloadAsync(transaction, intendedPublication, cancellationToken);
             }
 
             var intendedLayer = new GeoservicesLayerPublicationService.IntendedLayer(request, targetSchema, layerInfo);
@@ -385,20 +381,23 @@ internal sealed partial class GeoservicesImportService
 
             await IndexAndAnalyzeAsync((connection, targetSchema, loadTable), layerInfo, cancellationToken);
 
+            IReadOnlyList<int> replacedLayerIds = [];
             if (replacingExistingTarget)
             {
                 var replacement = new GeoservicesLayerPublicationService.StagedLayer(intendedLayer, intendedPublication.Table, loadTable);
-                await ReplaceTargetAsync(transaction, (intendedPublication, replacement), cancellationToken);
+                replacedLayerIds = await CommitStagingAndSwapAsync((swapState, transaction), (intendedPublication, replacement), cancellationToken);
             }
 
             await PrepareImportCommitAsync(receiptContext with
             {
+                Transaction = swapState.ActiveTransaction!,
                 Features = featuresProcessed,
                 Failures = failedFeatures
             }, cancellationToken);
 
             stage = ImportFailureStage.Committing;
-            await transaction.CommitSafelyAsync(cancellationToken);
+            await swapState.ActiveTransaction!.CommitSafelyAsync(cancellationToken);
+            swapState.StagingTable = null;
             stage = ImportFailureStage.AfterCommit;
 
             PublishedLayerSummary? publishedLayer = null;
@@ -424,7 +423,13 @@ internal sealed partial class GeoservicesImportService
             else if (replacingExistingTarget)
             {
                 await _layerPublicationService.RefreshLayersOfReplacedTableAsync(
-                    new(_connectionProvider.GetConnectionString(), targetSchema, request.TableName));
+                    new(_connectionProvider.GetConnectionString(), targetSchema, request.TableName)
+                    {
+                        LayerIds = replacedLayerIds,
+                        ReplacedSourceObjectIds = objectIdMap,
+                        ImportedAttachmentStore = _attachmentStore as IImportedAttachmentStore,
+                        Warnings = warnings
+                    });
             }
 
             // Attachment accounting is kept on its own evidence (advertised / copied / failed /
@@ -634,6 +639,12 @@ internal sealed partial class GeoservicesImportService
         }
         catch (Exception ex) when (stage == ImportFailureStage.Committing && ex is not OutOfMemoryException)
         {
+            if (!IsDefiniteCommitRejection(ex))
+            {
+                // Commit outcome is unknown; avoid dropping a staging table the server may have already renamed.
+                swapState.StagingTable = null;
+            }
+
             // Release the connection/target lock before the worker resolves the receipt on a fresh connection.
             throw new GeoservicesImportCommitOutcomeUnknownException(ex);
         }
@@ -663,7 +674,7 @@ internal sealed partial class GeoservicesImportService
                 };
             }
 
-            await RollbackAfterFailureAsync(transaction, stage, request.TableName);
+            await RollbackAfterFailureAsync(swapState.ActiveTransaction, stage, request.TableName);
             Log.ImportCancelled(_logger, request.TableName);
             throw;
         }
@@ -672,7 +683,7 @@ internal sealed partial class GeoservicesImportService
             // Top-level import failure: roll back, log, and map to a sanitized failure result via
             // BuildImportFailureMessage rather than leaking the raw exception to the caller. The
             // rollback is guarded, so a failed cleanup can never replace the error being reported.
-            await RollbackAfterFailureAsync(transaction, stage, request.TableName);
+            await RollbackAfterFailureAsync(swapState.ActiveTransaction, stage, request.TableName);
             stopwatch.Stop();
             Log.ImportFailed(_logger, request.TableName, ex);
 
@@ -696,6 +707,8 @@ internal sealed partial class GeoservicesImportService
         }
         finally
         {
+            await ReleaseSwapResourcesAsync(swapState, (connection, targetSchema));
+
             // Every path out of the job ends the target lease, after its transaction has committed
             // or rolled back. A failure here only means the connection is gone, which releases it anyway.
             try
@@ -724,9 +737,9 @@ internal sealed partial class GeoservicesImportService
         AfterCommit
     }
 
-    private async Task RollbackAfterFailureAsync(NpgsqlTransaction transaction, ImportFailureStage stage, string tableName)
+    private async Task RollbackAfterFailureAsync(NpgsqlTransaction? transaction, ImportFailureStage stage, string tableName)
     {
-        if (stage == ImportFailureStage.AfterCommit)
+        if (transaction is null || stage == ImportFailureStage.AfterCommit)
         {
             return;
         }
@@ -783,10 +796,7 @@ internal sealed partial class GeoservicesImportService
         // A command-level ERROR acknowledges rejection. Session loss and PostgreSQL's
         // explicit unknown-completion states cannot establish the durable outcome.
         var databaseFailure = UnwrapDatabaseFailure(exception);
-        var commitRejected = databaseFailure is PostgresException postgresFailure
-            && postgresFailure.InvariantSeverity == "ERROR"
-            && !postgresFailure.SqlState.StartsWith("08", StringComparison.Ordinal)
-            && postgresFailure.SqlState != "40003";
+        var commitRejected = IsDefiniteCommitRejection(exception);
         var outcome = stage switch
         {
             ImportFailureStage.AfterCommit =>
@@ -803,6 +813,9 @@ internal sealed partial class GeoservicesImportService
         // chain rather than on the wrapper the cleanup path produced.
         return databaseFailure switch
         {
+            PostgresException postgres when postgres.SqlState == PostgresErrorCodes.LockNotAvailable =>
+                $"{ImportCompatibilityCodes.GeoServicesImportDatabaseError}: Another import or publish is currently using the target table while {step} "
+                + $"(SQLSTATE {postgres.SqlState}). Wait for the other operation to finish and retry. {outcome}",
             PostgresException postgres when IsGeometryRejection(postgres) =>
                 $"{ImportCompatibilityCodes.GeoServicesImportGeometryRejected}: The target database rejected a source geometry while {step} "
                 + $"(SQLSTATE {postgres.SqlState}). Check that the layer's advertised geometry type and Z/M flags match the source coordinates. {outcome}",
@@ -824,6 +837,12 @@ internal sealed partial class GeoservicesImportService
                 $"{ImportCompatibilityCodes.GeoServicesImportFailed}: Import from ArcGIS service failed while {step}. {outcome}"
         };
     }
+
+    private static bool IsDefiniteCommitRejection(Exception exception)
+        => UnwrapDatabaseFailure(exception) is PostgresException postgresFailure
+            && postgresFailure.InvariantSeverity == "ERROR"
+            && !postgresFailure.SqlState.StartsWith("08", StringComparison.Ordinal)
+            && postgresFailure.SqlState != "40003";
 
     internal static string DescribeFeatureInsertFailure(Exception exception)
         => UnwrapDatabaseFailure(exception) switch
