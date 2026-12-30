@@ -24,11 +24,13 @@ internal static class GeoServicesJsonFormatReader
 
     private readonly record struct GeometryParseContext(
         GeometryFactory Factory,
-        int SourceSrid,
         int MaxVertices,
         int MaxRings,
         bool? HasZ,
-        bool? HasM);
+        bool? HasM)
+    {
+        public required int SourceSrid { get; init; }
+    }
 
     internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
@@ -55,11 +57,13 @@ internal static class GeoServicesJsonFormatReader
         var factory = new GeometryFactory(new PrecisionModel(), TryReadWkid(root) ?? 4326);
         var context = new GeometryParseContext(
             factory,
-            options.SourceSrid ?? factory.SRID,
             resolved.MaxVertices,
             resolved.MaxRings,
             TryReadBool(root, "hasZ"),
-            TryReadBool(root, "hasM"));
+            TryReadBool(root, "hasM"))
+        {
+            SourceSrid = options.SourceSrid ?? factory.SRID
+        };
         var recordIndex = 0;
 
         foreach (var element in features.EnumerateArray())

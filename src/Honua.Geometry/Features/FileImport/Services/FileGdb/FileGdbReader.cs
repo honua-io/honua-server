@@ -438,6 +438,8 @@ internal static class FileGdbReader
         int RowCount,
         int Srid,
         int FileNumber,
-        string? SpatialReferenceWkt = null,
-        int? SourceSrid = null);
+        string? SpatialReferenceWkt = null)
+    {
+        public int? SourceSrid { get; init; }
+    }
 }
