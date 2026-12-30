@@ -224,7 +224,7 @@ internal sealed partial class ODataQueryHandler(
         {
             throw;
         }
-        catch (ArgumentException ex)
+        catch (ArgumentException ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {
             Log.InvalidLayersQuery(_logger, ex);
             var safeDetail = ExceptionMapper.Map(ex).Detail;
@@ -316,7 +316,7 @@ internal sealed partial class ODataQueryHandler(
         {
             throw;
         }
-        catch (ArgumentException ex)
+        catch (ArgumentException ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {
             Log.InvalidLayersQuery(_logger, ex);
             var safeDetail = ExceptionMapper.Map(ex).Detail;
@@ -375,7 +375,7 @@ internal sealed partial class ODataQueryHandler(
         {
             throw;
         }
-        catch (ArgumentException ex)
+        catch (ArgumentException ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {
             Log.InvalidLayersQuery(_logger, ex);
             var safeDetail = ExceptionMapper.Map(ex).Detail;

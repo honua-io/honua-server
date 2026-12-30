@@ -93,12 +93,12 @@ internal sealed partial class PostgresConfigurationDocuments
         where T : class
         => UndoCoreAsync(
             request,
-            (connection, payload, token) => ValidateRestoreAsync(connection, new UndoRestoreCheck<T>(validation, payload), token),
+            (connection, previous, token) => ValidateRestoreAsync(connection, new UndoRestoreCheck<T>(validation, request.Scope.Document, previous), token),
             cancellationToken);
 
     private Task<ConfigurationUndoResult> UndoCoreAsync(
         ConfigurationUndoRequest request,
-        Func<NpgsqlConnection, byte[]?, CancellationToken, Task<string?>>? validateRestoreAsync,
+        Func<NpgsqlConnection, StoredRevision?, CancellationToken, Task<string?>>? validateRestoreAsync,
         CancellationToken cancellationToken)
         => database.ExecuteAsync<ConfigurationUndoResult>(async (connection, _, token) =>
         {
@@ -110,16 +110,13 @@ internal sealed partial class PostgresConfigurationDocuments
                 return new ConfigurationUndoResult(refused);
             }
             if (validateRestoreAsync is not null
-                && await validateRestoreAsync(connection, pair.Previous?.Payload, token).ConfigureAwait(false) is { } rejection)
+                && await validateRestoreAsync(connection, pair.Previous, token).ConfigureAwait(false) is { } rejection)
             {
                 return new ConfigurationUndoResult(ConfigurationUndoOutcome.Rejected, Message: rejection);
             }
-            await using (var restore = CreateRestoreCommand(connection, request.Scope.Document, pair))
+            if (!await ExecuteRestoreAsync(connection, new(request.Scope.Document, pair), token).ConfigureAwait(false))
             {
-                if (await restore.ExecuteNonQueryAsync(token).ConfigureAwait(false) != 1)
-                {
-                    return new ConfigurationUndoResult(ConfigurationUndoOutcome.Superseded);
-                }
+                return new ConfigurationUndoResult(ConfigurationUndoOutcome.Superseded);
             }
             var restored = await MarkRestoredAsync(connection, request, token).ConfigureAwait(false);
             await transaction.CommitSafelyAsync(token).ConfigureAwait(false);
@@ -132,13 +129,13 @@ internal sealed partial class PostgresConfigurationDocuments
         CancellationToken token)
         where T : class
     {
-        if (check.Payload is null)
+        if (check.Previous?.Payload is not { } payload)
         {
             return null;
         }
 
         var collection = check.Validation.Collection;
-        var candidate = ReadDocument(collection, Protector(collection.Kind), new(string.Empty, 0, check.Payload)).Value;
+        var candidate = ReadDocument(collection, new(check.Document.Key, check.Previous.DocumentRevision, payload)).Value;
         var current = await ReadDocumentsInTransactionAsync(connection, collection, token).ConfigureAwait(false);
         return check.Validation.ValidateRestore(current, candidate);
     }
@@ -153,12 +150,11 @@ internal sealed partial class PostgresConfigurationDocuments
             $"SELECT key, revision, payload FROM {_documents} WHERE kind = @kind ORDER BY key", connection);
         command.Parameters.AddWithValue("kind", collection.Kind);
         await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
-        var protector = Protector(collection.Kind);
         var values = new List<T>();
         while (await reader.ReadAsync(token).ConfigureAwait(false))
         {
             var document = new ConfigurationDocument<byte[]>(reader.GetString(0), reader.GetInt64(1), reader.GetFieldValue<byte[]>(2));
-            values.Add(ReadDocument(collection, protector, document).Value);
+            values.Add(ReadDocument(collection, document).Value);
         }
 
         return values;
@@ -203,24 +199,95 @@ internal sealed partial class PostgresConfigurationDocuments
     }
 
     // The state before the newest change is the previous revision's payload; none (or a deletion) means the
-    // document did not exist, so the restore deletes it. A re-created document continues after its last revision
-    // number, so a writer still holding a revision from before the deletion cannot overwrite it.
-    private NpgsqlCommand CreateRestoreCommand(NpgsqlConnection connection, ConfigurationDocumentKey document, UndoPair pair)
+    // document did not exist, so the restore deletes it. Re-encrypting the restored plaintext binds it to the
+    // new monotonic revision number so old revisions cannot be replayed against a newer row.
+    private async Task<bool> ExecuteRestoreAsync(
+        NpgsqlConnection connection,
+        UndoRestoreTarget target,
+        CancellationToken token)
     {
-        var payload = pair.Previous?.Payload;
-        var recreate = payload is not null && pair.Latest!.Change == "deleted";
-        var statement = payload is null
-            ? $"DELETE FROM {_documents} WHERE kind = @kind AND key = @key"
-            : recreate
-                ? $"INSERT INTO {_documents} (kind, key, payload, revision) VALUES (@kind, @key, @payload, @revision) ON CONFLICT DO NOTHING"
-                : $"UPDATE {_documents} SET payload = @payload, revision = revision + 1 WHERE kind = @kind AND key = @key";
-        var command = new NpgsqlCommand(statement, connection);
-        AddDocumentParameters(command, document);
-        if (recreate)
+        var (document, pair) = target;
+        if (pair.Previous?.Payload is not { } previousPayload)
         {
-            command.Parameters.AddWithValue("revision", pair.Previous!.DocumentRevision + 1);
+            await using var deleteCommand = new NpgsqlCommand(
+                $"DELETE FROM {_documents} WHERE kind = @kind AND key = @key", connection);
+            AddDocumentParameters(deleteCommand, document);
+            return await deleteCommand.ExecuteNonQueryAsync(token).ConfigureAwait(false) == 1;
         }
-        if (payload is not null) { command.Parameters.AddWithValue("payload", NpgsqlDbType.Bytea, payload); }
+
+        var recreate = pair.Latest!.Change == "deleted";
+        var baseRevision = recreate
+            ? pair.Previous.DocumentRevision
+            : await ReadCurrentRevisionAsync(connection, document, token).ConfigureAwait(false);
+        if (!recreate && baseRevision == 0)
+        {
+            return false;
+        }
+
+        var plaintext = UnprotectPayload(
+            new ProtectedDocumentSlot(document.Kind, document.Key, pair.Previous.DocumentRevision),
+            previousPayload);
+        var targetRevision = await ResolveNextRevisionAsync(
+            connection, new(document.Kind, document.Key, baseRevision), token).ConfigureAwait(false);
+        var restoredPayload = Protector(document.Kind, document.Key, targetRevision).Protect(plaintext);
+        var write = new RestoredDocumentWrite(document, targetRevision, restoredPayload);
+        await using var command = recreate
+            ? CreateRecreateRestoreCommand(connection, write)
+            : CreateUpdateRestoreCommand(connection, write);
+        return await CommitRestoredDocumentAsync(command, targetRevision, token).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> CommitRestoredDocumentAsync(
+        NpgsqlCommand command,
+        long targetRevision,
+        CancellationToken token)
+    {
+        var committed = await command.ExecuteScalarAsync(token).ConfigureAwait(false);
+        if (committed is not long committedRevision)
+        {
+            return false;
+        }
+
+        if (committedRevision != targetRevision)
+        {
+            throw new InvalidOperationException("Restored configuration revision diverged from protected revision.");
+        }
+
+        return true;
+    }
+
+    private async Task<long> ReadCurrentRevisionAsync(
+        NpgsqlConnection connection,
+        ConfigurationDocumentKey document,
+        CancellationToken token)
+    {
+        await using var command = new NpgsqlCommand(
+            $"SELECT revision FROM {_documents} WHERE kind = @kind AND key = @key", connection);
+        AddDocumentParameters(command, document);
+        return await command.ExecuteScalarAsync(token).ConfigureAwait(false) is long current ? current : 0L;
+    }
+
+    private NpgsqlCommand CreateRecreateRestoreCommand(NpgsqlConnection connection, RestoredDocumentWrite write)
+        => CreateRestoreCommand(
+            connection,
+            $"INSERT INTO {_documents} (kind, key, payload, revision) VALUES (@kind, @key, @payload, @revision) ON CONFLICT DO NOTHING RETURNING revision",
+            write);
+
+    private NpgsqlCommand CreateUpdateRestoreCommand(NpgsqlConnection connection, RestoredDocumentWrite write)
+        => CreateRestoreCommand(
+            connection,
+            $"UPDATE {_documents} SET payload = @payload, revision = @revision WHERE kind = @kind AND key = @key RETURNING revision",
+            write);
+
+    private static NpgsqlCommand CreateRestoreCommand(
+        NpgsqlConnection connection,
+        string statement,
+        RestoredDocumentWrite write)
+    {
+        var command = new NpgsqlCommand(statement, connection);
+        AddDocumentParameters(command, write.Document);
+        command.Parameters.AddWithValue("revision", write.Revision);
+        command.Parameters.AddWithValue("payload", NpgsqlDbType.Bytea, write.Payload);
         return command;
     }
 
@@ -272,6 +339,13 @@ internal sealed partial class PostgresConfigurationDocuments
 
     private sealed record UndoPair(StoredRevision? Latest, StoredRevision? Previous);
 
-    private readonly record struct UndoRestoreCheck<T>(ConfigurationUndoValidation<T> Validation, byte[]? Payload)
+    private readonly record struct UndoRestoreTarget(ConfigurationDocumentKey Document, UndoPair Pair);
+
+    private readonly record struct RestoredDocumentWrite(ConfigurationDocumentKey Document, long Revision, byte[] Payload);
+
+    private readonly record struct UndoRestoreCheck<T>(
+        ConfigurationUndoValidation<T> Validation,
+        ConfigurationDocumentKey Document,
+        StoredRevision? Previous)
         where T : class;
 }
