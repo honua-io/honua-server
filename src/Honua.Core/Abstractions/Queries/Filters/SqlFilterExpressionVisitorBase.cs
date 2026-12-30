@@ -144,18 +144,10 @@ public abstract class SqlFilterExpressionVisitorBase
         BinaryOperator.Like or BinaryOperator.NotLike or
         BinaryOperator.In or BinaryOperator.NotIn;
 
-    protected static string WrapComparisonOperand(FilterExpression expression, string sql) => expression switch
+    protected static string WrapPredicateOperand(FilterExpression expression, string sql) => expression switch
     {
         BinaryExpression { Operator: var op } when IsComparisonOperator(op) => $"({sql})",
         UnaryExpression { Operator: UnaryOperator.IsNull or UnaryOperator.IsNotNull or UnaryOperator.Not } => $"({sql})",
-        SpatialDistancePredicate or TemporalPredicate or ArrayPredicate => $"({sql})",
-        _ => sql
-    };
-
-    protected static string WrapNullTestOperand(FilterExpression expression, string sql) => expression switch
-    {
-        UnaryExpression { Operator: UnaryOperator.Not } => $"({sql})",
-        BinaryExpression { Operator: var op } when IsComparisonOperator(op) => $"({sql})",
         SpatialDistancePredicate or TemporalPredicate or ArrayPredicate => $"({sql})",
         _ => sql
     };

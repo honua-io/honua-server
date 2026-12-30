@@ -57,7 +57,7 @@ internal sealed class DatabricksSqlFilterTranslator : SqlFilterExpressionVisitor
             or BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply
             or BinaryOperator.Divide or BinaryOperator.Modulo
             ? $"({left} {op} {right})"
-            : $"{WrapComparisonOperand(binary.Left, left)} {op} {WrapComparisonOperand(binary.Right, right)}";
+            : $"{WrapPredicateOperand(binary.Left, left)} {op} {WrapPredicateOperand(binary.Right, right)}";
     }
 
     protected override string TranslateUnary(UnaryExpression unary, FilterTranslationContext context)
@@ -67,8 +67,8 @@ internal sealed class DatabricksSqlFilterTranslator : SqlFilterExpressionVisitor
         return unary.Operator switch
         {
             UnaryOperator.Not => $"NOT ({operand})",
-            UnaryOperator.IsNull => $"{WrapNullTestOperand(unary.Operand, operand)} IS NULL",
-            UnaryOperator.IsNotNull => $"{WrapNullTestOperand(unary.Operand, operand)} IS NOT NULL",
+            UnaryOperator.IsNull => $"{WrapPredicateOperand(unary.Operand, operand)} IS NULL",
+            UnaryOperator.IsNotNull => $"{WrapPredicateOperand(unary.Operand, operand)} IS NOT NULL",
             UnaryOperator.Negate => $"-({operand})",
             _ => throw new NotSupportedException(
                 $"Unary operator '{unary.Operator}' is not supported by the Databricks provider."),

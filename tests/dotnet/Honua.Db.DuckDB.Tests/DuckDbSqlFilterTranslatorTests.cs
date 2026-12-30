@@ -182,6 +182,8 @@ public sealed class DuckDbSqlFilterTranslatorTests
 
         Assert.Equal("(\"name\" = $1) = $2", translator.Translate(new BinaryExpression(inner, BinaryOperator.Equal, flag), resource).Sql);
         Assert.Equal("$1 = (\"name\" = $2)", translator.Translate(new BinaryExpression(flag, BinaryOperator.Equal, inner), resource).Sql);
+        Assert.Equal("(\"name\" IS NULL) IS NULL", translator.Translate(new UnaryExpression(UnaryOperator.IsNull, new UnaryExpression(UnaryOperator.IsNull, new PropertyReference("name"))), resource).Sql);
+        Assert.Equal("(\"name\" = $1) IS NOT NULL", translator.Translate(new UnaryExpression(UnaryOperator.IsNotNull, inner), resource).Sql);
     }
 
     private static MetadataV2Object CreateResource()

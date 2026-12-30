@@ -1576,6 +1576,8 @@ public class PostgresSqlFilterTranslatorTests
             BinaryOperator.Equal,
             trueLit);
         var isNullNot = new UnaryExpression(UnaryOperator.IsNull, new UnaryExpression(UnaryOperator.Not, new PropertyReference("active")));
+        var isNotNullNot = new UnaryExpression(UnaryOperator.IsNotNull, new UnaryExpression(UnaryOperator.Not, new PropertyReference("active")));
+        var isNullIsNull = new UnaryExpression(UnaryOperator.IsNull, new UnaryExpression(UnaryOperator.IsNull, new PropertyReference("name")));
 
         _translator.Translate(beyond, _resource).Sql.Should().StartWith("(ST_Distance(").And.EndWith(" > @p2) = @p3");
         _translator.Translate(isNullEq, _resource).Sql.Should().Be("(\"name\" IS NULL) = @p0");
@@ -1584,5 +1586,7 @@ public class PostgresSqlFilterTranslatorTests
         _translator.Translate(temporalEq, _resource).Sql.Should().Be("(\"timestamp\" > @p0) = @p1");
         _translator.Translate(arrayEq, _resource).Sql.Should().Be("(\"tags\"::jsonb @> @p0::jsonb) = @p1");
         _translator.Translate(isNullNot, _resource).Sql.Should().Be("(NOT (\"active\")) IS NULL");
+        _translator.Translate(isNotNullNot, _resource).Sql.Should().Be("(NOT (\"active\")) IS NOT NULL");
+        _translator.Translate(isNullIsNull, _resource).Sql.Should().Be("(\"name\" IS NULL) IS NULL");
     }
 }
