@@ -14,7 +14,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 public sealed partial class Wfs20EndpointsTests
 {
     [IntegrationTest]
-    [Operation(Operations.Edit)]
+    [Operation(Operations.Create)]
     [Endpoint("POST /wfs")]
     [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
     public async Task Wfs_Transaction_Insert_Iso88591XmlDeclaration_PreservesLatin1Characters()
