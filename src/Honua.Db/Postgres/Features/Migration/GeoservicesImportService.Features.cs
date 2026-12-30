@@ -324,11 +324,9 @@ internal sealed partial class GeoservicesImportService
             return (true, false, false);
         }
 
-        var higherDimension = !shape.Layer.HasZ && HasHigherDimensionCoordinates(feature.Geometry.Value);
-        var ewkb = ConvertGsrGeometryToEwkb(
-            feature.Geometry.Value,
-            new GeometryDimensions { HasZ = shape.Layer.HasZ, HasM = shape.Layer.HasM },
-            shape.TargetSrid);
+        var dimensions = new GeometryDimensions { HasZ = shape.Layer.HasZ, HasM = shape.Layer.HasM };
+        var higherDimension = HasDroppedHigherDimensionCoordinates(feature.Geometry.Value, dimensions);
+        var ewkb = ConvertGsrGeometryToEwkb(feature.Geometry.Value, dimensions, shape.TargetSrid);
         if (ewkb is null)
         {
             Log.GeometryConversionFailed(_logger, shape.TableName);

@@ -48,6 +48,11 @@ internal sealed partial class GeoservicesImportService
     {
         try
         {
+            if (IsEmptyPointGeometry(geometry))
+            {
+                return null;
+            }
+
             var factory = new GeometryFactory(new PrecisionModel(), srid);
             return ReadShape(geometry, factory, dimensions);
         }
@@ -64,11 +69,31 @@ internal sealed partial class GeoservicesImportService
     }
 
     internal static bool IsEmptyPointGeometry(JsonElement geometry)
-        => geometry.ValueKind == JsonValueKind.Object
-           && geometry.TryGetProperty("x", out var x)
-           && geometry.TryGetProperty("y", out var y)
-           && TryReadNaNOrNull(x)
-           && TryReadNaNOrNull(y);
+    {
+        if (geometry.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var hasX = geometry.TryGetProperty("x", out var x);
+        var hasY = geometry.TryGetProperty("y", out var y);
+        if (!hasX && !hasY)
+        {
+            return false;
+        }
+
+        if (hasX && TryReadNaNOrNull(x))
+        {
+            return !hasY || TryReadNaNOrNull(y) || IsFiniteNumber(y);
+        }
+
+        return hasY && TryReadNaNOrNull(y) && (!hasX || IsFiniteNumber(x));
+    }
+
+    private static bool IsFiniteNumber(JsonElement element)
+        => element.ValueKind == JsonValueKind.Number
+           && element.TryGetDouble(out var value)
+           && double.IsFinite(value);
 
     private static NtsGeometry? ReadShape(
         JsonElement geometry,
@@ -77,9 +102,7 @@ internal sealed partial class GeoservicesImportService
     {
         if (geometry.TryGetProperty("x", out _) && geometry.TryGetProperty("y", out _))
         {
-            return IsEmptyPointGeometry(geometry)
-                ? null
-                : factory.CreatePoint(BuildPointCoordinate(geometry, dimensions));
+            return factory.CreatePoint(BuildPointCoordinate(geometry, dimensions));
         }
 
         var hasRings = geometry.TryGetProperty("rings", out var rings);

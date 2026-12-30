@@ -424,6 +424,41 @@ public sealed class GeoservicesImportServiceSqlTests
     }
 
     [Fact]
+    public void SetFeatureParameters_MEnabledPolylineWithMVertices_DoesNotFlagHigherDimension()
+    {
+        var logger = CreateEnabledServiceLogger();
+        var layer = Build2DPointLayer(10, "MeasuredLines") with
+        {
+            GeometryType = "esriGeometryPolyline",
+            HasZ = false,
+            HasM = true
+        };
+        using var geomDoc = JsonDocument.Parse("""{"hasM": true, "paths": [[[-157.1, 21.3, 100.0], [-157.2, 21.4, 200.0]]]}""");
+
+        var outcome = InvokeSetFeatureParameters(logger, layer, new GeoServicesSourceFeature { Geometry = geomDoc.RootElement });
+
+        outcome.GeometryAbsent.Should().BeFalse();
+        outcome.GeometryUnconverted.Should().BeFalse();
+        outcome.HigherDimension.Should().BeFalse();
+        outcome.GeomParam.Should().BeOfType<byte[]>();
+    }
+
+    [Fact]
+    public void SetFeatureParameters_ZOnlyLayerWithMOrdinate_FlagsHigherDimension()
+    {
+        var logger = CreateEnabledServiceLogger();
+        var layer = BuildZPointLayer(10, "ElevationPointsZOnly");
+        using var geomDoc = JsonDocument.Parse("""{"x": -157.1, "y": 21.3, "z": 12.5, "m": 4.0}""");
+
+        var outcome = InvokeSetFeatureParameters(logger, layer, new GeoServicesSourceFeature { Geometry = geomDoc.RootElement });
+
+        outcome.GeometryAbsent.Should().BeFalse();
+        outcome.GeometryUnconverted.Should().BeFalse();
+        outcome.HigherDimension.Should().BeTrue();
+        outcome.GeomParam.Should().BeOfType<byte[]>();
+    }
+
+    [Fact]
     public void FeatureInsertFailed_LogAndInsertResult_SurfaceObjectIdTableAndException()
     {
         var logType = typeof(GeoservicesImportService).GetNestedType("Log", BindingFlags.NonPublic)!;
@@ -457,6 +492,10 @@ public sealed class GeoservicesImportServiceSqlTests
     [Theory]
     [InlineData("""{"x":"NaN","y":"NaN"}""")]
     [InlineData("""{"x":null,"y":null}""")]
+    [InlineData("""{"x":null}""")]
+    [InlineData("""{"x":"NaN"}""")]
+    [InlineData("""{"x":"NaN","y":10}""")]
+    [InlineData("""{"x":10,"y":null}""")]
     public void SetFeatureParameters_2DEmptyPointPayload_TreatsGeometryAsAbsentWithoutConversionLoss(string geometryJson)
     {
         var logger = CreateEnabledServiceLogger();
@@ -492,7 +531,8 @@ public sealed class GeoservicesImportServiceSqlTests
 
     [Theory]
     [InlineData("""{}""")]
-    [InlineData("""{"x":"NaN","y":10}""")]
+    [InlineData("""{"x":"abc","y":10}""")]
+    [InlineData("""{"x":"NaN","y":"abc"}""")]
     public void SetFeatureParameters_MalformedGeometryPayload_StillRecordsGeometryUnconverted(string geometryJson)
     {
         var logger = CreateEnabledServiceLogger();

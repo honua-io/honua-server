@@ -13,8 +13,8 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 public sealed partial class GeoservicesImportServiceAttachmentImportTests
 {
     [Theory]
-    [InlineData("legacy", 7850)]
-    [InlineData("reconcile", 7851)]
+    [InlineData("legacy", 78219)]
+    [InlineData("reconcile", 78220)]
     public async Task ImportLayerAsync_WhenLocalAttachmentStoreFails_LogsLocalEventsInsteadOfRemoteBatchEvent(
         string phase,
         int expectedEventId)
@@ -107,17 +107,17 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
             var result = await service.ImportLayerAsync(CreateTableOnlyRequest(schemaName, "short_names_tbl"));
 
             result.FeatureCount.Should().Be(1);
-            result.FailedFeatures.Should().Be(2);
+            result.FailedFeatures.Should().Be(6);
             result.Warnings.Should().Contain(w =>
                 w.Contains("failed to insert", StringComparison.Ordinal)
-                && w.Contains("101", StringComparison.Ordinal)
-                && w.Contains("102", StringComparison.Ordinal));
+                && w.Contains("101, 102, 103, 104, 105, ...", StringComparison.Ordinal)
+                && !w.Contains("106", StringComparison.Ordinal));
 
             var rowLogs = ReadImportLogCalls(logger).Where(args => ((EventId)args[1]!).Id == 7828).ToArray();
-            rowLogs.Should().HaveCount(2);
+            rowLogs.Should().HaveCount(6);
             rowLogs.Should().OnlyContain(args => args[3] is Exception && args[2]!.ToString()!.Contains("short_names_tbl", StringComparison.Ordinal));
             rowLogs.Should().Contain(args => args[2]!.ToString()!.Contains("101", StringComparison.Ordinal));
-            rowLogs.Should().Contain(args => args[2]!.ToString()!.Contains("102", StringComparison.Ordinal));
+            rowLogs.Should().Contain(args => args[2]!.ToString()!.Contains("106", StringComparison.Ordinal));
         }
         finally
         {
@@ -140,7 +140,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
 
             result.Success.Should().BeTrue();
             result.NeedsReview.Should().BeFalse();
-            result.FeatureCount.Should().Be(3);
+            result.FeatureCount.Should().Be(6);
             result.FidelityDifferences.Should().NotContain(d => d.Code == MigrationFidelityDifferenceCodes.GeometryUnconverted);
             ReadImportLogCalls(logger).Should().NotContain(args => ((EventId)args[1]!).Id == 7830);
         }
@@ -200,7 +200,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
     private static AttachmentFeatureServerHandler CreateShortCodeHandler() => new()
     {
         HasAttachments = false,
-        FeatureCount = 3,
+        FeatureCount = 7,
         LayerInfoJson = """
             {"id":0,"name":"ShortNames","geometryType":"esriGeometryPoint","maxRecordCount":10,"hasAttachments":false,
              "fields":[{"name":"OBJECTID","type":"esriFieldTypeOID","nullable":false},
@@ -210,7 +210,11 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
             {"features":[
               {"attributes":{"OBJECTID":101,"Code":"too-long-1"},"geometry":{"x":-157.1,"y":21.3}},
               {"attributes":{"OBJECTID":102,"Code":"too-long-2"},"geometry":{"x":-157.2,"y":21.4}},
-              {"attributes":{"OBJECTID":103,"Code":"ok"},"geometry":{"x":-157.3,"y":21.5}}
+              {"attributes":{"OBJECTID":103,"Code":"too-long-3"},"geometry":{"x":-157.3,"y":21.5}},
+              {"attributes":{"OBJECTID":104,"Code":"too-long-4"},"geometry":{"x":-157.4,"y":21.6}},
+              {"attributes":{"OBJECTID":105,"Code":"too-long-5"},"geometry":{"x":-157.5,"y":21.7}},
+              {"attributes":{"OBJECTID":106,"Code":"too-long-6"},"geometry":{"x":-157.6,"y":21.8}},
+              {"attributes":{"OBJECTID":107,"Code":"ok"},"geometry":{"x":-157.7,"y":21.9}}
             ],"exceededTransferLimit":false,"spatialReference":{"wkid":4326}}
             """
     };
@@ -218,12 +222,15 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
     private static AttachmentFeatureServerHandler CreateEmptyPointHandler() => new()
     {
         HasAttachments = false,
-        FeatureCount = 3,
+        FeatureCount = 6,
         FeaturesJson = """
             {"features":[
               {"attributes":{"OBJECTID":1,"Name":"Valid"},"geometry":{"x":-157.1,"y":21.3}},
               {"attributes":{"OBJECTID":2,"Name":"NaNPoint"},"geometry":{"x":"NaN","y":"NaN"}},
-              {"attributes":{"OBJECTID":3,"Name":"NullPoint"},"geometry":{"x":null,"y":null}}
+              {"attributes":{"OBJECTID":3,"Name":"NullPoint"},"geometry":{"x":null,"y":null}},
+              {"attributes":{"OBJECTID":4,"Name":"NullXOnly"},"geometry":{"x":null}},
+              {"attributes":{"OBJECTID":5,"Name":"NaNXOnly"},"geometry":{"x":"NaN"}},
+              {"attributes":{"OBJECTID":6,"Name":"HalfEmpty"},"geometry":{"x":"NaN","y":21.3}}
             ],"exceededTransferLimit":false,"spatialReference":{"wkid":4326}}
             """
     };
