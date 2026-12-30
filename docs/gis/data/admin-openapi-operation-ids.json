@@ -183,6 +183,12 @@
       "path": "/scenes/jobs/{jobId}"
     },
     {
+      "operationId": "cancelStagedRasterImportJob",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/import/raster/jobs/{jobId}/cancel"
+    },
+    {
       "operationId": "cancelTileOperationJob",
       "catalogOperationId": null,
       "method": "POST",
@@ -1587,6 +1593,12 @@
       "path": "/share/traffic"
     },
     {
+      "operationId": "getStagedRasterImportJob",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/import/raster/jobs/{jobId}"
+    },
+    {
       "operationId": "getTelemetryStatus",
       "catalogOperationId": null,
       "method": "GET",
@@ -2653,6 +2665,12 @@
       "catalogOperationId": null,
       "method": "POST",
       "path": "/network-datasets/{id}/generations/{generation}/rebuild"
+    },
+    {
+      "operationId": "submitStagedRasterImport",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/import/raster/staged"
     },
     {
       "operationId": "suggestLayerStyle",

@@ -1147,28 +1147,38 @@ internal sealed partial class AwsBatchComputeBackend(
             && RuntimeProfiles.UsesBrokeredLane(job.Spec.RuntimeProfile)
             && state.ExitCode is HarnessToolFailedExitCode or HarnessSetupFailedExitCode;
 
-    private static string BuildObservationMessage(AwsBatchJobState state)
+    internal static string BuildObservationMessage(AwsBatchJobState state)
     {
         var baseMessage = $"AWS Batch job '{state.JobId}' status={state.Status ?? "UNKNOWN"}";
         var hasStatusReason = !string.IsNullOrWhiteSpace(state.StatusReason);
         var hasContainerReason = !string.IsNullOrWhiteSpace(state.ContainerReason)
             && (!hasStatusReason || !string.Equals(state.ContainerReason, state.StatusReason, StringComparison.Ordinal));
-        if (hasStatusReason && hasContainerReason)
+        var message = (hasStatusReason, hasContainerReason) switch
         {
-            return $"{baseMessage}: {state.StatusReason} (container: {state.ContainerReason})";
+            (true, true) => $"{baseMessage}: {state.StatusReason} (container: {state.ContainerReason})",
+            (true, false) => $"{baseMessage}: {state.StatusReason}",
+            (false, true) => $"{baseMessage} (container: {state.ContainerReason})",
+            _ => baseMessage,
+        };
+        return string.Equals(state.Status, "FAILED", StringComparison.OrdinalIgnoreCase)
+            ? AppendFailureDetails(message, state)
+            : message;
+    }
+
+    private static string AppendFailureDetails(string message, AwsBatchJobState state)
+    {
+        var details = new List<string>(2);
+        if (state.ExitCode is { } exitCode)
+        {
+            details.Add(string.Create(CultureInfo.InvariantCulture, $"exitCode={exitCode}"));
         }
 
-        if (hasStatusReason)
+        if (!string.IsNullOrWhiteSpace(state.LogStreamName))
         {
-            return $"{baseMessage}: {state.StatusReason}";
+            details.Add($"logStream={state.LogStreamName}");
         }
 
-        if (hasContainerReason)
-        {
-            return $"{baseMessage} (container: {state.ContainerReason})";
-        }
-
-        return baseMessage;
+        return details.Count == 0 ? message : $"{message} [{string.Join(", ", details)}]";
     }
 
     private static string GetRequiredParameter(IReadOnlyDictionary<string, string> parameters, string key)
