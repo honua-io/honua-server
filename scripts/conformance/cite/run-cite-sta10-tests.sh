@@ -19,6 +19,7 @@ RESULTS_DIR="${HONUA_CITE_STA10_RESULTS_DIR:-$PROJECT_ROOT/cite-sta10-results}"
 SERVER_IMAGE="${HONUA_CITE_SERVER_IMAGE:-honua-server:latest}"
 SERVER_PORT="${HONUA_CITE_STA10_SERVER_PORT:-8102}"
 TEAMENGINE_PORT="${HONUA_CITE_STA10_TEAMENGINE_PORT:-8099}"
+CITE_TIMEOUT="${CITE_TIMEOUT:-1800}"
 STA_ROOT_URL="http://127.0.0.1:${SERVER_PORT}/sta/v1.1"
 COMPOSE_PROJECT="honua-sta10-$(printf '%s' "$PROJECT_ROOT" | sha256sum | cut -c1-12)"
 
@@ -135,8 +136,20 @@ run_ets_and_extract() {
     local attempt=1
     while true; do
         compose_cmd rm -f -s cite-runner >/dev/null 2>&1 || true
-        if compose_cmd --profile test up --force-recreate --exit-code-from cite-runner cite-runner; then
+        local runner_rc=0
+        if HONUA_CITE_SERVER_IMAGE="$SERVER_IMAGE" \
+            HONUA_CITE_STA10_LEVEL="$STA10_LEVEL" \
+            HONUA_CITE_STA10_PROFILE="$PROFILE" \
+            timeout "$CITE_TIMEOUT" docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE" \
+            --profile test up --force-recreate --exit-code-from cite-runner cite-runner; then
             break
+        else
+            runner_rc=$?
+        fi
+        if [[ $runner_rc -eq 124 ]]; then
+            echo "[cite-sta10] ERROR: CITE runner timed out after ${CITE_TIMEOUT}s" >&2
+            compose_cmd stop cite-runner >/dev/null 2>&1 || true
+            exit 124
         fi
         (( attempt >= 2 )) && die "CITE runner failed after $attempt attempt(s)"
         log "CITE runner attempt $attempt failed; retrying once..."

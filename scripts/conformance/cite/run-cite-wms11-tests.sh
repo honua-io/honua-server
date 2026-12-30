@@ -15,7 +15,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../ci/lib/isolate-test-compose.sh"
 honua_isolate_test_compose "$CITE_COMPOSE_FILE"
 CITE_RESULTS_DIR="cite-wms11-results"
 CITE_RESULTS_CONTAINER_DIR="/root/te_base/users/cite/logs"
-CITE_TIMEOUT=1800
+CITE_TIMEOUT="${CITE_TIMEOUT:-1800}"
 HONUA_HEALTHCHECK_TIMEOUT=300
 POSTGRES_HEALTHCHECK_TIMEOUT=120
 EXPECTED_TOTAL_TESTS=0
@@ -314,7 +314,7 @@ WMS_RECOMMENDED="$WMS_RECOMMENDED" \
 WMS_GETFEATUREINFO="$WMS_GETFEATUREINFO" \
 WMS_FEESCONSTRAINTS="$WMS_FEESCONSTRAINTS" \
 WMS_BBOXCONSTRAINTS="$WMS_BBOXCONSTRAINTS" \
-    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner || runner_exit=$?
+    timeout "$CITE_TIMEOUT" $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner || runner_exit=$?
 
 # The TeamEngine container can return a non-zero process status after writing
 # complete result artifacts. The normalized result files below are the
@@ -322,32 +322,13 @@ WMS_BBOXCONSTRAINTS="$WMS_BBOXCONSTRAINTS" \
 # success only after parsing those artifacts.
 runner_exit=${runner_exit:-0}
 runner_timed_out=false
-if [[ $runner_exit -ne 0 ]]; then
+if [[ $runner_exit -eq 124 ]]; then
+    echo -e "${RED}CITE tests timed out after ${CITE_TIMEOUT} seconds${NC}"
+    runner_timed_out=true
+    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" stop cite-runner >/dev/null 2>&1 || true
+elif [[ $runner_exit -ne 0 ]]; then
     echo -e "${YELLOW}CITE runner exited with status ${runner_exit}; validating extracted results before failing.${NC}"
 fi
-
-echo -e "${YELLOW}Waiting for CITE tests to complete...${NC}"
-start_time=$(date +%s)
-while true; do
-    current_time=$(date +%s)
-    elapsed=$((current_time - start_time))
-
-    if [[ $elapsed -gt $CITE_TIMEOUT ]]; then
-        echo -e "${RED}CITE tests timed out after ${CITE_TIMEOUT} seconds${NC}"
-        runner_timed_out=true
-        break
-    fi
-
-    if ! $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" ps cite-runner | grep -q "Up"; then
-        break
-    fi
-
-    if [[ $((elapsed % 30)) -eq 0 ]]; then
-        echo "CITE tests running... (${elapsed}s elapsed)"
-    fi
-
-    sleep 5
-done
 
 echo -e "${YELLOW}Extracting CITE test results...${NC}"
 CITE_RUNNER_CONTAINER=$($COMPOSE_CMD -f "$CITE_COMPOSE_FILE" ps -aq cite-runner 2>/dev/null | tail -n 1 || echo "")
