@@ -71,7 +71,7 @@ public sealed class NonPostgreSqlPrimaryProductionBootTests
             run.Exited.Should().BeTrue("the host must refuse instead of serving; output tail:{0}{1}", Environment.NewLine, run.Tail);
             run.ExitCode.Should().Be(StartupRefusal.ExitCode, "output tail:{0}{1}", Environment.NewLine, run.Tail);
             run.Output.Should().Contain(expected);
-            run.Output.Should().NotContain("Unhandled exception");
+            RefusedBootRun.AssertNoUnhandledError(run.Output);
             run.Output.Should().NotContain("NpgsqlDataSource");
         }
         finally
