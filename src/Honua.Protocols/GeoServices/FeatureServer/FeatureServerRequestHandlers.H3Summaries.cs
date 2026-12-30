@@ -636,7 +636,7 @@ internal static partial class FeatureServerEndpoints
         double maxValue,
         int bins)
     {
-        if (minValue == maxValue)
+        if (minValue.CompareTo(maxValue) == 0)
         {
             return [CreateSingleValueHistogramBin(minValue)];
         }
@@ -901,7 +901,7 @@ internal static partial class FeatureServerEndpoints
                 {
                     HistogramMin = histogramBuckets[0].Min,
                     HistogramMax = histogramBuckets[^1].Max,
-                    HistogramBins = histogramBuckets.Length == 1 && histogramBuckets[0].Min == histogramBuckets[0].Max
+                    HistogramBins = histogramBuckets.Length == 1 && histogramBuckets[0].Min.CompareTo(histogramBuckets[0].Max) == 0
                         ? 1
                         : summary.HistogramBins
                 });
@@ -947,7 +947,7 @@ internal static partial class FeatureServerEndpoints
             {
                 HistogramMin = min,
                 HistogramMax = max,
-                HistogramBins = min == max ? 1 : summary.HistogramBins
+                HistogramBins = min.GetValueOrDefault().CompareTo(max.GetValueOrDefault()) == 0 ? 1 : summary.HistogramBins
             });
         }
 

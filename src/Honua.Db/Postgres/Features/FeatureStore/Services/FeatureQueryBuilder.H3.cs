@@ -466,7 +466,7 @@ internal sealed partial class FeatureQueryBuilder
             throw new ArgumentException("Histogram summaries require finite min/max bounds and a positive bin count.", nameof(summary));
         }
 
-        if (min.Value == max.Value)
+        if (min.Value.CompareTo(max.Value) == 0)
         {
             return (min.Value, max.Value, 1, 0d);
         }
