@@ -131,25 +131,8 @@ def _stage_fixtures(workdir: Path) -> None:
         cfg_file.write_text("<values><parsers:profile>default</parsers:profile></values>\n", encoding="utf-8")
 
 
-def _stage_stubs(bin_dir: Path, source_dir: Path, scenario: RunScenario) -> None:
+def _write_docker_stub(bin_dir: Path, source_dir: Path, scenario: RunScenario) -> None:
     hang_cmd = f"/bin/sleep {scenario.hang_seconds}; " if scenario.hang_seconds > 0 else ""
-    _write_exec(
-        bin_dir / "docker-compose",
-        textwrap.dedent(
-            f"""\
-            #!/bin/bash
-            args=" $* "
-            if [[ "$args" == *" ps postgres "* || "$args" == *" ps honua-server "* || "$args" == *" ps cite-teamengine "* || "$args" == *" ps cite-engine "* ]]; then
-                echo "healthy"; exit 0
-            fi
-            if [[ "$args" == *" ps cite-runner "* ]]; then echo "Exited"; exit 0; fi
-            if [[ "$args" == *" ps -q postgres "* ]]; then echo "pg-container-id"; exit 0; fi
-            if [[ "$args" == *" ps -aq cite-runner "* ]]; then echo "runner-container-id"; exit 0; fi
-            if [[ "$args" == *" up "* && "$args" == *"cite-runner"* ]]; then {hang_cmd}exit {scenario.compose_runner_exit}; fi
-            exit 0
-            """
-        ),
-    )
     _write_exec(
         bin_dir / "docker",
         textwrap.dedent(
@@ -179,6 +162,28 @@ def _stage_stubs(bin_dir: Path, source_dir: Path, scenario: RunScenario) -> None
             """
         ),
     )
+
+
+def _stage_stubs(bin_dir: Path, source_dir: Path, scenario: RunScenario) -> None:
+    hang_cmd = f"/bin/sleep {scenario.hang_seconds}; " if scenario.hang_seconds > 0 else ""
+    _write_exec(
+        bin_dir / "docker-compose",
+        textwrap.dedent(
+            f"""\
+            #!/bin/bash
+            args=" $* "
+            if [[ "$args" == *" ps postgres "* || "$args" == *" ps honua-server "* || "$args" == *" ps cite-teamengine "* || "$args" == *" ps cite-engine "* ]]; then
+                echo "healthy"; exit 0
+            fi
+            if [[ "$args" == *" ps cite-runner "* ]]; then echo "Exited"; exit 0; fi
+            if [[ "$args" == *" ps -q postgres "* ]]; then echo "pg-container-id"; exit 0; fi
+            if [[ "$args" == *" ps -aq cite-runner "* ]]; then echo "runner-container-id"; exit 0; fi
+            if [[ "$args" == *" up "* && "$args" == *"cite-runner"* ]]; then {hang_cmd}exit {scenario.compose_runner_exit}; fi
+            exit 0
+            """
+        ),
+    )
+    _write_docker_stub(bin_dir, source_dir, scenario)
     _write_exec(
         bin_dir / "curl",
         "#!/bin/bash\nif [[ \" $* \" == *\" -X POST \"* ]]; then printf '201'; else printf '200'; fi\nexit 0\n",
