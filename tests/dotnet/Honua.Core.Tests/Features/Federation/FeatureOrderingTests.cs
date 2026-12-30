@@ -87,6 +87,64 @@ public sealed class FeatureOrderingTests
         Assert.Equal([3L, 1L, 2L], ordered.Select(feature => feature.Id));
     }
 
+    [UnitTest]
+    public void Apply_LargeInt64AndUInt64Values_SortWithExactPrecision()
+    {
+        var resource = NumericResource();
+
+        var longFeatures = ImmutableArray.Create(
+            Feature(9007199254740993L, ("rank", 9007199254740993L)),
+            Feature(9007199254740992L, ("rank", 9007199254740992L)),
+            Feature(9007199254740994L, ("rank", 9007199254740994L)));
+        var orderedLongs = FeatureOrdering.Apply(
+            longFeatures,
+            new FeatureSort([OrderByClause.Asc("OBJECTID")], resource),
+            CancellationToken.None);
+        Assert.Equal([9007199254740992L, 9007199254740993L, 9007199254740994L], orderedLongs.Select(f => f.Id));
+
+        var ulongFeatures = ImmutableArray.Create(
+            Feature(1, ("rank", 18446744073709551615UL)),
+            Feature(2, ("rank", 18446744073709551614UL)),
+            Feature(3, ("rank", 18446744073709551613UL)));
+        var orderedUlongs = FeatureOrdering.Apply(
+            ulongFeatures,
+            new FeatureSort([OrderByClause.Asc("rank")], resource),
+            CancellationToken.None);
+        Assert.Equal([3L, 2L, 1L], orderedUlongs.Select(f => f.Id));
+    }
+
+    [UnitTest]
+    public void Apply_HighPrecisionDecimalAndMixedNumericValues_SortWithExactPrecision()
+    {
+        var resource = NumericResource();
+
+        var decimalFeatures = ImmutableArray.Create(
+            Feature(1, ("amount", 1000000000000000000.000000002m)),
+            Feature(2, ("amount", 1000000000000000000.000000001m)),
+            Feature(3, ("amount", 1000000000000000000.000000003m)));
+        var orderedDecimals = FeatureOrdering.Apply(
+            decimalFeatures,
+            new FeatureSort([OrderByClause.Asc("amount")], resource),
+            CancellationToken.None);
+        Assert.Equal([2L, 1L, 3L], orderedDecimals.Select(f => f.Id));
+
+        Assert.True(FederationLocalRefinement.CompareValues(9007199254740992.0, 9007199254740993L, NullOrdering.Default, true) < 0);
+        Assert.True(FederationLocalRefinement.CompareValues(double.NaN, 1L, NullOrdering.Default, true) < 0);
+        Assert.True(FederationLocalRefinement.CompareValues(1L, double.NaN, NullOrdering.Default, true) > 0);
+    }
+
+    private static MetadataV2Object NumericResource() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "resource-numeric", Name = "numeric" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "OBJECTID", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] },
+            new MetadataV2Field { Name = "rank", Type = MetadataV2FieldType.BigInteger },
+            new MetadataV2Field { Name = "amount", Type = MetadataV2FieldType.Double },
+        ]
+    };
+
     private static MetadataV2Object Resource(string nameField, string idField) => new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = $"resource-{nameField}", Name = nameField },

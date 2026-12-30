@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Numerics;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Query;
 
@@ -158,9 +159,9 @@ internal static class FederationLocalRefinement
                 return nullResult;
             }
 
-            if (TryAsDouble(x!, out var dx) && TryAsDouble(y!, out var dy))
+            if (TryCompareNumbers(x!, y!) is { } numericResult)
             {
-                return dx.CompareTo(dy);
+                return numericResult;
             }
 
             if (TryAsDateTimeOffset(x!, out var tx) && TryAsDateTimeOffset(y!, out var ty))
@@ -202,17 +203,113 @@ internal static class FederationLocalRefinement
                 : (nullsFirstInFinalOrder ? 1 : -1);
         }
 
-        private static bool TryAsDouble(object value, out double result)
+        private static int? TryCompareNumbers(object x, object y)
         {
-            switch (value)
+            if (TryAsExactDecimal(x) is { } dx)
             {
-                case sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal:
-                    result = Convert.ToDouble(value, CultureInfo.InvariantCulture);
-                    return true;
-                default:
-                    result = 0;
-                    return false;
+                if (TryAsExactDecimal(y) is { } dy)
+                {
+                    return dx.CompareTo(dy);
+                }
+
+                return TryAsFloatingPoint(y) is { } fy ? -CompareDoubleAndDecimal(fy, dx) : null;
             }
+
+            if (TryAsFloatingPoint(x) is { } fx)
+            {
+                if (TryAsFloatingPoint(y) is { } fy)
+                {
+                    return fx.CompareTo(fy);
+                }
+
+                return TryAsExactDecimal(y) is { } dy ? CompareDoubleAndDecimal(fx, dy) : null;
+            }
+
+            return null;
+        }
+
+        private static decimal? TryAsExactDecimal(object value)
+            => value switch
+            {
+                sbyte v => v,
+                byte v => v,
+                short v => v,
+                ushort v => v,
+                int v => v,
+                uint v => v,
+                long v => v,
+                ulong v => v,
+                decimal v => v,
+                _ => null,
+            };
+
+        private static double? TryAsFloatingPoint(object value)
+            => value switch
+            {
+                float v => v,
+                double v => v,
+                _ => null,
+            };
+
+        private static int CompareDoubleAndDecimal(double floating, decimal exact)
+        {
+            if (double.IsNaN(floating) || double.IsNegativeInfinity(floating))
+            {
+                return -1;
+            }
+
+            if (double.IsPositiveInfinity(floating))
+            {
+                return 1;
+            }
+
+            if (floating == 0d)
+            {
+                return 0m.CompareTo(exact);
+            }
+
+            var floatSign = floating < 0d ? -1 : 1;
+            var exactSign = decimal.Compare(exact, 0m);
+            if (floatSign != exactSign)
+            {
+                return floatSign.CompareTo(exactSign);
+            }
+
+            return floatSign * ComparePositiveMagnitudes(Math.Abs(floating), Math.Abs(exact));
+        }
+
+        private static int ComparePositiveMagnitudes(double magnitude, decimal exactMagnitude)
+        {
+            var bits = (ulong)BitConverter.DoubleToInt64Bits(magnitude);
+            var rawExp = (int)((bits >> 52) & 0x7FFUL);
+            var significand = bits & 0x000F_FFFF_FFFF_FFFFUL;
+            var exp = rawExp == 0 ? -1074 : rawExp - 1075;
+            if (rawExp != 0)
+            {
+                significand |= 0x0010_0000_0000_0000UL;
+            }
+
+            if (exp > 96)
+            {
+                return 1;
+            }
+
+            if (exp < -147)
+            {
+                return -1;
+            }
+
+            var parts = decimal.GetBits(exactMagnitude);
+            var scale = (parts[3] >> 16) & 0x7F;
+            var exactUnscaled = ((BigInteger)(uint)parts[2] << 64)
+                | ((BigInteger)(uint)parts[1] << 32)
+                | (uint)parts[0];
+            var tenPow = BigInteger.Pow(10, scale);
+            var left = exp >= 0
+                ? (new BigInteger(significand) << exp) * tenPow
+                : new BigInteger(significand) * tenPow;
+            var right = exp >= 0 ? exactUnscaled : exactUnscaled << -exp;
+            return left.CompareTo(right);
         }
 
         private static bool TryAsDateTimeOffset(object value, out DateTimeOffset result)
