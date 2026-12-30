@@ -109,6 +109,21 @@ public sealed class AgentNoteGeneratorTests
         AgentNoteValidator.ValidateSerializedJson(doc.RootElement).Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(null, "Community")]
+    [InlineData("analytics.spatial-join", "Pro")]
+    [InlineData("import.geoservices", "Enterprise")]
+    public void OperationAgentNoteGenerator_EntitlementGatedProcess_ReportsMinimumEditionFromFeatureCatalog(
+        string? entitlementKey,
+        string expectedEdition)
+    {
+        var process = BuildBufferProcess() with { RequiredEntitlementKey = entitlementKey };
+
+        var note = OperationAgentNoteGenerator.Generate(process, "honua.process_catalog.v1");
+
+        note.OperationDetails!.Edition.Should().Be(expectedEdition);
+    }
+
     private static ProcessDefinition BuildBufferProcess() => new()
     {
         ProcessId = "vector.buffer",

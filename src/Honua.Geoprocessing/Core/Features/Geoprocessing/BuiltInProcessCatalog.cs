@@ -261,6 +261,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             Title = "Spatial Clustering",
             Description = "Groups features into spatial clusters using DBSCAN or K-Means algorithms.",
             Category = "analytics",
+            RequiredEntitlementKey = "analytics.clustering",
             Parameters =
             [
                 Param("layerId", "Layer", "Target layer identifier.", ProcessParameterValueType.LayerId, required: true),
@@ -281,6 +282,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             Title = "Spatial Join",
             Description = "Enriches target features with attributes or aggregates from a join layer based on a spatial predicate.",
             Category = "analytics",
+            RequiredEntitlementKey = "analytics.spatial-join",
             Parameters =
             [
                 Param("layerId", "Target Layer", "Target layer identifier.", ProcessParameterValueType.LayerId, required: true),
@@ -387,6 +389,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             Title = "Enrich Features",
             Description = "Asynchronous batch counterpart of the synchronous POST /api/enrich endpoint (#2283). Resolves a managed/configured enrichment dataset by datasetId and enriches the target features with the dataset's carried attributes and aggregates through the shared managed spatial-join computation (JOIN_COUNT plus carried-attribute arrays and field:stat aggregates; targets are preserved one-to-one), or annotates each target with its single nearest dataset feature (method=nearest-neighbor, NEAR_DIST in metres). Targets come from EITHER a registered catalog layer (layerId, with optional where/bbox windowing) OR a staged inline FeatureCollection (input data URI). The dataset's minimum edition tier and the shared analytics.spatial-join entitlement are enforced at execution; the published FeatureCollection artifact carries the dataset id and attribution as foreign members. Both layers are streamed in EPSG:4326 and the artifact is published in EPSG:4326, so a cross-SRID pair is never joined on incomparable ordinates and the GeoJSON output is valid WGS 84 (RFC 7946). Distances ('distance', NEAR_DIST) are geodesic metres on the WGS 84 ellipsoid, as on the synchronous endpoint.",
             Category = "enrichment",
+            RequiredEntitlementKey = "analytics.spatial-join",
             Parameters =
             [
                 Param("datasetId", "Enrichment Dataset", "Identifier of the managed enrichment dataset (slug) or configuration key, resolved through the same merged catalog as POST /api/enrich.", ProcessParameterValueType.Text, required: true, isAuthorizationSelector: true),
@@ -628,6 +631,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             Title = "Buffer Aggregate",
             Description = "Buffers features by a fixed distance and optionally dissolves per group with aggregate statistics.",
             Category = "analytics",
+            RequiredEntitlementKey = "analytics.buffer-aggregate",
             Parameters =
             [
                 Param("layerId", "Layer", "Target layer identifier.", ProcessParameterValueType.LayerId, required: true),
@@ -647,6 +651,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             Title = "Density Binning",
             Description = "Bins features into a hex or square grid and returns cell counts or weighted sums.",
             Category = "analytics",
+            RequiredEntitlementKey = "analytics.density",
             Parameters =
             [
                 Param("layerId", "Layer", "Target layer identifier.", ProcessParameterValueType.LayerId, required: true),

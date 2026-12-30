@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Metadata.AgentNotes;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
 using Honua.TestKit.Attributes;
@@ -58,5 +59,34 @@ public sealed partial class ManagedBufferAggregateExecutorTests
         status.Should().Be(ExecutionJobStatus.Succeeded);
         ReadFeatures(uri!).Should().ContainSingle().Subject.Geometry.EnvelopeInternal.Width
             .Should().BeApproximately(2 * 1000d / MetersPerDegreeAtEquator, 1e-5);
+    }
+
+    [UnitTheory]
+    [InlineData("enrichment.enrich")]
+    [InlineData("analytics.cluster")]
+    [InlineData("analytics.spatial-join")]
+    [InlineData("analytics.buffer-aggregate")]
+    [InlineData("analytics.density")]
+    public void BuiltInProcessCatalog_EntitlementGatedProcesses_ReportProEditionInAgentNotes(string processId)
+    {
+        var catalog = new BuiltInProcessCatalog();
+        var process = catalog.GetProcess(processId);
+        process.Should().NotBeNull();
+
+        var note = OperationAgentNoteGenerator.Generate(process!, BuiltInProcessCatalog.CatalogVersion);
+
+        note.OperationDetails!.Edition.Should().Be("Pro");
+    }
+
+    [UnitTest]
+    public void BuiltInProcessCatalog_UngatedProcess_ReportsCommunityEditionInAgentNotes()
+    {
+        var catalog = new BuiltInProcessCatalog();
+        var process = catalog.GetProcess("geometry.buffer");
+        process.Should().NotBeNull();
+
+        var note = OperationAgentNoteGenerator.Generate(process!, BuiltInProcessCatalog.CatalogVersion);
+
+        note.OperationDetails!.Edition.Should().Be("Community");
     }
 }
