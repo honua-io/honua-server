@@ -70,6 +70,8 @@ public sealed class ApprovedOperationRequesterFilterTests
     [InlineData("another-operation")]
     [InlineData("finished")]
     [InlineData("changed-plan")]
+    [InlineData("revoked-key")]
+    [InlineData("expired-key")]
     public async Task InvokeAsync_NotTheApprovedRequestOrRequester_IsRefused(string scenario)
     {
         using var services = Services(scenario);
@@ -88,12 +90,10 @@ public sealed class ApprovedOperationRequesterFilterTests
         context.User.Should().BeSameAs(credential);
     }
 
-    [UnitTheory]
-    [InlineData("current-key", true)]
-    [InlineData("revoked-key", false)]
-    [InlineData("expired-key", false)]
-    public async Task InvokeAsync_ApiKeyRequester_RunsOnlyWhileTheKeyIsValid(string scenario, bool runs)
+    [UnitTest]
+    public async Task InvokeAsync_ApiKeyRequesterWithAValidKey_Runs()
     {
+        const string scenario = "current-key";
         using var services = Services(scenario);
         var ran = false;
 
@@ -103,7 +103,7 @@ public sealed class ApprovedOperationRequesterFilterTests
             return ValueTask.FromResult<object?>(null);
         });
 
-        ran.Should().Be(runs);
+        ran.Should().BeTrue();
     }
 
     [UnitTest]
