@@ -111,7 +111,7 @@ public sealed class ServiceProtocolsByDatasetTests(RasterCatalogFixture fixture)
         using var response = await client.DeleteAsync("/ogc/features/collections/0/items/1");
 
         (await fixture.StoredAsync()).Should().Be(stored);
-        response.StatusCode.Should().Be(HttpStatusCode.NotImplemented);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     private MetadataV2Layer[] LayersOf(string serviceId)

@@ -141,43 +141,46 @@ public static class GeoZarrMultiscaleResolver
         return bestIndex >= 0 ? layout[bestIndex] : FindFinestLevel(layout);
     }
 
-    private static GeoZarrMultiscaleLevel FindFinestLevel(GeoZarrMultiscaleLevel[] layout)
+    internal static int FindFinestLevelIndex(GeoZarrMultiscaleLevel[] layout)
     {
-        var finest = layout[0];
-        var finestRes = GeometricResolution(finest);
+        var finestIndex = 0;
+        var finestRes = GeometricResolution(layout[0]);
         for (var i = 1; i < layout.Length; i++)
         {
             var candidateRes = GeometricResolution(layout[i]);
             if (candidateRes > 0.0 && (finestRes <= 0.0 || candidateRes < finestRes))
             {
-                finest = layout[i];
+                finestIndex = i;
                 finestRes = candidateRes;
             }
         }
 
-        return finest;
+        return finestIndex;
     }
+
+    private static GeoZarrMultiscaleLevel FindFinestLevel(GeoZarrMultiscaleLevel[] layout)
+        => layout[FindFinestLevelIndex(layout)];
 
     private static GeoZarrSelectedLevel? TryMatchExplicitOverviewArray(
         ZarrStoreMetadata metadata,
         GeoZarrMultiscales multiscales,
         string requestedVariable)
     {
+        var trimmed = requestedVariable.Trim();
         var baseLevel = FindFinestLevel(multiscales.Layout);
         foreach (var level in multiscales.Layout)
         {
-            if (ReferenceEquals(level, baseLevel))
-            {
-                continue;
-            }
-
-            if (!Array.Exists(level.ArrayNames, name => string.Equals(name, requestedVariable, StringComparison.Ordinal)))
+            if (ReferenceEquals(level, baseLevel)
+                || !IsExplicitOverviewReference(level.AssetPath, trimmed)
+                || !Array.Exists(level.ArrayNames, name => string.Equals(name, trimmed, StringComparison.Ordinal)))
             {
                 continue;
             }
 
             var array = metadata.Arrays.FirstOrDefault(candidate =>
-                string.Equals(candidate.Name, requestedVariable, StringComparison.Ordinal));
+                string.Equals(candidate.Name, trimmed, StringComparison.Ordinal)
+                && (string.IsNullOrEmpty(candidate.RelativePath)
+                    || string.Equals(candidate.RelativePath, trimmed, StringComparison.Ordinal)));
             if (array is not null && IsConfinedRelativePath(array.RelativePath))
             {
                 return BuildSelectedLevel(metadata, level, array);
@@ -186,6 +189,13 @@ public static class GeoZarrMultiscaleResolver
 
         return null;
     }
+
+    private static bool IsExplicitOverviewReference(string assetPath, string requestedVariable)
+        => !string.IsNullOrEmpty(assetPath)
+            && (string.Equals(requestedVariable, assetPath, StringComparison.Ordinal)
+                || (requestedVariable.Length > assetPath.Length + 1
+                    && requestedVariable.StartsWith(assetPath, StringComparison.Ordinal)
+                    && requestedVariable[assetPath.Length] == '/'));
 
     private static ZarrArrayMetadata? ResolveArrayForLevel(
         ZarrStoreMetadata metadata,

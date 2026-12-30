@@ -145,4 +145,80 @@ public sealed class PublishedLayerFieldRewriteTests
         updated.Editing.SupportsAttachments.Should().BeTrue();
         updated.Editing.SupportsRelatedRecords.Should().BeTrue();
     }
+
+    [Fact]
+    public void ApplyReplacementFieldMetadata_WhenSridChanges_UpdatesSpatialReferenceAndStorageCrs()
+    {
+        var now = new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+        var resource = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-layer-9", Name = "parcels", UpdatedAt = DateTimeOffset.UnixEpoch },
+            Type = MetadataV2ObjectType.FeatureDataset,
+            SchemaFields = [new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer }],
+            Spatial = new MetadataV2ObjectSpatial
+            {
+                PrimaryGeometryField = "geom",
+                GeometryType = MetadataV2GeometryType.Polygon,
+                SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true },
+                StorageCrs = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true },
+                StorageCrsCoordinateEpoch = 2020.0
+            }
+        };
+        var request = new LayerPublishRequest
+        {
+            Schema = "honua_data",
+            Table = "parcels",
+            LayerName = "Parcels",
+            GeometryColumn = "geom",
+            GeometryType = "POLYGON",
+            Srid = 3857
+        };
+
+        var updated = PostgreSqlLayerPublishingService.ApplyReplacementFieldMetadata(
+            resource, resource.SchemaFields, request, "objectid", "geom", "POLYGON", now);
+
+        updated.Spatial!.SpatialReference!.Srid.Should().Be(3857);
+        updated.Spatial.SpatialReference.Crs.Should().Be("EPSG:3857");
+        updated.Spatial.SpatialReference.IsGeographic.Should().BeFalse();
+        updated.Spatial.StorageCrs!.Srid.Should().Be(3857);
+        updated.Spatial.StorageCrs.Crs.Should().Be("EPSG:3857");
+        updated.Spatial.StorageCrsCoordinateEpoch.Should().BeNull();
+    }
+
+    [Fact]
+    public void ApplyReplacementFieldMetadata_WhenSridUnchanged_PreservesSpatialReferenceAndEpoch()
+    {
+        var now = new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+        var originalSr = new MetadataV2SpatialReference { Srid = 4326, Crs = "OGC:CRS84", IsGeographic = true };
+        var resource = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-layer-10", Name = "parcels", UpdatedAt = DateTimeOffset.UnixEpoch },
+            Type = MetadataV2ObjectType.FeatureDataset,
+            SchemaFields = [new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer }],
+            Spatial = new MetadataV2ObjectSpatial
+            {
+                PrimaryGeometryField = "geom",
+                GeometryType = MetadataV2GeometryType.Polygon,
+                SpatialReference = originalSr,
+                StorageCrs = originalSr,
+                StorageCrsCoordinateEpoch = 2022.5
+            }
+        };
+        var request = new LayerPublishRequest
+        {
+            Schema = "honua_data",
+            Table = "parcels",
+            LayerName = "Parcels",
+            GeometryColumn = "geom",
+            GeometryType = "POLYGON",
+            Srid = 4326
+        };
+
+        var updated = PostgreSqlLayerPublishingService.ApplyReplacementFieldMetadata(
+            resource, resource.SchemaFields, request, "objectid", "geom", "POLYGON", now);
+
+        updated.Spatial!.SpatialReference.Should().BeSameAs(originalSr);
+        updated.Spatial.StorageCrs.Should().BeSameAs(originalSr);
+        updated.Spatial.StorageCrsCoordinateEpoch.Should().Be(2022.5);
+    }
 }
