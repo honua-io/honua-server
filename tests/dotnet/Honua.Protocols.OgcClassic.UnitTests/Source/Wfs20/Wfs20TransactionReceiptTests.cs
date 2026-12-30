@@ -76,13 +76,11 @@ public sealed class Wfs20TransactionReceiptTests
     public async Task HandleTransactionAsync_ClientDisconnectAfterCommit_StillInvalidatesStorageLayer()
     {
         using var requestCts = new CancellationTokenSource();
-        var writer = Substitute.For<IFeatureWriter>();
-        writer.ApplyEditsAsync(Arg.Any<int>(), Arg.Any<FeatureEditBatch>(), Arg.Any<CancellationToken>())
-            .Returns(_ =>
-            {
-                requestCts.Cancel();
-                return FeatureEditResult.Success(1, 0, 0, [101L], [EditOperationResult.Success(101)]);
-            });
+        var writer = new StubTransactionWriter((_, _, _) =>
+        {
+            requestCts.Cancel();
+            return FeatureEditResult.Success(1, 0, 0, [101L], [EditOperationResult.Success(101)]);
+        });
 
         var harness = CreateHarness(customWriter: writer);
         var (status, _, _) = await RunInsertTransactionAsync(harness, "true", requestCts.Token);
@@ -121,12 +119,8 @@ public sealed class Wfs20TransactionReceiptTests
         IFeatureWriter? customWriter = null)
     {
         var provider = CreateSingleLayerProvider();
-        var writer = customWriter ?? Substitute.For<IFeatureWriter>();
-        if (fixedResult is { } preset)
-        {
-            writer.ApplyEditsAsync(Arg.Any<int>(), Arg.Any<FeatureEditBatch>(), Arg.Any<CancellationToken>())
-                .Returns(preset);
-        }
+        var writer = customWriter ?? new StubTransactionWriter((_, _, _) =>
+            fixedResult ?? FeatureEditResult.Success(0, 0, 0));
 
         var (cacheStore, invalidation) = CreateInvalidationService();
         var logger = new RecordingLogger<Wfs20Handler>();
@@ -238,4 +232,18 @@ public sealed class Wfs20TransactionReceiptTests
             .AddPublication("pub-cities", "svc-cities", "res-cities", layerIndex: 0, storageBindingId: "bind-cities",
                 publicationType: MetadataV2LayerType.OgcCollection)
             .BuildProvider();
+
+    private sealed class StubTransactionWriter(
+        Func<int, FeatureEditBatch, CancellationToken, FeatureEditResult> onApply) : IFeatureWriter
+    {
+        public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<Feature> UpdateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<bool> DeleteAsync(int layerId, long objectId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<FeatureEditResult> ApplyEditsAsync(
+            int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default)
+            => Task.FromResult(onApply(layerId, editBatch, cancellationToken));
+    }
 }

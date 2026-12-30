@@ -61,7 +61,7 @@ public sealed partial class Wfs20TransactionFieldMaskTests
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
         boundWriter.ApplyCalls.Should().Be(1);
-        await masks.Received(1).ResolveAsync(
+        await masks.Received(2).ResolveAsync(
             Arg.Is<MetadataV2Object>(r => r.Metadata.Id == "res-sql"),
             Arg.Any<CancellationToken>());
     }
@@ -102,6 +102,7 @@ public sealed partial class Wfs20TransactionFieldMaskTests
               <wfs:Insert>
                 <svc:parcels><svc:name>first</svc:name></svc:parcels>
                 <svc:parcels><svc:name>second</svc:name></svc:parcels>
+                <svc:parcels><svc:name>third</svc:name></svc:parcels>
               </wfs:Insert>
             </wfs:Transaction>
             """));

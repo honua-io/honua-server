@@ -72,7 +72,7 @@ public sealed partial class Wfs20TransactionRegressionTests
     {
         var lockService = new InMemoryFeatureLockService();
         (await lockService.ClaimAsync(
-            new FeatureRef("svcB", 1, "2"),
+            FeatureRef.Canonical("svcB", 1, 2),
             new LockHolder("alice", SessionId: "sess-alice"),
             TimeSpan.FromMinutes(5),
             FeatureLockAccessContext.AuthorizedWrite,

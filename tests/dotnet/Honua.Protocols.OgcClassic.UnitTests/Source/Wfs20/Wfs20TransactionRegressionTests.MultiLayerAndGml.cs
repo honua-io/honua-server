@@ -8,6 +8,7 @@ using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Geometry.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -44,7 +45,7 @@ public sealed partial class Wfs20TransactionRegressionTests
             captured = batch;
             return FeatureEditResult.Success(1, 0, 0, [101L], [EditOperationResult.Success(101)]);
         });
-        var handler = Wfs20WriteTestHandler.Create(provider, writer, reader);
+        var handler = CreateLoggedHandler((provider, writer, reader), NullLogger<Wfs20Handler>.Instance);
 
         const string action = """
             <wfs:Insert xmlns:gml="http://www.opengis.net/gml/3.2">
@@ -74,7 +75,7 @@ public sealed partial class Wfs20TransactionRegressionTests
         var provider = CreateSpatialSingleLayerProvider();
         var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>());
         var writer = new OutboxCapableRecordingWriter((_, _) => throw new InvalidOperationException("should not write"));
-        var handler = Wfs20WriteTestHandler.Create(provider, writer, reader);
+        var handler = CreateLoggedHandler((provider, writer, reader), NullLogger<Wfs20Handler>.Instance);
 
         const string action = """
             <wfs:Insert xmlns:gml="http://www.opengis.net/gml/3.2">
@@ -102,7 +103,7 @@ public sealed partial class Wfs20TransactionRegressionTests
             captured = batch;
             return FeatureEditResult.Success(1, 0, 0, [101L], [EditOperationResult.Success(101)]);
         });
-        var handler = Wfs20WriteTestHandler.Create(provider, writer, reader);
+        var handler = CreateLoggedHandler((provider, writer, reader), NullLogger<Wfs20Handler>.Instance);
 
         const string action = """
             <wfs:Insert xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -174,11 +175,15 @@ public sealed partial class Wfs20TransactionRegressionTests
             new QueryProcessor(Substitute.For<IFilterExpressionTranslator>(), deps.Reader, NullLogger<QueryProcessor>.Instance, deps.Provider),
             Options.Create(new Wfs20Options()),
             Substitute.For<IConfiguration>());
+        var geometryValidator = Substitute.For<IGeometryValidator>();
+        geometryValidator.ValidateWkb(Arg.Any<byte[]?>()).Returns(GeometryValidationResult.Success());
+        geometryValidator.ValidateCompleteAsync(Arg.Any<byte[]>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(GeometryValidationResult.Success()));
         var editServices = new Wfs20EditServices(
             deps.Writer,
             new Wfs20EditParameterAdapter(NullLogger<Wfs20EditParameterAdapter>.Instance),
             new EditProcessor(NullLogger<EditProcessor>.Instance),
-            new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
+            new FeatureMutationValidator(geometryValidator),
             new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>()),
             Options.Create(new LimitsOptions()));
         var spatialServices = new Wfs20SpatialServices(
