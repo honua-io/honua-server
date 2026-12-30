@@ -215,7 +215,7 @@ public sealed class ComplianceReportRendererTests
             ServerVersion = "0.1.0-test",
             Encryption = SampleEncryption(),
             Residency = SampleResidency(),
-            Summary = new ComplianceReadinessSummary { PartiallyImplemented = 1, ReadinessPercent = 0 },
+            Summary = SinglePartialSummary(),
             Controls =
             [
                 new ComplianceControlEvidenceRow
@@ -228,6 +228,16 @@ public sealed class ComplianceReportRendererTests
             ],
         };
     }
+
+    private static ComplianceReadinessSummary SinglePartialSummary() => new()
+    {
+        Implemented = 0,
+        PartiallyImplemented = 1,
+        NotImplemented = 0,
+        NotApplicable = 0,
+        Unknown = 0,
+        ReadinessPercent = 0,
+    };
 
     private static ComplianceSnapshot BuildSampleSnapshot()
     {
