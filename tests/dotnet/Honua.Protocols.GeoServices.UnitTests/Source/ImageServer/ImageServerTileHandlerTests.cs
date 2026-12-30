@@ -502,6 +502,132 @@ public class ImageServerTileHandlerTests
 
     [UnitTest]
     [Operation(Operations.GetTile)]
+    public async Task GetImageTileAsync_MixedStoredAndCogLayerWithTimeFilterExcludingStoredRasters_DoesNotServeCogTile()
+    {
+        var cogResolver = CreateCogResolverReturningTile();
+        var handler = new ImageServerTileHandler(
+            CreateCogGraphBuilder().BuildProvider(),
+            _rasterStore,
+            NullLogger<ImageServerTileHandler>.Instance,
+            cogResolver);
+        _rasterStore.GetPrimaryRasterInfoAsync(42, Arg.Any<CancellationToken>())
+            .Returns(CreateTestRasterInfo());
+        _rasterStore.QueryRastersAsync(default, default, default)
+            .ReturnsForAnyArgs(Array.Empty<RasterInfo>());
+
+        var context = CreateTemporalCogContext();
+        var result = await handler.GetImageTileAsync(
+            context,
+            layerId: 42,
+            level: 0,
+            row: 0,
+            col: 0,
+            format: "png",
+            publicationId: "publication-cog",
+            cacheLayerId: 7);
+
+        await AssertMissingTileAsync(context, result);
+        await cogResolver.DidNotReceive().GetTileForLayerAsync(
+            Arg.Any<CogLayerTileRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetTile)]
+    public async Task GetImageTileAsync_CogOnlyLayerWithTimeFilter_DoesNotServeUndatedCogTile()
+    {
+        var cogResolver = CreateCogResolverReturningTile();
+        var handler = new ImageServerTileHandler(
+            CreateCogGraphBuilder().BuildProvider(),
+            _rasterStore,
+            NullLogger<ImageServerTileHandler>.Instance,
+            cogResolver);
+        _rasterStore.GetPrimaryRasterInfoAsync(42, Arg.Any<CancellationToken>())
+            .Returns((RasterInfo?)null);
+        _rasterStore.QueryRastersAsync(default, default, default)
+            .ReturnsForAnyArgs(Array.Empty<RasterInfo>());
+
+        var context = CreateTemporalCogContext();
+        var result = await handler.GetImageTileAsync(
+            context,
+            layerId: 42,
+            level: 0,
+            row: 0,
+            col: 0,
+            format: "png",
+            publicationId: "publication-cog",
+            cacheLayerId: 7);
+
+        await AssertMissingTileAsync(context, result);
+        await cogResolver.DidNotReceive().GetTileForLayerAsync(
+            Arg.Any<CogLayerTileRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetTile)]
+    public async Task GetGridImageTileAsync_CogOnlyLayerWithTimeFilter_DoesNotServeUndatedCogTile()
+    {
+        var cogResolver = CreateCogResolverReturningTile();
+        var handler = new ImageServerTileHandler(
+            CreateCogGraphBuilder().BuildProvider(),
+            _rasterStore,
+            NullLogger<ImageServerTileHandler>.Instance,
+            cogResolver);
+        _rasterStore.GetPrimaryRasterInfoAsync(42, Arg.Any<CancellationToken>())
+            .Returns((RasterInfo?)null);
+        _rasterStore.QueryRastersAsync(default, default, default)
+            .ReturnsForAnyArgs(Array.Empty<RasterInfo>());
+        new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions()))
+            .TryGetGeometry(TileMatrixSetRegistry.WorldCrs84QuadId, 0, out var grid).Should().BeTrue();
+
+        var context = CreateTemporalCogContext();
+        var result = await handler.GetGridImageTileAsync(
+            context,
+            layerId: 42,
+            grid: grid!,
+            level: 0,
+            row: 0,
+            col: 0,
+            format: "png",
+            publicationId: "publication-cog",
+            cacheLayerId: 7);
+
+        await AssertMissingTileAsync(context, result);
+        await cogResolver.DidNotReceive().GetTileForLayerAsync(
+            Arg.Any<CogLayerTileRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    private static ICogTileResolver CreateCogResolverReturningTile()
+    {
+        var cogResolver = Substitute.For<ICogTileResolver>();
+        cogResolver.GetTileForLayerAsync(Arg.Any<CogLayerTileRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new CogTileLookup(new RasterResult
+            {
+                Data = [0x89, 0x50, 0x4E, 0x47],
+                ContentType = "image/png",
+                Width = 256,
+                Height = 256,
+                Srid = 3857
+            }, false));
+        return cogResolver;
+    }
+
+    private static DefaultHttpContext CreateTemporalCogContext()
+    {
+        var licensing = Substitute.For<ILicenseEntitlementService>();
+        licensing.CheckEntitlement("raster.temporal-mosaic").Returns(new LicenseEntitlementDecision(
+            "raster.temporal-mosaic", true, default, default, RequiredEdition: null, UpgradeMessage: string.Empty));
+        var context = CreateImageServerContext(services =>
+        {
+            services.AddValidationServices();
+            services.AddSingleton(licensing);
+        });
+        context.User = new ClaimsPrincipal(new ClaimsIdentity("test"));
+        context.Request.QueryString = new QueryString("?time=1577836800000");
+        return context;
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetTile)]
     public async Task GetImageTileAsync_CloudCacheHit_ReturnsStoredTileWithoutRendering()
     {
         var cachedTile = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0xCA, 0xFE };
