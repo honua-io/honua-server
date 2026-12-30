@@ -277,7 +277,7 @@ public sealed class GeoServicesJsonFormatReaderTests
         var act = async () =>
         {
             await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-            await foreach (var feature in GeoServicesJsonFormatReader.ReadStreamingAsync(stream, limits, CancellationToken.None))
+            await foreach (var feature in GeoServicesJsonFormatReader.ReadStreamingAsync(stream, new(limits), CancellationToken.None))
             {
                 _ = feature;
             }
@@ -300,7 +300,7 @@ public sealed class GeoServicesJsonFormatReaderTests
         var act = async () =>
         {
             await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-            await foreach (var feature in GeoServicesJsonFormatReader.ReadStreamingAsync(stream, limits, CancellationToken.None))
+            await foreach (var feature in GeoServicesJsonFormatReader.ReadStreamingAsync(stream, new(limits), CancellationToken.None))
             {
                 _ = feature;
             }

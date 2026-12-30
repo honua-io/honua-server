@@ -59,6 +59,8 @@ internal static class ImageServerCogIdentify
                 ? "renderingRule is not applied to cloud COG layers; identify reports their raw samples."
                 : null;
 
+    internal readonly record struct CogPixelRead(PixelValueResult? Pixel, IResult? Refusal);
+
     // The first COG holding data at the point wins, as export draws it; when every covering COG
     // holds NoData there, the first one reports it.
     internal static async Task<ImageServerCogIdentifyResult?> ReadFirstWithDataAsync(
@@ -67,9 +69,14 @@ internal static class ImageServerCogIdentify
         ImageServerCogIdentifyResult? noData = null;
         foreach (var registration in registrations)
         {
-            var pixel = await reader.TryReadAsync(registration, cancellationToken).ConfigureAwait(false);
-            var result = pixel is null ? null : new ImageServerCogIdentifyResult(ImageServerCogRasters.Describe(registration), pixel, null);
-            if (pixel is { HasData: true })
+            var read = await reader.TryReadAsync(registration, cancellationToken).ConfigureAwait(false);
+            if (read.Refusal is not null)
+            {
+                return new ImageServerCogIdentifyResult(null, null, read.Refusal);
+            }
+
+            var result = read.Pixel is null ? null : new ImageServerCogIdentifyResult(ImageServerCogRasters.Describe(registration), read.Pixel, null);
+            if (read.Pixel is { HasData: true })
             {
                 return result;
             }
@@ -87,13 +94,15 @@ internal static class ImageServerCogIdentify
 
     internal sealed record CogPixelReader(ICogTileResolver Resolver, ImageServerCogIdentifyRequest Request)
     {
+        public required HttpContext Context { get; init; }
+
         public required ILogger Logger { get; init; }
 
         public ICogWarpedReader? WarpedReader { get; init; }
 
         public IReadOnlyDictionary<long, RasterExtent>? WarpedFootprints { get; init; }
 
-        public async Task<PixelValueResult?> TryReadAsync(CogRegistration registration, CancellationToken cancellationToken)
+        public async Task<CogPixelRead> TryReadAsync(CogRegistration registration, CancellationToken cancellationToken)
         {
             var metadata = registration.Metadata!;
             if (metadata.Srid != 3857)
@@ -103,32 +112,42 @@ internal static class ImageServerCogIdentify
 
             if (ImageServerCogExport.CogCanvas.ServableZooms([registration]) is not [.., var zoom])
             {
-                return null;
+                return default;
             }
 
             var tile = TileAt(Request.X, Request.Y, zoom);
-            var raw = await TryReadRawAsync(registration, tile, cancellationToken).ConfigureAwait(false);
+            var (raw, refusal) = await TryReadRawAsync(registration, tile, cancellationToken).ConfigureAwait(false);
+            if (refusal is not null)
+            {
+                return new CogPixelRead(null, refusal);
+            }
+
             var bounds = TileMath.GetTileBounds(tile.X, tile.Y, zoom);
             var column = Math.Clamp((int)((Request.X - bounds.XMin) / (bounds.XMax - bounds.XMin) * metadata.TileWidth), 0, metadata.TileWidth - 1);
             var row = Math.Clamp((int)((bounds.YMax - Request.Y) / (bounds.YMax - bounds.YMin) * metadata.TileHeight), 0, metadata.TileHeight - 1);
             var bands = raw is { } result ? ReadBands(result.Data, metadata, (row * metadata.TileWidth) + column) : null;
-            return bands is null ? null : Pixel(registration, Request, bands);
+            return new CogPixelRead(bands is null ? null : Pixel(registration, Request, bands), null);
         }
 
-        private async Task<PixelValueResult?> TryReadWarpedPixelAsync(CogRegistration registration, CancellationToken cancellationToken)
+        private async Task<CogPixelRead> TryReadWarpedPixelAsync(CogRegistration registration, CancellationToken cancellationToken)
         {
             var metadata = registration.Metadata!;
             if (WarpedReader is null || WarpedFootprints is null || !WarpedFootprints.TryGetValue(registration.Id, out var footprint))
             {
-                return null;
+                return default;
             }
 
             var zoom = EstimateWarpedZoom(footprint, metadata);
             var tile = TileAt(Request.X, Request.Y, zoom);
-            var warped = await TryReadWarpedTileAsync(registration, tile, cancellationToken).ConfigureAwait(false);
+            var (warped, refusal) = await TryReadWarpedTileAsync(registration, tile, cancellationToken).ConfigureAwait(false);
+            if (refusal is not null)
+            {
+                return new CogPixelRead(null, refusal);
+            }
+
             if (warped?.Block is not { } block)
             {
-                return null;
+                return default;
             }
 
             var bounds = TileMath.GetTileBounds(tile.X, tile.Y, zoom);
@@ -136,10 +155,11 @@ internal static class ImageServerCogIdentify
             var row = Math.Clamp((int)((bounds.YMax - Request.Y) / (bounds.YMax - bounds.YMin) * block.Height), 0, block.Height - 1);
             var pixelIndex = (row * block.Width) + column;
             var bands = ReadWarpedBands(block, pixelIndex);
-            return bands is null ? null : Pixel(registration, Request, bands);
+            return new CogPixelRead(bands is null ? null : Pixel(registration, Request, bands), null);
         }
 
-        private async Task<WarpedTileReadResult?> TryReadWarpedTileAsync(CogRegistration registration, ImageServerCogExport.TileAddress tile, CancellationToken cancellationToken)
+        private async Task<(WarpedTileReadResult? Result, IResult? Refusal)> TryReadWarpedTileAsync(
+            CogRegistration registration, ImageServerCogExport.TileAddress tile, CancellationToken cancellationToken)
         {
             try
             {
@@ -159,27 +179,62 @@ internal static class ImageServerCogIdentify
                         Resampling = RasterResampling.Nearest,
                     },
                 };
-                return await WarpedReader!.ReadTileAsync(request, cancellationToken).ConfigureAwait(false);
+                var result = await WarpedReader!.ReadTileAsync(request, cancellationToken).ConfigureAwait(false);
+                var refusal = DescribeWarpedFailure(result);
+                return refusal is not null ? (null, refusal) : (result, null);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
             {
                 ImageServerLog.CogTileReadSkipped(Logger, ex, registration.Id, tile.Z, tile.Y, tile.X);
-                return null;
+                return (null, DescribeReadException(ex));
             }
         }
 
-        // A COG whose read fails is skipped (and logged), as the tile route skips it.
-        private async Task<RasterResult?> TryReadRawAsync(CogRegistration registration, ImageServerCogExport.TileAddress tile, CancellationToken cancellationToken)
+        private async Task<(RasterResult? Result, IResult? Refusal)> TryReadRawAsync(
+            CogRegistration registration, ImageServerCogExport.TileAddress tile, CancellationToken cancellationToken)
         {
             try
             {
-                return await Resolver.GetTileAsync(registration, tile.Z, tile.Y, tile.X, RasterFormat.Raw, cancellationToken).ConfigureAwait(false);
+                return (await Resolver.GetTileAsync(registration, tile.Z, tile.Y, tile.X, RasterFormat.Raw, cancellationToken).ConfigureAwait(false), null);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
             {
                 ImageServerLog.CogTileReadSkipped(Logger, ex, registration.Id, tile.Z, tile.Y, tile.X);
+                return (null, DescribeReadException(ex));
+            }
+        }
+
+        private IResult? DescribeWarpedFailure(WarpedTileReadResult result)
+        {
+            if (result.AdmissionDenial is null && result.Failure is null && !result.ReadFailed)
+            {
                 return null;
             }
+
+            var lookup = new CogTileLookup(null, false)
+            {
+                AdmissionDenial = result.AdmissionDenial,
+                Failure = result.Failure,
+                ReadFailed = result.ReadFailed,
+            };
+            return ImageServerCogExport.DescribeReadFailure(
+                Context,
+                new ImageServerCogExport.CogTileReadBatch(new())
+                {
+                    Refusal = lookup.IsRefused ? new CogTileRefusedException(lookup) : null,
+                    ReadFailed = result.ReadFailed,
+                });
+        }
+
+        private IResult DescribeReadException(Exception exception)
+        {
+            var refused = exception as CogTileRefusedException;
+            var batch = new ImageServerCogExport.CogTileReadBatch(new())
+            {
+                Refusal = refused is { Lookup.IsRefused: true } ? refused : null,
+                ReadFailed = refused is not { Lookup.IsRefused: true },
+            };
+            return ImageServerCogExport.DescribeReadFailure(Context, batch)!;
         }
     }
 
@@ -362,6 +417,7 @@ internal sealed class ImageServerCogPoints
             : await ImageServerCogIdentify.ReadFirstWithDataAsync(
                 new ImageServerCogIdentify.CogPixelReader(_resolver, request)
                 {
+                    Context = _context,
                     Logger = _logger,
                     WarpedReader = _warpedReader,
                     WarpedFootprints = warpedFootprints,

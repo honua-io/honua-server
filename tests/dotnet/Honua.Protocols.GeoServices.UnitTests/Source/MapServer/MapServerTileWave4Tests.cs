@@ -28,6 +28,21 @@ public sealed class MapServerTileWave4Tests
     private static readonly object?[] NulCharParam = ["\0"];
     private static readonly object?[] EmptyParam = [""];
     private static readonly object?[] LiteralNParam = ["n"];
+    private static readonly object?[] IntOneParam = [1];
+    private static readonly object?[] LongOneParam = [1L];
+    private static readonly object?[] DoubleOneParam = [1.0d];
+    private static readonly object?[] DecimalOneParam = [1.0m];
+    private static readonly object?[] StringOneParam = ["1"];
+    private static readonly object?[] StringArrayAParam = [new[] { "a" }];
+    private static readonly object?[] StringArrayBParam = [new[] { "b" }];
+    private static readonly object?[] ByteArrayAParam = [new byte[] { 1, 2 }];
+    private static readonly object?[] ByteArrayBParam = [new byte[] { 1, 3 }];
+    private static readonly object?[] UnknownObjectParam = [new object()];
+    private static readonly object?[] NestedUnknownParam = [new object[] { "ok", new object() }];
+    private static readonly object?[] UtcDateParam = [new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)];
+    private static readonly object?[] LocalDateParam = [new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Local)];
+    private static readonly object?[] PosZeroParam = [0.0d];
+    private static readonly object?[] NegZeroParam = [-0.0d];
 
     [UnitTest]
     [Operation(Operations.Tile)]
@@ -168,9 +183,48 @@ public sealed class MapServerTileWave4Tests
             .Distinct(StringComparer.Ordinal)
             .Should()
             .HaveCount(3, "WKB byte[] parameters must be encoded by value and type-tagged");
+        nullParam.Should().HaveLength(64);
     }
 
-    private static async Task<string> FingerprintAsync(
+    [UnitTest]
+    [Operation(Operations.Tile)]
+    public async Task BuildTileRlsFingerprintAsync_TypedValuesArraysAndUnknownObjects_FollowExactTextRule()
+    {
+        var layer = CreateLayer();
+        var typedKeys = new[]
+        {
+            await FingerprintAsync(layer, new SqlFragment("a = $1", IntOneParam)),
+            await FingerprintAsync(layer, new SqlFragment("a = $1", LongOneParam)),
+            await FingerprintAsync(layer, new SqlFragment("a = $1", DoubleOneParam)),
+            await FingerprintAsync(layer, new SqlFragment("a = $1", DecimalOneParam)),
+            await FingerprintAsync(layer, new SqlFragment("a = $1", StringOneParam)),
+        };
+        typedKeys.Should().OnlyHaveUniqueItems();
+
+        (await FingerprintAsync(layer, new SqlFragment("a = ANY($1)", StringArrayAParam)))
+            .Should().NotBe(await FingerprintAsync(layer, new SqlFragment("a = ANY($1)", StringArrayBParam)));
+        (await FingerprintAsync(layer, new SqlFragment("a = $1", ByteArrayAParam)))
+            .Should().NotBe(await FingerprintAsync(layer, new SqlFragment("a = $1", ByteArrayBParam)));
+        (await FingerprintAsync(layer, new SqlFragment("a = $1", UtcDateParam)))
+            .Should().NotBe(await FingerprintAsync(layer, new SqlFragment("a = $1", LocalDateParam)));
+        (await FingerprintAsync(layer, new SqlFragment("a = $1", PosZeroParam)))
+            .Should().NotBe(await FingerprintAsync(layer, new SqlFragment("a = $1", NegZeroParam)));
+
+        (await FingerprintAsync(layer, new SqlFragment("a = $1", UnknownObjectParam))).Should().BeNull();
+        (await FingerprintAsync(layer, new SqlFragment("a = $1", NestedUnknownParam))).Should().BeNull();
+    }
+
+    private static MapServerEndpoints.TileLayerDescriptor CreateLayer()
+        => new(
+            PublicLayerId: 0,
+            StorageLayerId: 1,
+            Resource: new MetadataV2Object
+            {
+                Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "Parcels" },
+                Type = MetadataV2ObjectType.FeatureDataset
+            });
+
+    private static async Task<string?> FingerprintAsync(
         MapServerEndpoints.TileLayerDescriptor layer,
         SqlFragment fragment)
     {

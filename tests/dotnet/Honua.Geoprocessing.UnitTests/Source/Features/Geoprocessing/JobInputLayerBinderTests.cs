@@ -87,6 +87,60 @@ public sealed class JobInputLayerBinderTests
     }
 
     [UnitTest]
+    public async Task ResolveNames_LayersOfTwoDatasetsWithOneNumber_IsRefused()
+    {
+        await using var services = Serve(PublishTwoDatasets(MetadataV2ObjectType.FeatureDataset));
+
+        var named = () => ResolveAsync(services, "analytics.spatial-join", ("layerId", "red-service/0"), ("joinLayerId", "blue-service/0"));
+        var numbered = () => ResolveAsync(services, "analytics.spatial-join", ("layerId", "blue-service/0"), ("joinLayerId", "5"));
+
+        (await named.Should().ThrowAsync<GeoprocessingValidationException>()).Which.Message.Should().Contain("cannot be read together");
+        await numbered.Should().ThrowAsync<GeoprocessingValidationException>();
+    }
+
+    [UnitTest]
+    public async Task ResolveNames_NumberOfALayerWithoutStorage_IsRefused()
+    {
+        var graph = PublishTwice("colour = 'red'", "colour = 'blue'", primary: []);
+        await using var services = Serve(graph with
+        {
+            Resources = [Dataset() with { StorageBindingIds = [], PrimaryStorageBindingId = null }],
+            StorageBindings = [],
+            Publications = [.. graph.Publications.Select(static layer => layer with { StorageBindingId = null, LayerIndex = DatasetNumber })],
+        });
+
+        var resolve = () => ResolveAsync(services, "analytics.spatial-join", ("layerId", $"red-service/{DatasetNumber}"), ("joinLayerId", $"{DatasetNumber}"));
+
+        await resolve.Should().ThrowAsync<GeoprocessingValidationException>();
+    }
+
+    [UnitTest]
+    public async Task ResolveGrantedLayers_NamedInputSharesTheNumberOfAnotherEnrichmentDataset_IsRefused()
+    {
+        await using var services = Serve(PublishTwoDatasets(MetadataV2ObjectType.FeatureDataset));
+
+        var grant = () => GrantAsync(services, EnrichmentPlan(null), [new(DatasetNumber, "blue")]);
+
+        (await grant.Should().ThrowAsync<GeoprocessingValidationException>()).Which.Message.Should().Contain("cannot be read together");
+    }
+
+    [UnitTest]
+    public async Task ResolveNames_RasterInputWithTheNumberOfFeatures_IsKeptApartFromLayersOfFeatures()
+    {
+        await using var services = Serve(PublishTwoDatasets(MetadataV2ObjectType.RasterDataset));
+
+        var raster = await ResolveAsync(services, "surface.hillshade", ("layerId", "blue-service/0"));
+        var features = await ResolveAsync(services, "generalization.dissolve", ("layerId", "red-service/0"));
+        var rasterReadAsFeatures = () => ResolveAsync(services, "generalization.dissolve", ("layerId", "blue-service/0"));
+
+        raster.NamedLayers.Should().BeEmpty();
+        raster.NamedRasters.Should().Equal(new JobInputLayer(DatasetNumber, "blue"));
+        features.NamedLayers.Should().Equal(new JobInputLayer(DatasetNumber, "red"));
+        features.NamedRasters.Should().BeEmpty();
+        await rasterReadAsFeatures.Should().ThrowAsync<Exception>();
+    }
+
+    [UnitTest]
     public async Task EnsureLayerReadAccess_SourceLayerOfADatasetWithoutOnePrimaryLayer_IsLeftToTheBinder()
     {
         await using var services = Serve("colour = 'red'", "colour = 'blue'", primary: ["red", "blue"]);
@@ -97,6 +151,10 @@ public sealed class JobInputLayerBinderTests
 
         bound.Steps[0].Inputs[EnrichmentJobExecutor.AuthorizedSourceLayerInput].Should().Be("5");
     }
+
+    private static Task<JobInputPlan> ResolveAsync(ServiceProvider services, string processId, params (string Name, string Value)[] inputs)
+        => Binder(services).ResolveNamesAsync(
+            PlanOf(processId, inputs.ToDictionary(static input => input.Name, static input => input.Value)), new(Catalog, Submitter), CancellationToken.None);
 
     private static Task<JobInputPlan> JoinNamedWithNumberedAsync(ServiceProvider services)
     {
@@ -134,10 +192,13 @@ public sealed class JobInputLayerBinderTests
     };
 
     private static ServiceProvider Serve(string redFilter, string blueFilter, string[] primary)
+        => Serve(PublishTwice(redFilter, blueFilter, primary));
+
+    private static ServiceProvider Serve(MetadataV2Graph graph)
     {
         var metadata = Substitute.For<IMetadataV2GraphProvider>();
         metadata.GetCurrentAsync(Arg.Any<CancellationToken>())
-            .ReturnsForAnyArgs(new MetadataV2GraphSnapshot(PublishTwice(redFilter, blueFilter, primary), "test", DateTimeOffset.UnixEpoch));
+            .ReturnsForAnyArgs(new MetadataV2GraphSnapshot(graph, "test", DateTimeOffset.UnixEpoch));
         var datasets = Substitute.For<IEnrichmentDatasetResolver>();
         datasets.ResolveAsync("boundaries", Arg.Any<CancellationToken>()).Returns(new EnrichmentDatasetDefinition(
             "boundaries", "Boundaries", "boundary", DatasetNumber, "intersects", DistanceMeters: null, Attributes: ["name"],
@@ -170,6 +231,37 @@ public sealed class JobInputLayerBinderTests
             [
                 Layer("red", redFilter) with { IsPrimary = primary.Contains("red") },
                 Layer("blue", blueFilter) with { IsPrimary = primary.Contains("blue") },
+            ],
+        };
+    }
+
+    // The blue layer belongs to a dataset of its own, which has the same storage layer number.
+    private static MetadataV2Graph PublishTwoDatasets(MetadataV2ObjectType blueType)
+    {
+        var graph = PublishTwice("colour = 'red'", "colour = 'blue'", primary: []);
+        return graph with
+        {
+            Resources =
+            [
+                .. graph.Resources,
+                Dataset() with
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "blue-dataset", Name = "blue-dataset" },
+                    Type = blueType,
+                    StorageBindingIds = ["blue-storage"],
+                    PrimaryStorageBindingId = "blue-storage",
+                },
+            ],
+            StorageBindings =
+            [
+                .. graph.StorageBindings,
+                graph.StorageBindings[0] with { Metadata = new MetadataV2ObjectMetadata { Id = "blue-storage" }, ResourceId = "blue-dataset" },
+            ],
+            Publications =
+            [
+                .. graph.Publications.Select(layer => layer.Metadata.Id == "blue"
+                    ? layer with { ResourceId = "blue-dataset", StorageBindingId = "blue-storage" }
+                    : layer),
             ],
         };
     }
