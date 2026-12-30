@@ -150,8 +150,7 @@ internal sealed partial class StreamingFileImportService
             {
                 if (useSavepoints)
                 {
-                    await transaction!.RollbackAsync("import_batch_fast", CancellationToken.None);
-                    await transaction.ReleaseAsync("import_batch_fast", CancellationToken.None);
+                    await TryRollbackSavepointAsync(transaction!, "import_batch_fast");
                 }
                 (imported, failed) = await InsertBatchIndividuallyAsync(connection, writeBatch, cancellationToken);
             }
@@ -175,7 +174,7 @@ internal sealed partial class StreamingFileImportService
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             if (transaction != null)
             {
-                await transaction.RollbackAsync(CancellationToken.None);
+                await TryRollbackTransactionAsync(transaction);
                 batch.RepairTally.Restore(tallyBefore);
             }
             throw;
@@ -422,8 +421,7 @@ internal sealed partial class StreamingFileImportService
             {
                 if (useSavepoints)
                 {
-                    await batch.Transaction!.RollbackAsync("import_row", CancellationToken.None);
-                    await batch.Transaction.ReleaseAsync("import_row", CancellationToken.None);
+                    await TryRollbackSavepointAsync(batch.Transaction!, "import_row");
                 }
                 ImportLog.FeatureInsertFailed(_logger, ex, batch.TableName);
                 failed++;
@@ -436,6 +434,31 @@ internal sealed partial class StreamingFileImportService
         }
 
         return (imported, failed);
+    }
+
+    private async Task TryRollbackTransactionAsync(NpgsqlTransaction transaction)
+    {
+        try
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ImportLog.TransactionRollbackFailed(_logger, ex);
+        }
+    }
+
+    private async Task TryRollbackSavepointAsync(NpgsqlTransaction transaction, string savepointName)
+    {
+        try
+        {
+            await transaction.RollbackAsync(savepointName, CancellationToken.None);
+            await transaction.ReleaseAsync(savepointName, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ImportLog.SavepointRollbackFailed(_logger, ex, savepointName);
+        }
     }
 
     internal static bool IsRowLevelWriteFailure(Exception exception)

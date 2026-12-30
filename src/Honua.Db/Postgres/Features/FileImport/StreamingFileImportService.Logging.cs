@@ -159,6 +159,18 @@ internal sealed partial class StreamingFileImportService
             Level = LogLevel.Warning,
             Message = "Failed to drop {SchemaName}.{TableName}, which a failed or cancelled import created")]
         public static partial void CreatedTargetCleanupFailed(ILogger logger, Exception exception, string schemaName, string tableName);
+
+        [LoggerMessage(
+            EventId = 7450,
+            Level = LogLevel.Warning,
+            Message = "Best-effort rollback of import transaction failed after an earlier error")]
+        public static partial void TransactionRollbackFailed(ILogger logger, Exception exception);
+
+        [LoggerMessage(
+            EventId = 7452,
+            Level = LogLevel.Warning,
+            Message = "Best-effort rollback of import savepoint {SavepointName} failed after an earlier error")]
+        public static partial void SavepointRollbackFailed(ILogger logger, Exception exception, string savepointName);
     }
 
     private static partial class ShapefileLog
