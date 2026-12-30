@@ -312,11 +312,12 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
 
         var ids = ImmutableArray.CreateBuilder<long>(Math.Min(targetCount, DefaultPageSize));
         var pageOffset = baseOffset;
+        var pageOrder = ResolvePageOrder(query, context.Resource);
 
         for (var iteration = 0; iteration < MaxPageIterations && ids.Count < targetCount; iteration++)
         {
             var remaining = targetCount - ids.Count;
-            var pageQuery = query with { Offset = pageOffset, Limit = Math.Min(remaining, DefaultPageSize) };
+            var pageQuery = query with { OrderBy = pageOrder, Offset = pageOffset, Limit = Math.Min(remaining, DefaultPageSize) };
             var url = GeoServicesRestQueryParameters.BuildObjectIdsUrl(
                 context.ServiceLocation.ServiceUrl,
                 context.GeoServicesLayerId,
@@ -509,9 +510,24 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
     // The upstream service promises no order of its own, so its pages could repeat or skip rows. Distinct
     // rows carry no object id to order by.
     private static ImmutableArray<OrderByClause>? ResolvePageOrder(FeatureQuery query, MetadataV2Object resource)
-        => query.OrderBy is not { IsDefaultOrEmpty: false } && !query.Distinct && ResolveObjectIdFieldName(wireField: null, resource) is { } objectId
-            ? [new OrderByClause(objectId, ascending: true)]
-            : query.OrderBy;
+    {
+        if (query.Distinct || ResolveObjectIdFieldName(wireField: null, resource) is not { } objectId)
+        {
+            return query.OrderBy;
+        }
+
+        if (query.OrderBy is not { IsDefaultOrEmpty: false } callerOrder)
+        {
+            return [new OrderByClause(objectId, ascending: true)];
+        }
+
+        if (callerOrder.Any(clause => clause.Field.Equals(objectId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return callerOrder;
+        }
+
+        return callerOrder.Add(new OrderByClause(objectId, ascending: true));
+    }
 
     private static string? ResolveObjectIdFieldName(string? wireField, MetadataV2Object resource)
     {
