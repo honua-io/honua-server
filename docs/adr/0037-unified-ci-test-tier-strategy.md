@@ -13,7 +13,7 @@ Accepted
 > - **Founder ruling (2026-12-21):** No line or branch code coverage targets apply.
 >   ADR-0011 API-surface and operation coverage remains mandatory. Codecov upload is no
 >   longer configured in `.github/workflows/ci.yml`.
-> - `.github/ci-shards.json` now contains **193** shards and **32** `shard_partitions`
+> - `.github/ci-shards.json` now contains **200** shards and **32** `shard_partitions`
 >   (up from the 45 shards noted at initial authoring).
 > - `Tiers.cs` and `FlakyTestAttribute.cs` moved from `Honua.TestKit` to
 >   `tests/dotnet/Honua.TestKit.Abstractions/{Constants/Tiers.cs,Attributes/FlakyTestAttribute.cs}`.

@@ -846,6 +846,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             ObjectIdFieldName = queryContext.Query.Distinct ? null : pkField,
             HiddenFields = queryContext.AttributeHiddenFields,
             ExactFieldTypes = queryContext.ExactFieldTypes,
+            ReadFieldTypes = queryContext.ReadFieldTypes,
             CoordinateEncoding = request.UsePackedCoordinates
                 ? CoordinateEncoding.PackedOrdinates
                 : CoordinateEncoding.PerVertex,
@@ -991,7 +992,11 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             };
         }
 
-        query = query with { OutputSrid = outputSrid };
+        query = query with
+        {
+            OutputSrid = outputSrid,
+            OutputDatumTransformation = ResolveOutputDatumTransformation(request, (layer.SpatialReference, outputSrid), requestServices)
+        };
 
         var responseSpatialReference = outputSrid.HasValue
             ? BuildResponseSpatialReference(request.OutSr, outputSrid.Value)
@@ -1015,6 +1020,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             AttributeHiddenFields = attributeHiddenFields,
             SchemaFields = schemaFields,
             ExactFieldTypes = GrpcTypedValues.BuildExactFieldTypeMap(schemaFields),
+            ReadFieldTypes = GrpcTypedValues.BuildReadFieldTypeMap(schemaFields),
             ResponseFields = GrpcConversionHelpers.SelectResponseFields(
                 schemaFields, query.OutFields, query.Distinct ? null : layer.ObjectIdFieldName),
             ClampedLimit = requestedLimit.HasValue && pagination.Limit < requestedLimit.Value
@@ -1370,6 +1376,8 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         public IReadOnlyList<MetadataV2Field> SchemaFields { get; init; } = [];
 
         public IReadOnlyDictionary<string, MetadataV2FieldType>? ExactFieldTypes { get; init; }
+
+        public IReadOnlyDictionary<string, MetadataV2FieldType>? ReadFieldTypes { get; init; }
 
         // The fields a response declares: those the caller asked for in out_fields, as FeatureServer does.
         public IReadOnlyList<MetadataV2Field> ResponseFields { get; init; } = [];

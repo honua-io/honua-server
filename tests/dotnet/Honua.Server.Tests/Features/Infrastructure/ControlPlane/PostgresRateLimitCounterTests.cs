@@ -104,6 +104,28 @@ public sealed class PostgresRateLimitCounterTests(DatabaseFixtureAdapter databas
     }
 
     [IntegrationTest]
+    public async Task Pipeline_UnreadablePolicy_EnforcesTheGlobalLimit()
+    {
+        await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(PostgresRateLimitCounterTests));
+        await using var app = await CreatePipelineAsync(harness);
+        await harness.CreateRateStore().CreatePolicyAsync(new RateLimitPolicy
+        {
+            PolicyId = Guid.NewGuid(),
+            Name = "Unreadable",
+            Scope = RateLimitScopes.Plan,
+            Key = "test-plan",
+            RequestsPerWindow = 1,
+            WindowDuration = TimeSpan.FromDays(1)
+        });
+        await harness.ExecuteAsync($"UPDATE {harness.Table("configuration_documents")} SET payload = '\\x00'");
+
+        var response = await app.GetTestClient().GetAsync("/other");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.GetValues("X-RateLimit-Limit").Should().Equal("1000");
+    }
+
+    [IntegrationTest]
     public async Task AdmitAsync_LowerPolicyCap_DoesNotResetConsumedBudget()
     {
         await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(PostgresRateLimitCounterTests));
