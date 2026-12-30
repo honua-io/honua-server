@@ -103,6 +103,8 @@ using Microsoft.AspNetCore.Server.Kestrel.Https;
 // - Server (composition): Registers IDatabaseHealthChecker → PostgresDatabaseHealthChecker
 // Dependency flow: Server → (Core + Infrastructure), Infrastructure → Core
 
+Honua.Server.Hosting.ProcessErrorLog.ReportUnhandledErrors();
+
 // In the Development environment ASP.NET Core loads the static-web-assets runtime manifest
 // implicitly, inside WebApplication.CreateBuilder, and eagerly opens every content root it
 // declares as a PhysicalFileProvider — which throws DirectoryNotFoundException for a root that
