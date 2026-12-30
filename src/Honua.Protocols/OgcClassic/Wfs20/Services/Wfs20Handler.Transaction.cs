@@ -2076,7 +2076,7 @@ internal sealed partial class Wfs20Handler
         var sweep = fullCircle
             ? Math.PI * 2d
             : ccwToMiddle <= ccwToEnd ? ccwToEnd : ccwToEnd - (Math.PI * 2d);
-        var radius = Math.Hypot(centerOffsetX, centerOffsetY);
+        var radius = double.Hypot(centerOffsetX, centerOffsetY);
         if (!double.IsFinite(determinant) || !double.IsFinite(centerX) || !double.IsFinite(centerY) ||
             !double.IsFinite(sweep) || !double.IsFinite(radius) || radius <= 0d)
         {

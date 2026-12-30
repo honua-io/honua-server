@@ -131,7 +131,7 @@ public sealed class Wfs20TransactionOrdinateTests
         geometry.Coordinates.Length.Should().BeGreaterThan(3);
         foreach (var coordinate in geometry.Coordinates)
         {
-            Math.Hypot(coordinate.X - centerX, coordinate.Y - centerY)
+            double.Hypot(coordinate.X - centerX, coordinate.Y - centerY)
                 .Should().BeApproximately(radius, 1e-3);
         }
     }
@@ -165,7 +165,7 @@ public sealed class Wfs20TransactionOrdinateTests
         geometry.Coordinates[0].Equals2D(geometry.Coordinates[^1]).Should().BeTrue();
         foreach (var coordinate in geometry.Coordinates)
         {
-            Math.Hypot(coordinate.X - centerX, coordinate.Y - centerY)
+            double.Hypot(coordinate.X - centerX, coordinate.Y - centerY)
                 .Should().BeApproximately(radius, 1e-3);
         }
     }
@@ -199,7 +199,7 @@ public sealed class Wfs20TransactionOrdinateTests
         geometry.Coordinates.Length.Should().BeGreaterThan(3);
         foreach (var coordinate in geometry.Coordinates)
         {
-            Math.Hypot(coordinate.X - arc.CenterX, coordinate.Y - arc.CenterY)
+            double.Hypot(coordinate.X - arc.CenterX, coordinate.Y - arc.CenterY)
                 .Should().BeApproximately(arc.Radius, arc.Tolerance);
         }
     }
