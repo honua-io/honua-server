@@ -148,14 +148,14 @@ public sealed partial class OgcTileCacheExportService
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (requestedLayers != null && !requestedLayers.Contains(layerEntry.SourceId))
+                var layerResource = inventory.Resources.FirstOrDefault(resource =>
+                    string.Equals(resource.Id, layerEntry.SourceId, StringComparison.Ordinal));
+                if (layerResource == null)
                 {
                     continue;
                 }
 
-                var layerResource = inventory.Resources.FirstOrDefault(resource =>
-                    string.Equals(resource.Id, layerEntry.SourceId, StringComparison.Ordinal));
-                if (layerResource == null)
+                if (!MatchesIdentifierFilter(requestedLayers, layerEntry.SourceId, layerResource.Name))
                 {
                     continue;
                 }
@@ -169,7 +169,7 @@ public sealed partial class OgcTileCacheExportService
                         continue;
                     }
 
-                    if (requestedTileMatrixSets != null && !requestedTileMatrixSets.Contains(tileSetEntry.SourceId))
+                    if (!MatchesIdentifierFilter(requestedTileMatrixSets, tileSetEntry.SourceId, tileSetEntry.Name))
                     {
                         continue;
                     }
@@ -640,6 +640,24 @@ public sealed partial class OgcTileCacheExportService
             .Replace($"%7b{placeholderName}%7d", escaped, StringComparison.Ordinal)
             .Replace($"%7B{placeholderName}%7d", escaped, StringComparison.Ordinal)
             .Replace($"%7b{placeholderName}%7D", escaped, StringComparison.Ordinal);
+    }
+
+    private static bool MatchesIdentifierFilter(IReadOnlySet<string>? requested, params ReadOnlySpan<string?> candidates)
+    {
+        if (requested == null)
+        {
+            return true;
+        }
+
+        foreach (var candidate in candidates)
+        {
+            if (!string.IsNullOrEmpty(candidate) && requested.Contains(candidate))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static IReadOnlySet<string>? ToOrdinalSet(string[]? values)
