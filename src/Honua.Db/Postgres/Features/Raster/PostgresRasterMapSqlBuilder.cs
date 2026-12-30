@@ -19,7 +19,14 @@ internal readonly record struct MapRenderSql(
 
 internal static class PostgresRasterMapSqlBuilder
 {
-    private readonly record struct RasterSelection(string BboxCte, string BboxColumn, string BboxJoin, string RasterExpr);
+    private readonly record struct RasterSelection(string BboxCte, string RasterExpr)
+    {
+        public string BboxColumn => BboxCte.Length == 0 ? string.Empty : ", bbox";
+
+        public string BboxJoin => BboxCte.Length == 0
+            ? string.Empty
+            : "INNER JOIN bbox_per_srid ON raster_srid = srid AND ST_Intersects(convex_hull, bbox)";
+    }
 
     private static readonly FrozenSet<string> _allowedOutputFormats =
         new[] { "GTiff", "PNG", "JPEG" }.ToFrozenSet(StringComparer.Ordinal);
@@ -129,17 +136,15 @@ internal static class PostgresRasterMapSqlBuilder
         MapRenderRequest request,
         List<(string Name, object Value)> parameters)
     {
-        var selection = new RasterSelection(string.Empty, string.Empty, string.Empty, spatial.Blocks.All("filtered"));
+        var selection = new RasterSelection(string.Empty, spatial.Blocks.All("filtered"));
         var hasBbox = request.BoundingBox is { Length: 4 };
 
         if (hasBbox)
         {
             var expandedBboxExpr = ExpandedByOneCell("filtered.bbox", "filtered");
             selection = new RasterSelection(
-                BboxCte: BuildBboxPerSridCte(spatial.BboxSrid),
-                BboxColumn: ", bbox",
-                BboxJoin: "INNER JOIN bbox_per_srid ON raster_srid = srid AND ST_Intersects(convex_hull, bbox)",
-                RasterExpr: $"ST_Clip({spatial.Blocks.NativeWindow("filtered", expandedBboxExpr)}, {expandedBboxExpr})");
+                BuildBboxPerSridCte(spatial.BboxSrid),
+                $"ST_Clip({spatial.Blocks.NativeWindow("filtered", expandedBboxExpr)}, {expandedBboxExpr})");
             AppendBboxParameters(request.BoundingBox, spatial.BboxSrid, parameters);
         }
 
