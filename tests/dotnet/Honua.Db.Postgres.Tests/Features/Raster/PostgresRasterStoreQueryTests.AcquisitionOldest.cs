@@ -44,4 +44,26 @@ public sealed partial class PostgresRasterStoreQueryTests
             await fixture.DropSchemaAsync(schemaName);
         }
     }
+
+    private async Task CreateRasterStatisticsTableAsync(string schemaName)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS raster_statistics (
+                id BIGSERIAL PRIMARY KEY,
+                raster_data_id BIGINT NOT NULL REFERENCES raster_data(id) ON DELETE CASCADE,
+                band_number INTEGER NOT NULL,
+                min_value DOUBLE PRECISION,
+                max_value DOUBLE PRECISION,
+                mean_value DOUBLE PRECISION,
+                std_dev DOUBLE PRECISION,
+                valid_pixel_count BIGINT,
+                nodata_pixel_count BIGINT,
+                computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CONSTRAINT raster_statistics_unique_band UNIQUE (raster_data_id, band_number)
+            );
+            """;
+        await command.ExecuteNonQueryAsync();
+    }
 }

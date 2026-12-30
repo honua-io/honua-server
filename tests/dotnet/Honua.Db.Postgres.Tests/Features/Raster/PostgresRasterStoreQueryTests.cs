@@ -633,6 +633,7 @@ public sealed partial class PostgresRasterStoreQueryTests(PostgresFixture fixtur
             Convert.ToDouble(identify.BandValues[1], CultureInfo.InvariantCulture).Should().Be(20);
             identify.ContributingRasterIds.Should().Equal([ids.West]);
 
+            await CreateRasterStatisticsTableAsync(schemaName);
             var tile = await store.GetMosaicImageTileAsync(new RasterMosaicTileRequest
             {
                 LayerId = LayerId,
