@@ -198,6 +198,56 @@ public sealed class SourceFetchTests
         }
     }
 
+    [Fact]
+    public async Task Harness_AlreadyCancelledToken_CancelsDuringSourceFetchAndRecordsSourcePhase()
+    {
+        var gitCalled = false;
+        var root = Directory.CreateTempSubdirectory("ccnet-harness-fetch-cancel");
+        try
+        {
+            var env = CreateMinimalHarnessEnv();
+            var workDir = Path.Join(root.FullName, "out");
+            var options = new HarnessOptions
+            {
+                SourceRoot = Path.Join(root.FullName, "src"),
+                BuildOutput = Path.Join(root.FullName, "build"),
+                WorkDir = workDir,
+                SourceFetch = new SourceFetch((_, _) => { gitCalled = true; return new ProcessResult(0, "", ""); }),
+                UploaderFactory = prefix => new ArtifactUploader(prefix, (_, _, _) => { }),
+                MutableEnv = env,
+                StripEnvironment = true,
+            };
+
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            var exit = await new Harness(options).RunAsync(env, cts.Token);
+
+            exit.Should().Be(Harness.ExitCancelled);
+            gitCalled.Should().BeFalse();
+            var terminal = EventJournal.Read(Path.Join(workDir, EventJournal.FileName)).Last();
+            terminal["status"]!.GetValue<string>().Should().Be("cancelled");
+            terminal["phase"]!.GetValue<string>().Should().Be("source");
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    private static Dictionary<string, string?> CreateMinimalHarnessEnv() => new(StringComparer.Ordinal)
+    {
+        ["CUSTOMCODE_RUNTIME"] = "dotnet",
+        ["CUSTOMCODE_REPO_URL"] = "https://github.com/honua-io/example.git",
+        ["CUSTOMCODE_GIT_REF"] = ValidSha,
+        ["CUSTOMCODE_ENTRYPOINT"] = "MyTool::My.Namespace.Tool",
+        ["CUSTOMCODE_DEPS_MANIFEST"] = "tool/MyTool.csproj",
+        ["CUSTOMCODE_PARAMS_JSON"] = "{}",
+        ["CUSTOMCODE_OUTPUT_PREFIX"] = "s3://bucket/outputs/job-1",
+        ["HONUA_BASE_URL"] = "https://api.honua.test",
+        ["HONUA_JOB_TOKEN"] = "scoped-token",
+    };
+
     private static System.Diagnostics.Process StartSleepProcess(string seconds)
         => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("sleep", seconds)
         {

@@ -233,7 +233,7 @@ public sealed class Harness
             try
             {
                 log.Info($"cloning {spec.RepoUrl} @ {spec.GitRef}");
-                _options.SourceFetch.ClonePinned(spec.RepoUrl, spec.GitRef, _options.SourceRoot);
+                _options.SourceFetch.ClonePinned(spec.RepoUrl, spec.GitRef, _options.SourceRoot, cancellationToken);
             }
             catch (SourceFetchException ex)
             {

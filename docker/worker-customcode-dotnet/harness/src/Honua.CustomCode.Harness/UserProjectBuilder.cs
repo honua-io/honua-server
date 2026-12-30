@@ -173,27 +173,14 @@ public sealed class UserProjectBuilder
 
     internal static ProcessResult DrainAndWaitForBuild(Process process, TimeSpan timeout)
     {
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        var waitMs = (int)Math.Min(int.MaxValue, Math.Max(1, timeout.TotalMilliseconds));
-        if (!process.WaitForExit(waitMs))
+        try
         {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-                process.WaitForExit(5000);
-            }
-            catch (InvalidOperationException)
-            {
-                // Process exited concurrently.
-            }
-
+            return SourceFetch.DrainAndWaitProcess(process, timeout);
+        }
+        catch (TimeoutException)
+        {
             throw new UserBuildException($"dotnet build timed out after {timeout.TotalSeconds:0.#}s.");
         }
-
-        process.WaitForExit();
-        Task.WaitAll(stdoutTask, stderrTask);
-        return new ProcessResult(process.ExitCode, stdoutTask.GetAwaiter().GetResult(), stderrTask.GetAwaiter().GetResult());
     }
 
     // The build runs the user's MSBuild targets before the harness scrubs its own environment,
