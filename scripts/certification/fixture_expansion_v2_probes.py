@@ -49,6 +49,9 @@ MIN_STATUS_PARTS, COORD_PAIR_LEN = 2, 2
 MAX_LON_DEG, MAX_LAT_DEG, MAX_MERCATOR_LAT_DEG = 180.0, 90.0, 85.06
 UNBOUNDED_RECORD_REQUEST, PAST_EOF_OFFSET, UNSATISFIABLE_RANGE_START = 100000, 999999, 999999999
 ANTIMERIDIAN_BBOX = (179.5, -10.0, 180.0, 10.0)
+WFS_CRS02_BBOX_COORDS = (37.70, -122.50, 37.735, -122.455)
+WFS_CRS02_BBOX_EXPECTED = ("alpha", "beta", "gamma")
+LIM05_BBOX_QUERIES = ("not-a-bbox", "-123,40,-122,37", "-200,-95,200,95")
 CONTENT_RANGE_RE = re.compile(r"^bytes (\d+)-(\d+)/(\d+)$")
 UNSATISFIABLE_RANGE_RE = re.compile(r"^bytes \*/(\d+)$")
 CANONICAL_SEED_POINTS: dict[str, tuple[float, float]] = {
@@ -56,7 +59,7 @@ CANONICAL_SEED_POINTS: dict[str, tuple[float, float]] = {
     "delta": (-122.4450, 37.7400), "epsilon": (-122.4300, 37.7500), "zeta": (-122.4150, 37.7600),
     "eta": (-122.4000, 37.7700), "theta": (-122.3850, 37.7800), "iota": (-122.3700, 37.7900),
 }
-CLIENT_ERROR_CASES = frozenset({"FIX2-CRS-04", "FIX2-LIM-02", "FIX2-LIM-04", "FIX2-LIM-05"})
+CLIENT_ERROR_CASES = frozenset({"FIX2-CRS-04", "FIX2-LIM-02", "FIX2-LIM-04"})
 
 
 @dataclass(frozen=True)
@@ -141,7 +144,7 @@ def http_call(base_url: str, probe: ProbeRequest, timeout: float) -> HttpResult:
         headers = {k.lower(): v for k, v in err.headers.items()}
         raw = err.read()
         return HttpResult(err.code, headers, raw.decode("utf-8", errors="replace"), None, raw)
-    except (urllib.error.URLError, TimeoutError, OSError) as err:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as err:
         return HttpResult(0, {}, "", str(err), b"")
 
 
@@ -307,23 +310,59 @@ def _parse_gml_positions(root: ET.Element) -> tuple[list[tuple[float, float]], s
     return positions, None
 
 
-def _check_crs02(case: dict[str, Any], res: HttpResult) -> str | None:
+def _parse_crs02_positions(case: dict[str, Any], res: HttpResult) -> tuple[list[tuple[float, float]], str | None]:
     try:
         positions, err = _parse_gml_positions(ET.fromstring(res.body))
     except (ET.ParseError, ValueError) as exc:
-        return f"FIX2-CRS-02 invalid GML XML/coordinates: {exc}"
+        return [], f"FIX2-CRS-02 invalid GML XML/coordinates: {exc}"
     if err or not positions:
-        return err or "FIX2-CRS-02 returned no gml:pos coordinates"
+        return [], err or "FIX2-CRS-02 returned no gml:pos coordinates"
     tol = _case_tolerance(case, DEFAULT_DEGREE_TOLERANCE)
     for lat, lon in positions:
         if not (-MAX_LAT_DEG <= lat <= MAX_LAT_DEG and -MAX_LON_DEG <= lon <= MAX_LON_DEG) or not _matches_canonical_lon_lat((lon, lat), None, tol):
-            return f"EPSG:4326 gml:pos [{lat}, {lon}] does not match canonical [lat, lon] fixture within {tol} deg"
+            return [], f"EPSG:4326 gml:pos [{lat}, {lon}] does not match canonical [lat, lon] fixture within {tol} deg"
+    return positions, None
+
+
+def _check_crs02_bbox_selection(positions: list[tuple[float, float]], tol: float) -> str | None:
+    min_lat, min_lon, max_lat, max_lon = WFS_CRS02_BBOX_COORDS
+    for lat, lon in positions:
+        if not (min_lat - tol <= lat <= max_lat + tol and min_lon - tol <= lon <= max_lon + tol):
+            return f"EPSG:4326 BBOX returned out-of-box gml:pos [{lat}, {lon}]"
+    for name in WFS_CRS02_BBOX_EXPECTED:
+        elon, elat = CANONICAL_SEED_POINTS[name]
+        if not any(abs(lat - elat) <= tol and abs(lon - elon) <= tol for lat, lon in positions):
+            return f"EPSG:4326 lat-first BBOX missed expected seed point {name!r}"
     return None
+
+
+def _run_wfs_epsg4326_axis_order(case: dict[str, Any], settings: RunSettings) -> dict[str, Any]:
+    base = "/ogc/services/test_service/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=test_service:0&SRSNAME=urn:ogc:def:crs:EPSG::4326"
+    base_probe = ProbeRequest("GET", f"{base}&COUNT=5", {})
+    base_res = http_call(settings.base_url, base_probe, settings.timeout)
+    if base_res.error or base_res.status != HTTP_OK:
+        return _result_row(case, base_probe, (base_res.status, base_res.error or f"expected 200, got {base_res.status}"))
+    _, base_err = _parse_crs02_positions(case, base_res)
+    if base_err:
+        return _result_row(case, base_probe, (base_res.status, base_err))
+    bbox_param = ",".join(str(v) for v in WFS_CRS02_BBOX_COORDS) + ",urn:ogc:def:crs:EPSG::4326"
+    bbox_probe = ProbeRequest("GET", f"{base}&BBOX={bbox_param}&COUNT=5", {})
+    bbox_res = http_call(settings.base_url, bbox_probe, settings.timeout)
+    if bbox_res.error or bbox_res.status != HTTP_OK:
+        return _result_row(case, bbox_probe, (bbox_res.status, bbox_res.error or f"expected 200 for lat-first BBOX, got {bbox_res.status}"))
+    positions, pos_err = _parse_crs02_positions(case, bbox_res)
+    if pos_err:
+        return _result_row(case, bbox_probe, (bbox_res.status, pos_err))
+    tol = _case_tolerance(case, DEFAULT_DEGREE_TOLERANCE)
+    return _result_row(case, bbox_probe, (bbox_res.status, _check_crs02_bbox_selection(positions, tol)))
 
 
 def _check_projected_point(point: tuple[float, float], name: str | None, tol: float) -> str | None:
     x, y = point
-    inv_lon, inv_lat = _inverse_3857_to_wgs84(x, y)
+    try:
+        inv_lon, inv_lat = _inverse_3857_to_wgs84(x, y)
+    except (OverflowError, ValueError):
+        return f"EPSG:3857 coordinate ({x}, {y}) overflowed inverse projection"
     if not (-MAX_LON_DEG <= inv_lon <= MAX_LON_DEG and -MAX_MERCATOR_LAT_DEG <= inv_lat <= MAX_MERCATOR_LAT_DEG):
         return f"EPSG:3857 coordinate ({x}, {y}) inverted outside WGS84 bounds"
     rt_x, rt_y = _project_wgs84_to_3857(inv_lon, inv_lat)
@@ -412,7 +451,6 @@ def _check_auth_denial(probe: ProbeRequest, res: HttpResult) -> str | None:
 def _check_static_invariant(case: dict[str, Any], probe: ProbeRequest, res: HttpResult) -> str | None:
     checks = {
         "FIX2-CRS-01": lambda: _check_crs01(case, res),
-        "FIX2-CRS-02": lambda: _check_crs02(case, res),
         "FIX2-CRS-03": lambda: _check_crs03(case, res),
         "FIX2-LIM-03": lambda: _check_lim03(res),
         "FIX2-HTTP-04": lambda: _check_http04(res),
@@ -501,11 +539,31 @@ def _validate_limit_payload(payload: dict[str, Any], max_rec: int | None, total_
     exceeded = payload.get("exceededTransferLimit")
     if not isinstance(exceeded, bool):
         return "FIX2-LIM-01 requires boolean exceededTransferLimit"
-    if max_rec is not None and len(features) > max_rec:
+    if max_rec is None:
+        return "FIX2-LIM-01 could not read positive maxRecordCount from layer metadata"
+    if total_count is None:
+        return "FIX2-LIM-01 could not read total count from returnCountOnly=true"
+    if len(features) > max_rec:
         return f"returned {len(features)} features exceeding maxRecordCount {max_rec}"
-    if total_count is not None and total_count > len(features) and not exceeded:
+    if total_count > len(features) and not exceeded:
         return f"returned {len(features)} of {total_count} features without exceededTransferLimit=true"
     return None
+
+
+def _run_malformed_bbox(case: dict[str, Any], settings: RunSettings) -> dict[str, Any]:
+    expected_codes = case["expectedResult"].get("statusCodes") or []
+    last_probe = ProbeRequest("GET", f"/ogc/features/collections/0/items?bbox={LIM05_BBOX_QUERIES[0]}", {})
+    last_status = 0
+    for bbox_val in LIM05_BBOX_QUERIES:
+        last_probe = ProbeRequest("GET", f"/ogc/features/collections/0/items?bbox={bbox_val}", {})
+        res = http_call(settings.base_url, last_probe, settings.timeout)
+        last_status = res.status
+        if res.error or res.status not in expected_codes:
+            return _result_row(case, last_probe, (res.status, res.error or f"bbox={bbox_val}: expected status in {expected_codes}, got {res.status}"))
+        body_err = _check_client_error_body(res)
+        if body_err:
+            return _result_row(case, last_probe, (res.status, f"bbox={bbox_val}: {body_err}"))
+    return _result_row(case, last_probe, (last_status, None))
 
 
 def _run_max_record_limit(case: dict[str, Any], settings: RunSettings) -> dict[str, Any]:
@@ -554,7 +612,7 @@ def _compare_head_and_get(head_res: HttpResult, get_res: HttpResult) -> str | No
     if not get_ct or head_ct != get_ct:
         return f"HEAD Content-Type {head_ct!r} != GET {get_ct!r}"
     get_etag, head_etag = get_res.headers.get("etag", ""), head_res.headers.get("etag", "")
-    if get_etag and head_etag != get_etag:
+    if (get_etag or head_etag) and head_etag != get_etag:
         return f"HEAD ETag {head_etag!r} != GET {get_etag!r}"
     head_cl = head_res.headers.get("content-length")
     if head_cl is not None and head_cl != str(len(get_res.raw_body)):
@@ -605,6 +663,9 @@ def _snapshot_editable_collection(settings: RunSettings) -> tuple[list[dict[str,
         return [], "editable collection snapshot did not return a GeoJSON FeatureCollection"
     if not _is_plain_int(payload.get("numberReturned")) or payload["numberReturned"] != len(features):
         return [], "editable collection snapshot missing matching numberReturned"
+    matched = payload.get("numberMatched")
+    if matched is not None and (not _is_plain_int(matched) or matched > len(features)):
+        return [], f"editable collection snapshot truncated ({len(features)} of {matched} features)"
     return features, None
 
 
@@ -612,31 +673,61 @@ def _canonical_feature_snapshot(features: list[dict[str, Any]]) -> list[str]:
     return sorted(json.dumps(feat, sort_keys=True, separators=(",", ":")) for feat in features)
 
 
+def _mutate_feature_name(raw_body: bytes, marker: str) -> tuple[bytes, str | None]:
+    payload, err = _parse_json_object(raw_body.decode("utf-8", errors="replace"))
+    if err or payload is None:
+        return b"", f"editable feature payload invalid: {err}"
+    props = payload.get("properties")
+    if not isinstance(props, dict):
+        return b"", "editable feature payload missing properties object"
+    updated = {**payload, "properties": {**props, "name": marker}}
+    return json.dumps(updated, separators=(",", ":")).encode("utf-8"), None
+
+
+def _read_feature_name(body: str) -> str | None:
+    payload, _ = _parse_json_object(body)
+    props = payload.get("properties") if payload else None
+    return props.get("name") if isinstance(props, dict) and isinstance(props.get("name"), str) else None
+
+
+def _get_editable_item_by_path(item_path: str, settings: RunSettings) -> tuple[str, bytes, str | None]:
+    item_res = http_call(settings.base_url, ProbeRequest("GET", item_path, _auth_headers(settings)), settings.timeout)
+    if item_res.error or item_res.status != HTTP_OK:
+        return "", b"", item_res.error or f"editable item GET returned {item_res.status}"
+    etag = item_res.headers.get("etag", "")
+    return (etag, item_res.raw_body, None) if etag else ("", b"", "editable item GET returned no ETag header")
+
+
 def _fetch_editable_item(settings: RunSettings) -> tuple[str, str, bytes, str | None]:
     features, list_err = _snapshot_editable_collection(settings)
     if list_err or not features:
         return "", "", b"", list_err or f"no editable features in collection {settings.editable_collection}"
     item_path = f"/ogc/features/collections/{settings.editable_collection}/items/{features[0].get('id')}"
-    item_res = http_call(settings.base_url, ProbeRequest("GET", item_path, _auth_headers(settings)), settings.timeout)
-    if item_res.error or item_res.status != HTTP_OK:
-        return item_path, "", b"", item_res.error or f"editable item GET returned {item_res.status}"
-    etag = item_res.headers.get("etag", "")
-    return (item_path, etag, item_res.raw_body, None) if etag else (item_path, "", b"", "editable item GET returned no ETag header")
+    etag, raw_body, item_err = _get_editable_item_by_path(item_path, settings)
+    return item_path, etag, raw_body, item_err
 
 
 def _run_stale_if_match(case: dict[str, Any], settings: RunSettings) -> dict[str, Any]:
     item_path, before_etag, before_body, err = _fetch_editable_item(settings)
     if err:
         return _result_row(case, ProbeRequest("PUT", item_path or f"/ogc/features/collections/{settings.editable_collection}/items", {}), (0, err))
+    marker = f"fix2-http-05-stale-{uuid.uuid4().hex[:12]}"
+    mutated_body, mut_err = _mutate_feature_name(before_body, marker)
+    if mut_err:
+        return _result_row(case, ProbeRequest("PUT", item_path, {}), (0, mut_err))
     headers = {**_auth_headers(settings), "Content-Type": "application/geo+json", "If-Match": '"stale-etag-mismatch"'}
-    probe = ProbeRequest("PUT", item_path, headers, before_body)
+    probe = ProbeRequest("PUT", item_path, headers, mutated_body)
     res = http_call(settings.base_url, probe, settings.timeout)
     if res.error or res.status != HTTP_PRECONDITION_FAILED:
         return _result_row(case, probe, (res.status, res.error or f"expected 412, got {res.status}"))
     after_res = http_call(settings.base_url, ProbeRequest("GET", item_path, _auth_headers(settings)), settings.timeout)
     if after_res.error or after_res.status != HTTP_OK:
         return _result_row(case, probe, (res.status, after_res.error or f"post-412 readback returned {after_res.status}"))
-    unchanged = after_res.headers.get("etag", "") == before_etag and after_res.raw_body == before_body
+    unchanged = (
+        after_res.headers.get("etag", "") == before_etag
+        and after_res.raw_body == before_body
+        and _read_feature_name(after_res.body) != marker
+    )
     return _result_row(case, probe, (res.status, None if unchanged else "stale If-Match modified persisted feature state"))
 
 
@@ -651,6 +742,16 @@ def _parse_single_add_oid(res: HttpResult, expected_codes: list[int]) -> tuple[A
         return None, "applyEdits response must include a single addResults entry"
     entry = add_results[0]
     return (entry["objectId"], None) if (entry.get("success") is True and entry.get("objectId") is not None) else (None, f"applyEdits add failed: {entry!r}")
+
+
+def _delete_applied_feature(path: str, object_id: Any, settings: RunSettings) -> None:
+    cleanup = ProbeRequest(
+        "POST",
+        path,
+        {**_auth_headers(settings), "Content-Type": "application/json"},
+        json.dumps({"deletes": [object_id]}).encode("utf-8"),
+    )
+    http_call(settings.base_url, cleanup, settings.timeout)
 
 
 def _run_idempotent_retry(case: dict[str, Any], settings: RunSettings) -> dict[str, Any]:
@@ -669,16 +770,19 @@ def _run_idempotent_retry(case: dict[str, Any], settings: RunSettings) -> dict[s
     first_oid, err1 = _parse_single_add_oid(http_call(settings.base_url, probe, settings.timeout), expected_codes)
     if err1:
         return _result_row(case, probe, (0, f"initial applyEdits failed: {err1}"))
-    retry_res = http_call(settings.base_url, probe, settings.timeout)
-    retry_oid, err2 = _parse_single_add_oid(retry_res, expected_codes)
-    if err2 or str(retry_oid) != str(first_oid):
-        return _result_row(case, probe, (retry_res.status, err2 or f"retry created duplicate objectId {retry_oid} != {first_oid}"))
-    after, after_err = _snapshot_editable_collection(settings)
-    if after_err:
-        return _result_row(case, probe, (retry_res.status, after_err))
-    matches = [f for f in after if isinstance(f.get("properties"), dict) and f["properties"].get("name") == marker]
-    ok = len(matches) == 1 and str(matches[0].get("id")) == str(first_oid) and len(after) == len(before) + 1
-    return _result_row(case, probe, (retry_res.status, None if ok else f"post-retry readback mismatch: matched={len(matches)}, before={len(before)}, after={len(after)}"))
+    try:
+        retry_res = http_call(settings.base_url, probe, settings.timeout)
+        retry_oid, err2 = _parse_single_add_oid(retry_res, expected_codes)
+        if err2 or str(retry_oid) != str(first_oid):
+            return _result_row(case, probe, (retry_res.status, err2 or f"retry created duplicate objectId {retry_oid} != {first_oid}"))
+        after, after_err = _snapshot_editable_collection(settings)
+        if after_err:
+            return _result_row(case, probe, (retry_res.status, after_err))
+        matches = [f for f in after if isinstance(f.get("properties"), dict) and f["properties"].get("name") == marker]
+        ok = len(matches) == 1 and str(matches[0].get("id")) == str(first_oid) and len(after) == len(before) + 1
+        return _result_row(case, probe, (retry_res.status, None if ok else f"post-retry readback mismatch: matched={len(matches)}, before={len(before)}, after={len(after)}"))
+    finally:
+        _delete_applied_feature(path, first_oid, settings)
 
 
 def _run_rollback_preservation(case: dict[str, Any], settings: RunSettings) -> dict[str, Any]:
@@ -708,33 +812,50 @@ def _run_rollback_preservation(case: dict[str, Any], settings: RunSettings) -> d
     return _result_row(case, probe, (res.status, None if unchanged else "failed applyEdits left partial state changes"))
 
 
-def _verify_converged_item(item_path: str, retry_res: HttpResult, settings: RunSettings) -> str | None:
+def _verify_converged_item(item_path: str, expected: tuple[str, str, HttpResult], settings: RunSettings) -> tuple[str, str | None]:
+    expected_name, prev_etag, retry_res = expected
     after = http_call(settings.base_url, ProbeRequest("GET", item_path, _auth_headers(settings)), settings.timeout)
     if after.error or after.status != HTTP_OK:
-        return after.error or f"post-retry readback returned {after.status}"
+        return "", after.error or f"post-retry readback returned {after.status}"
+    if _read_feature_name(after.body) != expected_name:
+        return "", f"post-retry readback did not persist expected name {expected_name!r}"
+    after_etag = after.headers.get("etag", "")
+    if not after_etag or after_etag == prev_etag:
+        return after_etag, f"post-retry ETag {after_etag!r} did not advance from {prev_etag!r}"
     retry_etag = retry_res.headers.get("etag", "")
-    if retry_etag and after.headers.get("etag", "") != retry_etag:
-        return f"post-retry ETag {after.headers.get('etag', '')!r} did not converge to {retry_etag!r}"
-    return None
+    if retry_etag and after_etag != retry_etag:
+        return after_etag, f"post-retry ETag {after_etag!r} did not converge to {retry_etag!r}"
+    return after_etag, None
 
 
 def _run_conflict_recovery(case: dict[str, Any], settings: RunSettings) -> dict[str, Any]:
-    item_path, before_etag, body, err = _fetch_editable_item(settings)
+    item_path, before_etag, before_body, err = _fetch_editable_item(settings)
     if err:
         return _result_row(case, ProbeRequest("PUT", item_path or f"/ogc/features/collections/{settings.editable_collection}/items", {}), (0, err))
     base_hdr = {**_auth_headers(settings), "Content-Type": "application/geo+json"}
-    stale_res = http_call(settings.base_url, ProbeRequest("PUT", item_path, {**base_hdr, "If-Match": '"stale-etag-mismatch"'}, body), settings.timeout)
+    stale_marker = f"fix2-rec-03-stale-{uuid.uuid4().hex[:12]}"
+    stale_body, stale_err = _mutate_feature_name(before_body, stale_marker)
+    if stale_err:
+        return _result_row(case, ProbeRequest("PUT", item_path, base_hdr), (0, stale_err))
+    stale_res = http_call(settings.base_url, ProbeRequest("PUT", item_path, {**base_hdr, "If-Match": '"stale-etag-mismatch"'}, stale_body), settings.timeout)
     if stale_res.status != HTTP_PRECONDITION_FAILED:
         return _result_row(case, ProbeRequest("PUT", item_path, base_hdr), (stale_res.status, f"expected initial stale PUT 412, got {stale_res.status}"))
-    refreshed_path, fresh_etag, fresh_body, refresh_err = _fetch_editable_item(settings)
-    if refresh_err or fresh_etag != before_etag:
-        return _result_row(case, ProbeRequest("PUT", item_path, base_hdr), (0, refresh_err or "stale 412 altered item ETag"))
-    retry_probe = ProbeRequest("PUT", refreshed_path, {**base_hdr, "If-Match": fresh_etag}, fresh_body)
+    fresh_etag, fresh_body, refresh_err = _get_editable_item_by_path(item_path, settings)
+    if refresh_err or fresh_etag != before_etag or _read_feature_name(fresh_body.decode("utf-8", errors="replace")) == stale_marker:
+        return _result_row(case, ProbeRequest("PUT", item_path, base_hdr), (0, refresh_err or "stale 412 altered item state"))
+    retry_marker = f"fix2-rec-03-retry-{uuid.uuid4().hex[:12]}"
+    retry_body, retry_err = _mutate_feature_name(fresh_body, retry_marker)
+    if retry_err:
+        return _result_row(case, ProbeRequest("PUT", item_path, base_hdr), (0, retry_err))
+    retry_probe = ProbeRequest("PUT", item_path, {**base_hdr, "If-Match": fresh_etag}, retry_body)
     retry_res = http_call(settings.base_url, retry_probe, settings.timeout)
     expected_codes = case["expectedResult"].get("statusCodes") or []
     if retry_res.error or retry_res.status not in expected_codes:
         return _result_row(case, retry_probe, (retry_res.status, retry_res.error or f"expected status in {expected_codes}, got {retry_res.status}"))
-    return _result_row(case, retry_probe, (retry_res.status, _verify_converged_item(refreshed_path, retry_res, settings)))
+    after_etag, conv_err = _verify_converged_item(item_path, (retry_marker, fresh_etag, retry_res), settings)
+    if conv_err is None and after_etag:
+        http_call(settings.base_url, ProbeRequest("PUT", item_path, {**base_hdr, "If-Match": after_etag}, before_body), settings.timeout)
+    return _result_row(case, retry_probe, (retry_res.status, conv_err))
 
 
 def _run_bearer_denial(
@@ -754,13 +875,11 @@ def _run_bearer_denial(
 def static_probe_table(settings: RunSettings) -> dict[str, ProbeRequest]:
     return {
         "FIX2-CRS-01": ProbeRequest("GET", "/ogc/features/collections/0/items?limit=5", {}),
-        "FIX2-CRS-02": ProbeRequest("GET", "/ogc/services/test_service/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=test_service:0&SRSNAME=urn:ogc:def:crs:EPSG::4326&COUNT=5", {}),
         "FIX2-CRS-03": ProbeRequest("GET", "/rest/services/test_service/FeatureServer/0/query?where=1%3D1&outSR=3857&f=json", {}),
         "FIX2-CRS-04": ProbeRequest("GET", "/ogc/features/collections/0/items?crs=http://www.opengis.net/def/crs/EPSG/0/999999", {}),
         "FIX2-LIM-02": ProbeRequest("GET", "/ogc/features/collections/0/items?limit=-1", {}),
         "FIX2-LIM-03": ProbeRequest("GET", f"/ogc/features/collections/0/items?offset={PAST_EOF_OFFSET}&limit=10", {}),
         "FIX2-LIM-04": ProbeRequest("GET", f"/edr/collections/{settings.edr_collection}/cube?bbox=-180,-90,180,90&limit=1000000", {}),
-        "FIX2-LIM-05": ProbeRequest("GET", "/ogc/features/collections/0/items?bbox=not-a-bbox", {}),
         "FIX2-HTTP-04": ProbeRequest("GET", settings.pmtiles_path, {"Range": f"bytes={UNSATISFIABLE_RANGE_START}-1000000000"}),
         "FIX2-AUTH-01": ProbeRequest("GET", "/api/v1/admin/services", {}, check_no_leak=True),
         "FIX2-AUTH-02": ProbeRequest("GET", "/api/v1/admin/services", {"Authorization": "Bearer malformed.invalid.jwt"}, check_no_leak=True),
@@ -770,7 +889,8 @@ def static_probe_table(settings: RunSettings) -> dict[str, ProbeRequest]:
 
 def _execute_dynamic_case(case: dict[str, Any], settings: RunSettings) -> dict[str, Any] | None:
     handlers = {
-        "FIX2-CRS-05": _run_antimeridian_bbox, "FIX2-LIM-01": _run_max_record_limit,
+        "FIX2-CRS-02": _run_wfs_epsg4326_axis_order, "FIX2-CRS-05": _run_antimeridian_bbox,
+        "FIX2-LIM-01": _run_max_record_limit, "FIX2-LIM-05": _run_malformed_bbox,
         "FIX2-HTTP-01": _run_byte_range, "FIX2-HTTP-02": _run_head_parity,
         "FIX2-HTTP-03": _run_conditional_get, "FIX2-HTTP-05": _run_stale_if_match,
         "FIX2-REC-01": _run_idempotent_retry, "FIX2-REC-02": _run_rollback_preservation,

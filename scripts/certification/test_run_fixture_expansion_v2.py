@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -28,8 +29,9 @@ VALID_DIGEST = "sha256:" + "b" * 64
 VALID_CUT = "2026-12-27T18:00:00Z"
 SIGNING_KEY = "client-compat-certification-signing-key-2026-wave-1"
 LIVE_ITEMS_ETAG = '"live-items-rev-7"'
-LIVE_EDIT_ETAG = '"live-edit-item-42"'
 BAD_REQUEST_TOKENS = ("crs=", "limit=-1", "bbox=not-a-bbox", "limit=1000000")
+INVERTED_BBOX_TOKEN = "bbox=-123,40,-122,37"
+OUT_OF_RANGE_BBOX_TOKEN = "bbox=-200,-95,200,95"
 PMTILES_CANONICAL_PATH = "/api/v1/tiles/pmtiles/pmtiles/test_service/0/WebMercatorQuad.pmtiles"
 EARTH_RADIUS_M = 6378137.0
 SEED_POINTS = (
@@ -83,9 +85,13 @@ def _seed_geojson_features(limit: int, axis_order: str = "lon-lat") -> list[dict
     return rows
 
 
-def _wfs_gml_body(axis_order: str = "lat-lon") -> bytes:
+def _wfs_gml_body(
+    axis_order: str = "lat-lon",
+    points: tuple[tuple[str, float, float], ...] | None = None,
+) -> bytes:
+    selected = SEED_POINTS[:5] if points is None else points
     members = []
-    for idx, (name, lon, lat) in enumerate(SEED_POINTS[:5], start=1):
+    for idx, (name, lon, lat) in enumerate(selected, start=1):
         first, second = (lon, lat) if axis_order == "lon-lat" else (lat, lon)
         members.append(
             f'<wfs:member><app:Feature gml:id="f_{idx}">'
@@ -121,9 +127,10 @@ def _featureserver_projected_body(offset_m: float = 0.0) -> bytes:
 
 
 def _featureserver_limited_body(faults: dict[str, Any]) -> bytes:
+    count = MAX_RECORD_COUNT + 1 if faults.get("exceed_max_record_count") else MAX_RECORD_COUNT
     features = [
         {"attributes": {"objectid": idx, "name": name}, "geometry": {"x": lon, "y": lat}}
-        for idx, (name, lon, lat) in enumerate(SEED_POINTS[:MAX_RECORD_COUNT], start=1)
+        for idx, (name, lon, lat) in enumerate(SEED_POINTS[:count], start=1)
     ]
     payload: dict[str, Any] = {"features": features}
     if not faults.get("omit_transfer_limit"):
@@ -131,11 +138,15 @@ def _featureserver_limited_body(faults: dict[str, Any]) -> bytes:
     return json.dumps(payload).encode("utf-8")
 
 
+def _feature_content_etag(feature: dict[str, Any]) -> str:
+    canonical = json.dumps(feature, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return f'"{hashlib.sha256(canonical).hexdigest()[:16]}"'
+
+
 class MockFixtureServer:
     def __init__(self, faults: dict[str, Any] | None = None) -> None:
         self.faults = dict(faults or {})
         self.lock = threading.Lock()
-        self.edit_etag = LIVE_EDIT_ETAG
         self.next_oid = 2
         self.idempotency_map: dict[str, dict[str, Any]] = {}
         self.editable_items: list[dict[str, Any]] = [{
@@ -144,6 +155,7 @@ class MockFixtureServer:
             "geometry": {"type": "Point", "coordinates": [-122.42, 37.76]},
             "properties": {"name": "a"},
         }]
+        self.edit_etag = _feature_content_etag(self.editable_items[0])
 
     def handle(
         self, handler: http.server.BaseHTTPRequestHandler, body: bytes
@@ -161,7 +173,7 @@ class MockFixtureServer:
         if path.startswith("/rest/services/test_service/FeatureServer/10/applyEdits"):
             return self._apply_edits(headers, body)
         if path.startswith("/ogc/services/test_service/wfs"):
-            return self._wfs()
+            return self._wfs(path)
         if path.startswith("/rest/services/test_service/FeatureServer/0"):
             return self._featureserver_zero(path)
         return self._ogc_zero(handler.command, path, headers)
@@ -202,15 +214,32 @@ class MockFixtureServer:
             return 206, hdrs, chunk
         return 200, {"Content-Type": "application/octet-stream"}, PMTILES_PAYLOAD
 
-    def _wfs(self) -> tuple[int, dict[str, str], bytes]:
+    def _wfs(self, path: str) -> tuple[int, dict[str, str], bytes]:
         axis_order = "lon-lat" if self.faults.get("swap_crs02") else "lat-lon"
-        return 200, {"Content-Type": "application/gml+xml; version=3.2"}, _wfs_gml_body(axis_order)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+        bbox_raw = (query.get("BBOX") or query.get("bbox") or [None])[0]
+        points: tuple[tuple[str, float, float], ...] | None = None
+        if bbox_raw:
+            nums = [float(part) for part in bbox_raw.split(",")[:4]]
+            if self.faults.get("lon_first_crs02_bbox"):
+                min_lon, min_lat, max_lon, max_lat = nums
+            else:
+                min_lat, min_lon, max_lat, max_lon = nums
+            points = tuple(
+                row for row in SEED_POINTS
+                if min_lat <= row[2] <= max_lat and min_lon <= row[1] <= max_lon
+            )
+        return 200, {"Content-Type": "application/gml+xml; version=3.2"}, _wfs_gml_body(axis_order, points)
 
     def _featureserver_zero(self, path: str) -> tuple[int, dict[str, str], bytes]:
         if "/query" not in path:
+            if self.faults.get("missing_layer_metadata"):
+                return 500, {"Content-Type": "application/json"}, b'{"error":"metadata unavailable"}'
             body = json.dumps({"id": 0, "maxRecordCount": MAX_RECORD_COUNT}).encode("utf-8")
             return 200, {"Content-Type": "application/json"}, body
         if "returnCountOnly=true" in path:
+            if self.faults.get("missing_layer_count"):
+                return 500, {"Content-Type": "application/json"}, b'{"error":"count unavailable"}'
             return 200, {"Content-Type": "application/json"}, json.dumps({"count": len(SEED_POINTS)}).encode("utf-8")
         if "outSR=3857" in path:
             offset = float(self.faults.get("crs03_offset_m", 0.0))
@@ -229,6 +258,10 @@ class MockFixtureServer:
     def _ogc_zero(
         self, command: str, path: str, headers: dict[str, str]
     ) -> tuple[int, dict[str, str], bytes]:
+        if INVERTED_BBOX_TOKEN in path and not self.faults.get("accept_inverted_bbox"):
+            return 400, {"Content-Type": "application/problem+json"}, b'{"title":"Invalid bbox","status":400}'
+        if OUT_OF_RANGE_BBOX_TOKEN in path and not self.faults.get("accept_out_of_range_bbox"):
+            return 400, {"Content-Type": "application/problem+json"}, b'{"title":"Out of range bbox","status":400}'
         if any(token in path for token in BAD_REQUEST_TOKENS):
             return 400, {"Content-Type": "application/problem+json"}, b'{"title":"Bad Request","status":400}'
         if headers.get("If-None-Match") == LIVE_ITEMS_ETAG:
@@ -244,6 +277,8 @@ class MockFixtureServer:
         axis_order = "lat-lon" if self.faults.get("swap_crs01") else "lon-lat"
         feats = _seed_geojson_features(limit, axis_order=axis_order)
         hdrs = {"Content-Type": "application/geo+json", "ETag": LIVE_ITEMS_ETAG}
+        if command == "GET" and self.faults.get("head_etag_only"):
+            hdrs.pop("ETag", None)
         if command == "HEAD" and self.faults.get("head_etag_mismatch"):
             hdrs["ETag"] = '"different-head-etag"'
         return 200, hdrs, self._ogc_collection_payload(feats, len(SEED_POINTS), [])
@@ -254,7 +289,8 @@ class MockFixtureServer:
         command, path = handler.command, handler.path
         with self.lock:
             if command == "GET" and "/items/" not in path:
-                payload = self._ogc_collection_payload(list(self.editable_items), len(self.editable_items), [])
+                matched = len(self.editable_items) + (1 if self.faults.get("truncate_editable_snapshot") else 0)
+                payload = self._ogc_collection_payload(list(self.editable_items), matched, [])
                 return 200, {"Content-Type": "application/geo+json", "ETag": LIVE_ITEMS_ETAG}, payload
             if command == "GET" and path.endswith("/items/1"):
                 return 200, {"Content-Type": "application/geo+json", "ETag": self.edit_etag}, json.dumps(self.editable_items[0]).encode("utf-8")
@@ -265,23 +301,31 @@ class MockFixtureServer:
     def _handle_editable_put(
         self, headers: dict[str, str], body: bytes
     ) -> tuple[int, dict[str, str], bytes]:
+        parsed = json.loads(body.decode("utf-8"))
         if headers.get("If-Match") != self.edit_etag:
             if self.faults.get("mutate_on_412"):
-                self.editable_items[0]["properties"]["name"] = "corrupted"
+                self.editable_items[0] = parsed
+                self.edit_etag = _feature_content_etag(parsed)
             return 412, {}, b'{"title":"Precondition Failed"}'
-        parsed = json.loads(body.decode("utf-8"))
         if parsed.get("type") != "Feature" or "properties" not in parsed:
             return 400, {}, b'{"title":"Invalid Feature"}'
-        new_etag = '"live-edit-item-43"'
-        if not self.faults.get("drop_put_write"):
-            self.editable_items[0] = parsed
-            self.edit_etag = new_etag
-        return 200, {"ETag": new_etag}, b'{"status":"updated"}'
+        if self.faults.get("drop_put_write"):
+            return 200, {}, b'{"status":"updated"}'
+        self.editable_items[0] = parsed
+        self.edit_etag = _feature_content_etag(parsed)
+        return 200, {"ETag": self.edit_etag}, b'{"status":"updated"}'
 
     def _apply_edits(
         self, headers: dict[str, str], body: bytes
     ) -> tuple[int, dict[str, str], bytes]:
         parsed = json.loads(body.decode("utf-8"))
+        deletes = parsed.get("deletes") or []
+        if deletes:
+            with self.lock:
+                delete_ids = {str(oid) for oid in deletes}
+                self.editable_items = [item for item in self.editable_items if str(item.get("id")) not in delete_ids]
+                resp = {"deleteResults": [{"objectId": oid, "success": True} for oid in deletes]}
+                return 200, {"Content-Type": "application/json"}, json.dumps(resp).encode("utf-8")
         adds = parsed.get("adds") or []
         has_invalid = any("rings" in (item.get("geometry") or {}) for item in adds)
         with self.lock:
@@ -412,6 +456,8 @@ class RunFixtureExpansionV2Tests(unittest.TestCase):
                 "--require-all-tranche2",
             ])
             self.assertEqual(verify_rc, 0)
+            self.assertEqual(len(mock.editable_items), 1)
+            self.assertEqual(mock.editable_items[0]["properties"]["name"], "a")
 
     def test_empty_collection_stub_fails_invariant_cases(self) -> None:
         _, base_url = self._start_server(_empty_collection_stub)
@@ -439,20 +485,29 @@ class RunFixtureExpansionV2Tests(unittest.TestCase):
         fault_cases = (
             ("FIX2-CRS-01", {"swap_crs01": True}),
             ("FIX2-CRS-02", {"swap_crs02": True}),
+            ("FIX2-CRS-02", {"lon_first_crs02_bbox": True}),
             ("FIX2-CRS-03", {"crs03_offset_m": 2.0}),
             ("FIX2-CRS-05", {"wrap_crs05": True}),
         )
         for cid, faults in fault_cases:
             receipt, ok = self._run_families(MockFixtureServer(faults).handle, {"crs-axis"})
             by_id = {row["id"]: row for row in receipt["results"]}
-            self.assertFalse(ok, cid)
+            self.assertFalse(ok, f"{cid} with {faults}")
             self.assertEqual(by_id[cid]["status"], "fail", by_id[cid])
+
+        overflow_err = runner.PROBES._check_projected_point((0.0, 1e12), None, 0.5)
+        self.assertIsNotNone(overflow_err)
 
     def test_limits_invariants_reject_missing_truncation_and_next_link(self) -> None:
         fault_cases = (
             ("FIX2-LIM-01", {"omit_transfer_limit": True}),
             ("FIX2-LIM-01", {"false_transfer_limit": True}),
+            ("FIX2-LIM-01", {"missing_layer_metadata": True}),
+            ("FIX2-LIM-01", {"missing_layer_count": True}),
+            ("FIX2-LIM-01", {"exceed_max_record_count": True}),
             ("FIX2-LIM-03", {"lim03_next_link": True}),
+            ("FIX2-LIM-05", {"accept_inverted_bbox": True}),
+            ("FIX2-LIM-05", {"accept_out_of_range_bbox": True}),
         )
         for cid, faults in fault_cases:
             receipt, ok = self._run_families(MockFixtureServer(faults).handle, {"limits"})
@@ -460,12 +515,18 @@ class RunFixtureExpansionV2Tests(unittest.TestCase):
             self.assertFalse(ok, f"{cid} with {faults}")
             self.assertEqual(by_id[cid]["status"], "fail", by_id[cid])
 
+        no_meta_err = runner.PROBES._validate_limit_payload(
+            {"features": [{}], "exceededTransferLimit": True}, None, None
+        )
+        self.assertIsNotNone(no_meta_err)
+
     def test_http_range_head_and_conditional_violations_fail(self) -> None:
         fault_cases = (
             ("FIX2-HTTP-01", {"missing_206_range": True}),
             ("FIX2-HTTP-01", {"truncate_range": True}),
             ("FIX2-HTTP-01", {"bad_range_slice": True}),
             ("FIX2-HTTP-02", {"head_etag_mismatch": True}),
+            ("FIX2-HTTP-02", {"head_etag_only": True}),
             ("FIX2-HTTP-03", {"nonempty_304": True}),
             ("FIX2-HTTP-04", {"missing_416_range": True}),
             ("FIX2-HTTP-05", {"mutate_on_412": True}),
@@ -491,6 +552,7 @@ class RunFixtureExpansionV2Tests(unittest.TestCase):
         fault_cases = (
             ("FIX2-REC-01", {"duplicate_retry": True}),
             ("FIX2-REC-02", {"partial_rollback": True}),
+            ("FIX2-REC-02", {"truncate_editable_snapshot": True}),
             ("FIX2-REC-03", {"drop_put_write": True}),
         )
         for cid, faults in fault_cases:
@@ -541,6 +603,27 @@ class RunFixtureExpansionV2Tests(unittest.TestCase):
             runner.validate_candidate(runner.CandidateTarget("http://127.0.0.1:5000", "short", VALID_DIGEST, VALID_CUT))
         with self.assertRaises(ValueError):
             runner.validate_candidate(runner.CandidateTarget("http://127.0.0.1:5000", VALID_SHA, "md5:bad", VALID_CUT))
+
+    def test_http_call_handles_truncated_body_without_aborting(self) -> None:
+        class TruncatedHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Length", "500")
+                self.end_headers()
+                self.wfile.write(b"short")
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TruncatedHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        base_url = f"http://127.0.0.1:{server.server_address[1]}"
+        res = runner.PROBES.http_call(base_url, runner.PROBES.ProbeRequest("GET", "/truncated", {}), 5.0)
+        self.assertEqual(res.status, 0)
+        self.assertIsNotNone(res.error)
 
 
 if __name__ == "__main__":
