@@ -54,8 +54,8 @@ internal sealed partial class PostgresRasterImportService
     private sealed class ZoomLevelWork
     {
         public required int Zoom { get; init; }
-        public required IReadOnlyList<TileEnvelopePart> EnvelopeParts { get; init; }
-        public required DisplayStretchBounds StretchBounds { get; init; }
+        public required List<TileEnvelopePart> EnvelopeParts { get; init; }
+        public required IReadOnlyList<StretchBounds>? StretchBounds { get; init; }
         public required int TotalTiles { get; init; }
         public required List<int> SkippedZooms { get; init; }
     }
@@ -63,8 +63,8 @@ internal sealed partial class PostgresRasterImportService
     private sealed class ZoomBatchWork
     {
         public required int Zoom { get; init; }
-        public required IReadOnlyList<(int X, int Y)> Tiles { get; init; }
-        public required DisplayStretchBounds StretchBounds { get; init; }
+        public required List<(int X, int Y)> Tiles { get; init; }
+        public required IReadOnlyList<StretchBounds>? StretchBounds { get; init; }
     }
 
     private async Task<int> GenerateAndStoreTilesAsync(TileGenerationRequest request, CancellationToken cancellationToken)
@@ -260,7 +260,7 @@ internal sealed partial class PostgresRasterImportService
     }
 
     private static (int[] TileXs, int[] TileYs) SliceTileBatch(
-        IReadOnlyList<(int X, int Y)> tiles,
+        List<(int X, int Y)> tiles,
         int offset)
     {
         var count = Math.Min(TileBatchSize, tiles.Count - offset);
@@ -278,7 +278,7 @@ internal sealed partial class PostgresRasterImportService
     private string BuildTileInsertSql(
         string tileCoordsSelect,
         string envelope,
-        (string BatchJoin, string WindowFilter, DisplayStretchBounds StretchBounds) clause)
+        (string BatchJoin, string WindowFilter, IReadOnlyList<StretchBounds>? StretchBounds) clause)
     {
         var grid = $"""
             ST_MakeEmptyRaster(256, 256,
@@ -315,7 +315,7 @@ internal sealed partial class PostgresRasterImportService
 
     private static List<(int X, int Y)>? CollectBoundedZoomTiles(
         int zoom,
-        IReadOnlyList<TileEnvelopePart> parts,
+        List<TileEnvelopePart> parts,
         int remainingBudget)
     {
         var cap = Math.Min(MaxPreGeneratedTilesPerZoom, remainingBudget);
