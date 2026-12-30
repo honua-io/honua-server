@@ -7,22 +7,12 @@ using Npgsql;
 
 namespace Honua.Server.Features.HealthCheck;
 
-// The server keeps answering without a setting it cannot decrypt, so this degrades the roll-up and never fails readiness.
+// The server keeps answering without a setting it cannot read, so this degrades the roll-up and never fails readiness.
 internal sealed class SavedSettingsHealthCheck(IServiceProvider services) : IHealthCheck
 {
     public const string CheckName = "saved-settings";
     public const string UnreadableDataKey = "unreadable";
-
-    private static readonly string[] _kinds =
-    [
-        "agent-authority-ceiling",
-        "client-certificate-trust",
-        "client-certificate-trust-configured",
-        "oidc-provider",
-        "rate-limit-policy",
-        "runtime-cors",
-        "runtime-server-settings",
-    ];
+    private const int MaxNamesListed = 20;
 
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
@@ -32,16 +22,21 @@ internal sealed class SavedSettingsHealthCheck(IServiceProvider services) : IHea
         }
 
         var unreadable = await services.GetRequiredService<PostgresConfigurationDocuments>()
-            .FindUnreadableAsync(_kinds, cancellationToken).ConfigureAwait(false);
+            .FindUnreadableAsync(cancellationToken).ConfigureAwait(false);
         if (unreadable.Count == 0)
         {
             return HealthCheckResult.Healthy("The saved settings can be read.");
         }
 
-        var names = unreadable.Select(static document => $"{document.Kind}/{document.Key}").ToArray();
+        var names = string.Join(", ", unreadable.Take(MaxNamesListed).Select(static document => $"{document.Kind}/{document.Key}"));
+        if (unreadable.Count > MaxNamesListed)
+        {
+            names += $" and {unreadable.Count - MaxNamesListed} more";
+        }
+
         return new HealthCheckResult(
             context.Registration.FailureStatus,
-            $"Saved settings cannot be decrypted and are not in effect: {string.Join(", ", names)}. "
+            $"Saved settings cannot be read and are not in effect: {names}. "
             + "Restore the encryption key or the database backup, or save each setting again.",
             data: new Dictionary<string, object> { [UnreadableDataKey] = names });
     }

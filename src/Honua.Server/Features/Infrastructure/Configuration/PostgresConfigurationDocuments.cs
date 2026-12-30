@@ -23,7 +23,11 @@ internal sealed record ConfigurationCollection<T>(string Kind, JsonTypeInfo<T> T
 }
 
 internal sealed record ConfigurationDocument<T>(string Key, long Revision, T Value);
-internal sealed record ConfigurationSnapshot<T>(long Generation, IReadOnlyList<ConfigurationDocument<T>> Documents);
+internal sealed record ConfigurationSnapshot<T>(long Generation, IReadOnlyList<ConfigurationDocument<T>> Documents)
+{
+    public IReadOnlyList<string> UnreadableKeys { get; init; } = [];
+}
+
 internal sealed record ConfigurationWrite<T>(string Key, long ExpectedRevision, T? Value);
 internal sealed record ConfigurationChange(string Kind, string Key, long ExpectedRevision, byte[]? Plaintext);
 internal readonly record struct ConfigurationRevisionTarget(string Kind, string Key, long BaseRevision);
@@ -49,7 +53,7 @@ internal sealed partial class PostgresConfigurationDocuments(
     public Task<ConfigurationSnapshot<T>> ReadAsync<T>(ConfigurationCollection<T> collection, CancellationToken cancellationToken)
         => ReadAsync(collection, document => ReadDocument(collection, document), cancellationToken);
 
-    // Leaves out and logs each document that cannot be read, for callers that every request depends on.
+    // Logs each document that cannot be read and gives only its key, for callers that every request depends on.
     public Task<ConfigurationSnapshot<T>> ReadReadableAsync<T>(ConfigurationCollection<T> collection, CancellationToken cancellationToken)
         => ReadAsync(collection, document => TryReadDocument(collection, document), cancellationToken);
 
@@ -67,6 +71,7 @@ internal sealed partial class PostgresConfigurationDocuments(
             command.Parameters.AddWithValue("kind", collection.Kind);
             await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
             var documents = new List<ConfigurationDocument<T>>();
+            var unreadableKeys = new List<string>();
             long? generation = null;
             while (await reader.ReadAsync(token).ConfigureAwait(false))
             {
@@ -74,10 +79,20 @@ internal sealed partial class PostgresConfigurationDocuments(
                 if (!reader.IsDBNull(1))
                 {
                     var document = new ConfigurationDocument<byte[]>(reader.GetString(1), reader.GetInt64(2), reader.GetFieldValue<byte[]>(3));
-                    if (read(document) is { } readable) { documents.Add(readable); }
+                    if (read(document) is { } readable)
+                    {
+                        documents.Add(readable);
+                    }
+                    else
+                    {
+                        unreadableKeys.Add(document.Key);
+                    }
                 }
             }
-            return new ConfigurationSnapshot<T>(generation ?? throw new InvalidOperationException("Configuration generation is unavailable."), documents);
+            return new ConfigurationSnapshot<T>(generation ?? throw new InvalidOperationException("Configuration generation is unavailable."), documents)
+            {
+                UnreadableKeys = unreadableKeys
+            };
         }, StatementRepeat.SafeToRepeat, cancellationToken);
 
     // One document by key, for writers that must not load and decrypt the whole collection to change one entry.

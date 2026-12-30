@@ -98,7 +98,7 @@ internal sealed partial class PostgresRuntimeServerSettingsStore(
         {
             SettingsResetOnUpdate(_logger, exception);
             await documents.DeleteKeyAsync([Collection.Kind], DocumentKey, cancellationToken).ConfigureAwait(false);
-            return (await _store.MutateAsync(DocumentKey, _ => change(null), cancellationToken).ConfigureAwait(false))!;
+            return (await _store.MutateAsync(DocumentKey, _ => change(RuntimeServerSettings.Unreadable), cancellationToken).ConfigureAwait(false))!;
         }
     }
 

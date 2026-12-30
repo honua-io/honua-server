@@ -9,6 +9,7 @@ using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.HealthCheck;
 using Honua.Server.Features.Infrastructure.Configuration;
+using Honua.Server.Startup;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -68,10 +69,40 @@ public sealed partial class ConfigurationDocumentRevisionTests
 
         await refresh.RefreshAsync(default);
 
-        registry.Current.Should().ContainSingle().Which.DisplayName.Should().Be("Readable");
+        var catalog = OidcProviderCatalog.Read(new OidcAuthenticationOptions(), registry);
+        catalog.Providers.Should().ContainSingle().Which.DisplayName.Should().Be("Readable");
+        catalog.UnreadableCount.Should().Be(1, "the lost provider still counts as configured");
         await Assert.ThrowsAsync<CryptographicException>(() => store.ListProvidersAsync());
         (await store.DeleteProviderAsync(broken.ProviderId)).Should().BeTrue();
         (await store.ListProvidersAsync()).Should().ContainSingle();
+        await refresh.RefreshAsync(default);
+        OidcProviderCatalog.Read(new OidcAuthenticationOptions(), registry).UnreadableCount.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    public async Task ManagedKeyRingStartup_DamagedPayloadHeader_IsReadableAfterTheDocumentedRepair()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var documents = harness.CreateConfigurationDocuments();
+        var policies = new PostgresRateLimitPolicyStore(documents);
+        await policies.CreatePolicyAsync(Policy(10, name: "Readable"));
+        var broken = await policies.CreatePolicyAsync(Policy(20, name: "Broken"));
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.Table("configuration_documents")} SET payload = '\\x00' WHERE key = @key",
+            new NpgsqlParameter("key", Key(broken)));
+        var refused = () => ManagedSecretKeyReferences.ReadAsync(harness.DataSource, harness.Database, default);
+        await refused.Should().ThrowAsync<InvalidOperationException>();
+
+        foreach (var table in new[] { "configuration_documents", "configuration_document_revisions" })
+        {
+            await harness.ExecuteAsync($"""
+                DELETE FROM {harness.Table(table)}
+                WHERE length(payload) < 20 OR substring(payload from 1 for 4) <> '\x09f0c9f0'
+                """);
+        }
+
+        (await refused()).KeyIds.Should().NotBeEmpty();
+        (await policies.ListPoliciesAsync()).Should().ContainSingle().Which.Name.Should().Be("Readable");
     }
 
     [IntegrationTest]
@@ -90,8 +121,23 @@ public sealed partial class ConfigurationDocumentRevisionTests
         var repaired = await CheckSavedSettingsAsync(harness);
 
         degraded.Status.Should().Be(HealthStatus.Degraded);
-        degraded.Data[SavedSettingsHealthCheck.UnreadableDataKey].Should().BeEquivalentTo(new[] { $"{RateKind}/{Key(broken)}" });
+        degraded.Data[SavedSettingsHealthCheck.UnreadableDataKey].Should().Be($"{RateKind}/{Key(broken)}");
         repaired.Status.Should().Be(HealthStatus.Healthy);
+    }
+
+    [IntegrationTest]
+    public async Task SavedSettingsHealthCheck_ReportsAnyKindAndShortensALongList()
+    {
+        await using var harness = await CreateHarnessAsync();
+        await harness.ExecuteAsync($"""
+            INSERT INTO {harness.Table("configuration_documents")} (kind, key, payload, revision)
+            SELECT 'embed-key', 'key-' || lpad(number::text, 2, '0'), '\x00', 1 FROM generate_series(1, 21) AS number
+            """);
+
+        var degraded = await CheckSavedSettingsAsync(harness);
+
+        degraded.Data[SavedSettingsHealthCheck.UnreadableDataKey].Should().BeOfType<string>()
+            .Which.Should().StartWith("embed-key/key-01, ").And.EndWith("embed-key/key-20 and 1 more");
     }
 
     [IntegrationTest]

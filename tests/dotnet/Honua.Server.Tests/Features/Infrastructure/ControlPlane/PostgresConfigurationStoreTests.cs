@@ -394,7 +394,7 @@ public sealed class PostgresConfigurationStoreTests(DatabaseFixtureAdapter datab
         var cachedAfterRead = store.Current;
         var saved = await store.UpdateAsync(previous => new RuntimeServerSettings
         {
-            PublicCatalogEnabled = previous is null,
+            PublicCatalogEnabled = previous!.PublicCatalogEnabled,
             DefaultMaxRecordCount = 300,
         });
         var reread = await store.GetAsync();
@@ -405,7 +405,7 @@ public sealed class PostgresConfigurationStoreTests(DatabaseFixtureAdapter datab
         logger.LogCalls.Should().Contain(call =>
             call.LogLevel == Microsoft.Extensions.Logging.LogLevel.Warning
             && call.Message.Contains("could not be decrypted or parsed", StringComparison.Ordinal));
-        saved.PublicCatalogEnabled.Should().BeTrue("the change receives null in place of the unreadable document");
+        saved.PublicCatalogEnabled.Should().BeFalse("a save that leaves the catalog out must not open it");
         reread!.IsUnreadable.Should().BeFalse();
         reread.DefaultMaxRecordCount.Should().Be(300);
     }
