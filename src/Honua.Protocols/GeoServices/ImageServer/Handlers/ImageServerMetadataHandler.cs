@@ -243,7 +243,7 @@ internal sealed class ImageServerMetadataHandler
                 PixelSizeX = CalculatePixelSize(coverageGrid is null ? rasters : [referenceRaster], extent.Value),
                 PixelSizeY = CalculatePixelSize(coverageGrid is null ? rasters : [referenceRaster], extent.Value, isHeight: true),
                 BandCount = referenceRaster.BandCount,
-                PixelType = ImageServerPixelTypes.ToEsriPixelType(referenceRaster.PixelType) ?? "U8",
+                PixelType = ImageServerPixelTypes.ToServicePixelType(referenceRaster.PixelType) ?? "U8",
                 MinPixelSize = MinPixelSize,
                 MaxPixelSize = MaxPixelSize,
                 // Desktop GSR clients will not draw outside these. Zero is the GSR "no limit" sentinel

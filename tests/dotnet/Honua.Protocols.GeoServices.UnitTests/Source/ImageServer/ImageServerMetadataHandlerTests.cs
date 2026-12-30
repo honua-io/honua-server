@@ -438,7 +438,7 @@ public class ImageServerMetadataHandlerTests
     [InlineData("1BB", "U1")]
     [InlineData("2BUI", "U2")]
     [InlineData("4BUI", "U4")]
-    public async Task GetServiceInfoAsync_SubBytePixelTypes_MapToCanonicalEsriPixelType(string storedPixelType, string expectedEsriType)
+    public async Task GetServiceInfoAsync_SubBytePixelTypes_MapToCanonicalPixelType(string storedPixelType, string expectedPixelType)
     {
         var raster = CreateTestRasterInfo() with { PixelType = storedPixelType };
         _rasterStore.ListRastersAsync(1, Arg.Any<CancellationToken>()).Returns([raster]);
@@ -449,7 +449,7 @@ public class ImageServerMetadataHandlerTests
         var result = await _handler.GetServiceInfoAsync(context, 1);
 
         var jsonResult = result.Should().BeOfType<JsonHttpResult<ImageServerServiceInfo>>().Which;
-        jsonResult.Value!.PixelType.Should().Be(expectedEsriType);
+        jsonResult.Value!.PixelType.Should().Be(expectedPixelType);
     }
 
     [UnitTest]

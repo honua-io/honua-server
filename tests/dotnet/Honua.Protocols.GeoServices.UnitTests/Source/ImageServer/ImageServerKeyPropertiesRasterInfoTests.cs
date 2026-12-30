@@ -418,11 +418,11 @@ public sealed class ImageServerKeyPropertiesRasterInfoTests
     [InlineData("1BB", "U1")]
     [InlineData("2BUI", "U2")]
     [InlineData("4BUI", "U4")]
-    public void BuildResponse_SubBytePixelTypes_MapToCanonicalEsriPixelType(string storedPixelType, string expectedEsriType)
+    public void BuildResponse_SubBytePixelTypes_MapToCanonicalPixelType(string storedPixelType, string expectedPixelType)
     {
         var response = ImageServerKeyPropertiesHandler.BuildResponse(Raster with { PixelType = storedPixelType });
 
-        response.DataType.Should().Be(expectedEsriType);
+        response.DataType.Should().Be(expectedPixelType);
     }
 
     private static XElement ExtractBandOperation(string values)

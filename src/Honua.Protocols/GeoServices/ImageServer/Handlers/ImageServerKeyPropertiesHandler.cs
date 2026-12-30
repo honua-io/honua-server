@@ -122,7 +122,7 @@ internal sealed class ImageServerKeyPropertiesHandler
             MaxCellSize = highCellSize,
             ConfigKeyword = string.Empty,
             BandDefinitionKeyword = string.Empty,
-            DataType = ImageServerPixelTypes.ToEsriPixelType(raster.PixelType) ?? "U8",
+            DataType = ImageServerPixelTypes.ToServicePixelType(raster.PixelType) ?? "U8",
             BandCount = raster.BandCount,
             NoDataValue = raster.NoDataValue,
         };

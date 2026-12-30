@@ -47,7 +47,7 @@ internal sealed class ImageServerRasterItemHandler
                 PixelSizeY = transform is { Length: >= 6 } ? Math.Abs(transform[5]) : null,
                 Extent = BuildExtent(raster.Extent, spatialReference),
                 BandCount = raster.BandCount,
-                PixelType = ImageServerPixelTypes.ToEsriPixelType(raster.PixelType) ?? "U8",
+                PixelType = ImageServerPixelTypes.ToServicePixelType(raster.PixelType) ?? "U8",
             };
             return Task.FromResult<(IResult Result, int Count)>((
                 Results.Json(response, ImageServerJsonContext.Default.RasterItemInfoResponse), 1));
