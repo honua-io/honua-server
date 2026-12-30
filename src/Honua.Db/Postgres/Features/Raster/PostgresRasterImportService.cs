@@ -137,35 +137,19 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
                 PostgresRasterImportLog.StatisticsComputed(_logger, rasterId, statsBands);
 
                 // Phase 4: Pre-generate tiles (requires a known CRS for reprojection to Web Mercator)
-                var tilesGenerated = 0;
-                if (request.TileZoomLevels.Length > 0 && srid > 0)
+                var tileRequest = new TileGenerationRequest
                 {
-                    ReportProgress(progress, operationId, startedAt, RasterImportPhase.GeneratingTiles, OperationStatus.Processing,
-                        "Pre-generating tiles", rasterId: rasterId);
-                    await EnsureGdalDriversEnabledAsync(connection, [PostgresRasterGdalDriverProbe.Png], cancellationToken)
-                        .ConfigureAwait(false);
-
-                    tilesGenerated = await GenerateAndStoreTilesAsync(
-                        new TileGenerationRequest
-                        {
-                            Connection = connection,
-                            Transaction = transaction,
-                            RasterId = rasterId,
-                            SourceSrid = srid,
-                            ZoomLevels = request.TileZoomLevels,
-                            Progress = progress,
-                            OperationId = operationId,
-                            StartedAt = startedAt,
-                            Warnings = warnings
-                        },
-                        cancellationToken).ConfigureAwait(false);
-
-                    PostgresRasterImportLog.TilesPreGenerated(_logger, rasterId, tilesGenerated, request.TileZoomLevels.Length);
-                }
-                else if (request.TileZoomLevels.Length > 0 && srid <= 0)
-                {
-                    warnings.Add("Tile pre-generation skipped: raster has no known CRS (SRID 0). Set 'srid' explicitly to enable tiling.");
-                }
+                    Connection = connection,
+                    Transaction = transaction,
+                    RasterId = rasterId,
+                    SourceSrid = srid,
+                    ZoomLevels = request.TileZoomLevels,
+                    Progress = progress,
+                    OperationId = operationId,
+                    StartedAt = startedAt,
+                    Warnings = warnings
+                };
+                var tilesGenerated = await PreGenerateTilesAsync(tileRequest, cancellationToken).ConfigureAwait(false);
 
                 // Phase 5: Optional persisted overview pyramids. Dynamic tile reads sample the
                 // original raster because these rows have no native-source lineage, so
@@ -803,6 +787,38 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
                (stats).count, total_pixels - (stats).count
         FROM per_band
         """;
+
+    private async Task<int> PreGenerateTilesAsync(
+        TileGenerationRequest tileRequest,
+        CancellationToken cancellationToken)
+    {
+        if (tileRequest.ZoomLevels.Length == 0)
+        {
+            return 0;
+        }
+
+        if (tileRequest.SourceSrid <= 0)
+        {
+            tileRequest.Warnings.Add(
+                "Tile pre-generation skipped: raster has no known CRS (SRID 0). Set 'srid' explicitly to enable tiling.");
+            return 0;
+        }
+
+        ReportProgress(
+            tileRequest.Progress,
+            tileRequest.OperationId,
+            tileRequest.StartedAt,
+            RasterImportPhase.GeneratingTiles,
+            OperationStatus.Processing,
+            "Pre-generating tiles",
+            rasterId: tileRequest.RasterId);
+        await EnsureGdalDriversEnabledAsync(tileRequest.Connection, [PostgresRasterGdalDriverProbe.Png], cancellationToken)
+            .ConfigureAwait(false);
+
+        var tilesGenerated = await GenerateAndStoreTilesAsync(tileRequest, cancellationToken).ConfigureAwait(false);
+        PostgresRasterImportLog.TilesPreGenerated(_logger, tileRequest.RasterId, tilesGenerated, tileRequest.ZoomLevels.Length);
+        return tilesGenerated;
+    }
 
     // =============================================================================
     // Overview pyramids
