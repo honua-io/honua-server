@@ -169,16 +169,23 @@ public sealed class ImageServerProjectAndSensorRegressionTests
     {
         var handler = ImageServerProjectTestFixtures.CreateWgs84ProjectHandler(
             ImageServerProjectTestFixtures.CreateMeasureStore(srid: 4326));
+        var context = ImageServerTestFixtures.CreateContext("/rest/services/1/ImageServer/project");
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
             ["inSR"] = "4326",
-            ["outSR"] = "3857",
+            ["outSR"] = "4326",
             ["geometries"] = geometries,
         };
 
-        var result = await handler.ProjectAsync(new DefaultHttpContext(), 1, values, CancellationToken.None);
-        result.Should().BeAssignableTo<IStatusCodeHttpResult>()
-            .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        var result = await handler.ProjectAsync(context, 1, values, CancellationToken.None);
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body);
+        var body = await reader.ReadToEndAsync();
+        using var doc = JsonDocument.Parse(body);
+        doc.RootElement.TryGetProperty("error", out var error).Should().BeTrue(body);
+        error.GetProperty("code").GetInt32().Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("Invalid geometry input.");
     }
 
     [UnitTheory]
