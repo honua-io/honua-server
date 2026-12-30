@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Globalization;
 using Honua.Core.Features.Validation;
 
@@ -25,6 +26,11 @@ public interface IRouteParameterValidator
 
 internal sealed class RouteParameterValidator : IRouteParameterValidator
 {
+    private static readonly SearchValues<char> DangerousCollectionCharacters = SearchValues.Create(['<', '>', '&', '"', '\'']);
+    private static readonly SearchValues<string> DangerousCollectionPatterns = SearchValues.Create(
+        ["..", "/*", "*/", "javascript:"],
+        StringComparison.OrdinalIgnoreCase);
+
     public ValidationResult<string> ValidateServiceId(HttpContext context)
     {
         var serviceId = context.GetRouteValue("serviceId")?.ToString();
@@ -191,12 +197,7 @@ internal sealed class RouteParameterValidator : IRouteParameterValidator
     }
 
     private static bool ContainsDangerousCharacters(string value)
-    {
-        // Check for path traversal, SQL injection, and XSS patterns
-        var dangerousChars = new[] { '<', '>', '&', '"', '\'', '\0' };
-        var dangerousPatterns = new[] { "..", "/*", "*/", "--", "script", "javascript:" };
-
-        return value.IndexOfAny(dangerousChars) >= 0 ||
-               dangerousPatterns.Any(pattern => value.Contains(pattern, StringComparison.OrdinalIgnoreCase));
-    }
+        => value.Any(char.IsControl)
+            || value.AsSpan().ContainsAny(DangerousCollectionCharacters)
+            || value.AsSpan().ContainsAny(DangerousCollectionPatterns);
 }

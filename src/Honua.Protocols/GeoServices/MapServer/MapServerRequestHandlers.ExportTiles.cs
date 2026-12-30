@@ -477,7 +477,7 @@ internal static partial class MapServerEndpoints
     }
 
 
-    private static bool TryParseExportTilesExtent(
+    internal static bool TryParseExportTilesExtent(
         string? extentValue,
         string? fallbackSridValue,
         out SkiaMapRenderer.RenderExtent extent,
@@ -519,6 +519,12 @@ internal static partial class MapServerEndpoints
         if (!TryParseBbox(trimmed, isGeographic, out extent))
         {
             error = "Invalid exportExtent parameter. Expected xmin,ymin,xmax,ymax or an extent JSON object.";
+            return false;
+        }
+
+        if (extent.MinX >= extent.MaxX)
+        {
+            error = "Antimeridian-crossing exportExtent (xmin > xmax) is not supported.";
             return false;
         }
 
