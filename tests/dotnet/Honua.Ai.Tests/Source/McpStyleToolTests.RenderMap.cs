@@ -136,6 +136,7 @@ public sealed partial class McpStyleToolTests
     [InlineData(MetadataV2GeometryType.Point, """{"layers":[{"id":"i","type":"symbol","layout":{"icon-image":["image","pin"]}}]}""", "'image'")]
     [InlineData(MetadataV2GeometryType.Polygon, """{"layers":[{"id":"a","type":"fill","filter":["!in","kind","a","b"],"paint":{"fill-color":"#f00"}}]}""", "'!in'")]
     [InlineData(MetadataV2GeometryType.Polygon, """{"layers":[{"id":"a","type":"fill","paint":{"fill-color":["interpolate",["unknown"],["get","v"],0,"#f00",10,"#00f"]}}]}""", "'unknown'")]
+    [InlineData(MetadataV2GeometryType.LineString, """{"layers":[{"id":"l","type":"line","paint":{"line-dasharray":["step",["zoom"],["literal",[1,2]],10,["literal",[3,4]]]}}]}""", "'step'")]
     [Operation(Operations.Render)]
     public void AppliedStyleRenderSupport_ClassifiesExpressionOperators(
         MetadataV2GeometryType geometryType, string styleJson, string? expectedUnsupported)

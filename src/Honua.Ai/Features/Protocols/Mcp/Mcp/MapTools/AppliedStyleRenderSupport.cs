@@ -147,7 +147,34 @@ internal static class AppliedStyleRenderSupport
                 $"{scope.LayerLabel} {scope.Kind} property '{property.Name}'",
                 scope.Unsupported,
                 new HashSet<string>(StringComparer.Ordinal));
-            WalkExpression(property.Value, context);
+            if (string.Equals(property.Name, "line-dasharray", StringComparison.Ordinal))
+            {
+                InspectDashArrayProperty(property.Value, context);
+            }
+            else
+            {
+                WalkExpression(property.Value, context);
+            }
+        }
+    }
+
+    private static void InspectDashArrayProperty(JsonElement value, ExpressionWalkContext context)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0)
+        {
+            return;
+        }
+
+        var first = value[0];
+        if (first.ValueKind != JsonValueKind.String)
+        {
+            return;
+        }
+
+        var op = first.GetString() ?? string.Empty;
+        if (!string.Equals(op, "literal", StringComparison.Ordinal) && context.Reported.Add($"op:{op}"))
+        {
+            context.Unsupported.Add($"{context.PropertyLabel} uses unsupported expression operator '{op}'");
         }
     }
 

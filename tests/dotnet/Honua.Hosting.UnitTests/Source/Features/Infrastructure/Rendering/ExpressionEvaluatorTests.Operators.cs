@@ -136,6 +136,26 @@ public partial class ExpressionEvaluatorTests
             .Should().Be(true);
     }
 
+    [UnitTheory]
+    [InlineData(0.1f, 0.1)]
+    [InlineData(0.7f, 0.7)]
+    public void Evaluate_OrderedComparisons_BoxedFloatAtDecimalBoundary_MatchesEquality(float actual, double bound)
+    {
+        var props = Props(("v", actual));
+        var literal = bound.ToString(CultureInfo.InvariantCulture);
+
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""["==", ["get", "v"], {{literal}}]"""), props, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""["<=", ["get", "v"], {{literal}}]"""), props, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""[">=", ["get", "v"], {{literal}}]"""), props, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""["<", ["get", "v"], {{literal}}]"""), props, _noZoom)
+            .Should().Be(false);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""[">", ["get", "v"], {{literal}}]"""), props, _noZoom)
+            .Should().Be(false);
+    }
+
     [UnitTest]
     public void Evaluate_VariadicArithmetic_FoldsAllOperandsLeftToRight()
     {
@@ -159,8 +179,12 @@ public partial class ExpressionEvaluatorTests
     [UnitTest]
     public void SupportedOperators_MatchesEvaluatedOperatorsAndExcludesUnsupportedColorFunctions()
     {
-        ExpressionEvaluator.SupportedOperators.Should().Contain(
-            new[] { "get", "has", "zoom", "case", "match", "step", "interpolate", "literal", "+", "-", "*", "/" });
+        ExpressionEvaluator.SupportedOperators.Should().BeEquivalentTo(new[]
+        {
+            "get", "has", "zoom", "!", "case", "match", "step", "interpolate", "literal",
+            "to-string", "to-number", "typeof", "concat", "downcase", "in", "index-of", "length", "slice",
+            "==", "!=", "<", ">", "<=", ">=", "all", "any", "coalesce", "+", "-", "*", "/"
+        });
         ExpressionEvaluator.SupportedOperators.Should().NotContain(new[] { "rgb", "rgba", "hsl", "let", "var" });
         ExpressionEvaluator.SupportedInterpolationTypes.Should().BeEquivalentTo(
             new[] { "linear", "exponential", "cubic-bezier" });
