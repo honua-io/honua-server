@@ -4,10 +4,15 @@ WITH updated_documents AS (
         snapshot.document,
         '{services}',
         jsonb_agg(
-            CASE WHEN service.value #>> '{metadata,id}' = 'svc-browser-compat-feature'
-                THEN service.value || jsonb_build_object(
-                    'protocols', (service.value->'protocols') - 'VectorTileServer' - 'Elevation' - 'Terrain' || '["VectorTileServer", "Elevation", "Terrain"]'::jsonb,
-                    'enabledProtocols', (service.value->'enabledProtocols') - 'VectorTileServer' - 'Elevation' - 'Terrain' || '["VectorTileServer", "Elevation", "Terrain"]'::jsonb
+            CASE service.value #>> '{metadata,id}'
+                WHEN 'svc-browser-compat-feature' THEN service.value || jsonb_build_object(
+                    'protocols', (service.value->'protocols') - 'VectorTileServer' || '["VectorTileServer"]'::jsonb,
+                    'enabledProtocols', (service.value->'enabledProtocols') - 'VectorTileServer' || '["VectorTileServer"]'::jsonb
+                )
+                -- Terrain and elevation read the raster dataset, which this service publishes.
+                WHEN 'svc-browser-compat-image' THEN service.value || jsonb_build_object(
+                    'protocols', (service.value->'protocols') - 'Elevation' - 'Terrain' || '["Elevation", "Terrain"]'::jsonb,
+                    'enabledProtocols', (service.value->'enabledProtocols') - 'Elevation' - 'Terrain' || '["Elevation", "Terrain"]'::jsonb
                 )
                 ELSE service.value
             END ORDER BY service.position

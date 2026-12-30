@@ -51,7 +51,7 @@ Conformance classes covered by the pinned ETS:
 | `wcs20.get-coverage.geotiff` | WCS 2.0.1 | `/ogc/services/{serviceId}/wcs`, `/ogc/wcs/{serviceId}`, `/rest/services/{id}/ImageServer/WCS`, `/rest/services/{serviceId}/ImageServer/WCS` | `NativeGeoTiffWriter` (via `RasterBlockCanvas`) | `applicable` | `Core`, `Raster2Model_CoordinateTransformation_GeoKey` | Emits TIFF IFD plus `ModelPixelScale`, `ModelTiepoint`, and `GeoKeyDirectoryTag`. |
 | `ogcapi-coverages.get-coverage.geotiff` | OGC API - Coverages 1.0 | `/ogc/coverages/collections/{collectionId}/coverage` | `GeoTiffStripEncoder` (via `ZarrGeoTiffRenderer` / `RasterBlockCanvas`) | `applicable` | `Core`, `Raster2Model_CoordinateTransformation_GeoKey` | Default GeoTIFF coverage response declares the GeoTIFF conformance class and encodes CRS GeoKeys and affine transform tags. |
 | `imageserver.export-image.raster-data.tiff` | GeoServices ImageServer | `/rest/services/{id}/ImageServer/exportImage`, `/rest/services/{serviceId}/ImageServer/exportImage` | `NativeGeoTiffWriter` (`raster_data` path) | `applicable` | `Core`, `Raster2Model_CoordinateTransformation_GeoKey` | PostgreSQL `raster_data` export path emits georeferenced GeoTIFF output. |
-| `cloud-raster.get-tile.tiff` | Cloud-Native Raster (COG Tiles) | `/api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.tif`, `.cog`, `/rest/services/{id}/ImageServer/tile/{level}/{row}/{col}` | `CogTiffTileEncoder` (via `CogTileDecoder`) | `applicable` | `Core`, `Raster2Model_CoordinateTransformation_GeoKey` | Emits tiled GeoTIFF with `ModelPixelScale`, `ModelTiepoint`, `GeoKeyDirectoryTag`, and GDAL COG structural metadata for EPSG:3857 tiles. |
+| `cloud-raster.get-tile.tiff` | Cloud-Native Raster (COG Tiles) | `/rest/services/{id}/ImageServer/tile/{level}/{row}/{col}`, `/rest/services/{serviceId}/ImageServer/tile/{level}/{row}/{col}` | `CogTiffTileEncoder` (via `CogTileDecoder`) | `applicable` | `Core`, `Raster2Model_CoordinateTransformation_GeoKey` | Emits tiled GeoTIFF with `ModelPixelScale`, `ModelTiepoint`, `GeoKeyDirectoryTag`, and GDAL COG structural metadata for EPSG:3857 tiles via ImageServer tile routes. |
 | `cloud-raster.cog-artifact-proxy` | Cloud-Native Raster (Published COG Proxy) | `/api/v1/rasters/cog/{artifactId}` | `CogArtifactService` | `applicable` | `Core`, `Raster2Model_CoordinateTransformation_GeoKey` | Serves published COG bytes directly as `image/tiff; application=geotiff; profile=cloud-optimized`. |
 | `imageserver.export-image.multidim-slice.tiff` | GeoServices ImageServer (Multidimensional Slice) | `/rest/services/{id}/ImageServer/exportImage` | `ImageServerRasterSliceEncoder.EncodeTiff` | `excluded` | `Core` | Governed exclusion: emits 10 baseline TIFF tags (256–284) without `ModelTiepoint` (33922), `ModelPixelScale` (33550), or `GeoKeyDirectoryTag` (34735). `Raster2Model_CoordinateTransformation_GeoKey` is not addressable until GeoKeys are written. |
 | `imageserver.export-image.cloud-cog.tiff` | GeoServices ImageServer (Cloud COG Export) | `/rest/services/{id}/ImageServer/exportImage` | `ImageServerCogExport` | `not_applicable` | — | Cloud COG layers export PNG or JPEG only. |
@@ -73,5 +73,8 @@ artifacts, their SHA-256 files, and raw `testng-results.xml` outputs, and emits
 - `candidate` (`serverImage`, `sourceSha`, `candidateCutAt`)
 - per-operation `artifactSha256`, `rawResultsSha256`, TestNG counts, and verdict
 
-Missing raw results, accounting mismatches, digest mismatches, ETS SHA mismatches,
-failures, skips, and `CantTell` verdicts never produce a pass.
+Scoring executed results requires an explicit `--observed-ets-sha` (or `OBSERVED_ETS_SHA`)
+rather than defaulting to `ets.pinnedCommitSha`; `ets.observedCommitSha` is `null` for a
+`not-run` record emitted without one. Missing raw results, accounting mismatches, digest
+mismatches, ETS SHA mismatches, failures, skips, and `CantTell` verdicts never produce a
+pass.
