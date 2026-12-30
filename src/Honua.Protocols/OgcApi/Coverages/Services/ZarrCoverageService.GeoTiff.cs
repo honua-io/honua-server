@@ -25,8 +25,6 @@ internal sealed partial class ZarrCoverageService
     // A downscaled GeoTIFF (a client's overview level) reads more native cells than it writes, so
     // the read window has its own cap, as the shared raster-slice reader does.
     private const long MaxGeoTiffReadBytes = 64L * 1024L * 1024L;
-    private static readonly ZarrSubsetReadLimits GeoTiffReadSubsetLimits =
-        CoverageSubsetLimits with { MaxOutputBytes = MaxGeoTiffReadBytes };
 
     private static readonly ImmutableHashSet<string> GeoTiffQueryParameters =
         ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase, "f", "subset", "properties", "datetime", "token", "scale-size", "scaleSize");
@@ -72,7 +70,10 @@ internal sealed partial class ZarrCoverageService
         (ZarrCoverageTarget Target, ZarrTileSlicePlan Slice, ZarrGeoTiffOutput Output) plan,
         CancellationToken cancellationToken)
     {
-        var subset = await ReadSubsetAsync(context, (plan.Target, plan.Slice.Plan.Request, GeoTiffReadSubsetLimits), cancellationToken)
+        var subset = await ReadSubsetAsync(
+                context,
+                (plan.Target, plan.Slice.Plan.Request, CoverageSubsetLimits with { MaxOutputBytes = MaxGeoTiffReadBytes }),
+                cancellationToken)
             .ConfigureAwait(false);
         if (subset.Error is not null)
         {

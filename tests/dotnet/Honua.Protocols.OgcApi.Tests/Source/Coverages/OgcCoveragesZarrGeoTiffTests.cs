@@ -191,6 +191,8 @@ public sealed class OgcCoveragesZarrGeoTiffTests
         response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(body));
         response.Content.Headers.ContentType!.MediaType.Should().Be("image/tiff");
         body[..4].Should().Equal(0x49, 0x49, 42, 0);
+        ReadTiffTagUInt32(body, 256).Should().Be(4u);
+        ReadTiffTagUInt32(body, 257).Should().Be(4u);
         ReadFloatPixels(body, 16).Should().OnlyContain(value => MathF.Abs(value - 42f) < 0.001f);
     }
 
@@ -233,6 +235,18 @@ public sealed class OgcCoveragesZarrGeoTiffTests
             services.RemoveAll<ICloudRangeReader>();
             services.AddSingleton<ICloudRangeReader>(reader);
         });
+    }
+
+    private static uint ReadTiffTagUInt32(byte[] tiff, ushort tag)
+    {
+        var ifd = (int)BinaryPrimitives.ReadUInt32LittleEndian(tiff.AsSpan(4));
+        var entries = BinaryPrimitives.ReadUInt16LittleEndian(tiff.AsSpan(ifd));
+        var entry = Enumerable.Range(0, entries)
+            .Select(index => tiff.AsSpan(ifd + 2 + (index * 12), 12).ToArray())
+            .Single(candidate => BinaryPrimitives.ReadUInt16LittleEndian(candidate) == tag);
+        return BinaryPrimitives.ReadUInt16LittleEndian(entry.AsSpan(2)) == 3
+            ? BinaryPrimitives.ReadUInt16LittleEndian(entry.AsSpan(8))
+            : BinaryPrimitives.ReadUInt32LittleEndian(entry.AsSpan(8));
     }
 
     private static float[] ReadFloatPixels(byte[] tiff, int count)
