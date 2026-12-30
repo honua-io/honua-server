@@ -195,6 +195,92 @@ public sealed class ImageServerCogIdentifyTests
         json.RootElement.GetProperty("value").GetString().Should().Be("NoData");
     }
 
+    [UnitTheory]
+    [Operation(Operations.Identify)]
+    [InlineData(CogTileFailureReason.BudgetExceeded, StatusCodes.Status400BadRequest)]
+    [InlineData(CogTileFailureReason.UnsupportedSampleType, StatusCodes.Status415UnsupportedMediaType)]
+    public async Task IdentifyAsync_CogTileRefused_PropagatesRefusalInsteadOfNoData(CogTileFailureReason reason, int expectedStatus)
+    {
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 12, 1582, 654, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns<RasterResult?>(_ => throw new CogTileRefusedException(new CogTileLookup(null, false)
+            {
+                Failure = new CogTileFailure(reason, "Tile refused."),
+            }));
+        var context = CreateContext();
+
+        var result = await _handler.IdentifyAsync(context, 1, Request(PointInPixel(row: 20, column: 10)));
+
+        await AssertGeoServicesErrorAsync(context, result, expectedStatus);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Identify)]
+    public async Task IdentifyAsync_CogTileReadFailure_ReturnsServiceUnavailableInsteadOfNoDataOrLaterCog()
+    {
+        var first = Registration() with { Id = 7 };
+        var second = Registration() with { Id = 8 };
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([first, second]);
+        _tileResolver.GetTileAsync(Arg.Is<CogRegistration>(r => r.Id == 7), 12, 1582, 654, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns<RasterResult?>(_ => throw new IOException("storage outage"));
+        var samplesSecond = new byte[256 * 256 * 3];
+        new byte[] { 40, 50, 60 }.CopyTo(samplesSecond, ((20 * 256) + 10) * 3);
+        _tileResolver.GetTileAsync(Arg.Is<CogRegistration>(r => r.Id == 8), 12, 1582, 654, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(new RasterResult { Data = samplesSecond, ContentType = "application/octet-stream", Width = 256, Height = 256 });
+        var context = CreateContext();
+
+        var result = await _handler.IdentifyAsync(context, 1, Request(PointInPixel(row: 20, column: 10)));
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status503ServiceUnavailable);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Identify)]
+    public async Task WmtsFeatureInfo_CogTileReadFailure_PropagatesServiceUnavailable()
+    {
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 12, 1582, 654, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns<RasterResult?>(_ => throw new IOException("storage outage"));
+        var context = CreateContext();
+        var (pixel, error) = await ImageServerWmtsFeatureInfoSupport.ResolvePixelAsync(
+            context,
+            new WmtsFeatureInfoQuery
+            {
+                GraphProvider = ImageServerTestFixtures.BuildGraphWithLayer(1),
+                RasterStore = _rasterStore,
+                LayerId = 1,
+                WorldX = CogExtent.XMin + (10.5 * PixelSize),
+                WorldY = CogExtent.YMax - (20.5 * PixelSize),
+                LocationSrid = 3857,
+            },
+            CancellationToken.None);
+
+        pixel.Should().BeNull();
+        error.Should().NotBeNull();
+        await AssertGeoServicesErrorAsync(context, error!, StatusCodes.Status503ServiceUnavailable);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Identify)]
+    public async Task IdentifyAsync_WarpedCogTileReadFailed_ReturnsServiceUnavailableInsteadOfNoData()
+    {
+        var warped = Registration() with { Metadata = CogMetadata() with { Srid = 4326 } };
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([warped]);
+        var footprints = Substitute.For<ICogFootprintTransformer>();
+        footprints.TransformFootprintAsync(Arg.Any<RasterExtent>(), 3857, Arg.Any<CancellationToken>())
+            .Returns(CogExtent);
+        var warpedReader = Substitute.For<ICogWarpedReader>();
+        warpedReader.ReadTileAsync(Arg.Any<WarpedTileReadRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new WarpedTileReadResult { ReadFailed = true });
+        var context = CreateContext(services =>
+        {
+            services.AddSingleton(footprints);
+            services.AddSingleton(warpedReader);
+        });
+
+        var result = await _handler.IdentifyAsync(context, 1, Request(PointInPixel(row: 20, column: 10)));
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status503ServiceUnavailable);
+    }
+
     private void TileWithPixel(int row, int column, byte[] bands)
     {
         var samples = new byte[256 * 256 * 3];
