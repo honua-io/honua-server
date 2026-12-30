@@ -10,6 +10,7 @@ using Honua.Protocols.OData.Services;
 using Honua.Protocols.OData.UnitTests;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Xunit;
@@ -79,7 +80,10 @@ public sealed class ODataContextAndBatchBoundsTests
         var handler = AuditFixODataBatch4Tests.CreateBatchHandler(reader, writer);
         var context = new DefaultHttpContext
         {
-            RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider()
+            RequestServices = new ServiceCollection()
+                .AddLogging()
+                .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+                .BuildServiceProvider()
         };
         context.Request.Method = HttpMethods.Post;
         context.Request.Path = "/odata/$batch";
