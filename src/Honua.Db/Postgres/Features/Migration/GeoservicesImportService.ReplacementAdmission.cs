@@ -26,7 +26,8 @@ internal sealed partial class GeoservicesImportService
     }
 
     // Everything that can refuse the new rows reads the staging table, so readers keep the earlier rows until the swap.
-    private async Task ReplaceTargetAsync(
+    // Returns the layers that read the table.
+    private async Task<IReadOnlyList<int>> ReplaceTargetAsync(
         NpgsqlTransaction transaction,
         (PublishedImportLayers.IntendedPublication Publication, GeoservicesLayerPublicationService.StagedLayer Rows) replacement,
         CancellationToken cancellationToken)
@@ -35,8 +36,12 @@ internal sealed partial class GeoservicesImportService
         // A layer can have moved to another service since the transfer began.
         await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(transaction, replacement.Publication, cancellationToken);
         await _layerPublicationService.RequireReplacedRowsCanBeServedAsync(transaction, replacement.Rows, cancellationToken);
+        var replacedTable = await ImportAddedColumns.ReadBeforeReplaceAsync(transaction.Connection!, target, cancellationToken);
         await SwapStagingIntoTargetAsync(
             transaction.Connection!, target.Schema, replacement.Rows.StagingTable, target.Name, cancellationToken);
+        await ImportAddedColumns.MarkIfPublishedAsync(transaction, replacedTable, cancellationToken);
+        var layers = await PublishedImportLayers.ReadAsync(transaction, target, cancellationToken);
+        return [.. layers.Select(static layer => layer.Id)];
     }
 
     private static string? AbortCodeOf(Exception exception) => (exception as GeoservicesImportAbortedException)?.ErrorCode;
