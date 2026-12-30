@@ -4,7 +4,8 @@ run-name: ${{ inputs.lanes && format('Real-Client Interop lanes {0}', inputs.lan
 # Tier: nightly. Runs every Docker client lane in
 # docker/client-compat/lanes.json against the client seed, unconditionally,
 # with no affected-area routing: the protocol shards' client lanes, every
-# analyst client and the stub lanes. Non-blocking until the
+# analyst client and the stub lanes, and the vendored OGC API validators.
+# Non-blocking until the
 # CLIENT_INTEROP_BLOCKS_TRUNK repository variable is set to true; then a red
 # full run on trunk is a trunk-red verdict like a red full CI run, and
 # auto-merge-ready.yml holds pull requests until the next green full run of
@@ -74,3 +75,13 @@ jobs:
       lanes: ${{ needs.prepare.outputs.lanes }}
       tier: nightly
     secrets: inherit
+
+  # The only scheduled run of the vendored CQL2, tile, map and Schemathesis validators.
+  ogc-api-building-blocks:
+    name: OGC API building blocks
+    if: ${{ inputs.lanes == '' }}
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    uses: ./.github/workflows/ogc-api-building-block-conformance.yml

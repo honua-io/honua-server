@@ -1,4 +1,5 @@
 name: Release Bundle (Compatibility Train)
+run-name: Release bundle ${{ inputs.release_id || github.event.pull_request.number }} source ${{ github.sha }}
 
 # Foundation-first release-train orchestrator.
 #
