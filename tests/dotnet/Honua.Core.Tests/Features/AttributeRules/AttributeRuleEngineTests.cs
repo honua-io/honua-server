@@ -352,9 +352,12 @@ public sealed class AttributeRuleEngineTests
     [Theory]
     [InlineData("$feature.end_date >= $feature.start_date", "2026-05-01T00:00:00Z", "2026-05-02T00:00:00Z")]
     [InlineData("$feature.end_date >= $feature.start_date", "2026-05-02T00:00:00Z", "2026-05-02T00:00:00Z")]
+    [InlineData("$feature.start_date < $feature.end_date", "2026-05-01T00:00:00Z", "2026-05-02T00:00:00Z")]
     [InlineData("$feature.end_date > $feature.start_date", "2026-05-02T00:00:00Z", "2026-05-02T00:00:00.1Z")]
     [InlineData("$feature.end_date <= $feature.start_date", "2026-05-02T02:00:00+02:00", "2026-05-02T00:00:00Z")]
     [InlineData("$feature.end_date >= $feature.start_date", "2026-05-02T02:00:00+02:00", "2026-05-02T00:00:00Z")]
+    [InlineData("$feature.end_date >= $feature.start_date", "2026-05-02T00:00:00", "2026-05-02T00:00:00Z")]
+    [InlineData("$feature.start_date < $feature.end_date", "2026-05-01", "2026-05-02")]
     [InlineData("$feature.end_date >= $feature.start_date", "2026-05-01", "2026-05-02")]
     [InlineData("$feature.end_date <= $feature.start_date", "2026-05-02", "2026-05-02")]
     public void Apply_ConstraintRule_AcceptsValidCanonicalDateAndTimestampOrder(
@@ -380,8 +383,10 @@ public sealed class AttributeRuleEngineTests
     [Trait("Tier", "Fast")]
     [Theory]
     [InlineData("$feature.end_date >= $feature.start_date", "2026-05-03T00:00:00Z", "2026-05-02T00:00:00Z")]
+    [InlineData("$feature.end_date <= $feature.start_date", "2026-05-01T00:00:00Z", "2026-05-02T00:00:00Z")]
     [InlineData("$feature.end_date < $feature.start_date", "2026-05-02T00:00:00Z", "2026-05-02T00:00:00.1Z")]
     [InlineData("$feature.end_date > $feature.start_date", "2026-05-02T02:00:00+02:00", "2026-05-02T00:00:00Z")]
+    [InlineData("$feature.end_date <= $feature.start_date", "2026-05-01", "2026-05-02")]
     [InlineData("$feature.end_date < $feature.start_date", "2026-05-01", "2026-05-02")]
     [InlineData("$feature.end_date > $feature.start_date", "2026-05-02", "2026-05-01")]
     public void Apply_ConstraintRule_RejectsViolatedCanonicalDateAndTimestampOrder(
@@ -432,6 +437,37 @@ public sealed class AttributeRuleEngineTests
     }
 
     [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("$feature.max_load >= $feature.min_load", "9", "10", true)]
+    [InlineData("$feature.max_load >= $feature.min_load", "10", "9", false)]
+    [InlineData("$feature.max_load > $feature.min_load", "-10", "-2", true)]
+    [InlineData("$feature.max_load > $feature.min_load", "-2", "-10", false)]
+    [InlineData("$feature.max_load > $feature.min_load", "1000000000000000000.000000001", "1000000000000000000.000000002", true)]
+    [InlineData("$feature.max_load > $feature.min_load", "1000000000000000000.000000002", "1000000000000000000.000000001", false)]
+    public void Apply_ConstraintRule_OrdersCanonicalDecimalTextFieldsNumerically(
+        string expression,
+        string minLoad,
+        string maxLoad,
+        bool expectedValid)
+    {
+        var resource = ResourceWithRules(new MetadataV2AttributeRule
+        {
+            Name = "LoadRange",
+            Type = MetadataV2AttributeRuleType.Constraint,
+            ScriptExpression = expression,
+            ErrorMessage = "Max load must exceed min load"
+        });
+        var attrs = Attributes(("min_load", minLoad), ("max_load", maxLoad));
+
+        AttributeRuleExpression.Evaluate(expression, attrs, expectBoolean: true)
+            .Status.Should().Be(expectedValid
+                ? AttributeRuleExpressionStatus.Satisfied
+                : AttributeRuleExpressionStatus.Violated);
+        AttributeRuleEngine.Apply(resource, attrs, AttributeRuleEditEvent.Insert)
+            .IsValid.Should().Be(expectedValid);
+    }
+
+    [Trait("Tier", "Fast")]
     [Fact]
     public void Apply_ConstraintRule_OrdersTextOrdinallyAndFailsClosedOnNullOrMismatch()
     {
@@ -440,12 +476,6 @@ public sealed class AttributeRuleEngineTests
             Attributes(("code", "beta")),
             expectBoolean: true);
         ordinalText.Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
-
-        var ordinalNumericText = AttributeRuleExpression.Evaluate(
-            "$feature.code < '2'",
-            Attributes(("code", "10")),
-            expectBoolean: true);
-        ordinalNumericText.Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
 
         var nullOperand = AttributeRuleExpression.Evaluate(
             "$feature.end_date >= $feature.start_date",

@@ -105,8 +105,9 @@ public static class AttributeRuleExpression
 
     private static readonly string[] IsoTemporalFormats =
     [
-        "yyyy'-'MM'-'dd", "yyyy'-'MM'-'dd'T'HH':'mm':'ssK", "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'FFFFFFFK",
-        "yyyy'-'MM'-'dd'T'HH':'mm':'ss", "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'FFFFFFF"
+        "yyyy'-'MM'-'dd",
+        "yyyy'-'MM'-'dd'T'HH':'mm':'ssK",
+        "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'FFFFFFFK"
     ];
 
     private static DateTimeOffset? TryParseTemporalInstant(object? value) => value switch
@@ -123,7 +124,7 @@ public static class AttributeRuleExpression
     };
 
     private static DateTimeOffset? TryParseIsoTemporalText(string? text)
-        => text is not null && text.Length >= 10 && DateTimeOffset.TryParseExact(
+        => text is not null && DateTimeOffset.TryParseExact(
                 text, IsoTemporalFormats, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
             ? parsed
@@ -836,9 +837,9 @@ public static class AttributeRuleExpression
                 return op == "==" ? equal : !equal;
             }
 
-            if (TryCompareTemporalOrText(left, right) is { } comparison)
+            if (TryParseTemporalInstant(left) is { } lt && TryParseTemporalInstant(right) is { } rt)
             {
-                return EvaluateOrder(comparison, op);
+                return EvaluateOrder(lt.CompareTo(rt), op);
             }
 
             if (TryParseDecimal(left) is { } ld && TryParseDecimal(right) is { } rd)
@@ -846,25 +847,20 @@ public static class AttributeRuleExpression
                 return EvaluateOrder(ld.CompareTo(rd), op);
             }
 
-            if (!TryToDouble(left, out var l) || !TryToDouble(right, out var r))
+            if (TryToDouble(left, out var l) && TryToDouble(right, out var r))
             {
-                return RuntimeFail();
+                return double.IsNaN(l) || double.IsNaN(r)
+                    ? (op is "<" or "<=" or ">" or ">=" ? false : Fail())
+                    : EvaluateOrder(l.CompareTo(r), op);
             }
 
-            if (double.IsNaN(l) || double.IsNaN(r))
+            if (IsTextValue(left) && IsTextValue(right))
             {
-                return op is "<" or "<=" or ">" or ">=" ? false : Fail();
+                return EvaluateOrder(string.CompareOrdinal(AsString(left), AsString(right)), op);
             }
 
-            return EvaluateOrder(l.CompareTo(r), op);
+            return RuntimeFail();
         }
-
-        private static int? TryCompareTemporalOrText(object? left, object? right)
-            => TryParseTemporalInstant(left) is { } lt && TryParseTemporalInstant(right) is { } rt
-                ? lt.CompareTo(rt)
-                : IsTextValue(left) && IsTextValue(right)
-                    ? string.CompareOrdinal(AsString(left), AsString(right))
-                    : null;
 
         private object? EvaluateOrder(int comparison, string op) => op switch
         {
