@@ -6,6 +6,7 @@ using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 
@@ -146,8 +147,9 @@ public class DefaultGuardrailLadderTests
     }
 
     [UnitTest]
-    public void Resolve_InvalidOverrideValue_FallsBackToDefaultPolicy()
+    public void Resolve_InvalidOverrideValue_FailsClosedAndLogsWarning()
     {
+        var logger = new CapturingLogger<DefaultGuardrailLadder>();
         var options = new GuardrailLadderOptions
         {
             Overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -155,12 +157,81 @@ public class DefaultGuardrailLadderTests
                 ["Deploy"] = "not-a-tier"
             }
         };
-        var ladder = CreateLadder(HonuaEdition.Enterprise, options);
+        var ladder = new DefaultGuardrailLadder(
+            new FixedLicenseEntitlementService(CreateSnapshot(HonuaEdition.Enterprise)),
+            Options.Create(options),
+            logger: logger);
 
         var decision = ladder.Resolve(OperationClass.Deploy, HonuaEdition.Enterprise);
 
         Assert.Equal(GuardrailTier.RequiresApproval, decision.Tier);
-        Assert.Equal("default-policy", decision.Source);
+        Assert.Equal(DefaultGuardrailLadder.InvalidOverrideSource, decision.Source);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Equal(8872, entry.EventId.Id);
+        Assert.Contains("not-a-tier", entry.Message, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public void GuardrailLadderOptionsValidator_RejectsInvalidOverridesAndAcceptsValidOnes()
+    {
+        var validator = new GuardrailLadderOptionsValidator();
+
+        var valid = validator.Validate(null, new GuardrailLadderOptions
+        {
+            Overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Deploy"] = "Blocked",
+                ["Seed"] = "RequiresApproval"
+            }
+        });
+        Assert.True(valid.Succeeded);
+
+        var invalidTier = validator.Validate(null, new GuardrailLadderOptions
+        {
+            Overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Deploy"] = "Blokced"
+            }
+        });
+        Assert.True(invalidTier.Failed);
+        Assert.Contains("Blokced", invalidTier.FailureMessage, StringComparison.Ordinal);
+
+        var invalidKey = validator.Validate(null, new GuardrailLadderOptions
+        {
+            Overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["NotAClass"] = "Blocked"
+            }
+        });
+        Assert.True(invalidKey.Failed);
+        Assert.Contains("NotAClass", invalidKey.FailureMessage, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    [InlineData(HonuaEdition.Community, "Blokced")]
+    [InlineData(HonuaEdition.Pro, "Deny")]
+    [InlineData(HonuaEdition.Community, "   ")]
+    [InlineData(HonuaEdition.Pro, "999")]
+    public void Resolve_UnparseableOverrideOnCommunityOrPro_FailsClosedToRequiresApproval(
+        HonuaEdition edition,
+        string invalidTier)
+    {
+        var options = new GuardrailLadderOptions
+        {
+            Overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Deploy"] = invalidTier
+            }
+        };
+        var ladder = CreateLadder(edition, options);
+
+        var decision = ladder.Resolve(OperationClass.Deploy, edition);
+
+        Assert.Equal(GuardrailTier.RequiresApproval, decision.Tier);
+        Assert.Equal("invalid-override-fail-closed", decision.Source);
     }
 
     [UnitTest]
@@ -273,5 +344,44 @@ public class DefaultGuardrailLadderTests
 
         public bool TryGetTier(string action, out GuardrailTier tier)
             => _tiers.TryGetValue(action, out tier);
+    }
+
+    private sealed class FixedLicenseEntitlementService(LicenseSnapshot snapshot) : ILicenseEntitlementService
+    {
+        public LicenseSnapshot GetSnapshot() => snapshot;
+
+        public LicenseEntitlementDecision CheckEntitlement(string entitlementKey) => new(
+            entitlementKey,
+            snapshot.ActiveEntitlementKeys.Contains(entitlementKey),
+            snapshot.Edition,
+            snapshot.ValidationState,
+            RequiredEdition: null,
+            UpgradeMessage: string.Empty);
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, EventId EventId, string Message)> Entries { get; } = [];
+
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Entries.Add((logLevel, eventId, formatter(state, exception)));
+
+        private sealed class NullScope : IDisposable
+        {
+            public static readonly NullScope Instance = new();
+
+            public void Dispose()
+            {
+            }
+        }
     }
 }
