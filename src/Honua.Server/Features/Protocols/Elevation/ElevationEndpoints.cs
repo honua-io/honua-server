@@ -9,6 +9,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Geometry;
 using Honua.Core.Features.Security.Domain;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Raster;
 using Honua.Infrastructure.Validation;
@@ -281,7 +282,7 @@ internal static class ElevationEndpoints
         try
         {
             var reader = new WKTReader();
-            var geometry = reader.Read(wkt);
+            var geometry = reader.ReadGeometry(wkt);
             if (geometry is null)
             {
                 return (null, "WKT could not be parsed.");
