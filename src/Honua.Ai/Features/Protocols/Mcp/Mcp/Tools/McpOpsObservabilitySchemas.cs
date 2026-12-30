@@ -222,7 +222,7 @@ internal static class McpOpsObservabilitySchemas
               "items": {
                 "type": "object",
                 "additionalProperties": true,
-                "required": ["eventId", "ruleId", "serviceId", "layerId", "objectId", "triggerType", "severity", "occurredAt", "incidentStatus", "incidentDurationMs", "lifecycleStatus", "resourceRef"]
+                "required": ["eventId", "ruleId", "source", "serviceId", "severity", "occurredAt", "incidentStatus", "incidentDurationMs", "lifecycleStatus", "resourceRef"]
               }
             },
             "nextCursor": {

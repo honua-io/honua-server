@@ -116,6 +116,9 @@ internal sealed class AlertEventsTool(ILogger<AlertEventsTool> logger) : IMcpToo
         Title = "Alert events",
         Description =
             "Read-only deterministic alert-event query over GIS alert events and ops notifications. "
+            + "An ops notification carries its title, body, whatToDo and the job, import or finding it is about "
+            + "(jobId, attributes); layerId, objectId and triggerType are on GIS alerts only. deliveries lists each "
+            + "channel with its status; it is absent when no channel was set up or the delivery record has expired. "
             + "Supports bounded pageSize, cursor, time range, severity, lifecycle, source, and rule filters.",
         InputSchema = McpOpsObservabilitySchemas.AlertEventsInputSchema,
         OutputSchema = McpOpsObservabilitySchemas.AlertEventsOutputSchema,
@@ -163,7 +166,7 @@ internal sealed class OperateEventsTool(ILogger<OperateEventsTool> logger) : IMc
         Title = "Operate events",
         Description =
             "Read-only deterministic fused Operate timeline query. Mirrors the admin operate-events GET "
-            + "surface and supports bounded pageSize plus kind, correlationId, operationId, releaseId, "
+            + "surface; detailsJson of an alert is its honua_alert_events item. Supports bounded pageSize plus kind, correlationId, operationId, releaseId, "
             + "and time-range filters.",
         InputSchema = McpOpsObservabilitySchemas.OperateEventsInputSchema,
         OutputSchema = McpOpsObservabilitySchemas.OperateEventsOutputSchema,

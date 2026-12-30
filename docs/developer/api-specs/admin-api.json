@@ -43934,16 +43934,45 @@
           }
         }
       },
+      "ObservabilityAlertDelivery": {
+        "type": "object",
+        "description": "Delivery of an alert event on one channel.",
+        "required": [
+          "channel",
+          "status"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "Channel name, for example email or webhook."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "processing",
+              "delivered",
+              "failed",
+              "deadLetter"
+            ],
+            "description": "Delivery status."
+          },
+          "deliveredAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When the channel accepted the alert."
+          }
+        }
+      },
       "ObservabilityAlertEvent": {
         "type": "object",
         "description": "Alert event surfaced through the Console Operate API.",
         "required": [
           "eventId",
           "ruleId",
+          "source",
           "serviceId",
-          "layerId",
-          "objectId",
-          "triggerType",
           "severity",
           "occurredAt",
           "incidentStatus",
@@ -43974,6 +44003,65 @@
             "nullable": true,
             "description": "Zone identifier when the rule targets a geofence."
           },
+          "source": {
+            "type": "string",
+            "enum": [
+              "gis",
+              "ops"
+            ],
+            "description": "gis for an alert rule on a layer, ops for a notice of the server about its own operation."
+          },
+          "title": {
+            "type": "string",
+            "nullable": true,
+            "description": "What happened. On ops notices only."
+          },
+          "body": {
+            "type": "string",
+            "nullable": true,
+            "description": "The notice text. On ops notices only."
+          },
+          "whatToDo": {
+            "type": "string",
+            "nullable": true,
+            "description": "The next step. On ops notices only."
+          },
+          "jobId": {
+            "type": "string",
+            "nullable": true,
+            "description": "The job the notice is about."
+          },
+          "operationInstanceId": {
+            "type": "string",
+            "nullable": true,
+            "description": "The operation the notice is about."
+          },
+          "correlationId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Correlation identifier of the work the notice is about."
+          },
+          "proposalId": {
+            "type": "string",
+            "nullable": true,
+            "description": "The proposal the notice is about."
+          },
+          "attributes": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What the notice is about, for example the address of the import report."
+          },
+          "deliveries": {
+            "type": "array",
+            "nullable": true,
+            "description": "Each channel the alert was queued for. Absent when no channel was set up or the delivery record has expired.",
+            "items": {
+              "$ref": "#/components/schemas/ObservabilityAlertDelivery"
+            }
+          },
           "serviceId": {
             "type": "string",
             "description": "Service identifier the event applies to."
@@ -43981,12 +44069,14 @@
           "layerId": {
             "type": "integer",
             "format": "int32",
-            "description": "Layer identifier the event applies to."
+            "nullable": true,
+            "description": "Layer identifier the event applies to. Absent on ops notices."
           },
           "objectId": {
             "type": "integer",
             "format": "int64",
-            "description": "Feature identifier the event applies to."
+            "nullable": true,
+            "description": "Feature identifier the event applies to. Absent on ops notices."
           },
           "triggerType": {
             "type": "string",
@@ -43996,7 +44086,8 @@
               "dwell",
               "threshold"
             ],
-            "description": "Trigger type."
+            "nullable": true,
+            "description": "Trigger type. Absent on ops notices."
           },
           "severity": {
             "type": "string",

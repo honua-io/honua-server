@@ -22,16 +22,38 @@
     "alertEvent": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["eventId", "ruleId", "serviceId", "layerId", "objectId", "triggerType", "severity", "occurredAt", "incidentStatus", "incidentDurationMs", "lifecycleStatus", "resourceRef"],
+      "required": ["eventId", "ruleId", "source", "serviceId", "severity", "occurredAt", "incidentStatus", "incidentDurationMs", "lifecycleStatus", "resourceRef"],
       "properties": {
         "eventId": { "type": "integer", "description": "Event identifier." },
         "ruleId": { "type": ["integer", "null"], "description": "Source alert-rule id, or null for ops notifications not linked to a rule." },
         "ruleName": { "type": "string", "description": "Source rule name when available." },
         "zoneId": { "type": "integer", "description": "Zone identifier when the rule targets a geofence." },
+        "source": { "type": "string", "enum": ["gis", "ops"], "description": "gis for an alert rule on a layer, ops for a notice of the server about its own operation." },
+        "title": { "type": "string", "description": "What happened (ops only)." },
+        "body": { "type": "string", "description": "The notice text (ops only)." },
+        "whatToDo": { "type": "string", "description": "The next step (ops only)." },
+        "jobId": { "type": "string", "description": "The job the notice is about." },
+        "operationInstanceId": { "type": "string" },
+        "correlationId": { "type": "string" },
+        "proposalId": { "type": "string" },
+        "attributes": { "type": "object", "additionalProperties": { "type": "string" }, "description": "What the notice is about, for example importReport." },
+        "deliveries": {
+          "type": "array",
+          "description": "Each channel the alert was queued for. Absent when no channel was set up or the delivery record has expired.",
+          "items": {
+            "type": "object",
+            "required": ["channel", "status"],
+            "properties": {
+              "channel": { "type": "string" },
+              "status": { "type": "string", "enum": ["pending", "processing", "delivered", "failed", "deadLetter"] },
+              "deliveredAt": { "type": "string", "format": "date-time" }
+            }
+          }
+        },
         "serviceId": { "type": "string" },
-        "layerId": { "type": "integer" },
-        "objectId": { "type": "integer" },
-        "triggerType": { "type": "string", "description": "Lower-case: enter / exit / dwell / threshold." },
+        "layerId": { "type": "integer", "description": "Absent on ops notices." },
+        "objectId": { "type": "integer", "description": "Absent on ops notices." },
+        "triggerType": { "type": "string", "description": "Lower-case: enter / exit / dwell / threshold. Absent on ops notices." },
         "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
         "occurredAt": { "type": "string", "format": "date-time" },
         "incidentStatus": { "type": "string", "description": "Incident lifecycle status: started / ongoing / ended." },
