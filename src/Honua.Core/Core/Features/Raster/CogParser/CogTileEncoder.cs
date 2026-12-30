@@ -43,10 +43,6 @@ public static class CogTileEncoder
 
         ValidateSampleLength(samples.Length, metadata);
         var noData = ParseDisplayNoData(metadata);
-        if (noData.IsInvalid)
-        {
-            return null;
-        }
 
         if (metadata.BitsPerSample == 16)
         {
@@ -54,7 +50,7 @@ public static class CogTileEncoder
             return rgba is null ? null : PngEncoder.Encode(rgba, metadata.TileWidth, metadata.TileHeight);
         }
 
-        var transparency = BuildPngTransparencyChunk(noData.Value, metadata);
+        var transparency = BuildPngTransparencyChunk(noData, metadata);
         var pngSamples = BuildPngSampleBuffer(samples, metadata);
         return PngEncoder.EncodeSamples(pngSamples, metadata.TileWidth, metadata.TileHeight,
             metadata.BandCount, metadata.BitsPerSample, transparency);
@@ -69,13 +65,7 @@ public static class CogTileEncoder
             return null;
         }
 
-        var noData = ParseDisplayNoData(metadata);
-        if (noData.IsInvalid)
-        {
-            return null;
-        }
-
-        return WriteRgba(samples, metadata, noData.Value);
+        return WriteRgba(samples, metadata, ParseDisplayNoData(metadata));
     }
 
     // A warped tile already knows which pixels are valid, so its mask replaces the nodata comparison.
@@ -217,11 +207,11 @@ public static class CogTileEncoder
         }
     }
 
-    private static ParsedNoData ParseDisplayNoData(CogMetadata metadata)
+    private static int? ParseDisplayNoData(CogMetadata metadata)
     {
         if (metadata.NoData is null)
         {
-            return new ParsedNoData { Value = null };
+            return null;
         }
 
         var maximum = SampleMaximum(metadata.BitsPerSample);
@@ -229,10 +219,10 @@ public static class CogTileEncoder
             || !double.IsFinite(value) || value < 0 || value > maximum
             || BitConverter.DoubleToInt64Bits(value + 0d) != BitConverter.DoubleToInt64Bits(Math.Truncate(value) + 0d))
         {
-            return new ParsedNoData { IsInvalid = true };
+            return null;
         }
 
-        return new ParsedNoData { Value = (int)value };
+        return (int)value;
     }
 
     private static byte[]? BuildPngTransparencyChunk(int? noData, CogMetadata metadata)
@@ -312,13 +302,6 @@ public static class CogTileEncoder
     private static int SampleMaximum(int bitsPerSample)
         => bitsPerSample == 8 ? byte.MaxValue : ushort.MaxValue;
 
-
-    private readonly record struct ParsedNoData
-    {
-        public int? Value { get; init; }
-
-        public bool IsInvalid { get; init; }
-    }
 
     private readonly record struct RgbaDecodeContext
     {
