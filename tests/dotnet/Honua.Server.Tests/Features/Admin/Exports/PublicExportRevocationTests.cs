@@ -2,19 +2,31 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Reflection;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
+using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.SharedCaching;
 using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using DomainAccessDecision = Honua.Core.Features.Security.Domain.AccessDecision;
 
 namespace Honua.Server.Tests.Features.Admin.Exports;
 
@@ -560,5 +572,274 @@ public sealed class PublicExportRevocationTests
             .ReturnsAsync((string key, CancellationToken _) =>
                 rooted.TryGetValue(key, out var bytes) ? new MemoryStream(bytes, writable: false) : null);
         return storage.Object;
+    }
+
+    [UnitTest]
+    public async Task SweepEligibility_WhenPolicyStoreThrows_DoesNotRevokeOrDeletePromotedExport()
+    {
+        var setup = CreatePolicyFailureSetup(roadsAllowAnonymous: false);
+
+        await setup.Service.SweepEligibilityAsync(CancellationToken.None);
+
+        setup.StateStore.Promoted.Keys.Should().Contain("parcels");
+        setup.PublicStorage.Objects.Keys.Should().Contain("data/publications/parcels/v1/collection.json");
+        setup.StateStore.Revocations.Values.Should().NotContain(r => r.PublicationId == "parcels");
+        setup.StateStore.Revocations.Values.Should().ContainSingle(r =>
+            r.PublicationId == "roads" && r.State == PublicExportRevocationState.Completed);
+        setup.ServiceLogger.Entries.Should().Contain(entry =>
+            entry.Level == LogLevel.Warning && entry.Message.Contains("parcels", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    public async Task PromoteAsync_WhenPolicyStoreThrows_RefusesPromotion()
+    {
+        var harness = PromotionHarness.Create();
+        var eligibility = CreatePolicyEligibility(new ToggleableThrowingRlsSource(() => true));
+        var snapshot = PromotionHarness.CreateSnapshot(harness.Input.Resource, harness.Input.Service);
+        var promoter = new PublicExportPromoter(
+            new PublicExportPromoterDependencies
+            {
+                PrivateStorage = harness.PublicStorage.Storage.Object,
+                Eligibility = eligibility,
+                GraphProvider = new DynamicGraphProvider(() => snapshot),
+                Revocation = harness.Revocation,
+                StateStore = harness.StateStore,
+                Canary = new ReadableCanary(),
+                OpsNotifier = new NoOpOpsNotifier()
+            },
+            harness.Destination);
+
+        var status = await promoter.PromoteAsync(harness.Input, CancellationToken.None);
+
+        status.Status.Should().Be(PublicExportDeliveryStatus.StaysSignedIn);
+        status.Reason.Should().Be(PublicExportEligibility.ReasonPolicyEvaluationFailed);
+        harness.PublicStorage.Objects.Should().BeEmpty();
+        harness.StateStore.Promoted.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task HostedService_WhenPolicyStoreThrows_RetriesOnNextTickAndEscalatesWhenPersistent()
+    {
+        var shouldThrow = true;
+        var parcelsAllowAnonymous = true;
+        var setup = CreatePolicyFailureSetup(
+            roadsAllowAnonymous: true,
+            shouldThrow: () => shouldThrow,
+            parcelsAllowAnonymous: () => parcelsAllowAnonymous);
+        using var hosted = setup.CreateHostedService();
+
+        (await hosted.RunCycleAsync(CancellationToken.None)).Should().BeTrue();
+        setup.StateStore.Promoted.Keys.Should().Contain("parcels");
+        setup.RlsSource.Calls.Should().Be(1);
+
+        (await hosted.RunCycleAsync(CancellationToken.None)).Should().BeTrue();
+        setup.RlsSource.Calls.Should().Be(2);
+
+        (await hosted.RunCycleAsync(CancellationToken.None)).Should().BeTrue();
+        setup.RlsSource.Calls.Should().Be(3);
+        setup.HostedLogger.Entries.Should().Contain(entry => entry.Level == LogLevel.Error);
+
+        shouldThrow = false;
+        parcelsAllowAnonymous = false;
+        (await hosted.RunCycleAsync(CancellationToken.None)).Should().BeTrue();
+        setup.StateStore.Promoted.Keys.Should().NotContain("parcels");
+        setup.StateStore.Revocations.Values.Should().ContainSingle(r =>
+            r.PublicationId == "parcels" && r.State == PublicExportRevocationState.Completed);
+    }
+
+    private static PolicyFailureSetup CreatePolicyFailureSetup(
+        bool roadsAllowAnonymous,
+        Func<bool>? shouldThrow = null,
+        Func<bool>? parcelsAllowAnonymous = null)
+    {
+        var rlsSource = new ToggleableThrowingRlsSource(shouldThrow ?? (() => true));
+        var publicStorage = new FakePublicStorage();
+        publicStorage.Objects["data/publications/parcels/v1/collection.json"] = [1];
+        publicStorage.Objects["data/publications/roads/v1/collection.json"] = [2];
+        publicStorage.Objects["data/catalog.json"] = "{}"u8.ToArray();
+        var stateStore = CreatePromotedParcelsAndRoadsStore();
+        var destination = new PublicPublicationDestination(publicStorage.Storage.Object, new Uri("https://cdn.example.test/"));
+        var graphProvider = new DynamicGraphProvider(() => BuildPolicyGraph(
+            parcelsAllowAnonymous?.Invoke() ?? true, roadsAllowAnonymous));
+        var serviceLogger = new CapturingLogger<PublicExportRevocationService>();
+        var hostedLogger = new CapturingLogger<PublicExportRevocationHostedService>();
+        var service = new PublicExportRevocationService(
+            new PublicExportRevocationDependencies
+            {
+                StateStore = stateStore,
+                Eligibility = CreatePolicyEligibility(rlsSource),
+                GraphProvider = graphProvider,
+                CdnInvalidation = new CdnInvalidationService(new CompletedCdnInvalidator(), NullLogger<CdnInvalidationService>.Instance),
+                OpsNotifier = new NoOpOpsNotifier(),
+                Configuration = CreateDistributionConfig(),
+                Destination = destination,
+                StatusReader = new CompletedInvalidationStatusReader()
+            },
+            serviceLogger);
+        return new PolicyFailureSetup
+        {
+            Service = service,
+            Destination = destination,
+            StateStore = stateStore,
+            PublicStorage = publicStorage,
+            RlsSource = rlsSource,
+            ServiceLogger = serviceLogger,
+            HostedLogger = hostedLogger
+        };
+    }
+
+    private static InMemoryPublicExportStateStore CreatePromotedParcelsAndRoadsStore()
+    {
+        var store = new InMemoryPublicExportStateStore();
+        store.Promoted["parcels"] = PromotedParcels();
+        store.Promoted["roads"] = new PromotedExportRecord
+        {
+            PublicationId = "roads",
+            Version = "v1",
+            ServiceId = "svc-roads",
+            ResourceId = "res-roads",
+            Title = "Roads",
+            CollectionUrl = "https://cdn.example.test/data/publications/roads/v1/collection.json",
+            CatalogUrl = "https://cdn.example.test/data/catalog.json"
+        };
+        return store;
+    }
+
+    private static PublicExportEligibility CreatePolicyEligibility(IRowLevelSecurityFilterSource rlsSource)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAccessPolicyEvaluator>(new PolicyAllowAnonymousEvaluator());
+        services.AddSingleton(rlsSource);
+        return new PublicExportEligibility(services.BuildServiceProvider());
+    }
+
+    private static IConfiguration CreateDistributionConfig()
+        => new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [PublicExportRevocationService.DistributionIdSetting] = "E123DIST" })
+            .Build();
+
+    private static MetadataV2GraphSnapshot BuildPolicyGraph(bool parcelsAllowAnonymous, bool roadsAllowAnonymous)
+        => new(
+            new MetadataV2Graph
+            {
+                Revision = 2,
+                Services =
+                [
+                    new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-parcels", Name = "parcels-svc" } },
+                    new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-roads", Name = "roads-svc" } }
+                ],
+                Resources =
+                [
+                    new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "res-parcels", Name = "parcels" }, AccessPolicy = new AccessPolicy { AllowAnonymous = parcelsAllowAnonymous } },
+                    new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "res-roads", Name = "roads" }, AccessPolicy = new AccessPolicy { AllowAnonymous = roadsAllowAnonymous } }
+                ],
+                Publications =
+                [
+                    new MetadataV2Layer { Metadata = new MetadataV2ObjectMetadata { Id = "pub-parcels", Name = "parcels" }, ServiceId = "svc-parcels", ResourceId = "res-parcels", LayerIndex = 0 },
+                    new MetadataV2Layer { Metadata = new MetadataV2ObjectMetadata { Id = "pub-roads", Name = "roads" }, ServiceId = "svc-roads", ResourceId = "res-roads", LayerIndex = 1 }
+                ]
+            },
+            "etag-2",
+            DateTimeOffset.UtcNow);
+
+    private sealed class PolicyFailureSetup
+    {
+        public required PublicExportRevocationService Service { get; init; }
+        public required IPublicPublicationDestination Destination { get; init; }
+        public required InMemoryPublicExportStateStore StateStore { get; init; }
+        public required FakePublicStorage PublicStorage { get; init; }
+        public required ToggleableThrowingRlsSource RlsSource { get; init; }
+        public required CapturingLogger<PublicExportRevocationService> ServiceLogger { get; init; }
+        public required CapturingLogger<PublicExportRevocationHostedService> HostedLogger { get; init; }
+
+        public PublicExportRevocationHostedService CreateHostedService()
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(Destination);
+            services.AddSingleton(Service);
+            return new PublicExportRevocationHostedService(
+                services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+                HostedLogger);
+        }
+    }
+
+    private sealed class ToggleableThrowingRlsSource(Func<bool> shouldThrow) : IRowLevelSecurityFilterSource
+    {
+        public int Calls { get; private set; }
+
+        public Task<SqlFragment?> ResolveAsync(MetadataV2Object resource, CancellationToken cancellationToken = default)
+        {
+            if (string.Equals(resource.Metadata.Id, "res-parcels", StringComparison.Ordinal))
+            {
+                Calls++;
+                if (shouldThrow())
+                {
+                    throw new InvalidOperationException("Transient policy database outage");
+                }
+            }
+
+            return Task.FromResult<SqlFragment?>(null);
+        }
+    }
+
+    private sealed class PolicyAllowAnonymousEvaluator : IAccessPolicyEvaluator
+    {
+        public Task<DomainAccessDecision> EvaluateAsync(ClaimsPrincipal principal, string resource, string action)
+            => Task.FromResult(DomainAccessDecision.Allowed());
+
+        public DomainAccessDecision Evaluate(ClaimsPrincipal principal, string resource, string action)
+            => DomainAccessDecision.Allowed();
+
+        public Task<DomainAccessDecision> EvaluateAsync(ClaimsPrincipal principal, AccessPolicy? layerPolicy, AccessPolicy? servicePolicy, object? scope = null)
+            => Task.FromResult(Evaluate(principal, layerPolicy, servicePolicy, scope));
+
+        public DomainAccessDecision Evaluate(ClaimsPrincipal principal, AccessPolicy? layerPolicy, AccessPolicy? servicePolicy, object? scope = null)
+            => layerPolicy?.AllowAnonymous == false ? DomainAccessDecision.RequiresAuth("Restricted") : DomainAccessDecision.Allowed();
+    }
+
+    private sealed class DynamicGraphProvider(Func<MetadataV2GraphSnapshot> snapshotFactory) : IMetadataV2GraphProvider
+    {
+        public ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(snapshotFactory());
+
+        public ValueTask<MetadataV2GraphSnapshot?> GetByRevisionAsync(long revision, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<MetadataV2GraphSnapshot?>(null);
+    }
+
+    private sealed class CompletedCdnInvalidator : ICdnInvalidator
+    {
+        public Task<CdnInvalidationResult> InvalidateAsync(IReadOnlyCollection<string> paths, CancellationToken cancellationToken = default)
+            => Task.FromResult(new CdnInvalidationResult(CdnInvalidationOutcome.Submitted, "INV-1"));
+    }
+
+    private sealed class CompletedInvalidationStatusReader : ICdnInvalidationStatusReader
+    {
+        public Task<CdnInvalidationStatusResult> ReadAsync(CdnInvalidationReceipt receipt, CancellationToken cancellationToken = default)
+            => Task.FromResult(new CdnInvalidationStatusResult(CdnInvalidationStatus.Completed));
+    }
+
+    private sealed class ReadableCanary : IPublicExportCanary
+    {
+        public Task<PublicExportCanaryResult> CheckAsync(Uri publicUrl, CancellationToken cancellationToken)
+            => Task.FromResult(PublicExportCanaryResult.Readable);
+    }
+
+    private sealed class NoOpOpsNotifier : IPublicExportOpsNotifier
+    {
+        public Task NotifyCanaryFailedAsync(PublicExportCanaryFailure failure, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task NotifyRevocationFailedAsync(PublicExportRevocationRecord record, string detail, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Entries.Add((logLevel, formatter(state, exception)));
     }
 }
