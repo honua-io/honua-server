@@ -225,17 +225,38 @@ public sealed partial class DatabaseQueryPerformanceMonitor : IDisposable
             data.Success,
             data.ExecutionTimeMs >= _options.SlowQueryThresholdMs);
 
-        // Check for slow query
+        // Check for slow query; emit exactly one log line (critical supersedes warning).
         if (data.ExecutionTimeMs >= _options.SlowQueryThresholdMs)
         {
             Interlocked.Increment(ref _slowQueriesCount);
             RecordSlowQuery(data);
+            LogSlowQuery(data);
         }
+    }
 
-        // Log critical slow queries immediately
+    private void LogSlowQuery(QueryExecutionData data)
+    {
+        var layerId = data.LayerId ?? "unknown";
+        var tableName = data.TableName ?? "unknown";
         if (data.ExecutionTimeMs >= _options.CriticalSlowQueryThresholdMs)
         {
-            MonitoringLog.CriticalSlowQueryDetected(_logger, data.QueryType, data.ExecutionTimeMs, data.CorrelationId);
+            MonitoringLog.CriticalSlowQueryDetected(
+                _logger,
+                data.QueryType,
+                data.ExecutionTimeMs,
+                data.CorrelationId,
+                layerId,
+                tableName);
+        }
+        else
+        {
+            MonitoringLog.SlowQueryDetected(
+                _logger,
+                data.QueryType,
+                data.ExecutionTimeMs,
+                data.CorrelationId,
+                layerId,
+                tableName);
         }
     }
 
@@ -264,8 +285,6 @@ public sealed partial class DatabaseQueryPerformanceMonitor : IDisposable
         {
             _slowQueryRecords.TryDequeue(out _);
         }
-
-        MonitoringLog.SlowQueryDetected(_logger, data.QueryType, data.ExecutionTimeMs, data.CorrelationId);
     }
 
     public void Dispose()
@@ -326,6 +345,8 @@ public sealed partial class DatabaseQueryPerformanceMonitor : IDisposable
     {
         public string QueryType { get; init; } = string.Empty;
         public string CorrelationId { get; init; } = string.Empty;
+        public string? LayerId { get; init; }
+        public string? TableName { get; init; }
         public double ExecutionTimeMs { get; init; }
         public bool Success { get; init; }
         public long? RowCount { get; init; }
@@ -346,13 +367,25 @@ public sealed partial class DatabaseQueryPerformanceMonitor : IDisposable
         [LoggerMessage(
             EventId = 9001,
             Level = LogLevel.Warning,
-            Message = "Slow query detected: {QueryType} took {ExecutionTimeMs:F2}ms [CorrelationId={CorrelationId}]")]
-        public static partial void SlowQueryDetected(ILogger logger, string queryType, double executionTimeMs, string correlationId);
+            Message = "Slow query detected: {QueryType} took {ExecutionTimeMs:F2}ms [CorrelationId={CorrelationId}, Layer={LayerId}, Table={TableName}]")]
+        public static partial void SlowQueryDetected(
+            ILogger logger,
+            string queryType,
+            double executionTimeMs,
+            string correlationId,
+            string layerId,
+            string tableName);
 
         [LoggerMessage(
             EventId = 9002,
             Level = LogLevel.Error,
-            Message = "Critical slow query detected: {QueryType} took {ExecutionTimeMs:F2}ms [CorrelationId={CorrelationId}]")]
-        public static partial void CriticalSlowQueryDetected(ILogger logger, string queryType, double executionTimeMs, string correlationId);
+            Message = "Critical slow query detected: {QueryType} took {ExecutionTimeMs:F2}ms [CorrelationId={CorrelationId}, Layer={LayerId}, Table={TableName}]")]
+        public static partial void CriticalSlowQueryDetected(
+            ILogger logger,
+            string queryType,
+            double executionTimeMs,
+            string correlationId,
+            string layerId,
+            string tableName);
     }
 }

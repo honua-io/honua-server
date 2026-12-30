@@ -40,7 +40,7 @@ internal sealed partial class TileOperationExecutionCore
     private string? ResolveEffectiveSchemaName(IServiceProvider serviceProvider)
         => FirstNonBlank(SchemaName, serviceProvider.GetService<ISchemaContext>()?.CurrentSchema);
 
-    private static string? FirstNonBlank(params string?[] candidates)
+    internal static string? FirstNonBlank(params string?[] candidates)
     {
         foreach (var candidate in candidates)
         {
