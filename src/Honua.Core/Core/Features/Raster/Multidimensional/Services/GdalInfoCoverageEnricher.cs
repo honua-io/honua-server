@@ -468,7 +468,7 @@ public static partial class GdalInfoCoverageEnricher
         return true;
     }
 
-    private static DateTimeOffset[]? DecodeCfTimeValues(string units, IReadOnlyList<double> values)
+    private static DateTimeOffset[]? DecodeCfTimeValues(string units, List<double> values)
     {
         if (values.Count == 0 || ParseCfTimeScale(units) is not var (epoch, secondsPerUnit))
         {
