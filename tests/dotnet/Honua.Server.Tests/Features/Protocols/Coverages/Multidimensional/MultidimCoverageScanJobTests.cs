@@ -376,28 +376,14 @@ public sealed class MultidimCoverageScanJobTests
             SpatialXDimension: "longitude",
             SpatialYDimension: "latitude",
             TemporalDimension: null);
-        var winningRow = ExistingDerivedZarr(registration) with
-        {
-            RootVersion = "zarr.json#WINNING",
-            Metadata = winningMetadata,
-        };
         var store = new StubZarrStore([ExistingDerivedZarr(registration)])
         {
             UpdateSucceeds = false,
-            AfterSuperseded = winningRow,
+            AfterSuperseded = ExistingDerivedZarr(registration) with { RootVersion = "zarr.json#WINNING", Metadata = winningMetadata },
         };
 
         var result = await MultidimCoverageScanJob.RegisterDerivedZarrAsync(
-            new DerivedZarrRegistrationContext
-            {
-                ZarrStore = store,
-                ZarrMetadataReader = new ZarrMetadataExtractor(),
-                RangeReaders = [BuildConsolidatedZarrReader(registration.Provider)],
-                Registration = registration,
-                ZarrRootPath = "maui/sst.zarr",
-                SourceMetadata = registration.Metadata,
-                Logger = NullLogger.Instance,
-            },
+            BuildDerivedRegistrationContext(registration, store, BuildConsolidatedZarrReader(registration.Provider)),
             CancellationToken.None);
 
         result.Problem.Should().BeNull();
@@ -418,22 +404,27 @@ public sealed class MultidimCoverageScanJobTests
         };
 
         var result = await MultidimCoverageScanJob.RegisterDerivedZarrAsync(
-            new DerivedZarrRegistrationContext
-            {
-                ZarrStore = store,
-                ZarrMetadataReader = new ZarrMetadataExtractor(),
-                RangeReaders = [BuildConsolidatedZarrReader(registration.Provider)],
-                Registration = registration,
-                ZarrRootPath = "maui/sst.zarr",
-                SourceMetadata = registration.Metadata,
-                Logger = NullLogger.Instance,
-            },
+            BuildDerivedRegistrationContext(registration, store, BuildConsolidatedZarrReader(registration.Provider)),
             CancellationToken.None);
 
         result.Reference.Should().BeNull();
         result.Problem.Should().NotBeNull();
         result.Problem!.Code.Should().Be(MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
     }
+
+    private static DerivedZarrRegistrationContext BuildDerivedRegistrationContext(
+        MultidimensionalCoverageRegistration registration,
+        IZarrStore store,
+        ICloudRangeReader reader) => new()
+        {
+            ZarrStore = store,
+            ZarrMetadataReader = new ZarrMetadataExtractor(),
+            RangeReaders = [reader],
+            Registration = registration,
+            ZarrRootPath = "maui/sst.zarr",
+            SourceMetadata = registration.Metadata,
+            Logger = NullLogger.Instance,
+        };
 
     private static ICloudRangeReader BuildUnsupportedCodecZarrReader(CloudStorageProvider provider)
     {
