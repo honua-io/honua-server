@@ -8,6 +8,7 @@ using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Shared.Services;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Microsoft.Net.Http.Headers;
@@ -210,8 +211,8 @@ internal static class ImportRejectedRowsDownload
         try
         {
             BoundedGeometryNestingGuard.EnsureWktNestingDepth(wkt, "rejected row geometry");
-            var geometry = new WKTReader().Read(wkt);
-            return HasFiniteCoordinates(geometry) ? new GeoJsonWriter().Write(geometry) : null;
+            var geometry = new WKTReader().ReadGeometry(wkt);
+            return geometry is not null && HasFiniteCoordinates(geometry) ? new GeoJsonWriter().Write(geometry) : null;
         }
         catch (Exception exception) when (exception is ParseException or ArgumentException)
         {
