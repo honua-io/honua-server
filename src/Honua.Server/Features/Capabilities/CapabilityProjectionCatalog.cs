@@ -118,10 +118,13 @@ internal sealed class CapabilityProjectionCatalog
 
         return capability with
         {
-            ReleaseMaturity = capability.Lifecycle,
+            ReleaseMaturity = ToReleaseMaturity(capability.Lifecycle),
             Certification = NotRequiredCertification
         };
     }
+
+    private static string ToReleaseMaturity(string lifecycle)
+        => string.Equals(lifecycle, "implemented", StringComparison.Ordinal) ? "ga" : lifecycle;
 
     private CapabilityProjectionEntry? ResolveCapabilityFallback(CapabilityManifestCapability capability)
     {

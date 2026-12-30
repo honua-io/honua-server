@@ -9,13 +9,13 @@
     "adjudication": "docs/gis/data/capability-manifest-adjudication.v1.json"
   },
   "summary": {
-    "manifestIdCount": 51,
-    "resolvedCount": 42,
+    "manifestIdCount": 55,
+    "resolvedCount": 46,
     "byResolution": {
       "declared-gap": 1,
-      "direct": 23,
+      "direct": 24,
       "entitlement": 8,
-      "mapped": 7,
+      "mapped": 10,
       "not-licensable": 8,
       "registered": 4
     }
@@ -75,6 +75,14 @@
       "note": "A storage fact, not a capability: Console catalog, share-link, open-data and embed-key state is kept in the system database when the host has one, and the manifest publishes available:false with reasonCode dependency-unavailable on an in-memory host. The surfaces it unlocks are licensed by the routes they call."
     },
     {
+      "manifestId": "deploy.rollback",
+      "category": "deploy",
+      "kind": "Feature",
+      "capability": "admin.control-plane",
+      "resolution": "mapped",
+      "note": "The feature catalog attributes POST /api/v1/admin/deploy/operations/{operationId}/rollback to admin.control-plane. Availability requires a durable operation store and a deploy target whose backend can roll back."
+    },
+    {
       "manifestId": "edit.features",
       "category": "edit",
       "kind": "Feature",
@@ -119,6 +127,29 @@
       "capability": "admin.control-plane",
       "resolution": "mapped",
       "note": "The feature catalog attributes GET /api/v1/operate/status to admin.control-plane, so the crosswalk follows it rather than naming a second key for the same route. Previously mapped to ops.health, which left two published artifacts disagreeing about one surface."
+    },
+    {
+      "manifestId": "operations.proposals",
+      "category": "operate",
+      "kind": "Feature",
+      "capability": "operations.proposals",
+      "resolution": "direct"
+    },
+    {
+      "manifestId": "ops.autonomy",
+      "category": "operate",
+      "kind": "Feature",
+      "capability": "admin.control-plane",
+      "resolution": "mapped",
+      "note": "The feature catalog attributes the /api/v1/admin/observability/autonomy routes to admin.control-plane. Availability follows the durable autonomy policy store."
+    },
+    {
+      "manifestId": "ops.findings",
+      "category": "operate",
+      "kind": "Feature",
+      "capability": "admin.control-plane",
+      "resolution": "mapped",
+      "note": "The feature catalog attributes the /api/v1/admin/observability/findings routes to admin.control-plane, so the crosswalk follows it, as for operate.status."
     },
     {
       "manifestId": "package.app",

@@ -204,7 +204,7 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
         // them as `experimental`. A customer opts in per
         // capability via Capabilities:Experimental:{id}:Enabled=true. Concepts whose
         // built-experimental surface has no distinct registry descriptor (SIEM/investigations,
-        // cross-environment promotion, rollback/auto-rollback, collaborative map sessions,
+        // cross-environment promotion, auto-rollback, collaborative map sessions,
         // governance auth SSO/OIDC/SAML/SCIM, forms/form-packages, mobile field-collection
         // beyond offline sync) are intentionally left as-is — there is no descriptor to mark.
         // versioning.branch (VMS) is gated here via its own descriptor (below).
@@ -324,6 +324,10 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             ("operate.status", "operate", null, CapabilityKind.Feature, null, CapabilityMaturity.Implemented),
             ("identity.portal-sharing", "identity", "identity.portal-sharing", CapabilityKind.ProtocolOperation, null, CapabilityMaturity.Implemented),
             ("process.ogc-api-processes", "process", null, CapabilityKind.ProtocolOperation, null, CapabilityMaturity.Preview),
+            ("ops.findings", "operate", null, CapabilityKind.Feature, null, CapabilityMaturity.Implemented),
+            ("operations.proposals", "operate", null, CapabilityKind.Feature, null, CapabilityMaturity.Implemented),
+            ("ops.autonomy", "operate", null, CapabilityKind.Feature, null, CapabilityMaturity.Implemented),
+            ("deploy.rollback", "deploy", null, CapabilityKind.Feature, null, CapabilityMaturity.Implemented),
         ];
 
         foreach (var (id, category, entitlementKey, kind, packageSchemaVersion, maturity) in capabilities)
