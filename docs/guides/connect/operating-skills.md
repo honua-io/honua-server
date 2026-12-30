@@ -14,7 +14,7 @@ your home directory or permissions.
 | --- | --- | --- |
 | `honua-exports` | Cloud-native file Exports, approvals and public URL readback | Publish Data |
 | `honua-install` | Install, readiness and secret files | Automate / Deploy |
-| `honua-ops` | Health, failed jobs and layers, keys and access, approvals, upgrades and rollback | Automate / Deploy |
+| `honua-ops` | Health, failed jobs and layers, keys and access, approvals, and upgrades and rollback of an AWS Launch Stack install | Automate / Deploy |
 | `honua-services` | Import, publish and verify filtered results | Publish Data |
 | `honua-tuning` | Measured publication budgets | Automate / Deploy |
 | `honua-wildfire-burn-impact` | Burn-impact analysis with GPU packs, which are off by default | Analyze |
