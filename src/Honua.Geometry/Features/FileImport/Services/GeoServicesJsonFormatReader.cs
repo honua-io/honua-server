@@ -579,7 +579,7 @@ internal static class GeoServicesJsonFormatReader
                 return true;
             }
 
-            throw new InvalidDataException("GeoServices JSON geometry contains a non-finite coordinate value.");
+            throw new UnreadableGeometryException("a coordinate is outside the range of a double-precision number");
         }
 
         value = 0;

@@ -364,6 +364,8 @@ public sealed class GeoServicesJsonFormatReaderTests
     [InlineData("""["NaN","NaN"]""")]
     [InlineData("null")]
     [InlineData("[1]")]
+    [InlineData("[1e400,0]")]
+    [InlineData("[5,0,1e400]")]
     public async Task ReadStreamingAsync_PolylineWithUnreadableVertex_ReportsRowUnreadable(string badVertex)
     {
         var json = $$$"""
@@ -377,5 +379,21 @@ public sealed class GeoServicesJsonFormatReaderTests
         features.Should().HaveCount(2);
         features[0].Should().BeOfType<UnreadableSourceFeature>().Which.FeatureIndex.Should().Be(0);
         features[1].Geometry.Should().BeOfType<LineString>();
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_PointWithOutOfRangeOrdinate_ReportsOnlyThatRowUnreadable()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPoint","spatialReference":{"wkid":4326},"features":[
+            {"attributes":{"id":1},"geometry":{"x":1e400,"y":0}},
+            {"attributes":{"id":2},"geometry":{"x":1,"y":2}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().HaveCount(2);
+        features[0].Should().BeOfType<UnreadableSourceFeature>().Which.FeatureIndex.Should().Be(0);
+        features[1].Geometry.Should().BeOfType<Point>();
     }
 }
