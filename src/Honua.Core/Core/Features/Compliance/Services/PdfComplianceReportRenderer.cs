@@ -297,10 +297,7 @@ internal sealed class PdfComplianceReportRenderer : IComplianceReportRenderer
                 case '\r': sb.Append("\\r"); break;
                 case '\n': sb.Append("\\n"); break;
                 case '\t': sb.Append("\\t"); break;
-                case '\u2013':
-                case '\u2014':
-                    sb.Append('-');
-                    break;
+                case '\u2013' or '\u2014': sb.Append('-'); break;
                 default:
                     if (c < 0x20 || c > 0x7E)
                     {

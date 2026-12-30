@@ -193,41 +193,36 @@ public sealed class ComplianceReportRendererTests
     private static ComplianceSnapshot BuildUnicodeDashSnapshot()
     {
         var now = DateTimeOffset.Parse("2026-05-22T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        var control = new ComplianceControl
+        {
+            ControlId = "soc2.cc6.1",
+            Framework = ComplianceFramework.Soc2,
+            Title = "Logical access controls",
+            Description = "Access scope \u2013 internal\u2014external",
+        };
+        var evidence = new ComplianceEvidence
+        {
+            ControlId = "soc2.cc6.1",
+            CollectedAt = now,
+            Source = "dependency-gate",
+            Claim = "Audit log retention \u2014 pending verification",
+            Status = ComplianceControlStatus.PartiallyImplemented,
+            Detail = "window 30\u201390 days",
+        };
         return new ComplianceSnapshot
         {
             GeneratedAt = now,
             ServerVersion = "0.1.0-test",
             Encryption = SampleEncryption(),
             Residency = SampleResidency(),
-            Summary = new ComplianceReadinessSummary
-            {
-                PartiallyImplemented = 1,
-                ReadinessPercent = 0,
-            },
+            Summary = new ComplianceReadinessSummary { PartiallyImplemented = 1, ReadinessPercent = 0 },
             Controls =
             [
                 new ComplianceControlEvidenceRow
                 {
-                    Control = new ComplianceControl
-                    {
-                        ControlId = "soc2.cc6.1",
-                        Framework = ComplianceFramework.Soc2,
-                        Title = "Logical access controls",
-                        Description = "Access scope \u2013 internal\u2014external",
-                    },
+                    Control = control,
                     Status = ComplianceControlStatus.PartiallyImplemented,
-                    Evidence =
-                    [
-                        new ComplianceEvidence
-                        {
-                            ControlId = "soc2.cc6.1",
-                            CollectedAt = now,
-                            Source = "dependency-gate",
-                            Claim = "Audit log retention \u2014 pending verification",
-                            Status = ComplianceControlStatus.PartiallyImplemented,
-                            Detail = "window 30\u201390 days",
-                        },
-                    ],
+                    Evidence = [evidence],
                     Gaps = ["Dependency gate \u2014 evidence missing"],
                 },
             ],
