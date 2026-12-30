@@ -246,6 +246,27 @@ public sealed class DatabricksSqlFilterTranslatorTests
             => new("1 = 1", []);
     }
 
+    [Fact]
+    public void Translate_NestedComparisonPredicate_ParenthesizesInnerComparison()
+    {
+        var translator = new DatabricksSqlFilterTranslator();
+        var context = FilterTranslationContext.FromResource(CreateResource());
+        var inner = new BinaryExpression(new PropertyReference("name"), BinaryOperator.Equal, new Literal("a", LiteralType.Text));
+        var flag = new Literal(true, LiteralType.Boolean);
+
+        Assert.Equal("(`name` = :p0) = :p1", translator.Translate(new BinaryExpression(inner, BinaryOperator.Equal, flag), context).Sql);
+        Assert.Equal(":p0 = (`name` = :p1)", translator.Translate(new BinaryExpression(flag, BinaryOperator.Equal, inner), context).Sql);
+        Assert.Equal("(`name` IS NULL) IS NULL", translator.Translate(new UnaryExpression(UnaryOperator.IsNull, new UnaryExpression(UnaryOperator.IsNull, new PropertyReference("name"))), context).Sql);
+        Assert.Equal("(`name` = :p0) IS NOT NULL", translator.Translate(new UnaryExpression(UnaryOperator.IsNotNull, inner), context).Sql);
+
+        var service = CreateFilterService();
+        var parsed = service.ParseAndNormalize(FilterLanguage.OData, "(name eq null) ne true", CreateTypedResource());
+        Assert.True(parsed.IsSuccess, parsed.ErrorMessage);
+        var translated = service.Translate(parsed.Expression!, CreateTypedResource());
+        Assert.True(translated.IsSuccess, translated.ErrorMessage);
+        Assert.Equal("((`name` IS NULL) <> :p0 OR (`name` IS NULL) IS NULL)", translated.SqlFilter!.Sql);
+    }
+
     private static MetadataV2Object CreateSpatialResource()
         => new()
         {

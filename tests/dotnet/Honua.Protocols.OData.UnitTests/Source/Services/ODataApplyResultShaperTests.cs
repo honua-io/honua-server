@@ -4,9 +4,14 @@
 using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Features.Query;
+using Honua.Core.Queries.Filters;
+using Honua.Protocols.OData;
 using Honua.Protocols.OData.Models;
 using Honua.Protocols.OData.Services;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Protocols.OData.Tests.Services;
 
@@ -162,6 +167,99 @@ public sealed class ODataApplyResultShaperTests
     [InlineData(".")]
     public void ODataDecimalText_Parse_RefusesTextThatIsNotADecimal(string text)
         => ODataDecimalText.Parse(text).Should().BeNull();
+
+    [UnitTheory]
+    [InlineData("price eq 12.5", new[] { "12.50" })]
+    [InlineData("price eq '12.50'", new[] { "12.50" })]
+    [InlineData("price ne '12.50'", new[] { "8.25", "20.0" })]
+    [InlineData("price in ('8.25', '12.5')", new[] { "8.25", "12.50" })]
+    [InlineData("price gt 10", new[] { "12.50", "20.0" })]
+    [InlineData("price gt '10'", new[] { "12.50", "20.0" })]
+    [InlineData("price lt 12.5", new[] { "8.25" })]
+    [InlineData("price lt '12.5'", new[] { "8.25" })]
+    public void Shape_FilterOverDecimalGroupKey_MatchesStoredTextDecimals(string filter, string[] expected)
+    {
+        var result = new ODataAggregationResult
+        {
+            Value =
+            [
+                new Dictionary<string, object?> { ["price"] = "8.25" },
+                new Dictionary<string, object?> { ["price"] = "12.50" },
+                new Dictionary<string, object?> { ["price"] = "20.0" }
+            ]
+        };
+        var groupBy = new ParsedAggregation { Type = AggregationType.GroupBy, GroupByFields = ["price"] };
+        var decimals = new HashSet<string>(["price"], StringComparer.OrdinalIgnoreCase);
+        var queryService = CreateQueryService();
+
+        var shaped = ODataApplyResultShaper.Shape(
+            result,
+            new ODataApplyResultSchema(groupBy, decimals),
+            new ODataApplyResultOptions(null, new ODataResultPage(null, null), ODataResultCount.Included)
+            {
+                Filter = filter,
+                ApplyFilter = queryService.ApplyBasicFilter
+            });
+
+        shaped.Count.Should().Be(expected.Length);
+        shaped.Value.Cast<Dictionary<string, object?>>()
+            .Select(row => row["price"])
+            .Should().Equal(expected);
+    }
+
+    [UnitTheory]
+    [InlineData("minPrice eq 12.5", new[] { "b" })]
+    [InlineData("minPrice eq '12.50'", new[] { "b" })]
+    [InlineData("maxPrice gt 15", new[] { "b", "c" })]
+    [InlineData("maxPrice gt '15'", new[] { "b", "c" })]
+    [InlineData("minPrice lt 10", new[] { "a" })]
+    public void Shape_FilterOverDecimalMinMaxAliases_MatchesStoredTextDecimals(string filter, string[] expectedGroups)
+    {
+        var result = new ODataAggregationResult
+        {
+            Value =
+            [
+                new Dictionary<string, object?> { ["dept"] = "a", ["minPrice"] = "5.5", ["maxPrice"] = "9.75" },
+                new Dictionary<string, object?> { ["dept"] = "b", ["minPrice"] = "12.50", ["maxPrice"] = "18.0" },
+                new Dictionary<string, object?> { ["dept"] = "c", ["minPrice"] = "16.0", ["maxPrice"] = "25.0" }
+            ]
+        };
+        var groupBy = new ParsedAggregation
+        {
+            Type = AggregationType.GroupBy,
+            GroupByFields = ["dept"],
+            Aggregates =
+            [
+                new AggregateExpression { Field = "price", Function = "min", Alias = "minPrice" },
+                new AggregateExpression { Field = "price", Function = "max", Alias = "maxPrice" }
+            ]
+        };
+        var decimals = new HashSet<string>(["price"], StringComparer.OrdinalIgnoreCase);
+        var queryService = CreateQueryService();
+
+        var shaped = ODataApplyResultShaper.Shape(
+            result,
+            new ODataApplyResultSchema(groupBy, decimals),
+            new ODataApplyResultOptions(null, new ODataResultPage(null, null), ODataResultCount.Omitted)
+            {
+                Filter = filter,
+                ApplyFilter = queryService.ApplyBasicFilter
+            });
+
+        shaped.Value.Cast<Dictionary<string, object?>>()
+            .Select(row => row["dept"])
+            .Should().Equal(expectedGroups);
+    }
+
+    private static ODataQueryService CreateQueryService()
+    {
+        var filterService = new FilterExpressionService(Substitute.For<IFilterExpressionTranslator>());
+        var adapter = new ODataQueryParameterAdapter(
+            filterService,
+            Options.Create(new ODataOptions()),
+            NullLogger<ODataQueryParameterAdapter>.Instance);
+        return new ODataQueryService(filterService, adapter, Substitute.For<IQueryProcessor>());
+    }
 
     private static readonly string[] AmountField = ["amount"];
 

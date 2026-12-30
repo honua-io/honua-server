@@ -7,7 +7,7 @@
 
 # Operate a running Honua server
 
-Work through the server's MCP tools. For upgrades, rollback, connection details, or a server that does not answer, first read the page for the install: [AWS Launch Stack](references/launch-stack.md), or for Docker Compose `references/compose.md`, which only the quickstart package carries.
+Work through the server's MCP tools. For upgrades, rollback, connection details, or a server that does not answer on an AWS Launch Stack install, first read [its page](references/launch-stack.md).
 
 ## Find the tool
 
@@ -32,8 +32,3 @@ Each workflow view of `/mcp` lists part of the catalog. If a tool is missing, lo
 - After approval, read `honua://proposals/{id}` until `Succeeded` or `Completed`, then read the changed thing itself. Stop on `Failed`, `Rejected`, `Cancelled`, `Expired`, `RolledBack` or `Indeterminate`, and do not propose the change again unless the person asks.
 - If the person refuses, leave everything as it is and say so.
 - You cannot approve a proposal. Never ask for an administrator password, and never look for another credential when one is refused.
-- Before an access change, read `honua_admin_api_key_effective_permissions` or `honua_admin_user_effective_permissions`.
-
-## Act on a finding
-
-`honua_ops_findings` lists active findings, or one finding when `findingId` is set. `honua_propose_finding` requires `findingId` and `candidateId`. For a deploy, or for `compose.restart_service`, set `candidateId` to `subject.targetId`. Do not pass the finding id. If that action has no `subject.targetId`, stop. Alert redrive, channel pause, and DB admission have no deployment target; the server does not bind `candidateId` to one. Follow the live `tools/list` schema for those, and do not invent a target.
