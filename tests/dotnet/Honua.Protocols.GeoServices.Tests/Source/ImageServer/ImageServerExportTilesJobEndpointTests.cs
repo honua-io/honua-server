@@ -10,6 +10,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.Protocols.GeoServices.ImageServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.TestKit;
@@ -99,7 +100,7 @@ public sealed class ImageServerExportTilesJobEndpointTests
         var fixture = await CreateDurableFixtureAsync();
         try
         {
-            foreach (var storageFormat in new[] { "", "&storageFormatType=esriMapCacheStorageModeCompactV2" })
+            foreach (var storageFormat in new[] { "", $"&storageFormatType={ImageServerExportTilesHandler.CompactV2StorageMode}" })
             {
                 foreach (var (mosaicRule, expectedCode) in new[]
                 {
