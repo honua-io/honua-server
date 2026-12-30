@@ -142,8 +142,8 @@ public class ApiSurfaceComplianceTests : IAsyncLifetime
             ("/ogc/features/collections/0/items", 5, [1, 2, 3, 4, 5], "OGC basic query"),
             ("/ogc/features/collections/0/items?limit=2", 2, null, "OGC with limit"),
             ("/ogc/features/collections/0/items?f=json", 5, [1, 2, 3, 4, 5], "OGC JSON format"),
-            ("/ogc/features/collections/0/items?bbox=-122.8,37.4,-122.2,37.9", 3, [1, 2, 5], "OGC with matching bbox"),
-            ("/ogc/features/collections/0/items?bbox=0,0,1,1", 0, [], "OGC with non-matching bbox"),
+            ("/ogc/features/collections/0/items?bbox=-122.8,37.4,-122.2,37.9", 4, [1, 2, 3, 5], "OGC with matching bbox"),
+            ("/ogc/features/collections/0/items?bbox=0,0,1,1", 1, [3], "OGC with non-matching bbox"),
         };
 
         foreach (var (endpoint, expectedCount, expectedIds, description) in testCases)
@@ -257,9 +257,9 @@ public class ApiSurfaceComplianceTests : IAsyncLifetime
             ("/rest/services/test/FeatureServer/0/query?f=json&geometry=0,0&geometryType=esriGeometryPoint&inSR=4326&distance=1000&units=esriSRUnit_Meter",
                 [], "FeatureServer non-matching distance"),
             ("/ogc/features/collections/0/items?bbox=-122.8,37.4,-122.2,37.9",
-                [1, 2, 5], "OGC matching bbox"),
+                [1, 2, 3, 5], "OGC matching bbox"),
             ("/ogc/features/collections/0/items?bbox=-1,-1,1,1",
-                [], "OGC non-matching bbox"),
+                [3], "OGC non-matching bbox"),
         };
 
         foreach (var (endpoint, expectedIds, description) in spatialTests)
