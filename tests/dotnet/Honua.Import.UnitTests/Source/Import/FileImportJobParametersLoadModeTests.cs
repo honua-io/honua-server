@@ -71,4 +71,33 @@ public sealed class FileImportJobParametersLoadModeTests
         FileImportJobParameters.TryParse(parameters, out var parsed, out _, out var error).Should().BeTrue(error);
         parsed!.LoadMode.Should().Be(loadMode);
     }
+
+    [UnitTheory]
+    [InlineData("request:abc123")]
+    [InlineData(null)]
+    public void Build_RoundTripsAppendOnceId(string? appendOnceId)
+    {
+        var parameters = FileImportJobParameters.Build(
+            new ImportRequest
+            {
+                FileName = "stores.csv",
+                TableName = "stores",
+                CloudFileId = "uploads/stores.csv",
+                LoadMode = ImportLoadMode.Append,
+                AppendOnceId = appendOnceId,
+            },
+            42);
+
+        if (appendOnceId is null)
+        {
+            parameters.Should().NotContainKey(FileImportJobParameters.AppendOnceId);
+        }
+        else
+        {
+            parameters[FileImportJobParameters.AppendOnceId].Should().Be(appendOnceId);
+        }
+
+        FileImportJobParameters.TryParse(parameters, out var parsed, out _, out var error).Should().BeTrue(error);
+        parsed!.AppendOnceId.Should().Be(appendOnceId);
+    }
 }

@@ -505,6 +505,17 @@ public sealed class FeatureQueryBuilderSpatialFilterParameterTests
         result.Sql.Should().NotContain("ST_SnapToGrid");
     }
 
+    [Theory]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.MaxValue)]
+    public void BuildDistanceEnvelopePrefilter_DistanceThatOverflows_IsTheCallersError(double distanceInMeters)
+    {
+        var act = () => FeatureQueryBuilder.BuildDistanceEnvelopePrefilter(
+            "geometry", "ST_SetSRID($1, 4326)", "$1::geography", distanceInMeters, spatialReferenceSrid: 4326);
+
+        act.Should().ThrowExactly<ArgumentException>("a range guard is answered as a server error");
+    }
+
     [Fact]
     public void BuildDistanceEnvelopePrefilter_CapsSegmentizePieceLengthAndWidensReach()
     {

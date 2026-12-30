@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Features.Edit;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -328,5 +329,50 @@ public sealed class EditProcessorCreateValidationTests
             "a genuinely-missing required non-id field must still be reported");
         result.ErrorMessage.Should().NotContain("objectid",
             "the server-assigned object-id field must never appear as a missing required attribute");
+    }
+
+    [UnitTest]
+    public void ValidateEdit_CreateOmittingStampedOwnerField_RespectsStampOwnerOnInsert()
+    {
+        var processor = CreateProcessor();
+        var baseResource = CreateResourceWithRequiredField() with
+        {
+            SchemaFields = [.. CreateResourceWithRequiredField().SchemaFields, new MetadataV2Field { Name = "owner", Type = MetadataV2FieldType.String, Nullable = false }],
+        };
+        var attributes = ImmutableDictionary.Create<string, object?>(StringComparer.OrdinalIgnoreCase).Add("name", "Honua");
+        var request = UnifiedEditRequest.WithCreates(ImmutableArray.Create(EditFeature.ForCreate(null, attributes)));
+        var stamped = baseResource with { OwnerEditPolicy = new MetadataV2OwnerEditPolicy { Enabled = true, OwnerField = "owner", StampOwnerOnInsert = true } };
+
+        processor.ValidateEdit(request, stamped).IsValid.Should().BeTrue();
+        var unstamped = processor.ValidateEdit(request, baseResource with { OwnerEditPolicy = stamped.OwnerEditPolicy with { StampOwnerOnInsert = false } });
+        unstamped.IsValid.Should().BeFalse();
+        unstamped.ErrorMessage.Should().Contain("owner");
+    }
+
+    [UnitTest]
+    public void ValidateEdit_CreateOmittingCalculatedNonNullableField_DefersCheckToAttributeRules()
+    {
+        var processor = CreateProcessor();
+        var baseResource = CreateResourceWithRequiredField() with
+        {
+            SchemaFields = [.. CreateResourceWithRequiredField().SchemaFields, new MetadataV2Field { Name = "code", Type = MetadataV2FieldType.String, Nullable = false }],
+        };
+        var attributes = ImmutableDictionary.Create<string, object?>(StringComparer.OrdinalIgnoreCase).Add("name", "Honua");
+        var request = UnifiedEditRequest.WithCreates(ImmutableArray.Create(EditFeature.ForCreate(null, attributes)));
+        var batch = FeatureEditBatch.Create(creates: [Feature.Create(0, null, attributes)]);
+        var scope = new FeatureEditHookScope("svc", 0);
+
+        var calculated = baseResource with { AttributeRules = [new MetadataV2AttributeRule { Name = "calc-code", Type = MetadataV2AttributeRuleType.Calculation, FieldName = "code", ScriptExpression = "'AUTO'" }] };
+        processor.ValidateEdit(request, calculated).IsValid.Should().BeTrue();
+        var applied = FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(calculated, scope, batch));
+        applied.Rejections.Should().BeEmpty();
+        applied.Batch.Creates[0].Attributes["code"].Should().Be("AUTO");
+
+        var unsupported = baseResource with { AttributeRules = [new MetadataV2AttributeRule { Name = "calc-code", Type = MetadataV2AttributeRuleType.Calculation, FieldName = "code", ScriptExpression = "UnsupportedFunc($feature.name)" }] };
+        processor.ValidateEdit(request, unsupported).IsValid.Should().BeTrue();
+        FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(unsupported, scope, batch)).Rejections.Should().ContainSingle().Which.Message.Should().Contain("code");
+
+        var updateOnly = baseResource with { AttributeRules = [new MetadataV2AttributeRule { Name = "calc-code", Type = MetadataV2AttributeRuleType.Calculation, FieldName = "code", ScriptExpression = "'AUTO'", TriggeringEvents = ["update"] }] };
+        processor.ValidateEdit(request, updateOnly).IsValid.Should().BeFalse();
     }
 }

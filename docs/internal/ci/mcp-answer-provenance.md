@@ -58,11 +58,21 @@ python3 scripts/ci/fixtures/validate_mcp_answer_provenance.py --test
 python3 scripts/ci/fixtures/validate_mcp_answer_provenance.py
 ```
 
-## Remaining work for `#4716`
+## Runtime wiring and conformance
 
-1. Emit `honua.mcp-answer-provenance/v1` blocks from MCP tool handlers in
-   `src/Honua.Ai/` for layer reads and geoprocessing results.
-2. Pin the schema in `geospatial-mcp`'s `index.json` conformance catalog.
-3. Add a replay conformance integration test that re-executes
-   `executed_requests` against the same `candidate.image_digest` and verifies
-   the reproduced `result_digest`.
+1. `McpDataAccessSurface.InvokeWithProvenanceAsync` wraps every `tools/call` in
+   an `McpProvenanceScope` and attaches the validated
+   `honua.mcp-answer-provenance/v1` envelope (`answerProvenance`) for layer
+   reads (`honua_query_features`, `honua_describe_layer`, `honua_render_map`)
+   and geoprocessing results (`honua_get_job_results`).
+2. `InMemoryMcpProvenanceReceiptStore` persists caller-scoped receipts
+   resolvable via `honua://receipts/{receiptId}` with tenant and actor/admin
+   isolation.
+3. The schema is pinned in the conformance schema index at
+   `tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/index.json`
+   (`common/answer-provenance.schema.json`, verified byte-identical to
+   `docs/developer/api-specs/mcp-answer-provenance.v1.schema.json`).
+4. `McpProvenanceReplayTests` (unit) and `McpAnswerProvenanceHttpReplayTests`
+   (HTTP integration) verify envelope validation, receipt resolution, live
+   protocol replay of `executed_requests`, and deterministic `result_digest`
+   reproduction on the same candidate digest.

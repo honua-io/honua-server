@@ -379,7 +379,7 @@ internal sealed partial class FeatureQueryBuilder
         var scaledReach = distanceInMeters * DistanceReachFactor + DistanceReachSlackMeters;
         if (!double.IsFinite(distanceInMeters) || !double.IsFinite(scaledReach))
         {
-            throw new ArgumentOutOfRangeException(nameof(distanceInMeters), distanceInMeters, "Distance overflows after conversion to meters.");
+            throw new ArgumentException("Distance overflows after conversion to meters.");
         }
 
         const int maxPrefilterSegments = 4096;

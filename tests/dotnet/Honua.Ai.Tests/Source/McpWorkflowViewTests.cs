@@ -432,7 +432,7 @@ public sealed partial class McpWorkflowViewTests
             var unknown = await DispatchAsync(surface, rpc, context);
             var expected = await DispatchAsync(surface, rpc.Replace(
                 "\"capabilities\":{}", "\"capabilities\":{},\"_meta\":{\"honua.io/workflow-view\":\"nope\"}", StringComparison.Ordinal));
-            unknown!.Error.Should().BeEquivalentTo(expected!.Error);
+            unknown!.Error.Should().BeEquivalentTo(expected!.Error, static options => options.Excluding(static error => error!.Data!.CorrelationId));
 
             var negotiated = await DispatchAsync(surface, rpc.Replace(
                 "\"capabilities\":{}", "\"capabilities\":{},\"_meta\":{\"honua.io/workflow-view\":\"setup\"}", StringComparison.Ordinal), context);
@@ -461,7 +461,7 @@ public sealed partial class McpWorkflowViewTests
             }
 
             var response = await DispatchAsync(surface, rpc, context);
-            response!.Error.Should().BeEquivalentTo(expected!.Error);
+            response!.Error.Should().BeEquivalentTo(expected!.Error, static options => options.Excluding(static error => error!.Data!.CorrelationId));
         }
     }
 

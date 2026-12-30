@@ -267,7 +267,18 @@ internal sealed partial class GeoservicesLayerPublicationService
         };
     }
 
-    internal sealed record ReplacedTable(string ConnectionString, string Schema, string Table);
+    internal sealed record ReplacedTable(string ConnectionString, string Schema, string Table)
+    {
+        public IReadOnlyList<int> LayerIds { get; init; } = [];
+
+        public string? ImportSource { get; init; }
+
+        public IReadOnlyDictionary<long, long>? ReplacedSourceObjectIds { get; init; }
+
+        public IImportedAttachmentStore? ImportedAttachmentStore { get; init; }
+
+        public List<string>? Warnings { get; init; }
+    }
 
     // Every Layer whose rows were committed is purged, including those committed before a later Layer failed.
     private async Task RefreshReplacedTableAsync(ReplacedTable replaced, CancellationToken cancellationToken)
@@ -289,6 +300,39 @@ internal sealed partial class GeoservicesLayerPublicationService
 
         await ImportedSnapshotRefresher.InvalidateRefreshedLayersAsync(_cacheInvalidator, refreshed, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private readonly record struct AttachmentRemapContext(
+        string ImportSource,
+        IReadOnlyDictionary<long, long> SourceObjectIds,
+        IImportedAttachmentStore Store)
+    {
+        public List<string>? Warnings { get; init; }
+    }
+
+    // The replaced rows are committed, so the links of every layer change, also when its refresh fails: a later
+    // refresh of that layer does not change them.
+    private async Task RemapReplacedTableAttachmentsAsync(ReplacedTable replaced, CancellationToken cancellationToken)
+    {
+        if (replaced.ImportedAttachmentStore is null
+            || replaced.ReplacedSourceObjectIds is null
+            || string.IsNullOrWhiteSpace(replaced.ImportSource))
+        {
+            return;
+        }
+
+        var context = new AttachmentRemapContext(
+            replaced.ImportSource,
+            replaced.ReplacedSourceObjectIds,
+            replaced.ImportedAttachmentStore)
+        {
+            Warnings = replaced.Warnings
+        };
+        foreach (var layerId in replaced.LayerIds)
+        {
+            await RemapReplacedLayerAttachmentsAsync(layerId, context, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
     private static string PublicationFailureReason(GeoservicesImportRequest request, Exception exception, string fallback)
@@ -318,23 +362,37 @@ internal sealed partial class GeoservicesLayerPublicationService
             return;
         }
 
+        await RemapReplacedLayerAttachmentsAsync(
+            context.Published.StorageLayerId,
+            new AttachmentRemapContext(
+                ComputeAttachmentImportSource(context.Request),
+                context.ReplacedSourceObjectIds,
+                context.ImportedAttachmentStore)
+            {
+                Warnings = context.Warnings
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task RemapReplacedLayerAttachmentsAsync(
+        int storageLayerId,
+        AttachmentRemapContext context,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            var remap = new ImportedAttachmentRemap(
-                context.Published.StorageLayerId,
-                ComputeAttachmentImportSource(context.Request),
-                context.ReplacedSourceObjectIds);
-            await context.ImportedAttachmentStore.RemapImportedAttachmentsAsync(remap, cancellationToken)
+            var remap = new ImportedAttachmentRemap(storageLayerId, context.ImportSource, context.SourceObjectIds);
+            await context.Store.RemapImportedAttachmentsAsync(remap, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            Log.AttachmentObjectIdRemapFailed(_logger, context.Published.StorageLayerId, exception);
-            context.Warnings.Add("Existing attachments could not be remapped onto the replaced object ids.");
+            Log.AttachmentObjectIdRemapFailed(_logger, storageLayerId, exception);
+            context.Warnings?.Add($"Existing attachments of layer {storageLayerId} could not be remapped onto the replaced object ids.");
         }
     }
 
-    private static string ComputeAttachmentImportSource(GeoservicesImportRequest request)
+    internal static string ComputeAttachmentImportSource(GeoservicesImportRequest request)
     {
         var serviceUri = new UriBuilder(request.ServiceUrl)
         {

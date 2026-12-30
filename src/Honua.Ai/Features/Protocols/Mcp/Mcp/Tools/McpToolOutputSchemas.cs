@@ -828,6 +828,7 @@ internal static class McpToolOutputSchemas
               "items": { "type": "string" },
               "description": "Non-fatal advisories such as likely bbox/CRS mismatch."
             },
+            "answerProvenance": { "type": "object" },
             {{ToolErrorProperties}}
           }
         }
@@ -891,6 +892,7 @@ internal static class McpToolOutputSchemas
                 "inlined": { "type": "boolean" }
               }
             },
+            "answerProvenance": { "type": "object" },
             {{ToolErrorProperties}}
           }
         }
