@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using Honua.Core.Configuration;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.GeometryService.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -184,7 +185,7 @@ internal sealed class LayerBufferAggregateExecutor : LayerSourcedFeatureExecutor
 
         var layerId = RequireLayerId(inputs, "layerId");
         var snapshot = await metadataProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var storageSrid = snapshot.ResolveStorageSrid(layerId)
+        var storageSrid = LayerDefinitionFilterScope.ResolveJobInputSrid(snapshot, layerId)
             ?? throw new TransformInputException(
                 $"layer {layerId}'s storage CRS could not be resolved; the layer may not exist or have no relational storage binding.");
 

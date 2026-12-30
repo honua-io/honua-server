@@ -48,6 +48,18 @@ public sealed class SceneTileCatalogTests
         entries[1].Lod.Should().Be(1);
     }
 
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("nested", "../tiles/0.b3dm", "tiles/0.b3dm")]
+    [InlineData("a/b", "./../c/0.b3dm", "a/c/0.b3dm")]
+    [InlineData("nested", "tiles/0.b3dm", "nested/tiles/0.b3dm")]
+    [InlineData("", "./tiles/0.b3dm", "tiles/0.b3dm")]
+    [InlineData("nested", "../../secret.b3dm", "../secret.b3dm")]
+    public void ResolveRelativeUri_FromANestedTileset_CollapsesParentSegmentsInsideTheSceneOnly(
+        string baseDirectory, string uri, string expected)
+        => SceneTileCatalog.ResolveRelativeUri(baseDirectory, uri).Should().Be(expected);
+
     [UnitTest]
     public void ToProtoNode_CarriesChildIdsAndGeometricError()
     {
@@ -196,5 +208,204 @@ public sealed class SceneTileCatalogTests
         var filter = new Proto.Extent3D { Extent = new Proto.Extent { Xmin = 100, Ymin = 100, Xmax = 110, Ymax = 110 } };
 
         SceneTileCatalog.IntersectsExtent(node, filter).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void Build_WithContentsArray_EmitsEntryPerContentWithUniqueIds()
+    {
+        var doc = JsonSerializer.Deserialize(
+            """{"asset":{"version":"1.1"},"geometricError":100,"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":10,"contents":[{"uri":"a.glb"},{"uri":"sub/b.b3dm"}],"children":[{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":5,"content":{"uri":"child.glb"}}]}}""",
+            Domain.TilesetJsonContext.Default.TilesetDocument)!;
+
+        var entries = SceneTileCatalog.Build(doc);
+
+        entries.Select(e => e.NodeId).Should().Equal("0", "0-c0", "0-c1", "0-0");
+        entries[0].ContentUri.Should().BeNull();
+        entries[0].ChildIds.Should().Equal("0-c0", "0-c1", "0-0");
+        entries[1].ContentUri.Should().Be("a.glb");
+        entries[2].ContentUri.Should().Be("sub/b.b3dm");
+        entries[3].ContentUri.Should().Be("child.glb");
+    }
+
+    [UnitTest]
+    public void Build_WithBothContentAndContents_ThrowsInvalidDataException()
+    {
+        var doc = new Domain.TilesetDocument
+        {
+            Root = new Domain.TileNode
+            {
+                Content = new Domain.TileContent { Uri = "a.glb" },
+                Contents = [new Domain.TileContent { Uri = "b.glb" }],
+            },
+        };
+
+        var act = () => SceneTileCatalog.Build(doc);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*content and contents*");
+    }
+
+    [UnitTest]
+    public async Task BuildAsync_WithNestedTilesetAndContents_ResolvesRelativeUris()
+    {
+        var root = JsonSerializer.Deserialize(
+            """{"asset":{"version":"1.1"},"geometricError":100,"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":10,"contents":[{"uri":"root.glb"},{"uri":"sub/child.json"}]}}""",
+            Domain.TilesetJsonContext.Default.TilesetDocument)!;
+        var nested = JsonSerializer.Deserialize(
+            """{"asset":{"version":"1.1"},"geometricError":10,"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":5,"content":{"uri":"./mesh.b3dm"},"children":[{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":1,"content":{"uri":"deep/leaf.glb"}}]}}""",
+            Domain.TilesetJsonContext.Default.TilesetDocument)!;
+
+        var entries = await SceneTileCatalog.BuildAsync(
+            root,
+            new NestedTilesetLoadOptions(
+                "tileset.json",
+                (uri, _) =>
+                {
+                    uri.Should().Be("sub/child.json");
+                    return Task.FromResult(nested);
+                }),
+            CancellationToken.None);
+
+        entries.Select(e => (e.NodeId, e.ContentUri, e.Lod)).Should().Equal(
+            ("0", null, 0),
+            ("0-c0", "root.glb", 0),
+            ("0-c1", "sub/mesh.b3dm", 0),
+            ("0-c1-0", "sub/deep/leaf.glb", 1));
+    }
+
+    [UnitTest]
+    public async Task BuildAsync_WithCyclicNestedTileset_ThrowsInvalidDataException()
+    {
+        var root = new Domain.TilesetDocument
+        {
+            Root = new Domain.TileNode
+            {
+                Content = new Domain.TileContent { Uri = "sub/a.json" },
+            },
+        };
+        var selfRef = new Domain.TilesetDocument
+        {
+            Root = new Domain.TileNode
+            {
+                Content = new Domain.TileContent { Uri = "a.json" },
+            },
+        };
+
+        var act = async () => await SceneTileCatalog.BuildAsync(
+            root,
+            new NestedTilesetLoadOptions(
+                "tileset.json",
+                (uri, _) => Task.FromResult(uri == "sub/a.json" ? selfRef : root)),
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*Cyclic nested tileset*");
+    }
+
+    [UnitTest]
+    public async Task BuildAsync_WithSharedNonCyclicNestedTileset_AllowsReuse()
+    {
+        var shared = new Domain.TilesetDocument
+        {
+            Root = new Domain.TileNode
+            {
+                Content = new Domain.TileContent { Uri = "leaf.glb" },
+            },
+        };
+        var root = new Domain.TilesetDocument
+        {
+            Root = new Domain.TileNode
+            {
+                Contents =
+                [
+                    new Domain.TileContent { Uri = "shared/part.json" },
+                    new Domain.TileContent { Uri = "shared/part.json" },
+                ],
+            },
+        };
+
+        var entries = await SceneTileCatalog.BuildAsync(
+            root,
+            new NestedTilesetLoadOptions("tileset.json", (_, _) => Task.FromResult(shared)),
+            CancellationToken.None);
+
+        entries.Where(e => e.ContentUri is not null).Select(e => (e.NodeId, e.ContentUri)).Should().Equal(
+            ("0-c0", "shared/leaf.glb"),
+            ("0-c1", "shared/leaf.glb"));
+    }
+
+    [UnitTest]
+    public async Task BuildAsync_ExceedingMaxNestingDepth_ThrowsInvalidDataException()
+    {
+        var doc = new Domain.TilesetDocument
+        {
+            Root = new Domain.TileNode
+            {
+                Content = new Domain.TileContent { Uri = "next.json" },
+            },
+        };
+        var counter = 0;
+
+        var act = async () => await SceneTileCatalog.BuildAsync(
+            doc,
+            new NestedTilesetLoadOptions(
+                "tileset.json",
+                (_, _) => Task.FromResult(new Domain.TilesetDocument
+                {
+                    Root = new Domain.TileNode
+                    {
+                        Content = new Domain.TileContent { Uri = $"d{++counter}/next.json" },
+                    },
+                })),
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage($"*more than {SceneTileCatalog.MaxNestingDepth} levels deep*");
+    }
+
+    [UnitTest]
+    public async Task BuildAsync_WithExponentialNonCyclicDag_ThrowsInvalidDataException()
+    {
+        var leaf = new Domain.TilesetDocument { Root = new Domain.TileNode { Content = new Domain.TileContent { Uri = "leaf.glb" } } };
+        var levels = new Dictionary<string, Domain.TilesetDocument>(StringComparer.Ordinal)
+        {
+            ["d11.json"] = leaf,
+        };
+        for (var i = 10; i >= 0; i--)
+        {
+            var next = $"d{i + 1}.json";
+            levels[$"d{i}.json"] = new Domain.TilesetDocument
+            {
+                Root = new Domain.TileNode
+                {
+                    Contents = [new Domain.TileContent { Uri = next }, new Domain.TileContent { Uri = next }],
+                },
+            };
+        }
+
+        var loads = 0;
+        var act = async () => await SceneTileCatalog.BuildAsync(
+            levels["d0.json"],
+            new NestedTilesetLoadOptions("d0.json", (uri, _) =>
+            {
+                loads++;
+                return Task.FromResult(levels[uri]);
+            }),
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidDataException>()
+            .WithMessage($"*maximum of {SceneTileCatalog.MaxNestedTilesetExpansions} nested tileset expansions*");
+        loads.Should().Be(SceneTileCatalog.MaxNestedTilesetExpansions);
+    }
+
+    [UnitTest]
+    public void Build_ExceedingMaxCatalogEntries_ThrowsInvalidDataException()
+    {
+        var contents = Enumerable.Range(0, SceneTileCatalog.MaxCatalogEntries + 1)
+            .Select(static i => new Domain.TileContent { Uri = $"t{i}.glb" })
+            .ToArray();
+        var doc = new Domain.TilesetDocument { Root = new Domain.TileNode { Contents = contents } };
+
+        var act = () => SceneTileCatalog.Build(doc);
+
+        act.Should().Throw<InvalidDataException>()
+            .WithMessage($"*maximum of {SceneTileCatalog.MaxCatalogEntries} catalog entries*");
     }
 }

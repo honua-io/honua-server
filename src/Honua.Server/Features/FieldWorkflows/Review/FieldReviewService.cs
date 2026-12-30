@@ -154,7 +154,7 @@ internal sealed class FieldReviewService
         }
         catch (FieldReviewConcurrencyException)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict, "The review state was modified concurrently; reload and retry.");
+            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict, "The submission has a newer review state. Reload it and send its ETag in the If-Match header to change the decision.");
         }
 
         if (state is null)

@@ -47,10 +47,12 @@ internal sealed record GeographicWindow(
             yield break;
         }
 
-        foreach (var turned in Turns(other))
+        var turns = Turns(other);
+        for (var index = 0; index < turns.Length; index++)
         {
+            var turned = turns[index];
             var (west, east) = (Math.Max(West, turned.West), Math.Min(East, turned.East));
-            if (west <= east)
+            if (index == 0 ? west <= east : west < east)
             {
                 yield return new((west, east), (south, north));
             }
