@@ -994,6 +994,9 @@ public class ExpressionEvaluatorTests
         { "#12345600", new SKColor(18, 52, 86, 0) },
         { "#ff0000", new SKColor(255, 0, 0, 255) },
         { "#f00", new SKColor(255, 0, 0, 255) },
+        { "#ff0000 ", new SKColor(255, 0, 0, 255) },
+        { " #ff000080", new SKColor(255, 0, 0, 128) },
+        { "  #f008  ", new SKColor(255, 0, 0, 136) },
     };
 
     [UnitTheory]
@@ -1002,13 +1005,22 @@ public class ExpressionEvaluatorTests
     {
         ExpressionEvaluator.TryParseColor(hex, out var parsed).Should().BeTrue();
         parsed.Should().Be(expected);
+        ExpressionEvaluator.ParseColor(hex).Should().Be(expected);
     }
 
     [UnitTest]
-    public void ParseColor_HexColorWithAlpha_ReturnsCssRgbaOrder()
+    public void EvaluateColor_PaddedHexAndToStringRoundTrip_PreserveCssColor()
     {
-        ExpressionEvaluator.ParseColor("#ff000080").Should().Be(new SKColor(255, 0, 0, 128));
-        ExpressionEvaluator.ParseColor("#f008").Should().Be(new SKColor(255, 0, 0, 136));
+        var padded = """["interpolate", ["linear"], ["get", "value"], 0, "#ff0000 ", 100, " #0000ff80"]""";
+        EvaluateRamp(padded, 0.0).Should().Be(new SKColor(255, 0, 0, 255));
+        EvaluateRamp(padded, 100.0).Should().Be(new SKColor(0, 0, 255, 128));
+        var opaque = MapLibreExpressionParser.Parse(
+            """["to-string", ["interpolate", ["linear"], ["get", "value"], 0, "#ff0000", 100, "#0000ff"]]""");
+        var alpha = MapLibreExpressionParser.Parse(
+            """["to-string", ["interpolate", ["linear"], ["get", "value"], 0, "#ff000080", 100, "#0000ff80"]]""");
+        ExpressionEvaluator.Evaluate(opaque, Props(("value", 0.0)), _noZoom).Should().Be("rgba(255,0,0,1)");
+        ExpressionEvaluator.EvaluateColor(opaque, Props(("value", 0.0)), _noZoom).Should().Be(new SKColor(255, 0, 0, 255));
+        ExpressionEvaluator.EvaluateColor(alpha, Props(("value", 0.0)), _noZoom).Should().Be(new SKColor(255, 0, 0, 128));
     }
 
     [UnitTheory]
@@ -1019,8 +1031,6 @@ public class ExpressionEvaluatorTests
     [InlineData("#123456789")]
     [InlineData("#zzzzzz")]
     [InlineData("#ff0000gg")]
-    public void TryParseColor_InvalidHexColor_ReturnsFalse(string hex)
-    {
+    public void TryParseColor_InvalidHexColor_ReturnsFalse(string hex) =>
         ExpressionEvaluator.TryParseColor(hex, out _).Should().BeFalse();
-    }
 }
