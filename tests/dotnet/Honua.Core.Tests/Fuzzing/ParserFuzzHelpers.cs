@@ -4,6 +4,8 @@
 using System.Text;
 using Honua.Core.Geometries;
 using Honua.Core.Queries.Filters;
+using Honua.TestKit.Fuzzing;
+using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
 namespace Honua.Core.Tests.Fuzzing;
@@ -14,20 +16,14 @@ internal static class ParserFuzzHelpers
     public const string FesNamespaces =
         "xmlns:fes=\"http://www.opengis.net/fes/2.0\" xmlns:gml=\"http://www.opengis.net/gml/3.2\"";
 
-    public static void AssertNoMaskedBug(Exception ex)
-    {
-        var inner = ex.InnerException;
-        if (inner is null)
-        {
-            return;
-        }
+    public static void AssertNoMaskedBug(Exception ex) => FuzzFindings.FindHiddenBug(ex).Should().BeNull();
 
-        inner.Should().NotBeOfType<NullReferenceException>();
-        inner.Should().NotBeOfType<IndexOutOfRangeException>();
-        inner.Should().NotBeOfType<InvalidCastException>();
-        inner.Should().NotBeOfType<DivideByZeroException>();
-        inner.Should().NotBeOfType<KeyNotFoundException>();
-        inner.Should().NotBeOfType<ArgumentOutOfRangeException>();
+    public static void CheckFiniteGeometry(this FuzzFindings findings, string target, Geometry? geometry)
+    {
+        if (geometry is { IsEmpty: false } && !FiniteCoordinateValidator.HasOnlyFiniteCoordinates(geometry))
+        {
+            findings.Record($"{target}:non-finite-geometry", geometry.AsText());
+        }
     }
 
     public static void AssertExpressionInvariants(FilterExpression root)
