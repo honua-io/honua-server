@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Data.Common;
+using System.Net.Sockets;
 using FluentAssertions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -246,6 +248,127 @@ public sealed class FeatureFigureBatchTests
             Arg.Is<FeatureQuery>(query => query.Limit == null),
             Arg.Is<BinDefinition>(bin => bin.Type == BinType.FixedBoundaries && bin.Boundaries!.Value.SequenceEqual(new[] { 0d, 10, 20, 30 })),
             Arg.Any<CancellationToken>());
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(1e16, 1e16 + 4.0, 10)]
+    [InlineData(1.0, 1.0 + 4.440892098500626e-16, 10)]
+    [InlineData(0.0, 5e-324, 2)]
+    public async Task RunAsync_HistogramWithTightOrSubnormalRange_ProducesStrictlyIncreasingBoundaries(
+        double min,
+        double max,
+        int bins)
+    {
+        BinDefinition? captured = null;
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryBinsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Do<BinDefinition>(bin => captured = bin), Arg.Any<CancellationToken>())
+            .Returns(Rows(new Dictionary<string, object?> { ["bin_idx"] = 0, ["count"] = 1L }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("tight", FeatureFigureKind.Histogram)
+            {
+                Field = "assessed",
+                Bins = bins,
+                Min = min,
+                Max = max,
+            });
+
+        outcomes[0].Should().BeOfType<HistogramFigureOutcome>();
+        captured.Should().NotBeNull();
+        var boundaries = captured!.Boundaries!.Value;
+        boundaries.Length.Should().BeGreaterThanOrEqualTo(2);
+        boundaries[0].Should().Be(min);
+        boundaries[^1].Should().Be(max);
+        for (var i = 1; i < boundaries.Length; i++)
+        {
+            boundaries[i].Should().BeGreaterThan(boundaries[i - 1]);
+        }
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_TransientDatabaseOutageOnScalars_PropagatesWithoutPerFigureRetry()
+    {
+        foreach (var outage in new Exception[]
+                 {
+                     new TimeoutException("statement timed out"),
+                     new SocketException((int)SocketError.ConnectionRefused),
+                     new ServiceUnavailableException("database unavailable", retryAfterSeconds: 5),
+                     new TransientStoreDbException("connection dropped"),
+                 })
+        {
+            var reader = Substitute.For<IFeatureReader>();
+            reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+                .Returns<ImmutableArray<IReadOnlyDictionary<string, object?>>>(_ => throw outage);
+
+            var act = () => RunAsync(reader,
+                new FeatureFigureRequest("parcels", FeatureFigureKind.Count),
+                new FeatureFigureRequest("assessed", FeatureFigureKind.Sum) { Field = "assessed" },
+                new FeatureFigureRequest("avg", FeatureFigureKind.Mean) { Field = "assessed" });
+
+            await act.Should().ThrowAsync<Exception>().Where(ex => ReferenceEquals(ex, outage));
+            await reader.Received(1).QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+        }
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_HistogramWithoutBoundsAbove2Pow53_WidensBoundsOutwardToIncludeAllRows()
+    {
+        BinDefinition? captured = null;
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Rows(new Dictionary<string, object?>
+            {
+                ["figure_min"] = 1L,
+                ["figure_max"] = 9_007_199_254_740_993L,
+                ["figure_count"] = 2L,
+            }));
+        reader.QueryBinsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Do<BinDefinition>(bin => captured = bin), Arg.Any<CancellationToken>())
+            .Returns(Rows(
+                new Dictionary<string, object?> { ["bin_idx"] = 0, ["count"] = 1L },
+                new Dictionary<string, object?> { ["bin_idx"] = 1, ["count"] = 1L }));
+
+        var outcomes = await RunAsync(reader,
+            new FeatureFigureRequest("ids", FeatureFigureKind.Histogram) { Field = "objectid", Bins = 2 });
+
+        var histogram = outcomes[0].Should().BeOfType<HistogramFigureOutcome>().Subject;
+        histogram.Bins.Sum(bin => bin.Count).Should().Be(2L);
+        captured.Should().NotBeNull();
+        var boundaries = captured!.Boundaries!.Value;
+        boundaries[0].Should().Be(1d);
+        boundaries[^1].Should().Be(Math.BitIncrement(9_007_199_254_740_992d));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RunAsync_HistogramWithoutBoundsWithRoundedUpLowerBound_WidensLowerBoundDownward()
+    {
+        BinDefinition? captured = null;
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Rows(new Dictionary<string, object?>
+            {
+                ["figure_min"] = 9_007_199_254_740_995L,
+                ["figure_max"] = 9_007_199_254_741_001L,
+                ["figure_count"] = 2L,
+            }));
+        reader.QueryBinsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Do<BinDefinition>(bin => captured = bin), Arg.Any<CancellationToken>())
+            .Returns(Rows(new Dictionary<string, object?> { ["bin_idx"] = 0, ["count"] = 2L }));
+
+        await RunAsync(reader,
+            new FeatureFigureRequest("ids", FeatureFigureKind.Histogram) { Field = "objectid", Bins = 2 });
+
+        captured.Should().NotBeNull();
+        var boundaries = captured!.Boundaries!.Value;
+        boundaries[0].Should().Be(Math.BitDecrement(9_007_199_254_740_996d));
+        boundaries[^1].Should().Be(Math.BitIncrement(9_007_199_254_741_000d));
+    }
+
+    private sealed class TransientStoreDbException(string message) : DbException(message)
+    {
+        public override bool IsTransient => true;
     }
 
     private static Task<IReadOnlyList<FeatureFigureOutcome>> RunAsync(IFeatureReader reader, params FeatureFigureRequest[] figures)
