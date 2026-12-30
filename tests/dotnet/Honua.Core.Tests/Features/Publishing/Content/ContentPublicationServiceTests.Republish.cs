@@ -125,15 +125,12 @@ public sealed partial class ContentPublicationServiceTests
     {
         var (service, _) = CreateService();
         var bbox = new ContentPublicationBbox { MinX = -122.5, MinY = 37.7, MaxX = -122.3, MaxY = 37.8 };
-        var dependencies = new[]
-        {
-            new ContentPublicationDependencyRef { Kind = ContentPublicationDependencyKind.Dataset, RefId = "res-roads" },
-            new ContentPublicationDependencyRef { Kind = ContentPublicationDependencyKind.Layer, RefId = "layer-roads" },
-        };
-        var provenance = new[]
-        {
-            new ContentPublicationProvenanceRef { Kind = "dataset", RefId = "res-roads", Rel = "source" },
-        };
+        ContentPublicationDependencyRef[] dependencies =
+        [
+            new() { Kind = ContentPublicationDependencyKind.Dataset, RefId = "res-roads" },
+            new() { Kind = ContentPublicationDependencyKind.Layer, RefId = "layer-roads" },
+        ];
+        ContentPublicationProvenanceRef[] provenance = [new() { Kind = "dataset", RefId = "res-roads", Rel = "source" }];
         var published = await service.PublishAsync(
             new PublishContentRequest
             {
@@ -150,11 +147,7 @@ public sealed partial class ContentPublicationServiceTests
             Actor,
             null);
 
-        await service.RepublishAsync(
-            published.Route.PublicationId,
-            new RepublishContentRequest { Title = "Renamed" },
-            Actor,
-            null);
+        await service.RepublishAsync(published.Route.PublicationId, new RepublishContentRequest { Title = "Renamed" }, Actor, null);
 
         var v2 = await service.GetVersionAsync(published.Route.PublicationId, "2");
         v2!.Title.Should().Be("Renamed");
