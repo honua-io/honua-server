@@ -8,7 +8,7 @@ using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Tests.Features.Import;
 
-public sealed class GmlFormatReaderTests
+public sealed partial class GmlFormatReaderTests
 {
     // -----------------------------------------------------------------------
     // ParseSrsNameToSrid
