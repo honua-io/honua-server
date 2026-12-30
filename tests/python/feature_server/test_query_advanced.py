@@ -58,10 +58,11 @@ def _iter_gsr_coordinates(geometry: dict) -> list[tuple[float, float]]:
 def polygon_centroid_layer(
     http_client: httpx.Client,
     test_data: TestDataBuilder,
-    test_service_id: str,
-    test_layer_id: int,
+    request: pytest.FixtureRequest,
 ):
-    layer = PolygonCentroidLayer(test_data, test_service_id, test_layer_id + 500)
+    service_id = request.getfixturevalue("test_service_id")
+    layer_id = request.getfixturevalue("test_layer_id") + 500
+    layer = PolygonCentroidLayer(test_data, service_id, layer_id)
     layer.seed()
     layer.wait_until_present(http_client)
     try:
