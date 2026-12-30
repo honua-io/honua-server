@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
@@ -11,6 +12,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Db.Postgres.Features.Identity;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Security;
 using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Infrastructure.Authentication;
 using Honua.Server.Features.Operations;
@@ -67,6 +69,43 @@ public sealed partial class AgentProposalReplayIntegrationTests
         answer.Should().Contain(refusal, reason);
         (await _proposals.ListActiveAsync()).Should().NotContain(
             proposal => proposal.Plan!.ExecutionPayload!.Contains(exportId, StringComparison.Ordinal), "nobody is asked to approve it");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp tools/call honua_admin_exports_create")]
+    public async Task Export_AdministratorWithoutAccessToTheLayer_IsRefusedBeforeAPersonIsAsked()
+    {
+        var exportId = NewExportId();
+        using var agent = ApiKeyClient(await CreateKeyAsync(ReaderAgent));
+        _layerAccess.IsRefused = static caller => ApiKeyActorOf(caller) is not null;
+
+        var answer = await CallMcpAsync(agent, ExportArguments(exportId));
+
+        answer.Should().Contain(ExportProposalAuthorization.RequesterRefused);
+        (await _proposals.ListActiveAsync()).Should().NotContain(
+            proposal => proposal.Plan!.ExecutionPayload!.Contains(exportId, StringComparison.Ordinal), "nobody is asked to approve it");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [Endpoint("POST /api/v1/admin/exports")]
+    public async Task Export_RequesterThatLostAccessToTheLayerAfterFiling_IsNotRun()
+    {
+        var exportId = NewExportId();
+        using var agent = ApiKeyClient(await CreateKeyAsync(ReaderAgent));
+        var proposalId = await SubmitMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId));
+        var requester = (await _proposals.GetAsync(proposalId, CancellationToken.None))!.RequestedBy;
+        _layerAccess.IsRefused = caller => ApiKeyActorOf(caller) == requester;
+
+        using var response = await _approver.ApproveAsync(proposalId);
+
+        (await _proposals.GetAsync(proposalId, CancellationToken.None))!.Status.Should().Be(
+            OperationProposalStatus.Failed, "the key is valid and administers the server, but may not export this Layer now");
+        (await FindExportAsync(exportId)).Should().BeNull();
     }
 
     [IntegrationTest]
@@ -197,6 +236,11 @@ public sealed partial class AgentProposalReplayIntegrationTests
     }
 
     private static string[] ReaderAgent => ["agent", "admin:read", "admin:write", "read:*"];
+
+    private static string? ApiKeyActorOf(ClaimsPrincipal caller)
+        => CanonicalSecurityActor.Resolve(caller)?.ActorId is { } actor && actor.Contains(":api-key:", StringComparison.Ordinal)
+            ? actor
+            : null;
 
     private static string NewExportId() => $"agent-{Guid.NewGuid():N}"[..24];
 

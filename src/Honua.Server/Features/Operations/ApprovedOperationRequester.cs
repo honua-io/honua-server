@@ -52,7 +52,7 @@ internal static class ApprovedOperationRequester
 
             var roles = await OperationProposalRoleAuthority.ResolveReplayRolesAsync(
                 new ProposalReplayRoleContext(proposal, apiKeys, services), cancellationToken).ConfigureAwait(false);
-            return CreateSubjectPrincipal(actor, roles, services.GetRequiredService<IOptions<RbacOptions>>().Value);
+            return CreateSubjectPrincipal(proposal, roles, services.GetRequiredService<IOptions<RbacOptions>>().Value);
         }
         catch (InvalidOperationException exception) when (exception is not ServiceUnavailableException)
         {
@@ -60,8 +60,9 @@ internal static class ApprovedOperationRequester
         }
     }
 
-    private static ClaimsPrincipal? CreateSubjectPrincipal(string? actor, string[] roles, RbacOptions options)
+    private static ClaimsPrincipal? CreateSubjectPrincipal(OperationProposal proposal, string[] roles, RbacOptions options)
     {
+        var actor = proposal.RequestedBy ?? proposal.RequestedByAgent;
         if (!OperationGateway.TryParseSubjectActor(actor, out var subjectId, out var subjectIssuer))
         {
             return null;
@@ -70,6 +71,12 @@ internal static class ApprovedOperationRequester
         var identity = new ClaimsIdentity("ApprovedOperationRequester");
         CanonicalSecurityActor.StampFrameworkClaim(identity, CanonicalSecurityActor.CanonicalActorClaim, actor);
         identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, subjectId));
+        if (!string.IsNullOrWhiteSpace(proposal.TenantId))
+        {
+            CanonicalSecurityActor.StampFrameworkClaim(
+                identity, AdminApiKeyPermission.ApprovedOperationTenantClaim, proposal.TenantId);
+        }
+
         if (subjectIssuer is not null)
         {
             identity.AddClaim(new Claim("iss", subjectIssuer));

@@ -12,6 +12,7 @@ using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Security;
 using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Infrastructure.Authentication;
@@ -55,6 +56,8 @@ public sealed class ApprovedOperationRequesterFilterTests
         ranAs.Should().NotBeNull();
         ranAs!.IsInRole("admin").Should().BeTrue();
         ranAs.IsInRole(AdminApiKeyPermission.ApprovedOperationRole).Should().BeFalse();
+        PlatformAdminAuthorization.IsAuthorized(ranAs, new TenantContextOptions { Enabled = true })
+            .Should().BeFalse("the requester stays bound to the tenant of the proposal");
         JobOwnershipSecurity.ResolveOwner(ranAs).Should().Be(Requester, "the export job belongs to the requester");
         context.User.Should().BeSameAs(credential, "the requester's rights end with the handler");
     }
