@@ -219,16 +219,10 @@ internal sealed class PostgresFieldReviewStore : IFieldReviewStore
             return null;
         }
 
-        // Enforce optimistic concurrency before applying the decision; when no review row
-        // exists yet, any non-empty expected ETag is stale.
-        if (!string.IsNullOrWhiteSpace(expectedETag))
-        {
-            var currentETag = await ReadCurrentETagAsync(connection, transaction, submissionId, cancellationToken).ConfigureAwait(false);
-            if (currentETag is null || !string.Equals(currentETag, expectedETag, StringComparison.Ordinal))
-            {
-                throw new FieldReviewConcurrencyException();
-            }
-        }
+        var current = await ReadCurrentReviewConcurrencyStateAsync(
+                connection, transaction, submissionId, cancellationToken)
+            .ConfigureAwait(false);
+        ValidateDecisionConcurrency(current, expectedETag);
 
         var etag = NewETag();
         var sql = $"""
@@ -455,17 +449,45 @@ internal sealed class PostgresFieldReviewStore : IFieldReviewStore
         return result is not null;
     }
 
-    private async Task<string?> ReadCurrentETagAsync(
+    private static void ValidateDecisionConcurrency(
+        (string? ETag, DateTimeOffset? DecidedAt) current,
+        string? expectedETag)
+    {
+        if (!string.IsNullOrWhiteSpace(expectedETag))
+        {
+            if (current.ETag is null || !string.Equals(current.ETag, expectedETag.Trim(), StringComparison.Ordinal))
+            {
+                throw new FieldReviewConcurrencyException();
+            }
+
+            return;
+        }
+
+        // Without If-Match, only the first decision on an unreviewed submission may proceed.
+        if (current.DecidedAt is not null)
+        {
+            throw new FieldReviewConcurrencyException();
+        }
+    }
+
+    private async Task<(string? ETag, DateTimeOffset? DecidedAt)> ReadCurrentReviewConcurrencyStateAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         Guid submissionId,
         CancellationToken cancellationToken)
     {
-        var sql = $"SELECT etag FROM {_reviewsTable} WHERE submission_id = @submission_id FOR UPDATE";
+        var sql = $"SELECT etag, decided_at FROM {_reviewsTable} WHERE submission_id = @submission_id FOR UPDATE";
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("submission_id", NpgsqlDbType.Uuid, submissionId);
-        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return result as string;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return (null, null);
+        }
+
+        return (
+            reader.IsDBNull(0) ? null : reader.GetString(0),
+            reader.IsDBNull(1) ? null : reader.GetFieldValue<DateTimeOffset>(1));
     }
 
     private async Task<FieldReviewComment[]> ReadCommentsAsync(

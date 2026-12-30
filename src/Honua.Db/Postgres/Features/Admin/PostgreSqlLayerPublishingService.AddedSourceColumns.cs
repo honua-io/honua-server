@@ -9,9 +9,9 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
 
-// A column that an append adds to a published table is a compatible change, so the layers published
-// from the table gain it as a field. Only columns the append marked are added: columns left out when a
-// layer was published, or added to the table outside an append, stay out until a refresh names them.
+// A column that an append or a replacement adds to a published table is a compatible change, so the layers
+// published from the table gain it as a field. Only columns the import marked are added: columns left out when a
+// layer was published, or added to the table outside an import, stay out until a refresh names them.
 // The marks are cleared once the layers have the fields; a column keeps the comment that followed its mark.
 internal sealed partial class PostgreSqlLayerPublishingService
 {
@@ -36,7 +36,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return await FollowAddedSourceColumnsAsync(refresh, cancellationToken).ConfigureAwait(false);
     }
 
-    // Only an append marks columns, and appends write tables in the server's own database.
+    // Only an import marks columns, and imports write tables in the server's own database.
     private async Task<bool> FollowAddedSourceColumnsAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
         await using var databases = await OpenPublicationDatabasesAsync(refresh.ConnectionString, refresh.ConnectionId, cancellationToken)
@@ -183,7 +183,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await CommitLayerFieldsChangeAsync(transaction, change, cancellationToken).ConfigureAwait(false);
     }
 
-    // Only the marks read here are cleared, so a column an append marks while this runs waits for the next refresh.
+    // Only the marks read here are cleared, so a column an import marks while this runs waits for the next refresh.
+    // A geometry column counts as published, because it is never offered as a field.
     private async Task<MarkedColumns> ReadMarkedColumnsAsync(
         NpgsqlTransaction transaction,
         IReadOnlyCollection<int> layerIds,
@@ -193,7 +194,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             SELECT layer.layer_id, layer.table_schema, layer.table_name, source.column_name::text, source.data_type::text,
                    EXISTS (
                        SELECT 1 FROM {LayerFieldsTable} field
-                       WHERE field.layer_id = layer.layer_id AND lower(field.field_name) = lower(source.column_name)),
+                       WHERE field.layer_id = layer.layer_id AND lower(field.field_name) = lower(source.column_name))
+                       OR source.udt_name IN ('geometry', 'geography') AS published,
                    nullif(substr(marked.comment, length(@marker || @markSeparator) + 1), '')
             FROM {LayersTable} layer
             INNER JOIN information_schema.columns source
