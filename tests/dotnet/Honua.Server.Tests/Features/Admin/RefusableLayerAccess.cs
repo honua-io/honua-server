@@ -7,7 +7,6 @@ using Honua.Core.Features.Security.Domain;
 using Honua.Infrastructure.Authentication;
 using NSubstitute;
 using NSubstitute.Core;
-using AccessDecision = Honua.Core.Features.Security.Domain.AccessDecision;
 
 namespace Honua.Server.Tests.Features.Admin;
 
