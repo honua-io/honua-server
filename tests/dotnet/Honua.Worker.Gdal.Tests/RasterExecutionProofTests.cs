@@ -455,6 +455,24 @@ public sealed partial class RasterExecutionProofTests : IDisposable
             40, 40, useDefault ? -7 : 10, nodata, useDefault ? -7 : 11], "Int16", nodata);
     }
 
+    [Fact]
+    public async Task Reclassify_ByteSourceWithoutNoData_KeepsClass255ValidWithoutSyntheticNoDataTag()
+    {
+        Directory.CreateDirectory(_scratch);
+        await Run("python3", ["-c",
+            "import numpy; from osgeo import gdal, osr; " +
+            "d=gdal.GetDriverByName('GTiff').Create('byte-no-nodata.tif',2,2,1,gdal.GDT_Byte); " +
+            "c=osr.SpatialReference(); c.ImportFromEPSG(4326); d.SetProjection(c.ExportToWkt()); " +
+            "d.SetGeoTransform([0,1,0,2,0,-1]); " +
+            "d.GetRasterBand(1).WriteArray(numpy.array([[1,2],[255,3]],dtype=numpy.uint8)); d=None"]);
+        var source = Convert.ToBase64String(await File.ReadAllBytesAsync(Path.Join(_scratch, "byte-no-nodata.tif")));
+
+        var output = await ExecuteRaster("raster.reclassify", ("source", source), ("remap", "1:255"));
+
+        AssertGrid(output, 2, 2, 4326, [0, 1, 0, 2, 0, -1], 1);
+        AssertBand(output, 0, [255, 2, 255, 3], "Byte", nodata: null, mask: [255, 255, 255, 255]);
+    }
+
     [Theory]
     [InlineData("A + 2*B", false)]
     [InlineData("A/B", false)]
