@@ -272,6 +272,54 @@ public sealed class AuditingFeatureWriterTests
         _auditLog.Events.Should().ContainSingle();
     }
 
+    [UnitTest]
+    public async Task Transaction_ApplyEditsThrows_EmitsFailureBeforePropagatingOnce()
+    {
+        _inner.ThrowOnApplyEdits = true;
+        var batch = FeatureEditBatch.Create(deletes: ImmutableArray.Create(42L, 43L));
+        using var cancellation = new CancellationTokenSource();
+
+        await using (var transaction = await _writer.BeginTransactionAsync())
+        {
+            var act = async () => await transaction.ApplyEditsAsync(layerId: 7, batch, cancellation.Token);
+
+            await act.Should().ThrowAsync<InvalidOperationException>();
+            var evt = _auditLog.Events.Should().ContainSingle().Subject;
+            evt.Action.Should().Be("feature.bulk-edit.delete");
+            evt.EventType.Should().Be(AuditEventType.DataDelete);
+            evt.Outcome.Should().Be(AuditOutcome.Failure);
+            evt.ResourceId.Should().Be("7");
+            evt.Details.Should().Contain("\"error\":true").And.Contain("\"objectIds\":[42,43]");
+            _auditLog.Tokens.Should().ContainSingle().Which.CanBeCanceled.Should().BeFalse();
+        }
+
+        _auditLog.Events.Should().ContainSingle();
+    }
+
+    [UnitTest]
+    public async Task Transaction_SecondApplyEditsThrows_EmitsFailureForFailedAndPriorBatchesOnceEach()
+    {
+        var firstBatch = FeatureEditBatch.Create(deletes: ImmutableArray.Create(42L));
+        var secondBatch = FeatureEditBatch.Create(deletes: ImmutableArray.Create(99L));
+
+        await using (var transaction = await _writer.BeginTransactionAsync())
+        {
+            await transaction.ApplyEditsAsync(layerId: 7, firstBatch);
+            _inner.ThrowOnApplyEdits = true;
+
+            var act = async () => await transaction.ApplyEditsAsync(layerId: 8, secondBatch);
+
+            await act.Should().ThrowAsync<InvalidOperationException>();
+            var failedEvt = _auditLog.Events.Should().ContainSingle().Subject;
+            failedEvt.ResourceId.Should().Be("8");
+            failedEvt.Outcome.Should().Be(AuditOutcome.Failure);
+            failedEvt.Details.Should().Contain("\"objectIds\":[99]");
+        }
+
+        _auditLog.Events.Select(static e => e.ResourceId).Should().Equal("8", "7");
+        _auditLog.Events.Should().OnlyContain(static e => e.Outcome == AuditOutcome.Failure);
+    }
+
     [UnitTheory]
     [InlineData(FeatureWriterTransactionCommitOutcome.Committed, AuditOutcome.Success)]
     [InlineData(FeatureWriterTransactionCommitOutcome.Unknown, AuditOutcome.Failure)]
@@ -332,6 +380,8 @@ public sealed class AuditingFeatureWriterTests
 
         public bool ThrowOnWrite { get; set; }
 
+        public bool ThrowOnApplyEdits { get; set; }
+
         public FeatureEditResult EditResult { get; set; } =
             FeatureEditResult.Success(0, 0, 0);
 
@@ -367,7 +417,14 @@ public sealed class AuditingFeatureWriterTests
             int layerId,
             FeatureEditBatch editBatch,
             CancellationToken cancellationToken = default)
-            => Task.FromResult(EditResult);
+        {
+            if (ThrowOnApplyEdits)
+            {
+                throw new InvalidOperationException("applyEdits failed");
+            }
+
+            return Task.FromResult(EditResult);
+        }
 
         public Task<IFeatureWriterTransaction> BeginTransactionAsync(
             System.Data.IsolationLevel isolationLevel = System.Data.IsolationLevel.RepeatableRead,
