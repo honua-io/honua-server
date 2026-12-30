@@ -88,9 +88,8 @@
       "id": "cloud-raster.get-tile.tiff",
       "surface": "Cloud-Native Raster (COG Tiles)",
       "routes": [
-        "/api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.tif",
-        "/api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.cog",
-        "/rest/services/{id}/ImageServer/tile/{level}/{row}/{col}"
+        "/rest/services/{id}/ImageServer/tile/{level}/{row}/{col}",
+        "/rest/services/{serviceId}/ImageServer/tile/{level}/{row}/{col}"
       ],
       "targetFormat": "image/tiff",
       "encoder": "CogTiffTileEncoder (via CogTileDecoder)",
@@ -99,8 +98,8 @@
         "Core",
         "Raster2Model_CoordinateTransformation_GeoKey"
       ],
-      "requestTemplate": "{baseUrl}/api/v1/cloud-rasters/{id}/tiles/WebMercatorQuad/0/0/0.tif",
-      "rationale": "CogTiffTileEncoder emits tiled GeoTIFF with ModelPixelScale, ModelTiepoint, GeoKeyDirectoryTag, and GDAL COG structural metadata for EPSG:3857 tiles."
+      "requestTemplate": "{baseUrl}/rest/services/{id}/ImageServer/tile/0/0/0?format=tiff",
+      "rationale": "CogTiffTileEncoder emits tiled GeoTIFF with ModelPixelScale, ModelTiepoint, GeoKeyDirectoryTag, and GDAL COG structural metadata for EPSG:3857 tiles via ImageServer tile routes."
     },
     {
       "id": "cloud-raster.cog-artifact-proxy",

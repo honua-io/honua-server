@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import http.server
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -19,6 +22,7 @@ GEOTIFF_DIR = REPO_ROOT / "scripts" / "conformance" / "geotiff"
 CONFIG_PATH = GEOTIFF_DIR / "config.json"
 EVALUATOR_PATH = GEOTIFF_DIR / "evaluate_geotiff11.py"
 NIGHTLY_SCRIPT_PATH = GEOTIFF_DIR / "run-geotiff11-nightly.sh"
+DOC_PATH = REPO_ROOT / "docs" / "reference" / "protocols" / "geotiff11-cite-applicability.md"
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "geotiff11-cite-nightly.yml"
 
 sys.path.insert(0, str(GEOTIFF_DIR))
@@ -76,6 +80,40 @@ def _write_first_digest(root: Path, config: dict, content: str) -> None:
     (root / first["id"] / "response.tif.sha256").write_text(content, encoding="utf-8")
 
 
+def _start_stub_tiff_server(seen_paths: list[str]) -> http.server.ThreadingHTTPServer:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            seen_paths.append(self.path)
+            if "/api/v1/cloud-rasters/" in self.path and self.path.endswith((".tif", ".cog")):
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b"Unsupported tile format. Supported formats: png, jpg, webp.")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/tiff")
+            self.end_headers()
+            self.wfile.write(b"II*\x00stub-geotiff")
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _write_stub_java(bin_dir: Path) -> None:
+    script = bin_dir / "java"
+    xml_body = _testng_xml((2, 2, 0, 0))
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        "while [[ $# -gt 0 ]]; do [[ \"$1\" == '-o' ]] && out=\"$2\" && shift 2 || shift; done\n"
+        f"mkdir -p \"$out\" && cat <<'XML' > \"$out/testng-results.xml\"\n{xml_body}XML\n",
+        encoding="utf-8",
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+
+
 class GeoTiff11ConfigTests(unittest.TestCase):
     def test_repo_config_is_valid_and_pinned(self) -> None:
         config, digest = mod.load_validated_config(CONFIG_PATH)
@@ -112,6 +150,20 @@ class GeoTiff11ConfigTests(unittest.TestCase):
         errors = mod.validate_config(broken)
         self.assertTrue(any("unknown conformance class" in err for err in errors))
         self.assertTrue(any("requestTemplate" in err for err in errors))
+
+    def test_cloud_raster_tile_config_and_doc_omit_unsupported_standalone_tiff_routes(self) -> None:
+        config, _ = mod.load_validated_config(CONFIG_PATH)
+        tile_op = next(op for op in config["operations"] if op["id"] == "cloud-raster.get-tile.tiff")
+        self.assertEqual(
+            tile_op["requestTemplate"],
+            "{baseUrl}/rest/services/{id}/ImageServer/tile/0/0/0?format=tiff",
+        )
+        self.assertIn("/rest/services/{id}/ImageServer/tile/{level}/{row}/{col}", tile_op["routes"])
+        for route in tile_op["routes"]:
+            self.assertNotIn("/api/v1/cloud-rasters/", route)
+        doc_text = DOC_PATH.read_text(encoding="utf-8")
+        self.assertNotIn("/api/v1/cloud-rasters/{id}/tiles/", doc_text)
+        self.assertIn("/rest/services/{id}/ImageServer/tile/{level}/{row}/{col}", doc_text)
 
 
 class GeoTiff11EvidenceTests(unittest.TestCase):
@@ -224,23 +276,14 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
             for missing in (None, "", "   "):
                 with self.subTest(observed_sha=missing), self.assertRaises(ValueError):
                     mod.build_evidence(self._make_request(results_dir, observed_sha=missing))
+            base_cmd = [
+                sys.executable, str(EVALUATOR_PATH), "--config", str(CONFIG_PATH),
+                "--results-dir", str(results_dir), "--server-image", VALID_IMAGE,
+                "--source-sha", VALID_SOURCE_SHA, "--candidate-cut-at", VALID_CUT_AT,
+            ]
             for extra_args in ([], ["--observed-ets-sha", ""]):
                 out = Path(tmp) / f"out-{len(extra_args)}.json"
-                proc = subprocess.run(
-                    [
-                        sys.executable, str(EVALUATOR_PATH),
-                        "--config", str(CONFIG_PATH),
-                        "--results-dir", str(results_dir),
-                        "--server-image", VALID_IMAGE,
-                        "--source-sha", VALID_SOURCE_SHA,
-                        "--candidate-cut-at", VALID_CUT_AT,
-                        "--output", str(out),
-                        *extra_args,
-                    ],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                proc = subprocess.run([*base_cmd, "--output", str(out), *extra_args], capture_output=True, text=True, check=False)
                 self.assertEqual(proc.returncode, 2)
                 self.assertFalse(out.exists())
 
@@ -248,22 +291,41 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             jar = Path(tmp) / "ets.jar"
             jar.write_bytes(b"fake")
-            out_dir = Path(tmp) / "out"
-            env = {**os.environ, "OBSERVED_ETS_SHA": ""}
-            proc = subprocess.run(
-                [
-                    "bash", str(NIGHTLY_SCRIPT_PATH),
-                    "--output-dir", str(out_dir),
-                    "--base-url", "http://127.0.0.1:1",
-                    "--ets-jar", str(jar),
-                ],
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            cmd = ["bash", str(NIGHTLY_SCRIPT_PATH), "--output-dir", str(Path(tmp) / "out"), "--base-url", "http://127.0.0.1:1", "--ets-jar", str(jar)]
+            proc = subprocess.run(cmd, env={**os.environ, "OBSERVED_ETS_SHA": ""}, capture_output=True, text=True, check=False)
             self.assertEqual(proc.returncode, 2)
             self.assertIn("observed-ets-sha", proc.stderr.lower())
+
+    def test_nightly_script_fetches_imageserver_tiff_tile_without_400(self) -> None:
+        seen_paths: list[str] = []
+        server = _start_stub_tiff_server(seen_paths)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                jar = tmp_path / "ets.jar"
+                jar.write_bytes(b"fake")
+                bin_dir = tmp_path / "bin"
+                bin_dir.mkdir()
+                _write_stub_java(bin_dir)
+                out_dir = tmp_path / "out"
+                env = {
+                    **os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                    "SERVER_IMAGE": VALID_IMAGE, "SOURCE_SHA": VALID_SOURCE_SHA,
+                    "CANDIDATE_CUT_AT": VALID_CUT_AT, "HONUA_GEOTIFF_COG_ARTIFACT_ID": "artifact-1",
+                }
+                cmd = [
+                    "bash", str(NIGHTLY_SCRIPT_PATH), "--output-dir", str(out_dir),
+                    "--base-url", f"http://127.0.0.1:{server.server_port}",
+                    "--ets-jar", str(jar), "--observed-ets-sha", self.pinned_sha,
+                ]
+                proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("/rest/services/1/ImageServer/tile/0/0/0?format=tiff", seen_paths)
+                evidence = json.loads((out_dir / "evidence.json").read_text(encoding="utf-8"))
+                self.assertTrue(evidence["allApplicablePassed"])
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_fails_closed_on_rootless_empty_testng_xml(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
