@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -19,18 +21,16 @@ internal sealed partial class EnrichmentJobExecutor
         FieldValidationTarget target,
         CancellationToken cancellationToken)
     {
-        var metadata = services.GetService<IMetadataV2GraphProvider>();
-        var snapshot = metadata is null ? null : await metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (snapshot is null
-            || !snapshot.Index.ResourcesByStorageLayerId.TryGetValue(target.DatasetLayerId, out var resource)
-            || resource.SchemaFields.Count == 0)
+        var resource = await ResolveSubmitterVisibleDatasetAsync(services, target.DatasetLayerId, cancellationToken)
+            .ConfigureAwait(false);
+        if (resource is null || resource.SchemaFields.Count == 0)
         {
             return target.Plan;
         }
 
         var requestedOutputFields = StatisticsSupport.ParseFieldList(target.Inputs.GetOrDefault("outputFields", string.Empty));
         EnsureAllowedDatasetFields(resource, "outputFields", requestedOutputFields);
-        EnsureAllowedDatasetFields(resource, "aggregates", target.Plan.Stats.Select(static stat => stat.Field));
+        EnsureAllowedDatasetFields(resource, "aggregates", FieldsReadBy(target.Plan.Stats));
 
         if (requestedOutputFields.Count > 0)
         {
@@ -42,6 +42,34 @@ internal sealed partial class EnrichmentJobExecutor
             .ToList();
         return target.Plan with { CarryFields = filteredDefaults };
     }
+
+    // The job reads the dataset with the submitter's masks applied, so a masked field must look the same as an unknown one.
+    private static async Task<MetadataV2Object?> ResolveSubmitterVisibleDatasetAsync(
+        IServiceProvider services,
+        int datasetLayerId,
+        CancellationToken cancellationToken)
+    {
+        if (services.GetService<IMetadataV2GraphProvider>() is not { } metadata)
+        {
+            return null;
+        }
+
+        var snapshot = await metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var resource = LayerDefinitionFilterScope.ResolveJobInputDataset(snapshot, datasetLayerId);
+        if (resource is null || services.GetService<IFieldMaskSource>() is not { } fieldMasks)
+        {
+            return resource;
+        }
+
+        return resource.WithSchemaFieldsHidden(
+            await fieldMasks.ResolveAsync(resource, cancellationToken).ConfigureAwait(false));
+    }
+
+    // A count without a field counts the matches.
+    private static IEnumerable<string> FieldsReadBy(IEnumerable<StatisticsSupport.StatSpec> statistics)
+        => statistics
+            .Where(static statistic => statistic.Kind != StatisticsSupport.StatKind.Count || statistic.Field.Length > 0)
+            .Select(static statistic => statistic.Field);
 
     private static void EnsureAllowedDatasetFields(
         MetadataV2Object resource,

@@ -185,9 +185,6 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         try
         {
             plan = BuildPlan(inputs, dataset);
-            plan = await ValidateRequestedFieldsAsync(
-                    services, new FieldValidationTarget(dataset.LayerId, inputs, plan), cancellationToken)
-                .ConfigureAwait(false);
         }
         catch (TransformInputException ex)
         {
@@ -211,6 +208,9 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         List<IFeature> joinFeatures;
         try
         {
+            plan = await ValidateRequestedFieldsAsync(
+                    services, new FieldValidationTarget(dataset.LayerId, inputs, plan), cancellationToken)
+                .ConfigureAwait(false);
             targets = hasInline
                 ? ParseInlineSource(inlineUri!, plan.MaxInputFeatures)
                 : await ReadSourceLayerAsync(
