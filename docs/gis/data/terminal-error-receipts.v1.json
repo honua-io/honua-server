@@ -20,14 +20,14 @@
       "geoServicesCode": 403,
       "grpcStatus": { "name": "PERMISSION_DENIED", "number": 7 },
       "kind": "authorization",
-      "code": "permission_denied",
+      "code": null,
       "retryable": false,
       "detail": "The current principal lacks permission.",
       "authenticationRequired": {
         "httpStatus": 401,
         "grpcStatus": { "name": "UNAUTHENTICATED", "number": 16 },
         "kind": "authentication",
-        "code": "authentication_required"
+        "code": null
       }
     },
     {
@@ -66,7 +66,7 @@
       "grpcStatus": { "name": "ABORTED", "number": 10 },
       "kind": "conflict",
       "code": null,
-      "grpcCode": "edit_conflict",
+      "grpcCodes": ["edit_conflict", "commit_outcome_unknown"],
       "retryable": false,
       "detail": "The resource changed; reload before retrying."
     },
@@ -88,6 +88,10 @@
       "correlationHeader": "X-Correlation-ID",
       "retryHeader": "Retry-After",
       "machineCodeOptionalByDefault": true,
+      "tenantDenialCodes": {
+        "403": "permission_denied",
+        "401": "authentication_required"
+      },
       "bodyFields": [
         "type",
         "title",
@@ -120,26 +124,38 @@
       "retryKey": "retry-after",
       "retainInitialMetadata": true,
       "retainTrailingMetadata": true,
-      "trailersByStatus": {
-        "PERMISSION_DENIED": [],
-        "UNAUTHENTICATED": [],
-        "NOT_FOUND": [],
-        "INVALID_ARGUMENT": [],
-        "ABORTED": ["honua-error-code"],
-        "RESOURCE_EXHAUSTED": [
-          "honua-error-code",
-          "honua-retryable",
-          "honua-correlation-id",
-          "retry-after"
-        ],
-        "UNAVAILABLE": [
-          "honua-error-code",
-          "honua-retryable",
-          "honua-correlation-id",
-          "retry-after"
-        ]
+      "directRpcExceptionsMayOmitOrVaryTrailers": true,
+      "interceptorTrailersByStatus": {
+        "PERMISSION_DENIED": { "required": [], "optional": [] },
+        "UNAUTHENTICATED": { "required": [], "optional": [] },
+        "NOT_FOUND": { "required": [], "optional": [] },
+        "INVALID_ARGUMENT": { "required": [], "optional": [] },
+        "ABORTED": {
+          "required": ["honua-error-code"],
+          "optional": []
+        },
+        "RESOURCE_EXHAUSTED": {
+          "required": [
+            "honua-error-code",
+            "honua-retryable",
+            "honua-correlation-id"
+          ],
+          "optional": ["retry-after"]
+        },
+        "UNAVAILABLE": {
+          "required": [
+            "honua-error-code",
+            "honua-retryable",
+            "honua-correlation-id"
+          ],
+          "optional": ["retry-after"]
+        }
       },
-      "tenantDenialHeaders": ["x-correlation-id", "honua-error-code", "correlation-id"]
+      "tenantDenialHeaders": ["x-correlation-id", "honua-error-code", "correlation-id"],
+      "tenantDenialCodes": {
+        "PERMISSION_DENIED": "permission_denied",
+        "UNAUTHENTICATED": "authentication_required"
+      }
     }
   },
   "receiptFields": [
