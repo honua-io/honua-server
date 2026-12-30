@@ -143,7 +143,7 @@ public static partial class FeatureAttributeValidator
         {
             var instant = DateTimeOffset.FromUnixTimeMilliseconds((long)value);
             return fieldType == MetadataV2FieldType.Date
-                ? ExactAttributeValues.FormatDate(DateOnly.FromDateTime(instant.UtcDateTime))
+                ? FormatCanonicalDate(DateOnly.FromDateTime(instant.UtcDateTime))
                 : instant.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture);
         }
         return value.ToString(CultureInfo.InvariantCulture);
