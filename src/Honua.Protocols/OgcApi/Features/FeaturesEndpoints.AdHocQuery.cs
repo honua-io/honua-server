@@ -95,7 +95,8 @@ internal static partial class FeaturesEndpoints
             return "filter must be a CQL2 JSON object or a CQL2 text string.";
         }
 
-        if (body.Properties is { Length: 0 } or ["geometry"])
+        if (body.Properties is { } properties
+            && properties.All(static name => name is not null && name.Equals("geometry", StringComparison.OrdinalIgnoreCase)))
         {
             return "properties must name at least one attribute. The geometry is always returned.";
         }
