@@ -78,25 +78,18 @@ internal static class RasterGridFrameSql
                                      WHERE e IS NOT NULL AND NOT ST_IsEmpty(e)) b) c) x) q)
             """;
 
-    // Yields distinct (x, y) Web Mercator tile indices intersecting each antimeridian-split part
-    // of envelopeExpression at @zoom.
-    internal static string MercatorTileCandidates(string envelopeExpression, int sourceSrid)
+    // Yields the non-empty Web Mercator envelope bounding boxes of each antimeridian-split part
+    // of envelopeExpression.
+    internal static string MercatorEnvelopeParts(string envelopeExpression, int sourceSrid)
     {
         var mercatorEnvelope = GeographicSridClassifier.IsGeographicSrid(sourceSrid)
             || sourceSrid is 0 or RasterWebMercatorSql.TileSrid
             ? RasterWebMercatorSql.BuildEnvelopeExpression(envelopeExpression, sourceSrid)
             : FootprintInCrs(envelopeExpression, RasterWebMercatorSql.TileSrid.ToString(CultureInfo.InvariantCulture));
         return $"""
-            SELECT DISTINCT x, y
-            FROM ST_Dump({mercatorEnvelope}) AS env_part,
-            LATERAL generate_series(
-                GREATEST(0, floor(ST_XMin(env_part.geom) / (40075016.686 / (1 << @zoom)))::int + (1 << (@zoom - 1))),
-                LEAST((1 << @zoom) - 1, floor(ST_XMax(env_part.geom) / (40075016.686 / (1 << @zoom)))::int + (1 << (@zoom - 1)))
-            ) AS x,
-            LATERAL generate_series(
-                GREATEST(0, ((1 << (@zoom - 1)) - floor(ST_YMax(env_part.geom) / (40075016.686 / (1 << @zoom)))::int - 1)),
-                LEAST((1 << @zoom) - 1, ((1 << (@zoom - 1)) - floor(ST_YMin(env_part.geom) / (40075016.686 / (1 << @zoom)))::int))
-            ) AS y
+            SELECT ST_XMin(env_part.geom) AS xmin, ST_YMin(env_part.geom) AS ymin,
+                   ST_XMax(env_part.geom) AS xmax, ST_YMax(env_part.geom) AS ymax
+            FROM ST_Dump({mercatorEnvelope}) AS env_part
             WHERE NOT ST_IsEmpty(env_part.geom)
             """;
     }

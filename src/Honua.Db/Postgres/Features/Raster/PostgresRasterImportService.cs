@@ -145,7 +145,18 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
                     await EnsureGdalDriversEnabledAsync(connection, [PostgresRasterGdalDriverProbe.Png], cancellationToken)
                         .ConfigureAwait(false);
 
-                    var tileRequest = new TileGenerationRequest { Connection = connection, Transaction = transaction, RasterId = rasterId, SourceSrid = srid, ZoomLevels = request.TileZoomLevels, Progress = progress, OperationId = operationId, StartedAt = startedAt, Warnings = warnings };
+                    var tileRequest = new TileGenerationRequest
+                    {
+                        Connection = connection,
+                        Transaction = transaction,
+                        RasterId = rasterId,
+                        SourceSrid = srid,
+                        ZoomLevels = request.TileZoomLevels,
+                        Progress = progress,
+                        OperationId = operationId,
+                        StartedAt = startedAt,
+                        Warnings = warnings
+                    };
                     tilesGenerated = await GenerateAndStoreTilesAsync(tileRequest, cancellationToken).ConfigureAwait(false);
 
                     PostgresRasterImportLog.TilesPreGenerated(_logger, rasterId, tilesGenerated, request.TileZoomLevels.Length);
