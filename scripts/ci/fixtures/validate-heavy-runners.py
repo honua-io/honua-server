@@ -454,6 +454,11 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
                     self.assertIn(f'echo "{key}=${{RUNNER_TEMP}}"', step["run"])
                 self.assertIn("GITHUB_ENV", step["run"])
 
+    def test_build_host_jobs_pin_temp_to_the_runner_directory_before_other_work(self):
+        for name in PR_GATE_SELECTED_JOBS:
+            with self.subTest(job=name):
+                self.assertEqual(self.jobs[name]["steps"][0]["name"], "Use the job's own temp directory")
+
     def test_only_hosted_pinned_jobs_stay_on_ubuntu_latest(self):
         shards = {SHARD_JOBS["pr-gate.yml"][0], "affected-shard-held"}
         classified = PR_GATE_SELECTED_JOBS | PR_GATE_LIGHT_JOBS | PR_GATE_HEAVY_READY_JOBS | shards
