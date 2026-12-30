@@ -61,7 +61,7 @@ internal static class RuntimeServerSettingsEndpoints
         }
 
         var stored = await store.GetAsync(context.RequestAborted).ConfigureAwait(false);
-        if (ValidateMerged(Merge(request, stored is { IsUnreadable: true } ? null : stored)) is { } mergedError)
+        if (ValidateMerged(Merge(request, stored)) is { } mergedError)
         {
             return TypedResults.BadRequest(ApiResponse<object>.Failure(mergedError));
         }
@@ -80,7 +80,7 @@ internal static class RuntimeServerSettingsEndpoints
         return SettingsResult(ToResponse(settings, ceiling));
     }
 
-    // A field left out keeps its stored value; an empty basemap URL or token removes it.
+    // A field left out keeps its stored value, so the catalog stays closed after an unreadable document; an empty basemap URL or token removes it.
     // Changing the basemap URL origin without supplying a new token clears the stored write-only
     // token so an admin cannot redirect it to a different host.
     internal static RuntimeServerSettings Merge(UpdateServerSettingsRequest request, RuntimeServerSettings? saved)

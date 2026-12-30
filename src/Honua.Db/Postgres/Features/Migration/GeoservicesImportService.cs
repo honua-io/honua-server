@@ -132,17 +132,6 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
     private static string BuildTargetImportLockKey(string schemaName, string tableName)
         => $"honua.geoservices-import:{SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)}";
 
-    private static async Task FenceTargetWritesAsync(
-        NpgsqlConnection connection,
-        string schemaName,
-        string tableName,
-        CancellationToken cancellationToken)
-    {
-        await using var cmd = connection.CreateCommand();
-        cmd.CommandText = $"LOCK TABLE {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)} IN EXCLUSIVE MODE";
-        await cmd.ExecuteNonQueryAsync(cancellationToken);
-    }
-
     internal const string StagingTablePrefix = "honua_import_stage_";
 
     internal static string BuildStagingTableName(string tableName, string jobId)
@@ -150,6 +139,23 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
         var hash = System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes($"{jobId}\n{tableName}"));
         return StagingTablePrefix + Convert.ToHexStringLower(hash.AsSpan(0, 8));
+    }
+
+    private async Task DropAbandonedStagingTableAsync(NpgsqlConnection connection, string schemaName, string stagingTable)
+    {
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+#pragma warning disable S2077 // Identifiers are quoted via SqlIdentifier.QuoteIdentifier; DDL cannot bind identifiers as parameters.
+            cmd.CommandText =
+                $"DROP TABLE IF EXISTS {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(stagingTable)}";
+#pragma warning restore S2077
+            await cmd.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException)
+        {
+            Log.ImportRollbackFailed(_logger, stagingTable, ex);
+        }
     }
 
     private static async Task SwapStagingIntoTargetAsync(

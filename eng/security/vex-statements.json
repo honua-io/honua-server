@@ -132,6 +132,19 @@
       "impactStatement": "The flaw causes AES-SIV in OpenSSL's default provider to silently omit additional authenticated data (AAD) when an application passes AAD to EVP_EncryptUpdate() or EVP_DecryptUpdate() after plaintext. Standard TLS, QUIC, and CMS do not use AES-SIV in this sequence, and Honua does not call OpenSSL AES-SIV or EVP_* APIs directly, so the vulnerable path is unreachable.",
       "evidence": "No source under src/ references AES-SIV, SivMode, EVP_EncryptUpdate, or EVP_DecryptUpdate; Honua uses managed .NET cryptography and BouncyCastle.Cryptography for application crypto, and OpenSSL is exercised only indirectly for standard TLS transport.",
       "reviewedAt": "2026-12-26"
+    },
+    {
+      "vulnerability": "CVE-2026-121481",
+      "packages": [
+        "pkg:deb/ubuntu/libssl3t64@3.5.5-1ubuntu3.8",
+        "pkg:deb/ubuntu/openssl@3.5.5-1ubuntu3.8",
+        "pkg:deb/ubuntu/openssl-provider-legacy@3.5.5-1ubuntu3.8"
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impactStatement": "The flaw is a signed integer overflow in OpenSSL EVP_EncodeBlock() when called with an input length close to INT_MAX (~2 GiB). OpenSSL rates the severity Low and states TLS, QUIC, CMS, and CLI tools never encode buffers of that size and no attacker-controlled path is known; upstream CNA affected ranges cover only 4.0.0..<4.0.5 and 4.1.0..<4.1.2 (3.5.5 is outside the affected range). Honua never calls EVP_EncodeBlock() directly, so the vulnerable code path is unreachable.",
+      "evidence": "No non-documentation source file in the repository references EVP_Encode or EVP_EncodeBlock; Honua performs base64 encoding in managed .NET rather than OpenSSL EVP APIs. The MITRE/OpenSSL CNA record (CVE-2026-121481) lists only OpenSSL 4.0.0..<4.0.5 and 4.1.0..<4.1.2 as affected, and Red Hat lists RHEL 8/9/10 openssl as Not affected (Low). Ubuntu Resolute currently ships 3.5.5-1ubuntu3.8 with tracker status deferred; pinning this exact version ensures any package update voids the statement for re-review.",
+      "reviewedAt": "2026-12-27"
     }
   ]
 }
