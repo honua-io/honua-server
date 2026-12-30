@@ -127,6 +127,31 @@ public sealed class MvtTileCacheTests
     }
 
     [UnitTest]
+    public async Task ExecuteAsync_RlsParameterWithoutExactTextForm_DrawsFreshAndNeverStores()
+    {
+        var rls = Substitute.For<IRowLevelSecurityFilterSource>();
+        rls.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new SqlFragment("tenant = @p0", [new object()]));
+        var provider = Substitute.For<ITileProvider>();
+        provider.GetMvtTileAsync(
+                Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(),
+                Arg.Any<FeatureQuery?>(), Arg.Any<TileOptions>(), Arg.Any<TileLimits>(),
+                Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>())
+            .Returns(SampleMvt);
+
+        var (storage, objects) = CreateFakeStorage();
+        using var services = CreateServices(storage, rls);
+
+        await ExecuteTileAsync(services, provider, style: null);
+        await ExecuteTileAsync(services, provider, style: null);
+
+        await provider.Received(2).GetMvtTileAsync(
+            41, 0, 0, 0, Arg.Any<FeatureQuery?>(), Arg.Any<TileOptions>(),
+            Arg.Any<TileLimits>(), Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>());
+        objects.Should().BeEmpty();
+    }
+
+    [UnitTest]
     public void BuildObjectKey_DifferentRenderOptions_ProducesDistinctKeys()
     {
         var baseParts = new MvtTileCacheKeyParts

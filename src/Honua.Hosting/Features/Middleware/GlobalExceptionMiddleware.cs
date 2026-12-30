@@ -129,10 +129,9 @@ internal sealed class GlobalExceptionMiddleware(
             return;
         }
 
-        // An exception that reaches this middleware is unhandled by definition and may
-        // indicate a server bug (e.g. an internal ArgumentNullException surfacing as a
-        // 400), so fast-path 4xx exceptions still leave a log/correlation trail at
-        // Information so client-triggered validation noise stays filterable.
+        // An exception that reaches this middleware is unhandled by definition, so
+        // fast-path 4xx exceptions still leave a log/correlation trail at Information
+        // so client-triggered validation noise stays filterable.
         if (_logger.IsEnabled(LogLevel.Information))
         {
             var exceptionType = ex.GetType().Name;
@@ -237,18 +236,6 @@ internal sealed class ExceptionCategorizer
     private static ExceptionCategory CreateCategory(Type exceptionType, Exception exception)
     {
         // Fast-path exceptions (common, lightweight processing)
-        if (exceptionType == typeof(ArgumentNullException))
-        {
-            return new ExceptionCategory
-            {
-                Type = ExceptionType.ValidationError,
-                StatusCode = 400,
-                Title = "Bad Request",
-                Message = "Invalid request parameters",
-                IsFastPath = true
-            };
-        }
-
         if (exceptionType == typeof(ArgumentException))
         {
             return new ExceptionCategory
@@ -257,18 +244,6 @@ internal sealed class ExceptionCategorizer
                 StatusCode = 400,
                 Title = "Bad Request",
                 Message = "Invalid request format",
-                IsFastPath = true
-            };
-        }
-
-        if (exceptionType == typeof(FileNotFoundException))
-        {
-            return new ExceptionCategory
-            {
-                Type = ExceptionType.NotFound,
-                StatusCode = 404,
-                Title = "Not Found",
-                Message = "Resource not found",
                 IsFastPath = true
             };
         }
@@ -328,8 +303,10 @@ internal sealed class ExceptionCategorizer
             };
         }
 
-        // Check for other custom NotFoundException types
-        if (exceptionType.Name.Contains("NotFound"))
+        // Check for other custom domain NotFoundException types, never BCL runtime
+        // exceptions such as FileNotFoundException, DirectoryNotFoundException, or KeyNotFoundException.
+        if (exceptionType.Name.Contains("NotFound")
+            && exceptionType.Namespace?.StartsWith("Honua.", StringComparison.Ordinal) == true)
         {
             return new ExceptionCategory
             {
