@@ -729,7 +729,7 @@ public class DuckDBFeatureQueryBuilderTests
         var ex = Assert.Throws<ArgumentException>(() =>
             _builder.BuildSelectQuery(TestLayerId, query));
 
-        Assert.Contains("not defined on layer", ex.Message);
+        Assert.Contains("not declared on layer", ex.Message);
     }
 
     [Theory]
@@ -1138,6 +1138,40 @@ public class DuckDBFeatureQueryBuilderTests
             }
             Assert.Equal(expected, ids);
         }
+    }
+
+    [Theory]
+    [InlineData("id = 1", "\"id\" = $1", 1)]
+    [InlineData("ID = 42", "\"id\" = $1", 42)]
+    [InlineData("id > 10", "\"id\" > $1", 10)]
+    [InlineData("id IS NULL", "\"id\" IS NULL", null)]
+    [InlineData("ID IS NOT NULL", "\"id\" IS NOT NULL", null)]
+    public void BuildSelectQuery_WhereReferencesObjectIdColumn_GeneratesExpectedPredicate(string where, string expectedSql, int? expectedParam)
+    {
+        var result = _builder.BuildSelectQuery(TestLayerId, new FeatureQuery { Where = where });
+        Assert.Contains(expectedSql, result.Sql, StringComparison.Ordinal);
+        Assert.Equal<object>(expectedParam is { } p ? [(decimal)p] : [], result.WhereParameters);
+    }
+
+    [Theory]
+    [InlineData("id")]
+    [InlineData("ID")]
+    public void BuildSelectQuery_TextSearchTargetingObjectIdColumn_CastsObjectIdColumnToVarchar(string field)
+    {
+        var search = new FeatureTextSearch([field], [[new FeatureSearchTerm("42", false)]]);
+        var result = _builder.BuildSelectQuery(TestLayerId, new FeatureQuery { TextSearch = search });
+        Assert.Contains("STRPOS(LOWER(CAST(\"id\" AS VARCHAR)), LOWER($1))", result.Sql, StringComparison.Ordinal);
+        Assert.Equal<object>(["42"], result.WhereParameters);
+    }
+
+    [Theory]
+    [InlineData("nonexistent")]
+    [InlineData("geom")]
+    public void BuildSelectQuery_TextSearchTargetingDisallowedField_ThrowsArgumentException(string field)
+    {
+        var search = new FeatureTextSearch([field], [[new FeatureSearchTerm("42", false)]]);
+        var ex = Assert.Throws<ArgumentException>(() => _builder.BuildSelectQuery(TestLayerId, new FeatureQuery { TextSearch = search }));
+        Assert.Contains("not declared on layer", ex.Message, StringComparison.Ordinal);
     }
 
     private static TopFilter CreateTopFilter(OrderByClause orderBy) => new()
