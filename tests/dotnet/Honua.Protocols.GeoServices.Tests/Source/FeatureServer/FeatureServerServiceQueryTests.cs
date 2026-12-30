@@ -337,4 +337,42 @@ public sealed class FeatureServerServiceQueryTests : IClassFixture<WebAppFixture
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, "f=json must be accepted for service queries; body: {0}", content);
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/query")]
+    public async Task ServiceQuery_WithQuantizationParameters_EmitsTransformAndIntegerCoordinates()
+    {
+        var quantization = Uri.EscapeDataString(
+            """{"mode":"view","originPosition":"upperLeft","tolerance":0.001,"extent":{"xmin":-122.7,"ymin":37.3,"xmax":-121.9,"ymax":37.8}}""");
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/query?layers={WebAppFixture.TestLayerId}&f=json&where=1%3D1&quantizationParameters={quantization}");
+        var content = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var document = JsonDocument.Parse(content);
+        var layer = document.RootElement.GetProperty("layers").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetInt32() == WebAppFixture.TestLayerId);
+        layer.TryGetProperty("transform", out var transform).Should().BeTrue(content);
+        transform.GetProperty("originPosition").GetString().Should().Be("upperLeft");
+        transform.GetProperty("scale").EnumerateArray().Select(v => v.GetDouble()).Should().Equal(0.001, 0.001);
+        transform.GetProperty("translate").EnumerateArray().Select(v => v.GetDouble()).Should().Equal(-122.7, 37.8);
+
+        var geometry = layer.GetProperty("features")[0].GetProperty("geometry");
+        var x = geometry.GetProperty("x").GetDouble();
+        var y = geometry.GetProperty("y").GetDouble();
+        Math.Floor(x).Should().Be(x);
+        Math.Floor(y).Should().Be(y);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/query")]
+    public async Task ServiceQuery_WithMalformedQuantizationParameters_ReturnsBadRequest()
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/query?layers={WebAppFixture.TestLayerId}&f=json&where=1%3D1&quantizationParameters=not-json");
+
+        await response.AssertGeoServicesErrorAsync(400);
+    }
 }

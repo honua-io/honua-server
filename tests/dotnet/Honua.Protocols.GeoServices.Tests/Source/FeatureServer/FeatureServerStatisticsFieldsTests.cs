@@ -353,6 +353,57 @@ public sealed class FeatureServerStatisticsFieldsTests(FeatureServerStatisticsFi
         fields.Should().OnlyContain(field => !field.GetProperty("editable").GetBoolean());
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public Task Statistics_GroupedByNumericField_LayerQuery_EmitsJsonNumbersInNumericOrder()
+        => AssertNumericGroupByOrderAsync(
+            Path(serviceQuery: false),
+            layersParam: null,
+            document => document.RootElement);
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/query")]
+    public Task Statistics_GroupedByNumericField_ServiceQuery_EmitsJsonNumbersInNumericOrder()
+        => AssertNumericGroupByOrderAsync(
+            Path(serviceQuery: true),
+            layersParam: "0",
+            document => document.RootElement.GetProperty("layers")[0]);
+
+    private async Task AssertNumericGroupByOrderAsync(
+        string endpointPath,
+        string? layersParam,
+        Func<JsonDocument, JsonElement> selectPayload)
+    {
+        var pairs = new List<KeyValuePair<string, string>>
+        {
+            new("f", "json"),
+            new("where", "name LIKE 'statistics-num-group-%'"),
+            new("outStatistics", """[{"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":"n"}]"""),
+            new("groupByFieldsForStatistics", "population"),
+            new("orderByFields", "population ASC")
+        };
+        if (layersParam is not null)
+        {
+            pairs.Add(new("layers", layersParam));
+        }
+
+        using var form = new FormUrlEncodedContent(pairs);
+        using var response = await _fixture.Client.PostAsync(endpointPath, form);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        using var document = JsonDocument.Parse(body);
+        var payload = selectPayload(document);
+
+        AssertFields(payload, ("population", "esriFieldTypeInteger"), ("n", "esriFieldTypeInteger"));
+        var keys = payload.GetProperty("features").EnumerateArray()
+            .Select(feature => feature.GetProperty("attributes").GetProperty("population"))
+            .ToArray();
+        keys.Should().HaveCount(3);
+        keys.Should().OnlyContain(value => value.ValueKind == JsonValueKind.Number);
+        keys.Select(value => value.GetInt64()).Should().Equal(2L, 9L, 10L);
+    }
 }
 
 public sealed class FeatureServerStatisticsResponseTests
@@ -499,7 +550,10 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
               (0, NULL, '{"name":"statistics-big-sum-2","big_amount":1}'),
               (0, NULL, '{"name":"statistics-bool-true","active":true}'),
               (0, NULL, '{"name":"statistics-bool-false","active":false}'),
-              (0, NULL, '{"name":"statistics-bool-null","active":null}');
+              (0, NULL, '{"name":"statistics-bool-null","active":null}'),
+              (0, NULL, '{"name":"statistics-num-group-10","population":10}'),
+              (0, NULL, '{"name":"statistics-num-group-2","population":2}'),
+              (0, NULL, '{"name":"statistics-num-group-9","population":9}');
             """;
         await command.ExecuteNonQueryAsync();
     }

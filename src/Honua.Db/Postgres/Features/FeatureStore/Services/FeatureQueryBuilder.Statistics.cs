@@ -32,11 +32,10 @@ internal sealed partial class FeatureQueryBuilder
         {
             var paramIndex = 2;
             var parameters = new List<object>();
-            var statistics = query.OutStatistics.Value;
             var groupByFields = query.GroupByFields;
 
             sql.Append("SELECT ");
-            BuildStatisticsSelectClause(sql, statistics, groupByFields);
+            BuildStatisticsSelectClause(sql, query);
             sql.Append(CultureInfo.InvariantCulture, $" FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
 
             AppendWhereClause(sql, query, ref paramIndex, parameters);
@@ -45,7 +44,7 @@ internal sealed partial class FeatureQueryBuilder
 
             if (groupByFields.HasValue && !groupByFields.Value.IsDefaultOrEmpty)
             {
-                AppendGroupByClause(sql, groupByFields.Value);
+                AppendGroupByClause(sql, groupByFields.Value, query.GroupByFieldTypes);
             }
 
             if (query.Having.HasValue && !query.Having.Value.IsDefaultOrEmpty)
@@ -53,7 +52,7 @@ internal sealed partial class FeatureQueryBuilder
                 AppendHavingClause(sql, query.Having.Value, ref paramIndex, parameters);
             }
 
-            AppendStatisticsOrderByClause(sql, query, statistics, groupByFields);
+            AppendStatisticsOrderByClause(sql, query);
 
             if (query.Limit.HasValue)
             {
@@ -77,9 +76,10 @@ internal sealed partial class FeatureQueryBuilder
 
     private static void BuildStatisticsSelectClause(
         StringBuilder sql,
-        ImmutableArray<StatisticDefinition> statistics,
-        ImmutableArray<string>? groupByFields)
+        FeatureQuery query)
     {
+        var statistics = query.OutStatistics!.Value;
+        var groupByFields = query.GroupByFields;
         var first = true;
 
         // Add group-by fields first so they appear in the result
@@ -97,7 +97,7 @@ internal sealed partial class FeatureQueryBuilder
                     sql.Append(", ");
                 }
 
-                var fieldExpr = GetFieldExpression(field);
+                var fieldExpr = GetGroupByFieldExpression(field, query.GroupByFieldTypes);
                 sql.Append(CultureInfo.InvariantCulture, $"{fieldExpr} AS {SanitizeAlias(field)}");
                 first = false;
             }
@@ -211,7 +211,30 @@ internal sealed partial class FeatureQueryBuilder
             : DatabaseSchema.BuildJsonPath(fieldName);
     }
 
-    private static void AppendGroupByClause(StringBuilder sql, ImmutableArray<string> groupByFields)
+    private static string GetGroupByFieldExpression(
+        string fieldName,
+        ImmutableDictionary<string, MetadataV2FieldType>? groupByFieldTypes)
+    {
+        var fieldExpr = GetFieldExpression(fieldName);
+        if (string.Equals(fieldName, DatabaseSchema.ObjectIdColumn, StringComparison.OrdinalIgnoreCase)
+            || groupByFieldTypes is null
+            || !groupByFieldTypes.TryGetValue(fieldName, out var fieldType))
+        {
+            return fieldExpr;
+        }
+
+        return fieldType switch
+        {
+            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger or MetadataV2FieldType.Decimal => $"({fieldExpr})::numeric",
+            MetadataV2FieldType.Float or MetadataV2FieldType.Double => $"({fieldExpr})::double precision",
+            _ => fieldExpr
+        };
+    }
+
+    private static void AppendGroupByClause(
+        StringBuilder sql,
+        ImmutableArray<string> groupByFields,
+        ImmutableDictionary<string, MetadataV2FieldType>? groupByFieldTypes)
     {
         sql.Append(" GROUP BY ");
         for (var i = 0; i < groupByFields.Length; i++)
@@ -221,22 +244,21 @@ internal sealed partial class FeatureQueryBuilder
                 sql.Append(", ");
             }
 
-            sql.Append(GetFieldExpression(groupByFields[i]));
+            sql.Append(GetGroupByFieldExpression(groupByFields[i], groupByFieldTypes));
         }
     }
 
     private static void AppendStatisticsOrderByClause(
         StringBuilder sql,
-        FeatureQuery query,
-        ImmutableArray<StatisticDefinition> statistics,
-        ImmutableArray<string>? groupByFields)
+        FeatureQuery query)
     {
+        var groupByFields = query.GroupByFields;
         if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
         {
             if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(query)
                 && groupByFields is { IsDefaultOrEmpty: false } defaultGroups)
             {
-                AppendDefaultStatisticsOrderByClause(sql, defaultGroups);
+                AppendDefaultStatisticsOrderByClause(sql, defaultGroups, query.GroupByFieldTypes);
             }
 
             return;
@@ -245,27 +267,31 @@ internal sealed partial class FeatureQueryBuilder
         var first = true;
         foreach (var clause in query.OrderBy.Value)
         {
-            var expression = ResolveStatisticsOrderByExpression(clause.Field, statistics, groupByFields);
+            var expression = ResolveStatisticsOrderByExpression(clause.Field, query);
             sql.Append(first ? " ORDER BY " : ", ");
             sql.Append(CultureInfo.InvariantCulture, $"{expression} {(clause.Ascending ? "ASC" : "DESC")}");
             first = false;
         }
     }
 
-    private static void AppendDefaultStatisticsOrderByClause(StringBuilder sql, ImmutableArray<string> groupByFields)
+    private static void AppendDefaultStatisticsOrderByClause(
+        StringBuilder sql,
+        ImmutableArray<string> groupByFields,
+        ImmutableDictionary<string, MetadataV2FieldType>? groupByFieldTypes)
     {
         for (var i = 0; i < groupByFields.Length; i++)
         {
             sql.Append(i == 0 ? " ORDER BY " : ", ");
-            sql.Append(CultureInfo.InvariantCulture, $"{GetFieldExpression(groupByFields[i])} ASC");
+            sql.Append(CultureInfo.InvariantCulture, $"{GetGroupByFieldExpression(groupByFields[i], groupByFieldTypes)} ASC");
         }
     }
 
     private static string ResolveStatisticsOrderByExpression(
         string field,
-        ImmutableArray<StatisticDefinition> statistics,
-        ImmutableArray<string>? groupByFields)
+        FeatureQuery query)
     {
+        var statistics = query.OutStatistics!.Value;
+        var groupByFields = query.GroupByFields;
         foreach (var stat in statistics)
         {
             if (stat.OutStatisticFieldName.Equals(field, StringComparison.OrdinalIgnoreCase))
@@ -297,7 +323,7 @@ internal sealed partial class FeatureQueryBuilder
                         throw new ArgumentException($"Invalid group-by field name: {groupByField}");
                     }
 
-                    return GetFieldExpression(groupByField);
+                    return GetGroupByFieldExpression(groupByField, query.GroupByFieldTypes);
                 }
             }
         }

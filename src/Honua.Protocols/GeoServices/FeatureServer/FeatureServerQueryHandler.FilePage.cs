@@ -43,8 +43,8 @@ internal sealed partial class FeatureServerQueryHandler
         return parsed.Length == 0 ? null : parsed;
     }
 
-    private static bool ShouldApplyDistinct(bool returnDistinctValues, string[]? outFields)
-        => returnDistinctValues && outFields is { Length: > 0 };
+    private static bool ShouldApplyDistinct(QueryParameters validatedParams, string[]? outFields)
+        => validatedParams.ReturnDistinctValues && outFields is { Length: > 0 };
 
     [RequiresPublishedLayerScope]
     private async Task<IResult?> RefuseUnpagedFileAsync(

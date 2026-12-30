@@ -720,6 +720,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 {
                     OutStatistics = statisticsDefs,
                     GroupByFields = groupByFields,
+                    GroupByFieldTypes = ResolveGroupByFieldTypes(queryLayer.Resource, groupByFields),
                     Having = havingConditions,
                     // One probe row distinguishes a full final page from a page with more results.
                     Limit = checked(statisticsLimit + 1),
@@ -945,7 +946,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 && !hasUnknownRequestedFields
                 && !validatedParams.ReturnDistinctValues);
             var outFields = ParseNormalizedOutFields(validatedParams.OutFields);
-            var shouldApplyDistinct = ShouldApplyDistinct(validatedParams.ReturnDistinctValues, outFields);
+            var shouldApplyDistinct = ShouldApplyDistinct(validatedParams, outFields);
             var fileRequest = new UnpagedFileRequest
             {
                 Layer = queryLayer,
@@ -2046,6 +2047,7 @@ internal sealed partial class FeatureServerQueryHandler(
             {
                 OutStatistics = statisticsDefs,
                 GroupByFields = groupByFields,
+                GroupByFieldTypes = ResolveGroupByFieldTypes(queryLayer.Resource, groupByFields),
                 Having = havingConditions,
                 Limit = checked(statisticsLimit + 1),
                 Offset = query.Offset,
@@ -2136,8 +2138,11 @@ internal sealed partial class FeatureServerQueryHandler(
             };
         }
 
+        var quantizationTransform = ResolveRequiredQueryQuantization(
+            validatedParams.QuantizationParameters,
+            validatedParams.MaxAllowableOffset);
         var outFields = ParseNormalizedOutFields(validatedParams.OutFields);
-        var shouldApplyDistinct = ShouldApplyDistinct(validatedParams.ReturnDistinctValues, outFields);
+        var shouldApplyDistinct = ShouldApplyDistinct(validatedParams, outFields);
         var distinctObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(queryLayer.Resource);
         var suppressDistinctObjectId = shouldApplyDistinct &&
             !outFields!.Any(field => field.Equals(distinctObjectIdFieldName, StringComparison.OrdinalIgnoreCase));
@@ -2200,7 +2205,8 @@ internal sealed partial class FeatureServerQueryHandler(
             outFields,
             suppressObjectId: suppressDistinctObjectId,
             returnCentroid: validatedParams.ReturnCentroid,
-            requestedOutputSrid: requestedOutputSrid).ConfigureAwait(false);
+            requestedOutputSrid: requestedOutputSrid,
+            quantizationTransform: quantizationTransform).ConfigureAwait(false);
 
         var response = (QueryResponse)formattedResponse!;
         FeatureServerLog.QueryCompleted(_logger, serviceId, layerId, queryResult.Items.Length, queryResult.TotalCount);

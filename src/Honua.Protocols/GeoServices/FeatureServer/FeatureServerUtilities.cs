@@ -387,6 +387,7 @@ internal static partial class FeatureServerEndpoints
             Id = layerId,
             GeometryType = response.GeometryType,
             SpatialReference = response.SpatialReference,
+            Transform = response.Transform,
             DisplayFieldName = response.DisplayFieldName,
             Fields = response.Fields,
             HasZ = response.HasZ,
