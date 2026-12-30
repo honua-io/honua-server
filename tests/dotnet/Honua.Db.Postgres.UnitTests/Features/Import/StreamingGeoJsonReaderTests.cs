@@ -474,6 +474,22 @@ public sealed class StreamingGeoJsonReaderTests
         issue.FeatureIndex.Should().Be(0);
     }
 
+    [UnitTheory]
+    [InlineData("[[[170,0],[-170,0],[-170,10],[170,10],[170,0]],[[172,2],[178,2],[178,8],[172,8],[172,2]]]", 0)]
+    [InlineData("[[[170,0],[-170,10],[-170,0],[170,10],[170,0]]]", 1)]
+    [InlineData("[[[400000,0],[402000,2000],[402000,0],[400000,2000],[400000,0]]]", 1)]
+    [InlineData("[[[-180,-90],[180,-90],[180,90],[-180,90],[-180,-90]]]", 0)]
+    [InlineData("[[[-180,-90],[180,-90],[180,-60],[-180,-60],[-180,-90]]]", 0)]
+    public async Task ValidateAsync_PolygonAcrossTheAntimeridian_IsCheckedAsItIsStored(string coordinates, int issues)
+    {
+        var geoJson = $$$"""{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":{{{coordinates}}}}}]}""";
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(geoJson));
+
+        var result = await new StreamingGeoJsonReader().ValidateAsync(stream);
+
+        result.Issues.Count(issue => issue.Code == ImportValidationErrorCodes.GeometryInvalidRepairable).Should().Be(issues);
+    }
+
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
     public async Task ValidateAsync_WithValidPolygon_ReportsNoIssues()

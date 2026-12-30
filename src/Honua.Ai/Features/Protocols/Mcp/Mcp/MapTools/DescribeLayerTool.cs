@@ -56,7 +56,8 @@ internal sealed class DescribeLayerTool : IMcpTool
                   "nullable": { "type": "boolean" }
                 }
               }
-            }
+            },
+            "answerProvenance": { "type": "object" }
           }
         }
         """;

@@ -215,6 +215,14 @@ public sealed class ODataAdvancedFeaturesTests : IClassFixture<ODataProHost>, IA
 
         var responses = document.RootElement.GetProperty("responses");
         responses.GetArrayLength().Should().Be(2);
+
+        responses[0].GetProperty("id").GetString().Should().Be("1");
+        responses[0].GetProperty("status").GetInt32().Should().Be(200);
+        responses[0].GetProperty("body").GetProperty("ObjectId").GetInt64().Should().Be(1);
+
+        responses[1].GetProperty("id").GetString().Should().Be("2");
+        responses[1].GetProperty("status").GetInt32().Should().Be(200);
+        responses[1].GetProperty("body").GetProperty("ObjectId").GetInt64().Should().Be(2);
     }
 
     [IntegrationTest]
@@ -517,8 +525,8 @@ public sealed class ODataAdvancedFeaturesTests : IClassFixture<ODataProHost>, IA
         var item = batchResponses[0];
         item.GetProperty("status").GetInt32().Should().Be(200);
         var body = item.GetProperty("body");
-        body.GetProperty("value").GetArrayLength().Should().BeLessThanOrEqualTo(2);
-        body.TryGetProperty("@odata.count", out _).Should().BeTrue();
+        body.GetProperty("value").GetArrayLength().Should().Be(2);
+        body.GetProperty("@odata.count").GetInt64().Should().Be(15);
     }
 
     [IntegrationTest]
@@ -1168,7 +1176,15 @@ public sealed class ODataAdvancedFeaturesTests : IClassFixture<ODataProHost>, IA
         using var document = JsonDocument.Parse(responseContent);
 
         document.RootElement.TryGetProperty("@odata.count", out var count).Should().BeTrue();
-        count.GetInt64().Should().BeGreaterThanOrEqualTo(0);
+        count.GetInt64().Should().Be(8);
+
+        var values = document.RootElement.GetProperty("value");
+        values.GetArrayLength().Should().Be(8);
+        var names = values.EnumerateArray()
+            .Select(ODataTestHelpers.ParseAttributes)
+            .Select(attributes => attributes.GetProperty("name").GetString())
+            .ToArray();
+        names.Should().Contain(["Salt Lake City", "Virtual City"]);
     }
 
     [IntegrationTest]

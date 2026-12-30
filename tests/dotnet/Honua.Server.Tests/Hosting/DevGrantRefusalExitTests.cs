@@ -42,7 +42,7 @@ public sealed class DevGrantRefusalExitTests
             Environment.NewLine,
             run.Tail);
         run.Output.Should().Contain("Licensing:DevGrantEdition is a test/dev-only license override");
-        run.Output.Should().NotContain("Unhandled exception");
+        RefusedBootRun.AssertNoUnhandledError(run.Output);
         run.Output.Should().NotContain("Now listening on:");
     }
 

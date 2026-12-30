@@ -372,7 +372,7 @@ public sealed class AuditFix_DbGeometry_Batch1Tests
         await using var nonSeekable = new NonSeekableReadStream(payload);
         Func<Task> act = async () =>
         {
-            await foreach (var _ in GeoServicesJsonFormatReader.ReadStreamingAsync(nonSeekable, limits, CancellationToken.None))
+            await foreach (var _ in GeoServicesJsonFormatReader.ReadStreamingAsync(nonSeekable, new(limits), CancellationToken.None))
             {
                 count++;
             }

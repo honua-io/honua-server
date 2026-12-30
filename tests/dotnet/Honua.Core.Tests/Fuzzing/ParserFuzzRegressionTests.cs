@@ -52,10 +52,21 @@ public sealed class ParserFuzzRegressionTests
     }
 
     [Trait("Tier", "Fast")]
+    [Fact]
+    public void GeometryValueParser_WktWithACharacterOutsideAscii_IsUnreadable()
+    {
+        var geometry = GeometryValueParser.TryParse(
+            "POINT(1 2)\ufffd", GeometryValueParser.CreateWktReader(), GeometryValueParser.CreateWkbReader());
+
+        geometry.Should().BeNull();
+    }
+
+    [Trait("Tier", "Fast")]
     [Theory]
     [InlineData("SRID=0;MULTIPOINT((1e309 -180, 0.5 -180))")]
     [InlineData("SRID=2147483648;POINT(0 0)")]
     [InlineData("SRID=381e99957 POINT+(")]
+    [InlineData("POINT(1 2)\ufffd")]
     public void FilterParserGeometryGuard_ParseWktGeometry_InvalidSyntaxOrOverflow_ThrowsArgumentException(string wkt)
     {
         var act = () => FilterParserGeometryGuard.ParseWktGeometry(wkt, "fuzz");

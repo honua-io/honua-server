@@ -8,7 +8,9 @@ using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.MultiTenancy;
 using Honua.Server.Features.Admin.Models;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Admin;
 
@@ -81,6 +83,7 @@ internal static class PublicationFilterAdminEndpoints
         var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
         return snapshot.Index.PublicationsById.TryGetValue(layerId, out var layer)
+            && IsPublicationAdminVisible(context, snapshot, layer)
             ? JsonOk(BuildResponse(layer))
             : ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, "Layer not found");
     }
@@ -141,7 +144,8 @@ internal static class PublicationFilterAdminEndpoints
         HttpContext context)
     {
         if (!snapshot.Index.PublicationsById.TryGetValue(layerId, out var layer)
-            || snapshot.ResolveResource(layer) is not { } resource)
+            || snapshot.ResolveResource(layer) is not { } resource
+            || !IsPublicationAdminVisible(context, snapshot, layer))
         {
             return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, "Layer not found"));
         }
@@ -157,6 +161,31 @@ internal static class PublicationFilterAdminEndpoints
         }
 
         return (resource, null);
+    }
+
+    internal static bool IsPublicationAdminVisible(
+        HttpContext context,
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer layer)
+    {
+        var tenantOptions = context.RequestServices?.GetService<IOptions<TenantContextOptions>>()?.Value;
+        if (PlatformAdminAuthorization.IsAuthorized(context.User, tenantOptions))
+        {
+            return true;
+        }
+
+        var resource = snapshot.ResolveResource(layer);
+        snapshot.Index.ServicesById.TryGetValue(layer.ServiceId, out var service);
+        if (!TenantScopeHelpers.IsPublicationVisible(context, layer, resource, service))
+        {
+            return false;
+        }
+
+        // In multi-tenant mode, a tenant-bound admin may manage only publications with
+        // explicit tenant ownership (never unscoped platform-wide publications).
+        return !string.IsNullOrWhiteSpace(layer.Metadata.Tenant)
+            || !string.IsNullOrWhiteSpace(resource?.Metadata.Tenant)
+            || !string.IsNullOrWhiteSpace(service?.Metadata.Tenant);
     }
 
     private static async Task<IResult> PersistAndRespondAsync(HttpContext context, PersistTarget target)
