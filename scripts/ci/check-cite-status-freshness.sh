@@ -8,10 +8,9 @@
 #   CITE_STATUS_FRESHNESS_DAYS — staleness threshold in days (default: 14).
 #
 # Exit codes:
-#   0 — snapshot is fresh (or the "Last reviewed" date could not be parsed;
-#       see the warning — the workflow's own suite-pass check is the primary
-#       gate, this is a secondary drift assertion).
-#   1 — snapshot is older than the threshold.
+#   0 — snapshot has a valid, non-future "Last reviewed" date within the threshold.
+#   1 — file is missing, "Last reviewed" date is missing, invalid, or in the
+#       future, or snapshot is older than the threshold.
 
 set -euo pipefail
 
@@ -30,17 +29,22 @@ last_reviewed="$(grep -m1 -oE 'Last reviewed:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]
   | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' || true)"
 
 if [[ -z "${last_reviewed}" ]]; then
-  echo "::warning::Could not find a 'Last reviewed: YYYY-MM-DD' line in ${cite_status_path}; skipping freshness check." >&2
-  exit 0
+  echo "::error::Could not find a 'Last reviewed: YYYY-MM-DD' line in ${cite_status_path}." >&2
+  exit 1
 fi
 
 last_reviewed_epoch="$(date -u -d "${last_reviewed}" +%s 2>/dev/null || true)"
 if [[ -z "${last_reviewed_epoch}" ]]; then
-  echo "::warning::Could not parse 'Last reviewed' date '${last_reviewed}'; skipping freshness check." >&2
-  exit 0
+  echo "::error::Could not parse 'Last reviewed' date '${last_reviewed}' in ${cite_status_path}." >&2
+  exit 1
 fi
 
 now_epoch="$(date -u +%s)"
+if (( last_reviewed_epoch > now_epoch )); then
+  echo "::error::CITE status 'Last reviewed' date (${last_reviewed}) is in the future." >&2
+  exit 1
+fi
+
 age_days=$(( (now_epoch - last_reviewed_epoch) / 86400 ))
 
 echo "CITE status last reviewed: ${last_reviewed} (${age_days} day(s) ago; threshold ${threshold_days} day(s))"
