@@ -10,6 +10,7 @@ are recorded as ``skip`` rather than ``pass``.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import time
@@ -30,6 +31,11 @@ LAYER_ID = os.environ["GEOSERVICES_STUB_LAYER_ID"]
 OUTPUT_DIR = Path(os.environ["GEOSERVICES_STUB_OUTPUT_DIR"])
 TIMEOUT = float(os.environ.get("GEOSERVICES_STUB_TIMEOUT", "30"))
 SPATIAL_QUERY_ENVELOPE = "-122.50,37.70,-122.35,37.81"
+HTTP_OK = 200
+MIN_POSITION_DIMS = 2
+WGS84_MAX_LON = 180.0
+WGS84_MAX_LAT = 90.0
+SECOND_PAGE_MIN_TOTAL = 2
 
 # Portal/Sharing facade lane (epic #1240 / #1372). Optional admin credentials the
 # stub uses to mint a named-user token via /sharing/rest/generateToken so the
@@ -172,18 +178,120 @@ def _finalize(results: dict[str, dict]) -> dict[str, dict]:
     return results
 
 
-def _exercise_mapserver(client: httpx.Client) -> dict[str, dict]:
-    """Issue the MapServer REST sequence for the geoservices-rest-stub lane.
+def _parse_geoservices_json(response: httpx.Response) -> tuple[dict | None, str | None]:
+    if response.status_code != HTTP_OK:
+        return None, f"HTTP {response.status_code}"
+    try:
+        payload = response.json()
+    except ValueError:
+        return None, "invalid JSON"
+    if not isinstance(payload, dict):
+        return None, "non-object JSON"
+    error_code = _geoservices_error_code(payload)
+    if error_code is not None:
+        return None, f"GeoServices error {error_code}"
+    if isinstance(payload.get("error"), dict):
+        return None, "GeoServices error"
+    return payload, None
 
-    The stub records:
-      * CONN/AUTH/DISC/SCHM via /MapServer and /MapServer/{layer}
-      * QFLT/PAGE/GEOM via /MapServer/{layer}/query
-      * ERRH-01 via an unknown layer id; ERRH-02 via a malformed where clause
-    Render-class IDs (CERT-RNDR-*) stay ``skip``.
-    """
+
+def _is_valid_wgs84_position(point: object) -> bool:
+    if not isinstance(point, list) or len(point) < MIN_POSITION_DIMS:
+        return False
+    lon, lat = point[0], point[1]
+    if isinstance(lon, bool) or isinstance(lat, bool):
+        return False
+    if not isinstance(lon, (int, float)) or not isinstance(lat, (int, float)):
+        return False
+    return (
+        math.isfinite(lon)
+        and math.isfinite(lat)
+        and abs(lon) <= WGS84_MAX_LON
+        and abs(lat) <= WGS84_MAX_LAT
+    )
+
+
+def _count_valid_wgs84_positions(coords: object) -> tuple[bool, int]:
+    if not isinstance(coords, list) or not coords:
+        return False, 0
+    if not isinstance(coords[0], list):
+        return _is_valid_wgs84_position(coords), 1
+    total = 0
+    for child in coords:
+        ok, count = _count_valid_wgs84_positions(child)
+        if not ok:
+            return False, 0
+        total += count
+    return True, total
+
+
+def _has_valid_wgs84_geometry(geometry: object) -> bool:
+    if not isinstance(geometry, dict):
+        return False
+    geom_type = geometry.get("type")
+    if not isinstance(geom_type, str) or not geom_type:
+        return False
+    if geom_type == "GeometryCollection":
+        geometries = geometry.get("geometries")
+        return isinstance(geometries, list) and bool(geometries) and all(
+            _has_valid_wgs84_geometry(part) for part in geometries
+        )
+    ok, count = _count_valid_wgs84_positions(geometry.get("coordinates"))
+    return ok and count > 0
+
+
+def _grade_count_response(case_id: str, response: httpx.Response) -> tuple[dict, int | None]:
+    payload, error = _parse_geoservices_json(response)
+    if payload is None:
+        return _new_result(case_id, "fail", notes=error or ""), None
+    count = payload.get("count")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        return _new_result(case_id, "fail", notes="missing integer count"), None
+    return _new_result(case_id, "pass", notes=f"HTTP {response.status_code}", measured_count=count), count
+
+
+def _grade_page_response(case_id: str, response: httpx.Response, min_expected: int) -> dict:
+    payload, error = _parse_geoservices_json(response)
+    if payload is None:
+        return _new_result(case_id, "fail", notes=error or "")
+    features = payload.get("features")
+    if not isinstance(features, list):
+        return _new_result(case_id, "fail", notes="missing features list")
+    if len(features) > 1 or len(features) < min_expected:
+        return _new_result(
+            case_id, "fail", notes=f"unexpected page size {len(features)}", measured_count=len(features),
+        )
+    return _new_result(case_id, "pass", measured_count=len(features))
+
+
+def _grade_geojson_geometry(response: httpx.Response) -> tuple[dict, dict]:
+    payload, error = _parse_geoservices_json(response)
+    if payload is None:
+        note = error or ""
+        return _new_result("CERT-GEOM-01", "fail", notes=note), _new_result("CERT-GEOM-02", "fail", notes=note)
+    features = payload.get("features")
+    if payload.get("type") != "FeatureCollection" or not isinstance(features, list):
+        note = "expected GeoJSON FeatureCollection"
+        return _new_result("CERT-GEOM-01", "fail", notes=note), _new_result("CERT-GEOM-02", "fail", notes=note)
+    if not features:
+        return _new_result("CERT-GEOM-01", "skip"), _new_result("CERT-GEOM-02", "skip")
+    first = features[0]
+    if not isinstance(first, dict):
+        note = "invalid GeoJSON feature"
+        return _new_result("CERT-GEOM-01", "fail", notes=note), _new_result("CERT-GEOM-02", "fail", notes=note)
+    geometry = first.get("geometry")
+    if geometry is None:
+        return _new_result("CERT-GEOM-01", "skip"), _new_result("CERT-GEOM-02", "skip")
+    geom01_ok = isinstance(geometry, dict) and bool(geometry.get("type"))
+    geom02_ok = _has_valid_wgs84_geometry(geometry)
+    return (
+        _new_result("CERT-GEOM-01", "pass" if geom01_ok else "fail"),
+        _new_result("CERT-GEOM-02", "pass" if geom02_ok else "fail"),
+    )
+
+
+def _exercise_connectivity_and_auth(client: httpx.Client, service_root: str) -> dict[str, dict]:
     results: dict[str, dict] = {}
-
-    # CERT-CONN-01 / 02 — base reachability + TLS.
     t0 = time.monotonic()
     try:
         r = client.get("/healthz/live")
@@ -198,9 +306,7 @@ def _exercise_mapserver(client: httpx.Client) -> dict[str, dict]:
         "CERT-CONN-02", "skip",
         notes="TLS termination occurs in front of the test docker network; not exercised by stub.",
     )
-
-    # CERT-AUTH-01 / 02 — anonymous public access.
-    r = client.get(f"/rest/services/{SERVICE_NAME}/MapServer?f=json")
+    r = client.get(f"{service_root}?f=json")
     results["CERT-AUTH-01"] = _new_result(
         "CERT-AUTH-01", "pass" if r.status_code in (200, 401, 403) else "fail",
         notes=f"HTTP {r.status_code}",
@@ -209,56 +315,44 @@ def _exercise_mapserver(client: httpx.Client) -> dict[str, dict]:
         "CERT-AUTH-02", "skip",
         notes="Credential exchange covered by other lanes; stub does not authenticate.",
     )
+    return results
 
-    # CERT-DISC-01 — list services.
-    r = client.get("/rest/services?f=json")
-    services_ok = r.status_code == 200
-    services_count = None
-    if services_ok:
-        try:
-            services_count = len(r.json().get("services", []))
-        except ValueError:
-            services_ok = False
+
+def _exercise_discovery_and_schema(client: httpx.Client, service_root: str) -> dict[str, dict]:
+    results: dict[str, dict] = {}
+    dir_payload, dir_error = _parse_geoservices_json(client.get("/rest/services?f=json"))
+    services = dir_payload.get("services") if dir_payload is not None else None
+    services_ok = isinstance(services, list)
     results["CERT-DISC-01"] = _new_result(
         "CERT-DISC-01", "pass" if services_ok else "fail",
-        measured_count=services_count,
+        notes="" if services_ok else (dir_error or "missing services list"),
+        measured_count=len(services) if services_ok else None,
     )
 
-    # CERT-DISC-02 — MapServer service metadata.
-    r = client.get(f"/rest/services/{SERVICE_NAME}/MapServer?f=json")
+    svc_response = client.get(f"{service_root}?f=json")
+    svc_payload, svc_error = _parse_geoservices_json(svc_response)
+    svc_ok = svc_payload is not None and isinstance(svc_payload.get("layers"), list)
     results["CERT-DISC-02"] = _new_result(
-        "CERT-DISC-02", "pass" if r.status_code == 200 else "fail",
-        notes=f"HTTP {r.status_code}",
+        "CERT-DISC-02", "pass" if svc_ok else "fail",
+        notes=f"HTTP {svc_response.status_code}" if svc_ok else (svc_error or "missing layers metadata"),
     )
 
-    # CERT-SCHM-01 / 02 — layer schema + geometry type.
-    r = client.get(f"/rest/services/{SERVICE_NAME}/MapServer/{LAYER_ID}?f=json")
-    schm_ok = False
-    geom_ok = False
-    if r.status_code == 200:
-        try:
-            payload = r.json()
-            schm_ok = "fields" in payload
-            geom_ok = bool(payload.get("geometryType"))
-        except ValueError:
-            pass  # Non-JSON body leaves schm_ok/geom_ok at their "fail" defaults.
-    results["CERT-SCHM-01"] = _new_result(
-        "CERT-SCHM-01", "pass" if schm_ok else "fail",
-    )
-    results["CERT-SCHM-02"] = _new_result(
-        "CERT-SCHM-02", "pass" if geom_ok else "fail",
-    )
+    layer_payload, _ = _parse_geoservices_json(client.get(f"{service_root}/{LAYER_ID}?f=json"))
+    schm_ok = layer_payload is not None and isinstance(layer_payload.get("fields"), list)
+    geom_ok = layer_payload is not None and bool(layer_payload.get("geometryType"))
+    results["CERT-SCHM-01"] = _new_result("CERT-SCHM-01", "pass" if schm_ok else "fail")
+    results["CERT-SCHM-02"] = _new_result("CERT-SCHM-02", "pass" if geom_ok else "fail")
+    return results
 
-    # CERT-QFLT-01 / 02 — layer query (attribute + spatial).
-    r = client.get(
-        f"/rest/services/{SERVICE_NAME}/MapServer/{LAYER_ID}/query",
+
+def _exercise_filter_queries(client: httpx.Client, query_path: str) -> tuple[dict[str, dict], int | None]:
+    r_count = client.get(
+        query_path,
         params={"where": "1=1", "outFields": "*", "f": "json", "returnCountOnly": "true"},
     )
-    results["CERT-QFLT-01"] = _new_result(
-        "CERT-QFLT-01", "pass" if r.status_code == 200 else "fail",
-    )
-    r = client.get(
-        f"/rest/services/{SERVICE_NAME}/MapServer/{LAYER_ID}/query",
+    qflt01, total_count = _grade_count_response("CERT-QFLT-01", r_count)
+    r_spatial = client.get(
+        query_path,
         params={
             "where": "1=1",
             "geometry": SPATIAL_QUERY_ENVELOPE,
@@ -269,67 +363,77 @@ def _exercise_mapserver(client: httpx.Client) -> dict[str, dict]:
             "returnCountOnly": "true",
         },
     )
-    results["CERT-QFLT-02"] = _new_result(
-        "CERT-QFLT-02", "pass" if r.status_code == 200 else "fail",
-        notes=f"HTTP {r.status_code}",
-    )
+    qflt02, _ = _grade_count_response("CERT-QFLT-02", r_spatial)
+    return {"CERT-QFLT-01": qflt01, "CERT-QFLT-02": qflt02}, total_count
 
-    # CERT-PAGE-01 / 02 — pagination on layer query.
-    r1 = client.get(
-        f"/rest/services/{SERVICE_NAME}/MapServer/{LAYER_ID}/query",
+
+def _exercise_paging_and_geometry(
+    client: httpx.Client, query_path: str, total_count: int | None,
+) -> dict[str, dict]:
+    r_page1 = client.get(
+        query_path,
         params={"where": "1=1", "outFields": "*", "f": "json", "resultRecordCount": "1"},
     )
-    results["CERT-PAGE-01"] = _new_result(
-        "CERT-PAGE-01", "pass" if r1.status_code == 200 else "fail",
+    r_page2 = client.get(
+        query_path,
+        params={"where": "1=1", "outFields": "*", "f": "json", "resultOffset": "1", "resultRecordCount": "1"},
     )
-    r2 = client.get(
-        f"/rest/services/{SERVICE_NAME}/MapServer/{LAYER_ID}/query",
-        params={
-            "where": "1=1",
-            "outFields": "*",
-            "f": "json",
-            "resultOffset": "1",
-            "resultRecordCount": "1",
-        },
-    )
-    results["CERT-PAGE-02"] = _new_result(
-        "CERT-PAGE-02", "pass" if r2.status_code == 200 else "fail",
-    )
-
-    # CERT-GEOM-01 / 02 — coordinates + declared SR via geojson output.
-    r = client.get(
-        f"/rest/services/{SERVICE_NAME}/MapServer/{LAYER_ID}/query",
+    r_geojson = client.get(
+        query_path,
         params={"where": "1=1", "outFields": "*", "f": "geojson", "resultRecordCount": "1"},
     )
-    geom01 = "fail"
-    geom02 = "fail"
-    if r.status_code == 200:
-        try:
-            payload = r.json()
-            feats = payload.get("features", [])
-            geom01 = "pass" if feats and feats[0].get("geometry") is not None else "skip"
-            geom02 = "pass"
-        except ValueError:
-            pass  # Non-JSON body leaves geom01/geom02 at their "fail" defaults.
-    results["CERT-GEOM-01"] = _new_result("CERT-GEOM-01", geom01)
-    results["CERT-GEOM-02"] = _new_result("CERT-GEOM-02", geom02)
+    min_page1 = 1 if total_count and total_count >= 1 else 0
+    min_page2 = 1 if total_count and total_count >= SECOND_PAGE_MIN_TOTAL else 0
+    geom01, geom02 = _grade_geojson_geometry(r_geojson)
+    return {
+        "CERT-PAGE-01": _grade_page_response("CERT-PAGE-01", r_page1, min_page1),
+        "CERT-PAGE-02": _grade_page_response("CERT-PAGE-02", r_page2, min_page2),
+        "CERT-GEOM-01": geom01,
+        "CERT-GEOM-02": geom02,
+    }
 
-    # CERT-ERRH-01 — unknown layer id.
-    r = client.get(f"/rest/services/{SERVICE_NAME}/MapServer/99999?f=json")
-    results["CERT-ERRH-01"] = _new_result(
-        "CERT-ERRH-01", "pass" if r.status_code in (400, 404) or "error" in r.text.lower() else "fail",
-    )
-    # CERT-ERRH-02 — malformed filter.
-    r = client.get(
-        f"/rest/services/{SERVICE_NAME}/MapServer/{LAYER_ID}/query",
+
+def _exercise_service_queries(client: httpx.Client, service_root: str) -> dict[str, dict]:
+    query_path = f"{service_root}/{LAYER_ID}/query"
+    results, total_count = _exercise_filter_queries(client, query_path)
+    results.update(_exercise_paging_and_geometry(client, query_path, total_count))
+    return results
+
+
+def _exercise_error_handling(client: httpx.Client, service_root: str) -> dict[str, dict]:
+    r_err1 = client.get(f"{service_root}/99999?f=json")
+    r_err2 = client.get(
+        f"{service_root}/{LAYER_ID}/query",
         params={"where": "this is not a where clause", "f": "json"},
     )
-    results["CERT-ERRH-02"] = _new_result(
-        "CERT-ERRH-02", "pass" if r.status_code in (200, 400) and ("error" in r.text.lower() or "Invalid" in r.text) else "skip",
-        notes="Server may accept the where clause and return zero results; both outcomes acceptable.",
-    )
+    return {
+        "CERT-ERRH-01": _new_result(
+            "CERT-ERRH-01", "pass" if r_err1.status_code in (400, 404) or "error" in r_err1.text.lower() else "fail",
+        ),
+        "CERT-ERRH-02": _new_result(
+            "CERT-ERRH-02",
+            "pass" if r_err2.status_code in (200, 400) and ("error" in r_err2.text.lower() or "Invalid" in r_err2.text) else "skip",
+            notes="Server may accept the where clause and return zero results; both outcomes acceptable.",
+        ),
+    }
 
+
+def _exercise_service(client: httpx.Client, service_type: str) -> dict[str, dict]:
+    service_root = f"/rest/services/{SERVICE_NAME}/{service_type}"
+    results: dict[str, dict] = {}
+    results.update(_exercise_connectivity_and_auth(client, service_root))
+    results.update(_exercise_discovery_and_schema(client, service_root))
+    results.update(_exercise_service_queries(client, service_root))
+    results.update(_exercise_error_handling(client, service_root))
     return results
+
+
+def _exercise_featureserver(client: httpx.Client) -> dict[str, dict]:
+    return _exercise_service(client, "FeatureServer")
+
+
+def _exercise_mapserver(client: httpx.Client) -> dict[str, dict]:
+    return _exercise_service(client, "MapServer")
 
 
 def _write_portal_envelope(results: dict[str, dict], run_id: str) -> Path:
@@ -774,186 +878,16 @@ def _exercise_additional_surfaces(client: httpx.Client, run_id: str) -> bool:
 
 def run() -> int:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    results: dict[str, dict] = {}
+    run_id = os.environ.get("CERT_RUN_ID") or os.environ.get("GITHUB_RUN_ID") or _utc_now_compact()
 
     with httpx.Client(base_url=BASE_URL, timeout=TIMEOUT, follow_redirects=True) as client:
-        # CERT-CONN-01 — base URL reachable.
-        t0 = time.monotonic()
-        try:
-            r = client.get("/healthz/live")
-            ok = r.status_code == 200
-        except httpx.HTTPError:
-            ok = False
-        results["CERT-CONN-01"] = _new_result(
-            "CERT-CONN-01", "pass" if ok else "fail",
-            duration_ms=int((time.monotonic() - t0) * 1000),
-        )
-        # CERT-CONN-02 — TLS handshake. Stub uses HTTP-only inside the docker
-        # network; record as not-applicable so the check is honest.
-        results["CERT-CONN-02"] = _new_result(
-            "CERT-CONN-02", "skip",
-            notes="TLS termination occurs in front of the test docker network; not exercised by stub.",
-        )
-
-        # CERT-AUTH-01 — anonymous request to a public endpoint.
-        r = client.get(f"/rest/services/{SERVICE_NAME}/FeatureServer?f=json")
-        results["CERT-AUTH-01"] = _new_result(
-            "CERT-AUTH-01", "pass" if r.status_code in (200, 401, 403) else "fail",
-            notes=f"HTTP {r.status_code}",
-        )
-        # CERT-AUTH-02 — without a credential subsystem in the stub, treat as skip.
-        results["CERT-AUTH-02"] = _new_result(
-            "CERT-AUTH-02", "skip",
-            notes="Credential exchange covered by other lanes; stub does not authenticate.",
-        )
-
-        # CERT-DISC-01 — list services / collections.
-        r = client.get("/rest/services?f=json")
-        services_ok = r.status_code == 200
-        services_count = None
-        if services_ok:
-            try:
-                payload = r.json()
-                services_count = len(payload.get("services", []))
-            except ValueError:
-                services_ok = False
-        results["CERT-DISC-01"] = _new_result(
-            "CERT-DISC-01", "pass" if services_ok else "fail",
-            measured_count=services_count,
-        )
-
-        # CERT-DISC-02 — single service metadata.
-        r = client.get(f"/rest/services/{SERVICE_NAME}/FeatureServer?f=json")
-        results["CERT-DISC-02"] = _new_result(
-            "CERT-DISC-02", "pass" if r.status_code == 200 else "fail",
-            notes=f"HTTP {r.status_code}",
-        )
-
-        # CERT-SCHM-01 — layer field schema.
-        r = client.get(f"/rest/services/{SERVICE_NAME}/FeatureServer/{LAYER_ID}?f=json")
-        schm_ok = r.status_code == 200
-        if schm_ok:
-            try:
-                payload = r.json()
-                schm_ok = "fields" in payload
-            except ValueError:
-                schm_ok = False
-        results["CERT-SCHM-01"] = _new_result(
-            "CERT-SCHM-01", "pass" if schm_ok else "fail",
-        )
-
-        # CERT-SCHM-02 — geometry type reported correctly.
-        r = client.get(f"/rest/services/{SERVICE_NAME}/FeatureServer/{LAYER_ID}?f=json")
-        geom_ok = r.status_code == 200
-        if geom_ok:
-            try:
-                payload = r.json()
-                geom_ok = bool(payload.get("geometryType"))
-            except ValueError:
-                geom_ok = False
-        results["CERT-SCHM-02"] = _new_result(
-            "CERT-SCHM-02", "pass" if geom_ok else "fail",
-        )
-
-        # CERT-QFLT-01 — attribute filter returns a feature subset.
-        r = client.get(
-            f"/rest/services/{SERVICE_NAME}/FeatureServer/{LAYER_ID}/query",
-            params={"where": "1=1", "outFields": "*", "f": "json", "returnCountOnly": "true"},
-        )
-        results["CERT-QFLT-01"] = _new_result(
-            "CERT-QFLT-01", "pass" if r.status_code == 200 else "fail",
-        )
-        # CERT-QFLT-02 — spatial bbox filter.
-        r = client.get(
-            f"/rest/services/{SERVICE_NAME}/FeatureServer/{LAYER_ID}/query",
-            params={
-                "where": "1=1",
-                "geometry": SPATIAL_QUERY_ENVELOPE,
-                "geometryType": "esriGeometryEnvelope",
-                "spatialRel": "esriSpatialRelIntersects",
-                "outFields": "*",
-                "f": "json",
-                "returnCountOnly": "true",
-            },
-        )
-        results["CERT-QFLT-02"] = _new_result(
-            "CERT-QFLT-02", "pass" if r.status_code == 200 else "fail",
-            notes=f"HTTP {r.status_code}",
-        )
-
-        # CERT-PAGE-01 / 02 — pagination.
-        r1 = client.get(
-            f"/rest/services/{SERVICE_NAME}/FeatureServer/{LAYER_ID}/query",
-            params={"where": "1=1", "outFields": "*", "f": "json", "resultRecordCount": "1"},
-        )
-        results["CERT-PAGE-01"] = _new_result(
-            "CERT-PAGE-01", "pass" if r1.status_code == 200 else "fail",
-        )
-        r2 = client.get(
-            f"/rest/services/{SERVICE_NAME}/FeatureServer/{LAYER_ID}/query",
-            params={
-                "where": "1=1",
-                "outFields": "*",
-                "f": "json",
-                "resultOffset": "1",
-                "resultRecordCount": "1",
-            },
-        )
-        results["CERT-PAGE-02"] = _new_result(
-            "CERT-PAGE-02", "pass" if r2.status_code == 200 else "fail",
-        )
-
-        # CERT-GEOM-01/02 — coordinates returned in declared SR.
-        r = client.get(
-            f"/rest/services/{SERVICE_NAME}/FeatureServer/{LAYER_ID}/query",
-            params={"where": "1=1", "outFields": "*", "f": "geojson", "resultRecordCount": "1"},
-        )
-        geom01 = "fail"
-        geom02 = "fail"
-        if r.status_code == 200:
-            try:
-                payload = r.json()
-                feats = payload.get("features", [])
-                geom01 = "pass" if feats and feats[0].get("geometry") is not None else "skip"
-                geom02 = "pass"
-            except ValueError:
-                pass  # Non-JSON body leaves geom01/geom02 at their "fail" defaults.
-        results["CERT-GEOM-01"] = _new_result("CERT-GEOM-01", geom01)
-        results["CERT-GEOM-02"] = _new_result("CERT-GEOM-02", geom02)
-
-        # CERT-ERRH-01 — invalid endpoint returns an error.
-        r = client.get(f"/rest/services/{SERVICE_NAME}/FeatureServer/99999?f=json")
-        results["CERT-ERRH-01"] = _new_result(
-            "CERT-ERRH-01", "pass" if r.status_code in (400, 404) or "error" in r.text.lower() else "fail",
-        )
-        # CERT-ERRH-02 — malformed filter.
-        r = client.get(
-            f"/rest/services/{SERVICE_NAME}/FeatureServer/{LAYER_ID}/query",
-            params={"where": "this is not a where clause", "f": "json"},
-        )
-        results["CERT-ERRH-02"] = _new_result(
-            "CERT-ERRH-02", "pass" if r.status_code in (200, 400) and ("error" in r.text.lower() or "Invalid" in r.text) else "skip",
-            notes="Server may accept the where clause and return zero results; both outcomes acceptable.",
-        )
-
-    # FeatureServer envelope.
-    feature_results = _finalize(dict(results))
-
-    run_id = os.environ.get("CERT_RUN_ID") or os.environ.get("GITHUB_RUN_ID") or _utc_now_compact()
+        feature_results = _finalize(_exercise_featureserver(client))
     _write_envelope("featureserver", [feature_results[cid] for cid in CORE_IDS], run_id)
 
-    # MapServer envelope — separate REST sequence; render-class IDs stay
-    # skip.
     with httpx.Client(base_url=BASE_URL, timeout=TIMEOUT, follow_redirects=True) as client:
-        map_results = _exercise_mapserver(client)
-    map_results = _finalize(map_results)
+        map_results = _finalize(_exercise_mapserver(client))
     _write_envelope("mapserver", [map_results[cid] for cid in CORE_IDS], run_id)
 
-    # Portal/Sharing facade envelope (epic #1240 / #1372). Exercises the
-    # /sharing/rest surface (info, portals/self, community/self, search,
-    # content/items), generateToken success + bad-credential shapes, the RBAC
-    # access projection, the authenticated identity documents, and the OAuth2
-    # invalid-grant / invalid-refresh error shapes.
     with httpx.Client(base_url=BASE_URL, timeout=TIMEOUT, follow_redirects=True) as client:
         portal_results = _exercise_portal(client)
     _write_portal_envelope(portal_results, run_id)
