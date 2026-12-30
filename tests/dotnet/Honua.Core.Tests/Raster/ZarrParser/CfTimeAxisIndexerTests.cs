@@ -4,6 +4,7 @@
 using System;
 using System.Globalization;
 using FluentAssertions;
+using Honua.Core.Features.Raster.Multidimensional.Services;
 using Honua.Core.Features.Raster.ZarrParser;
 using Xunit;
 
@@ -251,5 +252,73 @@ public class CfTimeAxisIndexerTests
         maxOk.Should().BeTrue();
         maxLow.Should().Be(4);
         maxHigh.Should().Be(4);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Interval_CfHoursSince1900TenMinuteSamples_IncludesEveryExactSample()
+    {
+        const int sampleCount = 24;
+        const double startHour = 1_080_000d;
+        var decoded = GdalInfoCoverageEnricher.TryDecodeCfTime(
+            "hours since 1900-01-01",
+            startHour,
+            startHour + ((sampleCount - 1) / 6d),
+            out var start,
+            out var end);
+
+        decoded.Should().BeTrue();
+        var queryEnd = start.AddMinutes(sampleCount * 10);
+        for (var i = 0; i < sampleCount; i++)
+        {
+            var sampleTime = start.AddMinutes(i * 10);
+            var ok = CfTimeAxisIndexer.TryResolveTimeIndexRange(
+                start, end, sampleCount, sampleTime, queryEnd, out var low, out var high, out var error);
+
+            ok.Should().BeTrue($"sample {i} at {sampleTime:O} should intersect: {error}");
+            low.Should().Be(i, $"closed interval starting at exact sample {i} must not skip it");
+            high.Should().Be(sampleCount - 1);
+        }
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Interval_CfHoursSince1900OneMinuteSamples_IncludesEveryExactSample()
+    {
+        const int sampleCount = 60;
+        const double startHour = 1_080_000d;
+        var decoded = GdalInfoCoverageEnricher.TryDecodeCfTime(
+            "hours since 1900-01-01",
+            startHour,
+            startHour + ((sampleCount - 1) / 60d),
+            out var start,
+            out var end);
+
+        decoded.Should().BeTrue();
+        var queryEnd = start.AddMinutes(sampleCount);
+        for (var i = 0; i < sampleCount; i++)
+        {
+            var sampleTime = start.AddMinutes(i);
+            var ok = CfTimeAxisIndexer.TryResolveTimeIndexRange(
+                start, end, sampleCount, sampleTime, queryEnd, out var low, out var high, out var error);
+
+            ok.Should().BeTrue($"sample {i} at {sampleTime:O} should intersect: {error}");
+            low.Should().Be(i, $"closed interval starting at exact sample {i} must not skip it");
+            high.Should().Be(sampleCount - 1);
+        }
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Interval_ReversedBounds_ReturnsError()
+    {
+        var reqStart = AxisStart.AddTicks(1);
+        var reqEnd = AxisStart;
+
+        var ok = CfTimeAxisIndexer.TryResolveTimeIndexRange(
+            AxisStart, AxisEnd, FiveSamples, reqStart, reqEnd, out _, out _, out var error);
+
+        ok.Should().BeFalse();
+        error.Should().NotBeNull();
     }
 }
