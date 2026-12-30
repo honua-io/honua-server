@@ -322,7 +322,7 @@ public sealed class ImportTableOwnershipTests(PostgresFixture fixture)
             root = root.Parent;
         }
         Assert.NotNull(root);
-        foreach (var file in new[] { "070_AddImportLoadModes.sql", "071_FixImportStagingTableNameLength.sql", "108_FixLongImportIndexNames.sql", "129_ProtectImportTableOwnership.sql", "145_ProtectImportDependencies.sql" })
+        foreach (var file in new[] { "070_AddImportLoadModes.sql", "071_FixImportStagingTableNameLength.sql", "108_FixLongImportIndexNames.sql", "129_ProtectImportTableOwnership.sql", "145_ProtectImportDependencies.sql", "309_FixImportStagingIndexNames.sql" })
         {
             var sql = (await File.ReadAllTextAsync(Path.Join(root.FullName, "src", "Honua.Server", "Migrations", file)))
                 .Replace("honua.", $"\"{schema}\".", StringComparison.Ordinal)
