@@ -101,8 +101,44 @@ public sealed class Wfs20StoredQuerySubstitutionTests
         translated.Should().BeNull();
     }
 
-    private static async Task<(int Status, string Body, FilterExpression? Translated)> ExecuteManagedStoredQueryAsync(
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetPropertyValue")]
+    [Endpoint("GET /wfs")]
+    public async Task StoredQueryGetPropertyValue_ParameterOmitted_ReturnsMissingParameterValue()
+    {
+        var (status, body, translated) = await ExecuteManagedStoredQueryAsync(
+            "?first=Honolulu",
+            static (handler, context, storedQueryId) => handler.HandleStoredQueryGetPropertyValueAsync(
+                context,
+                new StoredQueryGetPropertyValueRequest
+                {
+                    StoredQueryId = storedQueryId,
+                    ValueReference = "name",
+                    ValueReferenceSpecified = true
+                }));
+
+        status.Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("exceptionCode=\"MissingParameterValue\"").And.Contain("locator=\"second\"");
+        translated.Should().BeNull();
+    }
+
+    private static Task<(int Status, string Body, FilterExpression? Translated)> ExecuteManagedStoredQueryAsync(
         string queryString)
+        => ExecuteManagedStoredQueryAsync(
+            queryString,
+            static (handler, context, storedQueryId) => handler.HandleStoredQueryGetFeatureAsync(
+                context,
+                storedQueryId,
+                featureId: null,
+                typeNames: null,
+                outputFormat: "application/geo+json",
+                count: null,
+                cancellationToken: CancellationToken.None));
+
+    private static async Task<(int Status, string Body, FilterExpression? Translated)> ExecuteManagedStoredQueryAsync(
+        string queryString,
+        Func<Wfs20Handler, HttpContext, string, Task<IResult>> execute)
     {
         FilterExpression? translated = null;
         var handler = CreateHandler(expression => translated = expression);
@@ -116,14 +152,7 @@ public sealed class Wfs20StoredQuerySubstitutionTests
 
         await using var services = CreateServices(storedQueries);
         var context = CreateContext(services, queryString);
-        var result = await handler.HandleStoredQueryGetFeatureAsync(
-            context,
-            definition.Id,
-            featureId: null,
-            typeNames: null,
-            outputFormat: "application/geo+json",
-            count: null,
-            cancellationToken: CancellationToken.None);
+        var result = await execute(handler, context, definition.Id);
         await result.ExecuteAsync(context);
         context.Response.Body.Position = 0;
         using var reader = new StreamReader(context.Response.Body);
