@@ -605,6 +605,39 @@ public sealed class FeatureAttributeValidatorTests
         result.Value!["value"].Should().Be(expected);
     }
 
+    [UnitTest]
+    public void Validate_DateRangeDomainWithMidDayBounds_AcceptsBoundaryDaysAndRejectsOutside()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new()
+                {
+                    Name = "recorded_at",
+                    Type = MetadataV2FieldType.Date,
+                    Editable = true,
+                    Nullable = true,
+                    Domain = new()
+                    {
+                        Type = "range",
+                        Range =
+                        [
+                            JsonSerializer.SerializeToElement(1577880000000L), // 2020-01-01T12:00:00Z
+                            JsonSerializer.SerializeToElement(1735646400000L)  // 2024-12-31T12:00:00Z
+                        ]
+                    }
+                }
+            ]
+        };
+
+        FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["recorded_at"] = "2020-01-01" }).IsValid.Should().BeTrue();
+        FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["recorded_at"] = "2024-12-31" }).IsValid.Should().BeTrue();
+        var below = FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["recorded_at"] = "2019-12-31" });
+        below.IsValid.Should().BeFalse();
+        below.ErrorMessage.Should().Contain("2019-12-31").And.Contain("[2020-01-01, 2024-12-31]");
+    }
+
     private static MetadataV2Object DateRangeResource(MetadataV2FieldType fieldType) => new()
     {
         SchemaFields =

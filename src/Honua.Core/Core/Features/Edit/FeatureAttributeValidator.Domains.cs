@@ -107,11 +107,13 @@ public static partial class FeatureAttributeValidator
             // already covers the canonical-type case; let it pass.
             return null;
         }
-        if (ReadRangeBound(domain.Range[0]) is not { } min ||
-            ReadRangeBound(domain.Range[1]) is not { } max)
+        if (ReadRangeBound(domain.Range[0]) is not { } rawMin ||
+            ReadRangeBound(domain.Range[1]) is not { } rawMax)
         {
             return null;
         }
+        var min = NormalizeTemporalEpoch(field.Type, rawMin);
+        var max = NormalizeTemporalEpoch(field.Type, rawMax);
         if (resolved < min || resolved > max)
         {
             return $"Field '{field.Name}' value {FormatRangeBound(field.Type, resolved)} is outside the allowed range " +
@@ -124,17 +126,18 @@ public static partial class FeatureAttributeValidator
         => fieldType is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.TimestampOffset;
 
     private static double? ReadTemporalRangeValue(MetadataV2FieldType fieldType, object value)
+        => ReadDouble(value) is { } epochMs
+            ? NormalizeTemporalEpoch(fieldType, epochMs)
+            : TryReadTemporalEpochMilliseconds(fieldType, value);
+
+    private static double NormalizeTemporalEpoch(MetadataV2FieldType fieldType, double epochMs)
     {
-        if (ReadDouble(value) is { } epochMs)
+        if (fieldType == MetadataV2FieldType.Date && IsWholeEpochInRange(epochMs))
         {
-            if (fieldType == MetadataV2FieldType.Date && IsWholeEpochInRange(epochMs))
-            {
-                var date = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds((long)epochMs).UtcDateTime);
-                return new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
-            }
-            return epochMs;
+            var date = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds((long)epochMs).UtcDateTime);
+            return new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
         }
-        return TryReadTemporalEpochMilliseconds(fieldType, value);
+        return epochMs;
     }
 
     private static string FormatRangeBound(MetadataV2FieldType fieldType, double value)
@@ -144,7 +147,7 @@ public static partial class FeatureAttributeValidator
             var instant = DateTimeOffset.FromUnixTimeMilliseconds((long)value);
             return fieldType == MetadataV2FieldType.Date
                 ? FormatCanonicalDate(DateOnly.FromDateTime(instant.UtcDateTime))
-                : instant.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture);
+                : FormatCanonicalDateTime(instant);
         }
         return value.ToString(CultureInfo.InvariantCulture);
     }
