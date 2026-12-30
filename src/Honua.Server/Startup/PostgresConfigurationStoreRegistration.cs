@@ -81,7 +81,8 @@ internal static class PostgresConfigurationStoreRegistration
         {
             var trustStore = provider.GetRequiredService<PostgresClientCertificateTrustStore>();
             var logger = provider.GetService<ILogger<ConfigurationRuntimeRefresh>>();
-            refresh.RegisterClientCertificateTrustRefresh(trustStore.RefreshSnapshotAsync, logger);
+            refresh.RegisterClientCertificateTrustRefresh(
+                trustStore.RefreshSnapshotAsync, logger, provider.GetService<TimeProvider>());
         }
 
         return refresh;

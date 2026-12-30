@@ -19,6 +19,9 @@ internal sealed partial class ConfigurationRuntimeRefresh(
     OidcRuntimeProviderRegistry registry,
     IOptions<ConfigurationGenerationOptions>? options = null) : IConfigurationGenerationRefresher, IDisposable
 {
+    // Each trust read logs every unreadable document, so an outage must not repeat it on every poll.
+    internal static readonly TimeSpan TrustRetryInterval = TimeSpan.FromSeconds(30);
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly TimeSpan _staleAfter = (options?.Value ?? new ConfigurationGenerationOptions()).EffectiveStaleAfter();
     private long _generation = -1;
@@ -26,13 +29,17 @@ internal sealed partial class ConfigurationRuntimeRefresh(
     private long _observedAt;
     private Func<CancellationToken, Task<bool>>? _refreshClientCertificateTrust;
     private ILogger _trustRefreshLogger = NullLogger.Instance;
+    private TimeProvider _trustRetryClock = TimeProvider.System;
+    private long _trustRefreshFailedAt;
     private int _trustRefreshPending;
     private int _trustRefreshFailing;
 
     internal void RegisterClientCertificateTrustRefresh(
         Func<CancellationToken, Task<bool>> refreshTrust,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        TimeProvider? retryClock = null)
     {
+        Volatile.Write(ref _trustRetryClock, retryClock ?? TimeProvider.System);
         Volatile.Write(ref _trustRefreshLogger, logger ?? NullLogger.Instance);
         Volatile.Write(ref _refreshClientCertificateTrust, refreshTrust);
     }
@@ -53,7 +60,7 @@ internal sealed partial class ConfigurationRuntimeRefresh(
     {
         var localWrites = documents.CommittedWrites;
         var generation = await documents.GetGenerationAsync(cancellationToken).ConfigureAwait(false);
-        if (generation == Interlocked.Read(ref _generation) && Volatile.Read(ref _trustRefreshPending) == 0)
+        if (generation == Interlocked.Read(ref _generation) && !IsTrustRetryDue())
         {
             MarkObserved(localWrites);
             return generation;
@@ -82,6 +89,10 @@ internal sealed partial class ConfigurationRuntimeRefresh(
         return trusted ? generation : null;
     }
 
+    private bool IsTrustRetryDue()
+        => Volatile.Read(ref _trustRefreshPending) != 0
+            && Volatile.Read(ref _trustRetryClock).GetElapsedTime(Interlocked.Read(ref _trustRefreshFailedAt)) >= TrustRetryInterval;
+
     private async Task<long> RefreshUnderGateAsync(long generation, long localWrites, CancellationToken cancellationToken)
     {
         if (generation != Interlocked.Read(ref _generation))
@@ -89,7 +100,7 @@ internal sealed partial class ConfigurationRuntimeRefresh(
             return await ReloadAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        if (Volatile.Read(ref _trustRefreshPending) != 0)
+        if (IsTrustRetryDue())
         {
             await TryRefreshClientCertificateTrustAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -150,7 +161,7 @@ internal sealed partial class ConfigurationRuntimeRefresh(
 
     private void RecordTrustRefreshIncomplete()
     {
-        Volatile.Write(ref _trustRefreshPending, 1);
+        ScheduleTrustRetry();
         if (Interlocked.Exchange(ref _trustRefreshFailing, 1) == 0)
         {
             LogTrustSnapshotIncomplete(Volatile.Read(ref _trustRefreshLogger));
@@ -159,11 +170,17 @@ internal sealed partial class ConfigurationRuntimeRefresh(
 
     private void RecordTrustRefreshFailure(Exception exception)
     {
-        Volatile.Write(ref _trustRefreshPending, 1);
+        ScheduleTrustRetry();
         if (Interlocked.Exchange(ref _trustRefreshFailing, 1) == 0)
         {
             LogTrustSnapshotRefreshFailed(Volatile.Read(ref _trustRefreshLogger), exception);
         }
+    }
+
+    private void ScheduleTrustRetry()
+    {
+        Interlocked.Exchange(ref _trustRefreshFailedAt, Volatile.Read(ref _trustRetryClock).GetTimestamp());
+        Volatile.Write(ref _trustRefreshPending, 1);
     }
 
     private void MarkObserved(long localWrites)

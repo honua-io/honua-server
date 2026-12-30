@@ -10,6 +10,7 @@ using Honua.Infrastructure.Authentication.ClientCertificates;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.Server.Startup;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -191,19 +192,12 @@ public sealed partial class PostgresConfiguredTrustStoreTests
     }
 
     [IntegrationTest]
-    public async Task TrustSnapshot_KeyRestoredWithoutDatabaseWrite_RecoversOnSubsequentPoll()
+    public async Task TrustSnapshot_KeyRestoredWithoutDatabaseWrite_RecoversAfterRetryInterval()
     {
         await using var harness = await CreateHarnessAsync();
         var realKeyRing = new EphemeralDataProtectionProvider();
         using var writer = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(realKeyRing));
-        await writer.UpsertProfileAsync(new ClientCertificateTrustProfile
-        {
-            ProfileId = "stored-ca",
-            EnvironmentId = "production",
-            DisplayName = "Stored CA",
-            CustomTrustAnchorCertificates = ["anchor-stored"]
-        });
-
+        await writer.UpsertProfileAsync(ClientCertificateTrustProfile.FromOptions(ProfileOptions("stored-ca", "anchor-stored")));
         var switchable = new SwitchableDataProtectionProvider(realKeyRing) { UsePrimary = false };
         var configured = Options.Create(new ClientCertificateAuthenticationOptions
         {
@@ -214,24 +208,24 @@ public sealed partial class PostgresConfiguredTrustStoreTests
 
         var firstGeneration = await task.Refresh.RefreshAsync(CancellationToken.None);
         task.Refresh.ObservedGeneration.Should().Be(firstGeneration);
-        task.Snapshot.GetCurrentProfiles("production")
-            .Should().ContainSingle(profile => profile.ProfileId == "ca-fallback");
+        task.SnapshotProfileIds.Should().Equal("ca-fallback");
 
         switchable.UsePrimary = true;
+        await task.Refresh.RefreshAsync(CancellationToken.None);
+        task.SnapshotProfileIds.Should().Equal(["ca-fallback"], "polls inside the retry interval must not read the trust documents again");
 
+        task.Clock.Advance(ConfigurationRuntimeRefresh.TrustRetryInterval);
         var secondGeneration = await task.Refresh.RefreshAsync(CancellationToken.None);
         secondGeneration.Should().Be(firstGeneration);
-        task.Snapshot.GetCurrentProfiles("production")
-            .Select(profile => profile.ProfileId)
-            .Should().Equal("ca-fallback", "stored-ca");
+        task.SnapshotProfileIds.Should().Equal("ca-fallback", "stored-ca");
     }
 
     [IntegrationTest]
-    public async Task RefreshAsync_TrustRefreshThrowsUnexpectedError_DoesNotBlockReloadAndRetries()
+    public async Task RefreshAsync_TrustRefreshThrowsUnexpectedError_DoesNotBlockReloadAndRetriesAfterInterval()
     {
         await using var harness = await CreateHarnessAsync();
-        var documents = harness.CreateConfigurationDocuments();
-        using var refresh = new ConfigurationRuntimeRefresh(documents, new OidcRuntimeProviderRegistry());
+        using var refresh = new ConfigurationRuntimeRefresh(harness.CreateConfigurationDocuments(), new OidcRuntimeProviderRegistry());
+        var clock = new ManualTimeProvider();
         var attempts = 0;
         refresh.RegisterClientCertificateTrustRefresh(token =>
         {
@@ -240,28 +234,39 @@ public sealed partial class PostgresConfiguredTrustStoreTests
             return attempts == 1
                 ? Task.FromException<bool>(new InvalidOperationException("transient trust refresh failure"))
                 : Task.FromResult(true);
-        });
+        }, retryClock: clock);
 
         var firstGeneration = await refresh.RefreshAsync(CancellationToken.None);
         refresh.ObservedGeneration.Should().Be(firstGeneration);
         attempts.Should().Be(1);
 
+        clock.Advance(ConfigurationRuntimeRefresh.TrustRetryInterval - TimeSpan.FromSeconds(1));
+        _ = await refresh.RefreshAsync(CancellationToken.None);
+        attempts.Should().Be(1);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
         var secondGeneration = await refresh.RefreshAsync(CancellationToken.None);
         secondGeneration.Should().Be(firstGeneration);
         attempts.Should().Be(2);
 
         _ = await refresh.RefreshAsync(CancellationToken.None);
         attempts.Should().Be(2);
+    }
 
+    [IntegrationTest]
+    public async Task RefreshAsync_CallerCancelsDuringTrustRefresh_PropagatesCancellation()
+    {
+        await using var harness = await CreateHarnessAsync();
         using var cancelled = new CancellationTokenSource();
-        using var cancellingRefresh = new ConfigurationRuntimeRefresh(documents, new OidcRuntimeProviderRegistry());
-        cancellingRefresh.RegisterClientCertificateTrustRefresh(token =>
+        using var refresh = new ConfigurationRuntimeRefresh(harness.CreateConfigurationDocuments(), new OidcRuntimeProviderRegistry());
+        refresh.RegisterClientCertificateTrustRefresh(token =>
         {
             cancelled.Cancel();
             token.ThrowIfCancellationRequested();
             return Task.FromResult(true);
         });
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancellingRefresh.RefreshAsync(cancelled.Token));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refresh.RefreshAsync(cancelled.Token));
     }
 
     private static ClientCertificateTrustProfileOptions ProfileOptions(string profileId, string anchor) => new()
@@ -277,8 +282,10 @@ public sealed partial class PostgresConfiguredTrustStoreTests
         IOptions<ClientCertificateAuthenticationOptions>? options = null,
         PostgresConfigurationDocuments? documents = null)
     {
+        var clock = new ManualTimeProvider();
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton<TimeProvider>(clock);
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddSingleton(harness.DataSource);
         services.AddSingleton(documents ?? harness.CreateConfigurationDocuments());
@@ -288,10 +295,7 @@ public sealed partial class PostgresConfiguredTrustStoreTests
         }
 
         services.AddPostgresConfigurationStores();
-        var provider = services.BuildServiceProvider();
-        var store = provider.GetRequiredService<IClientCertificateTrustStore>();
-        var refresh = provider.GetRequiredService<ConfigurationRuntimeRefresh>();
-        return new RegisteredTrustTask(provider, store, refresh);
+        return new RegisteredTrustTask(services.BuildServiceProvider(), clock);
     }
 
     private sealed class SwitchableDataProtectionProvider(IDataProtectionProvider primary) : IDataProtectionProvider
@@ -306,14 +310,17 @@ public sealed partial class PostgresConfiguredTrustStoreTests
 
     private sealed class RegisteredTrustTask(
         ServiceProvider provider,
-        IClientCertificateTrustStore store,
-        ConfigurationRuntimeRefresh refresh) : IAsyncDisposable
+        ManualTimeProvider clock) : IAsyncDisposable
     {
-        public IClientCertificateTrustStore Store => store;
+        public IClientCertificateTrustStore Store => provider.GetRequiredService<IClientCertificateTrustStore>();
 
-        public IClientCertificateTrustSnapshot Snapshot => (IClientCertificateTrustSnapshot)store;
+        public IClientCertificateTrustSnapshot Snapshot => (IClientCertificateTrustSnapshot)Store;
 
-        public ConfigurationRuntimeRefresh Refresh => refresh;
+        public IEnumerable<string> SnapshotProfileIds => Snapshot.GetCurrentProfiles("production").Select(profile => profile.ProfileId);
+
+        public ConfigurationRuntimeRefresh Refresh => provider.GetRequiredService<ConfigurationRuntimeRefresh>();
+
+        public ManualTimeProvider Clock => clock;
 
         public ValueTask DisposeAsync() => provider.DisposeAsync();
     }

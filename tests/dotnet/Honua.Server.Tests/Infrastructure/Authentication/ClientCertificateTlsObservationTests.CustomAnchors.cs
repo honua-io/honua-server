@@ -109,6 +109,34 @@ public sealed partial class ClientCertificateTlsObservationTests
             .Should().BeTrue("presented intermediates from the peer chain should validate against a configured root");
     }
 
+    [UnitTest]
+    public void CustomAnchors_IntermediateConfiguredAsAnchor_IsTrustedOnlyBesideItsRoot()
+    {
+        using var rootKey = RSA.Create(2048);
+        using var rootCa = CreateCertificateAuthority("CN=Honua Anchor Root CA", rootKey);
+        using var intermediateKey = RSA.Create(2048);
+        using var intermediateCa = IssueIntermediateCa(
+            "CN=Honua Anchor Intermediate CA",
+            new CertificateIssuer(rootCa, rootKey),
+            intermediateKey);
+        using var leaf = IssueSignedLeaf(
+            "CN=Honua Anchor Leaf",
+            new CertificateIssuer(intermediateCa, intermediateKey),
+            DateTimeOffset.UtcNow.AddDays(5));
+        using var osChain = BuildOsChain(leaf);
+        var intermediateOnly = CreateAnchorProfileOptions("intermediate-only", intermediateCa.ExportCertificatePem());
+        var intermediateAndRoot = CreateAnchorProfileOptions("intermediate-and-root", intermediateCa.ExportCertificatePem());
+        intermediateAndRoot.CustomTrustAnchorCertificates =
+            [.. intermediateAndRoot.CustomTrustAnchorCertificates, rootCa.ExportCertificatePem()];
+
+        ConfigureWithCustomProfiles(intermediateOnly)
+            .ClientCertificateValidation!(leaf, osChain, SslPolicyErrors.RemoteCertificateChainErrors)
+            .Should().BeFalse("an intermediate without its self-signed root leaves the chain incomplete");
+        ConfigureWithCustomProfiles(intermediateAndRoot)
+            .ClientCertificateValidation!(leaf, osChain, SslPolicyErrors.RemoteCertificateChainErrors)
+            .Should().BeTrue("the configured intermediate completes the chain to the configured root");
+    }
+
     private static ClientCertificateAuthenticationOptions CreateSingleAnchorOptions(string profileId, string anchorPem)
         => new()
         {

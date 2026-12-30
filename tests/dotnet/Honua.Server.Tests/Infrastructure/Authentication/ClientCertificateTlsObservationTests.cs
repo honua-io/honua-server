@@ -311,6 +311,7 @@ public sealed partial class ClientCertificateTlsObservationTests
     {
         var chain = new X509Chain();
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        chain.ChainPolicy.DisableCertificateDownloads = true;
         chain.Build(leaf);
         return chain;
     }
