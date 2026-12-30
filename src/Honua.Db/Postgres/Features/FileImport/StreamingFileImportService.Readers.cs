@@ -23,9 +23,10 @@ internal sealed partial class StreamingFileImportService
 {
     private IAsyncEnumerable<IFeature> ReadShapefileStreamingAsync(
         ShapefileScratch shapefile,
+        int? sourceSrid,
         CancellationToken cancellationToken)
         => ShapefileFeatureReader.ReadAsync(
-            new ShapefileSource(shapefile.ShpPath, shapefile.TextEncoding.Encoding, _limits), cancellationToken);
+            new ShapefileSource(shapefile.ShpPath, shapefile.TextEncoding.Encoding, _limits) { SourceSrid = sourceSrid }, cancellationToken);
 
     private async IAsyncEnumerable<IFeature> ReadGeoPackageStreamingAsync(
         Stream stream,
