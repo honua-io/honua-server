@@ -398,7 +398,7 @@ public sealed partial class PostgresAiExecutionAdmissionStoreTests(PostgresFixtu
     {
         logs.Entries.Should().Contain(entry =>
             entry.Level >= LogLevel.Warning
-            && entry.Exception is not null
+            && entry.Exception != null
             && exceptionTypes.Any(type => type.IsInstanceOfType(entry.Exception))
             && entry.Message.Contains("deployment", StringComparison.Ordinal)
             && entry.Message.Contains(attemptId.ToString(), StringComparison.Ordinal));
