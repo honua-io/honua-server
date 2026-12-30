@@ -27,11 +27,12 @@ class DockerSession:
 
 @dataclass(frozen=True)
 class ContainerOptions:
-    """Extra app settings and an optional memory cap with swap disabled."""
+    """Extra app settings, optional extra seed SQL, and an optional memory cap."""
 
     boot_timeout: float
     environment: tuple[str, ...] = ()
     memory_limit_bytes: int | None = None
+    extra_seed_sql: tuple[Path, ...] = ()
 
 
 def _allocate_port() -> int:
@@ -66,9 +67,11 @@ def _apply_seed_sql(pg_container: str, sql_path: Path) -> None:
     )
 
 
-def _seed_cng_fixtures(session: DockerSession, boot_timeout: float) -> None:
+def _seed_cng_fixtures(
+    session: DockerSession, boot_timeout: float, extra_seed_sql: tuple[Path, ...] = ()
+) -> None:
     _run_docker_checked(["stop", session.app_container])
-    for sql_path in SEED_SQL_PATHS:
+    for sql_path in (*SEED_SQL_PATHS, *extra_seed_sql):
         _apply_seed_sql(session.pg_container, sql_path)
     _run_docker_checked(["start", session.app_container])
     _wait_for_ready(session.base_url, boot_timeout, session.app_container)
@@ -89,7 +92,7 @@ def start_container_stack(
         _wait_for_postgis(session.pg_container, options.boot_timeout)
         _start_app_container(session, image, options)
         _wait_for_ready(session.base_url, options.boot_timeout, session.app_container)
-        _seed_cng_fixtures(session, options.boot_timeout)
+        _seed_cng_fixtures(session, options.boot_timeout, options.extra_seed_sql)
         return session
     except (Exception, KeyboardInterrupt):
         stop_container_stack(session)
