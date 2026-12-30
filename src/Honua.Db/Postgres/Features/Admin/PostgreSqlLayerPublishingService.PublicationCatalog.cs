@@ -115,7 +115,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             throw PublishedServiceOrganization.ServiceAlreadyExists();
         }
-        await AcquireLayerPublishLockAsync(connection, transaction, plan.SourceSchema, plan.PublishedTable, cancellationToken)
+        await AcquireLayerPublishLockAsync(transaction, plan.SourceSchema, plan.PublishedTable, cancellationToken)
             .ConfigureAwait(false);
         await plan.RequireSourceTableUnpublished(transaction).ConfigureAwait(false);
         if (plan.RowsCopied)

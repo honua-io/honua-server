@@ -642,7 +642,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         GeometryFamilyView view,
         CancellationToken cancellationToken)
     {
-        await AcquireLayerPublishLockAsync(transaction.Connection!, transaction, view.Schema, view.ViewName, cancellationToken)
+        await AcquireLayerPublishLockAsync(transaction, view.Schema, view.ViewName, cancellationToken)
             .ConfigureAwait(false);
         var table = await CreateGeometryFamilyViewAsync(transaction, view, cancellationToken).ConfigureAwait(false);
         return (table, await DeclaredFamilyTypeAsync(transaction, view, cancellationToken).ConfigureAwait(false));

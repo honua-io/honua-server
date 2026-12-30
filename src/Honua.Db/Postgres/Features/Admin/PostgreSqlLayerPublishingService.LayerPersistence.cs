@@ -25,7 +25,6 @@ namespace Honua.Db.Postgres.Features.Admin;
 internal sealed partial class PostgreSqlLayerPublishingService
 {
     private Task AcquireLayerPublishLockAsync(
-        NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         string schema,
         string table,

@@ -108,7 +108,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         if (rows.GeometryFamilyView is { } publishedView)
         {
             await AcquireLayerPublishLockAsync(
-                cleanup.Connection, cleanup.Transaction, publishedView.Schema, publishedView.ViewName, cleanup.CancellationToken)
+                cleanup.Transaction, publishedView.Schema, publishedView.ViewName, cleanup.CancellationToken)
                 .ConfigureAwait(false);
         }
 
