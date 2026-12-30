@@ -1055,6 +1055,48 @@ public class DuckDBFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildTopFeaturesQuery_WithOffsetAndLimit_EmitsTiebreakerOuterOrderAndPagination()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("\"type\" = @p0", new object?[] { "residential" }),
+            TopFilter = CreateTopFilter(OrderByClause.Desc("area")),
+            Offset = 10,
+            Limit = 6
+        };
+        var result = _builder.BuildTopFeaturesQuery(TestLayerId, query);
+
+        Assert.Contains("AND (\"type\" = $1)", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY \"area\" DESC, \"id\" ASC) AS rn", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY ranked.rn, ranked.\"id\" LIMIT $2 OFFSET $3", result.Sql, StringComparison.Ordinal);
+        Assert.Equal(new object[] { "residential", 6, 10 }, result.WhereParameters);
+    }
+
+    [Fact]
+    public void BuildTopFeaturesQuery_OrderedByObjectId_DoesNotDuplicateObjectIdTiebreaker()
+    {
+        var result = _builder.BuildTopFeaturesQuery(
+            TestLayerId,
+            new FeatureQuery { TopFilter = CreateTopFilter(OrderByClause.Desc("id")) });
+
+        Assert.Contains("ORDER BY \"id\" DESC) AS rn", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"id\" DESC, \"id\" ASC", result.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildTopFeaturesQuery_WithoutPaging_EmitsWindowTiebreakerWithoutOuterOrderOrPagination()
+    {
+        var result = _builder.BuildTopFeaturesQuery(
+            TestLayerId,
+            new FeatureQuery { TopFilter = CreateTopFilter(OrderByClause.Desc("area")) });
+
+        Assert.Contains("ORDER BY \"area\" DESC, \"id\" ASC) AS rn", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ORDER BY ranked.rn", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("LIMIT", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("OFFSET", result.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void BuildSelectQuery_WithOrderByNullOrdering_EmitsNullsFirstAndNullsLast()
     {
         ImmutableArray<OrderByClause> orderBy = [OrderByClause.Asc("area") with { NullOrdering = NullOrdering.NullsFirst }, OrderByClause.Desc("name") with { NullOrdering = NullOrdering.NullsLast }, OrderByClause.Asc("type")];
@@ -1097,4 +1139,11 @@ public class DuckDBFeatureQueryBuilderTests
             Assert.Equal(expected, ids);
         }
     }
+
+    private static TopFilter CreateTopFilter(OrderByClause orderBy) => new()
+    {
+        GroupByFields = ImmutableArray.Create("type"),
+        TopCount = 2,
+        OrderByFields = ImmutableArray.Create(orderBy)
+    };
 }
