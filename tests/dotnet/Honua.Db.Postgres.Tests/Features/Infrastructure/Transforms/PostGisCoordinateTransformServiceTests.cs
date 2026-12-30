@@ -11,6 +11,7 @@ using Honua.Db.Postgres.Features.Infrastructure.Transforms;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using NSubstitute;
 using Polly.CircuitBreaker;
 
@@ -612,6 +613,25 @@ public sealed class PostGisCoordinateTransformServiceOutageTests
         var service = CreateFailingService(new BrokenCircuitException("Database circuit open."));
 
         await AssertPropagatesAsync<BrokenCircuitException>(service);
+    }
+
+    [UnitTest]
+    public async Task PostGisFallback_WhenTransientNpgsqlException_PropagatesAcrossAllTransformMethods()
+    {
+        var service = CreateFailingService(new NpgsqlException("Connection reset by peer", new IOException("Connection reset")));
+
+        await AssertPropagatesAsync<NpgsqlException>(service);
+    }
+
+    [UnitTest]
+    public async Task PostGisFallback_WhenPermanentError_ReturnsNullOrFalseAcrossAllTransformMethods()
+    {
+        var service = CreateFailingService(
+            new PostgresException("Cannot find SRID (999999) in spatial_ref_sys", "ERROR", "ERROR", PostgresErrorCodes.RaiseException));
+
+        (await service.TransformExtentAsync(-101, 39, -99, 41, 4267, 4269)).Should().BeNull();
+        (await service.TransformPointAsync(-100, 40, 4267, 4269)).Should().BeNull();
+        (await service.TransformPointsAsync([-100.0], [40.0], 4267, 4269)).Should().BeFalse();
     }
 
     private static PostGisCoordinateTransformService CreateFailingService(Exception failure)

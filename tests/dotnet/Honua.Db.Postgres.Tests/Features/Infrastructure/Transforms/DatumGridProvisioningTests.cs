@@ -160,6 +160,8 @@ public sealed class DatumGridExceptionClassificationTests
     [InlineData(PostgresErrorCodes.UndefinedTable, "relation \"power_grid\" does not exist")]
     [InlineData(PostgresErrorCodes.InvalidTextRepresentation, "invalid input syntax for type integer: \"grid\"")]
     [InlineData(PostgresErrorCodes.InternalError, "unexpected error reading power_grid cache")]
+    [InlineData(PostgresErrorCodes.InternalError, "project grid table not found")]
+    [InlineData(PostgresErrorCodes.InternalError, "PROJ: point outside of grid coverage")]
     public void IsMissingGrid_NonProjOrNonInternalError_ReturnsFalse(string sqlState, string messageText)
     {
         var exception = new PostgresException(messageText, "ERROR", "ERROR", sqlState);

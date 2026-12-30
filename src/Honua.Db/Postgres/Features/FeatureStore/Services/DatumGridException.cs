@@ -25,6 +25,11 @@ internal static class DatumGridException
             return false;
         }
 
+        if (!HasGridLoadFailurePhrase(message))
+        {
+            return false;
+        }
+
         if (message.Contains("hgridshift", StringComparison.OrdinalIgnoreCase)
             || message.Contains("vgridshift", StringComparison.OrdinalIgnoreCase)
             || message.Contains("datum shift", StringComparison.OrdinalIgnoreCase))
@@ -33,11 +38,23 @@ internal static class DatumGridException
         }
 
         return message.Contains("grid", StringComparison.OrdinalIgnoreCase)
-            && HasTransformGridContext(message);
+            && HasTransformContext(message);
     }
 
-    private static bool HasTransformGridContext(string message)
-        => message.Contains("proj", StringComparison.OrdinalIgnoreCase)
+    private static bool HasGridLoadFailurePhrase(string message)
+        => message.Contains("failed to load", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("cannot open", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("could not open", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("could not load", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("could not parse", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("no such file", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("missing", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasTransformContext(string message)
+        => message.Contains("proj:", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("+proj=", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("proj string", StringComparison.OrdinalIgnoreCase)
             || message.Contains("transform", StringComparison.OrdinalIgnoreCase)
             || message.Contains("datum", StringComparison.OrdinalIgnoreCase);
 

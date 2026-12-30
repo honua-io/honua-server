@@ -86,12 +86,16 @@ internal sealed partial class Wfs20Handler
             }
 
             var rollbackOnFailure = ResolveRollbackOnFailure(context.Request, root);
-            var prepared = await PrepareTransactionAsync(
+            var (prepared, preparationOutage) = await TryPrepareTransactionAsync(
                 context,
                 root,
                 cancellationToken).ConfigureAwait(false);
+            if (preparationOutage is not null)
+            {
+                return preparationOutage;
+            }
 
-            if (!prepared.IsValid)
+            if (!prepared!.IsValid)
             {
                 return prepared.ErrorResult!;
             }
@@ -268,6 +272,24 @@ internal sealed partial class Wfs20Handler
             Wfs20Log.DatabaseQueryFailed(_logger, ex, Wfs20Utilities.Operations.Transaction, ex.Message);
             HonuaTelemetry.RecordException(activity, ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process Transaction request.");
+        }
+    }
+
+    private async Task<(TransactionPreparationResult? Prepared, IResult? OutageResult)> TryPrepareTransactionAsync(
+        HttpContext context,
+        XElement root,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var prepared = await PrepareTransactionAsync(context, root, cancellationToken).ConfigureAwait(false);
+            return (prepared, null);
+        }
+        catch (Exception ex) when (ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        {
+            Wfs20Log.DatabaseQueryFailed(_logger, ex, Wfs20Utilities.Operations.Transaction, ex.Message);
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return (null, StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process Transaction request."));
         }
     }
 
