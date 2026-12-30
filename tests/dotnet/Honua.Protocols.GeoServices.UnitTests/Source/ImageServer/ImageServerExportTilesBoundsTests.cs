@@ -73,7 +73,10 @@ public sealed class ImageServerExportTilesBoundsTests
         var result = await handler.EstimateAsync(context, StorageLayerId, values, CancellationToken.None);
 
         var (status, body) = await ExecuteAsync(context, result);
-        status.Should().Be(StatusCodes.Status400BadRequest, body);
+        status.Should().Be(StatusCodes.Status200OK, body);
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.TryGetProperty("error", out var error).Should().BeTrue(body);
+        error.GetProperty("code").GetInt32().Should().Be(StatusCodes.Status400BadRequest, body);
         body.Should().Contain("exportExtent");
     }
 
