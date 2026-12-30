@@ -112,10 +112,11 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "/app/honua-healthcheck"]
+      test: ["CMD", "/app/honua-healthcheck", "--ready"]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 30s
     restart: unless-stopped
     # Security hardening (matches the root compose).
     read_only: true
@@ -152,10 +153,11 @@ services:
       honua:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "/app/honua-healthcheck"]
+      test: ["CMD", "/app/honua-healthcheck", "--ready"]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 30s
     restart: unless-stopped
     read_only: true
     cap_drop:

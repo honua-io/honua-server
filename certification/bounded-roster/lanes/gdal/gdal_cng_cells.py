@@ -348,7 +348,8 @@ def _check_multidim_meta_or_crs(target: str, facet: str, check) -> None:
             payload = gdal.Open(_vsicurl(_coverage_geotiff_url(target)))
             nodata = payload.GetRasterBand(1).GetNoDataValue()
             del payload
-        expect(metadata.get("TITLE") == "Roster Zarr" and nodata == -9999.0, f"metadata={metadata}, nodata={nodata!r}")
+        expect(metadata.get("TITLE") == "Roster Zarr" and nodata == MULTIDIM_FILL_VALUE,
+               f"metadata={metadata}, nodata={nodata!r}")
         check.detail = f"metadata={metadata}; nodata={nodata}"
     else:
         code = srs.GetAuthorityCode(None) if srs else None
@@ -367,7 +368,7 @@ def _open_multidim_positive(target: str, check) -> dict:
         values = _read_float32_grid(dataset)
         geotransform = dataset.GetGeoTransform()
         del dataset
-    expect(len(values) == 16 and all(abs(a - e) < 1e-3 for a, e in zip(values, EXPECTED_SST_T0)),
+    expect(len(values) == 16 and all(abs(a - e) < MULTIDIM_FLOAT_TOLERANCE for a, e in zip(values, EXPECTED_SST_T0)),
            f"t0 mismatch: values={values}")
     opened = {"size": (4, 4), "values": values, "geotransform": geotransform}
     check.detail = f"{opened}"

@@ -7,7 +7,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import re
 import sys
 import tempfile
 import types
@@ -29,6 +28,7 @@ class _OgcStubConfig:
     open_failure: object
     wcs_open: object
     fetched_urls: list[str]
+    http_probe: object = None
 
 
 class _FakeGeometry:
@@ -171,16 +171,6 @@ class _FakeRasterDataset:
         return _FakeSRS("4326")
 
 
-def _http_status_in(message: str | None) -> int | None:
-    if not message:
-        return None
-    for pattern in (r"HTTP error code\s*:\s*(\d{3})", r'"status"\s*:\s*(\d{3})', r"\b(40[0-9]|50[0-9])\b"):
-        match = re.search(pattern, message)
-        if match:
-            return int(match.group(1))
-    return None
-
-
 def _build_osgeo_stubs(open_ex) -> dict[str, types.ModuleType]:
     osgeo = types.ModuleType("osgeo")
     gdal = types.ModuleType("osgeo.gdal")
@@ -191,6 +181,8 @@ def _build_osgeo_stubs(open_ex) -> dict[str, types.ModuleType]:
     gdal.VersionInfo = lambda _flag: "GDAL 3.8.4"
     gdal.OpenEx = open_ex
     gdal.GetDataTypeName = lambda _dtype: "Byte"
+    gdal.UseExceptions = lambda: None
+    ogr.UseExceptions = lambda: None
     ogr.GeometryTypeToName = lambda _gtype: "Point"
     osgeo.gdal = gdal
     osgeo.ogr = ogr
@@ -198,7 +190,18 @@ def _build_osgeo_stubs(open_ex) -> dict[str, types.ModuleType]:
     return {"osgeo": osgeo, "osgeo.gdal": gdal, "osgeo.ogr": ogr, "osgeo.osr": osr}
 
 
-def _build_roster_stubs(cfg: _OgcStubConfig) -> dict[str, types.ModuleType]:
+def _load_real_http_status_in() -> object:
+    spec = importlib.util.spec_from_file_location("gdalkit_real_helper", LIB / "gdalkit.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+        return module.http_status_in
+    finally:
+        sys.modules.pop(spec.name, None)
+
+
+def _build_roster_stubs(cfg: _OgcStubConfig, http_status_in) -> dict[str, types.ModuleType]:
     @contextmanager
     def fake_session(_headers=None, **_cfg):
         class _Record:
@@ -213,7 +216,7 @@ def _build_roster_stubs(cfg: _OgcStubConfig) -> dict[str, types.ModuleType]:
     gdalkit = types.ModuleType("gdalkit")
     gdalkit.session = fake_session
     gdalkit.open_failure = cfg.open_failure
-    gdalkit.http_status_in = _http_status_in
+    gdalkit.http_status_in = http_status_in
     gdalkit.wcs_open = cfg.wcs_open
 
     rosterenv = types.ModuleType("rosterenv")
@@ -227,22 +230,21 @@ def _build_roster_stubs(cfg: _OgcStubConfig) -> dict[str, types.ModuleType]:
     return {"gdalkit": gdalkit, "rosterenv": rosterenv}
 
 
-def _build_stub_modules(cfg: _OgcStubConfig) -> dict[str, types.ModuleType]:
-    return {**_build_osgeo_stubs(cfg.open_ex), **_build_roster_stubs(cfg)}
-
-
 def _load_and_run(cell_fn_name: str, cfg: _OgcStubConfig) -> dict[str, dict]:
     sys.path.insert(0, str(LIB))
     os.environ["ROSTER_REQUIREMENTS"] = str(REQUIREMENTS)
-    modules = _build_stub_modules(cfg)
-    saved = {key: sys.modules.get(key) for key in modules}
-    sys.modules.update(modules)
+    osgeo_modules = _build_osgeo_stubs(cfg.open_ex)
+    saved = {key: sys.modules.get(key) for key in (*osgeo_modules, "gdalkit", "rosterenv")}
+    sys.modules.update(osgeo_modules)
     try:
+        sys.modules.update(_build_roster_stubs(cfg, _load_real_http_status_in()))
         with tempfile.TemporaryDirectory() as tmp:
             os.environ["ROSTER_OBSERVATIONS"] = tmp
             spec = importlib.util.spec_from_file_location("gdal_ogc_cells_testmod", LANES_GDAL / "gdal_ogc_cells.py")
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
+            if cfg.http_probe is not None:
+                mod._http_probe = cfg.http_probe
             getattr(mod, cell_fn_name)()
             files = list(Path(tmp).glob("*.json"))
             assert len(files) == 1
@@ -268,41 +270,49 @@ def _wfs_fixture_features() -> list[_FakeFeature]:
 
 
 class WfsNegativeFacetTests(unittest.TestCase):
-    """WFS negative must verify the typed open returned an OWS exception or 4xx refusal."""
+    """WFS negative must issue a real unknown-typename request and require 4xx OWS ExceptionReport."""
 
-    def _run_wfs(self, typed_open_failure: str | None) -> dict[str, dict]:
+    def _run_wfs(self, status: int, body: bytes) -> tuple[dict[str, dict], list[str]]:
         public_layer = _FakeVectorLayer("honua:test_layer", _wfs_fixture_features())
         fetched = [
             "http://honua:5000/wfs?REQUEST=DescribeFeatureType",
             "http://honua:5000/wfs?REQUEST=GetFeature&BBOX=37.715,-122.47,37.745,-122.44",
         ]
+        probed_urls: list[str] = []
 
-        def open_failure_fn(conn, _headers=None, **_kw):
-            return typed_open_failure if "no_such_type" in conn else None
+        def http_probe_fn(target: str, _headers=None):
+            probed_urls.append(target)
+            return status, {"content-type": "application/xml"}, body
 
         cfg = _OgcStubConfig(
             open_ex=lambda _conn, *_a, **_kw: _FakeVectorDataset([public_layer]),
-            open_failure=open_failure_fn,
+            open_failure=lambda *_a, **_kw: None,
             wcs_open=lambda _c: _FakeRasterDataset(),
             fetched_urls=fetched,
+            http_probe=http_probe_fn,
         )
-        return _load_and_run("wfs_operation", cfg)
+        return _load_and_run("wfs_operation", cfg), probed_urls
 
-    def test_rejects_http_200_and_http_500_for_unknown_typename(self):
-        for bad_response in (None, "HTTP error code : 500", "HTTP error code : 500 ExceptionReport"):
-            with self.subTest(bad_response=bad_response):
-                checks = self._run_wfs(bad_response)
+    def test_rejects_http_200_500_and_non_ows_4xx_for_unknown_typename(self):
+        cases = (
+            (200, b'<wfs:FeatureCollection numberReturned="0"/>'),
+            (200, b'<ows:ExceptionReport><ows:Exception exceptionCode="InvalidParameterValue"/></ows:ExceptionReport>'),
+            (500, b'<ows:ExceptionReport><ows:Exception exceptionCode="NoApplicableCode"/></ows:ExceptionReport>'),
+            (400, b"bad request without ows report"),
+        )
+        for status, body in cases:
+            with self.subTest(status=status, body=body):
+                checks, probed = self._run_wfs(status, body)
                 self.assertEqual(checks["negative"]["outcome"], "fail", checks["negative"])
+                self.assertTrue(any("REQUEST=GetFeature" in target and "TYPENAMES=honua:no_such_type" in target for target in probed), probed)
 
-    def test_accepts_4xx_or_ows_exception_for_unknown_typename(self):
-        for refusal in (
-            "HTTP error code : 400",
-            "HTTP error code : 404",
-            "Error returned by server : InvalidParameterValue (unknown feature type)",
-        ):
-            with self.subTest(refusal=refusal):
-                checks = self._run_wfs(refusal)
+    def test_accepts_4xx_ows_exception_report_for_unknown_typename(self):
+        report = b'<ows:ExceptionReport><ows:Exception exceptionCode="InvalidParameterValue">Unknown feature type</ows:Exception></ows:ExceptionReport>'
+        for status in (400, 404):
+            with self.subTest(status=status):
+                checks, probed = self._run_wfs(status, report)
                 self.assertEqual(checks["negative"]["outcome"], "pass", checks["negative"])
+                self.assertTrue(any("REQUEST=GetFeature" in target and "TYPENAMES=honua:no_such_type" in target for target in probed), probed)
 
 
 class WcsNegativeAndAuthFacetTests(unittest.TestCase):
@@ -345,8 +355,17 @@ class WcsNegativeAndAuthFacetTests(unittest.TestCase):
                 checks = self._run_wcs(refusal, "No coverages in WCS capabilities")
                 self.assertEqual(checks["negative"]["outcome"], "pass", checks["negative"])
 
-    def test_wcs_auth_rejects_403_500_and_timeout_for_valid_credentials(self):
-        for bad_auth in ("HTTP error code : 403", "HTTP error code : 500", "Operation timed out"):
+    def test_wcs_auth_rejects_403_500_timeout_and_unknown_errors_for_valid_credentials(self):
+        bad_outcomes = (
+            "HTTP error code : 403",
+            "HTTP error code : 500",
+            "Operation timed out",
+            "Connection reset by peer",
+            "Empty reply from server",
+            "Malformed Result",
+            "open returned None",
+        )
+        for bad_auth in bad_outcomes:
             with self.subTest(bad_auth=bad_auth):
                 checks = self._run_wcs("HTTP error code : 404", bad_auth)
                 self.assertEqual(checks["auth"]["outcome"], "fail", checks["auth"])

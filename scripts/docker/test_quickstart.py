@@ -420,9 +420,18 @@ class QuickstartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             env_file = Path(directory) / ".env"
             initialize(env_file)
-            healthcheck = self.render(env_file)["honua"]["healthcheck"]
-        self.assertEqual(["CMD", "/app/honua-healthcheck", "--ready"], healthcheck["test"])
-        self.assertEqual("30s", healthcheck.get("start_period"))
+            rendered = self.render(env_file)["honua"]
+        self.assertEqual(["CMD", "/app/honua-healthcheck", "--ready"], rendered["healthcheck"]["test"])
+        self.assertEqual("30s", rendered["healthcheck"].get("start_period"))
+        self.assertEqual("2000", rendered["environment"].get("Limits__Query__MaxRecordCount"))
+        self.assertEqual("00:00:30", rendered["environment"].get("Limits__Query__QueryTimeout"))
+        self.assertEqual("50000", rendered["environment"].get("Limits__Tiles__MaxFeaturesPerTile"))
+        self.assertEqual("00:00:30", rendered["environment"].get("Limits__Tiles__TileTimeout"))
+        self.assertEqual("3600", rendered["environment"].get("TileOptions__CacheMaxAge"))
+        for rel in ("docker/compose/docker-compose.gp-dev.yml", "docker/scale-test/compose.yml"):
+            text = (ROOT / rel).read_text()
+            self.assertNotIn('["CMD", "/app/honua-healthcheck"]', text, f"{rel} still probes liveness instead of readiness")
+            self.assertIn('["CMD", "/app/honua-healthcheck", "--ready"]', text, f"{rel} missing readiness probe")
 
 
 if __name__ == "__main__":
