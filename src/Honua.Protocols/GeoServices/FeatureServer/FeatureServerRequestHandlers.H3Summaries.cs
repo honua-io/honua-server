@@ -901,7 +901,10 @@ internal static partial class FeatureServerEndpoints
                 {
                     HistogramMin = histogramBuckets[0].Min,
                     HistogramMax = histogramBuckets[^1].Max,
-                    HistogramBins = histogramBuckets.Length == 1 && histogramBuckets[0].Min.CompareTo(histogramBuckets[0].Max) == 0
+                    HistogramBins = histogramBuckets.Length == 1
+                        && histogramBuckets[0].Min is double bucketMin
+                        && histogramBuckets[0].Max is double bucketMax
+                        && bucketMin.CompareTo(bucketMax) == 0
                         ? 1
                         : summary.HistogramBins
                 });
