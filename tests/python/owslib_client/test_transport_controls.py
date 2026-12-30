@@ -3,6 +3,7 @@
 """Controlled transport refusals, not deployment certification evidence."""
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -10,9 +11,10 @@ from unittest.mock import patch
 import pytest
 from requests.exceptions import SSLError
 
-from . import test_wfs, test_wms, test_wmts, transport
+from . import test_ogc_features, test_ogc_records, test_wfs, test_wms, test_wmts, transport
 
 PROBES = [test_wfs.test_conn02_transport, test_wms.test_conn02_transport, test_wmts.test_conn02_transport]
+OGC_API_PROBES = [test_ogc_features.test_conn02_transport, test_ogc_records.test_conn02_transport]
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -116,6 +118,9 @@ def test_invalid_configuration_is_not_an_http_fallback(base):
     with patch.object(transport, "http_get") as fetch, pytest.raises(AssertionError):
         transport.record_transport(base, client("https://candidate.example/wfs"), observed, "WFS")
     fetch.assert_not_called()
+    with patch.object(transport, "http_get") as fetch, pytest.raises(AssertionError):
+        transport.record_ogc_api_transport(base, ogc_api_client("https://candidate.example/ogc/features/"), observed)
+    fetch.assert_not_called()
     assert observed.records == []
 
 
@@ -192,3 +197,181 @@ def test_real_owslib_transport_does_not_follow_a_redirect():
         thread.join(timeout=5)
     assert len(hits) == 1 and hits[0].startswith("/wfs?")
     assert observed.records == []
+
+
+def ogc_api_links(url, link_url=None):
+    target = (link_url or url).rstrip("/")
+    return [
+        {"rel": "self", "href": f"{target}?f=json"},
+        {"rel": "conformance", "href": f"{target}/conformance"},
+        {"rel": "data", "href": f"{target}/collections"},
+    ]
+
+
+def ogc_api_client(url, link_url=None):
+    return SimpleNamespace(url=url, links=ogc_api_links(url, link_url))
+
+
+def landing_page_payload(url):
+    return json.dumps({"title": "Honua OGC API", "links": ogc_api_links(url)}).encode("utf-8")
+
+
+@contextmanager
+def ogc_api_response(url, status=200, history=()):
+    yield SimpleNamespace(
+        url=url,
+        status_code=status,
+        history=history,
+        content=landing_page_payload(url),
+    )
+
+
+@contextmanager
+def ogc_api_payload_response(url, payload):
+    yield SimpleNamespace(url=url, status_code=200, history=(), content=payload)
+
+
+@pytest.mark.parametrize("probe", OGC_API_PROBES)
+@pytest.mark.parametrize("case", [
+    ("http://honua:5000", "http://honua:5000/ogc/features/", "not-applicable"),
+    ("https://candidate.example/mount", "https://candidate.example/mount/ogc/features/", "pass"),
+    ("https://candidate.example", "https://CANDIDATE.example:443/ogc/records/", "pass"),
+    ("http://[::1]:5000/mount", "http://[::1]:5000/mount/ogc/features/", "not-applicable"),
+])
+def test_ogc_api_configured_scheme_origin_and_mount_bind_probe(probe, case):
+    base, endpoint, status = case
+    observed = Observations()
+    with patch.object(transport, "http_get", return_value=ogc_api_response(endpoint)) as fetch:
+        probe(base, ogc_api_client(endpoint), observed)
+    assert observed.records[0][0] == ("CERT-CONN-02", status)
+    assert fetch.call_args.kwargs["allow_redirects"] is False
+    assert fetch.call_args.kwargs["verify"] is True
+    assert observed.records[0][1]["evidence_ref"] == endpoint
+    notes = observed.records[0][1]["notes"]
+    if status == "pass":
+        assert "https origin" in notes and "certificate verification was enabled" in notes
+    else:
+        assert "http origin" in notes and "no TLS handshake" in notes
+
+
+@pytest.mark.parametrize("probe", OGC_API_PROBES)
+@pytest.mark.parametrize("bad", BAD_ENDPOINTS)
+@pytest.mark.parametrize("location", ["client", "advertised"])
+def test_ogc_api_bad_urls_never_request_or_record(probe, bad, location):
+    observed = Observations()
+    good = "https://candidate.example/mount/ogc/features/"
+    service = ogc_api_client(good)
+    if location == "client":
+        service.url = bad
+    else:
+        service.links[0]["href"] = bad
+    with patch.object(transport, "http_get") as fetch, pytest.raises(AssertionError):
+        probe("https://candidate.example/mount", service, observed)
+    fetch.assert_not_called()
+    assert observed.records == []
+
+
+@pytest.mark.parametrize("probe", OGC_API_PROBES)
+@pytest.mark.parametrize("reply", [
+    ("https://candidate.example/ogc/features", 302, ()),
+    ("https://candidate.example/ogc/features", 200, ("redirect",)),
+    ("http://candidate.example/ogc/features", 200, ()),
+    ("https://other.example/ogc/features", 200, ()),
+    ("https://candidate.example/ogc/features", 403, ()),
+])
+def test_ogc_api_redirect_or_wrong_final_origin_cannot_emit_pass(probe, reply):
+    observed = Observations()
+    url = "https://candidate.example/ogc/features/"
+    with patch.object(transport, "http_get", return_value=ogc_api_response(*reply)), pytest.raises(AssertionError):
+        probe("https://candidate.example", ogc_api_client(url), observed)
+    assert observed.records == []
+
+
+@pytest.mark.parametrize("probe", OGC_API_PROBES)
+def test_ogc_api_certificate_validation_failure_cannot_emit_pass(probe):
+    observed = Observations()
+    url = "https://candidate.example/ogc/features/"
+    with patch.object(transport, "http_get", side_effect=SSLError("self-signed certificate")), pytest.raises(SSLError):
+        probe("https://candidate.example", ogc_api_client(url), observed)
+    assert observed.records == []
+
+
+@pytest.mark.parametrize("probe", OGC_API_PROBES)
+@pytest.mark.parametrize("kind", ["not-json", "not-object", "empty-links", "missing-rel", "fresh-downgrade"])
+def test_ogc_api_malformed_or_downgraded_landing_page_never_records_pass(probe, kind):
+    observed = Observations()
+    url = "https://candidate.example/ogc/features/"
+    if kind == "not-json":
+        payload = b"<html>not json</html>"
+    elif kind == "not-object":
+        payload = b"[]"
+    elif kind == "empty-links":
+        payload = b'{"links": []}'
+    elif kind == "missing-rel":
+        payload = json.dumps({"links": [{"rel": "self", "href": url}]}).encode("utf-8")
+    else:
+        payload = landing_page_payload(url).replace(b"https://", b"http://")
+    with patch.object(transport, "http_get", return_value=ogc_api_payload_response(url, payload)), pytest.raises(AssertionError):
+        probe("https://candidate.example", ogc_api_client(url), observed)
+    assert observed.records == []
+
+
+def test_real_ogc_api_transport_does_not_follow_a_redirect():
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1/downgraded")
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    observed = Observations()
+    try:
+        with pytest.raises(AssertionError, match="without redirects"):
+            test_ogc_features.test_conn02_transport(base, ogc_api_client(base + "/ogc/features/"), observed)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+    assert len(hits) == 1 and hits[0].startswith("/ogc/features")
+    assert observed.records == []
+
+
+def test_real_ogc_api_transport_records_valid_http_landing_page():
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            body = landing_page_payload(f"http://127.0.0.1:{self.server.server_port}/ogc/features/")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    observed = Observations()
+    try:
+        test_ogc_features.test_conn02_transport(base, ogc_api_client(base + "/ogc/features/"), observed)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+    assert hits == ["/ogc/features?f=json"]
+    assert observed.records[0][0] == ("CERT-CONN-02", "not-applicable")
+    assert "http origin" in observed.records[0][1]["notes"]
