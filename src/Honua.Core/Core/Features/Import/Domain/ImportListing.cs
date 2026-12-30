@@ -34,7 +34,8 @@ public sealed record ImportListCursor(DateTimeOffset StartedAt, string ImportId)
 
     public string Encode() => string.Create(CultureInfo.InvariantCulture, $"{StartedAt.UtcTicks}{Separator}{ImportId}");
 
-    public static bool TryDecode(string value, out ImportListCursor cursor)
+    // Null when the value is not a cursor that Encode wrote.
+    public static ImportListCursor? Decode(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
         var separator = value.IndexOf(Separator, StringComparison.Ordinal);
@@ -42,11 +43,9 @@ public sealed record ImportListCursor(DateTimeOffset StartedAt, string ImportId)
             || !long.TryParse(value.AsSpan(0, separator), NumberStyles.None, CultureInfo.InvariantCulture, out var ticks)
             || ticks > DateTimeOffset.MaxValue.UtcTicks)
         {
-            cursor = new(default, string.Empty);
-            return false;
+            return null;
         }
 
-        cursor = new(new DateTimeOffset(ticks, TimeSpan.Zero), value[(separator + 1)..]);
-        return true;
+        return new(new DateTimeOffset(ticks, TimeSpan.Zero), value[(separator + 1)..]);
     }
 }

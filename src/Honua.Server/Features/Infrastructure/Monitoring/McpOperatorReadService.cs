@@ -67,7 +67,7 @@ internal sealed class McpOperatorReadService(
         }, McpOperatorReadOutputJsonContext.Default.McpImportListDto);
     }
 
-    // Null when the caller may not see the import, or when its job ended and was removed since the list was read.
+    // Null when the caller may not see the import, or when its job is already gone.
     private async Task<McpImportSummaryDto?> SummarizeAsync(ClaimsPrincipal principal, ImportListEntry entry, CancellationToken cancellationToken)
     {
         var job = services.GetService<IExecutionJobStore>() is { } jobStore
@@ -328,9 +328,8 @@ internal sealed class McpOperatorReadService(
             return null;
         }
 
-        return ImportListCursor.TryDecode(value.Trim(), out var cursor)
-            ? cursor
-            : throw new GeoprocessingValidationException("cursor is not valid. Use nextCursor from an earlier answer.");
+        return ImportListCursor.Decode(value.Trim())
+            ?? throw new GeoprocessingValidationException("cursor is not valid. Use nextCursor from an earlier answer.");
     }
 
     private static string? ParseRowAction(string? value)
