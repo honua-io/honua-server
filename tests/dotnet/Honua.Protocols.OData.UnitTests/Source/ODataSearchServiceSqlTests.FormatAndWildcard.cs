@@ -16,6 +16,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Validation;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
@@ -119,8 +120,13 @@ public sealed partial class ODataSearchServiceSqlTests
                     new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false },
                     new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
                     new MetadataV2Field { Name = "opened", Type = MetadataV2FieldType.Date }
-                ])
-            .AddService("svc-1", "cities", protocols: ["OData"])
+                ],
+                accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddService(
+                "svc-1",
+                "cities",
+                protocols: ["OData"],
+                accessPolicy: new AccessPolicy { AllowAnonymous = true })
             .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 1, publicationType: MetadataV2LayerType.ODataEntitySet)
             .BuildProvider();
 
@@ -147,7 +153,11 @@ public sealed partial class ODataSearchServiceSqlTests
         var odataOptions = Options.Create(new ODataOptions());
         var filterService = new FilterExpressionService(Substitute.For<IFilterExpressionTranslator>());
         var adapter = new ODataQueryParameterAdapter(filterService, odataOptions, NullLogger<ODataQueryParameterAdapter>.Instance);
-        var queryService = new ODataQueryService(filterService, adapter, Substitute.For<IQueryProcessor>());
+        var queryProcessor = Substitute.For<IQueryProcessor>();
+        queryProcessor.OptimizeQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(c => c.ArgAt<UnifiedQuery>(0));
+        queryProcessor.ValidateQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(QueryValidationResult.Success());
+        queryProcessor.ToFeatureQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(new FeatureQuery { Limit = 1 });
+        var queryService = new ODataQueryService(filterService, adapter, queryProcessor);
         var resolver = new ODataFeatureProviderResolver(reader, Substitute.For<IFeatureWriter>(), providerQueryRouter: null);
         var searchDeps = new ODataSearchDependencies(
             reader, Substitute.For<IRelationshipStore>(), Substitute.For<IStreamingFeatureStore>(),

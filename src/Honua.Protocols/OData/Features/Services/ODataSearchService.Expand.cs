@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -188,6 +189,7 @@ internal sealed partial class ODataSearchService
 
     private const string ExpandFormatItemKey = "OData.Search.ExpandFormat";
 
+    [RequiresPublishedLayerScope]
     private async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandWithFormatAsync(
         (string Expand, MetadataV2Object Resource, int SourceStorageLayerId) target,
         (long[] ObjectIds, HttpContext? Context, string? Format) request,

@@ -123,7 +123,7 @@ internal static class ODataUtilityService
         }
 
         var mapped = ExceptionMapper.Map(exception);
-        return CreateODataError(context, MapODataCode(mapped.StatusCode), mapped.Detail, mapped.StatusCode);
+        return CreateODataError(context, ProtocolRequestClassifier.MapODataCode(mapped.StatusCode), mapped.Detail, mapped.StatusCode);
     }
 
     public static IResult CreateODataError(
