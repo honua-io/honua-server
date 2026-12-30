@@ -134,10 +134,17 @@ public static partial class AntimeridianCutter
         var pieces = new List<Polygon>();
         for (var index = 0; index < geometry.NumGeometries; index++)
         {
-            if (!CutIntoBands((Polygon)geometry.GetGeometryN(index), pieces))
+            var polygon = (Polygon)geometry.GetGeometryN(index);
+            // A repair can remove the ring that kept a crossing polygon in its written longitudes.
+            if (!polygon.IsEmpty && !CutSinglePolygon(polygon, pieces) && !CutIntoBands(polygon, pieces))
             {
                 return null;
             }
+        }
+
+        if (pieces.Count == 0)
+        {
+            return geometry;
         }
 
         Geometry result = pieces.Count == 1 ? pieces[0] : geometry.Factory.CreateMultiPolygon([.. pieces]);

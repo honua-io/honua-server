@@ -113,6 +113,9 @@ public sealed class AntimeridianImportValidityAndCountTests
     [InlineData("MULTIPOLYGON (((170 0, -170 10, -170 0, 170 10, 170 0)), ((0 0, 10 0, 10 10, 0 10, 0 0)))", 200)]
     [InlineData("MULTIPOLYGON (((170 0, -170 10, -170 0, 170 10, 170 0)), ((-175 0, -170 0, -170 10, -175 10, -175 0)))", 112.5)]
     [InlineData("GEOMETRYCOLLECTION (POLYGON ((170 0, -170 10, -170 0, 170 10, 170 0)), LINESTRING (175 20, -175 20))", 100)]
+    [InlineData("GEOMETRYCOLLECTION (POLYGON ((170 0, -170 10, -170 0, 170 10, 170 0)), POLYGON EMPTY)", 100)]
+    [InlineData("POLYGON ((170 0, -170 0, -170 10, 170 10, 170 0), (175 2, 175 8, 175 5, 175 2))", 200)]
+    [InlineData("POLYGON ((170 0, -170 0, -170 10, 170 10, 170 0), (-180 5, 180 5, -180 5, -180 5))", 200)]
     public void CreateWkb_CrossingEdgesThatIntersectEachOther_AreRepairedAroundTheAntimeridian(string wkt, double area)
     {
         var feature = new Feature(Geographic(wkt), new AttributesTable());
@@ -125,6 +128,18 @@ public sealed class AntimeridianImportValidityAndCountTests
         stored.EnvelopeInternal.MaxX.Should().Be(180);
         outcome.RepairedCount.Should().Be(1);
         outcome.SplitCount.Should().Be(1);
+    }
+
+    [UnitTheory]
+    [InlineData("GEOMETRYCOLLECTION (POLYGON ((0 0, 10 10, 10 0, 0 10, 0 0)), LINESTRING (175 20, -175 20))", 1)]
+    [InlineData("MULTIPOLYGON (((180 0, -170 10, -170 0, 180 10, 180 0)), ((0 0, 10 0, 10 10, 0 10, 0 0)))", 0)]
+    public void CreateWkb_RepairedShape_IsCountedAsSplitOnlyWhenAPartWasCut(string wkt, int splitCount)
+    {
+        var outcome = ImportedGeometry.CreateWkbWithTally(
+            CreateService(new ImportLimits()), new Feature(Geographic(wkt), new AttributesTable()), targetSrid: 4326);
+
+        outcome.RepairedCount.Should().Be(1);
+        outcome.SplitCount.Should().Be(splitCount);
     }
 
     [UnitTest]

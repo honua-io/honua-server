@@ -90,8 +90,9 @@ internal sealed partial class StreamingFileImportService
         }
 
         // Parts written on either side of the antimeridian can overlap once they are cut, so the cut shape is judged again.
+        var cut = repair.Skip is null ? AntimeridianCutter.CutUnwrapped(repair.Geometry!) : null;
         var stored = repair.Skip is not null ? repair
-            : AntimeridianCutter.CutUnwrapped(repair.Geometry!) is { } cut ? ApplyTopologyValidityGate(cut, context.RepairTally)
+            : cut is not null ? ApplyTopologyValidityGate(cut, context.RepairTally)
             : SkipOrThrowRepairStillInvalid(context.RepairTally);
         if ((stored.Skip ?? OverSizeLimit(stored.Geometry!, context.RepairTally, "Cut")) is { } skip)
         {
@@ -102,7 +103,7 @@ internal sealed partial class StreamingFileImportService
         {
             Geometry = stored.Geometry,
             WasCut = true,
-            SplitAtAntimeridian = StraddlesAntimeridian(repair.Geometry!.EnvelopeInternal),
+            SplitAtAntimeridian = PartCount(cut!) > PartCount(repair.Geometry!) || HasPartAcrossAntimeridian(unwrapped),
             RepairIssue = repair.RepairIssue
         };
     }
@@ -193,6 +194,12 @@ internal sealed partial class StreamingFileImportService
         => geometry is NetTopologySuite.Geometries.GeometryCollection collection
             ? collection.Geometries.Sum(PartCount)
             : 1;
+
+    // A repair can already have parted a shape at the antimeridian, so the cut then adds no part.
+    private static bool HasPartAcrossAntimeridian(NtsGeometry unwrapped)
+        => unwrapped is NetTopologySuite.Geometries.GeometryCollection collection
+            ? collection.Geometries.Any(HasPartAcrossAntimeridian)
+            : StraddlesAntimeridian(unwrapped.EnvelopeInternal);
 
     internal static bool StraddlesAntimeridian(NetTopologySuite.Geometries.Envelope envelope)
         => envelope is { MinX: < 180, MaxX: > 180 } or { MinX: < -180, MaxX: > -180 };

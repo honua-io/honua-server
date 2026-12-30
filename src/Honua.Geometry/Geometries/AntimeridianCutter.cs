@@ -224,6 +224,7 @@ public static partial class AntimeridianCutter
         var unwrapped = new Coordinate[coordinates.Length];
         unwrapped[0] = first.Copy();
         var currentX = first.X;
+        var crosses = false;
 
         for (var i = 1; i < coordinates.Length; i++)
         {
@@ -237,10 +238,12 @@ public static partial class AntimeridianCutter
             if (delta > 180d)
             {
                 delta -= 360d;
+                crosses = true;
             }
             else if (delta < -180d)
             {
                 delta += 360d;
+                crosses = true;
             }
 
             currentX += delta;
@@ -249,7 +252,7 @@ public static partial class AntimeridianCutter
             unwrapped[i] = copy;
         }
 
-        if (Math.Abs(unwrapped[^1].X - unwrapped[0].X) > 1e-9 || HasNoWidth(unwrapped))
+        if (Math.Abs(unwrapped[^1].X - unwrapped[0].X) > 1e-9 || (crosses && HasNoWidth(unwrapped)))
         {
             return null;
         }
