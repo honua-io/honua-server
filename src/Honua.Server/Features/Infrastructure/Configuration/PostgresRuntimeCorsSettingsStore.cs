@@ -66,7 +66,7 @@ internal sealed partial class PostgresRuntimeCorsSettingsStore(
     public async Task SaveAsync(RuntimeCorsSettings settings, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        await _store.MutateAsync(DocumentKey, _ => settings, cancellationToken).ConfigureAwait(false);
+        await _store.ReplaceAsync(DocumentKey, settings, cancellationToken).ConfigureAwait(false);
     }
 
     [LoggerMessage(Level = LogLevel.Warning,
