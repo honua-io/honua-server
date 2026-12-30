@@ -1217,20 +1217,45 @@ run_output_size_cap() {
 }
 
 run_tenant_limits() {
-  local scenario=tenant-quotas-backpressure-nondisclosure a="${HONUA_GP_TENANT_A_TOKEN:-}" b="${HONUA_GP_TENANT_B_TOKEN:-}" tmp headers code job retry body
+  local scenario=tenant-quotas-backpressure-nondisclosure a="${HONUA_GP_TENANT_A_TOKEN:-}" b="${HONUA_GP_TENANT_B_TOKEN:-}"
+  local tmp="" headers="" job="" retry="" result=0 cleanup_result=0
   [[ -n "${a}" && -n "${b}" ]] || { write_receipt "${scenario}" fail "two tenant bearer tokens are required"; return 1; }
-  tmp="$(mktemp)"; headers="$(mktemp)"; export HONUA_GP_MAX_CONCURRENT_PARTITION=1 HONUA_GP_MAX_CONCURRENT_GLOBAL=2
-  compose up -d --force-recreate server >/dev/null; wait_ready || return 1
-  provision_tenant_role || { write_receipt "${scenario}" fail "non-admin tenant execute role could not be provisioned"; return 1; }
-  compose stop worker >/dev/null
-  code="$(tenant_curl "${a}" -o "${tmp}" -w '%{http_code}' -H 'Content-Type: application/json' -H 'Prefer: respond-async' -d "${native_payload}" "${base_url}/ogc/processes/processes/gdal.ogr2ogr/execution")"; job="$(jq -r '.jobID // .jobId // empty' "${tmp}")"
-  [[ "${code}" == 201 && -n "${job}" ]] || { compose start worker >/dev/null; write_receipt "${scenario}" fail "tenant A seed failed: HTTP ${code}"; return 1; }
-  code="$(tenant_curl "${a}" -D "${headers}" -o "${tmp}" -w '%{http_code}' -H 'Content-Type: application/json' -H 'Prefer: respond-async' -d "${native_payload}" "${base_url}/ogc/processes/processes/gdal.ogr2ogr/execution")"; retry="$(awk 'tolower($1)=="retry-after:" {gsub("\r","");print $2}' "${headers}")"
-  [[ "${code}" == 503 && -n "${retry}" ]] || { compose start worker >/dev/null; write_receipt "${scenario}" fail "FINDING: quota/concurrency lacked 503 Retry-After" "${job}"; return 1; }
-  code="$(tenant_curl "${b}" -o "${tmp}" -w '%{http_code}' "${base_url}/ogc/processes/jobs/${job}")"; body="$(<"${tmp}")"; compose start worker >/dev/null
-  unset HONUA_GP_MAX_CONCURRENT_PARTITION HONUA_GP_MAX_CONCURRENT_GLOBAL; compose up -d --force-recreate server >/dev/null; wait_ready || return 1
-  [[ "${code}" == 404 && "${body}" != *"${job}"* ]] || { write_receipt "${scenario}" fail "FINDING: cross-tenant existence disclosed" "${job}"; return 1; }
+  tmp="$(mktemp)" || return 1
+  headers="$(mktemp)" || { rm -f "${tmp}"; return 1; }
+  export HONUA_GP_MAX_CONCURRENT_PARTITION=1 HONUA_GP_MAX_CONCURRENT_GLOBAL=2
+  run_tenant_limits_checks || result=$?
+  rm -f "${tmp}" "${headers}"
+  unset HONUA_GP_MAX_CONCURRENT_PARTITION HONUA_GP_MAX_CONCURRENT_GLOBAL
+  compose up -d --force-recreate server >/dev/null || cleanup_result=$?
+  if (( cleanup_result == 0 )); then
+    wait_ready || cleanup_result=$?
+  fi
+  compose start worker >/dev/null || cleanup_result=$?
+  if (( cleanup_result != 0 )); then
+    scenario_cleanup_failure="tenant limits qualification topology restoration failed"
+    runtime_taint="${scenario_cleanup_failure}"
+    scenario_finding="${scenario_finding:+${scenario_finding}; }${scenario_cleanup_failure}"
+    return 1
+  fi
+  (( result == 0 )) || return "${result}"
   write_receipt "${scenario}" pass "quota_status=503;retry_after=${retry};cross_tenant_status=404" "${job}" queued
+}
+
+run_tenant_limits_checks() {
+  local code body
+  compose up -d --force-recreate server >/dev/null || return 1
+  wait_ready || return 1
+  provision_tenant_role || { write_receipt "${scenario}" fail "non-admin tenant execute role could not be provisioned"; return 1; }
+  compose stop worker >/dev/null || return 1
+  code="$(tenant_curl "${a}" -o "${tmp}" -w '%{http_code}' -H 'Content-Type: application/json' -H 'Prefer: respond-async' -d "${native_payload}" "${base_url}/ogc/processes/processes/gdal.ogr2ogr/execution")"
+  job="$(jq -r '.jobID // .jobId // empty' "${tmp}")"
+  [[ "${code}" == 201 && -n "${job}" ]] || { write_receipt "${scenario}" fail "tenant A seed failed: HTTP ${code}"; return 1; }
+  code="$(tenant_curl "${a}" -D "${headers}" -o "${tmp}" -w '%{http_code}' -H 'Content-Type: application/json' -H 'Prefer: respond-async' -d "${native_payload}" "${base_url}/ogc/processes/processes/gdal.ogr2ogr/execution")"
+  retry="$(awk 'tolower($1)=="retry-after:" {gsub("\r","");print $2}' "${headers}")"
+  [[ "${code}" == 503 && -n "${retry}" ]] || { write_receipt "${scenario}" fail "FINDING: quota/concurrency lacked 503 Retry-After" "${job}"; return 1; }
+  code="$(tenant_curl "${b}" -o "${tmp}" -w '%{http_code}' "${base_url}/ogc/processes/jobs/${job}")"
+  body="$(<"${tmp}")"
+  [[ "${code}" == 404 && "${body}" != *"${job}"* ]] || { write_receipt "${scenario}" fail "FINDING: cross-tenant existence disclosed" "${job}"; return 1; }
 }
 
 run_soak() {
