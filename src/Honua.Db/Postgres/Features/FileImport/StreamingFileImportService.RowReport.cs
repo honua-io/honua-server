@@ -46,7 +46,18 @@ internal sealed partial class StreamingFileImportService
         var results = batch.GeometryResults;
         for (var index = 0; index < results.Length; index++)
         {
-            if (results[index].IsValueCreated && results[index].Value.Issue is { } issue && !batch.UnwrittenRows.Contains(index))
+            if (!results[index].IsValueCreated || batch.UnwrittenRows.Contains(index))
+            {
+                continue;
+            }
+
+            var result = results[index].Value;
+            if (result.SplitAtAntimeridian && !result.Skipped)
+            {
+                batch.RowRecorder.RecordInformationalCategory(ImportRowCategories.AntimeridianSplit);
+            }
+
+            if (result.Issue is { } issue)
             {
                 var row = new SourceRow(batch.Features[index], batch.SourceRows[index]);
                 await batch.RowRecorder.RecordAsync(row.Describe(issue, batch.RowRecorder), cancellationToken).ConfigureAwait(false);

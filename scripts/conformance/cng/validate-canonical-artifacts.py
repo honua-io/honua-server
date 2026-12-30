@@ -524,12 +524,26 @@ FAILURE_IDENTITIES = {
     "validate_flatgeobuf": ("flatgeobuf", "feature-read", "Pyogrio"),
     "validate_pmtiles": ("pmtiles", "archive-read", "pmtiles"),
     "validate_cog": ("cog", "window-read", "Rasterio"),
-    "validate_hdf5_netcdf": ("hdf5-netcdf", "metadata-statistics", "h5py"),
+    "validate_hdf5_netcdf": ("hdf5-netcdf", "dataset-read", "h5py"),
     "validate_zarr": ("zarr", "multidimensional-subset", "xarray"),
     "validate_honua_zarr_subset": ("zarr", "subset-transcode", "xarray"),
-    "validate_stac": ("stac", "collection-discovery", "PySTAC-Client"),
-    "validate_javascript": ("cloud-native", "javascript-client-validation", "Node.js"),
+    "validate_javascript": ("flatgeobuf", "feature-read", "flatgeobuf-js"),
 }
+
+DIAGNOSTIC_FAILURE_IDENTITIES = {
+    "validate_native_results": ("pmtiles", "archive-verify", "go-pmtiles"),
+    "validate_stac": ("stac", "collection-discovery", "PySTAC-Client"),
+}
+
+
+def _failure_identity(validator_name: str) -> tuple[str, str, str]:
+    return FAILURE_IDENTITIES.get(validator_name) or DIAGNOSTIC_FAILURE_IDENTITIES.get(
+        validator_name, ("diagnostic", validator_name, validator_name)
+    )
+
+
+def _is_governed(observation: dict) -> bool:
+    return (observation["surface"], observation["operation"], observation["canonical_client"]) in GOVERNED_ASSIGNMENTS
 
 
 def _collect(observations: list[dict], validator, path, args: argparse.Namespace, transform=None) -> None:
@@ -539,10 +553,11 @@ def _collect(observations: list[dict], validator, path, args: argparse.Namespace
         results = validator(path, args)
         observations.extend(transform(results) if transform else results)
     except Exception as exc:  # evidence must retain the failed cell and continue
-        surface, operation, client = FAILURE_IDENTITIES[validator.__name__]
+        surface, operation, client = _failure_identity(validator.__name__)
+        assignment = GOVERNED_ASSIGNMENTS.get((surface, operation, client))
+        version = CLIENTS.get(client) or (assignment.version if assignment else "unknown")
         failure = _observation(
-            surface, operation, client, validator.__name__, started, args,
-            CLIENTS.get(client, "unknown"),
+            surface, operation, client, validator.__name__, started, args, version,
         )
         failure["result"] = "fail"
         detail = f"{type(exc).__name__}: {exc}"
@@ -654,6 +669,16 @@ def _digest_evidence(*roots: Path) -> str:
     return f"sha256:{digest.hexdigest()}"
 
 
+def _ungoverned_failure(observation: dict) -> dict:
+    failure = {
+        **observation, "governed": False, "hard_gated": False,
+        "evidence_digest": None, "evidence_receipt": None,
+        "facet_results": None, "evidence_uri": None,
+    }
+    _apply_producer_attribution(failure)
+    return failure
+
+
 def _normalize_observations(observations: list[dict], args: argparse.Namespace) -> list[dict]:
     normalized = []
     for observation in observations:
@@ -662,14 +687,19 @@ def _normalize_observations(observations: list[dict], args: argparse.Namespace) 
             observation["canonical_client"],
         )
         assignment = GOVERNED_ASSIGNMENTS.get(identity)
+        if assignment is None and observation.get("result") == "fail":
+            normalized.append(_ungoverned_failure(observation))
+            continue
         if assignment is None:
             continue
         if observation["client_version"] != assignment.version:
-            observation["result"] = "fail"
-            observation["failure_reason"] = (
+            mismatch = (
                 f"Observed client version {observation['client_version']} does not match "
                 f"governed version {assignment.version}"
             )
+            prior = observation.get("failure_reason") if observation["result"] == "fail" else None
+            observation["failure_reason"] = f"{prior}; {mismatch}" if prior else mismatch
+            observation["result"] = "fail"
         observation["client_lane"] = assignment.lane
         observation["scenario_facets"] = list(assignment.facets)
         observation["contract_revision"] = assignment.contract_revision
@@ -1627,18 +1657,25 @@ def _cell_name(observation: dict) -> str:
 
 def _scope_disposition(observations: list[dict]) -> str:
     """States exactly which governed cells this run could and could not certify."""
-    passed = sum(observation["result"] == "pass" for observation in observations)
-    total = len(observations)
+    governed = [row for row in observations if _is_governed(row)]
+    ungoverned_failures = sorted(
+        _cell_name(row) for row in observations
+        if not _is_governed(row) and row["result"] == "fail"
+    )
+    passed = sum(observation["result"] == "pass" for observation in governed)
+    total = len(governed)
     third_party = sorted(
-        _cell_name(observation) for observation in observations
+        _cell_name(observation) for observation in governed
         if not observation.get("honua_in_loop")
     )
-    not_run = sum(observation.get("executed", True) is False for observation in observations)
-    if passed == total and total:
+    not_run = sum(observation.get("executed", True) is False for observation in governed)
+    if passed == total and total and not ungoverned_failures:
         return f"All {total} governed CNG observations met their declared budget profile."
     detail = f"{passed} of {total} governed CNG observations met their declared budget profile."
     if not_run:
         detail += f" {not_run} governed cell(s) did not execute in this run."
+    if ungoverned_failures:
+        detail += " Ungoverned validator failures: " + ", ".join(ungoverned_failures) + "."
     if third_party:
         detail += (
             " The "
@@ -1702,6 +1739,7 @@ def main() -> int:
     _collect(observations, validate_javascript, args.artifacts, args)
     observations = _append_unexecuted_cells(_normalize_observations(observations, args), args)
     observations = _attach_receipts(observations, args)
+    governed_observations = [row for row in observations if _is_governed(row)]
     fragment = {
         "schema": "honua.protocol-certification-fragment/v1",
         "producer": "honua-server-cng",
@@ -1724,11 +1762,11 @@ def main() -> int:
         # can never carry result=pass.
         "producer_attribution": {
             "honua_in_loop": sorted(
-                _cell_name(observation) for observation in observations
+                _cell_name(observation) for observation in governed_observations
                 if observation.get("honua_in_loop")
             ),
             "third_party_fixture": sorted(
-                _cell_name(observation) for observation in observations
+                _cell_name(observation) for observation in governed_observations
                 if not observation.get("honua_in_loop")
             ),
         },
@@ -1737,12 +1775,12 @@ def main() -> int:
         # one that never ran; this states both, and counts only passes as passes.
         "cell_receipt": {
             "governed_cells": len(GOVERNED_ASSIGNMENTS),
-            "executed": sum(observation.get("executed", False) for observation in observations),
-            "passed": sum(observation["result"] == "pass" for observation in observations),
+            "executed": sum(observation.get("executed", False) for observation in governed_observations),
+            "passed": sum(observation["result"] == "pass" for observation in governed_observations),
             "not_run": sorted(
                 "/".join((observation["surface"], observation["operation"],
                           observation["canonical_client"]))
-                for observation in observations if not observation.get("executed", False)
+                for observation in governed_observations if not observation.get("executed", False)
             ),
         },
         "observations": observations,
