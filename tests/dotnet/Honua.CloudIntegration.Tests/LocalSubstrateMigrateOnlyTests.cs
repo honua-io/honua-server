@@ -103,6 +103,7 @@ public sealed partial class LocalSubstrateMigrateOnlyTests : IClassFixture<Local
             full.ConfiguredRegistryAdoptionMigration!,
             full.ConfiguredFeatureStoreAdoptionMigration!,
             full.ConfiguredFeatureStoreMetadataAdoptionMigration!,
+            full.ConfiguredFeatureStoreGlobalIdSyncAdoptionMigration!,
         ];
         var newest = full.KnownMigrationNames!
             .Where(name => name.StartsWith("Honua.Server.Migrations.", StringComparison.Ordinal))

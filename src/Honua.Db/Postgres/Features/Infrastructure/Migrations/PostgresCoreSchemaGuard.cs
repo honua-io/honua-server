@@ -464,6 +464,17 @@ internal sealed partial class PostgresCoreSchemaGuard : IDatabaseSchemaGuard
                 []);
         }
 
+        if (_schemaName != PostgresSchemaConfiguration.DefaultMetadataSchema &&
+            _migrations.ConfiguredFeatureStoreGlobalIdSyncAdoptionMigration is { } globalIdSyncAdoption)
+        {
+            VerifyRequiredMigration(
+                state,
+                globalIdSyncAdoption,
+                ["metadata_v2_snapshots", ConfiguredFeatureStoreTable],
+                [],
+                []);
+        }
+
         if (state.RequiresRasterFloor)
         {
             VerifyRequiredRasterTablesMigration(state);

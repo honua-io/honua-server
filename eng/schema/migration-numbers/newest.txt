@@ -1,1 +1,1 @@
-src/Honua.Server/Migrations/309_FixImportStagingIndexNames.sql
+src/Honua.Server/Migrations/310_RebindGlobalIdSyncFeatureTable.sql
