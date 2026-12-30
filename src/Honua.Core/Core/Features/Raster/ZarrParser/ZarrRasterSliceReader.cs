@@ -182,10 +182,14 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
 
         var slicePlan = ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
         {
-            Metadata = metadata, Variable = variable,
+            Metadata = metadata,
+            Variable = variable,
             Bounds = new ZarrTileBounds(nativeReadBounds.XMin, nativeReadBounds.YMin, nativeReadBounds.XMax, nativeReadBounds.YMax),
-            Datetime = datetime, VerticalIndex = verticalIndex, MaxOutputBytes = MaxSubsetBytes,
-            TargetPixelWidth = ZarrTileRenderer.DefaultTileSize, TargetPixelHeight = ZarrTileRenderer.DefaultTileSize,
+            Datetime = datetime,
+            VerticalIndex = verticalIndex,
+            MaxOutputBytes = MaxSubsetBytes,
+            TargetPixelWidth = ZarrTileRenderer.DefaultTileSize,
+            TargetPixelHeight = ZarrTileRenderer.DefaultTileSize,
             CellMargin = ZarrTileSlicePlanner.CellMarginFor(request.Resampling),
         });
         if (slicePlan.Plan is not { } slice)

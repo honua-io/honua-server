@@ -8,6 +8,7 @@ using FluentAssertions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Raster.ZarrParser;
+using Honua.Core.Features.Rasters.Warp;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Formats;
 using Xunit;
@@ -228,7 +229,9 @@ public class ZarrTileSlicePlannerTests
         var bounds = new ZarrTileBounds(2, 2, 4, 4);
         var result = ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
         {
-            Metadata = metadata, Bounds = bounds, MaxOutputBytes = 1024 * 1024,
+            Metadata = metadata,
+            Bounds = bounds,
+            MaxOutputBytes = 1024 * 1024,
             CellMargin = ZarrTileSlicePlanner.CellMarginFor(RasterResampling.Bilinear),
         });
 
@@ -259,14 +262,20 @@ public class ZarrTileSlicePlannerTests
 
         var outside = ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
         {
-            Metadata = metadata, Bounds = new ZarrTileBounds(100, 100, 110, 110), MaxOutputBytes = 1024 * 1024, CellMargin = 2,
+            Metadata = metadata,
+            Bounds = new ZarrTileBounds(100, 100, 110, 110),
+            MaxOutputBytes = 1024 * 1024,
+            CellMargin = 2,
         });
         outside.Plan.Should().BeNull();
         outside.Error.Should().Contain("does not intersect");
 
         var act = () => ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
         {
-            Metadata = metadata, Bounds = new ZarrTileBounds(2, 2, 4, 4), MaxOutputBytes = 1024 * 1024, CellMargin = -1,
+            Metadata = metadata,
+            Bounds = new ZarrTileBounds(2, 2, 4, 4),
+            MaxOutputBytes = 1024 * 1024,
+            CellMargin = -1,
         });
         act.Should().Throw<ArgumentOutOfRangeException>();
     }
@@ -289,7 +298,9 @@ public class ZarrTileSlicePlannerTests
     {
         var cornerBilinear = ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
         {
-            Metadata = metadata, Bounds = new ZarrTileBounds(0, 0, 2, 2), MaxOutputBytes = 1024 * 1024,
+            Metadata = metadata,
+            Bounds = new ZarrTileBounds(0, 0, 2, 2),
+            MaxOutputBytes = 1024 * 1024,
             CellMargin = ZarrTileSlicePlanner.CellMarginFor(RasterResampling.Bilinear),
         });
         cornerBilinear.Error.Should().BeNull();
@@ -301,7 +312,9 @@ public class ZarrTileSlicePlannerTests
 
         var nearEdgeBicubic = ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
         {
-            Metadata = metadata, Bounds = new ZarrTileBounds(1, 1, 3, 3), MaxOutputBytes = 1024 * 1024,
+            Metadata = metadata,
+            Bounds = new ZarrTileBounds(1, 1, 3, 3),
+            MaxOutputBytes = 1024 * 1024,
             CellMargin = ZarrTileSlicePlanner.CellMarginFor(ResamplingAlgorithm.Bicubic),
         });
         nearEdgeBicubic.Error.Should().BeNull();
@@ -339,22 +352,30 @@ public class ZarrTileSlicePlannerTests
     {
         var planned = ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
         {
-            Metadata = source.Metadata, Bounds = bounds, MaxOutputBytes = 1024 * 1024, CellMargin = cellMargin,
+            Metadata = source.Metadata,
+            Bounds = bounds,
+            MaxOutputBytes = 1024 * 1024,
+            CellMargin = cellMargin,
         });
         planned.Plan.Should().NotBeNull(planned.Error);
 
         var subset = await new ZarrSubsetReader().ReadSubsetAsync(
             new ZarrSubsetReadParameters
             {
-                Reader = source.Reader, Bucket = "bucket", RootPath = source.Root,
-                Metadata = source.Metadata, Request = planned.Plan!.Plan.Request,
+                Reader = source.Reader,
+                Bucket = "bucket",
+                RootPath = source.Root,
+                Metadata = source.Metadata,
+                Request = planned.Plan!.Plan.Request,
             },
             CancellationToken.None);
 
         return ZarrTileBlockBuilder.BuildBlock(new ZarrTileRenderInput
         {
-            Result = subset, Slice = planned.Plan,
-            Spec = new RasterRenderSpec { Resampling = RasterResampling.Bilinear }, TileSize = 8,
+            Result = subset,
+            Slice = planned.Plan,
+            Spec = new RasterRenderSpec { Resampling = RasterResampling.Bilinear },
+            TileSize = 8,
         });
     }
 

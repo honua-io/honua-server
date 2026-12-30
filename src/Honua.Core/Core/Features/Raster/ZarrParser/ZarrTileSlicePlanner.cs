@@ -197,8 +197,13 @@ public static class ZarrTileSlicePlanner
 
         return (new GridWindow
         {
-            Array = array, XDim = xDim, YDim = yDim,
-            XStart = xStart, XStop = xStop, YStart = yStart, YStop = yStop,
+            Array = array,
+            XDim = xDim,
+            YDim = yDim,
+            XStart = xStart,
+            XStop = xStop,
+            YStart = yStart,
+            YStop = yStop,
             CellWidth = (extent.XMax - extent.XMin) / width,
             CellHeight = (extent.YMax - extent.YMin) / height,
         }, null);
