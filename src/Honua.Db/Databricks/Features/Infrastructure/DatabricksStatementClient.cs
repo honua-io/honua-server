@@ -14,7 +14,10 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Db.Databricks.Features.Infrastructure;
 
-internal sealed record DatabricksResultSet(IReadOnlyList<string> Columns, IReadOnlyList<JsonElement[]> Rows);
+internal sealed record DatabricksResultSet(
+    IReadOnlyList<string> Columns,
+    IReadOnlyList<JsonElement[]> Rows,
+    IReadOnlyList<string?>? ColumnTypes = null);
 
 internal readonly record struct DatabricksConnectionTarget(
     DataConnection? Connection,
@@ -100,9 +103,9 @@ internal sealed class DatabricksStatementClient
             response = await AwaitCompletionAsync(response, new CompletionWait(target, deadline), cancellationToken).ConfigureAwait(false);
             statementId = response.StatementId ?? statementId;
 
-            var columns = ResolveColumns(response);
+            var (columns, columnTypes) = ResolveSchema(response);
             var rows = await CollectRowsAsync(response, target, cancellationToken).ConfigureAwait(false);
-            return new DatabricksResultSet(columns, rows);
+            return new DatabricksResultSet(columns, rows, columnTypes);
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
         {
@@ -348,18 +351,24 @@ internal sealed class DatabricksStatementClient
         }
     }
 
-    private static List<string> ResolveColumns(DatabricksStatementResponse response)
+    private static (List<string> Columns, List<string?> ColumnTypes) ResolveSchema(DatabricksStatementResponse response)
     {
         var columns = response.Manifest?.Schema?.Columns;
         if (columns is not { Length: > 0 })
         {
-            return [];
+            return ([], []);
         }
 
-        return columns
-            .OrderBy(static c => c.Position)
-            .Select(static c => c.Name)
-            .ToList();
+        var ordered = columns.OrderBy(static c => c.Position).ToArray();
+        var names = new List<string>(ordered.Length);
+        var types = new List<string?>(ordered.Length);
+        foreach (var column in ordered)
+        {
+            names.Add(column.Name);
+            types.Add(column.TypeName);
+        }
+
+        return (names, types);
     }
 
     private static void ApplyAuthorization(HttpRequestMessage message, ExecutionTarget target)
