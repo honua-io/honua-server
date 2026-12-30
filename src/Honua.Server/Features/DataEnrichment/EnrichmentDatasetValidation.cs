@@ -176,6 +176,12 @@ internal static partial class EnrichmentDatasetValidation
 
     private static void AppendAsciiSafeRune(StringBuilder builder, Rune rune)
     {
+        if (rune.Value == '%')
+        {
+            builder.Append("%25");
+            return;
+        }
+
         if (rune.IsAscii)
         {
             builder.Append((char)rune.Value);

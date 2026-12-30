@@ -434,7 +434,7 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
 
             var unicodeHeader = await EnrichAndReadAttributionHeaderAsync(unicodeDatasetId);
             AssertPrintableAsciiHeader(unicodeHeader);
-            unicodeHeader.Should().Contain("2026 Honua");
+            Uri.UnescapeDataString(unicodeHeader).Should().Be("© 2026 Honua — Natural Earth");
 
             using var legacyBody = BuildDatasetRegistrationBody(legacyDatasetId, "Clean Attribution");
             using var legacyCreated = await admin.PostAsync("/api/enrich/datasets", legacyBody);

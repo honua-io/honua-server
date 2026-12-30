@@ -152,6 +152,11 @@ public sealed class EnrichmentDatasetValidationTests
         var unicode = EnrichmentDatasetValidation.FormatAttributionHeaderValue("© 2026 Honua — Natural Earth");
         unicode.Should().Be("%C2%A9 2026 Honua %E2%80%94 Natural Earth");
         unicode!.All(static c => c is >= ' ' and <= '~').Should().BeTrue();
+        Uri.UnescapeDataString(unicode).Should().Be("© 2026 Honua — Natural Earth");
+
+        var literalPercent = EnrichmentDatasetValidation.FormatAttributionHeaderValue("100% open — %C2%A9");
+        literalPercent.Should().Be("100%25 open %E2%80%94 %25C2%25A9");
+        Uri.UnescapeDataString(literalPercent!).Should().Be("100% open — %C2%A9");
 
         var legacy = EnrichmentDatasetValidation.FormatAttributionHeaderValue("Legacy\r\nInjected ©");
         legacy.Should().Be("Legacy Injected %C2%A9");
