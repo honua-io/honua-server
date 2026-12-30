@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using System.Data.Common;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.ObjectStorage;
 using Honua.Core.Features.Security;
@@ -17,6 +18,7 @@ internal sealed class DuckDBManagedSource(
     IImportObjectStoreReader? reader = null) : IDisposable
 {
     private const long MaxObjectBytes = 128L * 1024 * 1024;
+    private static readonly TimeSpan StagingSlotWaitTimeout = TimeSpan.FromSeconds(2);
     private static readonly SemaphoreSlim StagingSlots = new(8, 8);
     private readonly Dictionary<(Guid ConnectionId, string Key), Task<string>> _staged = [];
     private readonly object _gate = new();
@@ -89,9 +91,9 @@ internal sealed class DuckDBManagedSource(
             throw new InvalidOperationException("Managed DuckDB object storage is unavailable.");
         }
 
-        if (!StagingSlots.Wait(0, cancellationToken))
+        if (!await StagingSlots.WaitAsync(StagingSlotWaitTimeout, cancellationToken).ConfigureAwait(false))
         {
-            throw new InvalidOperationException("DuckDB managed object staging is at capacity.");
+            throw new ServiceUnavailableException("DuckDB managed object staging is at capacity.", retryAfterSeconds: 1);
         }
 
         string? path = null;
