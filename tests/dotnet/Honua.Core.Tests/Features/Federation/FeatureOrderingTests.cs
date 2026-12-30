@@ -146,6 +146,8 @@ public sealed class FeatureOrderingTests
         Assert.Equal([2L, 1L, 3L], orderedDecimals.Select(f => f.Id));
 
         Assert.True(FederationLocalRefinement.CompareValues(9007199254740992.0, 9007199254740993L, NullOrdering.Default, true) < 0);
+        Assert.Equal(0, FederationLocalRefinement.CompareValues(-0.0, 0m, NullOrdering.Default, true));
+        Assert.Equal(0, FederationLocalRefinement.CompareValues(0m, -0.0, NullOrdering.Default, true));
         Assert.True(FederationLocalRefinement.CompareValues(double.NaN, 1L, NullOrdering.Default, true) < 0);
         Assert.True(FederationLocalRefinement.CompareValues(1L, double.NaN, NullOrdering.Default, true) > 0);
     }
@@ -158,7 +160,6 @@ public sealed class FeatureOrderingTests
     [InlineData(-1.0, "1", -1)]
     [InlineData(1.0, "-1", 1)]
     [InlineData(0.0, "0", 0)]
-    [InlineData(-0.0, "0", 0)]
     [InlineData(0.0, "1", -1)]
     [InlineData(0.0, "-1", 1)]
     [InlineData(double.NegativeInfinity, "-79228162514264337593543950335", -1)]
