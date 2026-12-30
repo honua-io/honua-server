@@ -1279,6 +1279,11 @@ internal sealed partial class WorkflowPackageService(
             throw new ArgumentException("Workflow package graph is required.", nameof(request));
         }
 
+        if (WorkflowPackageRequestLimits.FindMalformedGraphEntry(request.Graph) is { } malformed)
+        {
+            throw new ArgumentException(malformed);
+        }
+
         if (WorkflowPackageRequestLimits.FindExceededLimit(request) is { } exceeded)
         {
             throw new ArgumentException(exceeded);
