@@ -8,7 +8,6 @@ using System.Text.Json;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
-using Honua.Core.Features.Shared.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -490,7 +489,9 @@ internal sealed class ImageServerFindHandler
     }
 
     private static int? NormalizeSrid(int? srid)
-        => srid.HasValue ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(srid.Value) : null;
+        => srid.HasValue
+            ? Honua.Core.Features.Shared.Models.SpatialReferenceExtensions.NormalizeWebMercatorSrid(srid.Value)
+            : null;
 
     private static bool TryGetJsonDouble(JsonElement element, string propertyName, out double value)
     {

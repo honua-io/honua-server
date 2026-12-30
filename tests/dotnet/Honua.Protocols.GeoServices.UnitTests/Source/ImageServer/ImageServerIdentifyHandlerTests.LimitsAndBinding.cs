@@ -104,7 +104,7 @@ public partial class ImageServerIdentifyHandlerTests
 
         var created = RequestDelegateFactory.Create(
             method,
-            _ => null,
+            targetFactory: null,
             new RequestDelegateFactoryOptions { ServiceProvider = context.RequestServices });
         await created.RequestDelegate(context);
 
