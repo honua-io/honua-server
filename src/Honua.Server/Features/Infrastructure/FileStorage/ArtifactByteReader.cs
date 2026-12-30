@@ -302,13 +302,6 @@ internal sealed class ArtifactByteReader
         => ExceedsDirectResponseBudget(totalSize)
             ? ArtifactRangeResult.TooLarge(totalSize)
             : ArtifactRangeResult.Full(totalSize);
-
-    internal static bool TryParseSingleByteRange(string headerValue, long totalSize, out long start, out long end)
-    {
-        var requested = RequestedByteRange.Parse(headerValue, totalSize);
-        (start, end) = (requested.Start, requested.End);
-        return requested.Outcome is ByteRangeOutcome.Satisfiable;
-    }
 }
 
 internal sealed record ArtifactRangeResult

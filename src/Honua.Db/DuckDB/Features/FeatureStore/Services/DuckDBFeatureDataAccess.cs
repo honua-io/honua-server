@@ -10,6 +10,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -572,7 +573,8 @@ internal sealed class DuckDBFeatureDataAccess : IFeatureDataAccess
     }
 
     internal static bool ShouldWrapQueryException(Exception ex)
-        => ex is DbException or IOException or TimeoutException or InvalidOperationException;
+        => ex is not ServiceUnavailableException
+            && ex is (DbException or IOException or TimeoutException or InvalidOperationException);
 
     internal static Exception CreateSafeQueryException(int layerId, string operationType, Exception ex)
     {

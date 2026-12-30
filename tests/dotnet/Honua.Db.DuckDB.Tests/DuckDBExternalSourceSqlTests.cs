@@ -397,7 +397,7 @@ public sealed class DuckDBExternalSourceSqlTests
     }
 
     [Fact]
-    public async Task ManagedSource_NinthConcurrentStage_ThrowsServiceUnavailableWhenSlotsStayHeld()
+    public async Task ExecuteCountQueryAsync_WhenStagingSlotsStayHeld_ThrowsServiceUnavailable()
     {
         using var bootstrap = new DuckDBSpatialBootstrap(null, NullLogger<DuckDBSpatialBootstrap>.Instance);
         var (mapping, gate, sources) = await CreateContendedStagingPoolAsync(bootstrap);
@@ -406,8 +406,13 @@ public sealed class DuckDBExternalSourceSqlTests
             var blockers = sources[..8].Select(source => OpenManagedConnectionAsync(source, mapping)).ToArray();
             await gate.AllHoldersEntered.WaitAsync(TimeSpan.FromSeconds(10));
 
-            var ex = await Assert.ThrowsAsync<ServiceUnavailableException>(
-                () => OpenManagedConnectionAsync(sources[8], mapping));
+            var dataAccess = new DuckDBFeatureDataAccess(
+                sources[8].CreateConnectionProvider(mapping),
+                new DuckDBLayerRegistry([mapping]),
+                null,
+                NullLogger<DuckDBFeatureDataAccess>.Instance);
+            var ex = await Assert.ThrowsAsync<ServiceUnavailableException>(() => dataAccess.ExecuteCountQueryAsync(
+                new ParameterizedQuery("SELECT 1", []), new FeatureQuery(), mapping.LayerId, CancellationToken.None));
             Assert.True(ex.RetryAfterSeconds > 0);
 
             gate.Release();
