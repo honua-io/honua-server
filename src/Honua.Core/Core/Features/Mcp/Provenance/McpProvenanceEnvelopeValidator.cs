@@ -263,28 +263,32 @@ public static partial class McpProvenanceEnvelopeValidator
 
         for (var i = 0; i < gp.Artifacts.Count; i++)
         {
-            var artifact = gp.Artifacts[i];
-            if (artifact is null)
-            {
-                errors.Add($"geoprocessing.artifacts[{i}] must be an object.");
-                continue;
-            }
+            ValidateArtifact(gp.Artifacts[i], $"geoprocessing.artifacts[{i}]", errors);
+        }
+    }
 
-            ValidateStringBounds(artifact.ArtifactId, new StringBounds(1, 200, $"geoprocessing.artifacts[{i}].artifact_id"), errors);
-            if (artifact.Sha256 is not null && !Sha256DigestRegex().IsMatch(artifact.Sha256))
-            {
-                errors.Add($"geoprocessing.artifacts[{i}].sha256 must be a lowercase sha256 digest.");
-            }
+    private static void ValidateArtifact(McpGeoprocessingArtifactDigest? artifact, string path, List<string> errors)
+    {
+        if (artifact is null)
+        {
+            errors.Add($"{path} must be an object.");
+            return;
+        }
 
-            if (artifact.ReferenceSha256 is not null && !Sha256DigestRegex().IsMatch(artifact.ReferenceSha256))
-            {
-                errors.Add($"geoprocessing.artifacts[{i}].reference_sha256 must be a lowercase sha256 digest.");
-            }
+        ValidateStringBounds(artifact.ArtifactId, new StringBounds(1, 200, $"{path}.artifact_id"), errors);
+        if (artifact.Sha256 is not null && !Sha256DigestRegex().IsMatch(artifact.Sha256))
+        {
+            errors.Add($"{path}.sha256 must be a lowercase sha256 digest.");
+        }
 
-            if (artifact.Bytes is < 0)
-            {
-                errors.Add($"geoprocessing.artifacts[{i}].bytes must be a non-negative integer.");
-            }
+        if (artifact.ReferenceSha256 is not null && !Sha256DigestRegex().IsMatch(artifact.ReferenceSha256))
+        {
+            errors.Add($"{path}.reference_sha256 must be a lowercase sha256 digest.");
+        }
+
+        if (artifact.Bytes is < 0)
+        {
+            errors.Add($"{path}.bytes must be a non-negative integer.");
         }
     }
 

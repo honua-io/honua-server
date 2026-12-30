@@ -195,11 +195,17 @@ def _check_query_canonical(query: Any, idx: int) -> None:
             raise ValueError(f"executed_requests[{idx}].query_canonical must not contain credentials ({decoded})")
 
 
-def _check_query_digest(req: dict[str, Any], idx: int) -> None:
-    digest = req["query_canonical_sha256"]
-    if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
-        raise ValueError(f"executed_requests[{idx}].query_canonical_sha256 must be a lowercase sha256 digest")
-    if "query_canonical" in req:
+def _check_digest(value: Any, label: str) -> None:
+    if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
+        raise ValueError(f"{label} must be a lowercase sha256 digest")
+
+
+def _check_request_digests(req: dict[str, Any], idx: int) -> None:
+    _check_digest(req.get("response_sha256"), f"executed_requests[{idx}].response_sha256")
+    for field in ("body_sha256", "query_canonical_sha256"):
+        if field in req:
+            _check_digest(req[field], f"executed_requests[{idx}].{field}")
+    if "query_canonical" in req and "query_canonical_sha256" in req:
         raise ValueError(f"executed_requests[{idx}] must not carry both query_canonical and query_canonical_sha256")
 
 
@@ -219,12 +225,7 @@ def _validate_requests(requests: Any) -> None:
             raise ValueError(f"executed_requests[{idx}].path must be a sanitized absolute path without query/fragment")
         if "query_canonical" in req:
             _check_query_canonical(req["query_canonical"], idx)
-        if "query_canonical_sha256" in req:
-            _check_query_digest(req, idx)
-        if not isinstance(req.get("response_sha256"), str) or not SHA256_RE.fullmatch(req["response_sha256"]):
-            raise ValueError(f"executed_requests[{idx}].response_sha256 must be a lowercase sha256 digest")
-        if "body_sha256" in req and (not isinstance(req["body_sha256"], str) or not SHA256_RE.fullmatch(req["body_sha256"])):
-            raise ValueError(f"executed_requests[{idx}].body_sha256 must be a lowercase sha256 digest")
+        _check_request_digests(req, idx)
         if "partial_response" in req and not isinstance(req["partial_response"], bool):
             raise ValueError(f"executed_requests[{idx}].partial_response must be a boolean")
 
@@ -246,8 +247,8 @@ def _validate_geoprocessing(gp: Any) -> None:
             raise ValueError(f"geoprocessing.artifacts[{idx}] is invalid")
         _check_str_bounds(art.get("artifact_id"), (1, 200), f"geoprocessing.artifacts[{idx}].artifact_id")
         for field in ("sha256", "reference_sha256"):
-            if field in art and (not isinstance(art[field], str) or not SHA256_RE.fullmatch(art[field])):
-                raise ValueError(f"geoprocessing.artifacts[{idx}].{field} must be a lowercase sha256 digest")
+            if field in art:
+                _check_digest(art[field], f"geoprocessing.artifacts[{idx}].{field}")
         if "bytes" in art and (not isinstance(art["bytes"], int) or isinstance(art["bytes"], bool) or art["bytes"] < 0):
             raise ValueError(f"geoprocessing.artifacts[{idx}].bytes must be a non-negative integer")
 
