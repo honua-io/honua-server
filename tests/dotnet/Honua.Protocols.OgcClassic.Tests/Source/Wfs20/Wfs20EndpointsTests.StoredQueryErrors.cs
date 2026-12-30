@@ -206,7 +206,7 @@ public sealed partial class Wfs20EndpointsTests
 
     [IntegrationTest]
     [Operation(Operations.ErrorHandling)]
-    [Endpoint("GET /wfs")]
+    [Endpoint("POST /wfs")]
     [InterfaceOperation(TestProtocols.Wfs20, "DescribeFeatureType")]
     public async Task Wfs_DescribeFeatureType_TransientDatabaseFailure_ReturnsServiceUnavailable()
     {
@@ -218,8 +218,12 @@ public sealed partial class Wfs20EndpointsTests
         await fixture.InitializeAsync();
         metadataProvider.FailNextCalls = true;
 
-        var response = await fixture.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0");
+        const string describeBody = """
+            <wfs:DescribeFeatureType service="WFS" version="2.0.0"
+                xmlns:wfs="http://www.opengis.net/wfs/2.0" />
+            """;
+        using var describeContent = new StringContent(describeBody, Encoding.UTF8, "application/xml");
+        var response = await fixture.Client.PostAsync("/wfs", describeContent);
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, await response.Content.ReadAsStringAsync());
     }
