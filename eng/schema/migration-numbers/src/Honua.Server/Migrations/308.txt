@@ -1,1 +1,1 @@
-src/Honua.Server/Migrations/308_CreateMcpProvenanceReceipts.sql
+src/Honua.Server/Migrations/308_EnsureHonuaRbacRoleTombstones.sql

@@ -678,6 +678,10 @@ internal static partial class Wfs20DispatcherEndpoint
                 Wfs20Utilities.ParameterNames.Srs);
             var sortBy = parameters.Get(Wfs20Utilities.ParameterNames.SortBy);
             var resultType = parameters.Get(Wfs20Utilities.ParameterNames.ResultType);
+            if (!string.IsNullOrWhiteSpace(parameters.Get(Wfs20Utilities.ParameterNames.StoredQueryId)))
+            {
+                return await DispatchStoredQueryGetPropertyValueAsync(context, (parameters, handler), cancellationToken);
+            }
 
             // Handle the request
             return await handler.HandleGetPropertyValueAsync(
@@ -695,6 +699,31 @@ internal static partial class Wfs20DispatcherEndpoint
             Wfs20DispatcherLog.GetPropertyValueRequestFailed(logger, ex);
             return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process GetPropertyValue request");
         }
+    }
+
+    private static Task<IResult> DispatchStoredQueryGetPropertyValueAsync(
+        HttpContext context,
+        (WfsRequestParameters Parameters, Wfs20Handler Handler) dispatch,
+        CancellationToken cancellationToken)
+    {
+        var parameters = dispatch.Parameters;
+        var request = new StoredQueryGetPropertyValueRequest
+        {
+            StoredQueryId = parameters.Get(Wfs20Utilities.ParameterNames.StoredQueryId)!,
+            FeatureId = GetStoredQueryParameter(context, parameters, Wfs20Utilities.ParameterNames.Id, "id"),
+            TypeNames = GetStoredQueryParameter(context, parameters, Wfs20Utilities.ParameterNames.TypeNames, Wfs20Utilities.ParameterNames.TypeName),
+            ValueReference = parameters.Get(Wfs20Utilities.ParameterNames.ValueReference, Wfs20Utilities.ParameterNames.PropertyName),
+            ValueReferenceSpecified = parameters.Contains(Wfs20Utilities.ParameterNames.ValueReference, Wfs20Utilities.ParameterNames.PropertyName),
+            OutputFormat = parameters.Get(Wfs20Utilities.ParameterNames.OutputFormat),
+            Count = parameters.Get(Wfs20Utilities.ParameterNames.Count, Wfs20Utilities.ParameterNames.MaxFeatures),
+            StartIndex = parameters.Get(Wfs20Utilities.ParameterNames.StartIndex),
+            Bbox = parameters.Get(Wfs20Utilities.ParameterNames.BBox),
+            ResourceId = parameters.Get(Wfs20Utilities.ParameterNames.ResourceId, Wfs20Utilities.ParameterNames.FeatureId),
+            SrsName = parameters.Get(Wfs20Utilities.ParameterNames.SrsName, Wfs20Utilities.ParameterNames.Srs),
+            SortBy = parameters.Get(Wfs20Utilities.ParameterNames.SortBy),
+            ResultType = parameters.Get(Wfs20Utilities.ParameterNames.ResultType)
+        };
+        return dispatch.Handler.HandleStoredQueryGetPropertyValueAsync(context, request, cancellationToken);
     }
 
     private static async Task<IResult> HandleTransaction(

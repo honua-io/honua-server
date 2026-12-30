@@ -54,7 +54,7 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
         "Honua.Server.Migrations.230_CreateAuthenticationFailureWindows.sql",
         "Honua.Server.Migrations.245_CreateEmbedAnalyticsEvents.sql",
         "Honua.Server.Migrations.272_CreateRateLimitCounters.sql",
-        "Honua.Server.Migrations.308_CreateMcpProvenanceReceipts.sql"
+        "Honua.Server.Migrations.309_CreateMcpProvenanceReceipts.sql"
     ];
 
     // These tables stay in the honua schema in production; the test installs them in its own schema.
