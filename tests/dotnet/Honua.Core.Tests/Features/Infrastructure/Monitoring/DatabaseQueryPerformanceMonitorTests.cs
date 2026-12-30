@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using Honua.Core.Features.Infrastructure.Monitoring;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -91,6 +92,36 @@ public sealed class DatabaseQueryPerformanceMonitorTests
 
         Assert.Equal("SELECT name FROM layers", Assert.Single(monitor.GetRecentSlowQueries()).QueryText);
     }
+
+    [Fact]
+    public void Critical_slow_command_logs_once_with_layer_and_table()
+    {
+        var logger = new RecordingLogger<DatabaseQueryPerformanceMonitor>();
+        var options = new QueryPerformanceMonitoringOptions
+        {
+            SlowQueryThresholdMs = 0,
+            CriticalSlowQueryThresholdMs = 0,
+        };
+        options.ActivitySourceNames.Clear();
+        options.ActivitySourceNames.Add(_sourceName);
+        using var monitor = new DatabaseQueryPerformanceMonitor(logger, Options.Create(options));
+        using var source = new ActivitySource(_sourceName);
+
+        RunCommand(source, ("db.query.text", "SELECT * FROM \"honua_data\".\"parcels\" WHERE id = $1"), ("honua.layer.id", "42"));
+
+        var entry = Assert.Single(logger.Messages);
+        Assert.Contains("Layer=42", entry, StringComparison.Ordinal);
+        Assert.Contains("Table=honua_data.parcels", entry, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("SELECT id FROM parcels WHERE id = 1", "parcels")]
+    [InlineData("SELECT * FROM \"honua_data\".\"roads\"", "honua_data.roads")]
+    [InlineData("UPDATE public.nodes SET name = $1", "public.nodes")]
+    [InlineData("SELECT 1", null)]
+    [InlineData("SELECT * FROM (SELECT 1) sub", null)]
+    public void ExtractTableName_parses_sql_targets(string sql, string? expected)
+        => Assert.Equal(expected, DatabaseCommandActivity.ExtractTableName(sql));
 
     [Fact]
     public void A_disposed_monitor_stops_listening()

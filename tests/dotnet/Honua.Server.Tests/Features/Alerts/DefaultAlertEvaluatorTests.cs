@@ -719,6 +719,37 @@ public sealed partial class DefaultAlertEvaluatorTests
         again.Events.Should().BeEmpty();
     }
 
+    [UnitTest]
+    public async Task EvaluateAsync_DwellRuleWithInactiveZone_DoesNotEmitEvent()
+    {
+        var evaluator = new DefaultAlertEvaluator();
+        var evaluatedAt = DateTimeOffset.UtcNow;
+        var rule = CreateRule(AlertTriggerType.Dwell, conditionsJson: """{"dwellSeconds":60}""", cooldownSeconds: 0);
+        var inactiveZone = CreateZone() with { IsActive = false };
+        var state = new AlertStateSnapshot
+        {
+            RuleId = rule.RuleId,
+            LayerId = rule.LayerId,
+            ObjectId = 100,
+            Inside = true,
+            EnteredAt = evaluatedAt.AddMinutes(-10),
+            LastGeneration = 1
+        };
+
+        var result = await evaluator.EvaluateAsync(
+            CreateChange(rule, 100, evaluatedAt, generation: 1),
+            CreateFeature(100),
+            rule,
+            inactiveZone,
+            state,
+            evaluatedAt);
+
+        result.Events.Should().BeEmpty("an inactive zone must not emit dwell alerts");
+        result.UpdatedState.Should().NotBeNull();
+        result.UpdatedState!.Inside.Should().BeTrue();
+        result.UpdatedState.EnteredAt.Should().Be(state.EnteredAt);
+    }
+
     private sealed class ScriptedTimeProvider : TimeProvider
     {
         public DateTimeOffset Wall { get; set; } = new(2026, 3, 8, 10, 30, 0, TimeSpan.Zero);

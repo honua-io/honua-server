@@ -18232,7 +18232,7 @@
           "Field Workflows"
         ],
         "summary": "Decide Field Submission",
-        "description": "Records an approve / reject / request-changes decision on a submitted record. `status` must be `approved`, `rejected`, or `changes_requested`. An optional `If-Match` header carrying the review state's ETag enables optimistic concurrency; a concurrent modification returns `409 Conflict`. The response echoes the new state and sets the `ETag` header. The transition is audited as `field.review.decision.<status>`.",
+        "description": "Records an approve / reject / request-changes decision on a submitted record. `status` must be `approved`, `rejected`, or `changes_requested`. The first decision needs no `If-Match` header. To change a recorded decision, send the review state's current ETag in `If-Match`; a missing or stale value returns `409 Conflict`. The response echoes the new state and sets the `ETag` header. The transition is audited as `field.review.decision.<status>`.",
         "operationId": "decideFieldWorkflowSubmission",
         "parameters": [
           {
@@ -18249,7 +18249,7 @@
             "name": "If-Match",
             "in": "header",
             "required": false,
-            "description": "Expected review-state ETag for optimistic concurrency.",
+            "description": "Current review-state ETag. Optional for the first decision; required to change a recorded one.",
             "schema": {
               "type": "string"
             }

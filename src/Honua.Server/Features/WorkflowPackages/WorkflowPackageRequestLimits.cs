@@ -36,10 +36,25 @@ internal static class WorkflowPackageRequestLimits
             ("name", request.Name.Trim().Length, MaxNameLength),
             ("namespace", request.Namespace?.Trim().Length ?? 0, MaxNameLength),
             ("description", request.Description?.Trim().Length ?? 0, MaxDescriptionLength),
-            ("graph.nodes", graph.Nodes?.Count ?? 0, MaxNodes),
+            ("graph.nodes", graph.Nodes.Count, MaxNodes),
             ("graph.edges", graph.Edges.Count, MaxEdges),
             ("metadata", request.Metadata?.Count ?? 0, MaxMetadataEntries),
             ("graph.editorMetadata", graph.EditorMetadata.Count, MaxMetadataEntries));
+    }
+
+    internal static string? FindMalformedGraphEntry(WorkflowGraph graph)
+    {
+        if (graph.Nodes.Any(static node => node is null))
+        {
+            return "graph.nodes must not contain null entries.";
+        }
+
+        if (graph.Edges.Any(static edge => edge is null))
+        {
+            return "graph.edges must not contain null entries.";
+        }
+
+        return null;
     }
 
     private static string? FirstOver(params ReadOnlySpan<(string Field, int Actual, int Limit)> checks)
