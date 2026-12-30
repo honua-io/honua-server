@@ -418,19 +418,19 @@ internal sealed class ImageServerFindHandler
         foreach (var item in items)
         {
             var itemSrid = NormalizeSrid(item.FootprintSrid);
-            if (targetSrid.HasValue != itemSrid.HasValue)
+            if (targetSrid.HasValue && !itemSrid.HasValue)
             {
                 distances[item.ObjectId] = double.MaxValue;
                 continue;
             }
 
-            if (targetSrid.HasValue && itemSrid.HasValue && targetSrid.Value != itemSrid.Value)
+            if (targetSrid.HasValue && targetSrid != itemSrid)
             {
-                AddPendingItem(pendingBySrid, itemSrid.Value, item);
+                AddPendingItem(pendingBySrid, itemSrid!.Value, item);
                 continue;
             }
 
-            distances[item.ObjectId] = DistanceToTarget((item.CenterX, item.CenterY), target.Point, targetSrid);
+            distances[item.ObjectId] = DistanceToTarget((item.CenterX, item.CenterY), target.Point, itemSrid);
         }
 
         foreach (var (sourceSrid, group) in pendingBySrid)

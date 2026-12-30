@@ -23,8 +23,6 @@ namespace Honua.Protocols.GeoServices.ImageServer.Handlers;
 
 internal sealed class ImageServerIdentifyHandler
 {
-    private const int DefaultMaxGeometryInputLength = 5_242_880;
-    private const int MaxGeometryInputLengthUpperBound = 10_000_000;
     private const string PointGeometryType = "esriGeometryPoint";
     private const string EnvelopeGeometryType = "esriGeometryEnvelope";
     private const string PolygonGeometryType = "esriGeometryPolygon";
@@ -487,17 +485,13 @@ internal sealed class ImageServerIdentifyHandler
            geometryType.Equals(EnvelopeGeometryType, StringComparison.OrdinalIgnoreCase) ||
            geometryType.Equals(PolygonGeometryType, StringComparison.OrdinalIgnoreCase);
 
-    private static int ResolveMaxGeometryInputLength(HttpContext context)
-    {
-        var configured = context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value.Geometry.MaxGeometrySize;
-        return configured is > 0
-            ? (int)Math.Clamp(configured.Value, 1, MaxGeometryInputLengthUpperBound)
-            : DefaultMaxGeometryInputLength;
-    }
+    private static long ResolveMaxGeometryInputLength(HttpContext context)
+        => (context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value ?? new LimitsOptions())
+            .Geometry.MaxGeometrySize;
 
     private static (double? x, double? y, int? srid, string? error) ParseGeometry(
         IdentifyRequest request,
-        int maxGeometryInputLength)
+        long maxGeometryInputLength)
     {
         if (string.IsNullOrWhiteSpace(request.Geometry))
         {

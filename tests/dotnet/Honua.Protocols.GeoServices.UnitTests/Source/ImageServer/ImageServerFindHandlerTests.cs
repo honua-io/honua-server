@@ -266,6 +266,40 @@ public sealed class ImageServerFindHandlerTests
         exceeded.GetBoolean().Should().BeTrue();
     }
 
+    [UnitTheory]
+    [Operation(Operations.Query)]
+    [InlineData(3857, 2)]
+    [InlineData(4326, 3)]
+    public async Task FindAsync_TargetWithoutSpatialReference_RanksInEachImagesOwnReference(
+        int footprintSrid, long nearestObjectId)
+    {
+        var reader = Substitute.For<IImageServerCatalogReader>();
+        reader.ReadAsync(1, Arg.Any<ImageServerCatalogQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ImageServerCatalogPage
+            {
+                Items =
+                [
+                    CreateItem((1, 0, 80, footprintSrid)),
+                    CreateItem((2, 0, 61, footprintSrid)),
+                    CreateItem((3, 1.2, 60, footprintSrid)),
+                ],
+                TotalCount = 3,
+                ExceededTransferLimit = false,
+                AggregateExtent = null,
+            });
+        var handler = new ImageServerFindHandler(_graphProvider, reader, NullLogger<ImageServerFindHandler>.Instance);
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["toGeometry"] = """{"x":0,"y":60}""",
+            ["maxCount"] = "1",
+        };
+
+        var result = await handler.FindAsync(CreateContext(), 1, values, CancellationToken.None);
+
+        var json = result.Should().BeOfType<JsonHttpResult<ImageServerFindResponse>>().Which;
+        json.Value!.Images.Should().ContainSingle().Which.Id.Should().Be(nearestObjectId);
+    }
+
     private static DefaultHttpContext CreateContext(ICoordinateTransformService? transform = null)
     {
         var masks = Substitute.For<IFieldMaskSource>();

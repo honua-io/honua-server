@@ -12,6 +12,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Protocols.GeoServices;
 using Honua.Protocols.GeoServices.ImageServer;
 using Honua.Protocols.GeoServices.ImageServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Services;
@@ -81,6 +82,18 @@ public partial class ImageServerIdentifyHandlerTests
         var error = doc.RootElement.GetProperty("error");
         error.GetProperty("code").GetInt32().Should().Be(StatusCodes.Status400BadRequest);
         error.GetProperty("details")[0].GetString().Should().Contain("maximum").And.NotBe("Invalid geometry coordinates");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Identify)]
+    public void IdentifyGeometryMetadata_PointLiteralAndVertexBudget_AcceptsLiteralAndBoundsVertices()
+    {
+        var metadata = GeoServicesIdentifyGeometryMetadata.Instance;
+
+        metadata.Validate("{x: 10, y: 20}", maxVertices: 1).Should().BeNull();
+        metadata.Validate("10,20", maxVertices: 1).Should().BeNull();
+        metadata.Validate(BuildPolygonRingJson((10d, 20d), radius: 1d, vertexCount: 60), maxVertices: 60)
+            .Should().Contain("MaxVerticesPerGeometry");
     }
 
     [UnitTheory]

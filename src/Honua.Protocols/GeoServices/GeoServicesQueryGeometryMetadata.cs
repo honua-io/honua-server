@@ -7,7 +7,7 @@ using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices;
 
-internal sealed class GeoServicesQueryGeometryMetadata : GeometryParameterMetadata
+internal class GeoServicesQueryGeometryMetadata : GeometryParameterMetadata
 {
     internal static GeoServicesQueryGeometryMetadata Instance { get; } = new();
 
