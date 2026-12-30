@@ -124,7 +124,7 @@ public sealed partial class MigrationManifestTranslatorTests
 
     private static MigrationSourceInventoryArtifact CreateMixedPreservedIdentityInventory()
         => CreateGeoServicesInventory(
-            serviceUrl: "https://example.com/arcgis/rest/services/Mixed/FeatureServer",
+            serviceUrl: "https://example.com/geoservices/rest/services/Mixed/FeatureServer",
             containers:
             [
                 new MigrationInventoryContainer

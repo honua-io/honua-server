@@ -19,7 +19,7 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class GeoservicesRendererAndLabelAccountingTests
 {
-    private const string ServiceUrl = "https://example.com/arcgis/rest/services/Styling/FeatureServer";
+    private const string ServiceUrl = "https://example.com/geoservices/rest/services/Styling/FeatureServer";
     private const string FirstLayerId = "resource:Styling:layer:0";
     private const string SecondLayerId = "resource:Styling:layer:1";
 
@@ -123,7 +123,7 @@ public sealed class GeoservicesRendererAndLabelAccountingTests
         var layerEntries = string.Join(",", layers.Select((layer, id) => $$"""{"id":{{id}},"name":"{{layer.Name}}"}"""));
         var responses = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["/arcgis/rest/services/Styling/FeatureServer?f=json"] = $$"""
+            ["/geoservices/rest/services/Styling/FeatureServer?f=json"] = $$"""
                 {"currentVersion":11.2,"serviceDescription":"Styling","capabilities":"Query","layers":[{{layerEntries}}]}
                 """
         };
@@ -131,12 +131,12 @@ public sealed class GeoservicesRendererAndLabelAccountingTests
         for (var id = 0; id < layers.Length; id++)
         {
             var (name, drawingInfoJson) = layers[id];
-            responses[$"/arcgis/rest/services/Styling/FeatureServer/{id}?f=json"] = $$"""
+            responses[$"/geoservices/rest/services/Styling/FeatureServer/{id}?f=json"] = $$"""
                 {"id":{{id}},"name":"{{name}}","geometryType":"esriGeometryPolygon","capabilities":"Query",
                  "spatialReference":{"wkid":3857},"drawingInfo":{{drawingInfoJson}},
                  "fields":[{"name":"OBJECTID","type":"esriFieldTypeOID"},{"name":"NAME","type":"esriFieldTypeString"}]}
                 """;
-            responses[$"/arcgis/rest/services/Styling/FeatureServer/{id}/query?where=1%3D1&returnCountOnly=true&f=json"] =
+            responses[$"/geoservices/rest/services/Styling/FeatureServer/{id}/query?where=1%3D1&returnCountOnly=true&f=json"] =
                 """{"count":10}""";
         }
 
