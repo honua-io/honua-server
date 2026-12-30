@@ -57,15 +57,21 @@ internal sealed class ArtifactByteReader
         var totalSize = metadata.SizeBytes;
         if (string.IsNullOrWhiteSpace(rangeHeader))
         {
-            return ExceedsDirectResponseBudget(totalSize)
-                ? ArtifactRangeResult.TooLarge(totalSize)
-                : ArtifactRangeResult.Full(totalSize);
+            return CreateFullResult(totalSize);
         }
 
-        if (!TryParseSingleByteRange(rangeHeader, totalSize, out var start, out var end))
+        var requested = RequestedByteRange.Parse(rangeHeader, totalSize);
+        if (requested.Outcome is ByteRangeOutcome.NotApplicable)
+        {
+            return CreateFullResult(totalSize);
+        }
+
+        if (requested.Outcome is not ByteRangeOutcome.Satisfiable)
         {
             return ArtifactRangeResult.Unsatisfiable(totalSize);
         }
+
+        var (start, end) = (requested.Start, requested.End);
 
         var length = end - start + 1;
         if (length <= 0)
@@ -291,6 +297,11 @@ internal sealed class ArtifactByteReader
         CloudStorageProvider.AzureBlob => _storageOptions.AzureBlob?.ContainerName ?? string.Empty,
         _ => string.Empty
     };
+
+    private ArtifactRangeResult CreateFullResult(long totalSize)
+        => ExceedsDirectResponseBudget(totalSize)
+            ? ArtifactRangeResult.TooLarge(totalSize)
+            : ArtifactRangeResult.Full(totalSize);
 
     internal static bool TryParseSingleByteRange(string headerValue, long totalSize, out long start, out long end)
     {
