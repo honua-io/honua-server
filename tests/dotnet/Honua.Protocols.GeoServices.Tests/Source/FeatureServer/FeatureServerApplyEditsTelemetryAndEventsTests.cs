@@ -18,6 +18,7 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 
@@ -151,7 +152,7 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
     {
         var listener = new ActivityListener
         {
-            ShouldListenTo = source => source.Name == HonuaTelemetry.ActivitySourceName,
+            ShouldListenTo = source => source.Name == HonuaTelemetry.ServiceName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = activity =>
             {
