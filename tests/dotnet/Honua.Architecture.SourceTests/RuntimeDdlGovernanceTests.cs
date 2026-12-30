@@ -46,7 +46,7 @@ public sealed partial class RuntimeDdlGovernanceTests
             ["src/Honua.Db/Postgres/Features/Migration/OgcWfsImportService.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 7, "OgcWfsImportService owns atomic staging promotion and rollback/drop cleanup for its generated target table."),
             ["src/Honua.Db/Postgres/Features/Migration/GeoservicesImportService.cs"] =
-                new(RuntimeDdlCategory.GeneratedImportTarget, 6, "GeoservicesImportService owns the generated target index and the replacement swap (drop the prior target, rename the job-scoped staging table and its derived index, key and sequence) inside its import transaction; rollback discards the staging table (#4600)."),
+                new(RuntimeDdlCategory.GeneratedImportTarget, 7, "GeoservicesImportService owns the generated target index, the replacement swap (drop the prior target, rename the job-scoped staging table and its derived index, key and sequence), and cleanup of an abandoned committed staging table on swap failure (#4600, #12089)."),
             ["src/Honua.Db/Postgres/Features/Migration/GeoservicesImportService.ImportSteps.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 2, "GeoservicesImportService creates its generated import table, or job-scoped staging table, and schema inside the import transaction; rollback is the cleanup."),
             ["src/Honua.Db/Postgres/Features/Infrastructure/GeometryFamilyViews.cs"] =

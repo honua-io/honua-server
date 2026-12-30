@@ -58,8 +58,22 @@ internal sealed partial class OpsNotificationReminderService(
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromMinutes(1));
             await using var scope = scopeFactory.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<OpsNotificationReminderRunner>()
-                .RunAsync(timeout.Token).ConfigureAwait(false);
+            var checkHealth = scope.ServiceProvider.GetService<OpsNotificationCheckHealth>();
+            try
+            {
+                await scope.ServiceProvider.GetRequiredService<OpsNotificationReminderRunner>()
+                    .RunAsync(timeout.Token).ConfigureAwait(false);
+                checkHealth?.RecordSuccess(timeProvider.GetUtcNow());
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                checkHealth?.RecordFailure(timeProvider.GetUtcNow(), exception.GetType().Name);
+                throw;
+            }
         }
         finally
         {

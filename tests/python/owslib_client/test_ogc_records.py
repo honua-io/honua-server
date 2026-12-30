@@ -3,11 +3,13 @@
 
 """OGC API Records interoperability with OWSLib."""
 
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 import pytest
 from owslib.ogcapi.records import Records
 from owslib.util import http_get
+
+from .transport import record_ogc_api_transport
 
 CATALOG_ID = "honua-catalog"
 
@@ -18,21 +20,8 @@ def records_client(base_url):
 
 
 @pytest.mark.cert("CERT-CONN-02")
-def test_conn02_transport(base_url, records_collector):
-    url = f"{base_url}/ogc/records"
-    scheme = urlsplit(url).scheme
-    assert scheme in {"http", "https"}
-    with http_get(url, timeout=30, verify=True, allow_redirects=False) as response:
-        assert response.status_code == 200
-
-    records_collector.record(
-        "CERT-CONN-02", "pass" if scheme == "https" else "not-applicable",
-        notes=(
-            "OWSLib read the Records landing page over HTTPS with certificate verification enabled."
-            if scheme == "https" else "Configured HTTP has no TLS handshake."
-        ),
-        evidence_ref=url,
-    )
+def test_conn02_transport(base_url, records_client, records_collector):
+    record_ogc_api_transport(base_url, records_client, records_collector)
 
 
 @pytest.mark.cert("CERT-DISC-01")
