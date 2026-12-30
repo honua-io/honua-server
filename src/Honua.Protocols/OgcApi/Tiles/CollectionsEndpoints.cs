@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
-using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Configuration;
@@ -119,35 +118,19 @@ internal static class CollectionsEndpoints
                 return StandardErrorHelpers.CreateNotFound(context, "No collections are available.");
             }
 
-            var collections = new CollectionInfo?[visible.Length];
-            var listingDependencies = new CollectionListingDependencies
-            {
-                Snapshot = snapshot,
-                Context = context,
-                FeatureReader = featureReader,
-                CoordinateTransformService = coordinateTransformService,
-                CrsRegistry = crsRegistry,
-                Logger = logger
-            };
-            await Parallel.ForEachAsync(
-                visible.Select((entry, index) => (entry, index)),
-                new ParallelOptions
+            var availableCollections = await BuildAvailableCollectionsAsync(
+                visible,
+                new CollectionListingDependencies
                 {
-                    CancellationToken = cancellationToken,
-                    MaxDegreeOfParallelism = Math.Min(visible.Length, 8)
+                    Snapshot = snapshot,
+                    Context = context,
+                    FeatureReader = featureReader,
+                    CoordinateTransformService = coordinateTransformService,
+                    CrsRegistry = crsRegistry,
+                    Logger = logger,
+                    Tracker = new OgcCollectionListingTracker(context)
                 },
-                async (item, token) =>
-                {
-                    collections[item.index] = await TryCreateCollectionForListingAsync(
-                        item.entry,
-                        listingDependencies,
-                        token).ConfigureAwait(false);
-                });
-
-            var availableCollections = collections
-                .Where(static collection => collection is not null)
-                .Select(static collection => collection!)
-                .ToImmutableArray();
+                cancellationToken).ConfigureAwait(false);
 
             var links = OgcCommonUtilities.BuildFormatLinks(
                     request,
@@ -525,6 +508,31 @@ internal static class CollectionsEndpoints
         public required ICoordinateTransformService CoordinateTransformService { get; init; }
         public required ICrsRegistry CrsRegistry { get; init; }
         public required ILogger Logger { get; init; }
+        public required OgcCollectionListingTracker Tracker { get; init; }
+    }
+
+    private static async Task<ImmutableArray<CollectionInfo>> BuildAvailableCollectionsAsync(
+        CollectionVisibilityEntry[] visible,
+        CollectionListingDependencies dependencies,
+        CancellationToken cancellationToken)
+    {
+        var collections = new CollectionInfo?[visible.Length];
+        await Parallel.ForEachAsync(
+            visible.Select((entry, index) => (entry, index)),
+            new ParallelOptions
+            {
+                CancellationToken = cancellationToken,
+                MaxDegreeOfParallelism = Math.Min(visible.Length, 8)
+            },
+            async (item, token) =>
+            {
+                collections[item.index] = await TryCreateCollectionForListingAsync(
+                    item.entry,
+                    dependencies,
+                    token).ConfigureAwait(false);
+            });
+
+        return dependencies.Tracker.Complete(collections);
     }
 
     private static async Task<CollectionInfo?> TryCreateCollectionForListingAsync(
@@ -544,34 +552,18 @@ internal static class CollectionsEndpoints
                 dependencies.CrsRegistry,
                 cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (IsUnavailableCollectionSource(ex, cancellationToken))
+        catch (Exception ex) when (dependencies.Tracker.TryRecordUnavailable(ex, cancellationToken))
         {
-            var collectionId = entry.Publication.ServiceLocalId ?? entry.Resource.Metadata.Name;
+            var collectionId = LayerValidationHelpers.AdvertisedCollectionId(
+                dependencies.Snapshot,
+                entry.Publication,
+                entry.Resource)
+                ?? entry.Publication.ServiceLocalId
+                ?? entry.Resource.Metadata.Name;
             OgcTilesCollectionsEndpointLogging.LogCollectionSourceUnavailable(dependencies.Logger, collectionId, ex);
             return null;
         }
     }
-
-    private static bool IsUnavailableCollectionSource(Exception exception, CancellationToken cancellationToken)
-    {
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return false;
-        }
-
-        for (var current = exception; current is not null; current = current.InnerException)
-        {
-            if (current is DataConnectionInactiveException
-                or SourceSchemaDriftException
-                or DbException { SqlState: "42P01" or "3F000" })
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
 }
 
 internal static partial class OgcTilesCollectionsEndpointLogging
