@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Rendering;
+using Honua.Protocols.GeoServices;
 using Honua.Protocols.GeoServices.MapServer;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -38,6 +39,47 @@ public sealed class MapServerExportTilesScaleRangeTests
         MapServerEndpoints.FilterRenderLayersForTileZoom(all, z: 5)
             .Select(static layer => layer.LayerId)
             .Should().Equal(3, 4);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public void ParseJsonExtent_AntimeridianCrossingExtent_IsRejected()
+    {
+        var result = GeoServicesExportTilesExtentParser.ParseJsonExtent(
+            """{"xmin":170,"ymin":-20,"xmax":-170,"ymax":20,"spatialReference":{"wkid":4326}}""",
+            fallbackSridValue: null);
+
+        result.IsValid.Should().BeFalse();
+        result.Error.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Export)]
+    [InlineData("""{"xmin":170,"ymin":-20,"xmax":-170,"ymax":20,"spatialReference":{"wkid":4326}}""")]
+    [InlineData("170,-20,-170,20")]
+    public void TryParseExportTilesExtent_AntimeridianCrossingExtent_ReturnsFalse(string rawExtent)
+    {
+        var valid = MapServerEndpoints.TryParseExportTilesExtent(
+            rawExtent, fallbackSridValue: null, out _, out _, out var error);
+
+        valid.Should().BeFalse();
+        error.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Export)]
+    [InlineData("""{"xmin":-10,"ymin":-20,"xmax":10,"ymax":20,"spatialReference":{"wkid":4326}}""")]
+    [InlineData("-10,-20,10,20")]
+    public void TryParseExportTilesExtent_NonWrappingExtent_ReturnsTrue(string rawExtent)
+    {
+        var valid = MapServerEndpoints.TryParseExportTilesExtent(
+            rawExtent, fallbackSridValue: null, out var extent, out var srid, out var error);
+
+        valid.Should().BeTrue();
+        error.Should().BeNull();
+        srid.Should().Be(4326);
+        extent.MinX.Should().Be(-10);
+        extent.MaxX.Should().Be(10);
     }
 
     private static RasterMapRenderingPipeline.RenderLayerDescriptor LayerWithScaleRange(

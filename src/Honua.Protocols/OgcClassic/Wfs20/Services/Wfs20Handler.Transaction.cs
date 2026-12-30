@@ -1969,37 +1969,37 @@ internal sealed partial class Wfs20Handler
 
     private static Coordinate[] SampleCircularArc(Coordinate start, Coordinate middle, Coordinate end, bool fullCircle)
     {
-        var ax = start.X;
-        var ay = start.Y;
-        var bx = middle.X;
-        var by = middle.Y;
-        var cx = end.X;
-        var cy = end.Y;
-        var determinant = 2d * ((ax * (by - cy)) + (bx * (cy - ay)) + (cx * (ay - by)));
-        var scale = Math.Max(
-            Math.Max(Math.Abs(ax), Math.Abs(bx)),
-            Math.Max(Math.Abs(cx), Math.Max(Math.Abs(ay), Math.Max(Math.Abs(by), Math.Abs(cy)))));
-        if (Math.Abs(determinant) <= 1e-9 * Math.Max(1d, scale * scale))
+        var dx1 = middle.X - start.X;
+        var dy1 = middle.Y - start.Y;
+        var dx2 = end.X - start.X;
+        var dy2 = end.Y - start.Y;
+        var determinant = 2d * ((dx1 * dy2) - (dy1 * dx2));
+        var scaleSquared = Math.Max((dx1 * dx1) + (dy1 * dy1), (dx2 * dx2) + (dy2 * dy2));
+        var collinearTolerance = Math.Max(
+            1e-12 * scaleSquared,
+            8d * Math.ScaleB(1d, -52) * MaxAbsCoordinate(start, middle, end) * Math.Sqrt(scaleSquared));
+        if (scaleSquared <= 0d || Math.Abs(determinant) <= collinearTolerance)
         {
             return fullCircle ? [start, middle, end, start] : [start, middle, end];
         }
 
-        var a2 = (ax * ax) + (ay * ay);
-        var b2 = (bx * bx) + (by * by);
-        var c2 = (cx * cx) + (cy * cy);
-        var centerX = ((a2 * (by - cy)) + (b2 * (cy - ay)) + (c2 * (ay - by))) / determinant;
-        var centerY = ((a2 * (cx - bx)) + (b2 * (ax - cx)) + (c2 * (bx - ax))) / determinant;
-        var startAngle = Math.Atan2(ay - centerY, ax - centerX);
-        var middleAngle = Math.Atan2(by - centerY, bx - centerX);
-        var endAngle = Math.Atan2(cy - centerY, cx - centerX);
+        var d1Squared = (dx1 * dx1) + (dy1 * dy1);
+        var d2Squared = (dx2 * dx2) + (dy2 * dy2);
+        var centerOffsetX = ((dy2 * d1Squared) - (dy1 * d2Squared)) / determinant;
+        var centerOffsetY = ((dx1 * d2Squared) - (dx2 * d1Squared)) / determinant;
+        var centerX = start.X + centerOffsetX;
+        var centerY = start.Y + centerOffsetY;
+        var startAngle = Math.Atan2(-centerOffsetY, -centerOffsetX);
+        var middleAngle = Math.Atan2(dy1 - centerOffsetY, dx1 - centerOffsetX);
+        var endAngle = Math.Atan2(dy2 - centerOffsetY, dx2 - centerOffsetX);
         var ccwToMiddle = CounterClockwiseDelta(startAngle, middleAngle);
         var ccwToEnd = CounterClockwiseDelta(startAngle, endAngle);
         var sweep = fullCircle
             ? Math.PI * 2d
             : ccwToMiddle <= ccwToEnd ? ccwToEnd : ccwToEnd - (Math.PI * 2d);
-        var radius = Math.Sqrt(((start.X - centerX) * (start.X - centerX)) + ((start.Y - centerY) * (start.Y - centerY)));
+        var radius = double.Hypot(centerOffsetX, centerOffsetY);
         if (!double.IsFinite(determinant) || !double.IsFinite(centerX) || !double.IsFinite(centerY) ||
-            !double.IsFinite(sweep) || !double.IsFinite(radius))
+            !double.IsFinite(sweep) || !double.IsFinite(radius) || radius <= 0d)
         {
             return fullCircle ? [start, middle, end, start] : [start, middle, end];
         }
@@ -2044,6 +2044,13 @@ internal sealed partial class Wfs20Handler
 
         return sampled;
     }
+
+    private static double MaxAbsCoordinate(Coordinate start, Coordinate middle, Coordinate end)
+        => Math.Max(
+            Math.Max(Math.Abs(start.X), Math.Abs(start.Y)),
+            Math.Max(
+                Math.Max(Math.Abs(middle.X), Math.Abs(middle.Y)),
+                Math.Max(Math.Abs(end.X), Math.Abs(end.Y))));
 
     private static double CounterClockwiseDelta(double from, double to)
     {
