@@ -59,12 +59,12 @@ public sealed partial class Wfs20EndpointsTests
 
         var (matchStatus, matchBody) = await GetWfsPropertyValueWithCqlAsync(fixture, "name = 'CqlMatchRow'");
         matchStatus.Should().Be(HttpStatusCode.OK, matchBody);
-        XDocument.Parse(matchBody).Root?.Attribute("numberMatched")?.Value.Should().Be("1");
+        (XDocument.Parse(matchBody).Root?.Attribute("numberMatched")?.Value).Should().Be("1");
         matchBody.Should().Contain("CqlMatchRow").And.NotContain("CqlOtherRow");
 
         var (missStatus, missBody) = await GetWfsPropertyValueWithCqlAsync(fixture, "name = 'CqlNoSuchRow'");
         missStatus.Should().Be(HttpStatusCode.OK, missBody);
-        XDocument.Parse(missBody).Root?.Attribute("numberMatched")?.Value.Should().Be("0");
+        (XDocument.Parse(missBody).Root?.Attribute("numberMatched")?.Value).Should().Be("0");
         missBody.Should().NotContain("CqlMatchRow").And.NotContain("CqlOtherRow");
 
         var (badStatus, badBody) = await GetWfsPropertyValueWithCqlAsync(fixture, "BOGUS(name) = 1");
