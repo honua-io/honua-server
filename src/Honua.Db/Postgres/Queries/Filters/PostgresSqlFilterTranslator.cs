@@ -222,7 +222,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
         var field = context.TryGetField(property.PropertyName);
         if (_useJsonAttributes && field?.Type is MetadataV2FieldType.TimestampOffset or MetadataV2FieldType.Time)
         {
-            var text = $"NULLIF({QuoteIdentifier(_attributesColumn)} ->> '{EscapeSqlLiteral(field.Value.Name)}', '')";
+            var text = FormatJsonAttributeText(field.Value.Name);
             sql = field.Value.Type == MetadataV2FieldType.Time ? ExactTemporalSql.Time(text) : ExactTemporalSql.Timestamp(text);
             return true;
         }
@@ -708,33 +708,6 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
 
             _ => throw new NotSupportedException($"Function {function.FunctionName}")
         };
-    }
-
-    private string TranslateTotalOffsetMinutes(FunctionCall function, FilterTranslationContext context)
-    {
-        if (function.Arguments.Count != 1)
-        {
-            throw new ArgumentException("TOTALOFFSETMINUTES requires one argument");
-        }
-
-        if (function.Arguments[0] is PropertyReference property && context.TryGetField(property.PropertyName) is { } field)
-        {
-            if (field.Type != MetadataV2FieldType.TimestampOffset || !_useJsonAttributes)
-            {
-                throw new ArgumentException(
-                    $"TOTALOFFSETMINUTES requires a timestamp-with-offset field; '{field.Name}' does not retain an offset.");
-            }
-
-            var text = $"NULLIF({QuoteIdentifier(_attributesColumn)} ->> '{EscapeSqlLiteral(field.Name)}', '')";
-            return $"(CASE WHEN {text} IS NULL THEN NULL WHEN {text} ~ '[Zz]$' THEN 0 " +
-                   $"WHEN {text} ~ '[+-][0-9]{{2}}:[0-9]{{2}}$' THEN " +
-                   $"(CASE WHEN substring({text} from '([+-])[0-9]{{2}}:[0-9]{{2}}$') = '-' THEN -1 ELSE 1 END) * " +
-                   $"(substring({text} from '[+-]([0-9]{{2}}):[0-9]{{2}}$')::integer * 60 + " +
-                   $"substring({text} from '[+-][0-9]{{2}}:([0-9]{{2}})$')::integer) ELSE 0 END)";
-        }
-
-        var operand = TranslateExpression(function.Arguments[0], context);
-        return $"(EXTRACT(TIMEZONE FROM {operand}) / 60)";
     }
 
     // Functions the external source validator admits beyond the core set; null for other names.

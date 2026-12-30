@@ -70,7 +70,7 @@ public sealed partial class GeoServicesSqlParser
         // CQL2 case-insensitive / accent-insensitive comparison functions. The FeatureServer
         // where parameter accepts CQL2-Text, so CASEI(...) / ACCENTI(...) reach this parser as
         // generic function calls; every ISqlFilterTranslator understands them (e.g. Postgres
-        // maps CASEI -> LOWER and ACCENTI -> UNACCENT(LOWER(...))).
+        // maps CASEI -> LOWER and ACCENTI -> UNACCENT(...)).
         "CASEI", "ACCENTI",
         // Null / conditional
         "COALESCE", "NULLIF", "IIF",

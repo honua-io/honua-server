@@ -27,7 +27,24 @@ public partial class PostgresSqlFilterTranslatorTests
         result.Sql.Should().NotContain("EXTRACT(TIMEZONE FROM");
         result.Sql.Should().Contain("\"attributes\" ->> 'signed'");
         result.Sql.Should().Contain("substring(");
+        result.Sql.Should().Contain("ELSE NULL END");
         result.Parameters.Should().Equal(330);
+    }
+
+    [Theory]
+    [InlineData("2026-01-01T00:00:00+05:30", 330)]
+    [InlineData("2026-01-01T00:00:00-03:30", -210)]
+    [InlineData("2026-01-01T00:00:00Z", 0)]
+    public void Translate_TotalOffsetMinutesOnTimestampLiteral_BindsOffsetMinutes(string timestampText, int expectedMinutes)
+    {
+        var parsed = DateTimeOffset.Parse(timestampText, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind);
+        var expression = new FunctionCall("TOTALOFFSETMINUTES", [new Literal(parsed, LiteralType.DateTime)]);
+
+        var result = new PostgresSqlFilterTranslator(useJsonAttributes: true)
+            .Translate(expression, _resource);
+
+        result.Sql.Should().Be("@p0");
+        result.Parameters.Should().Equal(expectedMinutes);
     }
 
     [Theory]
