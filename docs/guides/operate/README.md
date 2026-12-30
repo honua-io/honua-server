@@ -111,6 +111,7 @@ The useful split is:
 | Task | Console `/operate` | MCP agent seat |
 |---|---|---|
 | Read current posture | Status, health, findings, alerts, timeline | `honua_ops_health`, `honua_ops_findings`, `honua_alert_events`, `honua_operate_events` |
+| See what happened earlier | `GET /api/v1/admin/observability/ops-events` | `honua_ops_events` |
 | Investigate evidence | Drill into the endpoint named by `source` or `evidenceRefs` | Read the same resources and include evidence in the proposal rationale |
 | Discover routable fixes | Operator action catalogs | `honua_supported_operation_kinds` (read-only, live executor catalog) |
 | Propose a fix | `findings/{id}/propose` and approval inbox actions | `honua_propose_finding` plus the typed deploy/release proposal tools |
@@ -120,6 +121,23 @@ The useful split is:
 Current MCP status: observability read tools and schema-closed proposal tools are
 present. `honua_supported_operation_kinds` reports the actually routable operation
 classes without requiring write authority; do not assume unsupported kinds.
+
+### See what happened earlier
+
+A finding closes when its problem ends. To see events after that, list what the server stored:
+
+```bash
+curl -H "X-API-Key: $HONUA_OPS_KEY" \
+  "$HONUA_URL/api/v1/admin/observability/ops-events?from=2026-12-01T00:00:00Z&pageSize=50"
+```
+
+The answer is newest first. `kind`, `from` and `to` narrow it, and `nextCursor` fetches the next page. Each
+event names its alarm, deployment or resource when it has one, and the finding it led to. Account numbers are left out.
+
+- Events are deleted 30 days after the server received them. The latest event of a condition that is still open is kept.
+- `collecting` is `false` when the server has no operations event queue. An empty list then does not mean that nothing happened.
+
+An agent reads the same list with `honua_ops_events`.
 
 ## The autonomy ladder
 

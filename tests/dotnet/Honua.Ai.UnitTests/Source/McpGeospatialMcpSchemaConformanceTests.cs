@@ -145,6 +145,9 @@ public sealed partial class McpTaxonomyAlignmentTests
             "honua_scene_get",
             "honua_scene_resolve",
             "honua_publish_map",
+            // Lists the operations events Honua stored;
+            // no published geospatial-mcp schema exists yet.
+            "honua_ops_events",
             // Reads Honua's persisted recent server errors and slow database queries;
             // no published geospatial-mcp schema exists yet.
             "honua_ops_recent_errors",

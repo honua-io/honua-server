@@ -92,6 +92,7 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             ("honua_ops_findings", "ops_findings", "results"),
             ("honua_alert_events", "alert_events", "results"),
             ("honua_operate_events", "operate_events", "results"),
+            ("honua_ops_events", "ops_events", "results"),
             ("honua_ops_recent_errors", "ops_recent_errors", "results"),
             ("honua_platform_release_status", "platform_release_status", "results"),
             ("honua_deploy_operations", "deploy_operations", "results"),
