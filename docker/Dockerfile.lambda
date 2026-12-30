@@ -11,6 +11,14 @@ ARG LAMBDA_ADAPTER_IMAGE=public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1@sha256:
 
 FROM ${LAMBDA_ADAPTER_IMAGE} AS lambda-adapter
 
+FROM ${DOTNET_SDK_IMAGE} AS managed-db-ca
+WORKDIR /src
+COPY docker/runtime/apt-update-retry.sh docker/runtime/install-managed-db-ca.sh docker/runtime/
+# hadolint ignore=DL3008
+RUN sh docker/runtime/apt-update-retry.sh && apt-get install -y --no-install-recommends curl ca-certificates && \
+    sh docker/runtime/install-managed-db-ca.sh --write /tmp/managed-db-ca.pem && \
+    rm -rf /var/lib/apt/lists/*
+
 FROM ${DOTNET_SDK_IMAGE} AS build
 WORKDIR /src
 
@@ -133,6 +141,7 @@ LABEL org.opencontainers.image.revision="${HONUA_GIT_SHA}"
 ENV HONUA_GIT_SHA=${HONUA_GIT_SHA}
 
 COPY --from=lambda-adapter /lambda-adapter /opt/extensions/lambda-adapter
+COPY --from=managed-db-ca /tmp/managed-db-ca.pem /etc/pki/ca-trust/source/anchors/managed-db-ca.pem
 
 WORKDIR /var/task
 COPY --from=build /app /var/task
@@ -152,7 +161,8 @@ COPY docker/cloud/lambda/bootstrap.sh /var/runtime/bootstrap
 # updates from the latest release at build time so fixes do not wait for a base refresh.
 # hadolint ignore=DL3041
 RUN dnf upgrade --refresh --releasever=latest -y && \
-    dnf install -y krb5-libs libicu fontconfig freetype && \
+    dnf install -y ca-certificates krb5-libs libicu fontconfig freetype && \
+    update-ca-trust extract && \
     dnf clean all && \
     chmod +x /var/runtime/bootstrap /var/task/Honua.Server
 
