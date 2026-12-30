@@ -75,19 +75,19 @@ public sealed class PostgresSqlFilterTranslatorFunctionsIntegrationTests(Postgre
         }
     }
 
-    private Task SeedTableAsync(string schema) => fixture.ExecuteAsync($"""
-        CREATE TABLE {schema}.features (
+    private Task SeedTableAsync(string schema) => fixture.ExecuteAsync($$"""
+        CREATE TABLE {{schema}}.features (
             id bigint PRIMARY KEY,
             attributes jsonb NOT NULL,
             geometry geometry(Point, 4326)
         );
-        INSERT INTO {schema}.features VALUES
-            (1, '{{"signed":"2026-01-01T00:00:00+05:30","name":"Café"}}'::jsonb, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
-            (2, '{{"signed":"2026-01-01T00:00:00-03:30","name":"café"}}'::jsonb, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
-            (3, '{{"signed":"2026-01-01T00:00:00Z","name":"CAFÉ"}}'::jsonb, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
-            (4, '{{"signed":null,"name":"Cafe"}}'::jsonb, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
-            (5, '{{"signed":"2026-01-01T00:00:00-00:30","name":"Other"}}'::jsonb, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
-            (6, '{{"signed":"not-a-timestamp","name":"Bad"}}'::jsonb, ST_SetSRID(ST_MakePoint(0, 0), 4326));
+        INSERT INTO {{schema}}.features VALUES
+            (1, '{"signed":"2026-01-01T00:00:00+05:30","name":"Café"}'::jsonb, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
+            (2, '{"signed":"2026-01-01T00:00:00-03:30","name":"café"}'::jsonb, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
+            (3, '{"signed":"2026-01-01T00:00:00Z","name":"CAFÉ"}'::jsonb, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
+            (4, '{"signed":null,"name":"Cafe"}'::jsonb, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
+            (5, '{"signed":"2026-01-01T00:00:00-00:30","name":"Other"}'::jsonb, ST_SetSRID(ST_MakePoint(0, 0), 4326)),
+            (6, '{"signed":"not-a-timestamp","name":"Bad"}'::jsonb, ST_SetSRID(ST_MakePoint(0, 0), 4326));
         """);
 
     private static MetadataV2Object CreateResource() => new()
