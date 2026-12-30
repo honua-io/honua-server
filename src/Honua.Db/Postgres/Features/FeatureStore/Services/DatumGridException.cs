@@ -14,16 +14,32 @@ internal static class DatumGridException
     internal static bool IsMissingGrid(PostgresException exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
-        var message = exception.Message;
+        if (!string.Equals(exception.SqlState, PostgresErrorCodes.InternalError, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var message = string.IsNullOrEmpty(exception.MessageText) ? exception.Message : exception.MessageText;
         if (string.IsNullOrEmpty(message))
         {
             return false;
         }
 
+        if (message.Contains("hgridshift", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("vgridshift", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("datum shift", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
         return message.Contains("grid", StringComparison.OrdinalIgnoreCase)
-            || message.Contains("hgridshift", StringComparison.OrdinalIgnoreCase)
-            || message.Contains("datum shift", StringComparison.OrdinalIgnoreCase);
+            && HasTransformGridContext(message);
     }
+
+    private static bool HasTransformGridContext(string message)
+        => message.Contains("proj", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("transform", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("datum", StringComparison.OrdinalIgnoreCase);
 
     internal static ValidationException MissingGrid(PostgresException exception)
         => new(MissingGridMessage, exception);
