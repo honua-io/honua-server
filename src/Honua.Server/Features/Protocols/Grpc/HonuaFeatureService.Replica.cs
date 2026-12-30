@@ -194,7 +194,8 @@ internal sealed partial class HonuaFeatureService
                 GeometryLimits = projection.GeometryLimits,
                 ObjectIdFieldName = layer.ObjectIdFieldName,
                 HiddenFields = projection.AttributeHiddenFields,
-                ExactFieldTypes = projection.ExactFieldTypes
+                ExactFieldTypes = projection.ExactFieldTypes,
+                ReadFieldTypes = projection.ReadFieldTypes
             }), feature, projection.GlobalIdField);
 
     private static RpcException UnsupportedReplicaLayer() =>

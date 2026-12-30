@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.WorkflowPackages.Abstractions;
 using Honua.Core.Features.WorkflowPackages.Domain;
@@ -167,6 +169,61 @@ public sealed partial class WorkflowPackageEndpointsTests
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await GetStoredPublicationAsync(publicationId)).Should().BeNull();
+    }
+
+    [IntegrationTheory]
+    [InlineData("""{"nodes":[{"nodeId":"n1","nodeTypeId":null}],"edges":[{"sourceNodeId":"n1","targetNodeId":null}],"schedule":{"cronExpression":null}}""")]
+    [InlineData("""{"nodes":null}""")]
+    [Endpoint("POST /api/v1/console/workflow-packages")]
+    [Endpoint("GET /api/v1/console/workflow-packages/{packageId}")]
+    [Endpoint("PUT /api/v1/console/workflow-packages/{packageId}")]
+    public async Task SavePackage_WithIncompleteDraftGraph_CanBeOpenedListedAndCorrected(string graphJson)
+    {
+        var packageId = $"incomplete-draft-{Guid.NewGuid():N}";
+        using var createBody = new StringContent(
+            $$"""{"packageId":"{{packageId}}","name":"Incomplete draft","graph":{{graphJson}}}""",
+            Encoding.UTF8,
+            "application/json");
+        using var created = await _client.PostAsync("/api/v1/console/workflow-packages", createBody);
+        created.StatusCode.Should().Be(HttpStatusCode.Created);
+
+        using var opened = await _client.GetAsync($"/api/v1/console/workflow-packages/{packageId}");
+        opened.StatusCode.Should().Be(HttpStatusCode.OK);
+        var etag = opened.Headers.ETag!.Tag;
+
+        using var listed = await _client.GetAsync("/api/v1/console/workflow-packages");
+        listed.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var invalidVersion = await _client.PostAsync($"/api/v1/console/workflow-packages/{packageId}/versions", null);
+        invalidVersion.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        using var updateRequest = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/console/workflow-packages/{packageId}")
+        {
+            Content = JsonContent.Create(CreatePackageRequest("Corrected draft", CreateAreaGraph(), packageId), options: JsonOptions)
+        };
+        updateRequest.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
+        using var updated = await _client.SendAsync(updateRequest);
+        updated.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var version = await CreateVersionAsync(packageId);
+        version.Version.Should().Be(1);
+    }
+
+    [IntegrationTheory]
+    [InlineData("""{"nodes":[null]}""")]
+    [InlineData("""{"nodes":[],"edges":[null]}""")]
+    [Endpoint("POST /api/v1/console/workflow-packages")]
+    public async Task SavePackage_WithNullNodeOrEdgeEntry_IsRefusedAndNotStored(string graphJson)
+    {
+        var packageId = $"null-entry-{Guid.NewGuid():N}";
+        using var body = new StringContent(
+            $$"""{"packageId":"{{packageId}}","name":"Null entry","graph":{{graphJson}}}""",
+            Encoding.UTF8,
+            "application/json");
+        using var response = await _client.PostAsync("/api/v1/console/workflow-packages", body);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await GetStoredPackageAsync(packageId)).Should().BeNull();
     }
 
     private static object OversizedPackageRequest(string packageId, string oversized) => new

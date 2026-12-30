@@ -70,13 +70,19 @@ internal sealed class ConfigurationCollectionStore<T>(
         throw new ConfigurationWriteConflictException();
     }
 
-    public async Task<bool> DeleteAsync(string key, CancellationToken token)
+    // Replaces the whole value without reading the current one, which may be unreadable.
+    public Task ReplaceAsync(string key, T value, CancellationToken token) => WriteOverCurrentAsync(key, value, token);
+
+    public Task<bool> DeleteAsync(string key, CancellationToken token) => WriteOverCurrentAsync(key, null, token);
+
+    // Returns false only when there is no document to delete.
+    private async Task<bool> WriteOverCurrentAsync(string key, T? value, CancellationToken token)
     {
         for (var attempt = 0; attempt < ConfigurationWriteContention.MaxAttempts; attempt++)
         {
-            var current = await documents.FindAsync(collection, key, token).ConfigureAwait(false);
-            if (current is null) { return false; }
-            if (await documents.WriteAsync(collection, new(key, current.Revision, default), token).ConfigureAwait(false)) { return true; }
+            var revision = await documents.FindRevisionAsync(new(collection.Kind, key), token).ConfigureAwait(false);
+            if (revision is null && value is null) { return false; }
+            if (await documents.WriteAsync(collection, new(key, revision ?? 0, value), token).ConfigureAwait(false)) { return true; }
             await ConfigurationWriteContention.PauseAsync(attempt, token).ConfigureAwait(false);
         }
         throw new ConfigurationWriteConflictException();
