@@ -127,7 +127,9 @@ public sealed partial class ODataSearchServiceSqlTests
                 "cities",
                 protocols: ["OData"],
                 accessPolicy: new AccessPolicy { AllowAnonymous = true })
-            .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 1, publicationType: MetadataV2LayerType.ODataEntitySet)
+            .AddStorageBinding("bind-1", "res-1", "honua.features", storageLayerId: 1)
+            .AddPublication(
+                "pub-1", "svc-1", "res-1", layerIndex: 1, storageBindingId: "bind-1", publicationType: MetadataV2LayerType.ODataEntitySet)
             .BuildProvider();
 
         var deps = BuildSearchQueryDependencies(reader, graphProvider);
@@ -142,9 +144,23 @@ public sealed partial class ODataSearchServiceSqlTests
         services.AddSingleton<IOptions<RbacOptions>>(Options.Create(new RbacOptions()));
         services.AddSingleton<IOptions<LimitsOptions>>(Options.Create(new LimitsOptions()));
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
-        services.AddSingleton(new ODataFeatureProviderResolver(reader, Substitute.For<IFeatureWriter>(), providerQueryRouter: null));
+        services.AddSingleton(CreatePostgisResolver(reader));
         services.AddSingleton(queryHandler);
         return (streamingHandler, services.BuildServiceProvider());
+    }
+
+    private static ODataFeatureProviderResolver CreatePostgisResolver(IFeatureReader reader)
+    {
+        var provider = Substitute.For<IFeatureDataProvider>();
+        provider.ProviderName.Returns(DataProviderNames.Postgis);
+        provider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
+        provider.Reader.Returns(reader);
+        return new ODataFeatureProviderResolver(
+            reader,
+            Substitute.For<IFeatureWriter>(),
+            new Honua.Core.Features.FeatureStore.Services.FeatureProviderQueryRouter(
+                Substitute.For<ISecureConnectionRegistry>(),
+                new Honua.Core.Features.FeatureStore.Services.FeatureDataProviderRegistry([provider])));
     }
 
     private static ODataQueryDependencies BuildSearchQueryDependencies(
@@ -159,7 +175,7 @@ public sealed partial class ODataSearchServiceSqlTests
         queryProcessor.ValidateQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(QueryValidationResult.Success());
         queryProcessor.ToFeatureQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(new FeatureQuery { Limit = 1 });
         var queryService = new ODataQueryService(filterService, adapter, queryProcessor);
-        var resolver = new ODataFeatureProviderResolver(reader, Substitute.For<IFeatureWriter>(), providerQueryRouter: null);
+        var resolver = CreatePostgisResolver(reader);
         var searchDeps = new ODataSearchDependencies(
             reader, Substitute.For<IRelationshipStore>(), Substitute.For<IStreamingFeatureStore>(),
             Substitute.For<IGeometryService>(), Substitute.For<ICrsRegistry>(), graphProvider, resolver, odataOptions);
