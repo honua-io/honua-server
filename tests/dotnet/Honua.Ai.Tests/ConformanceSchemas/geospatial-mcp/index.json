@@ -635,6 +635,11 @@
       "name": "ServiceLayerReference",
       "schema": "common/service-layer-reference.schema.json",
       "role": "Service-scoped layer selector shared by query_features, render_map and apply_style_preset inputs and the five layer-identity result projections."
+    },
+    {
+      "name": "AnswerProvenance",
+      "schema": "common/answer-provenance.schema.json",
+      "role": "Canonical machine-readable provenance envelope (honua.mcp-answer-provenance/v1) emitted on MCP tool answers that read or compute over layers, binding candidate digest, layer versions, replayable protocol requests, result digest, geoprocessing artifacts, and receipt id."
     }
   ],
   "conformance": [

@@ -19,7 +19,7 @@ public sealed partial class PostgresServerJobArtifactImportLedgerDiscardTests
             metaSchema,
             "138_CreateJobArtifactImportReceipt.sql",
             "225_AddDiscardedAtToJobArtifactImportReceipt.sql",
-            "306_CreateUnpublishedLayerCopies.sql");
+            "307_CreateUnpublishedLayerCopies.sql");
     }
 
     private Task CreateLayerCatalogTablesAsync(string metaSchema)
