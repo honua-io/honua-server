@@ -118,4 +118,42 @@ public sealed partial class ContentPublicationServiceTests
         upgraded!.ContentPayload.Should().BeNull();
         upgraded.ContentHash.Should().BeNull();
     }
+
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public async Task Republish_TitleOnlyOnReferenceOnlyApp_PreservesReferencesAndContentHash()
+    {
+        var (service, _) = CreateService();
+        var published = await service.PublishAsync(
+            new PublishContentRequest
+            {
+                Kind = ContentPublicationKind.App,
+                RouteSlug = "ref-only-app",
+                Title = "Original",
+                SourceContentId = "source-a",
+                SourcePackageId = "package-a",
+                ContentVersionId = "version-a",
+                AppManifestId = "manifest-v1",
+                AppBundleArtifactId = "bundle-v1",
+                ContentHash = "hash-v1",
+            },
+            Actor,
+            null);
+
+        await service.RepublishAsync(
+            published.Route.PublicationId,
+            new RepublishContentRequest { Title = "Renamed" },
+            Actor,
+            null);
+
+        var renamed = await service.GetVersionAsync(published.Route.PublicationId, "2");
+        renamed!.Title.Should().Be("Renamed");
+        renamed.ContentPayload.Should().BeNull();
+        renamed.SourceContentId.Should().Be("source-a");
+        renamed.SourcePackageId.Should().Be("package-a");
+        renamed.ContentVersionId.Should().Be("version-a");
+        renamed.AppManifestId.Should().Be("manifest-v1");
+        renamed.AppBundleArtifactId.Should().Be("bundle-v1");
+        renamed.ContentHash.Should().Be("hash-v1");
+    }
 }

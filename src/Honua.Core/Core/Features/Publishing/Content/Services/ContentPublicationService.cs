@@ -313,10 +313,11 @@ public sealed class ContentPublicationService : IContentPublicationService
     private static RepublishContentRequest CarryForwardKeptContent(
         RepublishContentRequest request,
         ContentPublicationVersion? active)
-        => active is { ContentPayload: not null } && KeepsActiveContent(request, active)
+        => active is not null && KeepsActiveContent(request, active)
             ? request with
             {
                 ContentPayload = active.ContentPayload,
+                ContentHash = RequestedOrActive(request.ContentHash, active.ContentHash),
                 SourceContentId = RequestedOrActive(request.SourceContentId, active.SourceContentId),
                 SourcePackageId = RequestedOrActive(request.SourcePackageId, active.SourcePackageId),
                 ContentVersionId = RequestedOrActive(request.ContentVersionId, active.ContentVersionId),
