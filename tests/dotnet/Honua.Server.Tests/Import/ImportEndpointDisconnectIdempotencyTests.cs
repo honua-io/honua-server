@@ -175,6 +175,36 @@ public sealed class ImportEndpointDisconnectIdempotencyTests
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    [Endpoint("GET /api/v1/admin/import/jobs/{jobId}")]
+    public async Task Upload_BackgroundAnswerLostAfterTheRowsCommitted_RetryWithTheSameKeyDoesNotAppendAgain()
+    {
+        var fixture = await StartAsync(services =>
+        {
+            services.RemoveAll<IIdempotencyReservationStore>();
+            services.AddSingleton<IIdempotencyReservationStore>(new ForgetfulStore());
+        });
+        try
+        {
+            var key = Guid.NewGuid().ToString("N");
+            var table = $"idem_bg_{key[..12]}";
+            foreach (var _ in Enumerable.Range(0, 2))
+            {
+                await QueueAndWaitBackgroundAppendAsync(fixture.Client, (key, table));
+            }
+
+            (await DurableImportTestData.CountImportedRowsAsync(fixture, table)).Should().Be(3);
+
+            await QueueAndWaitBackgroundAppendAsync(fixture.Client, (key + "-next", table));
+            (await DurableImportTestData.CountImportedRowsAsync(fixture, table)).Should().Be(6);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/upload-object")]
     public async Task UploadObject_WhenSnapshotRefreshFails_UpdatesSavedImportReportWithFailureCode()
     {
@@ -256,6 +286,38 @@ public sealed class ImportEndpointDisconnectIdempotencyTests
 
             response.Dispose();
             await Task.Delay(TimeSpan.FromMilliseconds(250), budget.Token);
+        }
+    }
+
+    private static readonly JsonSerializerOptions JobJsonOptions = new(JsonSerializerDefaults.Web);
+
+    private static async Task QueueAndWaitBackgroundAppendAsync(HttpClient client, (string Key, string Table) import)
+    {
+        using var form = Form("data.geojson", GeoJson(3), ("TableName", import.Table), ("LoadMode", "Append"), ("ForceBackground", "true"));
+        using var queued = await new ImportClient(client, import.Key).PostAsync(Upload, form);
+        var queuedBody = await queued.Content.ReadAsStringAsync();
+        queued.StatusCode.Should().Be(HttpStatusCode.Accepted, queuedBody);
+        using var accepted = JsonDocument.Parse(queuedBody);
+        var jobId = accepted.RootElement.GetProperty("jobId").GetString()!;
+
+        using var budget = new CancellationTokenSource(RetryBudget);
+        while (true)
+        {
+            using var statusResponse = await client.GetAsync($"/api/v1/admin/import/jobs/{jobId}", budget.Token);
+            var statusBody = await statusResponse.Content.ReadAsStringAsync(budget.Token);
+            statusResponse.StatusCode.Should().Be(HttpStatusCode.OK, statusBody);
+            var progress = JsonSerializer.Deserialize<ImportProgress>(statusBody, JobJsonOptions)!;
+            if (progress.Status == ImportStatus.Completed)
+            {
+                return;
+            }
+
+            if (progress.Status is ImportStatus.Failed or ImportStatus.Cancelled)
+            {
+                throw new InvalidOperationException($"Background import job {jobId} ended with status {progress.Status}: {statusBody}");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(100), budget.Token);
         }
     }
 

@@ -76,7 +76,7 @@ internal static class FilterParserGeometryGuard
         Geometry geometry;
         try
         {
-            geometry = new WKTReader().Read(wkt)
+            geometry = new WKTReader().ReadGeometry(wkt)
                 ?? throw new ArgumentException($"{description} could not be parsed.");
         }
         catch (Exception ex) when (ex is ParseException or FormatException or OverflowException or AssertionFailedException)
