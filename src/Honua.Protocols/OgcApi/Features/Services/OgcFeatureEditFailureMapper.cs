@@ -19,6 +19,10 @@ internal static class OgcFeatureEditFailureMapper
         {
             404 => StandardErrorHelpers.CreateNotFound(context, clientDetail),
             409 => StandardErrorHelpers.CreateConflict(context, clientDetail),
+            412 => Results.Problem(
+                statusCode: StatusCodes.Status412PreconditionFailed,
+                title: "Precondition Failed",
+                detail: clientDetail),
             403 => StandardErrorHelpers.CreateForbidden(context, clientDetail),
             400 => StandardErrorHelpers.CreateBadRequest(context, clientDetail),
             _ => StandardErrorHelpers.CreateInternalServerError(context, serverDetail)
