@@ -813,8 +813,8 @@ public sealed partial class GeoservicesCatalogEndpointTests
     public async Task PostSoapImageServer_RasterProbeFailure_ReturnsSoapFault()
     {
         var rasterStore = Substitute.For<IRasterStore>();
-        rasterStore.GetPrimaryRasterInfoAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromException<RasterInfo?>(new InvalidOperationException("probe failed")));
+        rasterStore.ListRastersAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<RasterInfo[]>(new InvalidOperationException("raster store unavailable")));
         var fixture = await _soapRaster.BorrowAsync(rasterStore);
         try
         {
@@ -1066,58 +1066,56 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [Endpoint("POST /services/{serviceId}/ImageServer")]
     public async Task PostSoapImageServer_SelectsRasterBearingPublicationAndUsesReferencePixelSize()
     {
-        const int emptyStorageLayerId = 9101;
-        const int rasterStorageLayerId = 9102;
+        const int secondStorageLayerId = 9101;
+        const int firstStorageLayerId = 9102;
         var anonymous = new AccessPolicy { AllowAnonymous = true };
         var graph = new TestMetadataV2GraphBuilder()
-            .AddResource("res-soap-empty", "Empty raster", MetadataV2ObjectType.RasterDataset, accessPolicy: anonymous)
+            .AddResource("res-soap-second", "Second raster", MetadataV2ObjectType.RasterDataset, accessPolicy: anonymous)
             .AddStorageBinding(
-                "binding-soap-empty",
-                "res-soap-empty",
-                "empty_raster_data",
+                "binding-soap-second",
+                "res-soap-second",
+                "second_raster_data",
                 storageType: MetadataV2StorageType.RelationalTable,
-                storageLayerId: emptyStorageLayerId)
+                storageLayerId: secondStorageLayerId)
             .AddResource("res-soap-data", "Raster data", MetadataV2ObjectType.RasterDataset, accessPolicy: anonymous)
             .AddStorageBinding(
                 "binding-soap-data",
                 "res-soap-data",
                 "raster_data",
                 storageType: MetadataV2StorageType.RelationalTable,
-                storageLayerId: rasterStorageLayerId)
+                storageLayerId: firstStorageLayerId)
             .AddService(
                 "selection-image",
                 "selection-image",
                 protocols: [ServiceProtocols.ImageServer],
                 accessPolicy: anonymous)
             .AddPublication(
-                "pub-soap-empty",
+                "pub-soap-second",
                 "selection-image",
-                "res-soap-empty",
-                layerIndex: 0,
+                "res-soap-second",
+                layerIndex: 1,
                 publicationType: MetadataV2LayerType.EsriImageLayer)
             .AddPublication(
                 "pub-soap-data",
                 "selection-image",
                 "res-soap-data",
-                layerIndex: 1,
+                layerIndex: 0,
                 publicationType: MetadataV2LayerType.EsriImageLayer)
             .Build();
         var provider = new TestMetadataV2GraphProvider(graph);
         var rasterStore = Substitute.For<IRasterStore>();
-        rasterStore.GetPrimaryRasterInfoAsync(emptyStorageLayerId, Arg.Any<CancellationToken>())
-            .Returns((RasterInfo?)null);
+        rasterStore.ListRastersAsync(secondStorageLayerId, Arg.Any<CancellationToken>())
+            .Returns([CreateSoapRaster(secondStorageLayerId, id: 203)]);
         var primaryRaster = CreateSoapRaster(
-            rasterStorageLayerId,
+            firstStorageLayerId,
             id: 201,
             width: 180,
             extent: new RasterExtent { XMin = -180, YMin = -90, XMax = 0, YMax = 90, Srid = 4326 });
-        rasterStore.GetPrimaryRasterInfoAsync(rasterStorageLayerId, Arg.Any<CancellationToken>())
-            .Returns(primaryRaster);
-        rasterStore.ListRastersAsync(rasterStorageLayerId, Arg.Any<CancellationToken>())
+        rasterStore.ListRastersAsync(firstStorageLayerId, Arg.Any<CancellationToken>())
             .Returns([
                 primaryRaster,
                 CreateSoapRaster(
-                    rasterStorageLayerId,
+                    firstStorageLayerId,
                     id: 202,
                     width: 90,
                     extent: new RasterExtent { XMin = 0, YMin = -90, XMax = 180, YMax = 90, Srid = 4326 })
@@ -1143,9 +1141,8 @@ public sealed partial class GeoservicesCatalogEndpointTests
             var payload = XDocument.Parse(await response.Content.ReadAsStringAsync());
             payload.Descendants().Single(element => element.Name.LocalName == "PixelSizeX")
                 .Value.Should().Be("1");
-            await rasterStore.Received().GetPrimaryRasterInfoAsync(emptyStorageLayerId, Arg.Any<CancellationToken>());
-            await rasterStore.Received().GetPrimaryRasterInfoAsync(rasterStorageLayerId, Arg.Any<CancellationToken>());
-            await rasterStore.Received().ListRastersAsync(rasterStorageLayerId, Arg.Any<CancellationToken>());
+            await rasterStore.DidNotReceive().ListRastersAsync(secondStorageLayerId, Arg.Any<CancellationToken>());
+            await rasterStore.Received().ListRastersAsync(firstStorageLayerId, Arg.Any<CancellationToken>());
         }
         finally
         {
@@ -1329,7 +1326,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
                 Arg.Any<HttpContext>(),
                 Honua.Core.Features.Authorization.Domain.AuthorizationOperation.Metadata,
                 Arg.Any<CancellationToken>(),
-                true)
+                false)
             .Returns(new ImageServerLayerResolution(7, publicationId, 0, null)
             {
                 ServiceId = serviceGraphId
@@ -1530,7 +1527,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
                 Arg.Any<HttpContext>(),
                 Honua.Core.Features.Authorization.Domain.AuthorizationOperation.Export,
                 Arg.Any<CancellationToken>(),
-                true);
+                false);
         }
         finally
         {

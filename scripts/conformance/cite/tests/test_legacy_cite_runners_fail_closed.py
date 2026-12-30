@@ -30,6 +30,8 @@ class RunScenario:
     artifact_kind: str
     compose_runner_exit: int = 0
     inspect_exit: int = 0
+    hang_seconds: int = 0
+    cite_timeout: int | None = None
 
 
 LEGACY_RUNNERS = (
@@ -43,6 +45,13 @@ LEGACY_RUNNERS = (
     RunnerSpec("run-cite-tests.sh", "docker/cite/ogc-api-features/compose.yml", "cite-results", "features"),
     RunnerSpec("run-cite-tiles-tests.sh", "docker/cite/ogc-api-tiles/compose.yml", "cite-tiles-results", "tiles"),
 )
+
+EXTRA_TIMEOUT_RUNNERS = (
+    RunnerSpec("run-cite-wms11-tests.sh", "docker/cite/wms11/compose.yml", "cite-wms11-results", "wms11"),
+    RunnerSpec("run-cite-sta10-tests.sh", "docker/cite/sta10/compose.yml", "cite-sta10-results", "sta10"),
+)
+
+TIMEOUT_RUNNERS = tuple(s for s in LEGACY_RUNNERS if s.mode != "wcs20") + EXTRA_TIMEOUT_RUNNERS
 
 
 def _write_exec(path: Path, content: str) -> None:
@@ -92,6 +101,8 @@ def _stage_repo(workdir: Path, spec: RunnerSpec) -> Path:
     shutil.copy2(PARSER, cite_dest / "parse_legacy_cite_results.py")
     shutil.copy2(GATE_LIB, cite_dest / "lib/cite-result-gate.sh")
     shutil.copy2(PROFILE_UPDATER, cite_dest / "lib/update_test_params_profile.py")
+    shutil.copy2(CITE_DIR / "parse_sta10_results.py", cite_dest / "parse_sta10_results.py")
+    shutil.copy2(CITE_DIR / "sta10-baseline.json", cite_dest / "sta10-baseline.json")
     isolate_dest = workdir / "scripts/ci/lib/isolate-test-compose.sh"
     isolate_dest.parent.mkdir(parents=True)
     _write_exec(isolate_dest, "#!/bin/bash\nhonua_isolate_test_compose() { :; }\n")
@@ -112,13 +123,49 @@ def _stage_fixtures(workdir: Path) -> None:
     (workdir / "docker/cite/shared/scripts/author-wms-publications.sql").write_text("SELECT 1;\n", encoding="utf-8")
     (workdir / "docker/cite/wcs20").mkdir(parents=True, exist_ok=True)
     (workdir / "docker/cite/wcs20/seed.sql").write_text("", encoding="utf-8")
+    (workdir / "docker/cite/sta10").mkdir(parents=True, exist_ok=True)
+    (workdir / "docker/cite/sta10/seed.json").write_text("{}\n", encoding="utf-8")
     for cfg_dir in ("ogc-api-features", "ogc-api-tiles"):
         cfg_file = workdir / f"docker/cite/{cfg_dir}/config/test-params.xml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_file.write_text("<values><parsers:profile>default</parsers:profile></values>\n", encoding="utf-8")
 
 
+def _write_docker_stub(bin_dir: Path, source_dir: Path, scenario: RunScenario) -> None:
+    hang_cmd = f"/bin/sleep {scenario.hang_seconds}; " if scenario.hang_seconds > 0 else ""
+    _write_exec(
+        bin_dir / "docker",
+        textwrap.dedent(
+            f"""\
+            #!/bin/bash
+            if [[ "$1" == "compose" ]]; then
+                shift
+                args=" $* "
+                if [[ "$args" == *" ps -aq cite-runner "* ]]; then echo "runner-container-id"; exit 0; fi
+                if [[ "$args" == *" exec "* ]]; then
+                    if [[ ! -t 0 ]]; then cat >/dev/null || true; fi
+                    exit 0
+                fi
+                if [[ "$args" == *" up "* && "$args" == *"cite-runner"* ]]; then {hang_cmd}exit {scenario.compose_runner_exit}; fi
+                exit 0
+            fi
+            if [[ "$1" == "inspect" ]]; then echo "{scenario.inspect_exit}"; exit 0; fi
+            if [[ "$1" == "image" && "$2" == "inspect" ]]; then exit 0; fi
+            if [[ "$1" == "cp" && "$2" == runner-container-id:* ]]; then
+                mkdir -p "$3"; cp -a "{source_dir}/." "$3/" 2>/dev/null || true; exit 0
+            fi
+            if [[ "$1" == "exec" ]]; then
+                if [[ ! -t 0 ]]; then cat >/dev/null || true; fi
+                echo "1"; exit 0
+            fi
+            exit 0
+            """
+        ),
+    )
+
+
 def _stage_stubs(bin_dir: Path, source_dir: Path, scenario: RunScenario) -> None:
+    hang_cmd = f"/bin/sleep {scenario.hang_seconds}; " if scenario.hang_seconds > 0 else ""
     _write_exec(
         bin_dir / "docker-compose",
         textwrap.dedent(
@@ -131,34 +178,21 @@ def _stage_stubs(bin_dir: Path, source_dir: Path, scenario: RunScenario) -> None
             if [[ "$args" == *" ps cite-runner "* ]]; then echo "Exited"; exit 0; fi
             if [[ "$args" == *" ps -q postgres "* ]]; then echo "pg-container-id"; exit 0; fi
             if [[ "$args" == *" ps -aq cite-runner "* ]]; then echo "runner-container-id"; exit 0; fi
-            if [[ "$args" == *" up "* && "$args" == *"cite-runner"* ]]; then exit {scenario.compose_runner_exit}; fi
+            if [[ "$args" == *" up "* && "$args" == *"cite-runner"* ]]; then {hang_cmd}exit {scenario.compose_runner_exit}; fi
             exit 0
             """
         ),
     )
+    _write_docker_stub(bin_dir, source_dir, scenario)
     _write_exec(
-        bin_dir / "docker",
-        textwrap.dedent(
-            f"""\
-            #!/bin/bash
-            if [[ "$1" == "inspect" ]]; then echo "{scenario.inspect_exit}"; exit 0; fi
-            if [[ "$1" == "cp" && "$2" == runner-container-id:* ]]; then
-                mkdir -p "$3"; cp -a "{source_dir}/." "$3/" 2>/dev/null || true; exit 0
-            fi
-            if [[ "$1" == "exec" ]]; then
-                if [[ ! -t 0 ]]; then cat >/dev/null || true; fi
-                echo "1"; exit 0
-            fi
-            exit 0
-            """
-        ),
+        bin_dir / "curl",
+        "#!/bin/bash\nif [[ \" $* \" == *\" -X POST \"* ]]; then printf '201'; else printf '200'; fi\nexit 0\n",
     )
-    _write_exec(bin_dir / "curl", "#!/bin/bash\nprintf '200'\nexit 0\n")
     _write_exec(bin_dir / "sleep", "#!/bin/bash\nexit 0\n")
     _write_exec(bin_dir / "git", "#!/bin/bash\necho deadbeef\nexit 0\n")
 
 
-def _execute_runner(spec: RunnerSpec, scenario: RunScenario) -> subprocess.CompletedProcess[str]:
+def _execute_runner(spec: RunnerSpec, scenario: RunScenario, proc_timeout: int = 15) -> subprocess.CompletedProcess[str]:
     with tempfile.TemporaryDirectory() as tmp:
         workdir = Path(tmp) / "repo"
         bin_dir = Path(tmp) / "bin"
@@ -174,6 +208,8 @@ def _execute_runner(spec: RunnerSpec, scenario: RunScenario) -> subprocess.Compl
         env["PATH"] = f"{bin_dir}:{env['PATH']}"
         env["HONUA_CITE_SKIP_BUILD"] = "true"
         env["HONUA_CITE_WFS20_TEAMENGINE_PORT"] = "8081"
+        if scenario.cite_timeout is not None:
+            env["CITE_TIMEOUT"] = str(scenario.cite_timeout)
         return subprocess.run(
             ["bash", str(script_dest), "--skip-build", "--no-cleanup"],
             cwd=workdir,
@@ -182,7 +218,7 @@ def _execute_runner(spec: RunnerSpec, scenario: RunScenario) -> subprocess.Compl
             check=False,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=proc_timeout,
         )
 
 
@@ -211,6 +247,16 @@ class LegacyCiteRunnerEndToEndTests(unittest.TestCase):
             with self.subTest(runner=spec.script_name):
                 proc = _execute_runner(spec, RunScenario("pass", inspect_exit=137))
                 self.assertEqual(137, proc.returncode, f"{spec.script_name}\n{proc.stdout}\n{proc.stderr}")
+
+    def test_all_ten_runners_enforce_cite_timeout_on_hanging_compose_up(self) -> None:
+        for spec in TIMEOUT_RUNNERS:
+            with self.subTest(runner=spec.script_name):
+                proc = _execute_runner(
+                    spec,
+                    RunScenario("pass", hang_seconds=20, cite_timeout=1),
+                    proc_timeout=5,
+                )
+                self.assertEqual(124, proc.returncode, f"{spec.script_name}\n{proc.stdout}\n{proc.stderr}")
 
 
 if __name__ == "__main__":

@@ -137,6 +137,21 @@ public abstract class SqlFilterExpressionVisitorBase
         _ => null
     };
 
+    protected static bool IsComparisonOperator(BinaryOperator op) => op is
+        BinaryOperator.Equal or BinaryOperator.NotEqual or
+        BinaryOperator.LessThan or BinaryOperator.LessThanOrEqual or
+        BinaryOperator.GreaterThan or BinaryOperator.GreaterThanOrEqual or
+        BinaryOperator.Like or BinaryOperator.NotLike or
+        BinaryOperator.In or BinaryOperator.NotIn;
+
+    protected static string WrapPredicateOperand(FilterExpression expression, string sql) => expression switch
+    {
+        BinaryExpression { Operator: var op } when IsComparisonOperator(op) => $"({sql})",
+        UnaryExpression { Operator: UnaryOperator.IsNull or UnaryOperator.IsNotNull or UnaryOperator.Not } => $"({sql})",
+        SpatialDistancePredicate or TemporalPredicate or ArrayPredicate => $"({sql})",
+        _ => sql
+    };
+
     protected abstract string TranslateBinary(BinaryExpression binary, FilterTranslationContext context);
 
     protected abstract string TranslateUnary(UnaryExpression unary, FilterTranslationContext context);
