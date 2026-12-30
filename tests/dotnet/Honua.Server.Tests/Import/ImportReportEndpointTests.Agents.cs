@@ -19,15 +19,15 @@ public sealed partial class ImportReportEndpointTests
         """{"type":"Feature","properties":{"name":"closed"},"geometry":{"type":"Polygon","coordinates":[[[10,10],[11,10],[11,11],[10,11],[10,10]]]}}""";
 
     [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData("inline")]
+    [InlineData("background")]
     [Protocol(TestProtocols.Mcp)]
     [Endpoint("POST /mcp")]
-    public async Task ImportTools_RowsThatCouldNotBeRead_AreFoundByDatasetAndExplained(bool background)
+    public async Task ImportTools_RowsThatCouldNotBeRead_AreFoundByDatasetAndExplained(string run)
     {
         var table = NewTable();
         var body = $$"""{"type":"FeatureCollection","features":[{{ClosedRingFeature}},{{OpenRingFeature}},{{OpenRingFeature}}]}""";
-        await RunImportAsync(new ImportReportUpload("marks.geojson", body, table) { Background = background });
+        await RunImportAsync(new ImportReportUpload("marks.geojson", body, table) { Background = run == "background" });
 
         var imports = (await CallImportToolAsync("honua_list_imports", new { })).GetProperty("imports").EnumerateArray().ToArray();
         var import = imports.Single(item =>
