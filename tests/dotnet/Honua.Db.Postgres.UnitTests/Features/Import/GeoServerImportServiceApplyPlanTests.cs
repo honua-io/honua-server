@@ -425,22 +425,20 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
             (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
         return new GeoServerImportService(
             restClient,
-            CreateConnectionProvider(isUsed: parts.Publisher != null || parts.CatalogWriter != null),
+            parts.Publisher is null && parts.CatalogWriter is null
+                ? new Mock<IDatabaseConnectionProvider>(MockBehavior.Strict).Object
+                : CreateConnectionProvider(),
             CreateCrsRegistry(),
             parts.Logger,
             layerPublishingService: parts.Publisher,
             catalogWriter: parts.CatalogWriter);
     }
 
-    private static IDatabaseConnectionProvider CreateConnectionProvider(bool isUsed)
+    private static IDatabaseConnectionProvider CreateConnectionProvider()
     {
         var connectionProvider = new Mock<IDatabaseConnectionProvider>(MockBehavior.Strict);
-        if (isUsed)
-        {
-            connectionProvider.Setup(provider => provider.GetConnectionString())
-                .Returns("Host=localhost;Database=honua");
-        }
-
+        connectionProvider.Setup(provider => provider.GetConnectionString())
+            .Returns("Host=localhost;Database=honua");
         return connectionProvider.Object;
     }
 
