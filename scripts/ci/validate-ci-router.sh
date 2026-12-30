@@ -97,6 +97,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture ci-check-retired-terms "${PYTHON_BIN}" -m unittest discover -s scripts/ci/tests -p 'test_check_retired_terms.py' -v
   run_fixture conformance-edr-diagnostic "${PYTHON_BIN}" -m unittest discover -s scripts/conformance/edr/tests -p 'test_edr_diagnostic.py' -v
   run_fixture conformance-geozarr-profile "${PYTHON_BIN}" -m unittest discover -s scripts/conformance/geozarr -p 'test_validate_geozarr_profile.py' -v
+  run_fixture conformance-schemathesis-gate "${PYTHON_BIN}" -m unittest discover -s scripts/conformance/ogcapi -p 'test_run_schemathesis.py' -v
   run_fixture docker-day2-chaos-and-recovery "${PYTHON_BIN}" -m unittest discover -s scripts/docker/retired/day2-chaos -p 'test_day2_chaos_and_recovery.py' -v
   run_fixture docker-deterministic-aot-failure "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_is_deterministic_aot_failure.py' -v
   run_fixture docker-production-compose "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_production_compose.py' -v
@@ -333,6 +334,7 @@ echo "Validating PR Gate affected-shard selection..."
 if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-affected-shards.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-affected-shards.py
   run_fixture scripts/ci/fixtures/validate-pr-gate-type-ranking.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-pr-gate-type-ranking.py
+  run_fixture scripts/ci/fixtures/validate-source-test-pins.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-source-test-pins.py
 else
   echo "⚠️  Skipping PR Gate affected-shard selection (no working Python 3)."
 fi
@@ -465,7 +467,26 @@ _assert_exact_shards() {
   ' <<< "${descriptor}" >/dev/null
 }
 
+# A change that no shard claims runs these smoke shards only. Shard 6 is left out: with it the
+# defaults fill the PR Gate limit of six shards and leave no place for the owner of a changed test.
+_assert_default_shards() {
+  local name="$1"
+  local changed_files="$2"
+  local descriptor
+
+  descriptor="$(printf '%s\n' "${changed_files}" | scripts/ci/honua-server-targeted-tests.sh --stdin)"
+  echo "${name}: ${descriptor}"
+
+  jq -e '
+    .run_all == false
+    and .reason == "no_path_match"
+    and ((.shards | sort) == [range(1; 6) | "Core and Cloud Contracts \(.)"])
+  ' <<< "${descriptor}" >/dev/null
+}
+
 assert_descriptor() { run_fixture "routing:$1" _assert_descriptor "$@"; }
+
+assert_default_shards() { run_fixture "routing:$1" _assert_default_shards "$@"; }
 
 assert_excludes_shard() { run_fixture "routing:$1" _assert_excludes_shard "$@"; }
 
@@ -659,19 +680,9 @@ assert_descriptor \
   "false" \
   "GeoServices Geometry VectorTile and Versioning"
 
-assert_descriptor \
-  "ci-shards-only" \
-  ".github/ci-shards.json" \
-  "no_path_match" \
-  "false" \
-  "Core and Cloud Contracts"
+assert_default_shards "ci-shards-only" ".github/ci-shards.json"
 
-assert_descriptor \
-  "ci-script-only" \
-  "scripts/ci/honua-server-targeted-tests.sh" \
-  "no_path_match" \
-  "false" \
-  "Core and Cloud Contracts"
+assert_default_shards "ci-script-only" "scripts/ci/honua-server-targeted-tests.sh"
 
 assert_descriptor \
   "feature-server-slice" \
@@ -827,12 +838,7 @@ assert_descriptor \
 # A project add/remove that only touches Honua.sln (no other signal) must NOT
 # run all 40 shards. With Honua.sln removed from infrastructure_paths it falls
 # to the smoke shard via default_shards_when_no_match.
-assert_descriptor \
-  "sln-only-not-run-all" \
-  "Honua.sln" \
-  "no_path_match" \
-  "false" \
-  "Core and Cloud Contracts"
+assert_default_shards "sln-only-not-run-all" "Honua.sln"
 
 # A single GeoServices FeatureServer change targets the FeatureServer shards and
 # must EXCLUDE the unrelated GeoServices ImageServer shard (correctness: do not

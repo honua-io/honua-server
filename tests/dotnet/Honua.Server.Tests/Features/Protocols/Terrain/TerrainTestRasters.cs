@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Security.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Infrastructure;
 using Npgsql;
@@ -49,6 +50,18 @@ internal static class TerrainTestRasters
         AcquisitionDate: RasterIntegrationTestData.WestAcquisition,
         CreatedAt: RasterIntegrationTestData.WestAcquisition,
         Srid: 3857);
+
+    // The dataset of the held rasters. A feature dataset has the same storage layer number.
+    internal static void RestrictToAdministrators(WebAppFixture fixture)
+        => fixture.MutateV2Graph(static graph => graph with
+        {
+            Resources =
+            [
+                .. graph.Resources.Select(static resource => resource.Metadata.Id == "res-image-test"
+                    ? resource with { AccessPolicy = new AccessPolicy { AllowedRoles = ["admin"] } }
+                    : resource),
+            ],
+        });
 
     internal static Task<IAsyncDisposable> HoldFullWorldAsync(WebAppFixture fixture, double elevationMeters)
         => HoldSeedAsync(fixture, FullWorldSeed with { Value = elevationMeters });

@@ -14,6 +14,8 @@ public sealed record FeatureEditPreparation(FeatureEditBatch Batch, IReadOnlyLis
 
 public static partial class FeatureEditGate
 {
+    private readonly record struct RowRuleOutcome(Feature? UpdatedFeature, string? Rejection);
+
     // Run after input validation and snapshot reads, before owner and editor stamps. Only calculated
     // fields join the write: the full snapshot a constraint reads never becomes a replacement update.
     public static FeatureEditPreparation ApplyAttributeRules(FeatureEditCheck check)
@@ -30,30 +32,55 @@ public static partial class FeatureEditGate
         var rejected = new List<FeatureEditHookRejection>();
         foreach (var row in rows)
         {
-            if (row.ObjectId is { } id && conflicts.TryGetValue(id, out var conflictMessage))
+            var outcome = ApplyRowRules(check, row, conflicts);
+            if (outcome.Rejection is { } rejection)
             {
-                rejected.Add(new(row.Kind, row.Index, conflictMessage));
-                continue;
+                rejected.Add(new(row.Kind, row.Index, rejection));
             }
-
-            var result = EvaluateRules(check, row);
-            if (!result.IsValid)
+            else if (outcome.UpdatedFeature is { } updated)
             {
-                rejected.Add(new(row.Kind, row.Index, result.Violations[0].Message));
-            }
-            else if (row.Feature is { } feature && result.CalculatedFields.Count > 0)
-            {
-                var validation = ValidateCalculatedFields(check, row, result);
-                if (!validation.IsValid)
-                {
-                    rejected.Add(new(row.Kind, row.Index, DomainMessage(check, row, validation.ErrorMessage!)));
-                    continue;
-                }
-                replacements[(row.Kind, row.Index)] = WithCalculatedFields(feature, validation.Value!);
+                replacements[(row.Kind, row.Index)] = updated;
             }
         }
 
         return new(ReplaceCalculatedFeatures(check.Batch, replacements), rejected);
+    }
+
+    private static RowRuleOutcome ApplyRowRules(FeatureEditCheck check, FeatureEditRow row, Dictionary<long, string> conflicts)
+    {
+        if (row.ObjectId is { } id && conflicts.TryGetValue(id, out var conflictMessage))
+            return new(null, conflictMessage);
+
+        var result = EvaluateRules(check, row);
+        if (!result.IsValid)
+            return new(null, result.Violations[0].Message);
+
+        if (row.Feature is not { } feature)
+            return default;
+
+        var calculated = ApplyCalculatedFields(check, row, result);
+        if (calculated.Rejection is not null)
+            return calculated;
+
+        var effectiveAttributes = (calculated.UpdatedFeature ?? feature).Attributes;
+        if (row.Kind == FeatureEditOperationKind.Create
+            && EditProcessor.DescribeMissingCalculatedCreateFields(check.Resource, effectiveAttributes) is { } missing)
+        {
+            return new(null, missing);
+        }
+
+        return calculated;
+    }
+
+    private static RowRuleOutcome ApplyCalculatedFields(FeatureEditCheck check, FeatureEditRow row, AttributeRuleApplicationResult result)
+    {
+        if (result.CalculatedFields.Count == 0 || row.Feature is not { } feature)
+            return default;
+
+        var validation = ValidateCalculatedFields(check, row, result);
+        return validation.IsValid
+            ? new(WithCalculatedFields(feature, validation.Value!), null)
+            : new(null, DomainMessage(check, row, validation.ErrorMessage!));
     }
 
     private static AttributeRuleApplicationResult EvaluateRules(FeatureEditCheck check, FeatureEditRow row)
