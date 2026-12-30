@@ -317,25 +317,41 @@ public sealed partial class SpatialAnalyticsRestTests
     }
 
     [IntegrationTheory]
-    [InlineData("featureCount", true)]
-    [InlineData("bufferGeometry", true)]
-    [InlineData("geometry", true)]
-    [InlineData("clusterGeometry", true)]
-    [InlineData("objectid", false)]
+    [InlineData("featureCount")]
+    [InlineData("bufferGeometry")]
+    [InlineData("geometry")]
+    [InlineData("clusterGeometry")]
     [Operation(Operations.QueryBufferAggregate)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryBufferAggregate")]
-    public async Task QueryBufferAggregate_ReservedGroupByField_ReturnsBadRequest(string groupByField, bool dissolve)
+    public async Task QueryBufferAggregate_ReservedGroupByField_ReturnsBadRequest(string groupByField)
     {
         var body = await PostRestAnalyticsExpectingBadRequestAsync("queryBufferAggregate", new
         {
             distance = 500,
             unit = "meters",
-            dissolve,
+            dissolve = true,
             groupByFields = groupByField,
             f = "json"
         });
 
         body.Should().Contain(groupByField).And.Contain("reserved");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryBufferAggregate)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryBufferAggregate")]
+    public async Task QueryBufferAggregate_PerFeatureObjectIdGroupByField_ReturnsBadRequest()
+    {
+        var body = await PostRestAnalyticsExpectingBadRequestAsync("queryBufferAggregate", new
+        {
+            distance = 500,
+            unit = "meters",
+            dissolve = false,
+            groupByFields = "objectid",
+            f = "json"
+        });
+
+        body.Should().Contain("objectid").And.Contain("reserved");
     }
 
     [IntegrationTest]
