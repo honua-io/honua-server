@@ -2,9 +2,12 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.Json;
 using System.Xml.Linq;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Domain;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Multidimensional.Domain;
@@ -413,6 +416,61 @@ public sealed class ImageServerKeyPropertiesRasterInfoTests
         var third = ImageServerStatisticsBudget.CreateStatisticsOperationKey(null, 1, [7], RasterMergeStrategy.Min, [3]);
         first.Should().NotBe(all).And.NotBe(third);
     }
+
+    [UnitTheory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void BuildResponse_NonFiniteNoDataValue_OmitsNoDataAndSerializesCleanly(double nonFiniteNoData)
+    {
+        var response = ImageServerKeyPropertiesHandler.BuildResponse(Raster with { NoDataValue = nonFiniteNoData });
+
+        response.NoDataValue.Should().BeNull();
+        var json = JsonSerializer.Serialize(response, ImageServerJsonContext.Default.KeyPropertiesResponse);
+        json.Should().NotContain("NoDataValue");
+    }
+
+    [UnitTest]
+    public async Task GetKeyPropertiesAsync_CogOnlyLayerWithNanNoData_ReturnsOkAndOmitsNoDataValue()
+    {
+        var rasterStore = Substitute.For<IRasterStore>();
+        rasterStore.GetPrimaryRasterInfoAsync(1, Arg.Any<CancellationToken>()).Returns((RasterInfo?)null);
+        var cogStore = Substitute.For<ICogStore>();
+        cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([CreateCogRegistration("nan")]);
+
+        var handler = new ImageServerKeyPropertiesHandler(
+            ImageServerTestFixtures.BuildGraphWithLayer(1),
+            rasterStore,
+            NullLogger<ImageServerKeyPropertiesHandler>.Instance);
+        var context = ImageServerTestFixtures.CreateContext("/rest/services/1/ImageServer/keyProperties", services =>
+        {
+            services.AddSingleton(rasterStore);
+            services.AddSingleton(cogStore);
+        });
+
+        var result = await handler.GetKeyPropertiesAsync(context, 1, CancellationToken.None);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body);
+        (await reader.ReadToEndAsync()).Should().NotContain("NoDataValue");
+    }
+
+    private static CogRegistration CreateCogRegistration(string noData) => new()
+    {
+        Id = 7,
+        LayerId = 1,
+        Name = "nan-nodata-cog",
+        Provider = CloudStorageProvider.AwsS3,
+        Bucket = "test-bucket",
+        ObjectKey = "cog/nan.tif",
+        Metadata = new CogMetadata(
+            512, 512, 1, "float32", 3857, "DEFLATE", 256, 256, [],
+            new RasterExtent { XMin = 0, YMin = 0, XMax = 10, YMax = 10, Srid = 3857 },
+            NoData: noData),
+        CreatedAt = DateTimeOffset.UnixEpoch,
+    };
 
     private static XElement ExtractBandOperation(string values)
         => XElement.Parse($"""
