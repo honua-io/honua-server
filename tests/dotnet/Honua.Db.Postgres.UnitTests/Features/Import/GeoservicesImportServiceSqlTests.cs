@@ -296,13 +296,7 @@ public sealed class GeoservicesImportServiceSqlTests
             }
             """);
 
-        var method = typeof(GeoservicesImportService).GetMethod(
-            "ConvertEsriGeometryToGeoJson",
-            BindingFlags.NonPublic | BindingFlags.Static);
-
-        method.Should().NotBeNull();
-
-        var geoJson = (string?)method!.Invoke(null, [geometry.RootElement]);
+        var geoJson = ConvertGsrGeometryToGeoJson(geometry.RootElement);
 
         geoJson.Should().NotBeNull();
         using var converted = JsonDocument.Parse(geoJson!);
@@ -316,7 +310,7 @@ public sealed class GeoservicesImportServiceSqlTests
     }
 
     [Fact]
-    public void ConvertEsriGeometryToGeoJson_HoleTouchingShellRightEdgeAtFirstVertex_RetainsHollowHole()
+    public void ConvertGsrGeometryToGeoJson_HoleTouchingShellRightEdgeAtFirstVertex_RetainsHollowHole()
     {
         using var geometry = JsonDocument.Parse("""
             {
@@ -327,7 +321,7 @@ public sealed class GeoservicesImportServiceSqlTests
             }
             """);
 
-        var geoJson = GeoservicesImportService.ConvertEsriGeometryToGeoJson(geometry.RootElement);
+        var geoJson = ConvertGsrGeometryToGeoJson(geometry.RootElement);
         var ewkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
             geometry.RootElement,
             new GeoservicesImportService.GeometryDimensions(),
@@ -348,7 +342,7 @@ public sealed class GeoservicesImportServiceSqlTests
     }
 
     [Fact]
-    public void ConvertEsriGeometryToGeoJson_AdjacentPartTouchingShellLeftEdgeAtFirstVertex_PreservesBothParts()
+    public void ConvertGsrGeometryToGeoJson_AdjacentPartTouchingShellLeftEdgeAtFirstVertex_PreservesBothParts()
     {
         using var geometry = JsonDocument.Parse("""
             {
@@ -359,7 +353,7 @@ public sealed class GeoservicesImportServiceSqlTests
             }
             """);
 
-        var geoJson = GeoservicesImportService.ConvertEsriGeometryToGeoJson(geometry.RootElement);
+        var geoJson = ConvertGsrGeometryToGeoJson(geometry.RootElement);
         var ewkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
             geometry.RootElement,
             new GeoservicesImportService.GeometryDimensions(),
@@ -377,6 +371,9 @@ public sealed class GeoservicesImportServiceSqlTests
         multiPolygon.NumGeometries.Should().Be(2);
         multiPolygon.Area.Should().BeApproximately(102d, 1e-9);
     }
+
+    private static string? ConvertGsrGeometryToGeoJson(JsonElement geometry)
+        => GeoservicesImportService.ConvertEsriGeometryToGeoJson(geometry);
 
     [Theory]
     [InlineData("99999999999999999")]

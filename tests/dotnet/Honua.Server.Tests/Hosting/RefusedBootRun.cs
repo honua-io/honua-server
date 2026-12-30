@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using FluentAssertions;
+using Honua.Server.Hosting;
 using Honua.TestKit;
 
 namespace Honua.Server.Tests.Hosting;
@@ -13,6 +14,12 @@ internal sealed record RefusedBootRun(bool Exited, int ExitCode, string Output)
     private const int TailLength = 4000;
 
     public string Tail => Output.Length <= TailLength ? Output : Output[^TailLength..];
+
+    // The server reports an unhandled error itself and exits with the code of a refusal. The runtime's own text
+    // appears when that report did not run.
+    public static void AssertNoUnhandledError(string output)
+        => output.Should().NotContain("Unhandled exception")
+            .And.NotContain(ProcessErrorLog.UnhandledErrorMessage, "the entry point must handle the refusal");
 
     // The cached test payload's server in Production against the given database; callers add the setting under test.
     public static ProcessStartInfo ProductionServer(string connectionString, IEnumerable<string> inheritedKeysToRemove)
