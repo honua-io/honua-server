@@ -80,7 +80,7 @@ internal static class PostgresConfigurationStoreRegistration
         if (HasDatabase(provider))
         {
             var trustStore = provider.GetRequiredService<PostgresClientCertificateTrustStore>();
-            refresh.RegisterClientCertificateTrustSnapshot(trustStore.ReplaceSnapshot);
+            refresh.RegisterClientCertificateTrustRefresh(trustStore.RefreshSnapshotAsync);
         }
 
         return refresh;

@@ -15,9 +15,11 @@ internal sealed partial class PostgresClientCertificateTrustStore(
     IOptions<ClientCertificateAuthenticationOptions>? options = null,
     IHttpContextAccessor? contexts = null) : IClientCertificateTrustStore, IClientCertificateTrustSnapshot, IDisposable
 {
+    private static readonly ConfigurationCollection<ClientCertificateTrustProfile> Collection =
+        new("client-certificate-trust", SharedConfigurationJsonContext.Default.ClientCertificateTrustProfile);
+
     private readonly ConfiguredClientCertificateTrustBootstrap _bootstrap = new(documents, options?.Value);
-    private readonly ConfigurationCollectionStore<ClientCertificateTrustProfile> _store = new(documents,
-        new("client-certificate-trust", SharedConfigurationJsonContext.Default.ClientCertificateTrustProfile), contexts);
+    private readonly ConfigurationCollectionStore<ClientCertificateTrustProfile> _store = new(documents, Collection, contexts);
 
     private readonly SemaphoreSlim _seedGate = new(1, 1);
     private readonly object _snapshotGate = new();
@@ -30,7 +32,7 @@ internal sealed partial class PostgresClientCertificateTrustStore(
 
     internal void ReplaceSnapshot(IReadOnlyList<ClientCertificateTrustProfile> profiles)
     {
-        if (profiles.Count == 0 && !_seeded)
+        if (!_seeded)
         {
             return;
         }
@@ -39,6 +41,23 @@ internal sealed partial class PostgresClientCertificateTrustStore(
         {
             _cachedProfiles = profiles.ToArray();
         }
+    }
+
+    internal async Task RefreshSnapshotAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await SeedProfilesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (CryptographicException)
+        {
+            // Keep the last known snapshot until the unreadable document is repaired;
+            // request-time validation still fails closed through ListProfilesAsync.
+            return;
+        }
+
+        var snapshot = await documents.ReadReadableAsync(Collection, cancellationToken).ConfigureAwait(false);
+        ReplaceSnapshot(snapshot.Documents.Select(document => document.Value).ToArray());
     }
 
     public async Task<IReadOnlyList<ClientCertificateTrustProfile>> ListProfilesAsync(string? environmentId = null, CancellationToken cancellationToken = default)
