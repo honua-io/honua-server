@@ -1278,7 +1278,7 @@ public sealed partial class GeoprocessingJobServiceTests
             });
         var layerAuthorizer = Substitute.For<ILayerAccessAuthorizer>();
         layerAuthorizer
-            .AuthorizeLayerAsync(
+            .AuthorizeRasterLayerAsync(
                 Arg.Any<ClaimsPrincipal>(),
                 42,
                 AuthorizationOperation.Query,
@@ -1327,7 +1327,7 @@ public sealed partial class GeoprocessingJobServiceTests
             .Returns(RasterSourceLayerResolution.Success(42));
         var layerAuthorizer = Substitute.For<ILayerAccessAuthorizer>();
         layerAuthorizer
-            .AuthorizeLayerAsync(
+            .AuthorizeRasterLayerAsync(
                 Arg.Any<ClaimsPrincipal>(),
                 42,
                 AuthorizationOperation.Query,
@@ -1401,7 +1401,7 @@ public sealed partial class GeoprocessingJobServiceTests
 
         var failure = (await act.Should().ThrowAsync<GeoprocessingAuthorizationException>()).Which;
         failure.Message.Should().NotContain("91").And.NotContain("7");
-        await layerAuthorizer.DidNotReceive().AuthorizeLayerAsync(
+        await layerAuthorizer.DidNotReceive().AuthorizeRasterLayerAsync(
             Arg.Any<ClaimsPrincipal>(), Arg.Any<int>(), Arg.Any<AuthorizationOperation>(), Arg.Any<CancellationToken>());
         await rasterResolver.DidNotReceive().ResolveAsync(
             Arg.Any<RasterSourceReference>(), Arg.Any<CancellationToken>());
@@ -1415,7 +1415,7 @@ public sealed partial class GeoprocessingJobServiceTests
         var rasterResolver = Substitute.For<IGeoprocessingRasterSourceResolver>();
         var layerAuthorizer = Substitute.For<ILayerAccessAuthorizer>();
         layerAuthorizer
-            .AuthorizeLayerAsync(
+            .AuthorizeRasterLayerAsync(
                 Arg.Any<ClaimsPrincipal>(),
                 Arg.Any<int>(),
                 Arg.Any<AuthorizationOperation>(),
@@ -1430,7 +1430,7 @@ public sealed partial class GeoprocessingJobServiceTests
             CreateInlineRasterSourcePlan(inlineSource, layerId: 42), null, CreatePrincipal());
 
         job.Spec.Parameters["honua.geoprocessing.step.0.source"].Should().Be(inlineSource);
-        await layerAuthorizer.DidNotReceive().AuthorizeLayerAsync(
+        await layerAuthorizer.DidNotReceive().AuthorizeRasterLayerAsync(
             Arg.Any<ClaimsPrincipal>(), Arg.Any<int>(), Arg.Any<AuthorizationOperation>(), Arg.Any<CancellationToken>());
         await rasterResolver.DidNotReceive().ResolveLayerIdAsync(
             Arg.Any<RasterSourceReference>(), Arg.Any<CancellationToken>());
