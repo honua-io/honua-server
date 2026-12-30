@@ -239,40 +239,63 @@ public sealed class TestKitScenarioHelperTests
     [Theory]
     [Trait("Category", "Unit")]
     [Trait("Tier", Tiers.Fast)]
-    [InlineData(HttpStatusCode.OK, """{"error":{"code":400,"message":"Invalid where clause"}}""", true)]
-    [InlineData(HttpStatusCode.BadRequest, "", true)]
-    [InlineData(HttpStatusCode.OK, """{"error":{"code":404,"message":"Layer not found"}}""", false)]
-    [InlineData(HttpStatusCode.TooManyRequests, "", false)]
-    public async Task TestCql2SqlInjection_ClientErrorResponse_ReportsWhetherInputWasRefused(
+    [InlineData(HttpStatusCode.OK, """{"error":{"code":400,"message":"Invalid where clause"}}""")]
+    [InlineData(HttpStatusCode.BadRequest, "")]
+    public async Task TestCql2SqlInjection_BadRequestResponse_ReportsRejectedAsBadRequest(
         HttpStatusCode statusCode,
-        string body,
-        bool refusedAsBadRequest)
+        string body)
     {
         using var client = CreateStubClient(statusCode, body);
 
         var result = await SecurityTestScenarios.TestCql2SqlInjection(
             client, "/rest/services/test/FeatureServer/0/query", "where");
 
-        result.AllRejectedAsBadRequest.Should().Be(refusedAsBadRequest);
+        result.AllRejectedAsBadRequest.Should().BeTrue();
     }
 
     [Theory]
     [Trait("Category", "Unit")]
     [Trait("Tier", Tiers.Fast)]
-    [InlineData(HttpStatusCode.InternalServerError, "", false)]
-    [InlineData(HttpStatusCode.OK, """{"error":{"code":500,"message":"Query failed"}}""", false)]
-    [InlineData(HttpStatusCode.BadRequest, "", true)]
-    public async Task TestXssVulnerability_HttpResponse_ReportsServerErrorsUnsafe(
+    [InlineData(HttpStatusCode.OK, """{"error":{"code":404,"message":"Layer not found"}}""")]
+    [InlineData(HttpStatusCode.TooManyRequests, "")]
+    public async Task TestCql2SqlInjection_OtherClientErrorResponse_IsNotRejectedAsBadRequest(
         HttpStatusCode statusCode,
-        string body,
-        bool safe)
+        string body)
+    {
+        using var client = CreateStubClient(statusCode, body);
+
+        var result = await SecurityTestScenarios.TestCql2SqlInjection(
+            client, "/rest/services/test/FeatureServer/0/query", "where");
+
+        result.AllRejectedAsBadRequest.Should().BeFalse();
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", Tiers.Fast)]
+    [InlineData(HttpStatusCode.InternalServerError, "")]
+    [InlineData(HttpStatusCode.OK, """{"error":{"code":500,"message":"Query failed"}}""")]
+    public async Task TestXssVulnerability_ServerErrorResponse_ReportsUnsafe(
+        HttpStatusCode statusCode,
+        string body)
     {
         using var client = CreateStubClient(statusCode, body);
 
         var result = await SecurityTestScenarios.TestXssVulnerability(
             client, "/ogc/features/collections/0/items", "filter");
 
-        result.AllSafe.Should().Be(safe);
+        result.AllSafe.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task TestXssVulnerability_BadRequestResponse_ReportsSafe()
+    {
+        using var client = CreateStubClient(HttpStatusCode.BadRequest, "Invalid filter");
+
+        var result = await SecurityTestScenarios.TestXssVulnerability(
+            client, "/ogc/features/collections/0/items", "filter");
+
+        result.AllSafe.Should().BeTrue();
     }
 
     [UnitTest]
