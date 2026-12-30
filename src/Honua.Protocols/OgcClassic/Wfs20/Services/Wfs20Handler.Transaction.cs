@@ -444,7 +444,7 @@ internal sealed partial class Wfs20Handler
                 context, descriptor, cancellationToken).ConfigureAwait(false);
             state.DistinctPublicationIds.Add(descriptor.Publication.Metadata.Id);
             var feature = await BuildTransactionInsertFeatureAsync(
-                descriptor.Resource,
+                descriptor,
                 featureElement,
                 cancellationToken,
                 actionSrsName).ConfigureAwait(false);
@@ -512,7 +512,7 @@ internal sealed partial class Wfs20Handler
         state.DistinctPublicationIds.Add(descriptor.Publication.Metadata.Id);
 
         var changes = await ParseTransactionUpdateChangesAsync(
-            descriptor.Resource, updateElement, cancellationToken, actionSrsName).ConfigureAwait(false);
+            descriptor, updateElement, cancellationToken, actionSrsName).ConfigureAwait(false);
         var targetIds = await ResolveTransactionTargetObjectIdsAsync(
             descriptor,
             updateElement,
@@ -719,7 +719,7 @@ internal sealed partial class Wfs20Handler
         }
 
         var replacement = await BuildTransactionReplaceFeatureAsync(
-            descriptor.Resource,
+            descriptor,
             targetIds[0],
             featureElement,
             cancellationToken,
@@ -744,13 +744,14 @@ internal sealed partial class Wfs20Handler
 
 
     private async Task<Feature> BuildTransactionInsertFeatureAsync(
-        MetadataV2Object resource,
+        WfsFeatureTypeDescriptor descriptor,
         XElement featureElement,
         CancellationToken cancellationToken,
         string? actionSrsName = null)
     {
+        var resource = descriptor.Resource;
         var payload = await ReadTransactionFeaturePayloadAsync(
-            resource, featureElement, cancellationToken, actionSrsName).ConfigureAwait(false);
+            descriptor, featureElement, cancellationToken, actionSrsName).ConfigureAwait(false);
         var sanitizedAttributes = EditorTrackingBatch.OmitClientValues(resource, payload.Attributes);
 
         return await CreateTransactionFeatureAsync(
@@ -761,14 +762,15 @@ internal sealed partial class Wfs20Handler
 
 
     private async Task<Feature> BuildTransactionReplaceFeatureAsync(
-        MetadataV2Object resource,
+        WfsFeatureTypeDescriptor descriptor,
         long objectId,
         XElement featureElement,
         CancellationToken cancellationToken,
         string? actionSrsName = null)
     {
+        var resource = descriptor.Resource;
         var payload = await ReadTransactionFeaturePayloadAsync(
-            resource, featureElement, cancellationToken, actionSrsName).ConfigureAwait(false);
+            descriptor, featureElement, cancellationToken, actionSrsName).ConfigureAwait(false);
         var sanitizedAttributes = EditorTrackingBatch.OmitClientValues(resource, payload.Attributes);
 
         _ = RequireValidAttributes(Edits.MutationValidator.ValidateAttributes(
@@ -860,11 +862,13 @@ internal sealed partial class Wfs20Handler
 
 
     private async Task<TransactionFeaturePayload> ReadTransactionFeaturePayloadAsync(
-        MetadataV2Object resource,
+        WfsFeatureTypeDescriptor descriptor,
         XElement featureElement,
         CancellationToken cancellationToken,
         string? actionSrsName = null)
     {
+        var resource = descriptor.Resource;
+        var fieldTarget = new TransactionFieldTarget(resource, descriptor.Publication.FieldAliases);
         var attributes = ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);
         var gmlAssignedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         byte[]? geometry = null;
@@ -890,7 +894,7 @@ internal sealed partial class Wfs20Handler
 
             // Attribute-only schemas still advertise geometry for spatial resources.
             // Resolve that fallback before field lookup, without shadowing declared attributes.
-            if (geometryField is null && IsFallbackTransactionGeometryProperty(resource, propertyElement.Name.LocalName))
+            if (geometryField is null && IsFallbackTransactionGeometryProperty(fieldTarget, propertyElement.Name.LocalName))
             {
                 geometry = await ParseTransactionGeometryPropertyAsync(
                     propertyElement, resource, cancellationToken, actionSrsName).ConfigureAwait(false);
@@ -898,7 +902,7 @@ internal sealed partial class Wfs20Handler
             }
 
             var resolution = ResolveTransactionField(
-                resource,
+                fieldTarget,
                 propertyElement.Name.LocalName,
                 propertyElement.Name.NamespaceUri());
             if (!resolution.HasValue)
@@ -936,11 +940,13 @@ internal sealed partial class Wfs20Handler
 
 
     private async Task<TransactionFeatureChanges> ParseTransactionUpdateChangesAsync(
-        MetadataV2Object resource,
+        WfsFeatureTypeDescriptor descriptor,
         XElement updateElement,
         CancellationToken cancellationToken,
         string? actionSrsName = null)
     {
+        var resource = descriptor.Resource;
+        var fieldTarget = new TransactionFieldTarget(resource, descriptor.Publication.FieldAliases);
         var attributes = ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);
         var propertyElements = updateElement.Elements()
             .Where(element => string.Equals(element.Name.LocalName, "Property", StringComparison.OrdinalIgnoreCase))
@@ -1000,7 +1006,7 @@ internal sealed partial class Wfs20Handler
                 continue;
             }
 
-            if (geometryField is null && IsFallbackTransactionGeometryProperty(resource, nameElement.Value))
+            if (geometryField is null && IsFallbackTransactionGeometryProperty(fieldTarget, nameElement.Value))
             {
                 geometrySpecified = true;
                 geometry = valueElement == null
@@ -1010,7 +1016,7 @@ internal sealed partial class Wfs20Handler
                 continue;
             }
 
-            var fieldResolution = ResolveTransactionField(resource, rawPropertyName, propertyNamespace);
+            var fieldResolution = ResolveTransactionField(fieldTarget, rawPropertyName, propertyNamespace);
             if (!fieldResolution.HasValue)
             {
                 continue;
@@ -1393,41 +1399,64 @@ internal sealed partial class Wfs20Handler
             ?? throw new WfsTransactionException("InvalidValue", $"Unknown feature type '{requestedTypeName}'.", "typeName");
 
 
-    private static bool IsFallbackTransactionGeometryProperty(MetadataV2Object resource, string rawName)
-        => ResolveGeometryPropertyName(resource) is { } geometryProperty &&
-           WfsPropertyNameResolver.MatchesGeometryProperty(rawName, geometryProperty) &&
-           WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, rawName) { AllowGeometryAlias = true, IncludeHiddenFields = true }) is null;
+    private readonly record struct TransactionFieldTarget(
+        MetadataV2Object Resource,
+        IReadOnlyDictionary<string, string>? FieldAliases);
+
+    private static bool IsFallbackTransactionGeometryProperty(TransactionFieldTarget target, string rawName)
+    {
+        if (ResolveGeometryPropertyName(target.Resource) is not { } geometryProperty)
+        {
+            return false;
+        }
+
+        var exposedGeometry = OgcExposedFieldMapping.For(target.Resource, target.FieldAliases)
+            .ExposedGeometryName(target.Resource, geometryProperty);
+        var matchesGeometry = WfsPropertyNameResolver.MatchesGeometryProperty(rawName, geometryProperty) ||
+            (exposedGeometry is not null && WfsPropertyNameResolver.MatchesGeometryProperty(rawName, exposedGeometry));
+        return matchesGeometry &&
+            WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(target.Resource, rawName)
+            {
+                AllowGeometryAlias = true,
+                IncludeHiddenFields = true,
+                FieldAliases = target.FieldAliases
+            }) is null;
+    }
 
     internal static TransactionFieldResolution? ResolveTransactionField(
         MetadataV2Object resource,
         string rawName,
         string? namespaceName = null)
+        => ResolveTransactionField(new TransactionFieldTarget(resource, null), rawName, namespaceName);
+
+    private static TransactionFieldResolution? ResolveTransactionField(
+        TransactionFieldTarget target,
+        string rawName,
+        string? namespaceName = null)
     {
+        var resource = target.Resource;
         var normalizedName = NormalizeTransactionPropertyReference(rawName);
         if (TryResolveGmlTransactionField(resource, normalizedName, rawName, namespaceName, out var gmlField))
         {
-            return gmlField == null
-                ? null
-                : new TransactionFieldResolution(gmlField, IsGmlProperty: true);
+            return gmlField == null ? null : new TransactionFieldResolution(gmlField, IsGmlProperty: true);
         }
 
         // Hidden and caller-masked fields are withheld from transaction writes just like reads.
-        var resolvedName = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, rawName) { AllowGeometryAlias = true }) ??
-            WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, normalizedName) { AllowGeometryAlias = true });
+        var resolvedName =
+            WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, rawName) { AllowGeometryAlias = true, FieldAliases = target.FieldAliases }) ??
+            WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, normalizedName) { AllowGeometryAlias = true, FieldAliases = target.FieldAliases });
         if (resolvedName == null)
         {
             throw new ArgumentException($"Unknown property '{rawName}' for feature type '{GetResourceFeatureTypeName(resource)}'.");
         }
 
         var primaryKeyField = resource.FindPrimaryIdField();
-        if (primaryKeyField != null &&
-            resolvedName.Equals(primaryKeyField.Name, StringComparison.OrdinalIgnoreCase))
+        if (primaryKeyField != null && resolvedName.Equals(primaryKeyField.Name, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        var resolvedField = resource.SchemaFields.FirstOrDefault(field =>
-            field.Name.Equals(resolvedName, StringComparison.OrdinalIgnoreCase))
+        var resolvedField = resource.SchemaFields.FirstOrDefault(field => field.Name.Equals(resolvedName, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException($"Unknown property '{rawName}' for feature type '{GetResourceFeatureTypeName(resource)}'.");
 
         return new TransactionFieldResolution(resolvedField, IsGmlProperty: false);
