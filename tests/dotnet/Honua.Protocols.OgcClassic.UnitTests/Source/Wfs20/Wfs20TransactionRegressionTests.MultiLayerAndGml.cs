@@ -52,7 +52,7 @@ public sealed partial class Wfs20TransactionRegressionTests
               <cities:cities>
                 <cities:name>spatial-row</cities:name>
                 <gml:pointProperty>
-                  <gml:Point srsName="EPSG:4326"><gml:pos>-122.4 37.8</gml:pos></gml:Point>
+                  <gml:Point srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>37.8 -122.4</gml:pos></gml:Point>
                 </gml:pointProperty>
               </cities:cities>
             </wfs:Insert>
