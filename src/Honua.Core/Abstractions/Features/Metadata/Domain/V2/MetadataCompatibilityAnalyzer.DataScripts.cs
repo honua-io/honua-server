@@ -11,14 +11,14 @@ public static partial class MetadataCompatibilityAnalyzer
     private static List<MetadataCompatibilityFinding> ApplyDataScriptCoverage(
         List<MetadataCompatibilityFinding> findings,
         MetadataV2GraphSnapshot targetSnapshot,
-        IReadOnlyList<MetadataDataScriptEntry> dataScripts,
-        IReadOnlyList<string> packageTargets,
-        string targetEnvironment)
+        IReadOnlyList<MetadataDataScriptEntry> dataScripts)
     {
         if (dataScripts.Count == 0)
         {
             return findings;
         }
+
+        var targetEnvironment = targetSnapshot.Graph.Environment;
 
         var updated = new List<MetadataCompatibilityFinding>(findings.Count);
         var scriptMismatchFindings = new List<MetadataCompatibilityFinding>();

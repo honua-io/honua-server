@@ -48,6 +48,16 @@ public sealed class MetadataCompatibilityPrevalidationService(
         activity?.SetTag("metadata.package_id", resolvedPackage.PackageId);
         activity?.SetTag("metadata.source_revision", resolvedPackage.SourceRevision);
 
+        if (!IsDeclaredTargetEnvironment(resolvedPackage, targetEnvironment))
+        {
+            var disallowed = MetadataCompatibilityAnalyzer.CreateDisallowedTargetReport(
+                resolvedPackage,
+                targetEnvironment,
+                _timeProvider.GetUtcNow()) with { ScriptCount = dataScripts.Count };
+            TagReport(activity, disallowed);
+            return disallowed;
+        }
+
         var sourceSnapshot = await snapshotReader.GetByRevisionAsync(
                 resolvedPackage.SourceEnvironment,
                 resolvedPackage.SourceRevision,
@@ -173,6 +183,12 @@ public sealed class MetadataCompatibilityPrevalidationService(
             scriptCount);
         return new PackageResolution(null, report);
     }
+
+    private static bool IsDeclaredTargetEnvironment(MetadataReleasePackage package, string targetEnvironment)
+        => package.TargetEnvironments is not null
+            && package.TargetEnvironments.Any(target =>
+                !string.IsNullOrWhiteSpace(target)
+                && string.Equals(target.Trim(), targetEnvironment, StringComparison.OrdinalIgnoreCase));
 
     private static string NormalizeTargetEnvironment(string targetEnvironment)
     {

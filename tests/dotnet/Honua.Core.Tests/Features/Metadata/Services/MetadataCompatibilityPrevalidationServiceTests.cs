@@ -51,7 +51,7 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
 
         var report = await service.PrevalidateAsync(new MetadataCompatibilityPrevalidationRequest
         {
-            ReleasePackage = BuildPackage(),
+            ReleasePackage = BuildPackage() with { TargetEnvironments = ["staging", "prod"] },
             TargetEnvironment = "prod",
         });
 
@@ -119,6 +119,46 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
             exception.Message.Should().Contain(expectedSnippet);
             exception.Message.Should().NotContain("affectedSemanticId");
         }
+    }
+
+    [UnitTest]
+    public async Task PrevalidateAsync_WithTargetEnvironmentNotInPackageTargets_ReturnsBlockedReport()
+    {
+        var service = CreateService(
+            new InMemoryMetadataReleasePackageStore(),
+            BuildGraph("dev", 41, includeField: true),
+            BuildGraph("production", 12, includeField: true));
+
+        var report = await service.PrevalidateAsync(new MetadataCompatibilityPrevalidationRequest
+        {
+            ReleasePackage = BuildPackage(),
+            TargetEnvironment = "production",
+        });
+
+        report.Status.Should().Be(MetadataCompatibilityStatus.Blocked);
+        report.CanPromote.Should().BeFalse();
+        report.Findings.Should().ContainSingle(finding =>
+            finding.Code == MetadataCompatibilityCode.TargetEnvironmentNotAllowed
+            && finding.Severity == MetadataCompatibilityFindingSeverity.Error
+            && finding.Message.Contains("production", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [UnitTest]
+    public async Task PrevalidateAsync_WithDifferentCasingOfDeclaredTargetEnvironment_AllowsPromotion()
+    {
+        var service = CreateService(
+            new InMemoryMetadataReleasePackageStore(),
+            BuildGraph("dev", 41, includeField: true),
+            BuildGraph("staging", 7, includeField: true));
+
+        var report = await service.PrevalidateAsync(new MetadataCompatibilityPrevalidationRequest
+        {
+            ReleasePackage = BuildPackage(),
+            TargetEnvironment = "STAGING",
+        });
+
+        report.Status.Should().Be(MetadataCompatibilityStatus.Ready);
+        report.CanPromote.Should().BeTrue();
     }
 
     private static MetadataCompatibilityPrevalidationService CreateService(

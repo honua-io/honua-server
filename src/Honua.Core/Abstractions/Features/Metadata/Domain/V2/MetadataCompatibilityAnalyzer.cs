@@ -59,6 +59,47 @@ public static partial class MetadataCompatibilityAnalyzer
             scriptCount);
     }
 
+    public static MetadataCompatibilityReport CreateDisallowedTargetReport(
+        MetadataReleasePackage package,
+        string targetEnvironment,
+        DateTimeOffset generatedAt)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        ArgumentNullException.ThrowIfNull(targetEnvironment);
+
+        var normalizedTarget = targetEnvironment.Trim();
+        var allowedTargets = package.TargetEnvironments is { Count: > 0 }
+            ? string.Join(", ", package.TargetEnvironments)
+            : "<none>";
+        var affectedId = string.IsNullOrWhiteSpace(package.Metadata.Id)
+            ? package.PackageId.ToString("D")
+            : package.Metadata.Id;
+        var finding = Finding(
+            MetadataCompatibilityCode.TargetEnvironmentNotAllowed,
+            MetadataCompatibilityFindingSeverity.Error,
+            MetadataCompatibilityFindingKind.State,
+            affectedId,
+            MetadataSemanticArtifactKind.Resource,
+            null,
+            package.Metadata.Title ?? package.Metadata.Name,
+            $"Target environment '{normalizedTarget}' is not included in the release package's declared target environments ({allowedTargets}).",
+            Value("targetEnvironments", allowedTargets),
+            Value("targetEnvironment", normalizedTarget),
+            MetadataCompatibilityRequiredAction.ManualReview,
+            MetadataCompatibilityCoverageState.Uncovered);
+
+        return BuildReport(
+            package,
+            normalizedTarget,
+            targetRevision: null,
+            targetEtag: null,
+            generatedAt,
+            [finding],
+            Array.Empty<MetadataAffectedDependent>(),
+            Array.Empty<MetadataDataScriptEntry>(),
+            scriptCount: 0);
+    }
+
     public static MetadataCompatibilityReport Analyze(
         MetadataReleasePackage package,
         MetadataV2GraphSnapshot sourceSnapshot,
@@ -127,7 +168,7 @@ public static partial class MetadataCompatibilityAnalyzer
             }
         }
 
-        findings = ApplyDataScriptCoverage(findings, targetSnapshot, dataScripts, package.TargetEnvironments, targetSnapshot.Graph.Environment);
+        findings = ApplyDataScriptCoverage(findings, targetSnapshot, dataScripts);
         var dependents = BuildAffectedDependents(package, targetSnapshot, changedSemanticIds, findings);
         return BuildReport(
             package,
