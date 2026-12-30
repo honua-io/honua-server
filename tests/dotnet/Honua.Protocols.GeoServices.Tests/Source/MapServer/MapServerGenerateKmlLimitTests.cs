@@ -57,6 +57,12 @@ public sealed class MapServerGenerateKmlLimitTests : IAsyncLifetime
 
         var singleNames = await FetchKmlPlacemarkNamesAsync(serviceName, "show:0");
         singleNames.Should().BeEquivalentTo("kml-layer-0");
+
+        var defaultVisibleNames = await FetchKmlPlacemarkNamesAsync(serviceName, "show:");
+        defaultVisibleNames.Should().BeEquivalentTo("kml-layer-0", "kml-layer-1");
+
+        var emptyNames = await FetchKmlPlacemarkNamesAsync(serviceName, "show:-1");
+        emptyNames.Should().BeEmpty();
     }
 
     [IntegrationTest]
@@ -109,7 +115,7 @@ public sealed class MapServerGenerateKmlLimitTests : IAsyncLifetime
         ];
 
         var mapLayerType = graph.Publications
-            .First(publication => publication.ServiceId == WebAppFixture.TestServiceId && publication.LayerIndex == WebAppFixture.TestLayerId)
+            .First(publication => publication.ServiceId == "svc-test-map" && publication.LayerIndex == WebAppFixture.TestLayerId)
             .PublicationType;
 
         foreach (var spec in specs)
