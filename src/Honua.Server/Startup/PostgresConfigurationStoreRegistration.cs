@@ -47,7 +47,10 @@ internal static class PostgresConfigurationStoreRegistration
         services.RemoveAll<IOidcProviderStore>();
         services.AddSingleton<IOidcProviderStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresOidcProviderStore>()
-            : new InMemoryOidcProviderStore(provider.GetService<IHttpClientFactory>(), provider.GetRequiredService<OidcRuntimeProviderRegistry>()));
+            : new InMemoryOidcProviderStore(
+                provider.GetService<IHttpClientFactory>(),
+                provider.GetRequiredService<OidcRuntimeProviderRegistry>(),
+                provider.GetService<ILogger<InMemoryOidcProviderStore>>()));
         services.RemoveAll<IRateLimitPolicyStore>();
         services.AddSingleton<IRateLimitPolicyStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresRateLimitPolicyStore>() : new InMemoryRateLimitPolicyStore());

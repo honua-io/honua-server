@@ -204,7 +204,9 @@ warning and is retried after five minutes, then 10, 20 and 40 minutes and hourly
 after that; a successful retry clears it. Each
 failed scheduled check writes a warning log, event ID 9499, naming the check and
 the failure class (for example `HTTP 503` or a DNS or connection error) without
-the exception message. A failed findings store read (workflow operations,
+the exception message. OIDC discovery probe failures (from both scheduled checks
+and admin provider tests) write a warning log, event ID 9500, naming the provider
+ID and sanitized failure class without credentials or response bodies. A failed findings store read (workflow operations,
 external events) logs one warning (event 7463) naming the source, the read and
 its failure class, never the error text; an unchanged failure is logged at most
 every five minutes. Review release notes before approving an

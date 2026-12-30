@@ -20,7 +20,7 @@ using Microsoft.Extensions.Logging;
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
 [Protocol(TestProtocols.TestQuality)]
-public sealed class OpsSelfCheckSourceTests
+public sealed partial class OpsSelfCheckSourceTests
 {
     [UnitTheory]
     [InlineData("https://127.0.0.1")]
@@ -264,6 +264,7 @@ public sealed class OpsSelfCheckSourceTests
 
         Assert.False(result.IsReachable);
         var entry = Assert.Single(logCapture.Events, item => item.Level == LogLevel.Warning);
+        Assert.Equal(OidcProviderDiscoveryProbe.DiscoveryProbeFailedEventId, entry.EventId.Id);
         Assert.Equal(providerId, entry.Properties["ProviderId"]);
         Assert.Equal("HttpRequestException:NameResolutionError", entry.Properties["FailureClass"]);
         Assert.Null(entry.Exception);
@@ -321,7 +322,8 @@ public sealed class OpsSelfCheckSourceTests
         Assert.Equal(OpsSelfChecks.ManagedKeyRule, finding.Rule);
         Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
         var entry = Assert.Single(logCapture.Events, item => item.Level == LogLevel.Warning);
-        Assert.Equal("key-ring", entry.Properties["Component"]);
+        Assert.Equal(9499, entry.EventId.Id);
+        Assert.Equal(OpsSelfChecks.KeyRingComponent, entry.Properties["Component"]);
         Assert.Equal(expectedFailureClass, entry.Properties["FailureClass"]);
         Assert.Null(entry.Exception);
         Assert.All(entry.Properties.Values, value =>
