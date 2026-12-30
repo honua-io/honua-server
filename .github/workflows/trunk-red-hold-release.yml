@@ -98,6 +98,7 @@ jobs:
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
+          permission-issues: read
           permission-pull-requests: write
 
       - name: Remove trunk-red-hold from open pull requests

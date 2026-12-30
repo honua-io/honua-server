@@ -44,7 +44,10 @@ const sandbox = {
       if (start > 0) links.push(`<https://example.test/jobs?page=${params.page - 1}>; rel="prev"`);
       if (end < jobs.length) links.push(`<https://example.test/jobs?page=${params.page + 1}>; rel="next"`);
       return {data: {jobs: jobs.slice(start, end)}, headers: {link: links.join(', ')}};
-    }, async createWorkflowDispatch(params) { calls.push(['dispatch', params]); },
+    }, async createWorkflowDispatch(params) {
+      calls.push(['dispatch', params]);
+      if (input.dispatchFails) throw new Error('dispatch failed');
+    },
     async getWorkflowRunAttempt(params) {
       const run = input.runs.find(candidate => candidate.id === params.run_id);
       return {data: run.earlier_attempts[params.attempt_number - 1]};
@@ -53,7 +56,7 @@ const sandbox = {
       return {data: {workflow_runs: params.event === 'schedule' ? input.scheduled : (input.runs || [result])}};
     }},
     issues: {
-      async listForRepo() { return {data: input.issues}; },
+      async listForRepo(params) { return {data: params.state === 'closed' ? input.closedIssues ?? [] : input.issues}; },
       async create(params) { calls.push(['create', params]); },
       async createComment(params) { calls.push(['comment', params]); },
       async update(params) { calls.push(['update', params]); },
@@ -453,7 +456,7 @@ class WatchdogTests(unittest.TestCase):
 
         concurrency = DEFINITION['concurrency']
         self.assertEqual(concurrency['group'], 'trunk-signal-watchdog')
-        self.assertEqual(concurrency['cancel-in-progress'], 'true')
+        self.assertEqual(concurrency['cancel-in-progress'], 'false')
 
         watch = DEFINITION['jobs']['watch']
         canonical = yaml.load(
@@ -485,14 +488,29 @@ def affected_run(run_id, conclusion, minute):
 
 class RedTrunkAlarmTests(unittest.TestCase):
     def run_alarm(self, runs, issues=(), **recorded):
-        payload = dict(scheduled=[], issues=list(issues), runs=runs, jobErrors={},
+        payload = dict(scheduled=[], issues=list(issues), runs=runs, jobErrors=recorded.get('job_errors', {}),
+                       closedIssues=recorded.get('closed_issues', []), dispatchFails=recorded.get('dispatch_fails', False),
                        jobs={str(run['id']): run['jobs'] for run in runs if 'jobs' in run},
                        now=recorded.get('now'), env=RED_STEP['env'], script=RED_STEP['with']['script'])
         completed = subprocess.run(['node', '-e', WATCHDOG_HARNESS, json.dumps(payload)],
                                    text=True, capture_output=True, check=True)
         calls = json.loads(completed.stdout)
-        self.assertFalse(any(kind == 'exception' for kind, _ in calls), calls)
+        self.assertEqual(any(kind == 'exception' for kind, _ in calls), recorded.get('dispatch_fails', False), calls)
         return calls
+
+    @staticmethod
+    def saved_issue(calls, **changes):
+        body = [value['body'] for kind, value in calls if kind in ('create', 'update') and 'body' in value][-1]
+        return {'number': RED_ISSUE_NUMBER, 'title': 'Trunk CI is red', 'body': body, **changes}
+
+    @staticmethod
+    def listed_jobs(calls):
+        bodies = [value['body'] for kind, value in calls if kind in ('create', 'update') and 'body' in value]
+        return [line[2:].rsplit(': ', 1)[0] for line in bodies[-1].splitlines() if line.startswith('- ')] if bodies else []
+
+    @staticmethod
+    def job_reads(calls):
+        return [value['run_id'] for kind, value in calls if kind == 'jobs']
 
     def test_two_consecutive_red_full_runs_open_one_issue(self):
         calls = self.run_alarm([full_run(3, 'failure', 600), full_run(2, 'failure', 300),
@@ -520,7 +538,7 @@ class RedTrunkAlarmTests(unittest.TestCase):
                 red = full_run(3, 'failure', 600)
                 run_again = {**red, 'run_attempt': 2, 'earlier_attempts': [red], **latest}
                 calls = self.run_alarm([run_again, full_run(2, 'success', 300)], issues=[issue])
-                self.assertFalse(any(kind in ('update', 'comment') for kind, _ in calls), calls)
+                self.assertFalse(any(kind == 'comment' or 'state' in value for kind, value in calls), calls)
                 calls = self.run_alarm([run_again, full_run(2, 'failure', 300), full_run(1, 'success', 100)])
                 self.assertEqual(sum(kind == 'create' for kind, _ in calls), 1)
 
@@ -546,8 +564,7 @@ class RedTrunkAlarmTests(unittest.TestCase):
         calls = self.run_alarm([full_run(3, 'success', 600), full_run(2, 'failure', 300),
                                 full_run(1, 'failure', 100)], issues=[issue])
         self.assertTrue(any(kind == 'comment' and value['issue_number'] == RED_ISSUE_NUMBER for kind, value in calls))
-        self.assertIn(['update', {'owner': 'example', 'repo': 'server', 'issue_number': RED_ISSUE_NUMBER,
-                                  'state': 'closed'}], calls)
+        self.assertEqual([value['state'] for kind, value in calls if kind == 'update'], ['closed'])
         self.assertIn(['dispatch', {'owner': 'example', 'repo': 'server', 'ref': 'trunk',
                                     'workflow_id': 'trunk-red-hold-release.yml'}], calls)
 
@@ -572,9 +589,9 @@ class RedTrunkAlarmTests(unittest.TestCase):
             'the job was skipped': ({**affected_run(3, 'success', 400), 'jobs': [job('Shard A', 'skipped')]}, False),
             'the job passed': ({**affected_run(3, 'success', 400), 'jobs': [job('Shard A', 'success')]}, True),
             'the job passed in a run that is not finished': (
-                {**affected_run(3, None, 400), 'status': 'in_progress', 'jobs': [job('Shard A', 'success')]}, True),
+                {**affected_run(3, None, 400), 'status': 'in_progress', 'jobs': [job('Shard A', 'success')]}, False),
             'the job passed in a red full run': (
-                {**full_run(3, 'failure', 400), 'jobs': [job('Shard A', 'success'), job('Shard C', 'failure')]}, None),
+                {**full_run(3, 'failure', 400), 'jobs': [job('Shard A', 'success'), job('Shard C', 'failure')]}, False),
             'a later full run is green': (full_run(3, 'success', 400), True),
         }
         for name, (later, closes) in cases.items():
@@ -582,16 +599,120 @@ class RedTrunkAlarmTests(unittest.TestCase):
                 calls = self.run_alarm([later, red, green_full], issues=[issue])
                 updates = [value for kind, value in calls if kind == 'update']
                 self.assertEqual([update.get('state') for update in updates],
-                                 [] if closes is None else ['closed'] if closes else [None])
+                                 ['closed'] if closes else [None])
 
     def test_a_failed_job_that_is_run_again_stays_red_until_the_new_attempt_passes(self):
         run_again = {**affected_run(2, None, 300), 'status': 'in_progress', 'run_attempt': 2}
-        for latest, opens in (None, 1), ('failure', 1), ('success', 0):
+        for status, latest, opens in (('in_progress', None, 1), ('completed', 'failure', 1), ('completed', 'success', 0)):
             with self.subTest(latest=latest):
+                run_again.update(status=status, conclusion=latest)
                 run_again['jobs'] = [job('Shard A', latest, 2), job('Shard A', 'failure', 1)]
                 run_again['earlier_attempts'] = [{**affected_run(2, 'failure', 300), 'run_attempt': 1}]
                 calls = self.run_alarm([run_again, full_run(1, 'success', 100)])
                 self.assertEqual(sum(kind == 'create' for kind, _ in calls), opens)
+
+    def test_a_check_reads_only_runs_that_no_earlier_check_has_read(self):
+        red = {**affected_run(2, 'failure', 300), 'jobs': [job('Shard A', 'failure')]}
+        other = {**affected_run(3, 'success', 400), 'jobs': [job('Shard B', 'success')]}
+        first = self.run_alarm([other, red, full_run(1, 'success', 100)])
+        self.assertEqual(self.job_reads(first), [2, 3])
+
+        newer = {**affected_run(4, 'success', 500), 'jobs': [job('Shard C', 'success')]}
+        second = self.run_alarm([newer, other, red, full_run(1, 'success', 100)], issues=[self.saved_issue(first)])
+        self.assertEqual(self.job_reads(second), [4])
+        self.assertEqual(self.listed_jobs(second), ['Shard A'])
+
+        passed = {**affected_run(5, 'success', 600), 'jobs': [job('Shard A', 'success')]}
+        third = self.run_alarm([passed, newer, other, red, full_run(1, 'success', 100)], issues=[self.saved_issue(second)])
+        self.assertEqual(self.job_reads(third), [5])
+        self.assertEqual([value.get('state') for kind, value in third if kind == 'update'], ['closed'])
+
+        fourth = self.run_alarm([passed, newer, other, red, full_run(1, 'success', 100)],
+                                closed_issues=[self.saved_issue(third)])
+        self.assertEqual(self.job_reads(fourth), [])
+        self.assertFalse(any(kind in ('create', 'update') for kind, _ in fourth))
+
+    def test_a_long_red_window_is_read_in_bounded_checks(self):
+        limit = int(RED_STEP['env']['JOB_PAGES_PER_CHECK'])
+        red = {**affected_run(2, 'failure', 101), 'jobs': [job('Shard A', 'failure')]}
+        many = [{**affected_run(number, 'success', 100 + number), 'jobs': [{'name': 'Shard B'}] * 26} for number in range(3, 63)]
+        runs = [*reversed(many), red, full_run(1, 'success', 100)]
+        issues, reads = [], 0
+        for checks in range(1, 10):
+            calls = self.run_alarm(runs, issues=issues)
+            self.assertLessEqual(len(self.job_reads(calls)), limit + 1)
+            self.assertEqual(self.listed_jobs(calls), ['Shard A'])
+            reads += len(self.job_reads(calls))
+            issues = [self.saved_issue(calls)]
+            if 'still to be read' not in issues[0]['body']:
+                break
+        self.assertGreater(checks, 1)
+        self.assertEqual(reads, 1 + 2 * len(many))
+
+    def test_the_alarm_stays_open_while_runs_are_unread(self):
+        red = {**affected_run(2, 'failure', 300), 'jobs': [job('Shard A', 'failure')]}
+        passed = {**affected_run(3, 'success', 400), 'jobs': [job('Shard A', 'success')]}
+        newest = {**affected_run(4, 'failure', 500), 'jobs': [job('Shard B', 'failure')]}
+        issue = {'number': RED_ISSUE_NUMBER, 'title': 'Trunk CI is red'}
+        calls = self.run_alarm([newest, passed, red, full_run(1, 'success', 100)], issues=[issue],
+                               job_errors={'4:1': [502, 502, 502]})
+        self.assertFalse(any(value.get('state') == 'closed' for kind, value in calls if kind == 'update'))
+        self.assertTrue(any(kind == 'warning' and '502' in value for kind, value in calls))
+
+        calls = self.run_alarm([newest, passed, red, full_run(1, 'success', 100)], issues=[self.saved_issue(calls)])
+        self.assertEqual(self.job_reads(calls), [4])
+        self.assertEqual(self.listed_jobs(calls), ['Shard B'])
+
+    def test_a_failed_page_read_is_tried_again(self):
+        red = {**affected_run(2, 'failure', 300), 'jobs': [job('Shard A', 'failure')]}
+        calls = self.run_alarm([red, full_run(1, 'success', 100)], job_errors={'2:1': [502, 504]})
+        self.assertEqual(self.job_reads(calls), [2, 2, 2])
+        self.assertEqual(self.listed_jobs(calls), ['Shard A'])
+
+    def test_a_job_stopped_by_its_time_limit_is_listed_and_the_summary_job_is_not(self):
+        red = {**affected_run(2, 'failure', 300), 'jobs': [job('Shard A', 'cancelled'), job('CI Gate', 'failure')]}
+        self.assertEqual(self.listed_jobs(self.run_alarm([red, full_run(1, 'success', 100)])), ['Shard A'])
+
+    def test_a_cancelled_run_lists_its_failed_jobs_only(self):
+        cancelled = {**affected_run(2, 'cancelled', 300), 'jobs': [
+            job('Shard A', 'failure'), job('Shard B', 'cancelled'), job('CI Gate', 'failure')]}
+        self.assertEqual(self.listed_jobs(self.run_alarm([cancelled, full_run(1, 'success', 100)])), ['Shard A'])
+        cancelled['jobs'] = [job('Shard B', 'cancelled'), job('CI Gate', 'failure')]
+        self.assertEqual(self.listed_jobs(self.run_alarm([cancelled, full_run(1, 'success', 100)])), [])
+
+    def test_a_red_run_without_a_failed_job_is_listed_by_its_summary_job(self):
+        for conclusion, jobs in ('startup_failure', []), ('failure', [job('CI Gate', 'failure')]):
+            with self.subTest(conclusion):
+                red = {**affected_run(2, conclusion, 300), 'jobs': jobs}
+                calls = self.run_alarm([red, full_run(1, 'success', 100)])
+                self.assertEqual(self.listed_jobs(calls), ['CI Gate'])
+                passed = {**affected_run(3, 'success', 400), 'jobs': [job('CI Gate', 'success')]}
+                calls = self.run_alarm([passed, red, full_run(1, 'success', 100)], issues=[self.saved_issue(calls)])
+                self.assertEqual([value.get('state') for kind, value in calls if kind == 'update'], ['closed'])
+
+    def test_a_run_that_finishes_late_does_not_list_a_job_that_a_newer_run_passed(self):
+        green_full = full_run(1, 'success', 100)
+        late = {**affected_run(3, None, 350), 'status': 'in_progress'}
+        newer = {**affected_run(4, 'success', 400), 'jobs': [job('Shard A', 'success')]}
+        red = {**affected_run(2, 'failure', 300), 'jobs': [job('Shard B', 'failure')]}
+        first = self.run_alarm([newer, late, red, green_full])
+        late.update(status='completed', conclusion='failure', jobs=[job('Shard A', 'failure'), job('Shard C', 'failure')])
+        second = self.run_alarm([newer, late, red, green_full], issues=[self.saved_issue(first)])
+        self.assertEqual(self.listed_jobs(second), ['Shard B', 'Shard C'])
+
+    def test_a_failed_job_stays_listed_however_old_it_is(self):
+        red = {**affected_run(2, 'failure', 300), 'jobs': [job('Shard A', 'failure')]}
+        calls = self.run_alarm([red, full_run(1, 'success', 100)], now='2026-11-15T12:00:00Z')
+        self.assertEqual(self.listed_jobs(calls), ['Shard A'])
+
+    def test_the_alarm_is_opened_again_when_the_hold_release_cannot_be_requested(self):
+        issue = {'number': RED_ISSUE_NUMBER, 'title': 'Trunk CI is red'}
+        calls = self.run_alarm([full_run(3, 'success', 600)], issues=[issue], dispatch_fails=True)
+        self.assertEqual([value['state'] for kind, value in calls if kind == 'update'], ['closed', 'open'])
+
+    def test_both_steps_read_jobs_the_same_way(self):
+        readers = [step['with']['script'].split('async function readJobPage')[1].split('\n}\n')[0] for step in (STEP, RED_STEP)]
+        self.assertEqual(*readers)
 
     def test_a_finished_affected_run_wakes_the_watchdog(self):
         ci = yaml.load((ROOT / '.github/workflows/ci.yml').read_text(), Loader=yaml.BaseLoader)
