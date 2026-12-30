@@ -376,7 +376,8 @@ public sealed class DuckDBExternalSourceSqlTests
     [Fact]
     public async Task ManagedSource_NinthConcurrentStage_WaitsForReleasedSlotAndSucceeds()
     {
-        var (mapping, gate, sources) = await CreateContendedStagingPoolAsync();
+        using var bootstrap = new DuckDBSpatialBootstrap(null, NullLogger<DuckDBSpatialBootstrap>.Instance);
+        var (mapping, gate, sources) = await CreateContendedStagingPoolAsync(bootstrap);
         try
         {
             var blockers = sources[..8].Select(source => OpenManagedConnectionAsync(source, mapping)).ToArray();
@@ -387,6 +388,7 @@ public sealed class DuckDBExternalSourceSqlTests
             gate.Release();
 
             await Task.WhenAll([.. blockers, ninth]);
+            Assert.Equal(9, gate.EnteredCount);
         }
         finally
         {
@@ -397,7 +399,8 @@ public sealed class DuckDBExternalSourceSqlTests
     [Fact]
     public async Task ManagedSource_NinthConcurrentStage_ThrowsServiceUnavailableWhenSlotsStayHeld()
     {
-        var (mapping, gate, sources) = await CreateContendedStagingPoolAsync();
+        using var bootstrap = new DuckDBSpatialBootstrap(null, NullLogger<DuckDBSpatialBootstrap>.Instance);
+        var (mapping, gate, sources) = await CreateContendedStagingPoolAsync(bootstrap);
         try
         {
             var blockers = sources[..8].Select(source => OpenManagedConnectionAsync(source, mapping)).ToArray();
@@ -416,7 +419,8 @@ public sealed class DuckDBExternalSourceSqlTests
         }
     }
 
-    private static async Task<(DuckDBLayerMapping Mapping, BlockingObjectStoreReader Gate, DuckDBManagedSource[] Sources)> CreateContendedStagingPoolAsync()
+    private static async Task<(DuckDBLayerMapping Mapping, BlockingObjectStoreReader Gate, DuckDBManagedSource[] Sources)> CreateContendedStagingPoolAsync(
+        DuckDBSpatialBootstrap bootstrap)
     {
         var data = await CreateParquetAsync();
         var connection = new ObjectStorageConnection
@@ -426,9 +430,10 @@ public sealed class DuckDBExternalSourceSqlTests
             Provider = "s3",
             Bucket = "county-data",
             Prefix = "exports/",
+            Region = "us-west-2",
         };
         var gate = new BlockingObjectStoreReader(data, holdCount: 8);
-        var sources = Enumerable.Range(0, 9).Select(_ => CreateManagedSource(connection, gate)).ToArray();
+        var sources = Enumerable.Range(0, 9).Select(_ => CreateManagedSource(bootstrap, connection, gate)).ToArray();
         return (ManagedMapping(connection.Id, "exports/parcels.parquet"), gate, sources);
     }
 
@@ -442,10 +447,11 @@ public sealed class DuckDBExternalSourceSqlTests
     }
 
     private static DuckDBManagedSource CreateManagedSource(
+        DuckDBSpatialBootstrap bootstrap,
         ObjectStorageConnection connection,
         IImportObjectStoreReader reader)
         => new(
-            new DuckDBExternalSourceBootstrap(new DuckDBOptions(), NullLogger<DuckDBExternalSourceBootstrap>.Instance),
+            bootstrap,
             NullLogger<DuckDBConnectionProvider>.Instance,
             new StubObjectStorageConnectionResolver(connection),
             reader);
@@ -463,6 +469,8 @@ public sealed class DuckDBExternalSourceSqlTests
         private int _entered;
 
         public Task AllHoldersEntered => _allEntered.Task;
+
+        public int EnteredCount => Volatile.Read(ref _entered);
 
         public void Release() => _release.TrySetResult();
 

@@ -5,6 +5,7 @@ using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -212,7 +213,20 @@ public sealed class CogStandaloneTileTests
         unreadableReader.Provider.Returns(CloudStorageProvider.AwsS3);
         unreadableReader.GetObjectMetadataAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(new CloudObjectMetadata { SizeBytes = 0, ETag = string.Empty }));
-        var registration = CreateRegistration(11, new CogMetadata(256, 256, 3, "uint8", 3857, "NONE", 256, 256, []), new PersistedCogSpec(null, string.Empty, 0));
+        var registration = CreateRegistration(
+            11,
+            new CogMetadata(
+                256,
+                256,
+                3,
+                "uint8",
+                3857,
+                "NONE",
+                256,
+                256,
+                [],
+                new RasterExtent { XMin = -20037508.342789244, YMin = -20037508.342789244, XMax = 20037508.342789244, YMax = 20037508.342789244, Srid = 3857 }),
+            new PersistedCogSpec(null, string.Empty, 0));
         var store = Substitute.For<ICogStore>();
         store.GetAsync(11, Arg.Any<CancellationToken>()).Returns(registration);
         var (graph, authorizer) = CreatePublicAuthorizedGraph();
@@ -249,8 +263,8 @@ public sealed class CogStandaloneTileTests
         var graph = new TestMetadataV2GraphBuilder()
             .AddResource("res-cog-11", "cog-raster", MetadataV2ObjectType.RasterDataset)
             .AddStorageBinding("bind-cog-11", "res-cog-11", "rasters:1", storageLayerId: 1)
-            .AddService("svc-cog-11", "cog-service", protocols: [ServiceProtocols.ImageServer])
-            .AddPublication("pub-cog-11", "svc-cog-11", "res-cog-11", layerIndex: 1, storageBindingId: "bind-cog-11", publicationType: MetadataV2LayerType.EsriImageLayer)
+            .AddService("svc-cog-11", "cog-service", protocols: [ServiceProtocols.Wms])
+            .AddPublication("pub-cog-11", "svc-cog-11", "res-cog-11", layerIndex: 1, storageBindingId: "bind-cog-11", publicationType: MetadataV2LayerType.WmsLayer)
             .BuildProvider();
 
         var authorizer = Substitute.For<ILayerAccessAuthorizer>();
