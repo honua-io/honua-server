@@ -9,6 +9,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Guardrails.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 using Honua.Server.Features.Admin.Exports;
@@ -193,7 +194,7 @@ public sealed partial class AgentProposalReplayIntegrationTests
         };
         var request = new OperationGatewayRequest
         {
-            Kind = OperationClass.AdminWrite,
+            Kind = OperationClass.AdminConfigChange,
             OperationId = "admin.exports.create",
             Plan = plan,
             RequestedBy = CanonicalSecurityActor.Resolve(context.User)!.ActorId,
