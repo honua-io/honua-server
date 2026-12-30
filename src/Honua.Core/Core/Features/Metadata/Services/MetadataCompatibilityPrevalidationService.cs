@@ -185,7 +185,8 @@ public sealed class MetadataCompatibilityPrevalidationService(
                 MetadataCompatibilityAnalyzer.CreateDisallowedTargetReport(
                     package,
                     targetEnvironment,
-                    _timeProvider.GetUtcNow()) with { ScriptCount = scriptCount });
+                    _timeProvider.GetUtcNow()) with
+                { ScriptCount = scriptCount });
 
     private static bool IsDeclaredTargetEnvironment(MetadataReleasePackage package, string targetEnvironment)
         => package.TargetEnvironments is not null
