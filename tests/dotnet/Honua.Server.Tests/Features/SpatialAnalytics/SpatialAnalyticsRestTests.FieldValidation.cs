@@ -121,6 +121,7 @@ public sealed partial class SpatialAnalyticsRestTests
 
     [IntegrationTheory]
     [InlineData("bufferGeometry")]
+    [InlineData("geometry")]
     [InlineData("featureCount")]
     [InlineData("_inputCount")]
     [Operation(Operations.QueryBufferAggregate)]
@@ -175,6 +176,7 @@ public sealed partial class SpatialAnalyticsRestTests
 
     [IntegrationTheory]
     [InlineData("clusterGeometry")]
+    [InlineData("geometry")]
     [InlineData("featureCount")]
     [InlineData("clusterId")]
     [InlineData("_inputCount")]
@@ -312,6 +314,46 @@ public sealed partial class SpatialAnalyticsRestTests
         });
 
         body.Should().Contain("DUP_ALIAS").And.Contain("Duplicate");
+    }
+
+    [IntegrationTheory]
+    [InlineData("featureCount", true)]
+    [InlineData("bufferGeometry", true)]
+    [InlineData("geometry", true)]
+    [InlineData("clusterGeometry", true)]
+    [InlineData("objectid", false)]
+    [Operation(Operations.QueryBufferAggregate)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryBufferAggregate")]
+    public async Task QueryBufferAggregate_ReservedGroupByField_ReturnsBadRequest(string groupByField, bool dissolve)
+    {
+        var body = await PostRestAnalyticsExpectingBadRequestAsync("queryBufferAggregate", new
+        {
+            distance = 500,
+            unit = "meters",
+            dissolve,
+            groupByFields = groupByField,
+            f = "json"
+        });
+
+        body.Should().Contain(groupByField).And.Contain("reserved");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryBufferAggregate)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryBufferAggregate")]
+    public async Task QueryBufferAggregate_OutStatisticAliasCollidingWithGroupByField_ReturnsBadRequest()
+    {
+        var body = await PostRestAnalyticsExpectingBadRequestAsync("queryBufferAggregate", new
+        {
+            distance = 500,
+            unit = "meters",
+            dissolve = true,
+            groupByFields = "category",
+            outStatistics = "[{\"statisticType\":\"count\",\"onStatisticField\":\"name\",\"outStatisticFieldName\":\"CATEGORY\"}]",
+            f = "json"
+        });
+
+        body.Should().Contain("CATEGORY").And.Contain("collides");
     }
 
     private async Task<string> PostRestAnalyticsExpectingBadRequestAsync(string operation, object requestBody)

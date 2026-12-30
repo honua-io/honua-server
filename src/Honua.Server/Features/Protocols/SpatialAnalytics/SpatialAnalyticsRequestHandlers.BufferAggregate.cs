@@ -239,7 +239,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return outStatsValidationError;
         }
 
-        outStatistics = AnalyticsFeatureQueryFactory.ApplyStatisticFieldTypes(outStatistics, resource);
+        outStatistics = BindToSchemaFields(resource, outStatistics);
 
         // Feature query (where + SQL filter + objectIds + spatial + temporal).
         var (featureQuery, filterError) = await AnalyticsFeatureQueryFactory.TryBuildAsync(
@@ -360,7 +360,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
             ReservedOutputNames = request.ReservedOutputNames,
             OperationName = BufferAggregateOperation,
         });
-        return error is not null ? (null, error) : ([.. parsed], null);
+        return error is not null ? (null, error) : (BindToSchemaFields(request.Resource, parsed), null);
     }
 
     private static double ConvertDistanceToMeters(double distance, DistanceUnit unit) =>

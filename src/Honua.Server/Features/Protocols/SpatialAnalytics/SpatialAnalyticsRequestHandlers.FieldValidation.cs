@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Figures;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Analytics;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 
@@ -14,17 +15,23 @@ namespace Honua.Server.Features.Protocols.SpatialAnalytics;
 
 internal static partial class SpatialAnalyticsRequestHandlers
 {
+    private static readonly string[] GeometryOutputNames =
+        ["geometry", "clusterGeometry", "bufferGeometry", "cellGeometry"];
+
     private static readonly FrozenSet<string> ReservedSpatialJoinOutputNames =
-        new[] { "objectId", "attributes", "geometry", "matchCount" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        ReserveWithGeometryNames("objectId", "attributes", "matchCount");
 
     private static readonly FrozenSet<string> ReservedBufferDissolveOutputNames =
-        new[] { "_inputCount", "featureCount", "bufferGeometry" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        ReserveWithGeometryNames("_inputCount", "featureCount");
 
     private static readonly FrozenSet<string> ReservedBufferPerFeatureOutputNames =
-        new[] { "_inputCount", "objectId", "bufferGeometry" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        ReserveWithGeometryNames("_inputCount", "objectId");
 
     private static readonly FrozenSet<string> ReservedClusterHullOutputNames =
-        new[] { "_inputCount", "clusterId", "featureCount", "clusterGeometry" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        ReserveWithGeometryNames("_inputCount", "clusterId", "featureCount");
+
+    private static FrozenSet<string> ReserveWithGeometryNames(params string[] outputNames)
+        => outputNames.Concat(GeometryOutputNames).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private sealed class SchemaFieldListValidation
     {
@@ -57,6 +64,24 @@ internal static partial class SpatialAnalyticsRequestHandlers
 
         return resource.SchemaFields.Count == 0 || resource.FindVisibleSchemaField(fieldName) is not null;
     }
+
+    private static string BindToSchemaField(MetadataV2Object resource, string fieldName)
+        => resource.FindVisibleSchemaField(fieldName)?.Name ?? fieldName;
+
+    private static ImmutableArray<string> BindToSchemaFields(MetadataV2Object resource, string[] fieldNames)
+        => [.. fieldNames
+            .Select(fieldName => BindToSchemaField(resource, fieldName))
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    private static ImmutableArray<StatisticDefinition>? BindToSchemaFields(
+        MetadataV2Object resource,
+        ImmutableArray<StatisticDefinition>? outStatistics)
+        => AnalyticsFeatureQueryFactory.ApplyStatisticFieldTypes(outStatistics, resource) is { IsDefaultOrEmpty: false } typed
+            ? [.. typed.Select(statistic => statistic with
+            {
+                OnStatisticField = BindToSchemaField(resource, statistic.OnStatisticField)
+            })]
+            : outStatistics;
 
     private static IResult? ValidateSchemaFields(HttpContext context, SchemaFieldListValidation validation)
     {

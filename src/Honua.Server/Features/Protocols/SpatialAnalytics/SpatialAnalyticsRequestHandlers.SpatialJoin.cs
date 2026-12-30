@@ -219,7 +219,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
                     return fieldError;
                 }
 
-                carryFields = [.. parsed];
+                carryFields = BindToSchemaFields(joinLayerValidation.Resource!, parsed);
             }
         }
 
@@ -241,7 +241,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return outStatsValidationError;
         }
 
-        outStatistics = AnalyticsFeatureQueryFactory.ApplyStatisticFieldTypes(outStatistics, joinLayerValidation.Resource!);
+        outStatistics = BindToSchemaFields(joinLayerValidation.Resource!, outStatistics);
 
         // Feature query for the target layer (where + SQL filter + objectIds + spatial + temporal).
         var (featureQuery, filterError) = await AnalyticsFeatureQueryFactory.TryBuildAsync(

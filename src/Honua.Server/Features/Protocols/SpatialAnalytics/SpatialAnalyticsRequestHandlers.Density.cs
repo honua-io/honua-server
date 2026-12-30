@@ -200,7 +200,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
         {
             Mode = mode,
             CellSizeMeters = cellSize,
-            WeightField = weightField,
+            WeightField = weightField is null ? null : BindToSchemaField(resource, weightField),
             MaxCells = analyticsLimits.MaxDensityCells,
             MaxInputFeatures = analyticsLimits.MaxInputFeatures
         };

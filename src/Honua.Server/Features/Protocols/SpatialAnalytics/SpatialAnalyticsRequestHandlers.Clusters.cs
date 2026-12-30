@@ -262,7 +262,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return outStatsValidationError;
         }
 
-        outStatistics = AnalyticsFeatureQueryFactory.ApplyStatisticFieldTypes(outStatistics, resource);
+        outStatistics = BindToSchemaFields(resource, outStatistics);
 
         // Feature query (where + SQL filter + objectIds + spatial + temporal).
         var (featureQuery, filterError) = await AnalyticsFeatureQueryFactory.TryBuildAsync(
