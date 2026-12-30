@@ -810,7 +810,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("POST /services/{serviceId}/ImageServer")]
-    public async Task PostSoapImageServer_RasterStoreFailure_ReturnsSoapFault()
+    public async Task PostSoapImageServer_RasterProbeFailure_ReturnsSoapFault()
     {
         var rasterStore = Substitute.For<IRasterStore>();
         rasterStore.ListRastersAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
@@ -1064,7 +1064,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("POST /services/{serviceId}/ImageServer")]
-    public async Task PostSoapImageServer_SeveralPublications_UsesTheFirstAndItsReferencePixelSize()
+    public async Task PostSoapImageServer_SelectsRasterBearingPublicationAndUsesReferencePixelSize()
     {
         const int secondStorageLayerId = 9101;
         const int firstStorageLayerId = 9102;
