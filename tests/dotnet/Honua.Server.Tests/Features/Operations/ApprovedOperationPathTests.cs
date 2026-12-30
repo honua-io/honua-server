@@ -76,7 +76,7 @@ public sealed class ApprovedOperationPathTests : IAsyncLifetime
         await context.Response.WriteAsync("{}", context.RequestAborted);
     }
 
-    [Theory]
+    [UnitTheory]
     [MemberData(nameof(NamedOperations))]
     public async Task ApprovedOperation_NameInPath_IsAdmittedToThatRouteOnly(string operationId, string name)
     {
@@ -98,7 +98,7 @@ public sealed class ApprovedOperationPathTests : IAsyncLifetime
     }
 
     // A handler receives an encoded slash as %2F, so "roads/north" would reach the resource named "roads%2Fnorth".
-    [Theory]
+    [UnitTheory]
     [MemberData(nameof(NamedOperationIds))]
     public async Task ApprovedOperation_SlashInName_IsRefusedAndNotSent(string operationId)
     {
@@ -113,7 +113,7 @@ public sealed class ApprovedOperationPathTests : IAsyncLifetime
         _received.Should().BeEmpty();
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("Imported data", "/api/v1/admin/services/Imported data/folder")]
     [InlineData("50%2F50", "/api/v1/admin/services/50%2F50/folder")]
     [InlineData("Straße 東京", "/api/v1/admin/services/Straße 東京/folder")]
