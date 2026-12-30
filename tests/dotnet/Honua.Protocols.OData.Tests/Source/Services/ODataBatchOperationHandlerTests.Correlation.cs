@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Infrastructure.Events;
 using Honua.Protocols.OData;
 using Honua.Protocols.OData.Models;
 using Honua.TestKit.Attributes;
