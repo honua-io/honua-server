@@ -155,7 +155,7 @@ public sealed partial class OgcTileCacheExportService
                     continue;
                 }
 
-                if (!MatchesIdentifierFilter(requestedLayers, layerEntry.SourceId, layerEntry.Name, layerResource.Name))
+                if (!MatchesIdentifierFilter(requestedLayers, layerEntry.SourceId, layerResource.Name))
                 {
                     continue;
                 }

@@ -45,6 +45,11 @@ public sealed partial class OgcTileCacheExportServiceTests
         var tileSet = result.TileSets.Should().ContainSingle().Subject;
         tileSet.LayerIdentifier.Should().Be("topp:states");
         tileSet.TileMatrixSetIdentifier.Should().Be("WebMercatorQuad");
+        handler.RequestUris.Should().ContainSingle()
+            .Which.Query.Should().Contain("layer=topp%3Astates")
+            .And.Contain("tilematrixset=WebMercatorQuad");
+        sink.Records.Should().ContainSingle()
+            .Which.TileCacheId.Should().Be("tilecache:topp:states:WebMercatorQuad");
     }
 
     [UnitTest]
@@ -78,6 +83,13 @@ public sealed partial class OgcTileCacheExportServiceTests
         var tileSet = result.TileSets.Should().ContainSingle().Subject;
         tileSet.LayerIdentifier.Should().Be("topp:states");
         tileSet.TileMatrixSetIdentifier.Should().Be("WorldCRS84Quad");
+        handler.RequestUris.Should().HaveCount(2);
+        handler.RequestUris.Should().OnlyContain(uri =>
+            uri.Query.Contains("layer=topp%3Astates", StringComparison.Ordinal) &&
+            uri.Query.Contains("tilematrixset=WorldCRS84Quad", StringComparison.Ordinal));
+        sink.Records.Should().HaveCount(2);
+        sink.Records.Should().OnlyContain(record =>
+            string.Equals(record.TileCacheId, "tilecache:topp:states:WorldCRS84Quad", StringComparison.Ordinal));
     }
 
     private static MigrationSourceInventoryArtifact BuildMultiLayerWmtsInventory()
