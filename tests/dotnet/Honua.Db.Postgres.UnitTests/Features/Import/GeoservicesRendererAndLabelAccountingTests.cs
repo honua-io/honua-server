@@ -195,7 +195,7 @@ public sealed class GeoservicesRendererAndLabelAccountingTests
             => ValueTask.FromResult<CrsDefinition?>(null);
 
         public ValueTask<CrsDefinition?> ResolveBySridAsync(int srid, CancellationToken cancellationToken = default)
-            => ValueTask.FromResult(srid == 3857
+            => ValueTask.FromResult<CrsDefinition?>(srid == 3857
                 ? new CrsDefinition("http://www.opengis.net/def/crs/EPSG/0/3857", 3857, AxisOrder.EastNorth, false)
                 : null);
 
