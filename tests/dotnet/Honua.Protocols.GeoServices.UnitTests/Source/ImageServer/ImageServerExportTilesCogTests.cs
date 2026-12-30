@@ -394,8 +394,16 @@ public sealed class ImageServerExportTilesCogTests
 
     private static RasterInfo StoredRaster(long id) => new()
     {
-        Id = id, LayerId = 1, Name = $"raster-{id}", Width = 256, Height = 256,
-        BandCount = 3, PixelType = "8BUI", Srid = 3857, Extent = CogExtent, CreatedAt = DateTimeOffset.UnixEpoch,
+        Id = id,
+        LayerId = 1,
+        Name = $"raster-{id}",
+        Width = 256,
+        Height = 256,
+        BandCount = 3,
+        PixelType = "8BUI",
+        Srid = 3857,
+        Extent = CogExtent,
+        CreatedAt = DateTimeOffset.UnixEpoch,
     };
 
     private DefaultHttpContext CreateContext(Action<IServiceCollection>? configure = null)

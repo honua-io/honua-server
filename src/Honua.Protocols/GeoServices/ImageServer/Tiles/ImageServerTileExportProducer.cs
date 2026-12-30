@@ -221,17 +221,17 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         RenderTileContext context,
         RasterInfo[] selected,
         TileExportCoordinate tile) => new()
-    {
-        LayerId = context.LayerId,
-        RasterIds = Array.ConvertAll(selected, static raster => raster.Id),
-        MergeStrategy = context.MergeStrategy,
-        Ordering = context.MosaicRule.ToOrdering(),
-        AttributeSort = context.MosaicRule.ToAttributeSort(),
-        Format = context.RasterFormat,
-        Level = tile.Level,
-        Row = tile.Row,
-        Col = tile.Column,
-    };
+        {
+            LayerId = context.LayerId,
+            RasterIds = Array.ConvertAll(selected, static raster => raster.Id),
+            MergeStrategy = context.MergeStrategy,
+            Ordering = context.MosaicRule.ToOrdering(),
+            AttributeSort = context.MosaicRule.ToAttributeSort(),
+            Format = context.RasterFormat,
+            Level = tile.Level,
+            Row = tile.Row,
+            Col = tile.Column,
+        };
 
     private static ImageServerMosaicRule ParseMosaicRule(string? rawMosaicRule)
     {
