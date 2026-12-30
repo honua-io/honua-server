@@ -74,7 +74,7 @@ public sealed partial class FeatureServerMutationScenarioTests
             var result = JsonSerializer.Deserialize(body, FeatureServerJsonContext.Default.ApplyEditsResponse)!;
             var updates = result.UpdateResults!.ToDictionary(edit => edit.ObjectId!.Value);
             updates[firstId].Success.Should().BeFalse(body);
-            updates[firstId].Error?.Code.Should().Be(GeoServicesEditErrorCodes.UpdateConflict, body);
+            (updates[firstId].Error?.Code).Should().Be(GeoServicesEditErrorCodes.UpdateConflict, body);
             updates[secondId].Success.Should().BeTrue(body);
         }
 
