@@ -545,4 +545,35 @@ public class LimitsOptionsValidatorTests
             result.Failures ?? Array.Empty<string>(),
             f => f.Contains("MaxOverlayCandidatePairs", StringComparison.Ordinal));
     }
+
+    [UnitTest]
+    public void Validate_GeometryValidationOptionsOutOfRange_ReturnsFail()
+    {
+        var cases = new (string FieldName, Action<GeometryValidationOptions> Mutate)[]
+        {
+            (nameof(GeometryValidationOptions.MaxWkbSize), v => v.MaxWkbSize = 0),
+            (nameof(GeometryValidationOptions.MaxWkbSize), v => v.MaxWkbSize = -1),
+            (nameof(GeometryValidationOptions.MaxVertices), v => v.MaxVertices = 0),
+            (nameof(GeometryValidationOptions.MaxRings), v => v.MaxRings = 0),
+            (nameof(GeometryValidationOptions.MaxCoordinatePrecision), v => v.MaxCoordinatePrecision = 0),
+            (nameof(GeometryValidationOptions.RingClosureTolerance), v => v.RingClosureTolerance = -0.1),
+            (nameof(GeometryValidationOptions.RingClosureTolerance), v => v.RingClosureTolerance = 1.5),
+        };
+
+        foreach (var (fieldName, mutate) in cases)
+        {
+            var options = new LimitsOptions();
+            mutate(options.Validation);
+
+            var result = _validator.Validate(null, options);
+
+            Assert.False(result.Succeeded, $"Expected failure for {fieldName}.");
+            Assert.Contains(
+                result.Failures ?? Array.Empty<string>(),
+                f => f.Contains("Validation", StringComparison.Ordinal)
+                     && f.Contains(fieldName, StringComparison.Ordinal));
+        }
+
+        Assert.True(_validator.Validate(null, new LimitsOptions()).Succeeded);
+    }
 }
