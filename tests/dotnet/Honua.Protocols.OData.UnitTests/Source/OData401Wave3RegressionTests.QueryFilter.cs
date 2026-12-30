@@ -82,12 +82,11 @@ public sealed partial class OData401Wave3RegressionTests
             new Dictionary<string, object?> { ["total"] = null }
         };
 
-        service.ApplyBasicFilter(numericRows, "total gt 5")
-            .Select(r => r["total"])
-            .Should().Equal(10);
-        service.ApplyBasicFilter(numericRows, "not (total gt 5)")
-            .Select(r => r["total"])
-            .Should().Equal(2);
+        service.ApplyBasicFilter(numericRows, "total gt 5").Select(r => r["total"]).Should().Equal(10);
+        service.ApplyBasicFilter(numericRows, "total lt 5").Select(r => r["total"]).Should().Equal(2);
+        service.ApplyBasicFilter(numericRows, "total ge 5").Select(r => r["total"]).Should().Equal(10);
+        service.ApplyBasicFilter(numericRows, "total le 5").Select(r => r["total"]).Should().Equal(2);
+        service.ApplyBasicFilter(numericRows, "not (total gt 5)").Select(r => r["total"]).Should().Equal(2, null);
 
         var textRows = new[]
         {
@@ -96,12 +95,14 @@ public sealed partial class OData401Wave3RegressionTests
             new Dictionary<string, object?> { ["name"] = null }
         };
 
-        var leftForm = service.ApplyBasicFilter(textRows, "not (indexof(name, 'a') eq 5)")
-            .Select(r => r["name"]).ToArray();
-        var rightForm = service.ApplyBasicFilter(textRows, "not (5 eq indexof(name, 'a'))")
-            .Select(r => r["name"]).ToArray();
+        var eqLeft = service.ApplyBasicFilter(textRows, "indexof(name, 'a') eq 5").Select(r => r["name"]).ToArray();
+        var eqRight = service.ApplyBasicFilter(textRows, "5 eq indexof(name, 'a')").Select(r => r["name"]).ToArray();
+        eqLeft.Should().Equal("xxxxxa");
+        eqRight.Should().Equal(eqLeft);
 
-        leftForm.Should().Equal("beta");
+        var leftForm = service.ApplyBasicFilter(textRows, "not (indexof(name, 'a') eq 5)").Select(r => r["name"]).ToArray();
+        var rightForm = service.ApplyBasicFilter(textRows, "not (5 eq indexof(name, 'a'))").Select(r => r["name"]).ToArray();
+        leftForm.Should().Equal("beta", null);
         rightForm.Should().Equal(leftForm);
     }
 
