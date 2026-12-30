@@ -30,11 +30,13 @@ public sealed class McpOperatorReadServiceTests
     private static readonly ClaimsPrincipal ReadPrincipal = new(
         new ClaimsIdentity([new Claim(ClaimTypes.Name, "ops-reader"), new Claim(AdminApiKeyPermission.PermissionClaimType, "admin:read")], "ApiKey"));
 
+    private static ImportListEntry Entry(string importId, string status) => new(importId, status) { StartedAt = DateTimeOffset.UnixEpoch };
+
     [UnitTest]
     public async Task ListImportsAsync_ReturnsOnlyImportsVisibleToTenant()
     {
         var service = ImportService(
-            [new("imp-a", "Failed"), new("imp-b", "Succeeded"), new("no-job-left", "Failed")],
+            [Entry("imp-a", "Failed"), Entry("imp-b", "Succeeded"), Entry("no-job-left", "Failed")],
             [
                 ImportJob(new() { Id = "imp-a", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed, Error = "Missing CRS" }),
                 ImportJob(new() { Id = "imp-b", TenantId = "tenant-b", Status = ExecutionJobStatus.Succeeded }),
@@ -52,7 +54,7 @@ public sealed class McpOperatorReadServiceTests
     public async Task ListImportsAsync_FailedImport_GivesItsErrorCodeAndCorrelationId()
     {
         var service = ImportService(
-            [new("job-a", "Failed")],
+            [Entry("job-a", "Failed")],
             [ImportJob(new ImportJobFixture { Id = "job-a", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed }) with
             {
                 ErrorCode = "object_forbidden",
@@ -68,7 +70,7 @@ public sealed class McpOperatorReadServiceTests
     [UnitTest]
     public async Task ListImportsAsync_ImportWithoutAJob_NamesItsDatasetAndItsRejectedRows()
     {
-        var service = ImportService([new("imp-a", "Succeeded") { Report = SampleReport() }], []);
+        var service = ImportService([Entry("imp-a", "Succeeded") with { Report = SampleReport() }], []);
 
         var item = (await service.ListImportsAsync(AdminPrincipal, new McpListImportsArgument(), CancellationToken.None)).GetProperty("imports")[0];
 
@@ -145,7 +147,7 @@ public sealed class McpOperatorReadServiceTests
                 Entry = 1, SourceRow = 4, FeatureId = value, Category = ImportRowCategories.TypeMismatch,
                 Action = ImportRowActions.Rejected, Reason = $"Column 'score' holds '{value}'.", Field = "score",
             }]);
-        reports.Imports = [new("imp-a", "Failed") { Report = await reports.GetAsync("imp-a", CancellationToken.None) }, new("imp-b", "Failed")];
+        reports.Imports = [Entry("imp-a", "Failed") with { Report = await reports.GetAsync("imp-a", CancellationToken.None) }, Entry("imp-b", "Failed")];
         var jobStore = Substitute.For<IExecutionJobStore>();
         jobStore.GetAsync("imp-b", Arg.Any<CancellationToken>())
             .Returns(ImportJob(new() { Id = "imp-b", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed, Error = $"Row 4 holds '{value}'." }));
