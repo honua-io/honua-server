@@ -175,8 +175,8 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
         await using var command = connection.CreateCommand();
         command.CommandText = """
             WITH actual AS (SELECT ST_FromGDALRaster(@data) AS rast)
-            SELECT ST_Value(rast, 1, 1, 1),
-                   ST_Value(rast, 1, 2, 1)
+            SELECT ST_Value(rast, 1, 1, 1, false),
+                   ST_Value(rast, 1, 2, 1, false)
             FROM actual;
             """;
         command.Parameters.AddWithValue("data", tileData);
