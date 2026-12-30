@@ -201,7 +201,7 @@ public sealed class MigrationRunRetryResumeTests
 
         sample.CpuMilliseconds.Should().NotBeNull();
         sample.CpuMilliseconds!.Value.Should().BeGreaterThanOrEqualTo(0).And.BeLessThan(baselineCpuMs);
-        artifact.Totals.CpuMilliseconds.Should().Match<long?>(cpu => cpu == null || cpu.Value < baselineCpuMs);
+        artifact.Totals.CpuMilliseconds.Should().Match(cpu => cpu == null || cpu.Value < baselineCpuMs);
     }
 
     [Trait("Tier", "Fast")]

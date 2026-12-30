@@ -296,7 +296,7 @@ internal sealed partial class GeoServerImportService
         public required Dictionary<string, MigrationApplyPlanStep> StepsBySourceId { get; init; }
         public required ILookup<string, MigrationManifestReviewItem> SourceReview { get; init; }
         public required ILookup<string, MigrationManifestReviewItem> ManualReviewBySourceId { get; init; }
-        public required ILookup<string, MigrationManifestUnsupportedItem> UnsupportedBySourceId { get; init; }
+        public required ILookup<string, MigrationManifestReviewItem> UnsupportedBySourceId { get; init; }
     }
 
     private static DryRunLayerNotesContext BuildDryRunLayerNotesContext(
