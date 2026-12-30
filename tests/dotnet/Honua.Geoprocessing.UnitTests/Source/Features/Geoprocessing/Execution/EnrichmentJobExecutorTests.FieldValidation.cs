@@ -11,7 +11,6 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 
@@ -79,11 +78,18 @@ public sealed partial class EnrichmentJobExecutorTests
             services.AddSingleton(source);
         }
 
-        var provider = Substitute.For<IMetadataV2GraphProvider>();
-        provider.GetCurrentAsync(Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult(BuildDatasetLayerSnapshot(DatasetLayerId, schemaFields)));
-        services.AddSingleton(provider);
+        services.AddSingleton<IMetadataV2GraphProvider>(
+            new StubMetadataV2GraphProvider(BuildDatasetLayerSnapshot(DatasetLayerId, schemaFields)));
         return services.BuildServiceProvider();
+    }
+
+    private sealed class StubMetadataV2GraphProvider(MetadataV2GraphSnapshot snapshot) : IMetadataV2GraphProvider
+    {
+        public ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(snapshot);
+
+        public ValueTask<MetadataV2GraphSnapshot?> GetByRevisionAsync(long revision, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<MetadataV2GraphSnapshot?>(snapshot);
     }
 
     private static MetadataV2GraphSnapshot BuildDatasetLayerSnapshot(int layerId, MetadataV2Field[] schemaFields)
