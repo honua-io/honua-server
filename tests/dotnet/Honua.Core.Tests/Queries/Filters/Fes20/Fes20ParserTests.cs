@@ -961,16 +961,14 @@ public sealed class Fes20ParserTests
         var typedDto = ParseTypedLiteral("xs:dateTime", "2026-06-01T12:00:00").Value.Should().BeOfType<DateTimeOffset>().Subject;
         var instantDto = instant.Should().BeOfType<TemporalPredicate>().Which.Right.Should().BeOfType<Literal>().Which.Value.Should().BeOfType<DateTimeOffset>().Subject;
         var interval = period.Should().BeOfType<TemporalPredicate>().Which.Right.Should().BeOfType<IntervalLiteral>().Subject;
+        var startDto = interval.Start!.Value.Should().BeOfType<DateTimeOffset>().Subject;
+        var endDto = interval.End!.Value.Should().BeOfType<DateTimeOffset>().Subject;
 
         dateOnly.Should().BeOfType<TemporalPredicate>().Which.Right.Should().BeOfType<Literal>().Which.Value.Should().Be(new DateOnly(2026, 6, 1));
-        instantDto.Should().Be(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
-        instantDto.Offset.Should().Be(TimeSpan.Zero);
-        interval.Start!.Value.Should().BeOfType<DateTimeOffset>().Which.Should().Be(new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero));
-        interval.Start!.Value.Should().BeOfType<DateTimeOffset>().Which.Offset.Should().Be(TimeSpan.Zero);
-        interval.End!.Value.Should().BeOfType<DateTimeOffset>().Which.Should().Be(new DateTimeOffset(2026, 6, 2, 0, 0, 0, TimeSpan.Zero));
-        interval.End!.Value.Should().BeOfType<DateTimeOffset>().Which.Offset.Should().Be(TimeSpan.Zero);
-        typedDto.Should().Be(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
-        typedDto.Offset.Should().Be(TimeSpan.Zero);
+        (instantDto, instantDto.Offset).Should().Be((new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero), TimeSpan.Zero));
+        (startDto, startDto.Offset).Should().Be((new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero), TimeSpan.Zero));
+        (endDto, endDto.Offset).Should().Be((new DateTimeOffset(2026, 6, 2, 0, 0, 0, TimeSpan.Zero), TimeSpan.Zero));
+        (typedDto, typedDto.Offset).Should().Be((new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero), TimeSpan.Zero));
     }
 
     [UnitTest]
