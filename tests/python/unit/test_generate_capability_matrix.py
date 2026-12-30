@@ -265,6 +265,24 @@ class SharedProjectionAndReleaseValidationTests(unittest.TestCase):
         self.assertIn("cite:WMS 1.3:missing", wms["certification"]["missingCells"])
         self.assertTrue(any("WMS 1.3" in err for err in MODULE.validate_release_evidence(rebuilt)))
 
+    def test_supported_capability_without_a_route_must_name_proving_tests(self):
+        grpc = self._cap(self.matrix, "serve.grpc")
+        self.assertEqual(grpc["provingTestCount"], len(grpc["noSurface"]["provingTests"]))
+        self.assertGreater(grpc["provingTestCount"], 0)
+
+        for key in ("serve.grpc", "format.geoparquet"):
+            unproven = copy.deepcopy(self.matrix)
+            self._cap(unproven, key)["provingTestCount"] = 0
+            self.assertIn(
+                f"{key}: supported capability without a catalogued route names no proving tests",
+                MODULE.validate_release_evidence(unproven),
+            )
+
+    def test_preview_and_infrastructure_owned_capabilities_need_no_proving_tests(self):
+        for key in ("alerts.dwell", "dr.failover"):
+            self.assertEqual(self._cap(self.matrix, key)["provingTestCount"], 0)
+        self.assertEqual(MODULE.validate_release_evidence(self.matrix), [])
+
     def test_zero_ga_capabilities_and_manifest_projection_drift_fail_closed(self):
         zero_ga = copy.deepcopy(self.matrix)
         for cap in zero_ga["capabilities"]:
