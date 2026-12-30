@@ -166,7 +166,7 @@ internal sealed class RasterBlockSql
     private static string KeepsWindowCrs(string row, string windowSrid)
         => RasterGridFrameSql.KeepsWindowCrs($"{row}.srid", windowSrid);
 
-    private static string Densified(string geometry)
+    internal static string Densified(string geometry)
         => $"""
             ST_Segmentize({geometry},
                 GREATEST(ST_XMax({geometry}) - ST_XMin({geometry}), ST_YMax({geometry}) - ST_YMin({geometry}), 1e-9) / {WindowEdgeSegments.ToString(CultureInfo.InvariantCulture)})

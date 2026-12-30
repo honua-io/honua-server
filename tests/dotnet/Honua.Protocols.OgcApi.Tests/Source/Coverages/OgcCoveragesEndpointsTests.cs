@@ -242,19 +242,7 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         string subset,
         string constrainedAxis)
     {
-        var utmRaster = CreateRasterInfo() with
-        {
-            Srid = 32610,
-            GeoTransform = [540000, 312.5, 0, 4190000, 0, -312.5],
-            Extent = new RasterExtent
-            {
-                XMin = 540000,
-                YMin = 4170000,
-                XMax = 560000,
-                YMax = 4190000,
-                Srid = 32610
-            }
-        };
+        var utmRaster = CreateUtmRasterInfo();
         _rasterStore.GetPrimaryRasterInfoAsync(WebAppFixture.TestLayerId, Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<RasterInfo?>(utmRaster));
 
@@ -277,6 +265,26 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
             height.Should().BeInRange(20, 40);
         }
         count.Should().Be((long)width * height);
+    }
+
+    [IntegrationTheory]
+    [InlineData("Lon(-130:-115)")]
+    [InlineData("Lon(-180:180)")]
+    [InlineData("Lat(-90:90)")]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
+    public async Task Coverages_SingleAxisGeographicSubset_ProjectedUtmRasterPreservesFullOmittedAxis_WhenTrimIsWiderThanTheRaster(string subset)
+    {
+        var utmRaster = CreateUtmRasterInfo();
+        _rasterStore.GetPrimaryRasterInfoAsync(WebAppFixture.TestLayerId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<RasterInfo?>(utmRaster));
+
+        using var response = await _fixture.Client.GetAsync(
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage?subset={Uri.EscapeDataString(subset)}");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+
+        var clip = _exportQueries.Single().ClipRegion!.Value;
+        (await ClipProjectedRasterInPostgisAsync(utmRaster, clip)).Should().Be((64, 64, 64L * 64));
     }
 
     [IntegrationTest]
@@ -320,7 +328,7 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         await using var command = connection.CreateCommand();
         var trimmedRaster = RasterWholeCellTrimSql.Trim(
             "ST_AddBand(ST_MakeEmptyRaster(@width, @height, @ulx, @uly, @sx, @sy, 0, 0, @srid), '32BF'::text, 7, -9999)",
-            "ST_Transform(ST_GeomFromWKB(@clip, @clipSrid), @srid)");
+            RasterWholeCellTrimSql.ReprojectedRegion("ST_GeomFromWKB(@clip, @clipSrid)", "@srid"));
         command.CommandText = $"""
             WITH clipped AS (SELECT {trimmedRaster} AS rast)
             SELECT ST_Width(rast), ST_Height(rast), ST_Count(rast) FROM clipped
@@ -750,6 +758,21 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         document.RootElement.GetProperty("rangetype").GetProperty("field").EnumerateArray()
             .Select(field => field.GetProperty("definition").GetString()).Should().Equal("INT8", "INT8", "INT8");
     }
+
+    private static RasterInfo CreateUtmRasterInfo()
+        => CreateRasterInfo() with
+        {
+            Srid = 32610,
+            GeoTransform = [540000, 312.5, 0, 4190000, 0, -312.5],
+            Extent = new RasterExtent
+            {
+                XMin = 540000,
+                YMin = 4170000,
+                XMax = 560000,
+                YMax = 4190000,
+                Srid = 32610
+            }
+        };
 
     private static RasterInfo CreateRasterInfo()
         => new()

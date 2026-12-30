@@ -1443,7 +1443,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         string clipGeom;
         if (clip.Srid is > 0)
         {
-            clipGeom = $"ST_Transform(ST_GeomFromWKB({geomParam}, {sridParam}), {sridExpr})";
+            var sourceGeom = $"ST_GeomFromWKB({geomParam}, {sridParam})";
+            clipGeom = clip.WholeCells
+                ? RasterWholeCellTrimSql.ReprojectedRegion(sourceGeom, sridExpr)
+                : $"ST_Transform({sourceGeom}, {sridExpr})";
             extraParams.Add((sridParam, clip.Srid!.Value));
         }
         else

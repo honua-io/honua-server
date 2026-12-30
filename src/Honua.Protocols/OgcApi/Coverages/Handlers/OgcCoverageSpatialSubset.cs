@@ -49,10 +49,23 @@ internal static class OgcCoverageSpatialSubset
             return new ParseOutcome(bounds, null);
         }
 
-        var adjusted = omitted == OmittedGeographicAxis.Lon
-            ? bounds with { MinX = box.MinX, MaxX = box.MaxX }
-            : bounds with { MinY = box.MinY, MaxY = box.MaxY };
-        return new ParseOutcome(adjusted, null);
+        (double Low, double High) lon = omitted == OmittedGeographicAxis.Lon
+            ? (box.MinX, box.MaxX)
+            : NarrowToExtent((bounds.MinX, bounds.MaxX), (box.MinX, box.MaxX));
+        (double Low, double High) lat = omitted == OmittedGeographicAxis.Lat
+            ? (box.MinY, box.MaxY)
+            : NarrowToExtent((bounds.MinY, bounds.MaxY), (box.MinY, box.MaxY));
+        return new ParseOutcome(new Bounds(lon.Low, lat.Low, lon.High, lat.High, bounds.Srid), null);
+    }
+
+    // Coordinates far outside the raster can lie outside the area where its projected CRS is defined.
+    private static (double Low, double High) NarrowToExtent(
+        (double Low, double High) limits, (double Low, double High) extent)
+    {
+        var low = Math.Max(limits.Low, extent.Low);
+        var high = Math.Min(limits.High, extent.High);
+        var crossesAntimeridian = limits.Low > limits.High || extent.Low > extent.High;
+        return crossesAntimeridian || low >= high ? limits : (low, high);
     }
 
     private static async Task<Bounds?> ResolveGeographicExtentAsync(
