@@ -69,6 +69,21 @@ public sealed partial class GrpcMaskedFieldPredicateTests
         AssertNoRead();
     }
 
+    [UnitTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/DescribeService")]
+    public async Task DescribeService_PageSizeAboveMax_CapsTo1000()
+    {
+        _resourceValidator.ValidateServiceV2Async("test", Arg.Any<CancellationToken>())
+            .Returns(ResourceValidationResult.Success(_service, ServiceMetadataSnapshot(1)));
+        using var context = CreateCallContext();
+
+        var response = await _sut.DescribeService(new() { ServiceId = "test", PageSize = 5000 }, context);
+
+        response.Layers.Select(layer => layer.LayerId).Should().Equal(0, 1, 2);
+        response.NextPageToken.Should().BeEmpty();
+        AssertNoRead();
+    }
+
     // A full administrator passes every role list, so role-list hiding is observed by another caller.
     private static void SignInAsNonAdministrator(TestServerCallContext context, string role = "map-reader")
         => ((Microsoft.AspNetCore.Http.HttpContext)context.UserState["__HttpContext"]).User =

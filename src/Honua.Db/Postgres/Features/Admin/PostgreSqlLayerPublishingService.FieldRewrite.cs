@@ -114,18 +114,24 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var settings = await ReadFieldSettingsAsync(transaction, layerId, cancellationToken).ConfigureAwait(false);
         await ReplaceLayerFieldRowsAsync(connection, transaction, layerId, fields, cancellationToken)
             .ConfigureAwait(false);
-        layer = layer with { GeometryType = RewrittenGeometryType(geometryColumn, geometryType) ?? layer.GeometryType };
+        var resolvedSrid = ResolveRewrittenSrid(layer, request, tableInfo);
+        layer = layer with { GeometryType = RewrittenGeometryType(geometryColumn, geometryType) ?? layer.GeometryType, Srid = resolvedSrid };
         await StoreGeometryTypeAsync(transaction, layer, cancellationToken).ConfigureAwait(false);
         var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
             .ConfigureAwait(false);
         var carried = settings.CarryToRebuilt(settings.StoredFields, schemaFields);
+        var rewriteTarget = new ReplacementGraphInput
+        {
+            LayerId = layerId,
+            Request = request,
+            RebuildFields = published => (carried = settings.CarryToRebuilt(published, schemaFields)).Fields,
+            PrimaryKey = primaryKeyColumn.Name,
+            GeometryColumn = geometryColumn,
+            GeometryType = geometryType,
+            ResolvedSrid = !string.IsNullOrWhiteSpace(geometryColumn) && resolvedSrid > 0 ? resolvedSrid : null
+        };
         var mutation = await RetryMetadataGraphConflictAsync(() => RewritePublishedLayerGraphAsync(
-                layerId,
-                request,
-                published => (carried = settings.CarryToRebuilt(published, schemaFields)).Fields,
-                primaryKeyColumn.Name,
-                geometryColumn,
-                geometryType,
+                rewriteTarget,
                 sharedMetadataTransaction,
                 cancellationToken))
             .ConfigureAwait(false);
@@ -151,6 +157,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
         };
     }
 
+    private static int ResolveRewrittenSrid(LayerFieldRewriteTarget layer, LayerPublishRequest request, TableInfo tableInfo)
+        => string.IsNullOrWhiteSpace(CanonicalizeGeometryColumn(request.GeometryColumn, tableInfo))
+            ? layer.Srid
+            : request.Srid is > 0 ? request.Srid.Value
+            : tableInfo.Srid is > 0 ? tableInfo.Srid.Value
+            : layer.Srid;
+
     // Null when the source does not say.
     private static string? RewrittenGeometryType(string? geometryColumn, string? geometryType)
         => string.IsNullOrWhiteSpace(geometryColumn) ? "None"
@@ -161,8 +174,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         NpgsqlTransaction transaction, LayerFieldRewriteTarget layer, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            $"UPDATE {LayersTable} SET geometry_type = @geometryType WHERE layer_id = @layerId", transaction.Connection, transaction);
+            $"UPDATE {LayersTable} SET geometry_type = @geometryType, srid = @srid WHERE layer_id = @layerId", transaction.Connection, transaction);
         command.Parameters.AddWithValue("@geometryType", layer.GeometryType);
+        command.Parameters.AddWithValue("@srid", layer.Srid);
         command.Parameters.AddWithValue("@layerId", layer.LayerId);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -226,16 +240,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
         else if (spatial is not null)
         {
-            var geometryKind = spatial.GeometryTypeValue;
-            if (!string.IsNullOrWhiteSpace(geometryType))
+            var update = new ReplacementSpatialUpdate
             {
-                geometryKind = MapMetadataV2GeometryType(NormalizeGeometryType(geometryType));
-            }
-            spatial = spatial with
-            {
-                PrimaryGeometryField = geometryColumn,
-                GeometryTypeValue = geometryKind
+                GeometryColumn = geometryColumn,
+                GeometryType = geometryType,
+                Srid = request.Srid,
+                StorageCrsCoordinateEpoch = request.StorageCrsCoordinateEpoch
             };
+            spatial = ApplyReplacementSpatial(spatial, update);
         }
 
         var previousEditing = resource.Editing;
@@ -272,37 +284,91 @@ internal sealed partial class PostgreSqlLayerPublishingService
         };
     }
 
+    private readonly record struct ReplacementSpatialUpdate
+    {
+        public required string GeometryColumn { get; init; }
+        public string? GeometryType { get; init; }
+        public int? Srid { get; init; }
+        public double? StorageCrsCoordinateEpoch { get; init; }
+    }
+
+    private static MetadataV2ObjectSpatial ApplyReplacementSpatial(
+        MetadataV2ObjectSpatial spatial,
+        ReplacementSpatialUpdate update)
+    {
+        var geometryKind = !string.IsNullOrWhiteSpace(update.GeometryType)
+            ? MapMetadataV2GeometryType(NormalizeGeometryType(update.GeometryType))
+            : spatial.GeometryTypeValue;
+        var updated = spatial with
+        {
+            PrimaryGeometryField = update.GeometryColumn,
+            GeometryTypeValue = geometryKind
+        };
+        if (update.Srid is not > 0)
+        {
+            return updated;
+        }
+
+        var srid = update.Srid.Value;
+        var spatialRef = CreateSpatialReference(srid);
+        return updated with
+        {
+            SpatialReference = updated.SpatialReference?.Srid == srid ? updated.SpatialReference : spatialRef,
+            StorageCrs = updated.StorageCrs?.Srid == srid ? updated.StorageCrs : spatialRef,
+            StorageCrsCoordinateEpoch = updated.StorageCrs?.Srid == srid
+                ? update.StorageCrsCoordinateEpoch ?? updated.StorageCrsCoordinateEpoch
+                : update.StorageCrsCoordinateEpoch
+        };
+    }
+
+    private readonly record struct ReplacementGraphInput
+    {
+        public required int LayerId { get; init; }
+        public required LayerPublishRequest Request { get; init; }
+        public required Func<IReadOnlyList<MetadataV2Field>, IReadOnlyList<MetadataV2Field>> RebuildFields { get; init; }
+        public required string PrimaryKey { get; init; }
+        public string? GeometryColumn { get; init; }
+        public string? GeometryType { get; init; }
+        public int? ResolvedSrid { get; init; }
+    }
+
     private async Task<MetadataV2GraphMutation?> RewritePublishedLayerGraphAsync(
-        int layerId,
-        LayerPublishRequest request,
-        Func<IReadOnlyList<MetadataV2Field>, IReadOnlyList<MetadataV2Field>> rebuildFields,
-        string primaryKey,
-        string? geometryColumn,
-        string? geometryType,
+        ReplacementGraphInput input,
         NpgsqlTransaction? sharedMetadataTransaction,
         CancellationToken cancellationToken)
     {
         var (graph, expectedEtag) = await LoadCurrentOrEmptyGraphAsync(sharedMetadataTransaction, cancellationToken)
             .ConfigureAwait(false);
-        var resource = FindPublishedResource(graph, layerId, new LayerStorageScope(request.ConnectionId));
+        var resource = FindPublishedResource(graph, input.LayerId, new LayerStorageScope(input.Request.ConnectionId));
         if (resource is null)
         {
-            if (request.ImportTarget is not null)
+            if (input.Request.ImportTarget is not null)
                 throw new LayerPublishingException(LayerPublishingErrorKind.Conflict, "The planned import publication is no longer available.");
             return null;
         }
-        PublishedImportTarget.RequireReplacement(graph, resource.Metadata.Id, request,
-            LayerPublicationNamespace.ResolveTenant(request.Namespace, _tenantContext?.TenantId));
+        PublishedImportTarget.RequireReplacement(graph, resource.Metadata.Id, input.Request,
+            LayerPublicationNamespace.ResolveTenant(input.Request.Namespace, _tenantContext?.TenantId));
 
         var now = DateTimeOffset.UtcNow;
         var updatedResource = ApplyReplacementFieldMetadata(
             resource,
-            rebuildFields(resource.SchemaFields),
-            request,
-            primaryKey,
-            geometryColumn,
-            geometryType,
+            input.RebuildFields(resource.SchemaFields),
+            input.Request,
+            input.PrimaryKey,
+            input.GeometryColumn,
+            input.GeometryType,
             now);
+        if (updatedResource.Spatial is { } spatial && input.ResolvedSrid is > 0 && !string.IsNullOrWhiteSpace(input.GeometryColumn))
+        {
+            var spatialUpdate = new ReplacementSpatialUpdate
+            {
+                GeometryColumn = input.GeometryColumn,
+                GeometryType = input.GeometryType,
+                Srid = input.ResolvedSrid,
+                StorageCrsCoordinateEpoch = input.Request.StorageCrsCoordinateEpoch
+            };
+            updatedResource = updatedResource with { Spatial = ApplyReplacementSpatial(spatial, spatialUpdate) };
+        }
         var updatedGraph = graph with
         {
             Revision = Math.Max(graph.Revision + 1, 1),

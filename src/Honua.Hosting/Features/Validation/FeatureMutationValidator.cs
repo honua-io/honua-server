@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Geometry.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation;
@@ -76,30 +77,35 @@ internal sealed class FeatureMutationValidator
         }
 
         var closedGeometry = RingClosure.CloseWkbRings(geometry);
-        var validationResult = await _geometryValidator.ValidateCompleteAsync(closedGeometry, cancellationToken);
-        if (!validationResult.IsValid)
-        {
-            var errorMessages = string.Join("; ", validationResult.Errors.Select(error => error.Message));
-            return GeometryMutationResult.Failure(errorMessages);
-        }
-
         var finalGeometry = closedGeometry;
         if (geographicSrid is int layerSrid && finalGeometry is { Length: > 0 })
         {
-            var geographicResult = ApplyGeographicChecks(finalGeometry, layerSrid);
+            var geographicResult = PrepareGeographicGeometry(finalGeometry, layerSrid);
             if (!geographicResult.IsValid)
             {
                 return geographicResult;
             }
 
-            finalGeometry = geographicResult.Geometry;
+            finalGeometry = geographicResult.Geometry!;
+        }
+
+        var validationResult = await _geometryValidator.ValidateCompleteAsync(finalGeometry, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return GeometryMutationResult.Failure(FormatErrors(validationResult));
         }
 
         return GeometryTypeEnforcement.Enforce(finalGeometry, layerGeometryType);
     }
 
-    private GeometryMutationResult ApplyGeographicChecks(byte[] wkb, int layerSrid)
+    private GeometryMutationResult PrepareGeographicGeometry(byte[] wkb, int layerSrid)
     {
+        // Validate WKB structure, finiteness, and size limits before parsing or cutting.
+        if (_geometryValidator.ValidateWkb(wkb) is { IsValid: false } preCutResult)
+        {
+            return GeometryMutationResult.Failure(FormatErrors(preCutResult));
+        }
+
         if (GeographicBoundsValidator.Validate(wkb, layerSrid) is { } boundsError)
         {
             return GeometryMutationResult.Failure(boundsError);
@@ -111,17 +117,18 @@ internal sealed class FeatureMutationValidator
             return GeometryMutationResult.Success(wkb);
         }
 
-        // The cut adds vertices and can split one ring into several polygons
-        // after ValidateCompleteAsync has already counted the input.
-        var limitResult = _geometryValidator.ValidateWkb(cut);
-        if (!limitResult.IsValid)
+        // The cut adds vertices and can split one ring into several polygons;
+        // enforce WKB size limits before running topology validation on the cut shape.
+        if (_geometryValidator.ValidateWkb(cut) is { IsValid: false } limitResult)
         {
-            var limitErrors = string.Join("; ", limitResult.Errors.Select(error => error.Message));
-            return GeometryMutationResult.Failure(limitErrors);
+            return GeometryMutationResult.Failure(FormatErrors(limitResult));
         }
 
         return GeometryMutationResult.Success(cut);
     }
+
+    private static string FormatErrors(GeometryValidationResult validationResult)
+        => string.Join("; ", validationResult.Errors.Select(static error => error.Message));
 
     public static MetadataV2GeometryType ResolveLayerGeometryType(MetadataV2Object resource)
         => resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None;
