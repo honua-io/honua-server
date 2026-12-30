@@ -413,9 +413,9 @@ jobs:
   ogc-conformance:
     name: Qualify OGC release candidate
     needs: [release-context, rc-image]
-    # Only candidate runs reach aggregate, so non-candidate rc dispatches
-    # skip the full OGC qualification.
-    if: ${{ github.event.inputs.channel == 'rc' && needs.release-context.outputs.candidate == 'true' }}
+    # Every channel can be promoted, so every candidate needs this. Other runs
+    # never reach aggregate and skip it.
+    if: ${{ needs.release-context.outputs.candidate == 'true' }}
     uses: ./.github/workflows/ogc-rc-conformance.yml
     permissions:
       contents: read
@@ -433,7 +433,7 @@ jobs:
     needs: [release-context, rc-image, integration, sdk-cut, realtime-preview-qualification, ogc-conformance]
     # Off-trunk runs deliberately stop at the unambiguous test image/evidence channel.
     # No candidate manifest is produced for the downstream release validator to accept.
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always() && needs.release-context.outputs.candidate == 'true' && needs.rc-image.result == 'success' && needs.realtime-preview-qualification.result == 'success' && (github.event.inputs.channel != 'rc' || needs.ogc-conformance.result == 'success') && ((github.event.inputs.run_integration == 'false' && needs.integration.result == 'skipped') || needs.integration.result == 'success') && ((github.event.inputs.run_sdk == 'false' && needs.sdk-cut.result == 'skipped') || needs.sdk-cut.result == 'success') }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always() && needs.release-context.outputs.candidate == 'true' && needs.rc-image.result == 'success' && needs.realtime-preview-qualification.result == 'success' && needs.ogc-conformance.result == 'success' && ((github.event.inputs.run_integration == 'false' && needs.integration.result == 'skipped') || needs.integration.result == 'success') && ((github.event.inputs.run_sdk == 'false' && needs.sdk-cut.result == 'skipped') || needs.sdk-cut.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
