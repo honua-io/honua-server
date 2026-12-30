@@ -17,6 +17,8 @@ internal sealed record OidcProviderRegistration(
     string? LogoutEndpoint = null,
     bool UseCognitoLogout = false);
 
+internal readonly record struct OidcCatalogReading(IReadOnlyList<OidcProviderRegistration> Providers, int UnreadableCount);
+
 internal static class OidcProviderCatalog
 {
     private static IOidcRuntimeProviderSource? _runtime;
@@ -30,10 +32,20 @@ internal static class OidcProviderCatalog
     public static IReadOnlyList<OidcProviderRegistration> GetProviders(
         OidcAuthenticationOptions options,
         IOidcRuntimeProviderSource? runtime)
+        => Read(options, runtime).Providers;
+
+    // A decision that depends on how many providers are configured must add the unreadable ones.
+    public static OidcCatalogReading Read(OidcAuthenticationOptions options, IOidcRuntimeProviderSource? runtime)
     {
         ArgumentNullException.ThrowIfNull(options);
-        runtime ??= _runtime;
+        var saved = (runtime ?? _runtime)?.Current ?? [];
+        var providers = ConfiguredProviders(options);
+        providers.AddRange(SavedProviders(saved));
+        return new OidcCatalogReading(providers, saved.Count(static provider => provider.IsUnreadable));
+    }
 
+    private static List<OidcProviderRegistration> ConfiguredProviders(OidcAuthenticationOptions options)
+    {
         var providers = new List<OidcProviderRegistration>();
 
         if (options.AzureAd is { } azureAd)
@@ -113,36 +125,29 @@ internal static class OidcProviderCatalog
                 UseCognitoLogout: generic.UseCognitoLogout));
         }
 
-        if (runtime is not null)
-        {
-            foreach (var provider in runtime.Current)
-            {
-                if (!provider.Enabled
-                    || string.IsNullOrWhiteSpace(provider.Authority)
-                    || string.IsNullOrWhiteSpace(provider.ClientId)
-                    || string.IsNullOrWhiteSpace(provider.Key))
-                {
-                    continue;
-                }
-
-                providers.Add(new OidcProviderRegistration(
-                    Key: provider.Key,
-                    Type: string.IsNullOrWhiteSpace(provider.ProviderType) ? "Generic" : provider.ProviderType,
-                    DisplayName: string.IsNullOrWhiteSpace(provider.DisplayName) ? provider.Key : provider.DisplayName,
-                    Authority: provider.Authority.Trim(),
-                    ClientId: provider.ClientId.Trim(),
-                    ClientSecret: provider.ClientSecret,
-                    Scopes: ["openid", "profile", "email"],
-                    CallbackPath: null,
-                    Enabled: true,
-                    IsValid: true));
-            }
-        }
-
         return providers;
     }
 
-    public static bool HasTokenIssuer(OidcAuthenticationOptions options) => TokenIssuers(options).Any();
+    private static IEnumerable<OidcProviderRegistration> SavedProviders(IEnumerable<OidcRuntimeProvider> saved)
+        => saved
+            .Where(static provider => provider.Enabled
+                && !string.IsNullOrWhiteSpace(provider.Authority)
+                && !string.IsNullOrWhiteSpace(provider.ClientId)
+                && !string.IsNullOrWhiteSpace(provider.Key))
+            .Select(static provider => new OidcProviderRegistration(
+                Key: provider.Key,
+                Type: string.IsNullOrWhiteSpace(provider.ProviderType) ? "Generic" : provider.ProviderType,
+                DisplayName: string.IsNullOrWhiteSpace(provider.DisplayName) ? provider.Key : provider.DisplayName,
+                Authority: provider.Authority.Trim(),
+                ClientId: provider.ClientId.Trim(),
+                ClientSecret: provider.ClientSecret,
+                Scopes: ["openid", "profile", "email"],
+                CallbackPath: null,
+                Enabled: true,
+                IsValid: true));
+
+    public static bool HasTokenIssuer(OidcAuthenticationOptions options)
+        => TokenIssuers(options).Any() || (options.Enabled && Read(options, runtime: null).UnreadableCount > 0);
 
     // Only providers from the server's own settings: the bearer handler of /mcp refuses the token of a provider added in Console.
     public static IReadOnlyList<string> GetMcpAuthorizationServers(OidcAuthenticationOptions options)

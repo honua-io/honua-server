@@ -19,24 +19,30 @@ internal static class GeoServicesJsonFormatReader
     private const int CopyBufferSize = 64 * 1024;
     private static readonly HashSet<string> _geometryMetadataNames = ["spatialReference", "hasZ", "hasM"];
 
+    // SourceSrid is the coordinate system the import uses; the file's own when null.
+    internal readonly record struct ReadOptions(ImportLimits? Limits = null, int? SourceSrid = null);
+
     private readonly record struct GeometryParseContext(
         GeometryFactory Factory,
         int MaxVertices,
         int MaxRings,
         bool? HasZ,
-        bool? HasM);
+        bool? HasM)
+    {
+        public required int SourceSrid { get; init; }
+    }
 
     internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
         CancellationToken cancellationToken)
-        => ReadStreamingAsync(stream, ImportLimits.Default, cancellationToken);
+        => ReadStreamingAsync(stream, new ReadOptions(), cancellationToken);
 
     internal static async IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
-        ImportLimits? limits,
+        ReadOptions options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var resolved = ResolveLimits(limits);
+        var resolved = ResolveLimits(options.Limits);
         using var buffer = await CopyBoundedAsync(stream, resolved.MaxMemoryBytes, cancellationToken).ConfigureAwait(false);
 
         using var document = await JsonDocument.ParseAsync(buffer, cancellationToken: cancellationToken);
@@ -54,7 +60,10 @@ internal static class GeoServicesJsonFormatReader
             resolved.MaxVertices,
             resolved.MaxRings,
             TryReadBool(root, "hasZ"),
-            TryReadBool(root, "hasM"));
+            TryReadBool(root, "hasM"))
+        {
+            SourceSrid = options.SourceSrid ?? factory.SRID
+        };
         var recordIndex = 0;
 
         foreach (var element in features.EnumerateArray())
@@ -262,13 +271,17 @@ internal static class GeoServicesJsonFormatReader
     private static NtsGeometry? ParsePolygon(JsonElement rings, GeometryParseContext context)
     {
         var factory = context.Factory;
-        var (shells, holes) = ClassifyPolygonRings(rings, context);
+        var linearRings = ReadPolygonRings(rings, context);
+        return linearRings.Count == 0
+            ? null
+            : RingOrientationNormalizer.Normalize(
+                AntimeridianRingAssembly.Assemble(linearRings, context.SourceSrid, read => AssemblePolygons(read, factory)), wantExteriorCcw: true);
+    }
 
-        if (shells.Count == 0 && holes.Count == 0)
-        {
-            return null;
-        }
-
+    private static NtsGeometry AssemblePolygons(IReadOnlyList<LinearRing> rings, GeometryFactory factory)
+    {
+        var holes = rings.Where(static ring => Orientation.IsCCW(ring.CoordinateSequence)).ToList();
+        var shells = rings.Where(static ring => !Orientation.IsCCW(ring.CoordinateSequence)).ToList();
         if (shells.Count == 0)
         {
             shells.AddRange(holes);
@@ -291,22 +304,14 @@ internal static class GeoServicesJsonFormatReader
             return factory.CreatePolygon(shell, assigned?.ToArray() ?? Array.Empty<LinearRing>());
         }).ToArray();
 
-        NtsGeometry? result = polygons.Length switch
-        {
-            0 => null,
-            1 => polygons[0],
-            _ => factory.CreateMultiPolygon(polygons)
-        };
-
-        return result == null ? null : RingOrientationNormalizer.Normalize(result, wantExteriorCcw: true);
+        return polygons.Length == 1 ? polygons[0] : factory.CreateMultiPolygon(polygons);
     }
 
-    private static (List<LinearRing> Shells, List<LinearRing> Holes) ClassifyPolygonRings(
+    private static List<LinearRing> ReadPolygonRings(
         JsonElement rings,
         GeometryParseContext context)
     {
-        var shells = new List<LinearRing>();
-        var holes = new List<LinearRing>();
+        var linearRings = new List<LinearRing>();
         var totalRings = 0;
         var totalVertices = 0;
 
@@ -335,11 +340,10 @@ internal static class GeoServicesJsonFormatReader
                 continue;
             }
 
-            var ring = context.Factory.CreateLinearRing(closed);
-            (Orientation.IsCCW(closed) ? holes : shells).Add(ring);
+            linearRings.Add(context.Factory.CreateLinearRing(closed));
         }
 
-        return (shells, holes);
+        return linearRings;
     }
 
     private static void AssignSameWindingHoles(

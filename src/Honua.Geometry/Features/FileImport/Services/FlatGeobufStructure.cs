@@ -71,7 +71,7 @@ internal static class FlatGeobufStructure
 
             var headerSize = BinaryPrimitives.ReadUInt32LittleEndian(preamble[MagicLength..]);
             var remaining = stream.Length - start - PreambleLength;
-            if (headerSize > remaining || headerSize > ImportLimits.Default.MaxSingleFeatureBytes)
+            if (!HasValidMagic(preamble) || headerSize > remaining || headerSize > ImportLimits.Default.MaxSingleFeatureBytes)
             {
                 return false;
             }
@@ -97,6 +97,11 @@ internal static class FlatGeobufStructure
             throw new InvalidDataException("The FlatGeobuf file is incomplete: it is shorter than its header.");
         }
 
+        if (!HasValidMagic(preamble))
+        {
+            throw new InvalidDataException("The file is not a FlatGeobuf file: it does not start with the FlatGeobuf signature.");
+        }
+
         var headerSize = BinaryPrimitives.ReadUInt32LittleEndian(preamble[MagicLength..]);
         if (headerSize > stream.Length - start - PreambleLength)
         {
@@ -116,6 +121,10 @@ internal static class FlatGeobufStructure
         var header = Helpers.ReadHeader(stream);
         return new DeclaredHeader(headerSize, header.FeaturesCount, header.IndexNodeSize);
     }
+
+    // The last byte is the patch version, which readers ignore.
+    private static bool HasValidMagic(ReadOnlySpan<byte> preamble)
+        => preamble[..(MagicLength - 1)].SequenceEqual(Constants.MagicBytes.AsSpan(0, MagicLength - 1));
 
     private static long IndexSize(DeclaredHeader header)
     {
@@ -324,7 +333,7 @@ internal static class FlatGeobufStructure
         tracker.ConsumeGeometryNode(context);
         ancestors[depth] = table.Position;
 
-        if (TryReadVector(frame, table, 4, sizeof(uint), tracker.MaxRings, $"{context}.geometry.ends", out var endsLen, out _))
+        if (TryReadVector(frame, table, 4, sizeof(uint), tracker.MaxRings, $"{context}.geometry.ends", out var endsLen, out var endsStart))
         {
             tracker.ConsumeRings(endsLen, context);
         }
@@ -340,6 +349,8 @@ internal static class FlatGeobufStructure
             tracker.ConsumeVertices(xyLen / 2, context);
         }
 
+        ValidateRingEnds(frame.Slice(endsStart, endsLen * sizeof(uint)), xyLen / 2, context);
+
         ValidateOptionalVectorField(frame, table, 8, sizeof(double), tracker.MaxVertices, $"{context}.geometry.z");
         ValidateOptionalVectorField(frame, table, 10, sizeof(double), tracker.MaxVertices, $"{context}.geometry.m");
         ValidateOptionalVectorField(frame, table, 12, sizeof(double), tracker.MaxVertices, $"{context}.geometry.t");
@@ -354,6 +365,22 @@ internal static class FlatGeobufStructure
                 var partTable = ReadIndirectTableAt(frame, elemFieldPos, $"{context}.geometry.parts[{i}]");
                 ValidateGeometryTable(frame, partTable, depth + 1, ancestors, ref tracker, context);
             }
+        }
+    }
+
+    // Each entry is the vertex index after its ring or line. An empty one repeats the previous index.
+    private static void ValidateRingEnds(ReadOnlySpan<byte> ends, int vertexCount, string context)
+    {
+        uint previous = 0;
+        for (; !ends.IsEmpty; ends = ends[sizeof(uint)..])
+        {
+            var end = BinaryPrimitives.ReadUInt32LittleEndian(ends);
+            if (end < previous || end > vertexCount)
+            {
+                throw new InvalidDataException($"The FlatGeobuf {context} geometry has a ring that ends outside its vertices.");
+            }
+
+            previous = end;
         }
     }
 
