@@ -32,7 +32,7 @@ DB_LOG_FOLLOW_PID=""
 
 dump_diagnostics() {
     echo "----- Honua Server boot smoke log (${SERVER_LOG}) -----" >&2
-    sed -n '1,240p' "${SERVER_LOG}" >&2 2>/dev/null || true
+    tail -n 240 "${SERVER_LOG}" >&2 2>/dev/null || true
     echo "----- PostGIS sidecar log (${DB_LOG}) -----" >&2
     if [[ -f "${DB_LOG}" ]]; then
         sed -n '1,240p' "${DB_LOG}" >&2

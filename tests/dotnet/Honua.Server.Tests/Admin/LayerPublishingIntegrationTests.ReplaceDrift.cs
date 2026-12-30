@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Admin;
@@ -36,6 +37,29 @@ public sealed partial class LayerPublishingIntegrationTests
         using var zoned = JsonDocument.Parse(await ReadFeatureServerAsync("zone = 'R-5'", "id ASC"));
         zoned.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle()
             .Which.GetProperty("attributes").GetProperty("name").GetString().Should().Be("base-2");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.Import)]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task ReplaceImport_ColumnStillWaitingToBecomeAField_IsPublishedByTheNextReplacement()
+    {
+        var tableName = await ImportAndPublishAttributesAsync(TwoNamedPoints, ["id", "name", "pop"]);
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            ALTER TABLE "{_importedTableSchema}"."{_importedTableName}" ADD COLUMN zone text;
+            COMMENT ON COLUMN "{_importedTableSchema}"."{_importedTableName}".zone IS '{ImportAddedColumns.Marker}';
+            """);
+        var withZone = TwoNamedPoints.Replace("\"pop\":2}", "\"pop\":2,\"zone\":\"R-5\"}", StringComparison.Ordinal);
+
+        var replaced = await UploadImportAsync(new ImportUpload(tableName, withZone, "next.geojson") { Replace = true });
+
+        replaced.Success.Should().BeTrue(replaced.ErrorMessage);
+        (await PublishedFieldTypesAsync()).Should().ContainKey("zone");
+        using var zoned = JsonDocument.Parse(await ReadFeatureServerAsync("zone = 'R-5'", "id ASC"));
+        zoned.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle();
     }
 
     [IntegrationTest]

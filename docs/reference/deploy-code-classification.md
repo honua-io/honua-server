@@ -49,7 +49,7 @@ using these five target labels:
 | `src/Honua.Server/Features/Infrastructure/Monitoring/` (deploy/watchdog/rollback) | 5 | Shared (3), CloudFormation Launch Stack (2) |
 | `src/Honua.Server/Features/Operations/` (rollback) | 2 | Shared |
 | `src/Honua.Server/Features/Temporal/` (rollback) | 1 | Shared |
-| `scripts/cloud/` | 11 | Other: Lambda (6), Other: Terraform post-apply (3), Separate ECS deploy backend (1), Other: K8s / Dead-in-CI (1) |
+| `scripts/cloud/` | 10 | Other: Lambda (6), Other: Terraform post-apply (3), Separate ECS deploy backend (1) |
 | `scripts/ci/test-manual-rollback-readiness.py` | 1 | Other: Compose |
 | `scripts/qualification/*canary*` + `docker/gp-reliability/canary-rehearsal.yml` | 7 | Other: GP candidate canary |
 | `.github/workflows/` (related deploy/canary/watchdog/release) | 16 | Shared (9), Separate ECS deploy backend (1), Other (6) |
@@ -191,11 +191,10 @@ deleted.
 
 ---
 
-## 5. Cloud, Rollback, and Canary Scripts (19 files)
+## 5. Cloud, Rollback, and Canary Scripts (18 files)
 
 | File | Target | Callers / Workflows | Tests | Recommendation |
 | --- | --- | --- | --- | --- |
-| `scripts/cloud/deploy-canary.sh` | `Other cloud/orchestrator target` (Kubernetes `kubectl`) + `Dead/Unreferenced` in production/CI | **Zero** `src/` or workflow callers | `tests/python/unit/test_canary_health_probe.py` (sole caller) | **Primary trim candidate (`#11650`, `#7881`)** — drives `kubectl`, not ECS/CloudFormation |
 | `scripts/cloud/certify-ecs-alb-serving.sh` | `Separate ECS deploy backend` | `.github/workflows/real-aws-certification.yml` | `scripts/ci/certify-ecs-alb-serving.test.py` | **Keep** while `real-aws-certification.yml` certifies `honua-aws-ecs-alb` |
 | `scripts/cloud/certify-lambda-preview.sh` | `Other cloud/orchestrator target` (AWS Lambda) | `.github/workflows/lambda-preview-certification.yml` | `scripts/cloud/test-certify-lambda-preview.py` | **Trim candidate (`#7881`)** |
 | `scripts/cloud/lambda-certification.md` | `Other cloud/orchestrator target` (AWS Lambda) | `scripts/ci/check-retired-cache.py` | `scripts/cloud/test-certify-lambda-preview.py` | **Trim candidate (`#7881`)** |
@@ -244,11 +243,10 @@ deleted.
 
 For review in `#11650` and `#7881`:
 
-1. **Immediate unreferenced candidate (`#11650`):** `scripts/cloud/deploy-canary.sh` (and its sole unit test `tests/python/unit/test_canary_health_probe.py`) — drives `kubectl` canary rollouts with zero runtime or workflow callers.
-2. **Legacy v1 release orchestrator (`#11650`):** `.github/workflows/release-bundle.yml` (once replaced by the new gate driver).
-3. **Non-certified target backends (`#7881`):**
+1. **Legacy v1 release orchestrator (`#11650`):** `.github/workflows/release-bundle.yml` (once replaced by the new gate driver).
+2. **Non-certified target backends (`#7881`):**
    - **AWS Lambda:** `AwsLambdaAliasClient.cs`, `AwsLambdaGitOpsDeployBackend.cs`, `LambdaAliasRecycle.cs`, `scripts/cloud/certify-lambda-preview.sh`, `scripts/cloud/lambda-certification.{md,py}`, `scripts/cloud/lambda-deploy-driver/**`, `scripts/cloud/test-certify-lambda-preview.py`, `.github/workflows/lambda-preview-certification.yml` (note: keep `ControlPlaneLambdaConnectionRelease.cs` as `Shared` unless event-handler mode is retired).
    - **Azure:** `src/Honua.Cloud/Azure/Features/ControlPlane/**`, `src/Honua.Server/Features/ControlPlane/AzureBatchComputeBackend.cs`.
    - **Kubernetes / Argo Rollouts:** `ArgoRolloutsClient.cs`, `KubernetesArgoRolloutsDeployBackend.cs`, `KubernetesApiRequestFactory.cs`, `KubernetesErrorBodyReader.cs`, `KubernetesJob*.cs`, `.github/workflows/cloud-integration-harness.yml`.
    - **GitOps deploy backends:** `GitOpsDeployBackends.cs` (`AwsEcsGitOpsDeployBackend`, `KubernetesGitOpsDeployBackend`).
-4. **Separate ECS deploy backend scoping decision (`#7881`):** `AwsEcsAlbDeployBackend*.cs`, `AwsDeploymentAlarmAdmission.cs`, `AwsSdkDeploymentAlarmClient.cs`, `AwsSdkEcsClient.ReleaseImage.cs`, `EcsTaskDefinitionImage.cs`, `EcsTaskDefinitionRevision.cs`, `scripts/cloud/certify-ecs-alb-serving.sh`, `.github/workflows/real-aws-certification.yml`. Keep until explicitly decided — **do not assume it serves CloudFormation Launch Stack, and keep all rollback code intact.**
+3. **Separate ECS deploy backend scoping decision (`#7881`):** `AwsEcsAlbDeployBackend*.cs`, `AwsDeploymentAlarmAdmission.cs`, `AwsSdkDeploymentAlarmClient.cs`, `AwsSdkEcsClient.ReleaseImage.cs`, `EcsTaskDefinitionImage.cs`, `EcsTaskDefinitionRevision.cs`, `scripts/cloud/certify-ecs-alb-serving.sh`, `.github/workflows/real-aws-certification.yml`. Keep until explicitly decided — **do not assume it serves CloudFormation Launch Stack, and keep all rollback code intact.**
