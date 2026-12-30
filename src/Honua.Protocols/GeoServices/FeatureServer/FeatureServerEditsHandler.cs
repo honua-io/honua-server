@@ -388,7 +388,7 @@ internal sealed partial class FeatureServerEditsHandler(
                 if (editContext.HasValidationErrors && request.RollbackOnFailure)
                 {
                     var rollbackResponse = BuildRollbackResponse(editContext);
-                    RecordApplyEditsCompletion(new ApplyEditsCompletion(scope, serviceId, layerId, rollbackResponse, 0));
+                    RecordApplyEditsCompletion(scope, new EditedLayer(serviceId, layerId), new ApplyEditsOutcome(rollbackResponse, 0));
                     return Results.Json(rollbackResponse, FeatureServerJsonContext.Default.ApplyEditsResponse,
                         contentType: "application/json");
                 }
@@ -443,7 +443,7 @@ internal sealed partial class FeatureServerEditsHandler(
             // returnEditMoment=true.
             var finalResponse = BuildFinalResponse(editContext, editResult);
             finalResponse.EditMoment = editContext.EditMoment ?? CurrentEditMoment(httpContext);
-            RecordApplyEditsCompletion(new ApplyEditsCompletion(scope, serviceId, layerId, finalResponse, featureCount));
+            RecordApplyEditsCompletion(scope, new EditedLayer(serviceId, layerId), new ApplyEditsOutcome(finalResponse, featureCount));
 
             // Record the response for at-most-once replay only when the edit actually committed
             // rows. A fully-failed/no-op request is intentionally not recorded so a genuine retry is

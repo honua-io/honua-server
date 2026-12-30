@@ -11,12 +11,7 @@ internal sealed partial class FeatureServerEditsHandler
 {
     private static readonly TimeSpan PostCommitSideEffectTimeout = TimeSpan.FromSeconds(10);
 
-    private readonly record struct ApplyEditsCompletion(
-        HonuaTelemetryScope Scope,
-        string ServiceId,
-        int LayerId,
-        ApplyEditsResponse Response,
-        int FeatureCount);
+    private readonly record struct ApplyEditsOutcome(ApplyEditsResponse Response, int FeatureCount);
 
     private readonly record struct PostCommitEventTarget
     {
@@ -70,19 +65,22 @@ internal sealed partial class FeatureServerEditsHandler
         return Task.CompletedTask;
     }
 
-    private void RecordApplyEditsCompletion(in ApplyEditsCompletion completion)
+    private void RecordApplyEditsCompletion(
+        HonuaTelemetryScope scope,
+        EditedLayer layer,
+        ApplyEditsOutcome outcome)
     {
-        if (completion.Response.Success)
+        if (outcome.Response.Success)
         {
-            completion.Scope.SetSuccess(completion.FeatureCount);
-            FeatureServerLog.ApplyEditsCompleted(_logger, completion.ServiceId, completion.LayerId, true);
+            scope.SetSuccess(outcome.FeatureCount);
+            FeatureServerLog.ApplyEditsCompleted(_logger, layer.ServiceId, layer.LayerId, true);
             return;
         }
 
-        completion.Scope.SetError();
-        var (failedRowCount, firstErrorCode) = SummarizeEditFailures(completion.Response);
+        scope.SetError();
+        var (failedRowCount, firstErrorCode) = SummarizeEditFailures(outcome.Response);
         FeatureServerLog.ApplyEditsCompletedWithFailures(
-            _logger, completion.ServiceId, completion.LayerId, failedRowCount, firstErrorCode);
+            _logger, layer.ServiceId, layer.LayerId, failedRowCount, firstErrorCode);
     }
 
     private static (int FailedRowCount, int? FirstErrorCode) SummarizeEditFailures(ApplyEditsResponse response)
