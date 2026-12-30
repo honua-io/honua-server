@@ -10,9 +10,9 @@ using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -123,14 +123,12 @@ public sealed partial class AlertAdminEndpointsTests
         {
             Services = [new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc-roads", Name = serviceName } }]
         };
-        var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
-        graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>())
-            .Returns(ValueTask.FromResult(new MetadataV2GraphSnapshot(graph, "1", DateTimeOffset.UtcNow)));
+        var graphProvider = new TestMetadataV2GraphProvider(graph);
         return CreateStubbedFixture(store, new CapturingAuditLog(), new StubAlertEventQuery())
             .ConfigureServices(services =>
             {
                 services.RemoveAll<IMetadataV2GraphProvider>();
-                services.AddSingleton(graphProvider);
+                services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
             });
     }
 
