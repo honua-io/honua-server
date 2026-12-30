@@ -400,7 +400,7 @@ jobs:
             const lastAlarm = existing ?? await newestAlarm('closed');
             const memory = remembered(lastAlarm);
             const memoryBefore = JSON.stringify(memory);
-            memory.read = memory.read.filter(entry => entry.at > provenUntil);
+            memory.read = memory.read.filter(entry => entry.at > provenUntil && trunkRuns.some(run => run.id === entry.id));
             for (const [name, { at }] of Object.entries(memory.unproven)) {
               if (at <= provenUntil) delete memory.unproven[name];
             }
@@ -450,7 +450,7 @@ jobs:
                 ...(unlisted > 0 ? [`- ${unlisted} more`] : []), '',
               ] : []),
               ...(readEverything ? [] : ['Newer runs are still to be read; the next check continues.', '']),
-              'Owner: the trunk-red lane. Name the failing jobs, fix or revert, and keep unrelated merges out of the failing area. This issue closes itself when the newest full run is green and every job listed here has passed on trunk.',
+              'Owner: the trunk-red lane. Name the failing jobs, fix or revert, and keep unrelated merges out of the failing area. This issue closes itself when the newest full run is green and every job listed here has passed on trunk since. Run a flaky job of the linked run again to clear it; a green full run clears all.',
             ].join('\n');
             if (existing) {
               await github.rest.issues.update({ ...repo, issue_number: existing.number, body: withMemory(body, memory) });

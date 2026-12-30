@@ -18,7 +18,7 @@ RED_ALARM = DEFINITION['jobs']['red-trunk-alarm']
 RED_STEP = RED_ALARM['steps'][0]
 WATCHDOG_HARNESS = r'''
 const vm = require('node:vm');
-const input = JSON.parse(process.argv[1]);
+const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 let now = Date.parse(input.now || '2026-11-11T12:00:00Z');
 const calls = [];
 const result = {status: 'completed', conclusion: 'success',
@@ -82,7 +82,7 @@ class WatchdogTests(unittest.TestCase):
                        runs=responses.get('runs'), jobs=responses.get('jobs', {}),
                        jobErrors=responses.get('job_errors', {}),
                        env=STEP['env'], script=STEP['with']['script'])
-        completed = subprocess.run(['node', '-e', WATCHDOG_HARNESS, json.dumps(payload)],
+        completed = subprocess.run(['node', '-e', WATCHDOG_HARNESS], input=json.dumps(payload),
                                    text=True, capture_output=True, check=True)
         calls = json.loads(completed.stdout)
         if 'job_errors' not in responses:
@@ -501,7 +501,7 @@ class RedTrunkAlarmTests(unittest.TestCase):
                        jobReadMs=recorded.get('job_read_ms', 0), askingRunStatuses=recorded.get('asking_run', []),
                        now=recorded.get('now'), script=RED_STEP['with']['script'],
                        env={**RED_STEP['env'], 'AFTER_RUN': '77' if 'asking_run' in recorded else ''})
-        completed = subprocess.run(['node', '-e', WATCHDOG_HARNESS, json.dumps(payload)],
+        completed = subprocess.run(['node', '-e', WATCHDOG_HARNESS], input=json.dumps(payload),
                                    text=True, capture_output=True, check=True)
         calls = json.loads(completed.stdout)
         self.assertEqual(any(kind == 'exception' for kind, _ in calls), recorded.get('dispatch_fails', False), calls)
@@ -720,11 +720,12 @@ class RedTrunkAlarmTests(unittest.TestCase):
     def test_the_widest_failure_fits_in_an_issue(self):
         names = [f'Server Tests (A shard with a long name, about as long as names get {number})' for number in range(180)]
         red = {**affected_run(52806449001, 'failure', 101), 'jobs': [{**job(name, 'failure'), 'id': 163063036370} for name in names]}
-        read = [[52806440000 + number, 1, 1798652010000] for number in range(900)]
+        seen = [{**affected_run(52806440000 + number, 'success', 50), 'jobs': []} for number in range(900)]
+        read = [[run['id'], 1, 1798652010000] for run in seen]
         memory = {'unproven': {}, 'read': read}
         issue = {'number': RED_ISSUE_NUMBER, 'title': 'Trunk CI is red',
                  'body': f'<!-- read by the watchdog: {json.dumps(memory)} -->'}
-        body = self.saved_issue(self.run_alarm([red], issues=[issue], now='2026-11-11T12:00:00Z'))['body']
+        body = self.saved_issue(self.run_alarm([red, *seen], issues=[issue], now='2026-11-11T12:00:00Z'))['body']
         self.assertLess(len(body), 65536)
         self.assertIn('- 130 more', body)
 

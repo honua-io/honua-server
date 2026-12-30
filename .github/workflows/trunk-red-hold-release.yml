@@ -9,7 +9,8 @@ name: Trunk-red hold release
 # Actions token raises no workflow_run event, so its CI Gate dispatches this
 # workflow with its own run id, and the job waits for that run to settle before
 # the newest verdict is read. trunk-signal-watchdog.yml dispatches it without a run id
-# when it closes "Trunk CI is red"; no hold is released while that issue is open. The job checks out nothing and only calls the API.
+# when it closes "Trunk CI is red"; no hold is released while that issue
+# is open. The job checks out nothing and only calls the API.
 on:
   workflow_run:
     workflows: [CI, "Real-Client Interop Matrix (Nightly)"]
