@@ -7,7 +7,9 @@ using FluentAssertions;
 using Honua.Core.Features.Caching.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Middleware;
@@ -230,10 +232,11 @@ public sealed class FeatureServerEditResilienceTests
 
         await RunWithFixtureAsync(CreateCachedFixture().ReplaceService<IFeatureWriter>(writer), async fixture =>
         {
+            AddSecondEditableLayer(fixture);
             _ = new SchemaContext { CurrentSchema = fixture.CurrentSchema };
             var replica = await SeedWarmReplicaAsync(fixture);
             const string servicePayload =
-                """[{"id":0,"adds":[{"attributes":{"name":"svc-unknown"},"geometry":{"x":-122.4194,"y":37.7749,"spatialReference":{"wkid":4326}}}]}]""";
+                """[{"id":0,"adds":[{"attributes":{"name":"svc-unknown-0"},"geometry":{"x":-122.4194,"y":37.7749,"spatialReference":{"wkid":4326}}}]},{"id":1,"adds":[{"attributes":{"name":"svc-unknown-1"},"geometry":{"x":-122.4194,"y":37.7749,"spatialReference":{"wkid":4326}}}]}]""";
             using var content = new StringContent(servicePayload, Encoding.UTF8, "application/json");
             var response = await fixture.Client.PostAsync($"/rest/services/{ServiceId}/FeatureServer/applyEdits?rollbackOnFailure=true", content);
             response.Be200Ok();
@@ -283,6 +286,7 @@ public sealed class FeatureServerEditResilienceTests
             .ReplaceService<IFeatureReader>(featureStore)
             .ReplaceService<IFeatureWriter>(featureStore)
             .ReplaceService<IOutputCacheStore>(new CancellingOutputCacheStore(requestAbortedCts))
+            .ReplaceService<IOutboxCapabilityProvider>(Substitute.For<IOutboxCapabilityProvider>())
             .ReplaceService<IFeatureChangeEventPublisher>(publisher)
             .ReplaceService<IPluginEditPipeline>(new RecordingPluginEditPipeline(() => afterHooksCalled++));
         fixture.UseInMemoryFeatureProvider(featureStore);
@@ -329,6 +333,22 @@ public sealed class FeatureServerEditResilienceTests
             onAfterHook();
             return ValueTask.CompletedTask;
         }
+    }
+
+    private static void AddSecondEditableLayer(WebAppFixture fixture)
+    {
+        fixture.MutateV2Graph(graph =>
+        {
+            var layer0 = graph.Publications.First(static p => p.LayerIndex == LayerId);
+            var layer1 = layer0 with
+            {
+                Metadata = layer0.Metadata with { Id = $"{layer0.Metadata.Id}-second" },
+                LayerIndex = 1,
+                ServiceLocalId = "1",
+                IsPrimary = false
+            };
+            return graph with { Publications = [.. graph.Publications, layer1] };
+        });
     }
 
     private static async Task RunWithFixtureAsync(WebAppFixture fixture, Func<WebAppFixture, Task> test)

@@ -390,7 +390,11 @@ internal sealed partial class FeatureServerEditsHandler(
                     var rollbackResponse = BuildRollbackResponse(editContext);
                     RecordApplyEditsCompletion(new ApplyEditsCompletion
                     {
-                        Scope = scope, ServiceId = serviceId, LayerId = layerId, Response = rollbackResponse, FeatureCount = 0
+                        Scope = scope,
+                        ServiceId = serviceId,
+                        LayerId = layerId,
+                        Response = rollbackResponse,
+                        FeatureCount = 0
                     });
                     return Results.Json(rollbackResponse, FeatureServerJsonContext.Default.ApplyEditsResponse,
                         contentType: "application/json");
@@ -448,7 +452,11 @@ internal sealed partial class FeatureServerEditsHandler(
             finalResponse.EditMoment = editContext.EditMoment ?? CurrentEditMoment(httpContext);
             RecordApplyEditsCompletion(new ApplyEditsCompletion
             {
-                Scope = scope, ServiceId = serviceId, LayerId = layerId, Response = finalResponse, FeatureCount = featureCount
+                Scope = scope,
+                ServiceId = serviceId,
+                LayerId = layerId,
+                Response = finalResponse,
+                FeatureCount = featureCount
             });
 
             // Record the response for at-most-once replay only when the edit actually committed

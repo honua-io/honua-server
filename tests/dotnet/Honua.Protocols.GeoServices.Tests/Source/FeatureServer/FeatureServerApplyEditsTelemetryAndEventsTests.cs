@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Infrastructure.Events;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -98,6 +99,7 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
             .WithTestLicense(HonuaEdition.Pro)
             .ReplaceService<IFeatureReader>(featureStore)
             .ReplaceService<IFeatureWriter>(featureStore)
+            .ReplaceService<IOutboxCapabilityProvider>(Substitute.For<IOutboxCapabilityProvider>())
             .ReplaceService<IFeatureChangeEventPublisher>(publisher);
         fixture.UseInMemoryFeatureProvider(featureStore);
 
