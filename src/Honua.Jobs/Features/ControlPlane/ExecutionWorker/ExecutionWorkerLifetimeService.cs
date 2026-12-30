@@ -47,9 +47,9 @@ internal sealed partial class ExecutionWorkerExitState(
             return 0;
         }
 
-        if (launch.ExecutionAttempt is { } attempt && job.AttemptCount > attempt)
+        if (launch.ExecutionAttempt is { } attempt && job.AttemptCount != attempt)
         {
-            return 0;
+            return job.AttemptCount > attempt ? 0 : 1;
         }
 
         var handedBack = job.Status == ExecutionJobStatus.Queued
