@@ -18,7 +18,8 @@ reject approval by the requester or accept credential types that rc.2 rejects.
 ## What an agent must have approved
 
 An agent is any caller on the MCP endpoint, or a request made with an API key
-that carries the `agent` grant. When an agent changes a service access policy
+that carries the `agent` grant. A standard key, password or token that was used on
+`/mcp` also counts, as described below. When an agent changes a service access policy
 or a published layer's metadata (access, editing, attribution, licence or time
 settings), or publishes (a layer, a service or Studio content), the server files a
 proposal instead of making the change, and the agent receives `RequiresApproval` with the proposal
