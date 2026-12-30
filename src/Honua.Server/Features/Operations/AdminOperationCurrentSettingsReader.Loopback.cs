@@ -7,6 +7,7 @@ using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Console;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Features.Operations;
 
@@ -23,9 +24,9 @@ internal static partial class AdminOperationCurrentSettingsReader
 
         try
         {
-            if (!RequestCredentialCatalog.HasExplicitCredential(fetch.Context.Request))
+            if (!RequestCredentialCatalog.HasExplicitCredential(fetch.Context.Request) && HasBrowserSessionCookie(fetch.Context))
             {
-                minted = await TryMintSessionLoopbackCredentialAsync(message, fetch, cancellationToken).ConfigureAwait(false);
+                minted = await TryAttachSessionLoopbackCredentialAsync(message, fetch, cancellationToken).ConfigureAwait(false);
                 if (minted is null)
                 {
                     return null;
@@ -38,7 +39,7 @@ internal static partial class AdminOperationCurrentSettingsReader
         {
             if (minted is not null)
             {
-                await ApprovedOperationCredentialRevocation.RevokeAsync(minted.Value.Store, minted.Value.CredentialId)
+                await RevokeSessionLoopbackCredentialAsync(minted.Value.Store, minted.Value.CredentialId, fetch)
                     .ConfigureAwait(false);
             }
         }
@@ -85,13 +86,12 @@ internal static partial class AdminOperationCurrentSettingsReader
             "/api/v1/admin" + fetch.RelativePath).Uri;
     }
 
-    private static async Task<(IAdminApiKeyStore Store, Guid CredentialId)?> TryMintSessionLoopbackCredentialAsync(
+    private static async Task<(IAdminApiKeyStore Store, Guid CredentialId)?> TryAttachSessionLoopbackCredentialAsync(
         HttpRequestMessage message,
         CurrentSettingsFetch fetch,
         CancellationToken cancellationToken)
     {
-        if (!HasBrowserSessionCookie(fetch.Context)
-            || !AdminApiKeyPermission.IsAuthorized(fetch.Context.User, HttpMethod.Get.Method, message.RequestUri!.AbsolutePath)
+        if (!AdminApiKeyPermission.IsAuthorized(fetch.Context.User, HttpMethod.Get.Method, message.RequestUri!.AbsolutePath)
             || fetch.Context.RequestServices.GetService<IAdminApiKeyStore>() is not { } apiKeyStore)
         {
             return null;
@@ -111,8 +111,9 @@ internal static partial class AdminOperationCurrentSettingsReader
                 createdBy,
                 cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
+            LogCredentialIssueFailed(CreateLogger(fetch.Context), fetch.Proposal.ProposalId, ex);
             return null;
         }
 
@@ -125,6 +126,32 @@ internal static partial class AdminOperationCurrentSettingsReader
 
         return (apiKeyStore, issued.Record.Id);
     }
+
+    // The key opens one GET path and expires within a minute, so the values already read are still shown.
+    private static async Task RevokeSessionLoopbackCredentialAsync(
+        IAdminApiKeyStore store,
+        Guid credentialId,
+        CurrentSettingsFetch fetch)
+    {
+        try
+        {
+            await ApprovedOperationCredentialRevocation.RevokeAsync(store, credentialId).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogCredentialRevocationFailed(CreateLogger(fetch.Context), fetch.Proposal.ProposalId, ex);
+        }
+    }
+
+    private static ILogger CreateLogger(HttpContext context)
+        => context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(AdminOperationCurrentSettingsReader))
+            ?? NullLogger.Instance;
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not issue the credential that reads the current settings for proposal {ProposalId}")]
+    private static partial void LogCredentialIssueFailed(ILogger logger, string proposalId, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not revoke the credential that read the current settings for proposal {ProposalId}")]
+    private static partial void LogCredentialRevocationFailed(ILogger logger, string proposalId, Exception exception);
 
     private static bool HasBrowserSessionCookie(HttpContext context)
         => context.Request.Cookies.TryGetValue(AdminAuthSessionStore.AuthSessionCookieName, out var sessionId)

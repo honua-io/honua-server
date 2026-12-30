@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Operations.Domain;
 
@@ -10,7 +11,6 @@ namespace Honua.Server.Features.Operations;
 // Reads the live resource behind a paired admin *.get/*.set operation so proposal review shows current beside new values.
 internal static partial class AdminOperationCurrentSettingsReader
 {
-
     private sealed record EnrichmentTarget
     {
         public required AdminApiOperationCatalog.Definition GetDefinition { get; init; }
@@ -68,15 +68,28 @@ internal static partial class AdminOperationCurrentSettingsReader
         var changeContext = currentValues is not null
             ? new AdminOperationChangeContext { CurrentValues = currentValues }
             : new AdminOperationChangeContext { CurrentValuesUnavailable = true };
+        var writer = new ReviewContentWriter();
         var comparisonLines = AdminOperationChangeComparison.BuildLines(
             new AdminOperationChangeComparisonRequest
             {
                 Descriptor = target.SetDescriptor,
                 Request = settingsRequest,
                 Context = changeContext,
-                FormatValue = AdminOperationReview.DisplayValue,
+                FormatValue = (name, value, schema) => ShowWithoutCredentials(writer, name, AdminOperationReview.DisplayValue(name, value, schema)),
             });
-        return [.. headerLines, .. comparisonLines];
+        return [.. headerLines, .. comparisonLines.Select(ReviewText.Escape)];
+    }
+
+    private static string ShowWithoutCredentials(ReviewContentWriter writer, string name, string value)
+    {
+        try
+        {
+            return writer.ShowSettingValue(name, value);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return CredentialText.Marker;
+        }
     }
 
     private static EnrichmentTarget? ResolveTarget(OperationProposal proposal, HttpContext context)
