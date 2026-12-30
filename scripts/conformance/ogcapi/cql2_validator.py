@@ -324,7 +324,7 @@ def run_live(base: str, coll: str, geom_field: str, cat_field: str, res: Results
             else:
                 res.ok()
     else:
-        print(f"   no '{cat_field}' values found; skipping equality/negation deltas")
+        res.fail(f"no '{cat_field}' values found, so equality and negation were not checked")
 
     # 2f. spatial predicate: world bbox should match all features carrying geometry
     spatial = _count(

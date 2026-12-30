@@ -20,6 +20,8 @@ SERVER_PORT="${HONUA_CONFORMANCE_SERVER_PORT:-$HONUA_CITE_FEATURES_SERVER_PORT}"
 BASE_URL="${HONUA_BASE_URL:-http://127.0.0.1:${SERVER_PORT}}"
 RESULTS_DIR="${HONUA_CONFORMANCE_RESULTS_DIR:-ogcapi-conformance-results}"
 COLLECTION_ID="${HONUA_CONFORMANCE_COLLECTION_ID:-}"
+# The throwaway server's own password, from its Compose file.
+CONFORMANCE_ADMIN_KEY="$(sed -n 's/^ *- HONUA_ADMIN_PASSWORD=//p' "$(dirname "${BASH_SOURCE[0]}")/../../../docker/cite/ogc-api-features/compose.yml")"
 VALIDATORS_CSV="${HONUA_CONFORMANCE_VALIDATORS:-cql2,mvt,maps,schemathesis}"
 
 while [[ $# -gt 0 ]]; do
@@ -53,6 +55,8 @@ done
 export COMPOSE_PROJECT_NAME
 export HONUA_CITE_FEATURES_SERVER_PORT="$SERVER_PORT"
 export HONUA_CITE_SERVER_IMAGE="$SERVER_IMAGE"
+# The analytics operations of OGC API Features need the Pro edition, as the Maps, EDR and Processes suites do.
+export HONUA_CITE_DEV_GRANT_EDITION=Pro
 
 # Create the artifact directory before any prerequisite check so a setup
 # failure still leaves a stable artifact target for the always-run upload step.
@@ -282,8 +286,8 @@ for validator in "${SELECTED_VALIDATORS[@]}"; do
                 node "$HERE/maps_validator.mjs" --base-url "$BASE_URL" --collection "$COLLECTION_ID"
             ;;
         schemathesis)
-            run_validator schemathesis \
-                bash "$HERE/run-schemathesis.sh" --base-url "$BASE_URL" --max-examples "${SCHEMATHESIS_MAX_EXAMPLES:-15}"
+            HONUA_API_KEY="$CONFORMANCE_ADMIN_KEY" SCHEMATHESIS_REPORT_DIR="$RESULTS_DIR/schemathesis" run_validator schemathesis \
+                bash "$HERE/run-schemathesis.sh" --base-url "$BASE_URL" --collection "$COLLECTION_ID" --max-examples "${SCHEMATHESIS_MAX_EXAMPLES:-15}"
             ;;
     esac
 done

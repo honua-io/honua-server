@@ -14,6 +14,7 @@ services:
       - ASPNETCORE_URLS=http://+:8080
       - PUBLIC_BASE_URL=http://honua-server:8080
       - HONUA_DEV_AUTH=true
+      - Licensing__DevGrantEdition=${HONUA_CITE_DEV_GRANT_EDITION:-}
       - HONUA_REGISTER_TEST_INFRASTRUCTURE=true
       # The CITE seed writes its service directly into the legacy (v1) catalog
       # after the server's first migration start. Disable the default GP sample

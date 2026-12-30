@@ -120,16 +120,11 @@ async function main() {
     }
   }
 
-  // 3. Collection map tilesets -> tileSet list metadata (when renderable)
+  // 3. Collection map tilesets -> tileSet list metadata
   {
     const url = `${args.base}/ogc/maps/collections/${args.collection}/map/tiles`;
     const { status, body } = await fetchJson(url);
-    if (status === 404) {
-      // A collection with no map binding legitimately 404s; record but don't fail
-      // the whole gate on metadata absence — the render check below is the real
-      // signal that map resolution works.
-      console.log(`   /ogc/maps/collections/${args.collection}/map/tiles -> 404 (no map tileset metadata)`);
-    } else if (status !== 200 || !body) {
+    if (status !== 200 || !body) {
       failures.push(`GET ${url}: HTTP ${status}`);
     } else if (!Array.isArray(body.tilesets)) {
       failures.push(`${url}: response missing tilesets array`);
