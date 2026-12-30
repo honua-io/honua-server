@@ -389,12 +389,15 @@ public partial class SnowflakeFeatureQueryBuilderTests
     }
 
     [Theory]
-    [InlineData(SnowflakeGeometryColumnType.Geography, "TO_GEOGRAPHY(?, TRUE)")]
-    [InlineData(SnowflakeGeometryColumnType.Geometry, "TO_GEOMETRY(?, 4326, TRUE)")]
+    [InlineData("geography", "TO_GEOGRAPHY(?, TRUE)")]
+    [InlineData("geometry", "TO_GEOMETRY(?, 4326, TRUE)")]
     public void BuildSelectQuery_EnvelopeIntersects_EmitsBoundingBoxOverlapPredicate(
-        SnowflakeGeometryColumnType columnType,
+        string geometryType,
         string expectedFilterExpr)
     {
+        var columnType = geometryType == "geometry"
+            ? SnowflakeGeometryColumnType.Geometry
+            : SnowflakeGeometryColumnType.Geography;
         var mapping = BuildMapping(columnType: columnType);
         var query = new FeatureQuery
         {
