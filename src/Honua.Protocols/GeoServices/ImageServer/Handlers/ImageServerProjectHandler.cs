@@ -172,7 +172,7 @@ internal sealed class ImageServerProjectHandler
         {
             throw;
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ex is ArgumentException or JsonException)
         {
             ImageServerLog.InvalidProjectParameters(_logger, layerId, ex.Message);
             scope.RecordException(ex);
@@ -213,10 +213,13 @@ internal sealed class ImageServerProjectHandler
                 "Image-coordinate-system projection requires a configured raster store.");
         }
 
-        var rpc = await ResolveRpcModelAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var sensor = await ResolveSensorMetadataAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var (rpc, rpcError) = ImageServerSensorModel.ParseRpc(sensor);
         if (rpc is not { } rpcModel)
         {
-            var error = $"The 'transformation' (image coordinate system) parameter is not supported for layer {layerId.ToString(CultureInfo.InvariantCulture)}: the raster carries no RPC/sensor metadata.";
+            var error = rpcError is not null
+                ? $"Invalid RPC/sensor metadata for layer {layerId.ToString(CultureInfo.InvariantCulture)}: {rpcError}"
+                : $"The 'transformation' (image coordinate system) parameter is not supported for layer {layerId.ToString(CultureInfo.InvariantCulture)}: the raster carries no RPC/sensor metadata.";
             ImageServerLog.InvalidProjectParameters(_logger, layerId, error);
             return StandardErrorHelpers.CreateBadRequest(context, error);
         }
@@ -290,7 +293,12 @@ internal sealed class ImageServerProjectHandler
                     return StandardErrorHelpers.CreateBadRequest(context, error);
                 }
 
-                var (longitude, latitude) = rpcModel.ImageToGround(sample, line);
+                if (rpcModel.TryImageToGround(sample, line) is not var (longitude, latitude))
+                {
+                    const string error = "Image-space coordinate could not be projected using the raster RPC model.";
+                    ImageServerLog.InvalidProjectParameters(_logger, layerId, error);
+                    return StandardErrorHelpers.CreateBadRequest(context, error);
+                }
 
                 var outX = longitude;
                 var outY = latitude;
@@ -326,7 +334,7 @@ internal sealed class ImageServerProjectHandler
         return Results.Json(response, ImageServerJsonContext.Default.ImageServerProjectResponse);
     }
 
-    private async Task<RpcModel?> ResolveRpcModelAsync(int layerId, CancellationToken cancellationToken)
+    private async Task<RasterSensorMetadata?> ResolveSensorMetadataAsync(int layerId, CancellationToken cancellationToken)
     {
         var primary = await _rasterStore!.GetPrimaryRasterInfoAsync(layerId, cancellationToken).ConfigureAwait(false);
         if (primary is not { } raster || raster.Id <= 0)
@@ -335,8 +343,7 @@ internal sealed class ImageServerProjectHandler
         }
 
         var metadata = await _rasterStore.GetSensorMetadataAsync([raster.Id], cancellationToken).ConfigureAwait(false);
-        var sensor = metadata.TryGetValue(raster.Id, out var meta) ? meta : raster.SensorMetadata;
-        return ImageServerSensorModel.TryReadRpc(sensor);
+        return metadata.TryGetValue(raster.Id, out var meta) ? meta : raster.SensorMetadata;
     }
 
     private static bool TryGetGeometryDouble(JsonElement root, string propertyName, out double value)
