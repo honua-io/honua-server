@@ -2,12 +2,15 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Rendering;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -49,14 +52,232 @@ internal static class ImageServerCogRasters
         return new ImageServerCogResolution(rasters, refusal) { FromCogs = true };
     }
 
+    private const double MaxMercatorLatitude = SpatialConstants.WebMercatorMaxLatitude;
+
     public static async Task<RasterInfo[]> ListAsync(HttpContext context, ImageServerCogLayer layer, CancellationToken cancellationToken)
     {
         var registrations = await ListScannedAsync(context, layer, cancellationToken).ConfigureAwait(false);
         var rasters = registrations.Select(Describe).ToArray();
-
-        // One service envelope cannot union grids in different CRSs; keep the first registration's.
-        return rasters.Length == 0 ? rasters : rasters.Where(raster => raster.Srid == rasters[0].Srid).ToArray();
+        return await NormalizeMixedProjectionRastersAsync(context, rasters, cancellationToken).ConfigureAwait(false);
     }
+
+    // Unions mixed-CRS COGs into one shared CRS so the service envelope covers every scanned file
+    // rather than dropping files whose projection differs from the newest registration.
+    private static async Task<RasterInfo[]> NormalizeMixedProjectionRastersAsync(
+        HttpContext context,
+        RasterInfo[] rasters,
+        CancellationToken cancellationToken)
+    {
+        if (rasters.Length <= 1)
+        {
+            return rasters;
+        }
+
+        var firstSrid = NormalizeCogSrid(rasters[0].Srid);
+        if (rasters.All(raster => NormalizeCogSrid(raster.Srid) == firstSrid))
+        {
+            return rasters;
+        }
+
+        int[] targetSrids = firstSrid == 4326 ? [4326] : [3857, 4326];
+        RasterInfo[]? bestPartial = null;
+        foreach (var targetSrid in targetSrids)
+        {
+            var projected = await ProjectRastersToTargetSridAsync(context, (rasters, targetSrid), cancellationToken)
+                .ConfigureAwait(false);
+            if (projected.Length == rasters.Length)
+            {
+                return projected;
+            }
+
+            if (bestPartial is null || projected.Length > bestPartial.Length)
+            {
+                bestPartial = projected;
+            }
+        }
+
+        return bestPartial is { Length: > 0 }
+            ? bestPartial
+            : rasters.Where(raster => NormalizeCogSrid(raster.Srid) == firstSrid).ToArray();
+    }
+
+    private static async Task<RasterInfo[]> ProjectRastersToTargetSridAsync(
+        HttpContext context,
+        (RasterInfo[] Rasters, int TargetSrid) request,
+        CancellationToken cancellationToken)
+    {
+        var projected = new List<RasterInfo>(request.Rasters.Length);
+        foreach (var raster in request.Rasters)
+        {
+            var reprojected = await TryProjectRasterAsync(context, (raster, request.TargetSrid), cancellationToken)
+                .ConfigureAwait(false);
+            if (reprojected is { } entry)
+            {
+                projected.Add(entry);
+            }
+        }
+
+        return [.. projected];
+    }
+
+    private static async Task<RasterInfo?> TryProjectRasterAsync(
+        HttpContext context,
+        (RasterInfo Raster, int TargetSrid) request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Raster.Extent is not { } extent)
+        {
+            return null;
+        }
+
+        var fromSrid = NormalizeCogSrid(extent.Srid ?? request.Raster.Srid);
+        if (fromSrid <= 0)
+        {
+            return null;
+        }
+
+        if (fromSrid == request.TargetSrid)
+        {
+            return request.Raster with { Srid = request.TargetSrid, Extent = extent with { Srid = request.TargetSrid } };
+        }
+
+        var transformed = await TryTransformExtentAsync(context, (extent, fromSrid, request.TargetSrid), cancellationToken)
+            .ConfigureAwait(false);
+        return transformed is { } box
+            ? request.Raster with
+            {
+                Srid = request.TargetSrid,
+                Extent = box,
+                GeoTransform = BuildNorthUpGeoTransform(box, request.Raster.Width, request.Raster.Height),
+            }
+            : null;
+    }
+
+    private static async Task<RasterExtent?> TryTransformExtentAsync(
+        HttpContext context,
+        (RasterExtent Extent, int FromSrid, int TargetSrid) request,
+        CancellationToken cancellationToken)
+    {
+        if (TryTransformInMemory(request) is { } inMemory)
+        {
+            return inMemory;
+        }
+
+        if (request.FromSrid == 4326 && request.TargetSrid == 3857)
+        {
+            // Geographic boxes beyond Web Mercator latitude limits fall back to EPSG:4326.
+            return null;
+        }
+
+        return await TryTransformWithFootprintAsync(context, request, cancellationToken).ConfigureAwait(false)
+            ?? await TryTransformWithServiceAsync(context, request, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<RasterExtent?> TryTransformWithFootprintAsync(
+        HttpContext context,
+        (RasterExtent Extent, int FromSrid, int TargetSrid) request,
+        CancellationToken cancellationToken)
+    {
+        var footprint = context.RequestServices.GetService<ICogFootprintTransformer>();
+        if (footprint is null)
+        {
+            return null;
+        }
+
+        var transformed = await footprint
+            .TransformFootprintAsync(request.Extent with { Srid = request.FromSrid }, request.TargetSrid, cancellationToken)
+            .ConfigureAwait(false);
+        return transformed is { } box && IsValidExtent(box)
+            ? box with { Srid = request.TargetSrid }
+            : null;
+    }
+
+    private static async Task<RasterExtent?> TryTransformWithServiceAsync(
+        HttpContext context,
+        (RasterExtent Extent, int FromSrid, int TargetSrid) request,
+        CancellationToken cancellationToken)
+    {
+        var transformService = context.RequestServices.GetService<ICoordinateTransformService>();
+        if (transformService is null)
+        {
+            return null;
+        }
+
+        var box = await transformService
+            .TransformExtentAsync(
+                request.Extent.XMin,
+                request.Extent.YMin,
+                request.Extent.XMax,
+                request.Extent.YMax,
+                request.FromSrid,
+                request.TargetSrid,
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (box is not { } t)
+        {
+            return null;
+        }
+
+        var converted = new RasterExtent
+        {
+            XMin = t.MinX,
+            YMin = t.MinY,
+            XMax = t.MaxX,
+            YMax = t.MaxY,
+            Srid = request.TargetSrid,
+        };
+        return IsValidExtent(converted) ? converted : null;
+    }
+
+    private static RasterExtent? TryTransformInMemory(
+        (RasterExtent Extent, int FromSrid, int TargetSrid) request)
+    {
+        if (request.FromSrid == 4326 && request.TargetSrid == 3857
+            && (request.Extent.YMin < -MaxMercatorLatitude || request.Extent.YMax > MaxMercatorLatitude))
+        {
+            return null;
+        }
+
+        if (!CoordinateTransformer.CanTransformInMemory(request.FromSrid, request.TargetSrid))
+        {
+            return null;
+        }
+
+        var box = CoordinateTransformer.TransformExtent(
+            new SkiaMapRenderer.RenderExtent(
+                request.Extent.XMin, request.Extent.YMin, request.Extent.XMax, request.Extent.YMax),
+            request.FromSrid,
+            request.TargetSrid);
+        var result = new RasterExtent
+        {
+            XMin = box.MinX,
+            YMin = box.MinY,
+            XMax = box.MaxX,
+            YMax = box.MaxY,
+            Srid = request.TargetSrid,
+        };
+        return IsValidExtent(result) ? result : null;
+    }
+
+    private static int NormalizeCogSrid(int? srid)
+        => srid is > 0
+            ? (SpatialReferenceExtensions.IsWebMercatorSrid(srid.Value) ? 3857 : srid.Value)
+            : 0;
+
+    private static bool IsValidExtent(RasterExtent extent)
+        => double.IsFinite(extent.XMin)
+            && double.IsFinite(extent.YMin)
+            && double.IsFinite(extent.XMax)
+            && double.IsFinite(extent.YMax)
+            && extent.XMax > extent.XMin
+            && extent.YMax > extent.YMin;
+
+    private static double[] BuildNorthUpGeoTransform(RasterExtent extent, int width, int height)
+        =>
+        [
+            extent.XMin, (extent.XMax - extent.XMin) / width, 0,
+            extent.YMax, 0, -(extent.YMax - extent.YMin) / height,
+        ];
 
     // The scanned registrations bound to the publication, in store order (the tile route's order).
     public static Task<CogRegistration[]> ListScannedAsync(
