@@ -621,13 +621,14 @@ internal sealed partial class McpDataAccessSurface
         }
 
         if (invocationStarted) result = McpInputGuidance.Enrich(tool, parameters.Arguments, result);
-        if (result.IsError && McpWorkflowViewGuide.OtherViewNote(httpContext.Request, EffectiveView(httpContext, requestView: null), tool.Name) is { } note)
+        var errorCode = result.IsError ? ExtractErrorCode(result) : null;
+        if (errorCode == McpErrorMapper.Codes.InvalidArgument
+            && McpWorkflowViewGuide.OtherViewNote(httpContext.Request, EffectiveView(httpContext, requestView: null), tool.Name) is { } note)
         {
             result.Content = [.. result.Content, new McpContentBlock { Text = note }];
         }
 
         // Audited even when the governed-proposal evidence check refused the call before the tool ran.
-        var errorCode = result.IsError ? ExtractErrorCode(result) : null;
         await AuditAsync(httpContext, McpAccessAudit.ToolCall(tool.Name, parameters.Arguments, errorCode)).ConfigureAwait(false);
         RecordAgentUsage(httpContext, new AgentUsageCall
         {

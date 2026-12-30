@@ -59,7 +59,7 @@ public sealed class McpWorkflowViewDiscoveryTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /mcp")]
-    public async Task CallTool_FailedCallOutsideTheView_NamesTheViewThatListsTheTool()
+    public async Task CallTool_WithWrongArgumentsOutsideTheView_NamesTheViewThatListsTheTool()
     {
         var call = new { name = Tool, arguments = new { } };
 
