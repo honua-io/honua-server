@@ -5,6 +5,8 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -12,6 +14,7 @@ using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms;
 
@@ -66,5 +69,75 @@ public sealed class OgcClassicWmsTemporalQueryTests : IAsyncLifetime
             && sql.Contains("LIMIT", StringComparison.OrdinalIgnoreCase)).ToArray();
         probes.Should().HaveCount(expectedProbes, "the captured SQL was {0}", string.Join('\n', _commands));
         probes.Should().OnlyContain(sql => !sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /ogc/services/{serviceId}/wms")]
+    public async Task Wms_GetMap_WhenTemporalExtentQueryFails_ReturnsServerErrorInsteadOfIgnoringTime()
+    {
+        var reader = CreateFailingTemporalExtentReader();
+        await using var fixture = await CreateTemporalFailureFixtureAsync(reader);
+        using var client = fixture.CreateClient();
+
+        using var response = await client.GetAsync(
+            $"/ogc/services/{WebAppFixture.TestServiceId}/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0" +
+            $"&BBOX=-90,-180,90,180&WIDTH=8&HEIGHT=8&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}" +
+            "&STYLES=&FORMAT=image/png&TIME=2024-06-15T12:00:00Z");
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, body);
+        body.Should().Contain("ServiceExceptionReport");
+        await reader.DidNotReceiveWithAnyArgs().QueryAsync(default, default!, default);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetFeatureInfo")]
+    [Endpoint("GET /ogc/services/{serviceId}/wms")]
+    public async Task Wms_GetFeatureInfo_WhenTemporalExtentQueryFails_ReturnsServerErrorInsteadOfIgnoringTime()
+    {
+        var reader = CreateFailingTemporalExtentReader();
+        await using var fixture = await CreateTemporalFailureFixtureAsync(reader);
+        using var client = fixture.CreateClient();
+
+        using var response = await client.GetAsync(
+            $"/ogc/services/{WebAppFixture.TestServiceId}/wms?SERVICE=WMS&REQUEST=GetFeatureInfo&VERSION=1.3.0" +
+            $"&BBOX=-90,-180,90,180&WIDTH=8&HEIGHT=8&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}" +
+            $"&QUERY_LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&INFO_FORMAT=application/json&I=4&J=4" +
+            "&TIME=2024-06-15T12:00:00Z");
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, body);
+        body.Should().Contain("ServiceExceptionReport");
+        await reader.DidNotReceiveWithAnyArgs().QueryAsync(default, default!, default);
+    }
+
+    private static IFeatureReader CreateFailingTemporalExtentReader()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(0, []));
+        reader.GetTemporalExtentAsync(
+                WebAppFixture.TestLayerId,
+                "timestamp",
+                TemporalPropertyType.DateTime,
+                Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<TemporalExtentResult?>(
+                new InvalidOperationException("Simulated temporal extent timeout")));
+        return reader;
+    }
+
+    private static async Task<WebAppFixture> CreateTemporalFailureFixtureAsync(IFeatureReader reader)
+    {
+        var fixture = new WebAppFixture();
+        fixture.ReplaceRequestService(reader);
+        await fixture.InitializeAsync();
+        fixture.UpdateV2ResourceMetadata(WebAppFixture.TestLayerId, temporal: new MetadataV2ObjectTemporal
+        {
+            StartTimeField = "timestamp",
+        });
+        return fixture;
     }
 }

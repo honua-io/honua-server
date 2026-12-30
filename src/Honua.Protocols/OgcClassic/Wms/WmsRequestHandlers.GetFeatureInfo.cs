@@ -270,7 +270,6 @@ internal static partial class WmsRequestHandlers
             query,
             queryLayers,
             featureReader,
-            logger,
             cancellationToken).ConfigureAwait(false);
         if (temporalResult.Error != null)
         {

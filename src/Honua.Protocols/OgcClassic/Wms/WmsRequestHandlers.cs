@@ -493,7 +493,6 @@ internal static partial class WmsRequestHandlers
         IQueryCollection query,
         WmsLayer[] layers,
         IFeatureReader featureReader,
-        ILogger logger,
         CancellationToken cancellationToken)
     {
         var (declaredWarnings, dimensionFault) = ReadDeclaredDimensionValues(query, layers);
@@ -512,13 +511,16 @@ internal static partial class WmsRequestHandlers
                 continue;
             }
 
-            // Match GetCapabilities. Providers without a usable extent do not
-            // advertise TIME, even when temporal fields are configured.
-            var range = await ResolveTemporalRangeSafeAsync(
-                context,
-                layers[i],
-                featureReader,
-                logger,
+            // Match GetCapabilities for providers that do not support extent queries
+            // (TryResolveTemporalRangeV2Async returns null on NotSupportedException),
+            // while letting real query failures propagate to a 5xx service exception.
+            var range = await ResolveTemporalRangeAsync(
+                new WmsTemporalRangeRequest
+                {
+                    Context = context,
+                    Layer = layers[i],
+                    FeatureReader = featureReader,
+                },
                 cancellationToken).ConfigureAwait(false);
             if (range is { HasExtent: true, Min: not null, Max: DateTimeOffset defaultValue })
             {
