@@ -285,7 +285,14 @@ public sealed class ODataSearchServiceSqlTests
             filterService,
             Options.Create(new ODataOptions()),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ODataQueryParameterAdapter>.Instance);
-        var queryService = new ODataQueryService(filterService, adapter, Substitute.For<Honua.Core.Features.Query.IQueryProcessor>());
+        var queryProcessor = Substitute.For<Honua.Core.Features.Query.IQueryProcessor>();
+        queryProcessor.OptimizeQuery(Arg.Any<Honua.Core.Features.Query.UnifiedQuery>(), Arg.Any<MetadataV2Object>())
+            .Returns(callInfo => callInfo.ArgAt<Honua.Core.Features.Query.UnifiedQuery>(0));
+        queryProcessor.ValidateQuery(Arg.Any<Honua.Core.Features.Query.UnifiedQuery>(), Arg.Any<MetadataV2Object>())
+            .Returns(Honua.Core.Features.Query.QueryValidationResult.Success());
+        queryProcessor.ToFeatureQuery(Arg.Any<Honua.Core.Features.Query.UnifiedQuery>(), Arg.Any<MetadataV2Object>())
+            .Returns(new FeatureQuery { Limit = 10 });
+        var queryService = new ODataQueryService(filterService, adapter, queryProcessor);
         return new ODataSearchService(new ODataSearchDependencies(
             Substitute.For<IFeatureReader>(), Substitute.For<IRelationshipStore>(), Substitute.For<IStreamingFeatureStore>(),
             Substitute.For<IGeometryService>(), Substitute.For<ICrsRegistry>(), graph,
@@ -339,13 +346,13 @@ public sealed class ODataSearchServiceSqlTests
             return true;
         }
 
-        return search.OrGroups.Any(group => group.All(term =>
+        return search.Groups.Any(group => group.All(term =>
         {
             var matched = search.Fields.Any(field =>
                 feature.Attributes.TryGetValue(field, out var val) &&
                 val is string text &&
-                text.Contains(term.Term, StringComparison.OrdinalIgnoreCase));
-            return term.IsNegated ? !matched : matched;
+                text.Contains(term.Text, StringComparison.OrdinalIgnoreCase));
+            return term.Negated ? !matched : matched;
         }));
     }
 }
