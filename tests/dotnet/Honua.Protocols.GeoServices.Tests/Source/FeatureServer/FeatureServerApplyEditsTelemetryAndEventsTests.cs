@@ -50,11 +50,11 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
                 """{"updates":[{"attributes":{"objectid":999999,"name":"ghost"}}],"rollbackOnFailure":false}""",
                 Encoding.UTF8,
                 "application/json");
-            var response = await app.Client.PostAsync($"/rest/services/{ServiceId}/FeatureServer/{LayerId}/applyEdits", content);
-            response.Be200Ok();
+            var traceId = await PostTracedApplyEditsAsync(app, content);
 
-            activities.Should().Contain(activity => activity.Status == ActivityStatusCode.Error);
-            HasWarningContaining(logger, GeoServicesEditErrorCodes.NotFound.ToString(CultureInfo.InvariantCulture))
+            activities.Should().ContainSingle(activity => activity.TraceId == traceId)
+                .Which.Status.Should().Be(ActivityStatusCode.Error);
+            HasFailedEditsWarning(logger, GeoServicesEditErrorCodes.NotFound)
                 .Should().BeTrue();
         });
     }
@@ -76,11 +76,11 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
                 """{"updates":[{"attributes":{"objectid":-1,"name":"bad"}}],"rollbackOnFailure":true}""",
                 Encoding.UTF8,
                 "application/json");
-            var response = await app.Client.PostAsync($"/rest/services/{ServiceId}/FeatureServer/{LayerId}/applyEdits", content);
-            response.Be200Ok();
+            var traceId = await PostTracedApplyEditsAsync(app, content);
 
-            activities.Should().Contain(activity => activity.Status == ActivityStatusCode.Error);
-            HasWarningContaining(logger, GeoServicesEditErrorCodes.InvalidObjectId.ToString(CultureInfo.InvariantCulture))
+            activities.Should().ContainSingle(activity => activity.TraceId == traceId)
+                .Which.Status.Should().Be(ActivityStatusCode.Error);
+            HasFailedEditsWarning(logger, GeoServicesEditErrorCodes.InvalidObjectId)
                 .Should().BeTrue();
         });
     }
@@ -130,11 +130,27 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
         return (provider, logger);
     }
 
-    private static bool HasWarningContaining(ILogger logger, string expectedFragment)
-        => logger.ReceivedCalls().Any(call =>
+    private static bool HasFailedEditsWarning(ILogger logger, int firstErrorCode)
+    {
+        var errorCodeText = string.Create(CultureInfo.InvariantCulture, $"(first error code: {firstErrorCode})");
+        return logger.ReceivedCalls().Any(call =>
             call.GetMethodInfo().Name == nameof(ILogger.Log)
             && call.GetArguments() is [LogLevel.Warning, _, { } state, ..]
-            && (state.ToString()?.Contains(expectedFragment, StringComparison.Ordinal) == true));
+            && state.ToString() is { } message
+            && message.StartsWith("ApplyEdits completed with", StringComparison.Ordinal)
+            && message.Contains(errorCodeText, StringComparison.Ordinal));
+    }
+
+    private static async Task<ActivityTraceId> PostTracedApplyEditsAsync(WebAppFixture app, HttpContent content)
+    {
+        var traceId = ActivityTraceId.CreateRandom();
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, $"/rest/services/{ServiceId}/FeatureServer/{LayerId}/applyEdits") { Content = content };
+        request.Headers.Add("traceparent", $"00-{traceId}-{ActivitySpanId.CreateRandom()}-01");
+        var response = await app.Client.SendAsync(request);
+        response.Be200Ok();
+        return traceId;
+    }
 
     private static async Task RunWithFixtureAsync(WebAppFixture fixture, Func<WebAppFixture, Task> test)
     {

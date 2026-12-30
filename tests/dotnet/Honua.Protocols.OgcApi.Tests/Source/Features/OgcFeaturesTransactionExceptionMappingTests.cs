@@ -28,7 +28,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
 [Collection("Database")]
 [Protocol(TestProtocols.OgcApiFeatures)]
-public sealed class OgcFeaturesTransactionExceptionMappingTests
+public sealed partial class OgcFeaturesTransactionExceptionMappingTests
 {
     [IntegrationTest]
     [Operation(Operations.Update)]
