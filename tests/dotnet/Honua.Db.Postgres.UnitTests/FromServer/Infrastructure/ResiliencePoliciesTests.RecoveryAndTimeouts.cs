@@ -109,6 +109,35 @@ public sealed partial class ResiliencePoliciesTests
         await stillOpen.Should().ThrowAsync<BrokenCircuitException>();
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ConnectionRetryPolicy_WrappedConnectTimeout_OpensCircuitBreaker_WhilePoolExhaustionDoesNot()
+    {
+        var connectPolicy = ResiliencePolicies.CreateFreshConnectionRetryPolicy();
+        var connectTimeout = new NpgsqlException("Failed to connect to host", new TimeoutException("Connect timeout"));
+        await TripBreakerAsync(connectPolicy, connectTimeout);
+
+        var openAttempt = () => connectPolicy.ExecuteAsync(
+            async _ => { await Task.Yield(); return 0; },
+            ResiliencePolicies.CreateRetryContext());
+        await openAttempt.Should().ThrowAsync<BrokenCircuitException>();
+
+        var poolPolicy = ResiliencePolicies.CreateFreshConnectionRetryPolicy();
+        var poolExhausted = new NpgsqlException("The connection pool has been exhausted.", new TimeoutException("Pool timeout"));
+        for (var i = 0; i < 6; i++)
+        {
+            var act = () => poolPolicy.ExecuteAsync(
+                async _ => { await Task.Yield(); throw poolExhausted; },
+                ResiliencePolicies.CreateRetryContext());
+            await act.Should().ThrowAsync<NpgsqlException>();
+        }
+
+        var healthy = await poolPolicy.ExecuteAsync(
+            async _ => { await Task.Yield(); return "ok"; },
+            ResiliencePolicies.CreateRetryContext());
+        healthy.Should().Be("ok");
+    }
+
     private static async Task TripBreakerAsync(IAsyncPolicy policy, Exception failure)
     {
         for (var i = 0; i < 3; i++)

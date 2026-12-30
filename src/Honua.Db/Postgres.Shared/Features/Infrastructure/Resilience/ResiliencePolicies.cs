@@ -84,11 +84,21 @@ internal static class ResiliencePolicies
             return IsConnectionErrorSqlState(ex.SqlState);
         }
 
-        // Transport-level transient errors (e.g., RDS Proxy socket recycle or failover drop)
-        // have no SQLSTATE. Exclude wrapped TimeoutException so slow query timeouts are not
-        // misclassified as connection failures.
-        return ex.IsTransient && ex.InnerException is not TimeoutException;
+        // The connection retry policy runs only around OpenConnectionAsync. Count wrapped
+        // connect timeouts so silent packet drops during failover trip the breaker, while
+        // excluding local pool exhaustion so saturation does not open the breaker for healthy
+        // connections.
+        if (StartupDatabaseResilience.IsConnectionPoolExhausted(ex) ||
+            (ex.InnerException is TimeoutException innerTimeout && !IsConnectTimeout(innerTimeout)))
+        {
+            return false;
+        }
+
+        return ex.IsTransient;
     }
+
+    private static bool IsConnectTimeout(TimeoutException ex)
+        => !ex.Message.Contains("connection pool has been exhausted", StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsConnectionErrorSqlState(string? sqlState)
     {
@@ -127,7 +137,7 @@ internal static class ResiliencePolicies
     {
         var builder = Policy
             .Handle<NpgsqlException>(IsConnectionError)
-            .Or<TimeoutException>();
+            .Or<TimeoutException>(IsConnectTimeout);
 
         return BuildPolicyWithContextCallback(builder, ConnectionDefaults);
     }

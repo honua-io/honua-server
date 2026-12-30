@@ -177,14 +177,18 @@ public sealed partial class ResiliencePoliciesTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public void IsConnectionError_TransientTransportException_ReturnsTrueUnlessTimeoutInner()
+    public void IsConnectionError_TransientTransportException_IncludesConnectTimeoutsAndExcludesPoolExhaustion()
     {
         var ioFailure = new NpgsqlException("Socket closed during failover", new IOException("EOF"));
-        var timeoutFailure = new NpgsqlException("Command timed out", new TimeoutException("Timeout"));
+        var connectTimeout = new NpgsqlException("Failed to connect to host", new TimeoutException("Timeout during connection attempt"));
+        var poolExhausted = new NpgsqlException(
+            "The connection pool has been exhausted, either raise 'Max Pool Size' (currently 10) or 'Timeout' (currently 15 seconds).",
+            new TimeoutException("Timeout"));
         var nonTransient = new NpgsqlException("Non-transient protocol error");
 
         ResiliencePolicies.IsConnectionError(ioFailure).Should().BeTrue();
-        ResiliencePolicies.IsConnectionError(timeoutFailure).Should().BeFalse();
+        ResiliencePolicies.IsConnectionError(connectTimeout).Should().BeTrue();
+        ResiliencePolicies.IsConnectionError(poolExhausted).Should().BeFalse();
         ResiliencePolicies.IsConnectionError(nonTransient).Should().BeFalse();
     }
 
