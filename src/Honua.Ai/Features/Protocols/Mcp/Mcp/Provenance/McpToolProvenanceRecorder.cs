@@ -149,27 +149,37 @@ internal static class McpToolProvenanceRecorder
             return;
         }
 
-        var layerRefs = RecordRenderLayers(scope, context);
-        var primaryService = context.Snapshot.Graph.Services.FirstOrDefault(service =>
-            string.Equals(service.Metadata.Id, context.RenderedLayers[0].ServiceId, StringComparison.OrdinalIgnoreCase));
-        var servicePath = primaryService is not null
-            ? SanitizeServicePath(context.Snapshot.Graph, primaryService)
-            : "/rest/services/" + AgentNoteUntrustedTextSanitizer.SanitizeUriPathSegment(context.RenderedLayers[0].ServiceId, 128);
-
-        scope.RecordRequest(new McpReplayableRequestInput
+        RecordRenderLayers(scope, context);
+        var imageDigest = McpCanonicalDigest.ComputeBytes(imageBytes);
+        var layersByService = context.RenderedLayers
+            .GroupBy(static layer => layer.ServiceId, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        foreach (var serviceLayers in layersByService)
         {
-            Protocol = "geoservices-rest",
-            Method = "GET",
-            Path = $"{servicePath}/MapServer/export",
-            QueryParameters = BuildRenderQueryParams(context, layerRefs),
-            ResponseSha256 = McpCanonicalDigest.ComputeBytes(imageBytes),
-        });
+            scope.RecordRequest(new McpReplayableRequestInput
+            {
+                Protocol = "geoservices-rest",
+                Method = "GET",
+                Path = $"{ResolveRenderServicePath(context.Snapshot.Graph, serviceLayers.Key)}/MapServer/export",
+                QueryParameters = BuildRenderQueryParams(context, serviceLayers),
+                ResponseSha256 = imageDigest,
+                IsPartialResponse = layersByService.Length > 1,
+            });
+        }
     }
 
-    private static List<string> RecordRenderLayers(McpProvenanceScope scope, RenderProvenanceContext context)
+    private static string ResolveRenderServicePath(MetadataV2Graph graph, string serviceId)
+    {
+        var service = graph.Services.FirstOrDefault(candidate =>
+            string.Equals(candidate.Metadata.Id, serviceId, StringComparison.OrdinalIgnoreCase));
+        return service is not null
+            ? SanitizeServicePath(graph, service)
+            : "/rest/services/" + AgentNoteUntrustedTextSanitizer.SanitizeUriPathSegment(serviceId, 128);
+    }
+
+    private static void RecordRenderLayers(McpProvenanceScope scope, RenderProvenanceContext context)
     {
         var version = FormatSnapshotVersion(context.Snapshot);
-        var layerRefs = new List<string>(context.RenderedLayers.Count);
         foreach (var layer in context.RenderedLayers)
         {
             var layerId = AgentNoteUntrustedTextSanitizer.SanitizeIdentifier(
@@ -182,21 +192,19 @@ internal static class McpToolProvenanceRecorder
                 ResourceUri = McpResourceUris.LayerAgentNoteUri(layerId),
                 SourceRevision = context.Snapshot.Revision.ToString(CultureInfo.InvariantCulture),
             });
-            layerRefs.Add(layer.ServiceLayerIndex.ToString(CultureInfo.InvariantCulture));
         }
-
-        return layerRefs;
     }
 
     private static List<KeyValuePair<string, string?>> BuildRenderQueryParams(
         RenderProvenanceContext context,
-        List<string> layerRefs) =>
+        IEnumerable<McpRenderedLayer> serviceLayers) =>
     [
         new("bbox", string.Join(',', context.Bbox.Select(static v => v.ToString("R", CultureInfo.InvariantCulture)))),
         new("bboxSR", context.BboxSrid.ToString(CultureInfo.InvariantCulture)),
         new("f", "image"),
         new("format", "png"),
-        new("layers", "show:" + string.Join(',', layerRefs)),
+        new("layers", "show:" + string.Join(',', serviceLayers.Select(static layer =>
+            layer.ServiceLayerIndex.ToString(CultureInfo.InvariantCulture)))),
         new("size", string.Create(CultureInfo.InvariantCulture, $"{context.Width},{context.Height}")),
         new("transparent", context.Transparent ? "true" : "false"),
     ];

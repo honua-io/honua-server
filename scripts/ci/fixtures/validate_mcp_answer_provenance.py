@@ -67,6 +67,7 @@ REQUEST_KEYS = {
     "query_canonical_sha256",
     "body_sha256",
     "response_sha256",
+    "partial_response",
 }
 OPTIONAL_TOP_KEYS = {"evidence_receipt_schema", "geoprocessing", "legacy_provenance_uri"}
 
@@ -224,6 +225,8 @@ def _validate_requests(requests: Any) -> None:
             raise ValueError(f"executed_requests[{idx}].response_sha256 must be a lowercase sha256 digest")
         if "body_sha256" in req and (not isinstance(req["body_sha256"], str) or not SHA256_RE.fullmatch(req["body_sha256"])):
             raise ValueError(f"executed_requests[{idx}].body_sha256 must be a lowercase sha256 digest")
+        if "partial_response" in req and not isinstance(req["partial_response"], bool):
+            raise ValueError(f"executed_requests[{idx}].partial_response must be a boolean")
 
 
 def _validate_geoprocessing(gp: Any) -> None:
@@ -342,6 +345,14 @@ class McpProvenanceContractTests(unittest.TestCase):
         validate_envelope(env)
         request["query_canonical_sha256"] = "truncated"
         with self.assertRaisesRegex(ValueError, "query_canonical_sha256"):
+            validate_envelope(env)
+
+    def test_partial_response_must_be_a_boolean(self) -> None:
+        env = _sample_envelope({"ok": True})
+        env["executed_requests"][0]["partial_response"] = True
+        validate_envelope(env)
+        env["executed_requests"][0]["partial_response"] = "yes"
+        with self.assertRaisesRegex(ValueError, "partial_response"):
             validate_envelope(env)
 
     def test_rejects_missing_required_fields(self) -> None:

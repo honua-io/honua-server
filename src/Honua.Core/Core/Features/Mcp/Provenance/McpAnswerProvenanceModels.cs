@@ -101,6 +101,9 @@ public sealed record McpReplayableRequest
 
     [JsonPropertyName("response_sha256")]
     public required string ResponseSha256 { get; init; }
+
+    [JsonPropertyName("partial_response")]
+    public bool? PartialResponse { get; init; }
 }
 
 public sealed record McpGeoprocessingProvenance

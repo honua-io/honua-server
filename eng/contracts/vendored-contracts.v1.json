@@ -414,7 +414,7 @@
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/common/answer-provenance.schema.json",
           "owner": "honua-server",
-          "sha256": "29fbb0fbe1f07f95efa23a74884cd246e0075fa8e4362ca2dbd564bdaaec9944"
+          "sha256": "264f25e8593a7550e0e65307da70c05dbb6c1cc0ec04e6687fecac726a1d211e"
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/common/controls.schema.json",

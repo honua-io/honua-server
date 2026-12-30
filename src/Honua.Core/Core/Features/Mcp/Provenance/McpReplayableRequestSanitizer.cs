@@ -18,6 +18,8 @@ public sealed record McpReplayableRequestInput
     public string? BodySha256 { get; init; }
 
     public required string ResponseSha256 { get; init; }
+
+    public bool IsPartialResponse { get; init; }
 }
 
 public static class McpReplayableRequestSanitizer
@@ -194,6 +196,7 @@ public static class McpReplayableRequestSanitizer
             QueryCanonicalSha256 = queryExceedsLimit ? McpCanonicalDigest.ComputeText(query!) : null,
             BodySha256 = input.BodySha256,
             ResponseSha256 = input.ResponseSha256,
+            PartialResponse = input.IsPartialResponse ? true : null,
         };
     }
 

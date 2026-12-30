@@ -41,7 +41,7 @@ using NSubstitute;
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
 [Protocol(TestProtocols.Mcp)]
-public sealed class McpProvenanceReplayTests
+public sealed partial class McpProvenanceReplayTests
 {
     private const string ServiceId = "svc-parcels";
     private const int StorageLayerId = 42;
