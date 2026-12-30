@@ -39,7 +39,7 @@ public sealed class ODataParserFuzzTests
     private static readonly string[] ComputeSeeds = ["score mul 2 as doubleScore", "floor(score add 1e400) as f", "score div 0 as z", "a as b, c as b"];
     private static readonly string[] PathSeeds = ["Layers", "Features", "Layers(1)/Features(2)/$value", "Features(LayerId=1,ObjectId=2)/$ref", "Features(1,2)", "/odata/Layers(0)/Features"];
     private static readonly string[] SearchSeeds = ["alpha AND beta", "\"hello world\" OR NOT gamma", "((a OR b) AND c)", "\"unclosed", "a OR b OR c", "NOT NOT a", "()"];
-    private static readonly string[] DecSeeds = ["0", "-001.2500", "+1.5", "--1", "1.2.3", ".", "-0.000", "9999999999999999999999999999999999.12345"];
+    private static readonly string[] DecimalSeeds = ["0", "-001.2500", "+1.5", "--1", "1.2.3", ".", "-0.000", "9999999999999999999999999999999999.12345"];
 
     private static readonly string[] TokenizerSeeds = ["a('x,y'),b(c(1,2)),'it''s'", "1", "true"];
 
@@ -77,7 +77,8 @@ public sealed class ODataParserFuzzTests
                 (await adapter.ConvertAsync(query, FuzzResource, CancellationToken.None)).IsSuccess);
 
             // The adapter answers an unexpected exception with a general failure, so only its log shows one.
-            if (log.Entries.FirstOrDefault(static entry => entry.Exception is not null and not ArgumentException) is { } unexpected)
+            if (log.Entries.FirstOrDefault(static entry => entry.Exception is { } logged
+                && (logged is not ArgumentException || FuzzFindings.FindHiddenBug(logged) is not null)) is { } unexpected)
             {
                 findings.Record($"ODataAdapter:{unexpected.Exception!.GetType().Name}", $"{unexpected.Exception.Message} | {input}");
             }
@@ -133,7 +134,7 @@ public sealed class ODataParserFuzzTests
 
     [UnitTest]
     public void ODataDecimalText_ChangedNumbers_KeepTheirValueAsText()
-        => Fuzz(DecimalText, (20260429, DecSeeds), static (findings, text) =>
+        => Fuzz(DecimalText, (20260429, DecimalSeeds), static (findings, text) =>
         {
             var parsed = ODataDecimalText.Parse(text);
             if (parsed is not null && ODataDecimalText.Parse(parsed.ToString())?.CompareTo(parsed) != 0)

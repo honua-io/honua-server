@@ -15,7 +15,7 @@ public sealed class StacParserFuzzTests
     private const int Iterations = 10_000;
 
     private static readonly string[] BboxSeeds = ["-180,-90,180,90", "170,-10,-170,10", "0,0,0,10,10,100", "NaN,0,1,1", "0,0,1e400,1", "-181,0,0,1", "1,2,3"];
-    private static readonly string[] DtSeeds =
+    private static readonly string[] DatetimeSeeds =
     [
         "2026-01-01T00:00:00Z",
         "2026-01-01t00:00:00.123456789z",
@@ -44,7 +44,7 @@ public sealed class StacParserFuzzTests
         {
             CheckBbox(findings, mutator.Next(BboxSeeds, i));
 
-            var datetime = mutator.Next(DtSeeds, i);
+            var datetime = mutator.Next(DatetimeSeeds, i);
             findings.Check(Datetime, datetime, () => StacFilterHelpers.IsValidDatetimeSyntax(datetime));
 
             var limit = mutator.Next(PagingSeeds, i);

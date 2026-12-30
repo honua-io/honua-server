@@ -96,11 +96,11 @@ public sealed class FuzzFindings
             .Should().BeEmpty("a target that accepts no input is not tested past its first refusal");
     }
 
-    // Finds a programming error hidden inside an exception that refuses an input.
+    // Finds a programming error in an exception that refuses an input: the exception itself or a cause of it.
     public static Exception? FindHiddenBug(Exception refusal)
     {
         ArgumentNullException.ThrowIfNull(refusal);
-        for (var current = refusal.InnerException; current is not null; current = current.InnerException)
+        for (var current = refusal; current is not null; current = current.InnerException)
         {
             if (current is NullReferenceException or IndexOutOfRangeException or InvalidCastException
                 or DivideByZeroException or KeyNotFoundException or ArgumentOutOfRangeException)

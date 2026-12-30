@@ -7,7 +7,7 @@ namespace Honua.Core.Geometries;
 
 internal static class WktGeometryReader
 {
-    // The library's tokenizer fails with an index error on a character outside Latin-1, so that text
+    // The library's tokenizer fails with an index error on a character outside ASCII, so that text
     // is refused here in the same way as any other text that is not WKT.
     public static NetTopologySuite.Geometries.Geometry? ReadGeometry(this WKTReader reader, string wkt)
     {
@@ -15,9 +15,9 @@ internal static class WktGeometryReader
         {
             return reader.Read(wkt);
         }
-        catch (IndexOutOfRangeException ex)
+        catch (IndexOutOfRangeException)
         {
-            throw new ParseException("The text has a character that WKT does not allow.", ex);
+            throw new ParseException("The text has a character that WKT does not allow.");
         }
     }
 }

@@ -30,14 +30,14 @@ public sealed class WfsOgcParserFuzzTests
         new MetadataV2Field { Name = "ts", Type = MetadataV2FieldType.TimestampOffset }
     ];
 
-    private static readonly string[] ValSeeds = ["0", "-001.250", "+.5", ".", "INF", "+INF", "-INF", "NaN", "1e400", "true", "0", "2026-01-01T00:00:00", "2026-01-01T00:00:00.123456"];
+    private static readonly string[] ValueSeeds = ["0", "-001.250", "+.5", ".", "INF", "+INF", "-INF", "NaN", "1e400", "true", "2026-01-01T00:00:00", "2026-01-01T00:00:00.123456"];
     private static readonly string[] WfsJsonSeeds =
     [
         "{\"namespace\":{\"prefix\":\"app\",\"uri\":\"http://example.org/app\"},\"legacyEncoding\":{\"omitNullProperties\":true,\"hiddenFields\":[\"a\"],\"wfs10BoundedBy\":{\"srsName\":\"EPSG:4326\",\"coordinates\":\"0,0 1,1\"}}}",
         "{\"namespace\":{\"prefix\":\"xml\",\"uri\":\"/local/path\"},\"legacyEncoding\":{\"wfs10Schema\":\"<xs:schema/>\"}}"
     ];
 
-    private static readonly string[] DimJsonSeeds =
+    private static readonly string[] DimensionJsonSeeds =
     [
         "{\"dimensions\":[{\"name\":\"elevation\",\"units\":\"m\",\"extent\":\"0/100\"},{\"identifier\":\"band\",\"values\":[100,\"200\"]}]}",
         "{\"dimensions\":[{\"name\":\"time\",\"extent\":\"2020/2021\"},{\"identifier\":\"time\",\"values\":[\"a\"]}]}"
@@ -53,7 +53,7 @@ public sealed class WfsOgcParserFuzzTests
 
     [UnitTest]
     public void WfsXsdLexicalValues_ChangedValues_AreReadOrRefused()
-        => Fuzz(LexicalValue, (20260419, ValSeeds), static text =>
+        => Fuzz(LexicalValue, (20260419, ValueSeeds), static text =>
             Array.FindAll(Fields, field => WfsXsdLexicalValues.Parse(field, text) is not null).Length > 0);
 
     [UnitTest]
@@ -75,13 +75,13 @@ public sealed class WfsOgcParserFuzzTests
     [UnitTest]
     public void OgcClassicDeclaredDimensions_ChangedExtension_IsReadOrRefused()
     {
-        Fuzz(WmsDimensions, (20260502, DimJsonSeeds), static text =>
+        Fuzz(WmsDimensions, (20260502, DimensionJsonSeeds), static text =>
         {
             var resource = ResourceWithExtension("wms", text);
             _ = OgcClassicDeclaredDimensions.HasWmsTimeDimension(resource);
             return OgcClassicDeclaredDimensions.ReadWmsDimensions(resource).Length > 0;
         });
-        Fuzz(WmtsDimensions, (20260503, DimJsonSeeds), static text =>
+        Fuzz(WmtsDimensions, (20260503, DimensionJsonSeeds), static text =>
         {
             var resource = ResourceWithExtension("wmts", text);
             _ = OgcClassicDeclaredDimensions.IsWmtsQueryable(resource);

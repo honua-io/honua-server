@@ -14,7 +14,6 @@ namespace Honua.Core.Tests.Fuzzing;
 public sealed class ImportTextFormatFuzzTests
 {
     private const int Iterations = 10_000;
-    private const string UnexpectedPlacemarkFailure = "the placemark could not be read";
     private const string Alphabet = "<>/=\"'[],{}():;., \t\r\n0123456789+-eEnNaAiI\0\ufffd";
 
     private static readonly string[] Tokens =
@@ -98,7 +97,7 @@ public sealed class ImportTextFormatFuzzTests
                 {
                     accepted |= feature.Geometry is not null;
                     findings.CheckFiniteGeometry(target.Name, feature.Geometry);
-                    if (feature is UnreadableSourceFeature { Reason: UnexpectedPlacemarkFailure })
+                    if (feature is UnreadableSourceFeature { Reason: KmlFormatReader.UnreadablePlacemarkReason })
                     {
                         findings.Record($"{target.Name}:unexpected-failure", text);
                     }

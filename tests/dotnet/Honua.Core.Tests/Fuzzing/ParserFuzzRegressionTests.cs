@@ -53,7 +53,7 @@ public sealed class ParserFuzzRegressionTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void GeometryValueParser_WktWithACharacterOutsideLatin1_IsUnreadable()
+    public void GeometryValueParser_WktWithACharacterOutsideAscii_IsUnreadable()
     {
         var geometry = GeometryValueParser.TryParse(
             "POINT(1 2)\ufffd", GeometryValueParser.CreateWktReader(), GeometryValueParser.CreateWkbReader());
