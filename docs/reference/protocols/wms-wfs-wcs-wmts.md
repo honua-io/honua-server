@@ -239,7 +239,7 @@ All WFS versions share `GET/POST /wfs`. WFS 2.0 operations:
 | `GetFeature` | `TYPENAMES`, `BBOX`, `FILTER` (FES 2.0 XML), `COUNT`, `STARTINDEX`, `SORTBY`, `OUTPUTFORMAT`, `SRSNAME`, stored query `GetFeatureById`. A `gml:Surface` with several patches is merged into one area; a filter whose patches meet in more than about 25,000 places (a grid of a few hundred patches), or cross each other in more than 100, returns an error. |
 | `GetPropertyValue` | Single property projection. |
 | `Transaction` | Insert/Update/Delete (CITE-validated transactional slice). |
-| `ListStoredQueries`, `DescribeStoredQueries`, `CreateStoredQuery`, `DropStoredQuery` | Stored query management. |
+| `ListStoredQueries`, `DescribeStoredQueries`, `CreateStoredQuery`, `DropStoredQuery` | Stored query management. `CreateStoredQuery` accepts one `StoredQueryDefinition` with one `QueryExpressionText` and one `Query` carrying type names and an optional `Filter`; definitions with `PropertyName`, `SortBy`, `srsName`, `aliases`, `featureVersion`, or multiple queries/definitions return `OperationNotSupported` (projection, sorting, and output CRS can be supplied when executing the query). |
 
 > Open `https://server.example.com/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=roads:centerlines&COUNT=10` in a browser.
 

@@ -1011,27 +1011,23 @@ internal sealed partial class Wfs20Handler
         LayerQueryPlanSet planSet,
         CancellationToken cancellationToken)
     {
-        var fields = planSet.Plans
-            .Select(plan => GetProjectedAttributeFields(plan.Descriptor.Resource, plan.RequestedOutFields ?? plan.Query.OutFields).ToArray())
-            .ToArray();
-        var headers = fields.SelectMany(static group => group).Select(static field => field.Name)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var includeGeometry = planSet.Plans.Any(plan => HasGeometry(plan.Descriptor.Resource));
-        var csv = WriteCsvHeader(new WfsCsvColumns(headers) { IncludeGeometry = includeGeometry });
+        var columns = planSet.CsvColumns ?? BuildCsvColumns(
+            planSet.Plans
+                .Select(static plan => new WfsCsvProjection(plan.Descriptor, plan.RequestedOutFields ?? plan.Query.OutFields))
+                .ToArray());
+        var csv = WriteCsvHeader(columns);
+        if (planSet.Plans.IsEmpty)
+        {
+            return new FormattedPlanResult(Results.Content(csv.ToString(), MediaTypes.Csv, Encoding.UTF8), 0);
+        }
+
         var count = 0;
         Feature? singleFeature = null;
         for (var i = 0; i < planSet.Plans.Length; i++)
         {
             var plan = planSet.Plans[i];
-            // Align each projection to the combined header once. Null leaves a blank cell for absent fields.
-            var byName = new Dictionary<string, MetadataV2Field>(fields[i].Length, StringComparer.OrdinalIgnoreCase);
-            foreach (var field in fields[i])
-            {
-                byName[field.Name] = field;
-            }
-
-            var alignedFields = headers.Select(header => byName.GetValueOrDefault(header)).ToArray();
-            var shape = new WfsCsvShape(plan.Descriptor, alignedFields) { IncludeGeometry = includeGeometry };
+            var fields = GetProjectedAttributeFields(plan.Descriptor.Resource, plan.RequestedOutFields ?? plan.Query.OutFields).ToArray();
+            var shape = CreateAlignedCsvShape(plan.Descriptor, fields, columns);
             var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
             if (count == 0 && rows.Length == 1)
             {
@@ -1485,10 +1481,12 @@ internal sealed partial class Wfs20Handler
 
     private static IResult CreateEmptyFeatureCollectionResult(
         string normalizedFormat,
-        string? schemaLocation = null,
-        string? next = null,
-        string? previous = null)
+        FeatureCollectionResponseMetadata? metadata = null,
+        WfsCsvColumns? csvColumns = null)
     {
+        var schemaLocation = metadata?.SchemaLocation;
+        var next = metadata?.PagingLinks.Next;
+        var previous = metadata?.PagingLinks.Previous;
         if (string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.GeoJson, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase))
         {
@@ -1505,7 +1503,8 @@ internal sealed partial class Wfs20Handler
 
         if (string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Csv, StringComparison.OrdinalIgnoreCase))
         {
-            return Results.Content("typeName,id\n", MediaTypes.Csv, Encoding.UTF8);
+            var csvHeader = WriteCsvHeader(csvColumns ?? new WfsCsvColumns([]));
+            return Results.Content(csvHeader.ToString(), MediaTypes.Csv, Encoding.UTF8);
         }
 
         var xml = WriteXmlDocument(writer =>
@@ -2114,7 +2113,10 @@ internal sealed partial class Wfs20Handler
 
     private readonly record struct LayerQueryPlanSet(
         ImmutableArray<LayerQueryPlan> Plans,
-        long TotalMatched);
+        long TotalMatched)
+    {
+        public WfsCsvColumns? CsvColumns { get; init; }
+    }
 
     private readonly record struct ResourceIdResolution(
         ImmutableArray<long>? ObjectIds,
