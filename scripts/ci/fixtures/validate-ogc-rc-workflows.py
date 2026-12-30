@@ -3,9 +3,13 @@
 from pathlib import Path
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_bundle_step_harness as bundle_steps
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -345,37 +349,51 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             self.assertNotEqual(0, subprocess.run(["bash", "-c", gate["run"]], env=candidate_env, capture_output=True).returncode)
 
     def test_release_bundle_promote_survives_skipped_conformance_and_waits_for_sdk_publishes(self):
-        jobs = workflow("release-bundle.yml")["jobs"]
-        promote = jobs["promote"]
+        promote = workflow("release-bundle.yml")["jobs"]["promote"]
         promote_if = promote["if"]
-        self.assertIn("!cancelled()", promote_if)
-        self.assertIn("needs.aggregate.result == 'success'", promote_if)
-        self.assertIn("needs.sdk-cut.result == 'success'", promote_if)
-        self.assertIn("needs.release-context.outputs.candidate == 'true' && github.event.inputs.promote == 'true'", promote_if)
+        for expected in ("!cancelled()", "needs.aggregate.result == 'success'", "needs.sdk-cut.result == 'success'",
+                         "needs.release-context.outputs.candidate == 'true' && github.event.inputs.promote == 'true'"):
+            self.assertIn(expected, promote_if)
+        downloads = {s.get("with", {}).get("name") for s in promote["steps"]}
+        self.assertTrue({"sdk-publish-evidence", "sdk-evidence"}.issubset(downloads))
 
         step = next(s for s in promote["steps"] if s.get("name") == "Publish SDKs (real) and retag the RC image as release")
-        run = step["run"]
-        self.assertNotIn("gh workflow run", run)
-        dispatch_idx = run.index("./scripts/release/dispatch-and-wait.sh")
-        self.assertIn("dry_run=false", run)
-        sha_idx = run.index(".headSha")
-        retag_idx = run.index("docker buildx imagetools create")
-        self.assertLess(dispatch_idx, retag_idx)
-        self.assertLess(sha_idx, retag_idx)
-        downloads = {s.get("with", {}).get("name") for s in promote["steps"]}
-        self.assertIn("sdk-publish-evidence", downloads)
-        self.assertIn("sdk-evidence", downloads)
+        self.assertNotIn("gh workflow run", step["run"])
+        self._assert_promote_execution_guards(step["run"])
+
+    def _assert_promote_execution_guards(self, script: str) -> None:
+        ok = bundle_steps.run_promote_step(script, ROOT, bundle_steps.PromoteScenario(channel="ga"))
+        self.assertEqual(0, ok.returncode, ok.stdout + ok.stderr)
+        self.assertEqual(5, len(ok.dispatches))
+        self.assertTrue(all(d["ref"] == "trunk" and "dry_run=false" in d["inputs"] for d in ok.dispatches))
+        self.assertEqual(1, len(ok.docker_calls))
+        self.assertEqual("docker", ok.events[-1]["kind"])
+        self.assertIn("ghcr.io/honua-io/honua-server:latest-jit", ok.docker_calls[0])
+
+        for label, scenario, expected_dispatches in bundle_steps.PROMOTE_FAILURE_CASES:
+            with self.subTest(case=label):
+                res = bundle_steps.run_promote_step(script, ROOT, scenario)
+                self.assertNotEqual(0, res.returncode)
+                self.assertEqual([], res.docker_calls)
+                self.assertEqual(expected_dispatches, len(res.dispatches))
 
     def test_release_bundle_integration_never_dispatches_raw_sha_ref(self):
-        jobs = workflow("release-bundle.yml")["jobs"]
-        step = next(s for s in jobs["integration"]["steps"] if s.get("name") == "Run integration lanes against the RC image")
-        run = step["run"]
-        self.assertIn('dispatch_ref="trunk"', run)
-        self.assertNotIn('dispatch_ref="${CURRENT_SHA}"', run)
-        self.assertNotIn('--ref "${CURRENT_SHA}"', run)
-        self.assertNotIn('--ref "$CURRENT_SHA"', run)
-        self.assertIn(".headSha", run)
-        self.assertIn("${CURRENT_SHA}", run)
+        steps = workflow("release-bundle.yml")["jobs"]["integration"]["steps"]
+        script = next(s for s in steps if s.get("name") == "Run integration lanes against the RC image")["run"]
+        ok = bundle_steps.run_integration_step(script, ROOT, bundle_steps.IntegrationScenario())
+        self.assertEqual(0, ok.returncode, ok.stdout + ok.stderr)
+        self.assertEqual(["server-cite-conformance", "console-admin-integration"], [d["id"] for d in ok.dispatches])
+        self.assertTrue(all(d["ref"] == "trunk" for d in ok.dispatches))
+        self.assertEqual(2, len(ok.integration_evidence))
+
+        trunk_moved = bundle_steps.run_integration_step(script, ROOT, bundle_steps.IntegrationScenario(trunk_sha=bundle_steps.MOVED_SHA))
+        self.assertNotEqual(0, trunk_moved.returncode)
+        self.assertEqual([], trunk_moved.dispatches)
+
+        sha_drift = bundle_steps.run_integration_step(script, ROOT, bundle_steps.INTEGRATION_SHA_DRIFT_SCENARIO)
+        self.assertNotEqual(0, sha_drift.returncode)
+        self.assertEqual(["trunk"], [d["ref"] for d in sha_drift.dispatches])
+        self.assertEqual([], sha_drift.integration_evidence)
 
 
 if __name__ == "__main__":

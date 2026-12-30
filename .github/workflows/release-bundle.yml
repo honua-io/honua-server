@@ -579,7 +579,10 @@ jobs:
           set -euo pipefail
           echo "Promoting ${RELEASE_ID} (verdict=pass)."
           # Real SDK publishes (dry_run=false) — gated behind the protected environment.
-          while read -r entry; do
+          sdk_entries="$(jq -c '.sdk[]' eng/release/bundle-suites.v1.json)"
+          declare -a publish_queue=()
+          while IFS= read -r entry; do
+            [ -n "$entry" ] || continue
             id="$(jq -r '.id' <<<"$entry")"
             repo="$(jq -r '.owningRepo' <<<"$entry")"
             pub="$(jq -r '.publishWorkflow // ""' <<<"$entry")"
@@ -615,6 +618,14 @@ jobs:
               echo "::error::Refusing to publish ${repo}: trunk moved to ${current_trunk_sha} after evidence was collected at ${expected_pub_sha}."
               exit 1
             fi
+            publish_queue+=("${id}|${repo}|${pub}|${expected_pub_sha}")
+          done <<< "$sdk_entries"
+          if [ "${#publish_queue[@]}" -eq 0 ]; then
+            echo "::error::No SDK publish entries found in eng/release/bundle-suites.v1.json."
+            exit 1
+          fi
+          for spec in "${publish_queue[@]}"; do
+            IFS='|' read -r id repo pub expected_pub_sha <<< "$spec"
             pub_result="$(./scripts/release/dispatch-and-wait.sh --id "${id}-promote" --repo "$repo" \
               --workflow "$pub" --ref trunk --input dry_run=false)"
             echo "SDK publish ${id}: ${pub_result}"
@@ -627,7 +638,7 @@ jobs:
               echo "::error::SDK publish ${id} ran at ${published_sha:-<missing>} instead of validated headSha ${expected_pub_sha}."
               exit 1
             fi
-          done < <(jq -c '.sdk[]' eng/release/bundle-suites.v1.json)
+          done
           # Promote the verified JIT image to explicit -jit channel tags only;
           # canonical unsuffixed GA tags (:latest, :latest-aot) are promoted
           # from the certified multi-arch Native AOT image by promote-server-tags.yml.
