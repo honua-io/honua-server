@@ -108,8 +108,8 @@ public sealed partial class PostgresRasterMapRendererTests
                     BoundingBox = [-180d, -60d, -20d, 75d],
                     BoundingBoxCrs = 4326,
                     Crs = 4326,
-                    Width = 32,
-                    Height = 32,
+                    Width = 128,
+                    Height = 128,
                     Format = RasterFormat.TIFF
                 });
 
