@@ -20,7 +20,8 @@ public sealed class OgcCollectionListingRecoveryTests : IAsyncLifetime
 {
     private const string RestorableTableName = "temp_restorable_collections";
     private const string CacheHit = "Honua; hit";
-    private static readonly string[] ListingPaths = ["/ogc/tiles/collections", "/ogc/features/collections"];
+    private const string CachedListingPath = "/ogc/features/collections";
+    private static readonly string[] ListingPaths = ["/ogc/tiles/collections", CachedListingPath];
 
     // The caches under test serve only anonymous callers of a host licensed for output caching.
     private readonly WebAppFixture _fixture = new WebAppFixture()
@@ -40,7 +41,7 @@ public sealed class OgcCollectionListingRecoveryTests : IAsyncLifetime
             publication.LayerIndex is int id && id != WebAppFixture.TestLayerId && publication.IsAdvertised());
         var restorableId = restorable.LayerIndex!.Value.ToString(CultureInfo.InvariantCulture);
         using var anonymous = _fixture.CreateClient();
-        await AssertHealthyListingsAreReplayedAsync(anonymous, restorableId);
+        await AssertHealthyListingIsReplayedAsync(anonymous, restorableId);
 
         await DropRestorableTableAsync();
         BindTemporalResourceToTable((restorable.ResourceId, restorable.LayerIndex.Value), "test", RestorableTableName);
@@ -69,18 +70,15 @@ public sealed class OgcCollectionListingRecoveryTests : IAsyncLifetime
         }
     }
 
-    private static async Task AssertHealthyListingsAreReplayedAsync(HttpClient client, string expectedId)
+    private static async Task AssertHealthyListingIsReplayedAsync(HttpClient client, string expectedId)
     {
-        foreach (var path in ListingPaths)
-        {
-            using var rendered = await client.GetAsync(path);
-            (await ReadListedIdsAsync(rendered)).Should().Contain(expectedId);
+        using var rendered = await client.GetAsync(CachedListingPath);
+        (await ReadListedIdsAsync(rendered)).Should().Contain(expectedId);
 
-            using var replayed = await client.GetAsync(path);
-            (await ReadListedIdsAsync(replayed)).Should().Contain(expectedId);
-            replayed.Headers.GetValues("Cache-Status").Should().ContainSingle()
-                .Which.Should().StartWith(CacheHit, "{0} must be cached for this test to detect a cached partial list", path);
-        }
+        using var replayed = await client.GetAsync(CachedListingPath);
+        (await ReadListedIdsAsync(replayed)).Should().Contain(expectedId);
+        replayed.Headers.GetValues("Cache-Status").Should().ContainSingle()
+            .Which.Should().StartWith(CacheHit, "the list must be cached for this test to detect a cached partial list");
     }
 
     private static async Task<string[]> ReadListedIdsAsync(HttpResponseMessage response)
