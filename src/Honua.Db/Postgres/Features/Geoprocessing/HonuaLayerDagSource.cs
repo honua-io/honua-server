@@ -15,6 +15,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -76,11 +77,9 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
         if (_metadata is not null)
         {
             snapshot = await _metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out resource))
-            {
-                throw new InvalidOperationException("Source layer does not exist.");
-            }
-            query = query with { SpatialReferenceSrid = snapshot.ResolveStorageSrid(layerId) };
+            resource = LayerDefinitionFilterScope.ResolveJobInputDataset(snapshot, layerId)
+                ?? throw new InvalidOperationException("Source layer does not exist.");
+            query = query with { SpatialReferenceSrid = LayerDefinitionFilterScope.ResolveJobInputSrid(snapshot, layerId) };
             stream = await ResolveStreamAsync(snapshot, layerId, cancellationToken).ConfigureAwait(false);
         }
 
@@ -134,7 +133,7 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
     {
         var sourceReader = Router is null
             ? null
-            : await Router.ResolveSourceReaderAsync(snapshot, layerId, cancellationToken).ConfigureAwait(false);
+            : await FindSourceReaderAsync(Router, snapshot, layerId, cancellationToken).ConfigureAwait(false);
         return sourceReader switch
         {
             null => _streamingStore,
@@ -143,6 +142,20 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
                 "source.honua-layer cannot stream this layer: its data provider does not support streaming reads.")
         };
     }
+
+    private static Task<IFeatureReader?> FindSourceReaderAsync(
+        FeatureProviderQueryRouter router,
+        MetadataV2GraphSnapshot snapshot,
+        int layerId,
+        CancellationToken cancellationToken)
+        => LayerDefinitionFilterScope.RecordedJobInputLayer(snapshot, layerId) is { } layer
+            && snapshot.ResolveResource(layer) is { } resource
+            && snapshot.Index.ServicesById.TryGetValue(layer.ServiceId, out var service)
+                ? router.ResolveSourceReaderAsync(
+                    new MetadataV2ServiceLayerTriple(service, layer, resource) { StorageLayerId = layerId, Snapshot = snapshot },
+                    FeatureProviderReadOperation.Query,
+                    cancellationToken)
+                : router.ResolveSourceReaderAsync(snapshot, layerId, cancellationToken);
 
     private async Task<FeatureQuery> ApplyCanonicalSelectionAsync(
         DagSourceRequest request,
