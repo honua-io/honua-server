@@ -22,14 +22,13 @@ internal sealed partial class ExecutionJobReconciler
         var failedAt = DateTimeOffset.UtcNow;
         var providerStopped = await TryCancelProviderOnErrorAsync(job, failure.Backend, cancellationToken).ConfigureAwait(false);
         var updated = providerStopped
-            ? ExecutionJobCancellationHelper.KeepPolicyFailure(job, job with
+            ? ExecutionJobCancellationHelper.SettleTerminal(job, job with
             {
                 Status = ExecutionJobStatus.Failed,
                 UpdatedAt = failedAt,
                 CompletedAt = failedAt,
                 CurrentPhase = "Execution-job reconciliation failed.",
-                ErrorMessage = $"Execution-job reconciliation failed due to {failure.Error.GetType().Name}.",
-                RasterExecutionJson = RasterBatchSummaryMerger.Merge(job.RasterExecutionJson, ExecutionJobStatus.Failed, null)
+                ErrorMessage = $"Execution-job reconciliation failed due to {failure.Error.GetType().Name}."
             })
             : job with
             {

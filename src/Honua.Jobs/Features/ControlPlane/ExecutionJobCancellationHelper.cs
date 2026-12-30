@@ -86,7 +86,17 @@ internal static class ExecutionJobCancellationHelper
         => string.Equals(job.ErrorMessage, LicenseExpiredError, StringComparison.Ordinal)
             || job.ErrorMessage?.StartsWith(TimeoutErrorPrefix, StringComparison.Ordinal) == true;
 
-    internal static ExecutionJobRecord KeepPolicyFailure(ExecutionJobRecord job, ExecutionJobRecord settled)
+    // A provisional raster summary must not outlive the job it describes.
+    internal static ExecutionJobRecord SettleTerminal(ExecutionJobRecord job, ExecutionJobRecord settled)
+    {
+        var outcome = KeepPolicyFailure(job, settled);
+        return outcome with
+        {
+            RasterExecutionJson = RasterBatchSummaryMerger.Merge(outcome.RasterExecutionJson, outcome.Status, null)
+        };
+    }
+
+    private static ExecutionJobRecord KeepPolicyFailure(ExecutionJobRecord job, ExecutionJobRecord settled)
     {
         if (settled.Status is not (ExecutionJobStatus.Cancelled or ExecutionJobStatus.Failed) || job.CommittedEffectReferences.Count > 0 || !WasCancelledByPolicy(job))
         {
@@ -100,8 +110,7 @@ internal static class ExecutionJobCancellationHelper
             ErrorMessage = job.ErrorMessage,
             CurrentPhase = settled.Status == ExecutionJobStatus.Failed ? settled.CurrentPhase : "Failed",
             ArtifactReferences = licenseExpired ? [] : settled.ArtifactReferences,
-            PercentComplete = licenseExpired ? null : settled.PercentComplete,
-            RasterExecutionJson = RasterBatchSummaryMerger.Merge(settled.RasterExecutionJson, ExecutionJobStatus.Failed, null)
+            PercentComplete = licenseExpired ? null : settled.PercentComplete
         };
     }
 
@@ -349,7 +358,7 @@ internal static class ExecutionJobCancellationHelper
 
         return HasUnchangedCancelObservation(job, candidate)
             ? job
-            : KeepPolicyFailure(job, candidate);
+            : SettleTerminal(job, candidate);
     }
 
     private static bool HasUnchangedCancelObservation(ExecutionJobRecord existing, ExecutionJobRecord candidate)

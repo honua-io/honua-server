@@ -6,6 +6,7 @@ using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
+using Honua.Core.Features.Licensing.Abstractions;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -216,6 +217,58 @@ public sealed partial class ExecutionJobReconcilerTests
         summary.FailureClass.Should().Be(RasterTelemetryFailureClass.Other);
     }
 
+    [UnitTheory]
+    [Operation(Operations.TestInfrastructure)]
+    [InlineData(ExecutionJobCancellationHelper.LicenseExpiredError)]
+    [InlineData(ExecutionJobCancellationHelper.TimeoutErrorPrefix + "00:10:00.")]
+    public void SettleTerminal_CancelRequestedByPolicy_ReportsSubmittedSummaryAsFailed(string policyError)
+    {
+        var job = CreateRunningRasterBatchJobWithSubmittedSummary("raster-batch-policy", "aws-batch-policy-1") with
+        {
+            ErrorMessage = policyError,
+        };
+
+        var settled = ExecutionJobCancellationHelper.SettleTerminal(
+            job, job with { Status = ExecutionJobStatus.Cancelled });
+
+        settled.Status.Should().Be(ExecutionJobStatus.Failed);
+        AssertSettledSummary(settled, RasterTelemetryOutcome.Failed);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ReconcileAwsBatchRasterJob_LicenseExpired_UpdatesSubmittedSummaryToFailed()
+    {
+        using var expiry = new CancellationTokenSource();
+        await expiry.CancelAsync();
+        var policy = Substitute.For<ILicenseOperationPolicy>();
+        policy.OperationCancellation.Returns(expiry.Token);
+        var backend = Substitute.For<IBatchComputeBackend>();
+        backend.BackendName.Returns(AwsBatchComputeBackend.AdapterBackendName);
+        backend.TargetKind.Returns(BatchComputeTargetKind.AwsBatch);
+        backend.CancelAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new BatchComputeObservation { Status = ExecutionJobStatus.Cancelled });
+        var job = CreateRunningRasterBatchJobWithSubmittedSummary("raster-batch-license", "aws-batch-license-1");
+        var store = new InMemoryExecutionJobStore(job);
+        var reconciler = new ExecutionJobReconciler(
+            store, [backend], new InMemoryProgressStore(), NullLogger<ExecutionJobReconciler>.Instance, policy);
+
+        await reconciler.ReconcileExecutionJobAsync(job.OperationId);
+
+        var persisted = (await store.GetAsync(job.OperationId))!;
+        persisted.ErrorMessage.Should().Be(ExecutionJobCancellationHelper.LicenseExpiredError);
+        AssertSettledSummary(persisted, RasterTelemetryOutcome.Failed);
+    }
+
+    internal static void AssertSettledSummary(ExecutionJobRecord job, RasterTelemetryOutcome outcome)
+    {
+        var summary = RasterExecutionTelemetryJson.Deserialize(job.RasterExecutionJson!);
+        summary.Outcome.Should().Be(outcome);
+        summary.ReasonCode.Should().Be("batch-" + job.Status.ToString().ToLowerInvariant());
+        summary.FailureClass.Should().Be(
+            outcome == RasterTelemetryOutcome.Failed ? RasterTelemetryFailureClass.Other : null);
+    }
+
     private static ExecutionJobRecord CreateRunningRasterBatchJobWithSubmittedSummary(
         string operationId,
         string providerOperationId)
@@ -241,7 +294,7 @@ public sealed partial class ExecutionJobReconcilerTests
         PricedAt = new DateTimeOffset(2026, 12, 30, 10, 0, 0, TimeSpan.Zero),
     };
 
-    private static string CreateSubmittedServerRasterSummaryJson()
+    internal static string CreateSubmittedServerRasterSummaryJson()
         => RasterBatchSummaryMerger.Merge(
             existingRasterExecutionJson: null,
             ExecutionJobStatus.Queued,

@@ -91,14 +91,13 @@ internal sealed partial class ExecutionJobReconciler(
                 reconcileOutcome = "backend_missing";
                 Log.BackendMissing(logger, operationId, job.Spec.Backend, job.Spec.TargetKind.ToString());
                 var failedAt = DateTimeOffset.UtcNow;
-                var missing = ExecutionJobCancellationHelper.KeepPolicyFailure(job, job with
+                var missing = ExecutionJobCancellationHelper.SettleTerminal(job, job with
                 {
                     Status = ExecutionJobStatus.Failed,
                     UpdatedAt = failedAt,
                     CompletedAt = failedAt,
                     CurrentPhase = "No batch compute backend is registered for this job.",
-                    ErrorMessage = $"No batch compute backend registered for '{job.Spec.Backend}' ({job.Spec.TargetKind}).",
-                    RasterExecutionJson = RasterBatchSummaryMerger.Merge(job.RasterExecutionJson, ExecutionJobStatus.Failed, null)
+                    ErrorMessage = $"No batch compute backend registered for '{job.Spec.Backend}' ({job.Spec.TargetKind})."
                 });
                 if (await jobStore.TrySetAsync(missing, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false))
                 {
@@ -253,7 +252,7 @@ internal sealed partial class ExecutionJobReconciler(
             CurrentPhase = "Cancelled before submission",
             NextRetryAt = null
         };
-        return ExecutionJobCancellationHelper.KeepPolicyFailure(job, cancelled);
+        return ExecutionJobCancellationHelper.SettleTerminal(job, cancelled);
     }
 
     private async Task<ExecutionJobRecord> StartJobAsync(
@@ -365,7 +364,7 @@ internal sealed partial class ExecutionJobReconciler(
         }
 
         var now = DateTimeOffset.UtcNow;
-        return ExecutionJobCancellationHelper.KeepPolicyFailure(job, job with
+        return ExecutionJobCancellationHelper.SettleTerminal(job, job with
         {
             Status = observation.Status,
             AttemptCount = newAttemptCount,
