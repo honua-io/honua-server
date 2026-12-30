@@ -52,12 +52,39 @@ def schemathesis():
     sys.exit(int(os.environ["STUB_EXIT"]))
 '''
 
+# One operation, whose answer to the request that should succeed breaks its schema when the environment says so.
+STUB_OPERATIONS = '''
+import os
+from types import SimpleNamespace
+
+
+def validate_response(response, checks):
+    if os.environ["STUB_SEED_FAILURE"]:
+        raise AssertionError(os.environ["STUB_SEED_FAILURE"])
+
+
+def from_url(url):
+    case = SimpleNamespace(call=lambda **_: SimpleNamespace(status_code=404), validate_response=validate_response)
+    operation = SimpleNamespace(path="/collections", label="GET /collections", Case=lambda **_: case)
+    return SimpleNamespace(get_all_operations=lambda: [SimpleNamespace(ok=lambda: operation)])
+'''
+
+STUB_PACKAGE = {
+    "__init__.py": "from . import openapi",
+    "openapi.py": STUB_OPERATIONS,
+    "cli.py": STUB_CLI,
+    "checks.py": "not_a_server_error = None",
+    "core/failures.py": "class FailureGroup(BaseException): pass",
+    "specs/openapi/checks.py": "response_schema_conformance = None",
+}
+
 
 class BlockingPass(NamedTuple):
     exit_code: int = 0
     output: str = "No issues found"
     junit: str = CLEAN
     answers: str = "200 GET /collections\n"
+    seed_failure: str = ""
 
 
 class Api(BaseHTTPRequestHandler):
@@ -95,9 +122,9 @@ class GateTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.origin = f"http://127.0.0.1:{server.server_port}"
         package = self.root / "stub/schemathesis"
-        package.mkdir(parents=True, exist_ok=True)
-        (package / "__init__.py").write_text("")
-        (package / "cli.py").write_text(STUB_CLI)
+        for name, code in STUB_PACKAGE.items():
+            (package / name).parent.mkdir(parents=True, exist_ok=True)
+            (package / name).write_text(code)
         environment = {
             **os.environ,
             "PYTHONPATH": str(package.parent),
@@ -108,6 +135,7 @@ class GateTests(unittest.TestCase):
             "STUB_OUTPUT": blocking.output,
             "STUB_JUNIT": blocking.junit,
             "STUB_ANSWERS": blocking.answers,
+            "STUB_SEED_FAILURE": blocking.seed_failure,
         }
         command = ["bash", str(GATE), "--base-url", self.origin]
         return subprocess.run(command, env=environment, capture_output=True, text=True, check=False)
@@ -132,6 +160,7 @@ class GateTests(unittest.TestCase):
             "no report": BlockingPass(junit=""),
             "only not found": BlockingPass(answers="404 GET /collections\n"),
             "no answer": BlockingPass(answers=""),
+            "success answer that breaks its schema": BlockingPass(seed_failure="'id' is a required property"),
         }
         for name, blocking in cases.items():
             with self.subTest(name):

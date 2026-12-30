@@ -149,6 +149,21 @@ compose down --remove-orphans --volumes >/dev/null 2>&1 || true
 compose up -d postgres
 wait_for_service postgres 180
 
+postgres_container="$(compose ps -q postgres)"
+if [[ -z "$postgres_container" ]]; then
+    echo "Postgres container was not created" >&2
+    exit 1
+fi
+# Extensions come before the first server start: they add the raster migrations, which the server refuses to
+# add to a database that is already in use. The PostGIS image has no H3 extension, and its Debian
+# release is only in the archive of the package repository.
+docker exec "$postgres_container" bash -c '
+    sed -i "s#http://apt.postgresql.org#https://apt-archive.postgresql.org#" /etc/apt/sources.list.d/pgdg.list
+    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends postgresql-16-h3
+' >/dev/null
+docker exec "$postgres_container" psql -v ON_ERROR_STOP=1 -U postgres -d honua_cite \
+    -c 'CREATE EXTENSION h3_postgis CASCADE' >/dev/null
+
 # Start once for migrations, then seed the same database before the server
 # caches the catalog. The seed is the existing deterministic Features CITE
 # fixture, shared by the CQL2 and tile validators.
@@ -156,16 +171,6 @@ compose up -d honua-server
 wait_for_service honua-server 300
 compose stop honua-server
 
-postgres_container="$(compose ps -q postgres)"
-if [[ -z "$postgres_container" ]]; then
-    echo "Postgres container was not created" >&2
-    exit 1
-fi
-# The PostGIS image has no H3 extension, and its Debian release is only in the archive of the package repository.
-docker exec "$postgres_container" bash -c '
-    sed -i "s#http://apt.postgresql.org#https://apt-archive.postgresql.org#" /etc/apt/sources.list.d/pgdg.list
-    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends postgresql-16-h3
-' >/dev/null
 for seed in docker/cite/ogc-api-features/seed.sql scripts/conformance/ogcapi/building-blocks-seed.sql; do
     docker exec -i "$postgres_container" psql -v ON_ERROR_STOP=1 -U postgres -d honua_cite <"$REPO_ROOT/$seed" >/dev/null
 done

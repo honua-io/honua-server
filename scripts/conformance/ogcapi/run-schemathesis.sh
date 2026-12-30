@@ -131,6 +131,9 @@ PY
 export SCHEMATHESIS_ANSWERS="$REPORT_DIR/schemathesis-answers.txt"
 export SCHEMATHESIS_TARGET="$TARGET_DIR/target.json"
 rm -f "$SCHEMATHESIS_ANSWERS"
+echo
+echo "-- one request to each operation that should succeed --"
+"$PYTHON_BIN" "$HERE/schemathesis_seeds.py" "$SCHEMA_URL" "$API_URL" || BLOCKING_FAILED=true
 blocking_pass existing examples,fuzzing --config-file "$TARGET_DIR/schemathesis.toml"
 echo
 echo "-- operations of the OpenAPI document that gave a success answer --"

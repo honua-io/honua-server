@@ -1,8 +1,6 @@
--- What the building-block gate needs beside the shared Features seed: a second layer to join with, and H3.
+-- What the building-block gate needs beside the shared Features seed: a second layer to join with.
 
 BEGIN;
-
-CREATE EXTENSION IF NOT EXISTS h3_postgis CASCADE;
 
 WITH layer AS (
     INSERT INTO honua.layers (

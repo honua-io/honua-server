@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Shows that the Schemathesis gate checked every operation of the OpenAPI document on a success answer.
 
-Schemathesis imports this module as its hooks file. It adds a request that should succeed to each
-operation, and notes the status of each answer. Run as a script, it fails when an operation never gave
-a documented success answer and is not on the list of operations that are not checked. It also fails
-when an operation on that list did succeed, so the list can only get shorter.
+Schemathesis imports this module as its hooks file, to note the status of each answer. Run as a script,
+it fails when an operation never gave a documented success answer and is not on the list of operations
+that are not checked. It also fails when an operation on that list did succeed, so the list can only
+get shorter.
 """
 
 from __future__ import annotations
@@ -17,30 +17,6 @@ from collections import defaultdict
 from pathlib import Path
 
 METHODS = {"get", "put", "post", "delete", "patch"}
-COLLECTION = "/collections/{collectionId}"
-FEATURE = "/collections/{collectionId}/items/{featureId}"
-
-
-def seeds(collection: str, features: list[dict], join: str) -> dict[str, dict]:
-    """The parts of a valid request that an operation needs besides its path."""
-    changed = {key: features[0][key] for key in ("type", "geometry", "properties")}
-    return {
-        "POST /query": {
-            "body": {"collections": [collection], "filter": "category = 'city'", "filter-lang": "cql2-text", "limit": 5},
-            "media_type": "application/json",
-        },
-        f"POST {COLLECTION}/aggregate": {"body": {"figures": {"features": {"kind": "count"}}}},
-        f"POST {COLLECTION}/buffer-aggregate": {"body": {"distance": 100}},
-        f"POST {COLLECTION}/clusters": {"body": {"algorithm": "kmeans", "k": 2}},
-        f"POST {COLLECTION}/density": {"body": {"cellSize": 100000}},
-        f"POST {COLLECTION}/spatial-join": {"body": {"joinLayerId": int(join), "predicate": "Intersects"}},
-        f"GET {COLLECTION}/h3": {"query": {"resolution": 3}},
-        f"POST {COLLECTION}/items": {"body": changed, "media_type": "application/geo+json"},
-        f"POST {COLLECTION}/items/batch": {"body": {"operations": [{"type": "CREATE", "feature": changed}]}},
-        f"PUT {FEATURE}": {"body": changed, "media_type": "application/geo+json"},
-        f"PATCH {FEATURE}": {"body": {"properties": changed["properties"]}},
-        f"DELETE {FEATURE}": {"path_parameters": {"collectionId": collection, "featureId": str(features[-1]["id"])}},
-    }
 
 
 def problems(document: dict, answers: list[str], not_checked: dict[str, str]) -> list[str]:
@@ -87,16 +63,6 @@ if __name__ == "__main__":
 
 if answers_path := os.environ.get("SCHEMATHESIS_ANSWERS"):
     import schemathesis
-
-    TARGET = json.loads(Path(os.environ["SCHEMATHESIS_TARGET"]).read_text(encoding="utf-8"))
-    SEEDS = seeds(**TARGET)
-    EXISTING = {"collectionId": TARGET["collection"], "featureId": str(TARGET["features"][0]["id"])}
-
-    @schemathesis.hook
-    def before_add_examples(context, examples):
-        operation = context.operation
-        path = {name: value for name, value in EXISTING.items() if f"{{{name}}}" in operation.path}
-        examples.append(operation.Case(**{"path_parameters": path, **SEEDS.get(operation.label, {})}))
 
     @schemathesis.hook
     def after_call(context, case, response):
