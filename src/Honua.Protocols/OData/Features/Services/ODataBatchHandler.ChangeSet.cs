@@ -33,6 +33,7 @@ internal sealed partial class ODataBatchHandler
         var deleteRequests = new Dictionary<int, List<(string requestId, long objectId, Feature existingFeature)>>();
         var preconditionsByLayer = new Dictionary<int, List<FeatureEditPrecondition>>();
         var preparedFeatures = new Dictionary<(int LayerId, long ObjectId), Feature?>();
+        var stagedUpdates = new Dictionary<(int LayerId, long ObjectId), Feature>();
         var writeLayerIds = new HashSet<int>();
         var layerCache = new Dictionary<(int layerId, string normalizedMethod), ODataBatchLayerContext>();
         var layerMetaCache = new Dictionary<int, ODataBatchLayerContext>();
@@ -331,8 +332,12 @@ internal sealed partial class ODataBatchHandler
                                 updateRequests[canonicalLayerId] = updateList;
                             }
 
-                            updateList.Add((request.Id, objectId.Value, feature, requestGeometryChanged));
-                            preparedFeatures[target] = feature;
+                            var stagedFeature = isPatch && stagedUpdates.TryGetValue(target, out var priorUpdate)
+                                ? MergeCumulativeUpdate(priorUpdate, feature)
+                                : feature;
+                            updateList.Add((request.Id, objectId.Value, stagedFeature, requestGeometryChanged));
+                            stagedUpdates[target] = stagedFeature;
+                            preparedFeatures[target] = isPatch ? MergePreparedSnapshot(existing, feature) : feature;
                             // Only the first mutation depends on the external read snapshot.
                             // Earlier writes hold the row lock until this atomic group commits;
                             // later conditions were validated against their prepared results.
@@ -412,6 +417,7 @@ internal sealed partial class ODataBatchHandler
 
                             deleteList.Add((request.Id, deleteValidation.Batch.Value.Deletes[0], existing));
                             preparedFeatures[target] = null;
+                            stagedUpdates.Remove(target);
                             if (isFirstMutation)
                             {
                                 RegisterPrecondition(preconditionsByLayer, canonicalLayerId, deleteValidation.Batch.Value.Deletes[0], ConditionsOf(request), existing);
@@ -830,5 +836,76 @@ internal sealed partial class ODataBatchHandler
             cancellationToken).ConfigureAwait(false);
 
         return conflict is null ? null : FeatureEditLockEnforcement.Describe(conflict);
+    }
+
+    private static Feature MergePreparedSnapshot(Feature baseline, Feature overlay)
+    {
+        var attributes = MergeAttributeDictionaries(baseline.Attributes, overlay.Attributes);
+        var editValidationAttributes = baseline.EditValidationAttributes is { } priorValidation
+            ? MergeAttributeDictionaries(priorValidation, overlay.Attributes)
+            : null;
+        return Feature.Create(overlay.Id, overlay.Geometry, attributes) with
+        {
+            EditValidationAttributes = editValidationAttributes,
+        };
+    }
+
+    private static Feature MergeCumulativeUpdate(Feature priorUpdate, Feature overlay)
+    {
+        var attributes = MergeAttributeDictionaries(priorUpdate.Attributes, overlay.Attributes);
+        var removals = MergeExplicitAttributeRemovals(priorUpdate.ExplicitAttributeRemovals, overlay);
+        var preservedNames = MergeStringSets(priorUpdate.PreservedAttributeNames, overlay.PreservedAttributeNames);
+        return overlay with
+        {
+            Attributes = attributes,
+            PreserveOmittedMaskedAttributes = priorUpdate.PreserveOmittedMaskedAttributes && overlay.PreserveOmittedMaskedAttributes,
+            ExplicitAttributeRemovals = removals,
+            PreservedAttributeNames = preservedNames,
+        };
+    }
+
+    private static ImmutableDictionary<string, object?> MergeAttributeDictionaries(
+        IReadOnlyDictionary<string, object?> baseline,
+        IReadOnlyDictionary<string, object?> overlay)
+    {
+        var merged = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kvp in baseline)
+        {
+            merged[kvp.Key] = kvp.Value;
+        }
+
+        foreach (var kvp in overlay)
+        {
+            merged[kvp.Key] = kvp.Value;
+        }
+
+        return merged.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static ImmutableArray<string> MergeExplicitAttributeRemovals(
+        ImmutableArray<string> priorRemovals,
+        Feature overlay)
+    {
+        var retainedPrior = priorRemovals.IsDefaultOrEmpty
+            ? []
+            : priorRemovals.Where(name => !overlay.Attributes.ContainsKey(name)).ToImmutableArray();
+        return MergeStringSets(retainedPrior, overlay.ExplicitAttributeRemovals);
+    }
+
+    private static ImmutableArray<string> MergeStringSets(
+        ImmutableArray<string> first,
+        ImmutableArray<string> second)
+    {
+        if (first.IsDefaultOrEmpty)
+        {
+            return second;
+        }
+
+        if (second.IsDefaultOrEmpty)
+        {
+            return first;
+        }
+
+        return first.Concat(second).Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray();
     }
 }
