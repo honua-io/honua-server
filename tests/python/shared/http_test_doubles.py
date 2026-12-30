@@ -48,10 +48,17 @@ class FakeHttpClient:
         self._get_responses = list(get_responses or [])
         self._post_responses = list(post_responses or [])
         self.get_calls: list[tuple[str, dict[str, object] | None]] = []
+        self.get_headers: list[dict[str, str] | None] = []
         self.post_calls: list[tuple[str, dict[str, object] | None]] = []
 
-    def get(self, url: str, params: dict[str, object] | None = None) -> FakeHttpResponse:
+    def get(
+        self,
+        url: str,
+        params: dict[str, object] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> FakeHttpResponse:
         self.get_calls.append((url, params))
+        self.get_headers.append(headers)
         return self._get_responses.pop(0)
 
     def post(self, url: str, data: dict[str, object] | None = None) -> FakeHttpResponse:
