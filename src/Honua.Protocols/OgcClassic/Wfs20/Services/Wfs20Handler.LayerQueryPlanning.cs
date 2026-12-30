@@ -7,7 +7,6 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
@@ -126,20 +125,16 @@ internal sealed partial class Wfs20Handler
     private static WfsCsvColumns BuildCsvColumns(IReadOnlyList<WfsCsvProjection> projections)
     {
         var headers = projections
-            .SelectMany(GetExposedCsvFieldNames)
+            .SelectMany(GetCsvFieldNames)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var includeGeometry = projections.Any(static projection => HasGeometry(projection.Descriptor.Resource));
         return new WfsCsvColumns(headers) { IncludeGeometry = includeGeometry };
     }
 
-    private static IEnumerable<string> GetExposedCsvFieldNames(WfsCsvProjection projection)
-    {
-        var resource = projection.Descriptor.Resource;
-        var exposed = OgcExposedFieldMapping.For(resource, projection.Descriptor.Publication.FieldAliases);
-        return GetProjectedAttributeFields(resource, projection.OutFields)
-            .Select(exposed.ExposedNameOf);
-    }
+    private static IEnumerable<string> GetCsvFieldNames(WfsCsvProjection projection)
+        => GetProjectedAttributeFields(projection.Descriptor.Resource, projection.OutFields)
+            .Select(static field => field.Name);
 
     private static WfsCsvShape CreateAlignedCsvShape(
         WfsFeatureTypeDescriptor descriptor,

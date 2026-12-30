@@ -5,6 +5,8 @@ using System.Net;
 using System.Text;
 using FluentAssertions;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 
@@ -17,19 +19,23 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_GetFeature_EmptyCsvMatchesNonEmptyCsvHeader()
     {
         var fullNonEmpty = await FetchCsvLinesAsync(
+            _fixture.Client,
             "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=test:Test_Layer&OUTPUTFORMAT=csv");
         fullNonEmpty.Length.Should().BeGreaterThan(1);
 
         var fullEmpty = await FetchCsvLinesAsync(
+            _fixture.Client,
             "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=test:Test_Layer&OUTPUTFORMAT=csv&CQL_FILTER=name%3D%27__no_such_row__%27");
         fullEmpty.Should().ContainSingle();
         fullEmpty[0].Should().Be(fullNonEmpty[0]);
 
         var projectedNonEmpty = await FetchCsvLinesAsync(
+            _fixture.Client,
             "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=test:Test_Layer&PROPERTYNAME=name&OUTPUTFORMAT=csv");
         projectedNonEmpty.Length.Should().BeGreaterThan(1);
 
         var projectedEmpty = await FetchCsvLinesAsync(
+            _fixture.Client,
             "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=test:Test_Layer&PROPERTYNAME=name&OUTPUTFORMAT=csv&CQL_FILTER=name%3D%27__no_such_row__%27");
         projectedEmpty.Should().ContainSingle();
         projectedEmpty[0].Should().Be(projectedNonEmpty[0]);
@@ -39,9 +45,37 @@ public sealed partial class Wfs20EndpointsTests
         multiQueryEmpty[0].Should().Be(projectedNonEmpty[0]);
     }
 
-    private async Task<string[]> FetchCsvLinesAsync(string path)
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_AliasedPublication_EmptyAndNonEmptyCsvHeadersMatch()
     {
-        using var response = await _fixture.Client.GetAsync(path);
+        await using var fixture = await StartIsolatedApplicationAsync();
+        var graph = fixture.GetCurrentV2GraphSnapshot().Graph;
+        fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>().SetGraph(graph with
+        {
+            Revision = graph.Revision + 1,
+            Publications = graph.Publications.Select(candidate => candidate.Metadata.Id == "pub-layer-0"
+                ? candidate with { FieldAliases = new Dictionary<string, string> { ["name"] = "label" } }
+                : candidate).ToArray()
+        }, schema: fixture.CurrentSchema);
+
+        var nonEmpty = await FetchCsvLinesAsync(
+            fixture.Client,
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=test:Test_Layer&OUTPUTFORMAT=csv");
+        nonEmpty.Length.Should().BeGreaterThan(1);
+
+        var empty = await FetchCsvLinesAsync(
+            fixture.Client,
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=test:Test_Layer&OUTPUTFORMAT=csv&CQL_FILTER=label%3D%27__no_such_row__%27");
+        empty.Should().ContainSingle();
+        empty[0].Should().Be(nonEmpty[0]);
+    }
+
+    private static async Task<string[]> FetchCsvLinesAsync(HttpClient client, string path)
+    {
+        using var response = await client.GetAsync(path);
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
         return SplitNonEmptyLines(content);

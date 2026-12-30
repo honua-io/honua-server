@@ -62,18 +62,26 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_CreateStoredQuery_UnsupportedQueryClausesOrMultipleQueries_ReturnsOperationNotSupported()
     {
         await using var fixture = await StartIsolatedApplicationAsync();
-        (string QueryMarkup, string ExpectedLocator)[] cases =
+        (string Xml, string ExpectedLocator)[] cases =
         [
-            ("<wfs:Query typeNames=\"Test_Layer\"><wfs:PropertyName>name</wfs:PropertyName></wfs:Query>", "PropertyName"),
-            ("<wfs:Query typeNames=\"Test_Layer\"><fes:SortBy><fes:SortProperty><fes:ValueReference>name</fes:ValueReference></fes:SortProperty></fes:SortBy></wfs:Query>", "SortBy"),
-            ("<wfs:Query typeNames=\"Test_Layer\" srsName=\"urn:ogc:def:crs:EPSG::3857\" />", "srsName"),
-            ("<wfs:Query typeNames=\"Test_Layer\" /><wfs:Query typeNames=\"Related_Test_Layer_1\" />", "Query")
+            (BuildCreateStoredQueryXml($"urn:honua:test:unsupported:{Guid.NewGuid():N}",
+                "<wfs:Query typeNames=\"Test_Layer\"><wfs:PropertyName>name</wfs:PropertyName></wfs:Query>"), "PropertyName"),
+            (BuildCreateStoredQueryXml($"urn:honua:test:unsupported:{Guid.NewGuid():N}",
+                "<wfs:Query typeNames=\"Test_Layer\"><fes:SortBy><fes:SortProperty><fes:ValueReference>name</fes:ValueReference></fes:SortProperty></fes:SortBy></wfs:Query>"), "SortBy"),
+            (BuildCreateStoredQueryXml($"urn:honua:test:unsupported:{Guid.NewGuid():N}",
+                "<wfs:Query typeNames=\"Test_Layer\" srsName=\"urn:ogc:def:crs:EPSG::3857\" />"), "srsName"),
+            (BuildCreateStoredQueryXml($"urn:honua:test:unsupported:{Guid.NewGuid():N}",
+                "<wfs:Query typeNames=\"Test_Layer\" aliases=\"a\" />"), "aliases"),
+            (BuildCreateStoredQueryXml($"urn:honua:test:unsupported:{Guid.NewGuid():N}",
+                "<wfs:Query typeNames=\"Test_Layer\" featureVersion=\"1\" />"), "featureVersion"),
+            (BuildCreateStoredQueryXml($"urn:honua:test:unsupported:{Guid.NewGuid():N}",
+                "<wfs:Query typeNames=\"Test_Layer\" /><wfs:Query typeNames=\"Related_Test_Layer_1\" />"), "Query"),
+            (BuildMultipleQueryExpressionTextXml($"urn:honua:test:unsupported:{Guid.NewGuid():N}"), "QueryExpressionText"),
+            (BuildMultipleStoredQueryDefinitionsXml($"urn:honua:test:unsupported:{Guid.NewGuid():N}"), "StoredQueryDefinition")
         ];
 
-        foreach (var (queryMarkup, expectedLocator) in cases)
+        foreach (var (xml, expectedLocator) in cases)
         {
-            var storedQueryId = $"urn:honua:test:unsupported:{Guid.NewGuid():N}";
-            var xml = BuildCreateStoredQueryXml(storedQueryId, queryMarkup);
             using var body = new StringContent(xml, Encoding.UTF8, "application/xml");
             using var response = await fixture.Client.PostAsync("/wfs", body);
             var content = await response.Content.ReadAsStringAsync();
@@ -93,6 +101,40 @@ public sealed partial class Wfs20EndpointsTests
             <wfs:QueryExpressionText returnFeatureTypes="test:Test_Layer"
                 language="urn:ogc:def:queryLanguage:OGC-WFS::WFSQueryExpression">
               {{queryMarkup}}
+            </wfs:QueryExpressionText>
+          </wfs:StoredQueryDefinition>
+        </wfs:CreateStoredQuery>
+        """;
+
+    private static string BuildMultipleQueryExpressionTextXml(string storedQueryId) => $$"""
+        <wfs:CreateStoredQuery service="WFS" version="2.0.0"
+            xmlns:wfs="http://www.opengis.net/wfs/2.0">
+          <wfs:StoredQueryDefinition id="{{storedQueryId}}">
+            <wfs:QueryExpressionText returnFeatureTypes="test:Test_Layer"
+                language="urn:ogc:def:queryLanguage:OGC-WFS::WFSQueryExpression">
+              <wfs:Query typeNames="Test_Layer" />
+            </wfs:QueryExpressionText>
+            <wfs:QueryExpressionText returnFeatureTypes="test:Test_Layer"
+                language="urn:ogc:def:queryLanguage:OGC-WFS::WFSQueryExpression">
+              <wfs:Query typeNames="Test_Layer" />
+            </wfs:QueryExpressionText>
+          </wfs:StoredQueryDefinition>
+        </wfs:CreateStoredQuery>
+        """;
+
+    private static string BuildMultipleStoredQueryDefinitionsXml(string storedQueryIdPrefix) => $$"""
+        <wfs:CreateStoredQuery service="WFS" version="2.0.0"
+            xmlns:wfs="http://www.opengis.net/wfs/2.0">
+          <wfs:StoredQueryDefinition id="{{storedQueryIdPrefix}}:1">
+            <wfs:QueryExpressionText returnFeatureTypes="test:Test_Layer"
+                language="urn:ogc:def:queryLanguage:OGC-WFS::WFSQueryExpression">
+              <wfs:Query typeNames="Test_Layer" />
+            </wfs:QueryExpressionText>
+          </wfs:StoredQueryDefinition>
+          <wfs:StoredQueryDefinition id="{{storedQueryIdPrefix}}:2">
+            <wfs:QueryExpressionText returnFeatureTypes="test:Test_Layer"
+                language="urn:ogc:def:queryLanguage:OGC-WFS::WFSQueryExpression">
+              <wfs:Query typeNames="Test_Layer" />
             </wfs:QueryExpressionText>
           </wfs:StoredQueryDefinition>
         </wfs:CreateStoredQuery>

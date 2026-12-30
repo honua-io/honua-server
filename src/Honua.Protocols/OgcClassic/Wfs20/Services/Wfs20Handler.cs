@@ -986,26 +986,23 @@ internal sealed partial class Wfs20Handler
         LayerQueryPlanSet planSet,
         CancellationToken cancellationToken)
     {
-        if (planSet.Plans.IsEmpty && planSet.CsvColumns is { } emptyColumns)
+        var columns = planSet.CsvColumns ?? BuildCsvColumns(
+            planSet.Plans
+                .Select(static plan => new WfsCsvProjection(plan.Descriptor, plan.RequestedOutFields ?? plan.Query.OutFields))
+                .ToArray());
+        var csv = WriteCsvHeader(columns);
+        if (planSet.Plans.IsEmpty)
         {
-            var emptyCsv = WriteCsvHeader(emptyColumns);
-            return new FormattedPlanResult(Results.Content(emptyCsv.ToString(), MediaTypes.Csv, Encoding.UTF8), 0);
+            return new FormattedPlanResult(Results.Content(csv.ToString(), MediaTypes.Csv, Encoding.UTF8), 0);
         }
 
-        var fields = planSet.Plans
-            .Select(plan => GetProjectedAttributeFields(plan.Descriptor.Resource, plan.RequestedOutFields ?? plan.Query.OutFields).ToArray())
-            .ToArray();
-        var headers = fields.SelectMany(static group => group).Select(static field => field.Name)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var includeGeometry = planSet.Plans.Any(plan => HasGeometry(plan.Descriptor.Resource));
-        var columns = new WfsCsvColumns(headers) { IncludeGeometry = includeGeometry };
-        var csv = WriteCsvHeader(columns);
         var count = 0;
         Feature? singleFeature = null;
         for (var i = 0; i < planSet.Plans.Length; i++)
         {
             var plan = planSet.Plans[i];
-            var shape = CreateAlignedCsvShape(plan.Descriptor, fields[i], columns);
+            var fields = GetProjectedAttributeFields(plan.Descriptor.Resource, plan.RequestedOutFields ?? plan.Query.OutFields).ToArray();
+            var shape = CreateAlignedCsvShape(plan.Descriptor, fields, columns);
             var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
             if (count == 0 && rows.Length == 1)
             {

@@ -14,6 +14,8 @@ internal sealed partial class Wfs20Handler
 
     private readonly record struct PlaceholderCursor(string Template, int Start);
 
+    private static readonly string[] UnsupportedStoredQueryAttributes = ["srsName", "aliases", "featureVersion"];
+
     private static IResult? ValidateSupportedStoredQueryExpression(
         HttpContext context,
         XElement definitionElement,
@@ -31,9 +33,12 @@ internal sealed partial class Wfs20Handler
 
         var query = queryExpressionText.Elements()
             .First(static element => string.Equals(element.Name.LocalName, "Query", StringComparison.OrdinalIgnoreCase));
-        if (HasNonEmptyAttribute(query, "srsName"))
+        foreach (var attributeName in UnsupportedStoredQueryAttributes)
         {
-            return UnsupportedStoredQueryClause(context, "srsName", "Query srsName attributes");
+            if (HasNonEmptyAttribute(query, attributeName))
+            {
+                return UnsupportedStoredQueryClause(context, attributeName, $"Query {attributeName} attributes");
+            }
         }
 
         if (CountLocalElements(query, "PropertyName") > 0)
