@@ -6,9 +6,9 @@ from __future__ import annotations
 import pytest
 
 from shared.geometry import GeometryGenerator
+from shared.http_test_doubles import FakeHttpClient, FakeHttpResponse
 
 from . import test_geometry_types
-from ._control_http_client import FakeHttpClient, FakeHttpResponse
 
 
 @pytest.fixture(autouse=True)

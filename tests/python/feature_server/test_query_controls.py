@@ -8,9 +8,9 @@ import json
 import pytest
 
 from shared.geometry import GeometryGenerator
+from shared.http_test_doubles import FakeHttpClient, FakeHttpResponse
 
 from . import test_query, test_query_advanced, test_query_matrix
-from ._control_http_client import FakeHttpClient, FakeHttpResponse
 from ._polygon_centroid_layer import PolygonCentroidLayer
 
 
