@@ -41,6 +41,42 @@ public sealed partial class PostgresMetadataV2GraphStoreCompatFallbackTests
         external.GeometryColumn.Should().Be("shape");
         external.AttributesColumn.Should().BeNull();
         external.LayerDiscriminatorColumn.Should().BeNull();
+        IsServerManagedLayer(snapshot, 710).Should().BeFalse();
+        IsServerManagedLayer(snapshot, 711).Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    public async Task GetCurrentAsync_ZeroStorageSrid_UsesLayerSrid()
+    {
+        var snapshot = await LoadCompatSnapshotAsync(schema => $$"""
+            INSERT INTO "{{schema}}".layers (
+                layer_id, layer_name, description, table_schema, table_name, storage_srid, geometry_type, srid
+            )
+            VALUES
+                (716, 'UnsetManagedSrid', '', '{{schema}}', 'features', 0, 'Point', 3857),
+                (717, 'UnsetSourceSrid', '', 'public', 'parcels', 0, 'Polygon', 3857);
+            """);
+
+        ReadStorageMapping(snapshot, 716).StorageSrid.Should().Be(3857);
+        ReadStorageMapping(snapshot, 717).StorageSrid.Should().Be(3857);
+    }
+
+    [IntegrationTest]
+    public async Task GetCurrentAsync_ExtentInAnotherSrid_OmitsBboxAndKeepsHealthyLayers()
+    {
+        var snapshot = await LoadCompatSnapshotAsync(schema => $$"""
+            INSERT INTO "{{schema}}".layers (
+                layer_id, layer_name, description, table_schema, table_name, geometry_type, srid, extent
+            )
+            VALUES
+                (718, 'UnknownSrid', '', '{{schema}}', 'features', 'Point', 987654, ST_MakeEnvelope(-158, 21, -157, 22, 4326)),
+                (719, 'WorldExtentOnConicSrid', '', '{{schema}}', 'features', 'Point', 5070, ST_MakeEnvelope(-180, -90, 180, 90, 4326)),
+                (720, 'Healthy', '', '{{schema}}', 'features', 'Point', 4326, ST_MakeEnvelope(-158, 21, -157, 22, 4326));
+            """);
+
+        ReadLayerBbox(snapshot, 718).Should().BeNull();
+        ReadLayerBbox(snapshot, 719).Should().BeNull();
+        ReadLayerBbox(snapshot, 720)!.West.Should().Be(-158);
     }
 
     [IntegrationTest]
@@ -57,7 +93,7 @@ public sealed partial class PostgresMetadataV2GraphStoreCompatFallbackTests
             );
             """);
 
-        var bbox = snapshot.Graph.Resources.Single(r => r.Metadata.Id == "res-layer-712").ReadBbox();
+        var bbox = ReadLayerBbox(snapshot, 712);
 
         bbox.Should().NotBeNull();
         bbox!.West.Should().BeLessThan(-17_000_000);
@@ -111,7 +147,17 @@ public sealed partial class PostgresMetadataV2GraphStoreCompatFallbackTests
     }
 
     private static FeatureStorageMapping ReadStorageMapping(MetadataV2GraphSnapshot snapshot, int layerId)
-        => FeatureStorageMapping.FromMetadata(
-            snapshot.Graph.Resources.Single(r => r.Metadata.Id == $"res-layer-{layerId}"),
-            snapshot.Graph.StorageBindings.Single(b => b.Metadata.Id == $"storage-layer-{layerId}"));
+        => FeatureStorageMapping.FromMetadata(LayerResource(snapshot, layerId), LayerBinding(snapshot, layerId));
+
+    private static bool IsServerManagedLayer(MetadataV2GraphSnapshot snapshot, int layerId)
+        => FeatureStorageMapping.IsServerManagedTable(LayerResource(snapshot, layerId), LayerBinding(snapshot, layerId));
+
+    private static MetadataV2Bbox? ReadLayerBbox(MetadataV2GraphSnapshot snapshot, int layerId)
+        => LayerResource(snapshot, layerId).ReadBbox();
+
+    private static MetadataV2Object LayerResource(MetadataV2GraphSnapshot snapshot, int layerId)
+        => snapshot.Graph.Resources.Single(r => r.Metadata.Id == $"res-layer-{layerId}");
+
+    private static MetadataV2StorageBinding LayerBinding(MetadataV2GraphSnapshot snapshot, int layerId)
+        => snapshot.Graph.StorageBindings.Single(b => b.Metadata.Id == $"storage-layer-{layerId}");
 }

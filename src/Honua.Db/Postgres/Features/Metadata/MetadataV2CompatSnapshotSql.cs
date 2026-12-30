@@ -65,7 +65,7 @@ internal static class MetadataV2CompatSnapshotSql
                     CASE
                         WHEN l.table_name = 'features'
                              AND (NULLIF(l.table_schema, '') IS NULL
-                                  OR lower(l.table_schema) = lower((SELECT value FROM catalog_schema))) THEN
+                                  OR l.table_schema = (SELECT value FROM catalog_schema)) THEN
                             COALESCE(l.storage_options, '{}'::jsonb) || jsonb_strip_nulls(jsonb_build_object(
                                 'schemaName', COALESCE(NULLIF(l.table_schema, ''), (SELECT value FROM catalog_schema)),
                                 'tableName', l.table_name,
@@ -73,15 +73,16 @@ internal static class MetadataV2CompatSnapshotSql
                                 'attributesColumn', 'attributes',
                                 'geometryColumn', COALESCE(NULLIF(to_jsonb(l) ->> 'geometry_column', ''), 'geometry'),
                                 'layerDiscriminatorColumn', 'layer_id',
-                                'storageSrid', COALESCE(NULLIF(to_jsonb(l) ->> 'storage_srid', '')::integer, l.srid)
+                                'storageSrid', COALESCE(NULLIF(NULLIF(to_jsonb(l) ->> 'storage_srid', '')::integer, 0), l.srid)
                             ))
                         ELSE
                             jsonb_strip_nulls(jsonb_build_object(
+                                'sourceBacked', 'true',
                                 'schemaName', COALESCE(NULLIF(l.table_schema, ''), 'public'),
                                 'tableName', l.table_name,
                                 'primaryKeyColumn', COALESCE(NULLIF(to_jsonb(l) ->> 'primary_key_column', ''), 'objectid'),
                                 'geometryColumn', NULLIF(to_jsonb(l) ->> 'geometry_column', ''),
-                                'storageSrid', COALESCE(NULLIF(to_jsonb(l) ->> 'storage_srid', '')::integer, l.srid)
+                                'storageSrid', COALESCE(NULLIF(NULLIF(to_jsonb(l) ->> 'storage_srid', '')::integer, 0), l.srid)
                             )) || COALESCE(l.storage_options, '{}'::jsonb)
                     END AS storage_options,
                     -- Access policy carried through from v1 service/layer metadata so a
@@ -130,8 +131,8 @@ internal static class MetadataV2CompatSnapshotSql
                                 ),
                                 3857
                             )
-                        WHEN ST_SRID(l.extent) > 0 THEN ST_Transform(l.extent, l.srid)
-                        ELSE ST_Transform(ST_SetSRID(l.extent, 4326), l.srid)
+                        WHEN ST_SRID(l.extent) = 0 AND l.srid = 4326 THEN l.extent
+                        ELSE NULL
                     END AS projected_extent,
                     COALESCE(
                         NULLIF(trim(both '-' from regexp_replace(lower(sl.service_name), '[^a-z0-9]+', '-', 'g')), ''),
