@@ -165,6 +165,67 @@ public sealed class PlatformReleaseProjectionTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public void BuildSkewSnapshot_UncoveredExecutionProfileWithExplicitPin_ReportsSkewAndNotCoVersioned()
+    {
+        var release = new PlatformReleaseDefinition
+        {
+            Version = "2026.07.0",
+            ServingArtifactReference = "ghcr.io/honua/server:2.0",
+            Workers = [new PlatformReleaseWorkerImage { RuntimeProfile = "native", ArtifactReference = "img:2.0" }]
+        };
+        var serving = new[] { new PlatformReleasePlaneEntry { Id = "serving-prod" } };
+        var execution = new[]
+        {
+            new PlatformReleasePlaneEntry
+            {
+                Id = "gp-managed",
+                RuntimeProfile = "managed",
+                ExplicitArtifactReference = "img:1.0"
+            }
+        };
+
+        var snapshot = PlatformReleaseProjection.BuildSkewSnapshot(release, serving, execution);
+
+        Assert.True(snapshot.ReleaseDeclared);
+        Assert.False(snapshot.IsCoVersioned);
+        Assert.Contains("gp-managed", snapshot.SkewedIds);
+        var executionProjection = Assert.Single(snapshot.Execution);
+        Assert.True(executionProjection.Skewed);
+        Assert.False(executionProjection.ProjectedFromRelease);
+        Assert.Equal("img:1.0", executionProjection.EffectiveArtifactReference);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildSkewSnapshot_UncoveredExecutionProfileWithoutExplicitPin_ReportsSkewAndNotCoVersioned()
+    {
+        var release = new PlatformReleaseDefinition
+        {
+            Version = "2026.07.0",
+            ServingArtifactReference = "ghcr.io/honua/server:2.0",
+            Workers = [new PlatformReleaseWorkerImage { RuntimeProfile = "native", ArtifactReference = "img:2.0" }]
+        };
+        var execution = new[]
+        {
+            new PlatformReleasePlaneEntry { Id = "gp-managed", RuntimeProfile = "managed" }
+        };
+
+        var snapshot = PlatformReleaseProjection.BuildSkewSnapshot(
+            release,
+            Array.Empty<PlatformReleasePlaneEntry>(),
+            execution);
+
+        Assert.True(snapshot.ReleaseDeclared);
+        Assert.False(snapshot.IsCoVersioned);
+        Assert.Contains("gp-managed", snapshot.SkewedIds);
+        var executionProjection = Assert.Single(snapshot.Execution);
+        Assert.True(executionProjection.Skewed);
+        Assert.False(executionProjection.ProjectedFromRelease);
+        Assert.Null(executionProjection.EffectiveArtifactReference);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void Validate_CoVersionedRelease_HasNoFailures()
     {
         var failures = new List<string>();

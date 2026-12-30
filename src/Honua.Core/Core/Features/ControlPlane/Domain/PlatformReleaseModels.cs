@@ -104,23 +104,33 @@ public static class PlatformReleaseProjection
         ArgumentNullException.ThrowIfNull(servingEntries);
         ArgumentNullException.ThrowIfNull(executionEntries);
 
+        var releaseDeclared = release is not null;
         var skewedIds = new List<string>();
 
         var serving = new List<PlatformReleasePlaneProjection>(servingEntries.Count);
         foreach (var entry in servingEntries)
         {
-            var releaseArtifact = release?.ServingArtifactReference;
-            serving.Add(BuildProjection(entry, releaseArtifact, skewedIds));
+            var projection = BuildProjection(entry, new ReleaseTarget(releaseDeclared, release?.ServingArtifactReference));
+            if (projection.Skewed)
+            {
+                skewedIds.Add(projection.Id);
+            }
+
+            serving.Add(projection);
         }
 
         var execution = new List<PlatformReleasePlaneProjection>(executionEntries.Count);
         foreach (var entry in executionEntries)
         {
             var releaseArtifact = release?.ResolveWorker(entry.RuntimeProfile)?.ArtifactReference;
-            execution.Add(BuildProjection(entry, releaseArtifact, skewedIds));
-        }
+            var projection = BuildProjection(entry, new ReleaseTarget(releaseDeclared, releaseArtifact));
+            if (projection.Skewed)
+            {
+                skewedIds.Add(projection.Id);
+            }
 
-        var releaseDeclared = release is not null;
+            execution.Add(projection);
+        }
 
         return new PlatformReleaseSkewSnapshot
         {
@@ -133,22 +143,19 @@ public static class PlatformReleaseProjection
         };
     }
 
+    private readonly record struct ReleaseTarget(bool Declared, string? Artifact);
+
     private static PlatformReleasePlaneProjection BuildProjection(
         PlatformReleasePlaneEntry entry,
-        string? releaseArtifact,
-        List<string> skewedIds)
+        ReleaseTarget target)
     {
         var hasExplicit = !string.IsNullOrWhiteSpace(entry.ExplicitArtifactReference);
-        var hasRelease = !string.IsNullOrWhiteSpace(releaseArtifact);
-        var effective = hasExplicit ? entry.ExplicitArtifactReference : releaseArtifact;
+        var hasRelease = !string.IsNullOrWhiteSpace(target.Artifact);
+        var effective = hasExplicit ? entry.ExplicitArtifactReference : target.Artifact;
 
-        var skewed = hasExplicit &&
-            hasRelease &&
-            !string.Equals(entry.ExplicitArtifactReference, releaseArtifact, StringComparison.Ordinal);
-        if (skewed)
-        {
-            skewedIds.Add(entry.Id);
-        }
+        var skewed = target.Declared && (
+            !hasRelease ||
+            (hasExplicit && !string.Equals(entry.ExplicitArtifactReference, target.Artifact, StringComparison.Ordinal)));
 
         return new PlatformReleasePlaneProjection
         {
