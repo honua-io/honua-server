@@ -98,7 +98,7 @@ internal static class ODataApplyResultShaper
             => new(
                 item.Property,
                 columns.DecimalFields.Contains(item.Property)
-                    ? row => DecimalOrderingValue(row.GetValueOrDefault(item.Property))
+                    ? row => DecimalResultValue(row.GetValueOrDefault(item.Property))
                     : row => row.GetValueOrDefault(item.Property),
                 ResultValueComparer.Instance)
             { Descending = item.Descending };
@@ -136,7 +136,7 @@ internal static class ODataApplyResultShaper
     private static bool IsPropertyName(string name)
         => (char.IsLetter(name[0]) || name[0] == '_') && name.All(c => char.IsLetterOrDigit(c) || c == '_');
 
-    private static object? DecimalOrderingValue(object? value)
+    private static object? DecimalResultValue(object? value)
         => value is string text && ODataDecimalText.Parse(text) is { } exact ? exact : value;
 
     private static IReadOnlySet<string> ResultDecimalFields(ODataApplyResultSchema schema)
@@ -196,7 +196,7 @@ internal static class ODataApplyResultShaper
         var view = new Dictionary<string, object?>(row.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in row)
         {
-            view[key] = decimalFields.Contains(key) ? DecimalOrderingValue(value) : value;
+            view[key] = decimalFields.Contains(key) ? DecimalResultValue(value) : value;
         }
 
         return view;

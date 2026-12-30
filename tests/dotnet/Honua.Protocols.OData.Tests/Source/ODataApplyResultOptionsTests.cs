@@ -176,14 +176,18 @@ public sealed class ODataApplyResultOptionsTests : IClassFixture<ODataProHost>
         await SeedDecimalPriceRowsAsync(fixture);
 
         var eqRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((price))&$filter=price eq 12.5");
+        var quotedEqRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((price))&$filter=price eq '12.50'");
         var gtRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((price))&$filter=price gt 10&$orderby=price");
+        var quotedGtRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((price))&$filter=price gt '10'&$orderby=price");
         var ltRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((price))&$filter=price lt 12.5");
-        var minEqRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((state),aggregate(price with min as minPrice,price with max as maxPrice))&$filter=minPrice eq 12.5");
-        var maxGtRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((state),aggregate(price with min as minPrice,price with max as maxPrice))&$filter=maxPrice gt 15");
-        var minLtRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((state),aggregate(price with min as minPrice,price with max as maxPrice))&$filter=minPrice lt 10");
+        var minEqRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((state),aggregate(price with min as minPrice,price with max as maxPrice,name with countdistinct as distinctNames))&$filter=minPrice eq 12.5");
+        var maxGtRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((state),aggregate(price with min as minPrice,price with max as maxPrice,name with countdistinct as distinctNames))&$filter=maxPrice gt 15");
+        var minLtRows = await GetRowsFromClientAsync(fixture.Client, "$apply=filter(startswith(state,'Dec'))/groupby((state),aggregate(price with min as minPrice,price with max as maxPrice,name with countdistinct as distinctNames))&$filter=minPrice lt 10");
 
         eqRows.Select(PriceOf).Should().Equal(12.5m);
+        quotedEqRows.Select(PriceOf).Should().Equal(12.5m);
         gtRows.Select(PriceOf).Should().Equal(12.5m, 20.0m);
+        quotedGtRows.Select(PriceOf).Should().Equal(12.5m, 20.0m);
         ltRows.Select(PriceOf).Should().Equal(8.25m);
         minEqRows.Select(StateOf).Should().Equal("DecB");
         maxGtRows.Select(StateOf).Should().Equal("DecC");

@@ -535,11 +535,9 @@ internal sealed partial class ODataQueryService
             return string.Equals(leftString, rightString, StringComparison.Ordinal);
         }
 
-        if ((left is ODataDecimalText || right is ODataDecimalText) &&
-            ToDecimalText(left) is { } leftDecimal &&
-            ToDecimalText(right) is { } rightDecimal)
+        if (TryCompareDecimalText(left, right) is { } decimalComparison)
         {
-            return leftDecimal.CompareTo(rightDecimal) == 0;
+            return decimalComparison == 0;
         }
 
         if (IsNumber(left) && IsNumber(right))
@@ -562,11 +560,9 @@ internal sealed partial class ODataQueryService
             throw new ArgumentException("Cannot compare null values.");
         }
 
-        if ((left is ODataDecimalText || right is ODataDecimalText) &&
-            ToDecimalText(left) is { } leftDecimal &&
-            ToDecimalText(right) is { } rightDecimal)
+        if (TryCompareDecimalText(left, right) is { } decimalComparison)
         {
-            return leftDecimal.CompareTo(rightDecimal);
+            return decimalComparison;
         }
 
         if (IsNumber(left) && IsNumber(right))
@@ -621,17 +617,24 @@ internal sealed partial class ODataQueryService
     private static bool IsNumber(object value)
         => value is int or long or float or double or decimal or ODataDecimalText;
 
-    private static ODataDecimalText? ToDecimalText(object value)
+    private static int? TryCompareDecimalText(object left, object right)
     {
-        if (value is ODataDecimalText exact)
+        if (left is not ODataDecimalText && right is not ODataDecimalText)
         {
-            return exact;
+            return null;
         }
 
-        return FormatExactNumber(value) is { } formatted
-            ? ODataDecimalText.Parse(formatted)
+        return ToDecimalText(left) is { } leftDecimal && ToDecimalText(right) is { } rightDecimal
+            ? leftDecimal.CompareTo(rightDecimal)
             : null;
     }
+
+    private static ODataDecimalText? ToDecimalText(object value) => value switch
+    {
+        ODataDecimalText exact => exact,
+        string text => ODataDecimalText.Parse(text),
+        _ => FormatExactNumber(value) is { } formatted ? ODataDecimalText.Parse(formatted) : null
+    };
 
     private static string? FormatExactNumber(object value) => value switch
     {

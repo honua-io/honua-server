@@ -170,8 +170,13 @@ public sealed class ODataApplyResultShaperTests
 
     [UnitTheory]
     [InlineData("price eq 12.5", new[] { "12.50" })]
+    [InlineData("price eq '12.50'", new[] { "12.50" })]
+    [InlineData("price ne '12.50'", new[] { "8.25", "20.0" })]
+    [InlineData("price in ('8.25', '12.5')", new[] { "8.25", "12.50" })]
     [InlineData("price gt 10", new[] { "12.50", "20.0" })]
+    [InlineData("price gt '10'", new[] { "12.50", "20.0" })]
     [InlineData("price lt 12.5", new[] { "8.25" })]
+    [InlineData("price lt '12.5'", new[] { "8.25" })]
     public void Shape_FilterOverDecimalGroupKey_MatchesStoredTextDecimals(string filter, string[] expected)
     {
         var result = new ODataAggregationResult
@@ -204,7 +209,9 @@ public sealed class ODataApplyResultShaperTests
 
     [UnitTheory]
     [InlineData("minPrice eq 12.5", new[] { "b" })]
+    [InlineData("minPrice eq '12.50'", new[] { "b" })]
     [InlineData("maxPrice gt 15", new[] { "b", "c" })]
+    [InlineData("maxPrice gt '15'", new[] { "b", "c" })]
     [InlineData("minPrice lt 10", new[] { "a" })]
     public void Shape_FilterOverDecimalMinMaxAliases_MatchesStoredTextDecimals(string filter, string[] expectedGroups)
     {
