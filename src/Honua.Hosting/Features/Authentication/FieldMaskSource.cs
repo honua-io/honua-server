@@ -108,6 +108,17 @@ internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
         CancellationToken cancellationToken)
     {
         var layerName = resource.Metadata.Name;
+        if (_policyStore is IScopedFieldMaskAttributeLookup { CanReadScopedAttributes: true } scopedLookup)
+        {
+            var attributes = await scopedLookup
+                .GetScopedAttributesAsync(new(lookup.Roles, lookup.Services, layerName), cancellationToken)
+                .ConfigureAwait(false);
+            if (SelectScopedAttributes(attributes, lookup) is { } selected)
+            {
+                return ValidateMasks(resource, selected);
+            }
+        }
+
         var maskedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var hasMatchedNamedRole = false;
         foreach (var service in lookup.Services)
@@ -127,6 +138,34 @@ internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
         }
 
         return ValidateMasks(resource, maskedFields);
+    }
+
+    private HashSet<string>? SelectScopedAttributes(
+        IReadOnlyList<ScopedFieldMaskMatch> attributes,
+        RoleMaskLookup lookup)
+    {
+        var hasMatchedNamedRole = attributes.Any(static attribute => attribute.MatchesNamedRole);
+        var useFallback = !hasMatchedNamedRole && !IsExemptFromUnmatchedFallback(lookup.Principal, lookup.Roles);
+        var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var attribute in attributes)
+        {
+            if ((!attribute.MatchesRole && !(useFallback && attribute.IsScopedLayerPolicy))
+                || string.IsNullOrWhiteSpace(attribute.Attribute))
+            {
+                continue;
+            }
+
+            var name = attribute.Attribute.Trim();
+            if (!fields.Add(name) && fields.TryGetValue(name, out var previous)
+                && !string.Equals(name, previous, StringComparison.Ordinal))
+            {
+                // OData delta tokens hash field spelling. Consult the ordered policy lookups
+                // to retain their first representative when multiple spellings match.
+                return null;
+            }
+        }
+
+        return fields;
     }
 
     private readonly record struct RoleMaskLookup(

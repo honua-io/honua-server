@@ -10,6 +10,8 @@ using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.SharedCaching;
+using AccessDecision = Honua.Core.Features.Security.Domain.AccessDecision;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Protocols.GeoServices.ImageServer.Services;
@@ -55,6 +57,13 @@ internal sealed class MetadataV2ImageServerLayerResolver(
     IMetadataV2GraphProvider metadataGraphProvider,
     IRasterStore rasterStore) : IImageServerLayerResolver
 {
+    private static readonly AuthorizationOperation[] ImageServerReadOperations =
+    [
+        AuthorizationOperation.Metadata,
+        AuthorizationOperation.Query,
+        AuthorizationOperation.Export,
+    ];
+
     public async Task<ImageServerLayerResolution> ResolveFirstAccessibleLayerAsync(
         string serviceId,
         HttpContext context,
@@ -75,69 +84,30 @@ internal sealed class MetadataV2ImageServerLayerResolver(
 
         var service = serviceResult.Service!;
         var snapshot = await metadataGraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var publishedResources = snapshot.PublicationsForService(service.Metadata.Id)
-            .Where(publication => snapshot.IsRoutable(publication, MetadataV2ServiceProtocols.ImageServer))
-            .Where(publication => TenantScopeHelpers.IsPublicationVisible(
-                context, publication, snapshot.ResolveResource(publication), service))
-            .Select(publication => new ImageServerPublicationLayer(
-                publication,
-                snapshot.ResolveStorageLayerId(publication),
-                snapshot.ResolveResource(publication)))
-            .Where(static publication =>
-                publication.StorageLayerId.HasValue
-                && publication.Resource is not null)
-            .ToArray();
-
-        var layer = default(ImageServerPublicationLayer);
-        IResult? firstAccessError = null;
-        var hasAuthorizedResource = false;
-        foreach (var publication in publishedResources)
+        var candidates = OrderPublishedRasterLayers(snapshot, service, context);
+        var selection = await SelectConsistentLayerAsync(
+            new LayerSelectionRequest
+            {
+                Context = context,
+                Service = service,
+                Candidates = candidates,
+                Operation = operation,
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (selection.ErrorResult is not null)
         {
-            var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
-                context,
-                publication.Resource!,
-                operation,
-                service,
-                cancellationToken).ConfigureAwait(false);
-            if (accessError is not null)
-            {
-                firstAccessError ??= accessError;
-                continue;
-            }
-
-            hasAuthorizedResource = true;
-            if (!requirePrimaryRaster)
-            {
-                layer = publication;
-                break;
-            }
-
-            var raster = await rasterStore.GetPrimaryRasterInfoAsync(
-                publication.StorageLayerId!.Value,
-                cancellationToken).ConfigureAwait(false);
-            if (raster is not null || await HasScannedCogsAsync(context, new(snapshot, publication.Publication, []), cancellationToken).ConfigureAwait(false))
-            {
-                layer = publication;
-                break;
-            }
+            return new ImageServerLayerResolution(0, null, null, selection.ErrorResult);
         }
 
-        if (layer.Resource is null || !layer.StorageLayerId.HasValue)
+        var layer = selection.Layer;
+        if (requirePrimaryRaster
+            && !await HasPrimaryRasterOrScannedCogAsync(context, (snapshot, layer), cancellationToken).ConfigureAwait(false))
         {
-            if (!hasAuthorizedResource && firstAccessError is not null)
-            {
-                return new ImageServerLayerResolution(0, null, null, firstAccessError);
-            }
-
-            return new ImageServerLayerResolution(
-                0,
-                null,
-                null,
-                StandardErrorHelpers.CreateNotFound(context, "Image service has no raster layers."));
+            return CreateNoRasterLayersResolution(context);
         }
 
         return new ImageServerLayerResolution(
-            layer.StorageLayerId.Value,
+            layer.StorageLayerId!.Value,
             layer.Publication.Metadata.Id,
             layer.Publication.LayerIndex,
             null)
@@ -146,6 +116,115 @@ internal sealed class MetadataV2ImageServerLayerResolver(
             MergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(layer.Resource, mosaicRule: null)
         };
     }
+
+    private static ImageServerPublicationLayer[] OrderPublishedRasterLayers(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Service service,
+        HttpContext context)
+        => snapshot.PublicationsForService(service.Metadata.Id)
+            .Where(publication => snapshot.IsRoutable(publication, MetadataV2ServiceProtocols.ImageServer))
+            .Where(publication => TenantScopeHelpers.IsPublicationVisible(
+                context, publication, snapshot.ResolveResource(publication), service))
+            .Select(publication => new ImageServerPublicationLayer(
+                publication,
+                snapshot.ResolveStorageLayerId(publication),
+                snapshot.ResolveResource(publication)))
+            .Where(static candidate =>
+                candidate.StorageLayerId.HasValue
+                && candidate.Resource is { Type: MetadataV2ObjectType.RasterDataset })
+            .OrderByDescending(static candidate => candidate.Publication.IsPrimary)
+            .ThenBy(static candidate => candidate.Publication.LayerIndex ?? int.MaxValue)
+            .ThenBy(static candidate => candidate.Publication.Metadata.Id, StringComparer.Ordinal)
+            .ToArray();
+
+    // Selects one consistent image layer per service and caller across all ImageServer operations.
+    // A layer accessible for another ImageServer operation locks the service to that layer rather
+    // than silently falling through to a secondary layer when the requested operation is denied.
+    private static async Task<LayerSelectionOutcome> SelectConsistentLayerAsync(
+        LayerSelectionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var tenantId = TenantScopeHelpers.ResolveRequestTenantId(request.Context);
+        AccessDecision? firstDeniedDecision = null;
+        foreach (var candidate in request.Candidates)
+        {
+            var decision = await EvaluateOperationDecisionAsync(
+                request.Context, (tenantId, request.Service, candidate.Resource!, request.Operation), cancellationToken)
+                .ConfigureAwait(false);
+            if (decision.IsAllowed)
+            {
+                ResponseAccessVerdict.ObserveGrant(request.Context, decision);
+                return new LayerSelectionOutcome(candidate, null);
+            }
+
+            if (await IsAccessibleForOtherImageOperationAsync(
+                request.Context, (tenantId, request.Service, candidate.Resource!, request.Operation), cancellationToken)
+                .ConfigureAwait(false))
+            {
+                return new LayerSelectionOutcome(default, AccessPolicyHelpers.CreateAccessDeniedResult(request.Context, decision));
+            }
+
+            firstDeniedDecision ??= decision;
+        }
+
+        return firstDeniedDecision is { } denied
+            ? new LayerSelectionOutcome(default, AccessPolicyHelpers.CreateAccessDeniedResult(request.Context, denied))
+            : new LayerSelectionOutcome(default, StandardErrorHelpers.CreateNotFound(request.Context, "Image service has no raster layers."));
+    }
+
+    private static async Task<bool> IsAccessibleForOtherImageOperationAsync(
+        HttpContext context,
+        (string? TenantId, MetadataV2Service Service, MetadataV2Object Dataset, AuthorizationOperation ExcludedOperation) check,
+        CancellationToken cancellationToken)
+    {
+        foreach (var candidateOperation in ImageServerReadOperations)
+        {
+            if (candidateOperation == check.ExcludedOperation)
+            {
+                continue;
+            }
+
+            var otherDecision = await EvaluateOperationDecisionAsync(
+                context, (check.TenantId, check.Service, check.Dataset, candidateOperation), cancellationToken)
+                .ConfigureAwait(false);
+            if (otherDecision.IsAllowed)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Task<AccessDecision> EvaluateOperationDecisionAsync(
+        HttpContext context,
+        (string? TenantId, MetadataV2Service Service, MetadataV2Object Dataset, AuthorizationOperation Operation) check,
+        CancellationToken cancellationToken)
+        => AccessPolicyHelpers.EvaluateResourceAccessCoreAsync(
+            context.RequestServices,
+            context.User,
+            check.TenantId,
+            applyTenantScope: true,
+            check.Dataset,
+            check.Service,
+            check.Operation,
+            cancellationToken,
+            requestCache: context.Items);
+
+    private async Task<bool> HasPrimaryRasterOrScannedCogAsync(
+        HttpContext context,
+        (MetadataV2GraphSnapshot Snapshot, ImageServerPublicationLayer Layer) target,
+        CancellationToken cancellationToken)
+    {
+        var raster = await rasterStore.GetPrimaryRasterInfoAsync(
+            target.Layer.StorageLayerId!.Value,
+            cancellationToken).ConfigureAwait(false);
+        return raster is not null
+            || await HasScannedCogsAsync(context, new(target.Snapshot, target.Layer.Publication, []), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static ImageServerLayerResolution CreateNoRasterLayersResolution(HttpContext context)
+        => new(0, null, null, StandardErrorHelpers.CreateNotFound(context, "Image service has no raster layers."));
 
     public async Task<ImageServerLayerResolution> ValidateLayerAsync(
         int layerId,
@@ -276,6 +355,18 @@ internal sealed class MetadataV2ImageServerLayerResolver(
     // A layer whose imagery is only registered cloud COGs serves its raster operations from the COGs.
     private static async Task<bool> HasScannedCogsAsync(HttpContext context, ImageServerCogLayer layer, CancellationToken cancellationToken)
         => (await ImageServerCogRasters.ListScannedAsync(context, layer, cancellationToken).ConfigureAwait(false)).Length > 0;
+
+    private sealed class LayerSelectionRequest
+    {
+        public required HttpContext Context { get; init; }
+        public required MetadataV2Service Service { get; init; }
+        public required ImageServerPublicationLayer[] Candidates { get; init; }
+        public required AuthorizationOperation Operation { get; init; }
+    }
+
+    private readonly record struct LayerSelectionOutcome(
+        ImageServerPublicationLayer Layer,
+        IResult? ErrorResult);
 
     private readonly record struct ImageServerPublicationLayer(
         MetadataV2Layer Publication,
