@@ -149,7 +149,7 @@ internal sealed class PublicPublicationDestination : IPublicPublicationDestinati
         {
             var files = await _storage.ListFilesAsync(prefix, maxResults: 1000, includeMetadata: false, cancellationToken).ConfigureAwait(false);
             var keys = files
-                .Select(file => !string.IsNullOrWhiteSpace(file.StoragePath) ? file.StoragePath : file.FileId)
+                .Select(file => !string.IsNullOrWhiteSpace(file.FileId) ? file.FileId : file.StoragePath)
                 .Where(key => !string.IsNullOrWhiteSpace(key) && key.StartsWith(prefix, StringComparison.Ordinal))
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
