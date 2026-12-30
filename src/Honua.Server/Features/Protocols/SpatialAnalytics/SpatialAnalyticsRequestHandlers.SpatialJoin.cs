@@ -15,6 +15,7 @@ using Honua.Core.Features.SpatialAnalytics.Domain;
 using Honua.Protocols.GeoServices;
 using Honua.Infrastructure.Analytics;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Validation;
 using Honua.Server.Features.Protocols.SpatialAnalytics.Models;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Logging;
