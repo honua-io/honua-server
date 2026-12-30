@@ -161,7 +161,7 @@ internal static class PostgreSqlSqlQueryIntrospectionService
         var geometry = $"{IntrospectionAlias}.{SqlIdentifier.QuoteIdentifier(input.GeometryColumnName)}";
         var sql = new StringBuilder($"SELECT min(srid), max(srid) FROM (SELECT ST_SRID({geometry}::geometry)::int AS srid FROM (");
         var parameterValues = AppendCompiledSubquery(sql, input.Compiled, input.Resolved);
-        sql.Append($") AS {IntrospectionAlias} LIMIT {SridSampleRows}) AS sampled");
+        sql.Append(CultureInfo.InvariantCulture, $") AS {IntrospectionAlias} LIMIT {SridSampleRows}) AS sampled");
         var commandText = sql.ToString();
         PostgresSqlSafety.ValidateReadOnlySingleStatement(commandText);
 
