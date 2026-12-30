@@ -51,7 +51,7 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
 
         var report = await service.PrevalidateAsync(new MetadataCompatibilityPrevalidationRequest
         {
-            ReleasePackage = BuildPackage(),
+            ReleasePackage = BuildPackage() with { TargetEnvironments = ["staging", "prod"] },
             TargetEnvironment = "prod",
         });
 
@@ -74,6 +74,124 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
 
         var exception = await Assert.ThrowsAsync<ArgumentException>(act);
         exception.Message.Should().Contain("Exactly one of ReleasePackageId or ReleasePackage is required.");
+    }
+
+    [UnitTest]
+    public async Task PrevalidateAsync_WithInvalidInlineReleasePackage_ThrowsDescriptiveArgumentException()
+    {
+        var service = CreateService(
+            new InMemoryMetadataReleasePackageStore(),
+            BuildGraph("dev", 41, includeField: true),
+            BuildGraph("staging", 7, includeField: true));
+
+        foreach (var (package, expectedSnippet) in BuildInvalidInlinePackages())
+        {
+            var act = () => service.PrevalidateAsync(new MetadataCompatibilityPrevalidationRequest
+            {
+                ReleasePackage = package,
+                TargetEnvironment = "staging",
+            });
+
+            var exception = await Assert.ThrowsAsync<ArgumentException>(act);
+            exception.Should().NotBeOfType<ArgumentNullException>();
+            exception.Message.Should().Contain(expectedSnippet);
+            exception.Message.Should().NotContain("affectedSemanticId");
+            exception.Message.Should().NotContain("Parameter 'key'");
+        }
+    }
+
+    private static (MetadataReleasePackage Package, string ExpectedSnippet)[] BuildInvalidInlinePackages()
+        =>
+        [
+            (BuildPackage() with { Metadata = null! }, "ReleasePackage.Metadata"),
+            (BuildPackage() with { Metadata = new MetadataV2ObjectMetadata { Id = "pkg.parcels", Name = "   " } }, "ReleasePackage.Metadata.Name"),
+            (BuildPackage() with { SourceEnvironment = null! }, "ReleasePackage.SourceEnvironment"),
+            (BuildPackage() with { Entries = [null!] }, "ReleasePackage.Entries"),
+            (BuildPackage() with { Entries = [EntryWithNullSemanticId()] }, "semanticId"),
+            (BuildPackage() with { Entries = [EntryWithNullSourceFieldParent()] }, "parentResourceId"),
+        ];
+
+    private static MetadataReleaseEntry EntryWithNullSemanticId() => new()
+    {
+        SemanticId = null!,
+        ArtifactKind = MetadataSemanticArtifactKind.Resource,
+        DesiredMetadataRevision = 41,
+    };
+
+    private static MetadataReleaseEntry EntryWithNullSourceFieldParent() => new()
+    {
+        SemanticId = "field.parcels.apn",
+        ArtifactKind = MetadataSemanticArtifactKind.Field,
+        DesiredMetadataRevision = 41,
+        SourceField = new MetadataBoundFieldSummary
+        {
+            SemanticId = "field.parcels.apn",
+            ParentResourceId = null!,
+            FieldName = "apn",
+        },
+    };
+
+    [UnitTest]
+    public async Task PrevalidateAsync_WithTargetEnvironmentNotInPackageTargets_ReturnsBlockedReport()
+    {
+        var service = CreateService(
+            new InMemoryMetadataReleasePackageStore(),
+            BuildGraph("dev", 41, includeField: true),
+            BuildGraph("production", 12, includeField: true));
+
+        var report = await service.PrevalidateAsync(new MetadataCompatibilityPrevalidationRequest
+        {
+            ReleasePackage = BuildPackage(),
+            TargetEnvironment = "production",
+        });
+
+        report.Status.Should().Be(MetadataCompatibilityStatus.Blocked);
+        report.CanPromote.Should().BeFalse();
+        report.Findings.Should().ContainSingle(finding =>
+            finding.Code == MetadataCompatibilityCode.TargetEnvironmentNotAllowed
+            && finding.Severity == MetadataCompatibilityFindingSeverity.Error
+            && finding.Message.Contains("production", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [UnitTest]
+    public async Task PrevalidateAsync_WithPersistedPackageAndDisallowedTarget_ReturnsBlockedReport()
+    {
+        var store = new InMemoryMetadataReleasePackageStore();
+        var package = BuildPackage();
+        await store.CreateAsync(package);
+        var service = CreateService(
+            store,
+            BuildGraph("dev", 41, includeField: true),
+            BuildGraph("production", 12, includeField: true));
+
+        var report = await service.PrevalidateAsync(new MetadataCompatibilityPrevalidationRequest
+        {
+            ReleasePackageId = package.PackageId,
+            TargetEnvironment = "production",
+        });
+
+        report.Status.Should().Be(MetadataCompatibilityStatus.Blocked);
+        report.CanPromote.Should().BeFalse();
+        report.Findings.Should().ContainSingle(finding =>
+            finding.Code == MetadataCompatibilityCode.TargetEnvironmentNotAllowed);
+    }
+
+    [UnitTest]
+    public async Task PrevalidateAsync_WithDifferentCasingOfDeclaredTargetEnvironment_AllowsPromotion()
+    {
+        var service = CreateService(
+            new InMemoryMetadataReleasePackageStore(),
+            BuildGraph("dev", 41, includeField: true),
+            BuildGraph("staging", 7, includeField: true));
+
+        var report = await service.PrevalidateAsync(new MetadataCompatibilityPrevalidationRequest
+        {
+            ReleasePackage = BuildPackage(),
+            TargetEnvironment = "STAGING",
+        });
+
+        report.Status.Should().Be(MetadataCompatibilityStatus.Ready);
+        report.CanPromote.Should().BeTrue();
     }
 
     private static MetadataCompatibilityPrevalidationService CreateService(
