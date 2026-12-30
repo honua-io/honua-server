@@ -268,11 +268,12 @@ public class CfTimeAxisIndexerTests
             out var end);
 
         decoded.Should().BeTrue();
+        var queryEnd = start.AddMinutes(sampleCount * 10);
         for (var i = 0; i < sampleCount; i++)
         {
             var sampleTime = start.AddMinutes(i * 10);
             var ok = CfTimeAxisIndexer.TryResolveTimeIndexRange(
-                start, end, sampleCount, sampleTime, end, out var low, out var high, out var error);
+                start, end, sampleCount, sampleTime, queryEnd, out var low, out var high, out var error);
 
             ok.Should().BeTrue($"sample {i} at {sampleTime:O} should intersect: {error}");
             low.Should().Be(i, $"closed interval starting at exact sample {i} must not skip it");
@@ -294,11 +295,12 @@ public class CfTimeAxisIndexerTests
             out var end);
 
         decoded.Should().BeTrue();
+        var queryEnd = start.AddMinutes(sampleCount);
         for (var i = 0; i < sampleCount; i++)
         {
             var sampleTime = start.AddMinutes(i);
             var ok = CfTimeAxisIndexer.TryResolveTimeIndexRange(
-                start, end, sampleCount, sampleTime, end, out var low, out var high, out var error);
+                start, end, sampleCount, sampleTime, queryEnd, out var low, out var high, out var error);
 
             ok.Should().BeTrue($"sample {i} at {sampleTime:O} should intersect: {error}");
             low.Should().Be(i, $"closed interval starting at exact sample {i} must not skip it");
