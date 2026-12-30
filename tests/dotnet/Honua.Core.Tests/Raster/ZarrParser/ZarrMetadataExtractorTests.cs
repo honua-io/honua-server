@@ -442,6 +442,70 @@ public class ZarrMetadataExtractorTests
         requestedKeys.Should().NotContain(k => k.Contains("/temp/zarr.json", StringComparison.Ordinal));
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("\"t_step_seconds\":1e400")]
+    [InlineData("\"t_step\":1e400")]
+    public async Task ReadMetadataAsync_InfiniteTimeStep_YieldsNoTemporalExtent(string step)
+    {
+        var objects = ZarrFixtureBuilder.BuildGroupedWithTime(
+            root: "stores/step", timeSteps: 5, rows: 8, cols: 8, includeTemporalAttrs: true);
+
+        var metadata = await ReadWithAttributeAsync(objects, "stores/step", ("\"t_step_seconds\":86400", step));
+
+        metadata.TemporalDimension.Should().Be("time");
+        metadata.Temporal.Should().BeNull();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("\"end\":1000", "\"end\":1e400")]
+    [InlineData("\"start\":0", "\"start\":-1e400")]
+    public async Task ReadMetadataAsync_InfiniteAxisBound_DropsTheAxis(string written, string damaged)
+    {
+        var objects = ZarrFixtureBuilder.BuildGroupedWithVerticalAxis(
+            root: "stores/axis", levels: 4, rows: 4, cols: 4, explicitCoordinates: false);
+
+        var metadata = await ReadWithAttributeAsync(objects, "stores/axis", (written, damaged));
+
+        metadata.Axes.Should().BeEmpty();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadMetadataAsync_InfiniteAxisCoordinate_DropsTheAxis()
+    {
+        var objects = ZarrFixtureBuilder.BuildGroupedWithVerticalAxis(
+            root: "stores/axis", levels: 4, rows: 4, cols: 4, explicitCoordinates: true);
+
+        var metadata = await ReadWithAttributeAsync(objects, "stores/axis", ("[0,10,100,1000]", "[0,10,100,1e400]"));
+
+        metadata.Axes.Should().BeEmpty();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadMetadataAsync_InfiniteExtent_ThrowsInvalidData()
+    {
+        var objects = ZarrFixtureBuilder.BuildGroupedWithTime(
+            root: "stores/extent", timeSteps: 5, rows: 8, cols: 8, includeTemporalAttrs: true);
+
+        var act = () => ReadWithAttributeAsync(objects, "stores/extent", ("[-180,-90,180,90]", "[-180,-90,1e400,90]"));
+
+        await act.Should().ThrowAsync<System.IO.InvalidDataException>().WithMessage("*extent*finite*");
+    }
+
+    private static Task<ZarrStoreMetadata> ReadWithAttributeAsync(
+        Dictionary<string, byte[]> objects,
+        string root,
+        (string Written, string Replacement) attribute)
+    {
+        var attributes = System.Text.Encoding.UTF8.GetString(objects[root + "/.zattrs"]);
+        attributes.Should().Contain(attribute.Written);
+        objects[root + "/.zattrs"] = System.Text.Encoding.UTF8.GetBytes(attributes.Replace(attribute.Written, attribute.Replacement));
+        return new ZarrMetadataExtractor().ReadMetadataAsync(new InMemoryZarrRangeReader(objects), "bucket", root);
+    }
+
     private static ICloudRangeReader CreateTrackingRangeReader(InMemoryZarrRangeReader inner, List<string> requestedKeys)
     {
         var reader = Substitute.For<ICloudRangeReader>();

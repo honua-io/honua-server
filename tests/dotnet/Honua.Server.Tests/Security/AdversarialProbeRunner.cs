@@ -1,7 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Core.Queries.Filters.OData;
@@ -11,7 +11,7 @@ namespace Honua.Server.Tests.Security;
 internal static class AdversarialProbeRunner
 {
     internal const int FuzzIterations = 250;
-    private static readonly TimeSpan MaxSingleCallDuration = TimeSpan.FromMilliseconds(500);
+    internal static readonly TimeSpan MaxSingleCallCpuTime = TimeSpan.FromMilliseconds(500);
 
     internal readonly record struct ProbeCase
     {
@@ -40,7 +40,6 @@ internal static class AdversarialProbeRunner
 
     internal static void RunProbe(ProbeCase probe, List<string> findings)
     {
-        var sw = Stopwatch.StartNew();
         var threw = false;
         try
         {
@@ -56,22 +55,21 @@ internal static class AdversarialProbeRunner
         }
         finally
         {
-            sw.Stop();
             if (probe.RequireThrow && !threw)
             {
                 findings.Add($"[{probe.Label}] ACCEPTED invalid input without throwing | input={Clip(probe.Input)}");
             }
+        }
 
-            if (sw.Elapsed > MaxSingleCallDuration)
-            {
-                findings.Add($"[{probe.Label}] Slow ({sw.ElapsedMilliseconds}ms) | input={Clip(probe.Input)}");
-            }
+        var cpuTime = MeasureCpuTime(probe.Act);
+        if (cpuTime > MaxSingleCallCpuTime)
+        {
+            findings.Add($"[{probe.Label}] Slow ({cpuTime.TotalMilliseconds:F0}ms of CPU) | input={Clip(probe.Input)}");
         }
     }
 
     internal static async Task RunAsyncProbe(AsyncProbeCase probe, List<string> findings)
     {
-        var sw = Stopwatch.StartNew();
         var threw = false;
         try
         {
@@ -87,18 +85,64 @@ internal static class AdversarialProbeRunner
         }
         finally
         {
-            sw.Stop();
             if (probe.RequireThrow && !threw)
             {
                 findings.Add($"[{probe.Label}] ACCEPTED invalid input without throwing | input={Clip(probe.Input)}");
             }
+        }
 
-            if (sw.Elapsed > MaxSingleCallDuration)
-            {
-                findings.Add($"[{probe.Label}] Slow ({sw.ElapsedMilliseconds}ms) | input={Clip(probe.Input)}");
-            }
+        var work = Task.CompletedTask;
+        var cpuTime = MeasureCpuTime(() => work = probe.Act());
+        if (!work.IsCompleted)
+        {
+            findings.Add($"[{probe.Label}] left the calling thread, so its CPU time is unknown | input={Clip(probe.Input)}");
+        }
+
+        await work.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (cpuTime > MaxSingleCallCpuTime)
+        {
+            findings.Add($"[{probe.Label}] Slow ({cpuTime.TotalMilliseconds:F0}ms of CPU) | input={Clip(probe.Input)}");
         }
     }
+
+    // CPU time of this thread, on a call that is already compiled: waiting for a busy machine and
+    // first-call compilation do not count, a parse whose cost explodes does.
+    private static TimeSpan MeasureCpuTime(Action act)
+    {
+        var start = ThreadCpuTime();
+        try
+        {
+            act();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // The caller judged the outcome of the same input on its first call.
+        }
+
+        return ThreadCpuTime() - start;
+    }
+
+    internal static TimeSpan ThreadCpuTime()
+    {
+        const int linuxThreadCpuClock = 3;
+        const int macOSThreadCpuClock = 16;
+        if (ClockGetTime(OperatingSystem.IsMacOS() ? macOSThreadCpuClock : linuxThreadCpuClock, out var time) != 0)
+        {
+            throw new InvalidOperationException("The thread CPU clock is unavailable.");
+        }
+
+        return TimeSpan.FromSeconds(time.Seconds) + TimeSpan.FromMicroseconds(time.Nanoseconds / 1000);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ClockTime
+    {
+        public long Seconds;
+        public long Nanoseconds;
+    }
+
+    [DllImport("libc", EntryPoint = "clock_gettime")]
+    private static extern int ClockGetTime(int clock, out ClockTime time);
 
     internal static void CheckRejectsNonFinite(NonFiniteCase probe, List<string> findings)
     {

@@ -128,6 +128,162 @@ public sealed class SceneAndTileGrpcHardeningTests
         }
     }
 
+    [UnitTest]
+    public async Task StreamTiles_WithNestedTilesetAndContentsArray_StreamsEveryTile()
+    {
+        var tempRoot = CreateTempDirectory("honua-grpc-nested-");
+        try
+        {
+            var (rootBytes, nestedBytes, leafBytes) = await WriteNestedTilesetFixtureAsync(tempRoot);
+            var service = CreateTileService("scene-nested", tempRoot);
+            var writer = new RecordingStreamWriter();
+
+            await service.StreamTiles(new Proto.StreamTilesRequest { SceneId = "scene-nested" }, writer, CreateCallContext(CancellationToken.None));
+
+            writer.Messages.Select(m => (m.Node.NodeId, m.ContentType, m.Content.ToByteArray())).Should().BeEquivalentTo(
+                [("0-c0", Proto.TileContentType.Glb, rootBytes), ("0-c1", Proto.TileContentType.B3Dm, nestedBytes), ("0-c1-0", Proto.TileContentType.Glb, leafBytes)],
+                options => options.WithStrictOrdering());
+
+            var single = await service.GetTile(new Proto.GetTileRequest { SceneId = "scene-nested", NodeId = "0-c1-0" }, CreateCallContext(CancellationToken.None));
+            single.Tile.Content.ToByteArray().Should().Equal(leafBytes);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [UnitTest]
+    public async Task StreamTiles_WithMissingNestedTileset_ThrowsNotFound()
+    {
+        var tempRoot = CreateTempDirectory("honua-grpc-nested-missing-");
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Join(tempRoot, "tileset.json"),
+                """{"asset":{"version":"1.1"},"geometricError":100,"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":10,"content":{"uri":"sub/missing.json"}}}""");
+            var service = CreateTileService("scene-nested-missing", tempRoot);
+
+            var act = () => service.StreamTiles(new Proto.StreamTilesRequest { SceneId = "scene-nested-missing" }, new RecordingStreamWriter(), CreateCallContext(CancellationToken.None));
+
+            var ex = await act.Should().ThrowAsync<RpcException>();
+            ex.Which.StatusCode.Should().Be(StatusCode.NotFound);
+            ex.Which.Status.Detail.Should().Contain("sub/missing.json");
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [UnitTest]
+    public async Task StreamTiles_WithCyclicNestedTileset_ThrowsInvalidArgument()
+    {
+        var tempRoot = CreateTempDirectory("honua-grpc-nested-cycle-");
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Join(tempRoot, "tileset.json"),
+                """{"asset":{"version":"1.1"},"geometricError":100,"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":10,"content":{"uri":"a.json"}}}""");
+            await File.WriteAllTextAsync(
+                Path.Join(tempRoot, "a.json"),
+                """{"asset":{"version":"1.1"},"geometricError":10,"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":5,"content":{"uri":"tileset.json"}}}""");
+            var service = CreateTileService("scene-nested-cycle", tempRoot);
+
+            var act = () => service.StreamTiles(new Proto.StreamTilesRequest { SceneId = "scene-nested-cycle" }, new RecordingStreamWriter(), CreateCallContext(CancellationToken.None));
+
+            var ex = await act.Should().ThrowAsync<RpcException>();
+            ex.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+            ex.Which.Status.Detail.Should().Contain("Cyclic nested tileset");
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [UnitTest]
+    public async Task StreamTiles_WhenNestedTilesetChangesOnDisk_InvalidatesCatalogCache()
+    {
+        var tempRoot = CreateTempDirectory("honua-grpc-nested-cache-");
+        try
+        {
+            var (nestedPath, firstBytes, secondBytes) = await WriteNestedCacheFixtureAsync(tempRoot);
+            var service = CreateTileService("scene-nested-cache", tempRoot);
+
+            (await StreamAllTilesAsync(service, "scene-nested-cache"))
+                .Should().ContainSingle().Which.Content.ToByteArray().Should().Equal(firstBytes);
+
+            var originalUtc = File.GetLastWriteTimeUtc(nestedPath);
+            await File.WriteAllTextAsync(nestedPath, SingleTileTilesetJson("second.glb"));
+            File.SetLastWriteTimeUtc(nestedPath, originalUtc.AddSeconds(2));
+
+            (await StreamAllTilesAsync(service, "scene-nested-cache"))
+                .Should().ContainSingle().Which.Content.ToByteArray().Should().Equal(secondBytes);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    private static string CreateTempDirectory(string prefix)
+    {
+        var path = Path.Join(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    private static HonuaTileGrpcService CreateTileService(string sceneId, string assetRoot)
+    {
+        var dataset = CreatePublicDataset(sceneId, sceneId, assetRoot) with { TilesetFileName = "tileset.json" };
+        return new HonuaTileGrpcService(
+            new DictionarySceneRegistry(new Dictionary<string, SceneDataset>(StringComparer.Ordinal) { [sceneId] = dataset }),
+            NullLogger<HonuaTileGrpcService>.Instance);
+    }
+
+    private static async Task<List<Proto.Tile>> StreamAllTilesAsync(HonuaTileGrpcService service, string sceneId)
+    {
+        var writer = new RecordingStreamWriter();
+        await service.StreamTiles(new Proto.StreamTilesRequest { SceneId = sceneId }, writer, CreateCallContext(CancellationToken.None));
+        return writer.Messages;
+    }
+
+    private static string SingleTileTilesetJson(string uri)
+        => """{"asset":{"version":"1.1"},"geometricError":10,"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":5,"content":{"uri":"__URI__"}}}"""
+            .Replace("__URI__", uri, StringComparison.Ordinal);
+
+    private static async Task<(byte[] Root, byte[] Nested, byte[] Leaf)> WriteNestedTilesetFixtureAsync(string tempRoot)
+    {
+        Directory.CreateDirectory(Path.Join(tempRoot, "sub"));
+        byte[] rootBytes = [0x67, 0x6C, 0x54, 0x46, 0x01];
+        byte[] nestedBytes = [0x62, 0x33, 0x64, 0x6D, 0x02];
+        byte[] leafBytes = [0x67, 0x6C, 0x54, 0x46, 0x03];
+        await File.WriteAllBytesAsync(Path.Join(tempRoot, "root.glb"), rootBytes);
+        await File.WriteAllBytesAsync(Path.Join(tempRoot, "sub", "mesh.b3dm"), nestedBytes);
+        await File.WriteAllBytesAsync(Path.Join(tempRoot, "sub", "leaf.glb"), leafBytes);
+        await File.WriteAllTextAsync(
+            Path.Join(tempRoot, "tileset.json"),
+            """{"asset":{"version":"1.1"},"geometricError":100,"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":10,"contents":[{"uri":"root.glb"},{"uri":"sub/child.json"}]}}""");
+        await File.WriteAllTextAsync(
+            Path.Join(tempRoot, "sub", "child.json"),
+            """{"asset":{"version":"1.1"},"geometricError":10,"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":5,"content":{"uri":"mesh.b3dm"},"children":[{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":1,"content":{"uri":"leaf.glb"}}]}}""");
+        return (rootBytes, nestedBytes, leafBytes);
+    }
+
+    private static async Task<(string NestedPath, byte[] First, byte[] Second)> WriteNestedCacheFixtureAsync(string tempRoot)
+    {
+        Directory.CreateDirectory(Path.Join(tempRoot, "sub"));
+        byte[] firstBytes = [0x01, 0x02];
+        byte[] secondBytes = [0x03, 0x04];
+        var nestedPath = Path.Join(tempRoot, "sub", "child.json");
+        await File.WriteAllBytesAsync(Path.Join(tempRoot, "sub", "first.glb"), firstBytes);
+        await File.WriteAllBytesAsync(Path.Join(tempRoot, "sub", "second.glb"), secondBytes);
+        await File.WriteAllTextAsync(Path.Join(tempRoot, "tileset.json"), SingleTileTilesetJson("sub/child.json"));
+        await File.WriteAllTextAsync(nestedPath, SingleTileTilesetJson("first.glb"));
+        return (nestedPath, firstBytes, secondBytes);
+    }
+
     private sealed class SampleTilesetHydrator : ISceneAssetHydrator
     {
         public bool Hydrated { get; private set; }
@@ -179,12 +335,14 @@ public sealed class SceneAndTileGrpcHardeningTests
     private sealed class RecordingStreamWriter : IServerStreamWriter<Proto.Tile>
     {
         public int WrittenCount { get; private set; }
+        public List<Proto.Tile> Messages { get; } = [];
         public List<CancellationToken> ObservedTokens { get; } = [];
         public WriteOptions? WriteOptions { get; set; }
 
         public Task WriteAsync(Proto.Tile message)
         {
             WrittenCount++;
+            Messages.Add(message);
             ObservedTokens.Add(CancellationToken.None);
             return Task.CompletedTask;
         }
@@ -192,6 +350,7 @@ public sealed class SceneAndTileGrpcHardeningTests
         public Task WriteAsync(Proto.Tile message, CancellationToken cancellationToken)
         {
             WrittenCount++;
+            Messages.Add(message);
             ObservedTokens.Add(cancellationToken);
             return Task.CompletedTask;
         }
