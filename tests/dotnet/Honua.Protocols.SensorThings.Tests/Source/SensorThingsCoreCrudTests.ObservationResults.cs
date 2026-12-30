@@ -27,7 +27,7 @@ public sealed partial class SensorThingsCoreCrudTests
         var stream = await CreateAsync("Datastreams", streamBody);
 
         using var admin = _fixture.CreateAdminClient();
-        var createPayload = $$"""{"result":1e400,"Datastream":{"@iot.id":{{Id(stream)}}},"FeatureOfInterest":{"@iot.id":{{feature}}}}""";
+        var createPayload = $"{{\"result\":1e400,\"Datastream\":{{\"@iot.id\":{Id(stream)}}},\"FeatureOfInterest\":{{\"@iot.id\":{feature}}}}}";
         using var createResponse = await admin.PostAsync(
             "/sta/v1.1/Observations",
             new StringContent(createPayload, Encoding.UTF8, "application/json"));
