@@ -206,6 +206,74 @@ public sealed partial class PostgresRasterMapRendererTests
         }
     }
 
+    [IntegrationTest]
+    public async Task RenderCollectionMapAsync_SixteenBitPartlyWithoutStatistics_PreservesDistinctPixels()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterMapRendererTests));
+        try
+        {
+            await SeedRasterWithStatisticsAsync(
+                schemaName,
+                ("u16-with-stats",
+                "ST_AddBand(ST_MakeEmptyRaster(1, 1, 0, 1, 1, -1, 0, 0, 4326), '16BUI'::text, 150, NULL)"),
+                [(1, 0, 200)]);
+            await fixture.ExecuteAsync($"""
+                SELECT insert_raster_data({LayerId.ToString(CultureInfo.InvariantCulture)}, 'u16-older-no-stats',
+                    ST_SetValues(
+                        ST_AddBand(ST_MakeEmptyRaster(2, 1, 1, 1, 1, -1, 0, 0, 4326), '16BUI'::text, 0, NULL),
+                        1, 1, 1, ARRAY[ARRAY[1000.0, 3000.0]]::double precision[][]));
+                """, schemaName);
+
+            var map = await CreateRenderer(schemaName).RenderCollectionMapAsync(LayerId, new MapRenderRequest
+            {
+                BoundingBox = [0d, 0d, 3d, 1d],
+                BoundingBoxCrs = 4326,
+                Crs = 4326,
+                Width = 3,
+                Height = 1,
+                Format = RasterFormat.PNG
+            });
+
+            var (encodedType, _, values) = await InspectEncodedRasterAsync(schemaName, map.Data, [(1, 1, 1), (1, 2, 1), (1, 3, 1)]);
+            encodedType.Should().Be("16BUI");
+            values.Should().Equal(150d, 1000d, 3000d);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTheory]
+    [InlineData("16BSI")]
+    [InlineData("32BF")]
+    public async Task RenderCollectionMapAsync_SignedOrFloatNoDataWithoutStatistics_EncodesTransparentAlpha(string pixelType)
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterMapRendererTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            await fixture.ExecuteAsync($"""
+                SELECT insert_raster_data({LayerId.ToString(CultureInfo.InvariantCulture)}, 'signed-no-stats',
+                    ST_SetValues(
+                        ST_AddBand(ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326), '{pixelType}'::text, 0, -9999),
+                        1, 1, 1, ARRAY[ARRAY[0.0, -9999.0], ARRAY[128.0, 255.0]]::double precision[][]));
+                """, schemaName);
+
+            var map = await CreateRenderer(schemaName).RenderCollectionMapAsync(LayerId, TwoByTwoPngRequest());
+
+            var (encodedType, numBands, values) = await InspectEncodedRasterAsync(
+                schemaName, map.Data, [(1, 1, 1), (2, 1, 1), (2, 2, 1)]);
+            encodedType.Should().Be("8BUI");
+            numBands.Should().Be(2);
+            values.Should().Equal(0d, 255d, 0d);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private static MapRenderRequest SinglePixelRequest(RasterFormat format) => new()
     {
         BoundingBox = [0d, 0d, 1d, 1d],

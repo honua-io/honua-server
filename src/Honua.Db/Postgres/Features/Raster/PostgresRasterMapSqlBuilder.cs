@@ -28,12 +28,6 @@ internal static class PostgresRasterMapSqlBuilder
     internal static MapRenderSql BuildRenderSql(
         MapRenderTables tables,
         int[] layerIds,
-        (MapRenderRequest Request, IReadOnlyList<StretchBounds>? StretchBounds) render)
-        => BuildRenderSql(tables, layerIds, (render.Request, render.StretchBounds is { Count: > 0 } ? MapDisplayStretch.Stretched(render.StretchBounds) : MapDisplayStretch.Unknown));
-
-    internal static MapRenderSql BuildRenderSql(
-        MapRenderTables tables,
-        int[] layerIds,
         (MapRenderRequest Request, MapDisplayStretch DisplayStretch) render)
     {
         var (request, displayStretch) = render;
@@ -114,16 +108,23 @@ internal static class PostgresRasterMapSqlBuilder
         var format = formatName == "PNG" ? RasterFormat.PNG : RasterFormat.JPEG;
         var alpha = format == RasterFormat.PNG ? RecordedAlphaSql.For("filtered", "TRUE").FourthBand : RecordedAlphaSql.None.FourthBand;
         var selected = PostgresRasterStore.SelectDisplayBands("rast", alpha);
-        return displayStretch.Bounds is { Count: > 0 } stretchBounds
-            ? PostgresRasterStore.BuildStretchedDisplayExpression(selected, stretchBounds, format)
-            : displayStretch.Mode != MapDisplayStretchMode.ByteRange
-                ? selected
-                : $"(WITH map_display AS MATERIALIZED (SELECT {selected} AS rast) "
-                    + "SELECT CASE WHEN ST_NumBands(map_display.rast) IN (1, 2) "
-                    + $"THEN {PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", 1, format)} "
-                    + $"ELSE {PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", DefaultDisplayStretch.ColorBands, format)} "
-                    + "END FROM map_display)";
+        return displayStretch.Mode switch
+        {
+            MapDisplayStretchMode.Stretched => PostgresRasterStore.BuildStretchedDisplayExpression(selected, displayStretch.Bounds!, format),
+            MapDisplayStretchMode.ByteRange => FormatByBandCount(
+                selected, colorBands => PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", colorBands, format)),
+            _ when format == RasterFormat.PNG => FormatByBandCount(
+                selected, colorBands => PostgresRasterStore.BuildSignedNoDataDisplayExpression("map_display.rast", colorBands)),
+            _ => selected
+        };
     }
+
+    private static string FormatByBandCount(string raster, Func<int, string> formatColorBands)
+        => $"(WITH map_display AS MATERIALIZED (SELECT {raster} AS rast) "
+            + "SELECT CASE WHEN ST_NumBands(map_display.rast) IN (1, 2) "
+            + $"THEN {formatColorBands(1)} "
+            + $"ELSE {formatColorBands(DefaultDisplayStretch.ColorBands)} "
+            + "END FROM map_display)";
 
     // The window CTEs read the rows of `filtered`: each raster's header and the blocks it needs.
     private static (string SelectionPredicate, string RasterExpr) BuildClipAndProjectionExpressions(

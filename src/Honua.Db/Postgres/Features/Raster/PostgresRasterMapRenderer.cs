@@ -75,7 +75,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
     internal static MapRenderSql BuildRenderSql(
         MapRenderTables tables,
         int[] layerIds,
-        (MapRenderRequest Request, IReadOnlyList<StretchBounds>? StretchBounds) render)
+        (MapRenderRequest Request, MapDisplayStretch DisplayStretch) render)
         => PostgresRasterMapSqlBuilder.BuildRenderSql(tables, layerIds, render);
 
     private async Task<RasterResult> RenderMapAsync(int[] layerIds, MapRenderRequest request, CancellationToken cancellationToken)
@@ -178,7 +178,13 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
         };
 
     private string ReadDisplayStretchBoundsSql() => $"""
-        SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value)
+        SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value),
+               EXISTS (
+                   SELECT 1
+                   FROM {_tables.RasterData} uncovered
+                   WHERE uncovered.layer_id = ANY(@layerIds)
+                     AND NOT EXISTS (SELECT 1 FROM {_rasterStatisticsTable} own WHERE own.raster_data_id = uncovered.id)
+               ) AS has_raster_without_statistics
         FROM {_rasterStatisticsTable} rs
         INNER JOIN {_tables.RasterData} rd ON rd.id = rs.raster_data_id
         WHERE rd.layer_id = ANY(@layerIds)
@@ -198,9 +204,11 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
             AddParameter(command, "@layerIds", layerIds);
 
             var stats = new List<RasterStatistics>();
+            var hasRasterWithoutStatistics = false;
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
+                hasRasterWithoutStatistics = reader.GetBoolean(3);
                 if (!reader.IsDBNull(1) && !reader.IsDBNull(2))
                 {
                     stats.Add(new RasterStatistics { Band = reader.GetInt32(0), MinValue = reader.GetDouble(1), MaxValue = reader.GetDouble(2) });
@@ -214,7 +222,12 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
 
             var bounds = DefaultDisplayStretch.Resolve(
                 stats.Count > DefaultDisplayStretch.ColorBands ? stats[..DefaultDisplayStretch.ColorBands] : stats);
-            return bounds is { Count: > 0 } ? MapDisplayStretch.Stretched(bounds) : MapDisplayStretch.ByteRange;
+            if (bounds is { Count: > 0 })
+            {
+                return MapDisplayStretch.Stretched(bounds);
+            }
+
+            return hasRasterWithoutStatistics ? MapDisplayStretch.Unknown : MapDisplayStretch.ByteRange;
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
         {

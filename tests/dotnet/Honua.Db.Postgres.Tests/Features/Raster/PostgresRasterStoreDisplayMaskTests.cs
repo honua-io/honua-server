@@ -121,6 +121,33 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTheory]
+    [InlineData("16BSI")]
+    [InlineData("32BF")]
+    public async Task ExportImageAsync_TwoBandSignedOrFloatInsideByteRangeWithNoData_DrawsGrayWithAlpha(string pixelType)
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertGridRasterAsync(
+                schemaName,
+                $"two-band-signed-{pixelType}",
+                ($"ARRAY[ROW(1, '{pixelType}'::text, 0, -9999), ROW(2, '{pixelType}'::text, 50, -9999)]::addbandarg[]",
+                "ARRAY[ARRAY[40, -9999], ARRAY[128, 200]]::double precision[][]"));
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId, rasterId, new RasterQuery { OutputFormat = RasterFormat.PNG });
+
+            var bands = await ReadPngBandsAsync(schemaName, exported.Data, [(1, 1, 1), (2, 1, 1), (2, 2, 1)]);
+            bands.NumBands.Should().Be(2, "the second data band must not become a colour channel");
+            bands.Values.Should().Equal(40d, 255d, 0d);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     [IntegrationTest]
     public async Task BuildTileDisplayRasterExpression_Unstretched16BitRgb_EncodesEightBitRgbValues()
     {
