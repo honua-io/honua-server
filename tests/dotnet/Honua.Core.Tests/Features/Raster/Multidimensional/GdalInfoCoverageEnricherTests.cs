@@ -376,9 +376,9 @@ public sealed class GdalInfoCoverageEnricherTests
     }
 
     [UnitTest]
-    public void Enrich_UnclassifiedCfVerticalAttributes_MatchOnNetCdfAndBandPaths()
+    public void Enrich_UnclassifiedCfAxisZAttribute_MatchesOnNetCdfPath()
     {
-        const string netCdfCfAxisInfo =
+        const string info =
             """
             {
               "metadata": {
@@ -392,14 +392,20 @@ public sealed class GdalInfoCoverageEnricherTests
               }
             }
             """;
-        const string bandCfPositiveInfo =
+
+        var enriched = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), info);
+        enriched.Vertical.Should().NotBeNull();
+        enriched.Vertical!.DimensionName.Should().Be("model_k");
+        enriched.Vertical.StoredLevels.Should().Equal(10, 20, 30);
+    }
+
+    [UnitTest]
+    public void Enrich_UnclassifiedCfPositiveAttribute_MatchesOnBandPath()
+    {
+        const string info =
             """
             {
-              "metadata": {
-                "": {
-                  "ocean_k#positive": "down"
-                }
-              },
+              "metadata": { "": { "ocean_k#positive": "down" } },
               "bands": [
                 { "metadata": { "": { "DIM_ensemble_VALUE": "1", "DIM_ocean_k_VALUE": "5", "DIM_ocean_k_UNIT": "1" } } },
                 { "metadata": { "": { "DIM_ensemble_VALUE": "2", "DIM_ocean_k_VALUE": "15", "DIM_ocean_k_UNIT": "1" } } }
@@ -407,15 +413,10 @@ public sealed class GdalInfoCoverageEnricherTests
             }
             """;
 
-        var fromNetCdf = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), netCdfCfAxisInfo);
-        fromNetCdf.Vertical.Should().NotBeNull();
-        fromNetCdf.Vertical!.DimensionName.Should().Be("model_k");
-        fromNetCdf.Vertical.StoredLevels.Should().Equal(10, 20, 30);
-
-        var fromBands = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), bandCfPositiveInfo);
-        fromBands.Vertical.Should().NotBeNull();
-        fromBands.Vertical!.DimensionName.Should().Be("ocean_k");
-        fromBands.Vertical.StoredLevels.Should().Equal(5, 15);
+        var enriched = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), info);
+        enriched.Vertical.Should().NotBeNull();
+        enriched.Vertical!.DimensionName.Should().Be("ocean_k");
+        enriched.Vertical.StoredLevels.Should().Equal(5, 15);
     }
 
     [UnitTest]

@@ -221,11 +221,11 @@ public static partial class GdalInfoCoverageEnricher
             var priority = verticalMatcher.MatchPriority(dim, units, defaultDomain);
             if (priority > (bestVertical?.Priority ?? 0))
             {
-                bestVertical = new VerticalCandidate(priority, dim, values, units);
+                bestVertical = new VerticalCandidate(priority, VerticalExtent.FromStoredLevels([.. values], units ?? string.Empty, dim));
             }
         }
 
-        return (temporal, bestVertical?.ToExtent());
+        return (temporal, bestVertical?.Extent);
     }
 
     private static (TemporalExtent? Temporal, VerticalExtent? Vertical) ReadBandAxes(
@@ -268,11 +268,11 @@ public static partial class GdalInfoCoverageEnricher
             var priority = verticalMatcher.MatchPriority(axisName, samples.Unit, defaultDomain);
             if (priority > (bestVertical?.Priority ?? 0))
             {
-                bestVertical = new VerticalCandidate(priority, axisName, samples.Numeric, samples.Unit);
+                bestVertical = new VerticalCandidate(priority, VerticalExtent.FromStoredLevels([.. samples.Numeric], samples.Unit ?? string.Empty, axisName));
             }
         }
 
-        return (temporal, bestVertical?.ToExtent());
+        return (temporal, bestVertical?.Extent);
     }
 
     private static JsonElement? TryGetDefaultMetadataDomain(JsonElement root)
@@ -472,11 +472,7 @@ public static partial class GdalInfoCoverageEnricher
             || string.Equals(positive, "down", StringComparison.OrdinalIgnoreCase);
     }
 
-    private readonly record struct VerticalCandidate(int Priority, string Name, List<double> Values, string? Units)
-    {
-        public VerticalExtent ToExtent()
-            => VerticalExtent.FromStoredLevels([.. Values], Units ?? string.Empty, Name);
-    }
+    private readonly record struct VerticalCandidate(int Priority, VerticalExtent Extent);
 
     private sealed class VerticalAxisMatcher(
         HashSet<string> classifiedVertical,
