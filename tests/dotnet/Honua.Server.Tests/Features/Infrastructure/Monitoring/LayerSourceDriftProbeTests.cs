@@ -267,7 +267,7 @@ public sealed class LayerSourceDriftProbeTests
         async Task<TableInfo?> WaitUntilPassLimitAsync(CancellationToken cancellationToken)
         {
             var neverFinishes = Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-            _clock.ElapseTimersUpTo(LayerValidationSourceDriftProbe.PassTimeLimit);
+            _clock.ElapseTimersOf(LayerValidationSourceDriftProbe.PassTimeLimit);
             await neverFinishes;
             return SourceTable();
         }
@@ -407,9 +407,13 @@ public sealed class LayerSourceDriftProbeTests
             return timer;
         }
 
-        public void ElapseTimersUpTo(TimeSpan dueTime)
+        public void ElapseTimersUpTo(TimeSpan dueTime) => Elapse(timer => timer.DueTime <= dueTime);
+
+        public void ElapseTimersOf(TimeSpan dueTime) => Elapse(timer => timer.DueTime == dueTime);
+
+        private void Elapse(Func<ManualTimer, bool> isDue)
         {
-            foreach (var timer in _timers.Where(timer => timer.DueTime <= dueTime).ToArray())
+            foreach (var timer in _timers.Where(isDue).ToArray())
             {
                 timer.Fire();
             }

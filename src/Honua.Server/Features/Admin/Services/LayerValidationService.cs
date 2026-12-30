@@ -83,7 +83,7 @@ internal sealed partial class LayerValidationService(
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, null, checks));
         }
 
-        var storageMapping = ResolveStorageMapping(resource, storageBinding, checks);
+        var storageMapping = ResolveStorageMapping(new LayerStorageSource(storageLayerId, resource, storageBinding), checks);
         if (storageMapping == null)
         {
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, null, checks));
@@ -543,10 +543,10 @@ internal sealed partial class LayerValidationService(
     }
 
     private static StorageValidationMapping? ResolveStorageMapping(
-        MetadataV2Object resource,
-        MetadataV2StorageBinding storageBinding,
+        LayerStorageSource source,
         List<LayerValidationCheck> checks)
     {
+        var (storageLayerId, resource, storageBinding) = source;
         if (storageBinding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView))
         {
             checks.Add(Error(
@@ -577,10 +577,11 @@ internal sealed partial class LayerValidationService(
             return null;
         }
 
-        return BuildStorageValidationMapping(storageBinding, FeatureStorageMapping.FromMetadata(resource, storageBinding));
+        return BuildStorageValidationMapping(storageLayerId, storageBinding, FeatureStorageMapping.FromMetadata(resource, storageBinding));
     }
 
     private static StorageValidationMapping BuildStorageValidationMapping(
+        int storageLayerId,
         MetadataV2StorageBinding storageBinding,
         FeatureStorageMapping storage)
     {
@@ -590,7 +591,7 @@ internal sealed partial class LayerValidationService(
 
         return new StorageValidationMapping
         {
-            StorageLayerId = storageBinding.StorageLayerId ?? 0,
+            StorageLayerId = storageLayerId,
             TableName = storage.TableName,
             SchemaName = storage.SchemaName,
             PrimaryKeyColumn = storage.PrimaryKeyColumn,
@@ -702,9 +703,14 @@ internal sealed partial class LayerValidationService(
         ManagedFeatureStore
     }
 
+    private sealed record LayerStorageSource(
+        int StorageLayerId,
+        MetadataV2Object Resource,
+        MetadataV2StorageBinding StorageBinding);
+
     private sealed record StorageValidationMapping
     {
-        public int StorageLayerId { get; init; }
+        public required int StorageLayerId { get; init; }
         public required string TableName { get; init; }
         public string? SchemaName { get; init; }
         public required string PrimaryKeyColumn { get; init; }
