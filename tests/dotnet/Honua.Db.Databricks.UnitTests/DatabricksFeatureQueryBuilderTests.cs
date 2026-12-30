@@ -811,4 +811,17 @@ public class DatabricksFeatureQueryBuilderTests
         var withPkResult = DatabricksFeatureQueryBuilder.BuildSelect(mapping, withPk);
         Assert.Contains("ORDER BY `name` ASC, `id` DESC LIMIT", withPkResult.Sql, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void BuildStatistics_AndH3_ExtendedAttributeNames_AreAccepted()
+    {
+        var mapping = Mapping("eo:cloud_cover", "owner.name");
+        var stat = new StatisticDefinition { StatisticType = StatisticType.Avg, OnStatisticField = "eo:cloud_cover", OutStatisticFieldName = "avg_cloud" };
+        var statsSql = DatabricksFeatureQueryBuilder.BuildStatistics(mapping, new FeatureQuery { GroupByFields = ["owner.name"], OutStatistics = [stat] }).Sql;
+        var h3Sql = DatabricksFeatureQueryBuilder.BuildH3Aggregation(mapping, new FeatureQuery(), new H3AggregationQuery { Resolution = 6, OutStatistics = [stat] }).Sql;
+
+        Assert.Contains("GROUP BY `owner.name`", statsSql, StringComparison.Ordinal);
+        Assert.Contains("AVG(`eo:cloud_cover`) AS `avg_cloud`", statsSql, StringComparison.Ordinal);
+        Assert.Contains("AVG(`eo:cloud_cover`) AS `avg_cloud`", h3Sql, StringComparison.Ordinal);
+    }
 }

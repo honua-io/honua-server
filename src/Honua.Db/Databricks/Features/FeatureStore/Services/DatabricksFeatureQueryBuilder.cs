@@ -454,6 +454,8 @@ internal static class DatabricksFeatureQueryBuilder
                 StatisticType.Count or StatisticType.Sum => $"SUM(a.{alias})",
                 StatisticType.Min => $"MIN(a.{alias})",
                 StatisticType.Max => $"MAX(a.{alias})",
+                StatisticType.Stddev or StatisticType.Var => throw new NotSupportedException(
+                    $"Databricks H3 k-ring re-aggregation does not support '{stat.StatisticType}' statistics."),
                 _ => $"AVG(a.{alias})",
             };
             sql.Append(", ").Append(agg).Append(" AS ").Append(alias);
@@ -476,7 +478,7 @@ internal static class DatabricksFeatureQueryBuilder
             var scope = CreateFieldScope(mapping);
             foreach (var field in groupBy)
             {
-                DatabricksIdentifier.ValidateIdentifier(field);
+                DatabricksIdentifier.ValidateAttributeName(field);
                 columns.Add(RelationalFeatureStoreHelpers.ResolveDeclaredField(scope, field, "GROUP BY"));
             }
         }
@@ -519,7 +521,7 @@ internal static class DatabricksFeatureQueryBuilder
         var columns = new List<string>(statistics.Length);
         foreach (var stat in statistics)
         {
-            DatabricksIdentifier.ValidateIdentifier(stat.OnStatisticField);
+            DatabricksIdentifier.ValidateAttributeName(stat.OnStatisticField);
             DatabricksIdentifier.ValidateIdentifier(stat.OutStatisticFieldName);
             var resolved = RelationalFeatureStoreHelpers.ResolveDeclaredField(scope, stat.OnStatisticField, "OutStatistics");
             var fieldExpr = Dialect.QuoteIdentifier(resolved);
