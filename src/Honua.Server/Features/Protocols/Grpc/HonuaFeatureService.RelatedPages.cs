@@ -107,7 +107,8 @@ internal sealed partial class HonuaFeatureService
             GeometryLimits = plan.Query.GeometryLimits,
             ObjectIdFieldName = plan.Related.ObjectIdFieldName,
             HiddenFields = plan.Query.AttributeHiddenFields,
-            ExactFieldTypes = GrpcTypedValues.BuildExactFieldTypeMap(plan.Related.AttributeFields)
+            ExactFieldTypes = GrpcTypedValues.BuildExactFieldTypeMap(plan.Related.AttributeFields),
+            ReadFieldTypes = GrpcTypedValues.BuildReadFieldTypeMap(plan.Related.AttributeFields)
         }
     };
 

@@ -3,17 +3,31 @@
 
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Security.Domain;
+using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.MultiTenancy;
+using Honua.Server.Features.Admin;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Server.Tests.Features.Admin;
@@ -180,6 +194,124 @@ public sealed class PublicationFilterAdminEndpointTests
         (await QueryFeatureCountAsync(anonymousClient, itemsPath)).Should().Be(baselineCount);
         using var restored = await anonymousClient.GetAsync(itemPath);
         restored.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    [Endpoint("GET /api/v1/admin/metadata/published-layers/{layerId}/filter")]
+    [Endpoint("PUT /api/v1/admin/metadata/published-layers/{layerId}/filter")]
+    public async Task PublicationFilter_TenantBoundAdmin_CannotReadClearOrOverwriteOtherTenantOrUnscopedFilter()
+    {
+        var store = new InMemoryMetadataV2GraphStore(BuildMultiTenantPublicationGraph());
+        await using var app = await StartTenantBoundPublicationFilterHostAsync(store, callerTenantId: "tenant-a");
+        using var client = app.GetTestClient();
+
+        using var getOther = await client.GetAsync($"{BasePath}/pub-b/filter");
+        using var clearOther = await client.PutAsJsonAsync($"{BasePath}/pub-b/filter", new { permanentFilter = (object?)null });
+        using var overwriteOther = await client.PutAsJsonAsync(
+            $"{BasePath}/pub-b/filter",
+            new { permanentFilter = new { expression = "status = 'tampered'", language = "geoservices-sql" } });
+        using var getGlobal = await client.GetAsync($"{BasePath}/pub-global/filter");
+        using var clearGlobal = await client.PutAsJsonAsync($"{BasePath}/pub-global/filter", new { permanentFilter = (object?)null });
+        using var getOwn = await client.GetAsync($"{BasePath}/pub-a/filter");
+        using var clearOwn = await client.PutAsJsonAsync($"{BasePath}/pub-a/filter", new { permanentFilter = (object?)null });
+
+        getOther.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        clearOther.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        overwriteOther.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        getGlobal.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        clearGlobal.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        getOwn.StatusCode.Should().Be(HttpStatusCode.OK);
+        clearOwn.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var current = await store.GetCurrentAsync();
+        current.Index.PublicationsById["pub-b"].PermanentFilter!.Expression.Should().Be("status = 'secret'");
+        current.Index.PublicationsById["pub-global"].PermanentFilter!.Expression.Should().Be("status = 'platform'");
+        current.Index.PublicationsById["pub-a"].PermanentFilter.Should().BeNull();
+    }
+
+    private static MetadataV2Graph BuildMultiTenantPublicationGraph()
+    {
+        var baseGraph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-a", "svc-a", protocols: [MetadataV2ServiceProtocols.FeatureServer])
+            .AddService("svc-b", "svc-b", protocols: [MetadataV2ServiceProtocols.FeatureServer])
+            .AddService("svc-global", "svc-global", protocols: [MetadataV2ServiceProtocols.FeatureServer])
+            .AddResource("res-a", "assets-a", MetadataV2ObjectType.FeatureDataset, fields: StandardFields())
+            .AddResource("res-b", "assets-b", MetadataV2ObjectType.FeatureDataset, fields: StandardFields())
+            .AddResource("res-global", "assets-global", MetadataV2ObjectType.FeatureDataset, fields: StandardFields())
+            .AddStorageBinding("bind-a", "res-a", "assets_a", storageLayerId: 11)
+            .AddStorageBinding("bind-b", "res-b", "assets_b", storageLayerId: 12)
+            .AddStorageBinding("bind-global", "res-global", "assets_global", storageLayerId: 13)
+            .AddPublication("pub-a", "svc-a", "res-a", layerIndex: 0, storageBindingId: "bind-a")
+            .AddPublication("pub-b", "svc-b", "res-b", layerIndex: 0, storageBindingId: "bind-b")
+            .AddPublication("pub-global", "svc-global", "res-global", layerIndex: 0, storageBindingId: "bind-global")
+            .Build();
+        return AssignMultiTenantMetadata(baseGraph);
+    }
+
+    private static MetadataV2Graph AssignMultiTenantMetadata(MetadataV2Graph baseGraph)
+    {
+        static string? TenantFor(string id) => id.EndsWith("-a", StringComparison.Ordinal) ? "tenant-a"
+            : id.EndsWith("-b", StringComparison.Ordinal) ? "tenant-b" : null;
+        static string FilterFor(string id) => id switch
+        { "pub-a" => "status = 'open'", "pub-b" => "status = 'secret'", _ => "status = 'platform'" };
+        return baseGraph with
+        {
+            Services = [.. baseGraph.Services.Select(s => TenantFor(s.Metadata.Id) is { } t ? s with { Metadata = s.Metadata with { Tenant = t } } : s)],
+            Resources = [.. baseGraph.Resources.Select(r => TenantFor(r.Metadata.Id) is { } t ? r with { Metadata = r.Metadata with { Tenant = t } } : r)],
+            Publications = [.. baseGraph.Publications.Select(p => p with
+            {
+                Metadata = TenantFor(p.Metadata.Id) is { } t ? p.Metadata with { Tenant = t } : p.Metadata,
+                PermanentFilter = new MetadataV2PermanentFilter { Expression = FilterFor(p.Metadata.Id), Language = MetadataV2PermanentFilterLanguages.GeoServicesSql },
+            })],
+        };
+    }
+
+    private static MetadataV2Field[] StandardFields() =>
+    [
+        new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false },
+        new MetadataV2Field { Name = "status", Type = MetadataV2FieldType.String, Nullable = true },
+        new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry, Nullable = false },
+    ];
+
+    private static async Task<WebApplication> StartTenantBoundPublicationFilterHostAsync(
+        InMemoryMetadataV2GraphStore store,
+        string callerTenantId)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        ConfigureTenantBoundServices(builder.Services, store, callerTenantId);
+        var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            context.User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "tenant-admin"), new Claim(ClaimTypes.Role, "admin"), new Claim("tenant_id", callerTenantId)],
+                "Bearer"));
+            await next().ConfigureAwait(false);
+        });
+        app.UseRouting();
+        app.UseAuthorization();
+        app.MapPublicationFilterAdminEndpoints();
+        await app.StartAsync();
+        return app;
+    }
+
+    private static void ConfigureTenantBoundServices(IServiceCollection services, InMemoryMetadataV2GraphStore store, string callerTenantId)
+    {
+        services.AddRouting();
+        services.AddApiVersioning();
+        services.AddOutputCache();
+        services.AddAuthorizationBuilder().AddPolicy(AuthenticationExtensions.AdminPolicy, p => p.RequireAuthenticatedUser());
+        services.AddSingleton<IOptions<TenantContextOptions>>(Options.Create(new TenantContextOptions { Enabled = true }));
+        var tenantContext = new RequestTenantContext();
+        tenantContext.Set(callerTenantId, TenantContextSource.Claim);
+        services.AddSingleton<ITenantContext>(tenantContext);
+        services.AddSingleton<IMetadataV2GraphProvider>(store);
+        services.AddSingleton<IMetadataV2GraphStore>(store);
+        services.AddSingleton(Substitute.For<IFilterExpressionService>());
+        services.AddSingleton(sp => new OutputCacheInvalidationService(
+            sp.GetService<IOutputCacheStore>(), null, null, sp.GetRequiredService<IServiceScopeFactory>(), null,
+            sp.GetRequiredService<ILogger<OutputCacheInvalidationService>>()));
     }
 
     private static async Task<(int Count, string ExcludedId)> ReadUnfilteredItemsAsync(HttpClient client, string path)
