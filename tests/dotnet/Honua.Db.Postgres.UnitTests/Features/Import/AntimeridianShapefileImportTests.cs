@@ -59,13 +59,31 @@ public sealed class AntimeridianShapefileImportTests
         outcome.SplitCount.Should().Be(1, shape);
     }
 
-    [UnitTest]
-    public async Task ReadShapefile_CrossingPolygonWithAHoleAroundGreenwich_IsStoredAsWritten()
+    public static TheoryData<string, (double X, double Y)[][], double> MaskShapefileRings => new()
     {
-        var outcome = await ImportShapeAsync([Clockwise(-170, 340), Hole(0)]);
+        { "mask before its hole", [Clockwise(-170, 340), Hole(0)], 3364 },
+        { "hole before its mask", [Hole(0), Clockwise(-170, 340)], 3364 },
+        { "island before the hole that holds it", [Clockwise(-170, 340), [(1, 3), (1, 4), (2, 4), (2, 3), (1, 3)], Hole(0)], 3365 },
+    };
 
-        new WKBReader().Read(outcome.Wkb!).Area.Should().BeApproximately(3364, 1e-6);
-        outcome.RepairedCount.Should().Be(0);
+    [UnitTheory]
+    [MemberData(nameof(MaskShapefileRings))]
+    public async Task ReadShapefile_MaskWithHolesAlongItsLength_KeepsTheLongWayRound(
+        string shape, (double X, double Y)[][] rings, double area)
+    {
+        var outcome = await ImportShapeAsync(rings);
+
+        new WKBReader().Read(outcome.Wkb!).Area.Should().BeApproximately(area, 1e-6, shape);
+        outcome.RepairedCount.Should().Be(0, shape);
+    }
+
+    [UnitTest]
+    public async Task ReadShapefile_MaskWithAHoleThatCrossesItself_IsRepairedTheLongWayRound()
+    {
+        var outcome = await ImportShapeAsync([Clockwise(-170, 340), [(0, 2), (6, 2), (6, 8), (0, 8), (1, 1), (0, 2)], Hole(20)]);
+
+        new WKBReader().Read(outcome.Wkb!).Area.Should().BeApproximately(3330, 1);
+        outcome.RepairedCount.Should().Be(1);
     }
 
     [UnitTest]

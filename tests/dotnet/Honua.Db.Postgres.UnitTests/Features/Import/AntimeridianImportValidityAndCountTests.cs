@@ -132,6 +132,7 @@ public sealed class AntimeridianImportValidityAndCountTests
 
     [UnitTheory]
     [InlineData("GEOMETRYCOLLECTION (POLYGON ((0 0, 10 10, 10 0, 0 10, 0 0)), LINESTRING (175 20, -175 20))", 1)]
+    [InlineData("POLYGON ((170 0, -170 0, -170 10, 170 10, 170 0), (0 2, 5 8, 5 2, 0 8, 0 2))", 0)]
     [InlineData("MULTIPOLYGON (((180 0, -170 10, -170 0, 180 10, 180 0)), ((0 0, 10 0, 10 10, 0 10, 0 0)))", 0)]
     public void CreateWkb_RepairedShape_IsCountedAsSplitOnlyWhenAPartWasCut(string wkt, int splitCount)
     {
@@ -148,7 +149,9 @@ public sealed class AntimeridianImportValidityAndCountTests
     [InlineData(
         "MULTIPOLYGON (((170 0, -170 0, -170 10, 170 10, 170 0), (0 2, 5 2, 5 8, 0 8, 0 2)), ((0 20, 10 30, 10 20, 0 30, 0 20)))",
         ValidationMode.Repair, 3420)]
-    public void CreateWkb_CrossingPolygonThatIsValidOnlyAsWritten_IsStoredAsWritten(string wkt, ValidationMode mode, double area)
+    [InlineData("POLYGON ((170 0, -170 0, -170 10, 170 10, 170 0), (0 2, 5 8, 5 2, 0 8, 0 2))", ValidationMode.Repair, 3385)]
+    [InlineData("POLYGON ((170 0, -170 0, -170 10, 170 10, 170 0), (0 2, 5 2, 2 2, 0 2))", ValidationMode.Repair, 3400)]
+    public void CreateWkb_MaskWithHolesAlongItsLength_KeepsTheLongWayRound(string wkt, ValidationMode mode, double area)
     {
         var service = CreateService(new ImportLimits { GeometryValidityMode = mode, SkipInvalidGeometry = true });
 
@@ -156,6 +159,15 @@ public sealed class AntimeridianImportValidityAndCountTests
 
         outcome.Skipped.Should().BeFalse();
         new WKBReader().Read(outcome.Wkb!).Area.Should().BeApproximately(area, 1e-6);
+    }
+
+    [UnitTest]
+    public void CreateWkb_PointsOnBothSidesOfTheAntimeridian_AreNotReportedAsSplit()
+    {
+        var outcome = ImportedGeometry.CreateWkbWithTally(
+            CreateService(new ImportLimits()), new Feature(Geographic("MULTIPOINT (175 0, 185 0)"), new AttributesTable()), targetSrid: 3857);
+
+        outcome.SplitCount.Should().Be(0);
     }
 
     [UnitTest]

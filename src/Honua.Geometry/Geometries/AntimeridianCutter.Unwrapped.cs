@@ -100,11 +100,34 @@ public static partial class AntimeridianCutter
         return unwrapped;
     }
 
-    // A polygon that is valid only as written was meant the long way round, such as a mask with holes along its length.
     private static Polygon UnwrapIfCrossing(Polygon polygon)
-        => HasLongEdge(polygon) && TryUnwrapPolygon(polygon) is { } unwrapped && (unwrapped.IsValid || !polygon.IsValid)
+        => HasLongEdge(polygon) && TryUnwrapWithHoles(polygon) is { } unwrapped && !GoesTheLongWay(polygon, unwrapped)
             ? unwrapped
             : (Polygon)polygon.Copy();
+
+    // A mask with holes along its length: only the long way round is it valid, or do its holes lie in the shell.
+    private static bool GoesTheLongWay(Polygon written, Polygon unwrapped)
+        => !unwrapped.IsValid && (written.IsValid || (HolesLieWithinShell(written) && !HolesLieWithinShell(unwrapped)));
+
+    internal static bool HolesLieWithinShell(Polygon polygon)
+        => polygon.InteriorRings.All(hole => polygon.EnvelopeInternal.Contains(hole.EnvelopeInternal));
+
+    // A hole that cannot be unwrapped, such as a line from -180 to 180, keeps its written longitudes.
+    private static Polygon? TryUnwrapWithHoles(Polygon polygon)
+    {
+        if (TryUnwrapPolygon(polygon) is { } unwrapped)
+        {
+            return unwrapped;
+        }
+
+        var shell = (LinearRing)polygon.ExteriorRing;
+        return TryUnwrapPolygon(polygon.Factory.CreatePolygon(shell)) is { } unwrappedShell
+            ? polygon.Factory.CreatePolygon(
+                (LinearRing)unwrappedShell.ExteriorRing,
+                [.. polygon.InteriorRings.Select(hole => (LinearRing)(
+                    TryUnwrapPolygon(polygon.Factory.CreatePolygon(shell, [(LinearRing)hole]))?.GetInteriorRingN(0) ?? hole.Copy()))])
+            : null;
+    }
 
     private static Geometry? CutUnwrapped(Geometry geometry, int srid, int depth)
     {
@@ -138,8 +161,7 @@ public static partial class AntimeridianCutter
         for (var index = 0; index < geometry.NumGeometries; index++)
         {
             var polygon = (Polygon)geometry.GetGeometryN(index);
-            // A repair can remove the ring that kept a crossing polygon in its written longitudes.
-            if (!polygon.IsEmpty && !CutSinglePolygon(polygon, pieces) && !CutIntoBands(polygon, pieces))
+            if (!polygon.IsEmpty && !CutIntoBands(polygon, pieces))
             {
                 return null;
             }

@@ -158,7 +158,7 @@ internal sealed partial class StreamingFileImportService
         {
             Geometry = inRange,
             FittedToTargetRange = fitted,
-            SplitAtAntimeridian = fitted && StraddlesAntimeridian(geometry.EnvelopeInternal)
+            SplitAtAntimeridian = fitted && HasPartAcrossAntimeridian(geometry)
         };
     }
 

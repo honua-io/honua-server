@@ -19,7 +19,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 // shell is a shell written the wrong way round. The library's own reading is kept when valid, since a misassigned
 // hole always leaves it invalid. A valid assembly is stored as read; anything else is repaired by
 // the geometry fixer, the same structure rule the rest of file import uses, and reported as repaired. A shape that
-// crosses the antimeridian is assembled in unwrapped longitudes, where its shells cover their holes.
+// crosses the antimeridian the short way is assembled in unwrapped longitudes, where its shells cover their holes.
 internal static class ShapefilePolygons
 {
     public static IFeature Normalize(IFeature feature, Func<IReadOnlyList<Coordinate[]>> sourceRings, int? sourceSrid = null)
@@ -55,6 +55,12 @@ internal static class ShapefilePolygons
 
     private static IFeature RebuildUnwrapped(IFeature feature, IReadOnlyList<Coordinate[]> rings)
     {
+        var (written, asWritten) = Assemble(rings, feature.Geometry, RingWinding.Standard);
+        if (asWritten && (written.IsValid || HasHoleInLongPolygon(written)))
+        {
+            return Rebuild(feature, rings);
+        }
+
         var rebuilt = Rebuild(feature, AntimeridianCutter.UnwrapRings(rings));
         if (rebuilt.Geometry is { } geometry)
         {
@@ -68,6 +74,12 @@ internal static class ShapefilePolygons
 
         return rebuilt;
     }
+
+    // A shell that crosses the short way is written counter-clockwise in longitudes of -180 to 180, so no hole lies in it there.
+    private static bool HasHoleInLongPolygon(NtsGeometry written)
+        => Enumerable.Range(0, written.NumGeometries).Select(index => (Polygon)written.GetGeometryN(index))
+            .Any(static polygon => polygon.NumInteriorRings > 0
+                && AntimeridianCutter.HolesLieWithinShell(polygon) && AntimeridianCutter.CrossesAntimeridian(polygon));
 
     private static IFeature Rebuild(IFeature feature, IReadOnlyList<Coordinate[]> rings)
     {
