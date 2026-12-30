@@ -128,31 +128,7 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-
-        if (request.Generation is not null && request.Timestamp is not null)
-        {
-            throw new TemporalValidationException(
-                "Specify either a generation cursor or a timestamp cursor, not both.");
-        }
-
-        // There is no timestamp-to-generation index. Reject timestamp cursors instead of
-        // treating them as generation zero and returning the full change feed.
-        if (request.Timestamp is not null)
-        {
-            throw new TemporalValidationException(
-                "Timestamp cursors are not yet supported in this slice; use a generation cursor. "
-                + "Timestamp-to-generation resolution is a #1166 follow-up.");
-        }
-
-        if (request.Generation is < 0)
-        {
-            throw new TemporalValidationException("Generation cursor must be non-negative.");
-        }
-
-        if (request.Limit is <= 0)
-        {
-            throw new TemporalValidationException("Limit must be greater than zero when provided.");
-        }
+        var pageCursor = ValidateAsOfRequest(request);
 
         var resolved = await ResolveLayerAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
 
@@ -189,25 +165,29 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
             resolvedGeneration = currentGeneration;
         }
 
+        var throughGeneration = ResolveAsOfThroughGeneration(pageCursor, resolvedGeneration, currentGeneration);
         var limit = Math.Min(request.Limit ?? DefaultLimit, MaxLimit);
 
-        // The page bound goes into the change-log read itself, not only onto its result.
         var changes = await _changeTracker
             .GetChangesInWindowAsync(
                 new FeatureChangeWindow
                 {
                     SinceGeneration = resolvedGeneration,
-                    ThroughGeneration = currentGeneration,
+                    ThroughGeneration = throughGeneration,
                     LayerIds = [storageLayerId],
-                    Limit = limit
+                    Limit = limit + 1,
+                    AfterGeneration = pageCursor?.AfterGeneration,
+                    AfterObjectId = pageCursor?.AfterObjectId
                 },
                 cancellationToken)
             .ConfigureAwait(false);
+        await RetainedTemporalHistory.EnsureCoversAsync(
+            _changeTracker,
+            new ResolvedTemporalCheckpoint(TemporalCheckpoint.ForGeneration(resolvedGeneration), resolvedGeneration),
+            cancellationToken).ConfigureAwait(false);
 
-        // Bound the page first, then batch-fetch the surviving features' current snapshots with a
-        // single ObjectIds query instead of one feature read per change (avoids up to MaxLimit
-        // sequential round-trips per request).
-        var pageCount = Math.Min(changes.Count, limit);
+        var hasMore = changes.Count > limit;
+        var pageCount = hasMore ? limit : changes.Count;
         var survivingIds = new HashSet<long>();
         for (var i = 0; i < pageCount; i++)
         {
@@ -245,14 +225,100 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
                 Attributes: attributes));
         }
 
+        var nextCursor = hasMore && pageCount > 0
+            ? EncodeAsOfCursor(throughGeneration, changes[pageCount - 1])
+            : null;
+
         return new TemporalAsOfResult(
             ServiceId: serviceId,
             LayerId: layerId,
             RequestedCursorKind: requestedKind,
             ResolvedGeneration: resolvedGeneration,
-            CurrentGeneration: currentGeneration,
-            Features: states.ToImmutable());
+            CurrentGeneration: throughGeneration,
+            Features: states.ToImmutable())
+        {
+            HasMore = hasMore,
+            NextCursor = nextCursor
+        };
     }
+
+    private static AsOfPageCursor? ValidateAsOfRequest(TemporalAsOfRequest request)
+    {
+        if (request.Generation is not null && request.Timestamp is not null)
+        {
+            throw new TemporalValidationException(
+                "Specify either a generation cursor or a timestamp cursor, not both.");
+        }
+
+        if (request.Timestamp is not null)
+        {
+            throw new TemporalValidationException(
+                "Timestamp cursors are not yet supported in this slice; use a generation cursor. "
+                + "Timestamp-to-generation resolution is a #1166 follow-up.");
+        }
+
+        if (request.Generation is < 0)
+        {
+            throw new TemporalValidationException("Generation cursor must be non-negative.");
+        }
+
+        if (request.Limit is <= 0)
+        {
+            throw new TemporalValidationException("Limit must be greater than zero when provided.");
+        }
+
+        return ParseAsOfCursor(request.Cursor);
+    }
+
+    private static AsOfPageCursor? ParseAsOfCursor(string? cursor)
+    {
+        if (string.IsNullOrWhiteSpace(cursor))
+        {
+            return null;
+        }
+
+        var parts = cursor.Split(':');
+        if (parts.Length != 3
+            || !long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var throughGeneration)
+            || !long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var afterGeneration)
+            || !long.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var afterObjectId))
+        {
+            throw new TemporalValidationException("Invalid page cursor.");
+        }
+
+        return new AsOfPageCursor(throughGeneration, afterGeneration, afterObjectId);
+    }
+
+    private static long ResolveAsOfThroughGeneration(
+        AsOfPageCursor? cursor,
+        long resolvedGeneration,
+        long currentGeneration)
+    {
+        if (cursor is not { } pageCursor)
+        {
+            return currentGeneration;
+        }
+
+        if (pageCursor.ThroughGeneration > currentGeneration
+            || resolvedGeneration > pageCursor.ThroughGeneration
+            || pageCursor.AfterGeneration <= resolvedGeneration
+            || pageCursor.AfterGeneration > pageCursor.ThroughGeneration)
+        {
+            throw new TemporalValidationException("Invalid page cursor.");
+        }
+
+        return pageCursor.ThroughGeneration;
+    }
+
+    private static string EncodeAsOfCursor(long throughGeneration, FeatureChange lastChange)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{throughGeneration}:{lastChange.Generation}:{lastChange.ObjectId}");
+
+    private readonly record struct AsOfPageCursor(
+        long ThroughGeneration,
+        long AfterGeneration,
+        long AfterObjectId);
 
     // Batch-fetches the current attribute snapshots for the supplied object ids with a single
     // feature query (FeatureQuery.ObjectIds) instead of one GetAsync round-trip per object.

@@ -132,6 +132,38 @@ public sealed class DuckDbPostgresDifferentialQueryTests(DuckDbPostgresDifferent
     }
 
     [RequiredEnvironmentFact(DuckDbPostgresDifferentialFixture.EnvVar, "1", skipReason: SkipReason)]
+    public async Task OrderBy_ExplicitNullOrdering_MatchesPostgres()
+    {
+        var ascNullsFirstDuck = (await fixture.Store.QueryAsync(
+            DuckDbPostgresDifferentialFixture.LayerId,
+            new FeatureQuery
+            {
+                OrderBy =
+                [
+                    new OrderByClause("score", ascending: true) { NullOrdering = NullOrdering.NullsFirst },
+                    new OrderByClause("id")
+                ]
+            })).Items.Select(f => f.Id).ToArray();
+        var ascNullsFirstPg = await QueryPostgresIdsAsync(
+            "SELECT id FROM public.parcels ORDER BY score ASC NULLS FIRST, id ASC");
+        Assert.Equal(ascNullsFirstPg, ascNullsFirstDuck);
+
+        var descNullsLastDuck = (await fixture.Store.QueryAsync(
+            DuckDbPostgresDifferentialFixture.LayerId,
+            new FeatureQuery
+            {
+                OrderBy =
+                [
+                    new OrderByClause("score", ascending: false) { NullOrdering = NullOrdering.NullsLast },
+                    new OrderByClause("id")
+                ]
+            })).Items.Select(f => f.Id).ToArray();
+        var descNullsLastPg = await QueryPostgresIdsAsync(
+            "SELECT id FROM public.parcels ORDER BY score DESC NULLS LAST, id ASC");
+        Assert.Equal(descNullsLastPg, descNullsLastDuck);
+    }
+
+    [RequiredEnvironmentFact(DuckDbPostgresDifferentialFixture.EnvVar, "1", skipReason: SkipReason)]
     public async Task Paging_WithPrimaryKeyOrder_MatchesPostgres()
     {
         // Caller-supplied OrderBy with ties and no primary-key tiebreaker is excluded from this suite.
