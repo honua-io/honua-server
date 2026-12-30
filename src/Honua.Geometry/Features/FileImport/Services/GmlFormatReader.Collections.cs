@@ -89,16 +89,9 @@ internal static partial class GmlFormatReader
                 break;
             }
 
-            if (reader.NodeType == XmlNodeType.Element &&
-                reader.LocalName is "LineString" or "Curve" or "lineStringMember" or "curveMember")
+            if (reader.NodeType == XmlNodeType.Element)
             {
-                if (reader.LocalName is "lineStringMember" or "curveMember")
-                {
-                    // wrapper element — advance to the actual geometry inside
-                    continue;
-                }
-
-                lines.Add(await ParseLineStringAsync(context with { InheritedSrs = srs }, cancellationToken));
+                await AddMultiLineMemberAsync(context with { InheritedSrs = srs }, lines, cancellationToken);
             }
         }
 
@@ -114,6 +107,31 @@ internal static partial class GmlFormatReader
         }
 
         return multiLine;
+    }
+
+    private static async Task AddMultiLineMemberAsync(
+        GmlGeometryContext context,
+        List<LineString> lines,
+        CancellationToken cancellationToken)
+    {
+        var localName = context.Reader.LocalName;
+        if (IsUnsupportedAggregateGeometry(localName))
+        {
+            throw CreateUnsupportedAggregateException(localName);
+        }
+
+        if (localName is "LineString" or "Curve")
+        {
+            lines.Add(await ParseLineStringAsync(context, cancellationToken));
+        }
+        else if (localName is "CompositeCurve" or "MultiCurve" or "MultiLineString")
+        {
+            var nested = await ParseMultiLineStringAsync(context, cancellationToken);
+            if (nested != null)
+            {
+                lines.AddRange(Enumerable.Range(0, nested.NumGeometries).Select(index => (LineString)nested.GetGeometryN(index)));
+            }
+        }
     }
 
     private static async Task<MultiPolygon?> ParseMultiPolygonAsync(
@@ -144,23 +162,9 @@ internal static partial class GmlFormatReader
                 break;
             }
 
-            if (reader.NodeType == XmlNodeType.Element &&
-                reader.LocalName is "Polygon" or "Surface" or "polygonMember" or "surfaceMember")
+            if (reader.NodeType == XmlNodeType.Element)
             {
-                if (reader.LocalName is "polygonMember" or "surfaceMember")
-                {
-                    // wrapper element — advance to the actual geometry inside
-                    continue;
-                }
-
-                if (reader.LocalName == "Surface")
-                {
-                    polygons.AddRange(PolygonsOf(await ParseSurfaceAsync(context with { InheritedSrs = srs }, cancellationToken)));
-                }
-                else
-                {
-                    polygons.Add(await ParsePolygonAsync(context with { InheritedSrs = srs }, cancellationToken));
-                }
+                await AddMultiPolygonMemberAsync(context with { InheritedSrs = srs }, polygons, cancellationToken);
             }
         }
 
@@ -176,6 +180,35 @@ internal static partial class GmlFormatReader
         }
 
         return multiPolygon;
+    }
+
+    private static async Task AddMultiPolygonMemberAsync(
+        GmlGeometryContext context,
+        List<Polygon> polygons,
+        CancellationToken cancellationToken)
+    {
+        var localName = context.Reader.LocalName;
+        if (IsUnsupportedAggregateGeometry(localName))
+        {
+            throw CreateUnsupportedAggregateException(localName);
+        }
+
+        if (localName == "Surface")
+        {
+            polygons.AddRange(PolygonsOf(await ParseSurfaceAsync(context, cancellationToken)));
+        }
+        else if (localName == "Polygon")
+        {
+            polygons.Add(await ParsePolygonAsync(context, cancellationToken));
+        }
+        else if (localName is "CompositeSurface" or "MultiSurface" or "MultiPolygon")
+        {
+            var nested = await ParseMultiPolygonAsync(context, cancellationToken);
+            if (nested != null)
+            {
+                polygons.AddRange(PolygonsOf(nested));
+            }
+        }
     }
 
     private static async Task<GeometryCollection?> ParseGeometryCollectionAsync(
@@ -242,7 +275,8 @@ internal static partial class GmlFormatReader
 
     private static bool IsGeometryElement(string localName)
         => localName is "Point" or "LineString" or "Curve" or "Polygon" or "Surface"
-            or "MultiPoint" or "MultiLineString" or "MultiCurve" or "MultiPolygon" or "MultiSurface"
+            or "MultiPoint" or "MultiLineString" or "MultiCurve" or "CompositeCurve"
+            or "MultiPolygon" or "MultiSurface" or "CompositeSurface"
             or "LinearRing";
 
     private static GeometryCollection? BuildGeometryCollection(

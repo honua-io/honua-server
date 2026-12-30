@@ -214,13 +214,19 @@ internal static partial class GmlFormatReader
         int collectionDepth,
         CancellationToken cancellationToken)
     {
-        // A self-closing geometry element has no end tag; reading on would take the next feature's coordinates.
-        if (context.Reader.IsEmptyElement && IsGeometryElement(context.Reader.LocalName))
+        var localName = context.Reader.LocalName;
+        if (IsUnsupportedAggregateGeometry(localName))
         {
-            throw new UnreadableGeometryException($"the {context.Reader.LocalName} element is empty");
+            throw CreateUnsupportedAggregateException(localName);
         }
 
-        return context.Reader.LocalName switch
+        // A self-closing geometry element has no end tag; reading on would take the next feature's coordinates.
+        if (context.Reader.IsEmptyElement && IsGeometryElement(localName))
+        {
+            throw new UnreadableGeometryException($"the {localName} element is empty");
+        }
+
+        return localName switch
         {
             "Point" => await ParsePointAsync(context, cancellationToken),
             "LineString" or "Curve" => await ParseLineStringAsync(context, cancellationToken),
@@ -228,10 +234,19 @@ internal static partial class GmlFormatReader
             "Polygon" => await ParsePolygonAsync(context, cancellationToken),
             "Surface" => await ParseSurfaceAsync(context, cancellationToken),
             "MultiPoint" => await ParseMultiPointAsync(context, cancellationToken),
-            "MultiLineString" or "MultiCurve" => await ParseMultiLineStringAsync(context, cancellationToken),
-            "MultiPolygon" or "MultiSurface" => await ParseMultiPolygonAsync(context, cancellationToken),
+            "MultiLineString" or "MultiCurve" or "CompositeCurve" => await ParseMultiLineStringAsync(context, cancellationToken),
+            "MultiPolygon" or "MultiSurface" or "CompositeSurface" => await ParseMultiPolygonAsync(context, cancellationToken),
             "MultiGeometry" or "GeometryCollection" => await ParseGeometryCollectionAsync(context, collectionDepth, cancellationToken),
             _ => null
         };
     }
+
+    private static bool IsUnsupportedAggregateGeometry(string localName)
+        => localName is "PolyhedralSurface" or "Tin" or "TriangulatedSurface"
+            or "Solid" or "CompositeSolid" or "MultiSolid"
+            or "OrientableSurface" or "OrientableCurve"
+            or "Shell" or "Ring" or "GeometricComplex";
+
+    private static UnreadableGeometryException CreateUnsupportedAggregateException(string localName)
+        => new($"the {localName} geometry is not supported");
 }
