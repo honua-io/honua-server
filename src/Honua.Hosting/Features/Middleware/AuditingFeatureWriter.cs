@@ -292,9 +292,17 @@ internal sealed class AuditingFeatureWriter(
             FeatureEditBatch editBatch,
             CancellationToken cancellationToken = default)
         {
-            var result = await inner.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
-            _applied.Add((layerId, editBatch, result));
-            return result;
+            try
+            {
+                var result = await inner.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
+                _applied.Add((layerId, editBatch, result));
+                return result;
+            }
+            catch
+            {
+                await owner.EmitBulkEditFailureAsync(layerId, editBatch, CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
         }
 
         public bool SupportsDurableReceipts => inner.SupportsDurableReceipts;
