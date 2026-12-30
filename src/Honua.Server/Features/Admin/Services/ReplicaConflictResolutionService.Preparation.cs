@@ -172,10 +172,7 @@ internal sealed partial class ReplicaConflictResolutionService
         Activity? activity)
     {
         await ReleaseClaimAsync(claimed, CancellationToken.None).ConfigureAwait(false);
-        if (claimed.ClientEditOutcomeUnknown)
-        {
-            await RebaselineAsync(claimed, CancellationToken.None).ConfigureAwait(false);
-        }
+        await RebaselineAsync(claimed, CancellationToken.None).ConfigureAwait(false);
 
         Log.ResolutionStale(_logger, claimed.ConflictId, claimed.ServiceId, claimed.LayerId, claimed.ObjectId);
         activity?.SetStatus(ActivityStatusCode.Error, "stale");

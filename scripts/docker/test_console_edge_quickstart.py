@@ -5,10 +5,13 @@ import os
 import stat
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from compose_quickstart import initialize, read_secret
+import compose_quickstart
+from compose_quickstart import CONSOLE_RELOAD_MARKER, initialize, read_secret
 from package_quickstart import CONSOLE_WEB_IMAGE
 from quickstart_testing import SERVER, QuickstartFixture
 
@@ -340,6 +343,53 @@ class ConsoleEdgeTests(QuickstartFixture, unittest.TestCase):
                 initialize(path)
 
             self.assertEqual(saved, env_file.read_bytes())
+
+    def test_secrets_init_includes_console_tls_key_and_edges_depend_on_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, rendered, _ = self.packaged_console_install(Path(directory))
+            services = rendered['services']
+            secrets_init_command = ' '.join(services['secrets-init']['command'])
+            self.assertIn('/secrets/console_tls_key', secrets_init_command)
+            for service in ('console', 'console-manager'):
+                self.assertEqual('service_completed_successfully',
+                                 services[service]['depends_on'].get('secrets-init', {}).get('condition'))
+
+    def test_certificate_renewal_runs_secrets_init_before_recreating_edges(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.prepare_console(Path(directory))
+            subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+                            '-nodes', '-subj', '/CN=localhost', '-days', '1',
+                            '-keyout', str(path / 'secrets/console_tls_key'),
+                            '-out', str(path / 'secrets/console_tls_certificate')],
+                           check=True, capture_output=True)
+            marker = path / CONSOLE_RELOAD_MARKER
+            calls = []
+
+            def compose(command, **_):
+                calls.append(command)
+                return outcomes.pop(0)
+
+            argv = ['quickstart.py', '--directory', str(path)]
+            outcomes = [0, 1]
+            with patch('compose_quickstart.subprocess.call', side_effect=compose), patch.object(sys, 'argv', argv):
+                self.assertEqual(1, compose_quickstart.main())
+            self.assertEqual([
+                ['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180'],
+                ['docker', 'compose', 'run', '--rm', '--no-deps', 'secrets-init'],
+            ], calls)
+            self.assertTrue(marker.exists(), 'A failed secrets-init must keep the edge restart pending')
+
+            calls.clear()
+            outcomes = [0, 0, 0]
+            with patch('compose_quickstart.subprocess.call', side_effect=compose), patch.object(sys, 'argv', argv):
+                self.assertEqual(0, compose_quickstart.main())
+            self.assertEqual([
+                ['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180'],
+                ['docker', 'compose', 'run', '--rm', '--no-deps', 'secrets-init'],
+                ['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180',
+                 '--force-recreate', '--no-deps', 'console', 'console-manager'],
+            ], calls)
+            self.assertFalse(marker.exists())
 
 
 if __name__ == '__main__':
