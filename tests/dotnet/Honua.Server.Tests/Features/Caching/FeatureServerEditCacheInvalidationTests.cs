@@ -311,7 +311,7 @@ public sealed class FeatureServerEditResilienceTests
         public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken)
             => ValueTask.FromResult<byte[]?>(null);
 
-        public ValueTask SetAsync(string key, byte[] value, string[]? tags, TimeSpan validFor, CancellationToken cancellationToken)
+        ValueTask IOutputCacheStore.SetAsync(string key, byte[] value, string[]? tags, TimeSpan validFor, CancellationToken cancellationToken)
             => ValueTask.CompletedTask;
     }
 
