@@ -7,7 +7,13 @@ using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Db.MySql.Features.Infrastructure;
 
-internal readonly record struct PreparedMySqlGeometry(byte[] Wkb, bool UsePlanarComparison);
+internal enum MySqlSpatialComparisonMode
+{
+    Native,
+    Planar
+}
+
+internal readonly record struct PreparedMySqlGeometry(byte[] Wkb, MySqlSpatialComparisonMode ComparisonMode);
 
 // MySQL joins geographic polygon vertices by the shorter geodesic, so an envelope ring spanning
 // more than 180 degrees of longitude selects the complementary longitudes instead (a world bbox
@@ -41,15 +47,15 @@ internal static class MySqlGeographicEnvelope
         var plainWkb = WkbSridNormalizer.RemoveEmbeddedSrid(wkb);
         if (!IsGeographicOnMySql(srid, engineFlavor))
         {
-            return new PreparedMySqlGeometry(plainWkb, UsePlanarComparison: false);
+            return new PreparedMySqlGeometry(plainWkb, MySqlSpatialComparisonMode.Native);
         }
 
         if (TryExtractAxisAlignedEnvelope(plainWkb) is not { } envelope)
         {
-            return new PreparedMySqlGeometry(plainWkb, UsePlanarComparison: false);
+            return new PreparedMySqlGeometry(plainWkb, MySqlSpatialComparisonMode.Native);
         }
 
-        return new PreparedMySqlGeometry(SplitIfNeeded(plainWkb, envelope), UsePlanarComparison: true);
+        return new PreparedMySqlGeometry(SplitIfNeeded(plainWkb, envelope), MySqlSpatialComparisonMode.Planar);
     }
 
     public static BoundingBox? TryExtractAxisAlignedEnvelope(ReadOnlySpan<byte> plainWkb)

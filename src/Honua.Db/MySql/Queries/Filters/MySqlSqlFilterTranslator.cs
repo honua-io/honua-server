@@ -104,7 +104,8 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
     {
         var left = TranslateSpatialOperand(spatial.Left, context);
         var right = TranslateSpatialOperand(spatial.Right, context);
-        var usePlanar = left.UsePlanarComparison || right.UsePlanarComparison;
+        var usePlanar = left.ComparisonMode == MySqlSpatialComparisonMode.Planar
+            || right.ComparisonMode == MySqlSpatialComparisonMode.Planar;
         var exactLeft = usePlanar ? MySqlSpatialSql.ToPlanar(left.Sql) : left.Sql;
         var exactRight = usePlanar ? MySqlSpatialSql.ToPlanar(right.Sql) : right.Sql;
 
@@ -126,12 +127,24 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
 
     protected override string TranslateSpatialDistance(SpatialDistancePredicate spatial, FilterTranslationContext context)
     {
-        // ST_Distance_Sphere expects WGS84 point geometries; on polygons or lines it would
-        // silently degrade to centroid math. The MySqlFeatureQueryBuilder distance path
-        // applies the same point-only guard against FeatureQuery.SpatialFilter — the
-        // CQL2 translator must enforce the same contract so OGC API Features / OData
-        // distance predicates against non-point layers fail loudly instead of returning
-        // misleading results.
+        EnsureDistanceOperandsSupported(spatial, context);
+
+        var left = TranslateGeometryExpression(spatial.Left, context);
+        var right = TranslateGeometryExpression(spatial.Right, context);
+        var distance = TranslateExpression(spatial.Distance, context);
+
+        var geodesic = MySqlSpatialSql.GeodesicDistance(left, right, context.Wkid, _engineFlavor);
+        return spatial.Operator switch
+        {
+            SpatialOperator.DWithin => $"{geodesic} <= {distance}",
+            SpatialOperator.Beyond => $"{geodesic} > {distance}",
+            _ => throw MySqlUnsupportedFeature.Create(
+                $"Spatial distance operator '{spatial.Operator}' is not supported by the MySQL/MariaDB provider.")
+        };
+    }
+
+    private void EnsureDistanceOperandsSupported(SpatialDistancePredicate spatial, FilterTranslationContext context)
+    {
         if (context.GeometryType is not GeometryType.Point and not GeometryType.MultiPoint)
         {
             throw MySqlUnsupportedFeature.Create(
@@ -139,11 +152,6 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
                 $"(layer geometry is {context.GeometryType}). ST_Distance_Sphere expects point geometries.");
         }
 
-        // Mirror the MySqlFeatureQueryBuilder.Spatial SRID guard: ST_Distance_Sphere is
-        // documented for EPSG:4326 / SRID 0 only. Projected SRSes raise
-        // ER_INVALID_GIS_DATA at the engine; other geographic SRSes use a different
-        // mean radius. Reject up front so the CQL2 / OGC API Features filter path fails
-        // with the same descriptive contract as the FeatureQuery.SpatialFilter path.
         if (!MySqlSpatialSql.IsDistanceSphereCompatibleSrid(context.Wkid))
         {
             throw MySqlUnsupportedFeature.Create(
@@ -161,22 +169,9 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
         {
             MySqlSpatialSql.EnsureDistanceFilterGeometrySupported(rightLiteral.Wkb, context.Wkid, _engineFlavor);
         }
-
-        var left = TranslateGeometryExpression(spatial.Left, context);
-        var right = TranslateGeometryExpression(spatial.Right, context);
-        var distance = TranslateExpression(spatial.Distance, context);
-
-        var geodesic = MySqlSpatialSql.GeodesicDistance(left, right, context.Wkid, _engineFlavor);
-        return spatial.Operator switch
-        {
-            SpatialOperator.DWithin => $"{geodesic} <= {distance}",
-            SpatialOperator.Beyond => $"{geodesic} > {distance}",
-            _ => throw MySqlUnsupportedFeature.Create(
-                $"Spatial distance operator '{spatial.Operator}' is not supported by the MySQL/MariaDB provider.")
-        };
     }
 
-    private readonly record struct TranslatedSpatialOperand(string Sql, bool UsePlanarComparison);
+    private readonly record struct TranslatedSpatialOperand(string Sql, MySqlSpatialComparisonMode ComparisonMode);
 
     private TranslatedSpatialOperand TranslateSpatialOperand(FilterExpression expression, FilterTranslationContext context)
     {
@@ -187,10 +182,10 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
             var wkbParam = AddParameter(prepared.Wkb);
             return new TranslatedSpatialOperand(
                 MySqlSpatialSql.GeomFromWkb(wkbParam, context.Wkid, _engineFlavor),
-                prepared.UsePlanarComparison);
+                prepared.ComparisonMode);
         }
 
-        return new TranslatedSpatialOperand(TranslateGeometryExpression(expression, context), UsePlanarComparison: false);
+        return new TranslatedSpatialOperand(TranslateGeometryExpression(expression, context), MySqlSpatialComparisonMode.Native);
     }
 
     private string TranslateGeometryExpression(FilterExpression expression, FilterTranslationContext context)

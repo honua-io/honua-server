@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Db.MySql;
 using Honua.Db.MySql.Queries.Filters;
@@ -439,15 +440,14 @@ public class MySqlSqlFilterTranslatorTests
     }
 
     [Theory]
-    [InlineData(-180.0, -90.0, 2.8125, 90.0)]
-    [InlineData(-180.0, -90.0, 180.0, 90.0)]
-    public void Translate_WideAndWorldGeographicEnvelope_SplitsWkbAndUsesPlanarIntersects(
-        double minX, double minY, double maxX, double maxY)
+    [InlineData(2.8125)]
+    [InlineData(180.0)]
+    public void Translate_WideAndWorldGeographicEnvelope_SplitsWkbAndUsesPlanarIntersects(double maxX)
     {
         var filter = new SpatialPredicate(
             SpatialOperator.Intersects,
             new PropertyReference("geometry"),
-            new GeometryLiteral(CreateEnvelopeWkb(minX, minY, maxX, maxY), 4326, "BBOX"));
+            new GeometryLiteral(CreateEnvelopeWkb(BoundingBox.Create(-180.0, -90.0, maxX, 90.0)), 4326, "BBOX"));
 
         var result = _translator.Translate(filter, _resource);
 
@@ -462,7 +462,7 @@ public class MySqlSqlFilterTranslatorTests
     [Fact]
     public void Translate_SubHemisphereGeographicEnvelope_UsesPlanarComparisonWithoutSplitting()
     {
-        var boxWkb = CreateEnvelopeWkb(-125.0, 25.0, -65.0, 50.0);
+        var boxWkb = CreateEnvelopeWkb(BoundingBox.Create(-125.0, 25.0, -65.0, 50.0));
         var filter = new SpatialPredicate(
             SpatialOperator.Contains,
             new GeometryLiteral(boxWkb, 4326, "BBOX"),
@@ -479,7 +479,7 @@ public class MySqlSqlFilterTranslatorTests
     [Fact]
     public void Translate_WideEnvelopeOnMariaDbAndProjectedSrid_KeepsNativeWkbAndPredicate()
     {
-        var worldWkb = CreateEnvelopeWkb(-180.0, -90.0, 180.0, 90.0);
+        var worldWkb = CreateEnvelopeWkb(BoundingBox.Create(-180.0, -90.0, 180.0, 90.0));
         var mariaDbResult = new MySqlSqlFilterTranslator(MySqlEngineFlavor.MariaDb).Translate(
             new SpatialPredicate(SpatialOperator.Intersects, new PropertyReference("geometry"), new GeometryLiteral(worldWkb, 4326, "BBOX")),
             _resource);
@@ -506,20 +506,20 @@ public class MySqlSqlFilterTranslatorTests
         var filter = new SpatialDistancePredicate(
             SpatialOperator.DWithin,
             new PropertyReference("geometry"),
-            new GeometryLiteral(CreateEnvelopeWkb(0, 0, 1, 1), srid, "POLYGON"),
+            new GeometryLiteral(CreateEnvelopeWkb(BoundingBox.Create(0, 0, 1, 1)), srid, "POLYGON"),
             new Literal(100.0, LiteralType.Number));
 
         Assert.Throws<NotSupportedException>(() => translator.Translate(filter, pointResource));
     }
 
-    private static byte[] CreateEnvelopeWkb(double minX, double minY, double maxX, double maxY)
+    private static byte[] CreateEnvelopeWkb(BoundingBox box)
     {
         var wkb = new byte[1 + 4 + 4 + 4 + (5 * 2 * sizeof(double))];
         wkb[0] = 1;
         BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(1), 3u);
         BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(5), 1u);
         BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(9), 5u);
-        ReadOnlySpan<double> coords = [minX, minY, maxX, minY, maxX, maxY, minX, maxY, minX, minY];
+        ReadOnlySpan<double> coords = [box.MinX, box.MinY, box.MaxX, box.MinY, box.MaxX, box.MaxY, box.MinX, box.MaxY, box.MinX, box.MinY];
         for (var i = 0; i < coords.Length; i++)
         {
             BinaryPrimitives.WriteDoubleLittleEndian(wkb.AsSpan(13 + (i * sizeof(double))), coords[i]);
