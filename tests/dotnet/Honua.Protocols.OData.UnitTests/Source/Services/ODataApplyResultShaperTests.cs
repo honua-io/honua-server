@@ -90,6 +90,20 @@ public sealed class ODataApplyResultShaperTests
         shape.Should().Throw<Honua.Core.Exceptions.ValidationException>().WithMessage("*'population(', which is not a property name.");
     }
 
+    [Theory]
+    [InlineData("\u0928\u093e\u092e")]
+    [InlineData("\U00010400")]
+    public void Shape_EmptyFilterResult_AcceptsAUnicodeOrderbyPropertyName(string propertyName)
+    {
+        var empty = new ODataAggregationResult { Value = [] };
+        var filter = new ParsedAggregation { Type = AggregationType.Filter, FilterExpression = "population lt 0" };
+
+        var shaped = ODataApplyResultShaper.Shape(
+            empty, new ODataApplyResultSchema(filter, NoDecimals), new ODataApplyResultOptions(propertyName, new ODataResultPage(null, null), ODataResultCount.Omitted));
+
+        shaped.Value.Should().BeEmpty();
+    }
+
     [UnitTest]
     public void Shape_OrderingByADecimalField_ComparesTheExactValues()
     {

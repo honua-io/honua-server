@@ -1016,36 +1016,51 @@ public class ODataFilterParserTests
     }
 
     [Trait("Tier", "Fast")]
-    [Fact]
-    public void Parse_InOperatorWithNullLiteral_MatchesNullRowsAndExcludesOnNegation()
-    {
-        var (inWithNull, notInWithNull) = (_parser.Parse("A in (1, null)"), _parser.Parse("not (A in (1, null))"));
-        var (onlyNull, notOnlyNull) = (_parser.Parse("A in (null)"), _parser.Parse("not (A in (null))"));
-        inWithNull.Should().BeOfType<BinaryExpression>().Which.Operator.Should().Be(BinaryOperator.Or);
-        onlyNull.Should().BeOfType<UnaryExpression>().Which.Operator.Should().Be(UnaryOperator.IsNull);
-        foreach (var (value, inExpected, nullExpected) in new (int?, bool, bool)[] { (1, true, false), (2, false, false), (null, true, true) })
-        {
-            var props = new Dictionary<string, JsonElement> { ["A"] = JsonSerializer.SerializeToElement(value) };
-            InMemoryFilterEvaluator.Evaluate(inWithNull, props).Should().Be(inExpected);
-            InMemoryFilterEvaluator.Evaluate(notInWithNull, props).Should().Be(!inExpected);
-            InMemoryFilterEvaluator.Evaluate(onlyNull, props).Should().Be(nullExpected);
-            InMemoryFilterEvaluator.Evaluate(notOnlyNull, props).Should().Be(!nullExpected);
-        }
-    }
+    [Theory]
+    [InlineData("A in (1, null)", 1, true)]
+    [InlineData("A in (1, null)", 2, false)]
+    [InlineData("A in (1, null)", null, true)]
+    [InlineData("A in (null)", 1, false)]
+    [InlineData("A in (null)", null, true)]
+    public void Parse_InOperatorWithNullLiteral_MatchesNullRows(string filter, int? value, bool expected)
+        => AssertMatchAndComplement(filter, RowOf(("A", value)), expected);
 
     [Trait("Tier", "Fast")]
-    [Fact]
-    public void Parse_InOperatorWithPropertyOperand_UsesNullSafeEquality()
+    [Theory]
+    [InlineData("A in (B)", null, null, true)]
+    [InlineData("A in (B)", null, 1, false)]
+    [InlineData("A in (B)", 1, null, false)]
+    [InlineData("A in (B)", 1, 1, true)]
+    [InlineData("A in (B)", 1, 2, false)]
+    [InlineData("A in (1, B)", null, null, true)]
+    [InlineData("A in (1, B)", null, 1, false)]
+    [InlineData("A in (1, B)", 1, null, true)]
+    [InlineData("A in (1, B)", 3, 2, false)]
+    [InlineData("A in (null, B)", null, 2, true)]
+    [InlineData("A in (null, B)", 3, 2, false)]
+    public void Parse_InOperatorWithPropertyOperand_UsesNullSafeEquality(string filter, int? left, int? right, bool expected)
+        => AssertMatchAndComplement(filter, RowOf(("A", left), ("B", right)), expected);
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    public void Parse_InOperatorWithManyPropertyOperands_StaysWithinTheDepthLimit(int value, bool expected)
     {
-        var (inProp, notInProp) = (_parser.Parse("A in (B)"), _parser.Parse("not (A in (B))"));
-        var (inMixed, notInMixed) = (_parser.Parse("A in (1, B)"), _parser.Parse("not (A in (1, B))"));
-        foreach (var (left, right, equal) in new (int?, int?, bool)[] { (null, null, true), (null, 1, false), (1, null, false), (1, 1, true), (1, 2, false) })
-        {
-            var props = new Dictionary<string, JsonElement> { ["A"] = JsonSerializer.SerializeToElement(left), ["B"] = JsonSerializer.SerializeToElement(right) };
-            InMemoryFilterEvaluator.Evaluate(inProp, props).Should().Be(equal);
-            InMemoryFilterEvaluator.Evaluate(notInProp, props).Should().Be(!equal);
-            InMemoryFilterEvaluator.Evaluate(inMixed, props).Should().Be(left == 1 || equal);
-            InMemoryFilterEvaluator.Evaluate(notInMixed, props).Should().Be(left != 1 && !equal);
-        }
+        var members = string.Join(", ", Enumerable.Range(0, 200).Select(static index => $"P{index}"));
+
+        var filter = _parser.Parse($"A in ({members})");
+
+        InMemoryFilterEvaluator.Evaluate(filter, RowOf(("A", value), ("P199", 3))).Should().Be(expected);
     }
+
+    private void AssertMatchAndComplement(string filter, Dictionary<string, JsonElement> row, bool expected)
+    {
+        InMemoryFilterEvaluator.Evaluate(_parser.Parse(filter), row).Should().Be(expected, "the filter is {0}", filter);
+        InMemoryFilterEvaluator.Evaluate(_parser.Parse($"not ({filter})"), row)
+            .Should().Be(!expected, "the filter is not ({0})", filter);
+    }
+
+    private static Dictionary<string, JsonElement> RowOf(params (string Name, int? Value)[] fields)
+        => fields.ToDictionary(static field => field.Name, static field => JsonSerializer.SerializeToElement(field.Value));
 }
