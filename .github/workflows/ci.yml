@@ -2843,13 +2843,11 @@ jobs:
     # signal on every selective run. It requires only the change classes it
     # depends on and runs alongside the shard matrix under a 90-minute ceiling.
     if: ${{ !cancelled() && !failure() && needs.changes.outputs.integration_changes == 'true' && fromJson(needs.changes.outputs.specialized_lanes).aot && needs.changes.outputs.non_test_changes == 'true' }}
-    # Native AOT needs a heavy runner even with the low-memory compiler settings, so
-    # trusted runs use the honua-heavy pool when vars.HONUA_HEAVY_RUNNER is
-    # set; fork code never does.
-    runs-on: ${{ github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_attempt == 1 && needs.producer-runner.outputs.trunk-full-runner && fromJSON(needs.producer-runner.outputs.trunk-full-runner) || vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
-    needs: [build, changes, core-package-compatibility, postgres-compat, producer-runner]
-    # Single-threaded ILC avoids compiler memory exhaustion; the verification
-    # publish takes about 55 minutes, as in the AOT image build.
+    # The native compile uses one thread, so on the shared build host it slows with every job
+    # beside it. A hosted runner gives it a machine of its own.
+    runs-on: ubuntu-latest
+    needs: [build, changes, core-package-compatibility, postgres-compat]
+    # Single-threaded ILC avoids compiler memory exhaustion.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
