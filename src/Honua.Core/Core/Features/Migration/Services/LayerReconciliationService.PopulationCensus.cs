@@ -4,6 +4,7 @@
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Migration.Domain;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Core.Features.Migration.Services;
 
@@ -128,6 +129,7 @@ public sealed partial class LayerReconciliationService
                 .ConfigureAwait(false);
             if (topology.Count != call.Indexes.Count)
             {
+                Log.BatchTopologyCountMismatch(_logger, call.SourceLayerId, topology.Count, call.Indexes.Count);
                 return (call.Verdicts, true);
             }
 
@@ -265,6 +267,7 @@ public sealed partial class LayerReconciliationService
             InheritedSourceDefects = summary.InheritedNull + summary.InheritedInvalid,
             MigrationLosses = migrationLosses,
             SourceDefectRewrites = summary.Rewrites,
+            ScanCapped = summary.ScanCapped,
             Classification = ClassifyStreamedGeometry(migrationLosses, summary),
             Reason = reason
         };
@@ -272,8 +275,7 @@ public sealed partial class LayerReconciliationService
 
     private static int CountUnconvertedLosses(SourceGeometryCensus census, PopulationComparisonSummary summary)
         => census.UnconvertedTargetFeatureIds.Count(
-            targetId => (!summary.ScanCapped || summary.SeenIds.Contains(targetId))
-                && !summary.WellFormedUnconvertedIds.Contains(targetId));
+            targetId => !summary.WellFormedUnconvertedIds.Contains(targetId));
 
     private static string ClassifyStreamedGeometry(int migrationLosses, PopulationComparisonSummary summary)
         => migrationLosses > 0
@@ -318,5 +320,16 @@ public sealed partial class LayerReconciliationService
                 targetFields.Add(key.Trim());
             }
         }
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(8022, LogLevel.Warning,
+            "Layer reconciliation batch topology validator returned {ActualCount} result(s) for {ExpectedCount} geometries on source layer '{SourceLayerId}'")]
+        public static partial void BatchTopologyCountMismatch(
+            ILogger logger,
+            string sourceLayerId,
+            int actualCount,
+            int expectedCount);
     }
 }

@@ -187,9 +187,79 @@ public sealed partial class LayerReconciliationServiceTests
         result.Layers[0].Content.Classification.Should().Be(MigrationReconciliationClassifications.Pass);
         result.Layers[0].Extent.Classification.Should().Be(MigrationReconciliationClassifications.Pass);
         result.Layers[0].Geometry.Classification.Should().Be(MigrationReconciliationClassifications.Warn);
+        result.Layers[0].Geometry.ScanCapped.Should().BeTrue();
         result.Layers[0].Geometry.Sampled.Should().Be(10_000);
         result.Layers[0].Geometry.Valid.Should().Be(10_000);
         result.Layers[0].Geometry.Reason.Should().Contain("10000 pages");
+
+        var fidelity = MigrationFidelityEvaluator.Evaluate(new MigrationFidelityEvaluationInput
+        {
+            LayerName = "svc#0",
+            PublishedTarget = true,
+            DataReconciliation = result,
+            DataReconciliationExecuted = true,
+            CatalogReconciliation = BuildPassingCatalogReport(result),
+            CatalogReconciliationExecuted = true
+        });
+        fidelity.Verdict.Should().Be(MigrationFidelityVerdicts.Unverified);
+        fidelity.IsBlocking.Should().BeFalse();
+        fidelity.Differences.Should().ContainSingle(difference =>
+            difference.Code == MigrationFidelityDifferenceCodes.GeometryScanCapped
+            && difference.Severity == MigrationFidelityDifferenceSeverities.Unverified);
+    }
+
+    private static MigrationCatalogReconciliationReport BuildPassingCatalogReport(MigrationReconciliationArtifact result)
+        => new()
+        {
+            RunId = result.RunId,
+            SourceKind = result.SourceKind,
+            Summary = new MigrationCatalogReconciliationSummary { ResourceCount = 1 },
+            Resources =
+            [
+                new MigrationCatalogReconciliationResource
+                {
+                    SourceResourceId = "svc#0",
+                    Classification = MigrationCatalogReconciliationClassifications.Pass
+                }
+            ]
+        };
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Reconcile_UnconvertedGeometryPastPageCap_StillReportsMigrationLossAndFailsGeometryProbe()
+    {
+        const long totalFeatures = 10_002;
+        var reader = BuildExceedingPageCapReader(totalFeatures);
+        var request = BuildExceedingPageCapRequest(
+            totalFeatures,
+            new SourceGeometryCensus { UnconvertedTargetFeatureIds = new HashSet<long> { 10_002 } });
+
+        var result = await NewService(reader).ReconcileAsync(request);
+
+        result.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Geometry.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Geometry.MigrationLosses.Should().Be(1);
+        result.Layers[0].Geometry.ScanCapped.Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Reconcile_BatchTopologyValidatorReturnsWrongCount_LogsWarningAndFailsGeometry()
+    {
+        var reader = BuildMultiPageCensusReader();
+        var logger = new RecordingLogger<LayerReconciliationService>();
+        var service = new LayerReconciliationService(
+            reader, TimeProvider.System, logger, topologyValidator: new WrongCountBatchTopologyValidator());
+
+        var result = await service.ReconcileAsync(BuildStreamedCensusRequest());
+
+        result.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Geometry.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Geometry.Reason.Should().Contain("could not be verified");
+        logger.Entries.Should().ContainSingle(entry =>
+            entry.Level == LogLevel.Warning
+            && entry.EventId.Id == 8022
+            && entry.Message.Contains("svc#0", StringComparison.Ordinal));
     }
 
     [Trait("Tier", "Fast")]
@@ -239,7 +309,9 @@ public sealed partial class LayerReconciliationServiceTests
         };
     }
 
-    private static LayerReconciliationRequest BuildExceedingPageCapRequest(long sourceCount)
+    private static LayerReconciliationRequest BuildExceedingPageCapRequest(
+        long sourceCount,
+        SourceGeometryCensus? sourceGeometry = null)
         => new()
         {
             RunId = "exceeding-cap-run",
@@ -253,7 +325,7 @@ public sealed partial class LayerReconciliationServiceTests
                 TargetContainsOnlyImportedFeatures = true,
                 SourceExtent = BoundingBox.Create(0, 0, 10, 10, 4326),
                 SourceFieldNames = ["NAME", "CODE"],
-                SourceGeometry = new SourceGeometryCensus()
+                SourceGeometry = sourceGeometry ?? new SourceGeometryCensus()
             }]
         };
 
@@ -277,6 +349,20 @@ public sealed partial class LayerReconciliationServiceTests
         public Task<GeometryValidationResult> ValidateTopologyAsync(byte[] wkb, CancellationToken cancellationToken = default)
             => Task.FromException<GeometryValidationResult>(
                 new InvalidOperationException("single topology check failed"));
+
+        public Task<GeometryRepairResult> RepairAsync(byte[] wkb, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class WrongCountBatchTopologyValidator : IGeometryTopologyValidator, IBatchGeometryTopologyValidator
+    {
+        public Task<IReadOnlyList<GeometryValidationResult>> ValidateTopologiesAsync(
+            IReadOnlyList<byte[]> wkbs,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<GeometryValidationResult>>([]);
+
+        public Task<GeometryValidationResult> ValidateTopologyAsync(byte[] wkb, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("The census must use the batch path.");
 
         public Task<GeometryRepairResult> RepairAsync(byte[] wkb, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
