@@ -53,6 +53,33 @@ public sealed class ImageServerExportTilesBoundsTests
         allocated.Should().BeLessThan(8 * 1024 * 1024, "the plan must not hold the full tile grid in memory");
     }
 
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task EstimateAsync_AntimeridianCrossingExtent_ReturnsBadRequest()
+    {
+        var handler = new ImageServerExportTilesHandler(
+            ImageServerTestFixtures.BuildGraphWithLayer(StorageLayerId),
+            Substitute.For<IRasterStore>(),
+            NullLogger<ImageServerExportTilesHandler>.Instance);
+        var context = CreateContext();
+        var values = new Dictionary<string, StringValues>
+        {
+            ["f"] = "json",
+            ["format"] = "png",
+            ["levels"] = "0-2",
+            ["exportExtent"] = """{"xmin":170,"ymin":-20,"xmax":-170,"ymax":20,"spatialReference":{"wkid":4326}}""",
+        };
+
+        var result = await handler.EstimateAsync(context, StorageLayerId, values, CancellationToken.None);
+
+        var (status, body) = await ExecuteAsync(context, result);
+        status.Should().Be(StatusCodes.Status200OK, body);
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.TryGetProperty("error", out var error).Should().BeTrue(body);
+        error.GetProperty("code").GetInt32().Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("exportExtent");
+    }
+
     // The plan is built synchronously on the calling thread, so its allocations are measurable there.
     private static (IResult Result, long AllocatedBytes) EstimateOnThisThread(
         ImageServerExportTilesHandler handler,

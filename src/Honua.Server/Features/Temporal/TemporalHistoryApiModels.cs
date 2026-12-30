@@ -52,6 +52,10 @@ public sealed class TemporalAsOfResponse
     public required long CurrentGeneration { get; init; }
 
     public required IReadOnlyList<TemporalFeatureStateResponse> Features { get; init; }
+
+    public bool HasMore { get; init; }
+
+    public string? NextCursor { get; init; }
 }
 
 public sealed class TemporalFeatureStateResponse
