@@ -78,9 +78,9 @@ internal static class PublishResultMaterializer
         }
 
         var audience = await PublishResultAudience.OfSignedInUsersAsync(services, cancellationToken).ConfigureAwait(false);
-        foreach (var layerId in lineage.Layers)
+        foreach (var input in lineage.Layers)
         {
-            if (!await audience.MayReadInputAsync(job.Audit.SubmitterSecurityContext, layerId, cancellationToken).ConfigureAwait(false))
+            if (!await audience.MayReadInputAsync(job.Audit.SubmitterSecurityContext, input, cancellationToken).ConfigureAwait(false))
             {
                 throw new GeoprocessingPreconditionFailedException(
                     "This result was computed from a layer that not every signed-in user may read, and a published "
@@ -88,7 +88,7 @@ internal static class PublishResultMaterializer
                     + "publish it with an access policy that matches its inputs.");
             }
 
-            if (await HasRowOrFieldPolicyAsync(services, layerId, cancellationToken).ConfigureAwait(false))
+            if (await HasRowOrFieldPolicyAsync(services, input.StorageLayerId, cancellationToken).ConfigureAwait(false))
             {
                 throw new GeoprocessingPreconditionFailedException(
                     "This result was computed from a layer with row-level security or field-masking policies, "

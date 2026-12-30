@@ -434,7 +434,7 @@ internal static partial class FeatureServerEndpoints
         var storageLayerId = snapshot.ResolveStorageLayerId(publication)
             ?? snapshot.ResolveStorageLayerId(resource)
             ?? publication.LayerIndex;
-        if (storageLayerId is null)
+        if (storageLayerId is null || TileFeatureProviderResolver.NumberLeadsToAnotherDataset(snapshot, publication, resource))
         {
             return ProblemDetailsHelpers.CreateProblem(
                 context,
