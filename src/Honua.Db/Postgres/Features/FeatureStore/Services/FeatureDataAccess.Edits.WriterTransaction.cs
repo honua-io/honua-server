@@ -150,7 +150,7 @@ internal sealed partial class FeatureDataAccess
         }
     }
 
-    private async Task<bool> ApplyOrderedEditOperationAsync(
+    internal async Task<bool> ApplyOrderedEditOperationAsync(
         int layerId,
         FeatureEditOperation operation,
         NpgsqlConnection connection,
@@ -196,6 +196,10 @@ internal sealed partial class FeatureDataAccess
                         createResults.Add(createdResult with { OperationEvidence = created.Evidence });
                         return true;
                     }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
                     // Intentionally broad: per-operation failure in an ordered batch; sanitize via
                     // GetSafeEditOperationError (avoids leaking SQL/provider internals) and let the
                     // rest of the batch continue.
@@ -222,6 +226,10 @@ internal sealed partial class FeatureDataAccess
                             feature.Attributes.GetValueOrDefault("globalId")?.ToString());
                         updateResults.Add(updatedResult with { OperationEvidence = updated.Evidence });
                         return true;
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
                     }
                     catch (FeatureEditPreconditionFailedException ex)
                     {
@@ -285,6 +293,10 @@ internal sealed partial class FeatureDataAccess
 
                         deleteResults.Add(EditOperationResult.Failure($"Feature {objectId} not found", objectId: objectId));
                         return false;
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
                     }
                     catch (FeatureEditPreconditionFailedException ex)
                     {
