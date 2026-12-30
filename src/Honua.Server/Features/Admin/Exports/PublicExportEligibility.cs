@@ -92,15 +92,33 @@ internal sealed class PublicExportEligibility(
             return PublicExportEligibilityResult.Ineligible(ReasonNotPubliclyPublished);
         }
 
+        return await EvaluateLayersAsync(
+            new SnapshotEvaluationContext(snapshot, resource, service),
+            layers,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private readonly record struct SnapshotEvaluationContext(
+        MetadataV2GraphSnapshot Snapshot,
+        MetadataV2Object Resource,
+        MetadataV2Service Service);
+
+    private async Task<PublicExportEligibilityResult> EvaluateLayersAsync(
+        SnapshotEvaluationContext context,
+        MetadataV2Layer[] layers,
+        CancellationToken cancellationToken)
+    {
         PublicExportEligibilityResult? unverified = null;
         foreach (var layer in layers)
         {
-            if (LayerReadSecurityTarget.ForLayer(snapshot, resource, layer).HasPermanentFilter)
+            if (LayerReadSecurityTarget.ForLayer(context.Snapshot, context.Resource, layer).HasPermanentFilter)
             {
                 return PublicExportEligibilityResult.Ineligible(ReasonRowFilter);
             }
 
-            var result = await EvaluateAsync(new PublicExportLayer(resource, service, layer), cancellationToken).ConfigureAwait(false);
+            var result = await EvaluateAsync(
+                new PublicExportLayer(context.Resource, context.Service, layer),
+                cancellationToken).ConfigureAwait(false);
             if (result.IsUnverified)
             {
                 unverified ??= result;
