@@ -2,11 +2,12 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers;
-using System.Globalization;
 using System.Text.Json;
 using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
+
+internal readonly record struct ODataEntityReply(Dictionary<string, object?> Entity, int StatusCode);
 
 internal static class ODataJsonResponseWriter
 {
@@ -18,82 +19,75 @@ internal static class ODataJsonResponseWriter
             return Results.Json(response, ODataJsonContext.Default.ODataResponse, contentType: contentType);
         }
 
-        var payload = SerializeEnvelope((response.Context, response.Count, response.NextLink, response.DeltaLink, response.Value));
-        return new RawJsonResult(payload, contentType, StatusCodes.Status200OK);
+        return Results.Text(
+            EncodeCollection(new CollectionEnvelope(response.Context, response.Count, response.Value)
+            {
+                NextLink = response.NextLink,
+                DeltaLink = response.DeltaLink
+            }),
+            contentType);
     }
 
     public static IResult CreateSearchResult(HttpContext context, ODataSearchResult result, string? format)
     {
         var contentType = ODataUtilityService.GetODataContentType(context.Request, format);
-        if (!ODataProtocolHeaders.IsIeee754Compatible(context.Request, format))
-        {
-            return Results.Json(result, ODataJsonContext.Default.ODataSearchResult, contentType: contentType);
-        }
-
-        var payload = SerializeEnvelope((result.Context, result.Count, result.NextLink, null, result.Value));
-        return new RawJsonResult(payload, contentType, StatusCodes.Status200OK);
+        return ODataProtocolHeaders.IsIeee754Compatible(context.Request, format)
+            ? Results.Text(
+                EncodeCollection(new CollectionEnvelope(result.Context, result.Count, result.Value) { NextLink = result.NextLink }),
+                contentType)
+            : Results.Json(result, ODataJsonContext.Default.ODataSearchResult, contentType: contentType);
     }
 
     public static IResult CreateAggregationResult(HttpContext context, ODataAggregationResult result, string? format)
     {
         var contentType = ODataUtilityService.GetODataContentType(context.Request, format);
-        if (!ODataProtocolHeaders.IsIeee754Compatible(context.Request, format))
-        {
-            return Results.Json(result, ODataJsonContext.Default.ODataAggregationResult, contentType: contentType);
-        }
-
-        var payload = SerializeEnvelope((result.Context, result.Count, null, null, result.Value));
-        return new RawJsonResult(payload, contentType, StatusCodes.Status200OK);
+        return ODataProtocolHeaders.IsIeee754Compatible(context.Request, format)
+            ? Results.Text(EncodeCollection(new CollectionEnvelope(result.Context, result.Count, result.Value)), contentType)
+            : Results.Json(result, ODataJsonContext.Default.ODataAggregationResult, contentType: contentType);
     }
 
-    public static IResult CreateDictionaryResult(
-        HttpContext context,
-        Dictionary<string, object?> entity,
-        (string? Format, int StatusCode) options)
+    public static IResult CreateEntityResult(HttpContext context, ODataEntityReply reply, string? format)
     {
-        var contentType = ODataUtilityService.GetODataContentType(context.Request, options.Format);
-        if (!ODataProtocolHeaders.IsIeee754Compatible(context.Request, options.Format))
-        {
-            return Results.Json(
-                entity,
+        var contentType = ODataUtilityService.GetODataContentType(context.Request, format);
+        return ODataProtocolHeaders.IsIeee754Compatible(context.Request, format)
+            ? Results.Text(EncodeEntity(reply.Entity), contentType, reply.StatusCode)
+            : Results.Json(
+                reply.Entity,
                 ODataJsonContext.Default.DictionaryStringObject,
                 contentType: contentType,
-                statusCode: options.StatusCode);
-        }
-
-        var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer))
-        {
-            WriteObject(writer, entity);
-        }
-
-        return new RawJsonResult(buffer.WrittenSpan.ToArray(), contentType, options.StatusCode);
+                statusCode: reply.StatusCode);
     }
 
-    private static byte[] SerializeEnvelope((string? Context, long? Count, string? NextLink, string? DeltaLink, object[] Value) envelope)
+    public static byte[] EncodeEntity(Dictionary<string, object?> entity)
+        => Encode(values => values.WriteObject(entity));
+
+    private static byte[] EncodeCollection(CollectionEnvelope envelope)
+        => Encode(values => WriteCollection(values, envelope));
+
+    private static byte[] Encode(Action<ODataJsonValueWriter> write)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
         {
-            WriteEnvelope(writer, envelope);
+            write(new ODataJsonValueWriter(writer, ODataNumberEncoding.Ieee754Compatible));
         }
 
         return buffer.WrittenSpan.ToArray();
     }
 
-    private static void WriteEnvelope(
-        Utf8JsonWriter writer,
-        (string? Context, long? Count, string? NextLink, string? DeltaLink, object[] Value) envelope)
+    private static void WriteCollection(ODataJsonValueWriter values, CollectionEnvelope envelope)
     {
+        var writer = values.Writer;
         writer.WriteStartObject();
         if (envelope.Context is not null)
         {
             writer.WriteString("@odata.context", envelope.Context);
         }
 
-        if (envelope.Count.HasValue)
+        if (envelope.Count is { } count)
         {
-            writer.WriteString("@odata.count", envelope.Count.Value.ToString(CultureInfo.InvariantCulture));
+            writer.WritePropertyName("@odata.count");
+            values.WriteInt64(count);
         }
 
         if (envelope.NextLink is not null)
@@ -107,77 +101,13 @@ internal static class ODataJsonResponseWriter
         }
 
         writer.WritePropertyName("value");
-        WriteArray(writer, envelope.Value);
+        values.WriteArray(envelope.Value);
         writer.WriteEndObject();
     }
 
-    private static void WriteObject(Utf8JsonWriter writer, IReadOnlyDictionary<string, object?> dictionary)
+    private sealed record CollectionEnvelope(string? Context, long? Count, object[] Value)
     {
-        writer.WriteStartObject();
-        foreach (var (key, value) in dictionary)
-        {
-            writer.WritePropertyName(key);
-            WriteValue(writer, value);
-        }
-
-        writer.WriteEndObject();
-    }
-
-    private static void WriteArray(Utf8JsonWriter writer, IEnumerable<object?> items)
-    {
-        writer.WriteStartArray();
-        foreach (var item in items)
-        {
-            WriteValue(writer, item);
-        }
-
-        writer.WriteEndArray();
-    }
-
-    private static void WriteValue(Utf8JsonWriter writer, object? value)
-    {
-        switch (value)
-        {
-            case null: writer.WriteNullValue(); break;
-            case string s: writer.WriteStringValue(s); break;
-            case bool b: writer.WriteBooleanValue(b); break;
-            case int i: writer.WriteNumberValue(i); break;
-            case short sh: writer.WriteNumberValue(sh); break;
-            case byte bt: writer.WriteNumberValue(bt); break;
-            case long l: writer.WriteStringValue(l.ToString(CultureInfo.InvariantCulture)); break;
-            case decimal dec: writer.WriteStringValue(dec.ToString(CultureInfo.InvariantCulture)); break;
-            case double d: writer.WriteNumberValue(d); break;
-            case float f: writer.WriteNumberValue(f); break;
-            case DateTime dt: writer.WriteStringValue(dt); break;
-            case DateTimeOffset dto: writer.WriteStringValue(dto); break;
-            case ODataSpatialGeometry geometry:
-                JsonSerializer.Serialize(writer, geometry, ODataJsonContext.Default.ODataSpatialGeometry);
-                break;
-            case ODataExpandedResponse expanded:
-                WriteEnvelope(writer, (expanded.Context, expanded.Count, null, null, expanded.Value));
-                break;
-            case IReadOnlyDictionary<string, object?> dictionary:
-                WriteObject(writer, dictionary);
-                break;
-            case IEnumerable<object?> items:
-                WriteArray(writer, items);
-                break;
-            case JsonElement element:
-                element.WriteTo(writer);
-                break;
-            default:
-                JsonSerializer.Serialize(writer, value, ODataJsonContext.Default.Object);
-                break;
-        }
-    }
-
-    private sealed class RawJsonResult(byte[] payload, string contentType, int statusCode) : IResult
-    {
-        public Task ExecuteAsync(HttpContext httpContext)
-        {
-            httpContext.Response.StatusCode = statusCode;
-            httpContext.Response.ContentType = contentType;
-            return httpContext.Response.Body.WriteAsync(payload, httpContext.RequestAborted).AsTask();
-        }
+        public string? NextLink { get; init; }
+        public string? DeltaLink { get; init; }
     }
 }

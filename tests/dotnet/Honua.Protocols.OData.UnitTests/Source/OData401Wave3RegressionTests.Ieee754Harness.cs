@@ -52,6 +52,15 @@ public sealed partial class OData401Wave3RegressionTests
         row.GetProperty("big").GetString().Should().Be("9007199254740993");
         row.GetProperty("dec").ValueKind.Should().Be(JsonValueKind.String);
         row.GetProperty("dec").GetString().Should().Be("12345678901234567.8901");
+        AssertNumber(row, "a", 5);
+        AssertNumber(row, "ratio", 5);
+        AssertNumber(row.GetProperty("details"), "floors", 3);
+    }
+
+    private static void AssertNumber(JsonElement row, string property, int expected)
+    {
+        row.GetProperty(property).ValueKind.Should().Be(JsonValueKind.Number, property);
+        row.GetProperty(property).GetInt32().Should().Be(expected);
     }
 
     private static ServiceProvider CreateIeee754ServiceProvider()
@@ -62,6 +71,9 @@ public sealed partial class OData401Wave3RegressionTests
             ImmutableDictionary<string, object?>.Empty
                 .Add("big", 9007199254740993L)
                 .Add("dec", 12345678901234567.8901m)
+                .Add("a", 5L)
+                .Add("ratio", 5L)
+                .Add("details", JsonElement.Parse("""{"floors":3}"""))
                 .Add("name", "alpha"));
         var graphProvider = new TestMetadataV2GraphBuilder()
             .AddResource("res-1", "items", MetadataV2ObjectType.FeatureDataset, fields: NumericResource().SchemaFields.ToArray())
@@ -70,7 +82,8 @@ public sealed partial class OData401Wave3RegressionTests
             .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 1, storageBindingId: "bind-1", isPrimary: true)
             .BuildProvider();
 
-        var reader = Substitute.For<IFeatureReader>();
+        var reader = Substitute.For<IFeatureReader, IManagedFeatureWriteSupport>();
+        ((IManagedFeatureWriteSupport)reader).SupportsManagedWritesAsync(default, default).ReturnsForAnyArgs(true);
         reader.QueryAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(QueryResult<Feature>.Create(1, [feature]));
         reader.CountAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(1L);
@@ -108,12 +121,15 @@ public sealed partial class OData401Wave3RegressionTests
         postgisProvider.ProviderName.Returns(DataProviderNames.Postgis);
         postgisProvider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
         postgisProvider.Reader.Returns(reader);
-        postgisProvider.Writer.Returns(Substitute.For<IFeatureWriter>());
+        var writer = Substitute.For<IFeatureWriter>();
+        writer.ApplyEditsAsync(1, Arg.Any<FeatureEditBatch>(), Arg.Any<CancellationToken>())
+            .Returns(FeatureEditResult.Success(1, 0, 0, [9007199254740993L], [EditOperationResult.Success(9007199254740993L)]));
+        postgisProvider.Writer.Returns(writer);
         services.AddSingleton(new Honua.Core.Features.FeatureStore.Services.FeatureProviderQueryRouter(
             Substitute.For<ISecureConnectionRegistry>(),
             new Honua.Core.Features.FeatureStore.Services.FeatureDataProviderRegistry([postgisProvider])));
         services.AddSingleton(reader);
-        services.AddSingleton(Substitute.For<IFeatureWriter>());
+        services.AddSingleton(writer);
         services.AddSingleton(new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>()));
         services.AddSingleton(Substitute.For<IRelationshipStore>());
         services.AddSingleton(Substitute.For<IResponseCache>());
@@ -126,7 +142,7 @@ public sealed partial class OData401Wave3RegressionTests
         services.AddSingleton(Substitute.For<ICrsRegistry>());
         services.AddSingleton<IETagService, ETagService>();
         services.AddSingleton(new FeatureMutationValidator(Substitute.For<IGeometryValidator>()));
-        services.AddSingleton(Options.Create(new RbacOptions()));
+        services.AddSingleton(Options.Create(new RbacOptions { DataEditorRoles = ["editor"] }));
         services.AddSingleton(Options.Create(new LimitsOptions()));
         services.AddSingleton(Options.Create(new ODataOptions()));
     }

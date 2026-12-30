@@ -614,7 +614,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                     IncludeContext = includeContext,
                     ComputeExpressions = computeExpressions,
                     GeometryService = _geometryService,
-                    PropertyTypes = includeContext ? ODataDynamicPropertyTypes.From(resource) : ODataDynamicPropertyTypes.None,
+                    PropertyTypes = includeContext ? ODataDynamicPropertyTypes.From(resource) : ODataDynamicPropertyTypes.WithoutAnnotations(resource),
                     Ieee754Compatible = ODataProtocolHeaders.IsIeee754Compatible(context.Request, format)
                 },
                 effectiveToken);

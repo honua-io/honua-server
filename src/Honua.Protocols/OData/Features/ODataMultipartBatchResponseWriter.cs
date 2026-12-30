@@ -90,7 +90,8 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
         var bodyJson = item.Body is null ? null : SerializeBody(item.Body);
         if (bodyJson != null)
         {
-            _builder.Append("Content-Type: application/json\r\n");
+            var contentType = item.Headers?.GetValueOrDefault("Content-Type") ?? "application/json";
+            _builder.Append("Content-Type: ").Append(SanitizeHeaderValue(contentType)).Append("\r\n");
             _builder.Append("Content-Length: ")
                 .Append(Encoding.UTF8.GetByteCount(bodyJson).ToString(CultureInfo.InvariantCulture))
                 .Append("\r\n");
@@ -108,7 +109,9 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
         foreach (var header in headers ?? [])
         {
             var key = SanitizeHeaderValue(header.Key);
-            if (key.Length == 0 || key.Contains(':', StringComparison.Ordinal))
+            if (key.Length == 0
+                || key.Contains(':', StringComparison.Ordinal)
+                || key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

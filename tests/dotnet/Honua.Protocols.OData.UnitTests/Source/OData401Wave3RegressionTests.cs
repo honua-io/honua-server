@@ -16,7 +16,6 @@ using Honua.Protocols.OData.Models;
 using Honua.Protocols.OData.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -36,6 +35,8 @@ public sealed partial class OData401Wave3RegressionTests
             new MetadataV2Field { Name = "b", Type = MetadataV2FieldType.Integer },
             new MetadataV2Field { Name = "big", Type = MetadataV2FieldType.BigInteger },
             new MetadataV2Field { Name = "dec", Type = MetadataV2FieldType.Decimal },
+            new MetadataV2Field { Name = "ratio", Type = MetadataV2FieldType.Double },
+            new MetadataV2Field { Name = "details", Type = MetadataV2FieldType.Json },
             new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }
         ]
     };
@@ -316,75 +317,6 @@ public sealed partial class OData401Wave3RegressionTests
         var attrs = new Dictionary<string, object?> { ["big"] = doc.RootElement.GetProperty("big") };
         ODataExactNumbers.Read(attrs, NumericResource(), ODataNumberEncoding.Standard)["big"].Should().BeOfType<JsonElement>();
         ODataExactNumbers.Read(attrs, NumericResource(), ODataNumberEncoding.Ieee754Compatible)["big"].Should().Be(9007199254740993L);
-    }
-
-    [UnitTheory]
-    [InlineData("10")]
-    [InlineData(null)]
-    public async Task Ieee754Compatible_BufferedFeaturePages_EncodeInt64DecimalAndCountAsStrings(string? top)
-    {
-        await using var provider = CreateIeee754ServiceProvider();
-        using var scope = provider.CreateScope();
-        var handler = scope.ServiceProvider.GetRequiredService<ODataStreamingQueryHandler>();
-        var context = CreateIeee754HttpContext(scope.ServiceProvider, "/odata/Layers(1)/Features");
-
-        var result = await handler.HandleGetFeaturesAsync(context, layerId: 1, top: top, count: "true");
-        using var doc = await ExecuteJsonResultAsync(context, result);
-
-        AssertCountAndFeatureRowEncodedAsStrings(doc.RootElement);
-    }
-
-    [UnitTest]
-    public async Task Ieee754Compatible_SearchResponse_EncodesInt64DecimalAndCountAsStrings()
-    {
-        await using var provider = CreateIeee754ServiceProvider();
-        using var scope = provider.CreateScope();
-        var handler = scope.ServiceProvider.GetRequiredService<ODataStreamingQueryHandler>();
-        var context = CreateIeee754HttpContext(scope.ServiceProvider, "/odata/Layers(1)/Features");
-
-        var result = await handler.HandleGetFeaturesAsync(context, layerId: 1, search: "alpha", count: "true");
-        using var doc = await ExecuteJsonResultAsync(context, result);
-
-        AssertCountAndFeatureRowEncodedAsStrings(doc.RootElement);
-    }
-
-    [UnitTest]
-    public async Task Ieee754Compatible_ApplyResponse_EncodesInt64DecimalAndCountAsStrings()
-    {
-        await using var provider = CreateIeee754ServiceProvider();
-        using var scope = provider.CreateScope();
-        var handler = scope.ServiceProvider.GetRequiredService<ODataStreamingQueryHandler>();
-        var context = CreateIeee754HttpContext(scope.ServiceProvider, "/odata/Layers(1)/Features");
-
-        var result = await handler.HandleGetFeaturesAsync(
-            context,
-            layerId: 1,
-            apply: "groupby((name),aggregate(big with max as maxBig,dec with max as maxDec))",
-            count: "true");
-        using var doc = await ExecuteJsonResultAsync(context, result);
-
-        var root = doc.RootElement;
-        root.GetProperty("@odata.count").ValueKind.Should().Be(JsonValueKind.String);
-        root.GetProperty("@odata.count").GetString().Should().Be("1");
-        var row = root.GetProperty("value")[0];
-        row.GetProperty("maxBig").ValueKind.Should().Be(JsonValueKind.String);
-        row.GetProperty("maxBig").GetString().Should().Be("9007199254740993");
-        row.GetProperty("maxDec").ValueKind.Should().Be(JsonValueKind.String);
-        row.GetProperty("maxDec").GetString().Should().Be("12345678901234567.8901");
-    }
-
-    [UnitTest]
-    public async Task Ieee754Compatible_SingleEntityResponse_EncodesInt64AndDecimalAsStrings()
-    {
-        await using var provider = CreateIeee754ServiceProvider();
-        using var scope = provider.CreateScope();
-        var handler = scope.ServiceProvider.GetRequiredService<ODataCrudHandler>();
-        var context = CreateIeee754HttpContext(scope.ServiceProvider, "/odata/Features(1,9007199254740993)");
-
-        var result = await handler.HandleGetSingleFeatureAsync(context, layerId: 1, objectId: 9007199254740993L);
-        using var doc = await ExecuteJsonResultAsync(context, result);
-
-        AssertFeatureRowEncodedAsStrings(doc.RootElement);
     }
 
     private static ODataQueryService CreateQueryService()

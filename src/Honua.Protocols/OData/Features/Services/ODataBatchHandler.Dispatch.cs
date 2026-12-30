@@ -131,7 +131,8 @@ internal sealed partial class ODataBatchHandler
                 _ => CreateUnsupportedBatchRequestResult(batchContext, request, parsed)
             };
 
-            return await CreateBatchResponseItemAsync(request.Id, batchContext, result);
+            var responseItem = await CreateBatchResponseItemAsync(request.Id, batchContext, result);
+            return DeclareEncodingUnlikeEnvelope(responseItem, batchContext.Response.ContentType, context.Request);
         }
         catch (ArgumentException ex)
         {

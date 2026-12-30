@@ -309,7 +309,7 @@ internal sealed partial class ODataQueryHandler(
             }
 
             ODataUtilityService.SetODataHeaders(context);
-            return ODataJsonResponseWriter.CreateDictionaryResult(context, payload, (format, StatusCodes.Status200OK));
+            return ODataJsonResponseWriter.CreateEntityResult(context, new ODataEntityReply(payload, StatusCodes.Status200OK), format);
         }
         catch (OperationCanceledException)
             when (ODataUtilityService.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
@@ -709,7 +709,7 @@ internal sealed partial class ODataQueryHandler(
             var hiddenFields = resource.HiddenSchemaFieldNames();
             var propertyTypes = ODataUtilityService.ShouldIncludeContext(context.Request, format)
                 ? ODataDynamicPropertyTypes.From(resource)
-                : ODataDynamicPropertyTypes.None;
+                : ODataDynamicPropertyTypes.WithoutAnnotations(resource);
 
             // Convert features to OData format
             var featuresData = queryResult.Items.Select(f =>

@@ -108,7 +108,7 @@ internal sealed partial class ODataAggregationHandler
         return new ODataAggregationResult
         {
             Context = $"{baseUrl}/odata/$metadata#Features",
-            Value = aggregatedValues
+            Value = WithDeclaredTypes(aggregatedValues, (terminal, resource))
         };
     }
 
