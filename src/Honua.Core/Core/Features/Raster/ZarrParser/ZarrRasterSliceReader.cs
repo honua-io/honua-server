@@ -99,6 +99,7 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
 
         RasterExtent outputExtent;
         RasterExtent nativeReadBounds;
+        RasterExtent unclippedNativeBounds;
         if (!needsReprojection)
         {
             var requestedBounds = request.Bounds ?? metadata.Extent;
@@ -115,6 +116,7 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
             // covered pixels stay positioned accurately and uncovered areas render transparent.
             nativeReadBounds = Clamp(requestedBounds, metadata.Extent);
             outputExtent = requestedBounds;
+            unclippedNativeBounds = requestedBounds;
         }
         else
         {
@@ -155,6 +157,7 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
             }
 
             nativeReadBounds = Clamp(computedNative, metadata.Extent);
+            unclippedNativeBounds = computedNative;
         }
 
         if (!TryResolveSelections(
@@ -180,18 +183,13 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
             "honua.slice.dimensions",
             string.Join(',', request.Selections.Select(static selection => selection.Dimension)));
 
-        var tileBounds = new ZarrTileBounds(
-            nativeReadBounds.XMin, nativeReadBounds.YMin, nativeReadBounds.XMax, nativeReadBounds.YMax);
-        if (!ZarrTileSlicePlanner.TryPlan(
-                metadata,
-                variable,
-                tileBounds,
-                datetime,
-                verticalIndex,
-                MaxSubsetBytes,
-                out var slice,
-                out var planError))
+        var planResult = PlanSlice(
+            metadata,
+            request,
+            new SlicePlanTarget(nativeReadBounds, unclippedNativeBounds, variable, datetime, verticalIndex));
+        if (planResult.Plan is not { } slice)
         {
+            var planError = planResult.Error;
             var status = planError?.Contains("does not intersect", StringComparison.Ordinal) == true
                 ? ZarrRasterSliceReadStatus.OutsideCoverage
                 : ZarrRasterSliceReadStatus.InvalidSelection;
@@ -212,7 +210,7 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
                         Bucket = registration.Bucket,
                         RootPath = registration.RootPath,
                         Metadata = metadata,
-                        Request = slice!.Plan.Request,
+                        Request = slice.Plan.Request,
                     },
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -506,6 +504,62 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
             XMax = Math.Min(bounds.XMax, extent.XMax),
             YMax = Math.Min(bounds.YMax, extent.YMax),
         };
+
+    private readonly record struct SlicePlanTarget(
+        RasterExtent NativeReadBounds,
+        RasterExtent UnclippedNativeBounds,
+        string? Variable,
+        (DateTimeOffset? Start, DateTimeOffset? End)? Datetime,
+        int? VerticalIndex);
+
+    private static ZarrTileSlicePlanResult PlanSlice(
+        ZarrStoreMetadata metadata,
+        ZarrRasterSliceReadRequest request,
+        SlicePlanTarget target)
+    {
+        var bounds = target.NativeReadBounds;
+        var (targetPixelWidth, targetPixelHeight) = ComputeTargetPixels(
+            request,
+            bounds,
+            target.UnclippedNativeBounds);
+        return ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
+        {
+            Metadata = metadata,
+            Variable = target.Variable,
+            Bounds = new ZarrTileBounds(bounds.XMin, bounds.YMin, bounds.XMax, bounds.YMax),
+            Datetime = target.Datetime,
+            VerticalIndex = target.VerticalIndex,
+            MaxOutputBytes = MaxSubsetBytes,
+            TargetPixelWidth = targetPixelWidth,
+            TargetPixelHeight = targetPixelHeight,
+        });
+    }
+
+    private static (int Width, int Height) ComputeTargetPixels(
+        ZarrRasterSliceReadRequest request,
+        RasterExtent nativeReadBounds,
+        RasterExtent unclippedNativeBounds)
+        => (
+            ScaleTargetDimension(
+                request.OutputWidth,
+                nativeReadBounds.XMax - nativeReadBounds.XMin,
+                unclippedNativeBounds.XMax - unclippedNativeBounds.XMin),
+            ScaleTargetDimension(
+                request.OutputHeight,
+                nativeReadBounds.YMax - nativeReadBounds.YMin,
+                unclippedNativeBounds.YMax - unclippedNativeBounds.YMin));
+
+    private static int ScaleTargetDimension(int outputPixels, double readSpan, double unclippedSpan)
+    {
+        if (!double.IsFinite(readSpan) || !double.IsFinite(unclippedSpan) ||
+            readSpan <= 0.0 || unclippedSpan <= 0.0 || readSpan >= unclippedSpan)
+        {
+            return outputPixels;
+        }
+
+        var scaled = (int)Math.Round(outputPixels * (readSpan / unclippedSpan), MidpointRounding.AwayFromZero);
+        return Math.Clamp(scaled, 1, outputPixels);
+    }
 
     private static ZarrRasterSliceReadResult Finish(
         ZarrRasterSliceReadStatus status,
