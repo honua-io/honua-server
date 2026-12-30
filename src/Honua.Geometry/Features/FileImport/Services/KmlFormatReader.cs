@@ -26,6 +26,7 @@ internal static partial class KmlFormatReader
     [GeneratedRegex(@"\s*,\s*")]
     private static partial Regex CommaSpacing();
 
+    internal const string UnreadablePlacemarkReason = "the placemark could not be read";
     private const int MaxMultiGeometryDepth = 32;
 
     // Longitude, latitude, altitude and whatever follows them.
@@ -91,7 +92,7 @@ internal static partial class KmlFormatReader
         catch (Exception ex) when (ex is not OperationCanceledException and not InvalidDataException)
         {
             // One malformed placemark is a reported row failure; the rest of the document is still read.
-            return new UnreadableSourceFeature(placemarkIndex, "the placemark could not be read");
+            return new UnreadableSourceFeature(placemarkIndex, UnreadablePlacemarkReason);
         }
     }
 
