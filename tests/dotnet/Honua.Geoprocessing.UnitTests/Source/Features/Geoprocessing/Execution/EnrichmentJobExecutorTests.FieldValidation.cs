@@ -1,8 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Globalization;
 using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.EnrichmentCatalog.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
@@ -67,7 +69,77 @@ public sealed partial class EnrichmentJobExecutorTests
         status.Should().Be(ExecutionJobStatus.Succeeded);
     }
 
+    [UnitTheory]
+    [InlineData("outputFields", "{0}")]
+    [InlineData("aggregates", "{0}:sum")]
+    [InlineData("aggregates", "{0}:count")]
+    public async Task Enrich_FieldMaskedForSubmitter_IsRefusedLikeAnUnknownField(string parameterName, string valueFormat)
+    {
+        using var services = ServicesWithDatasetSchema(
+            ["salary"],
+            new MetadataV2Field { Name = "name" },
+            new MetadataV2Field { Name = "salary" });
+
+        var masked = await RefusalForAsync("salary");
+        var unknown = await RefusalForAsync("popluation");
+
+        masked.Should().Contain($"Unknown field 'salary' in '{parameterName}'.");
+        masked!.Replace("salary", "popluation", StringComparison.Ordinal).Should().Be(unknown);
+
+        async Task<string?> RefusalForAsync(string field)
+        {
+            var (status, error) = await RunExpectingFailureAsync(
+                services,
+                ("datasetId", DatasetId),
+                ("layerId", SourceLayerId.ToString(CultureInfo.InvariantCulture)),
+                (parameterName, string.Format(CultureInfo.InvariantCulture, valueFormat, field)));
+            status.Should().Be(ExecutionJobStatus.Failed);
+            _lastRetryable.Should().BeFalse();
+            return error;
+        }
+    }
+
+    [UnitTest]
+    public async Task Enrich_CountWithoutField_CountsMatches()
+    {
+        using var services = ServicesWithDatasetSchema(new MetadataV2Field { Name = "name" });
+
+        var (status, uri) = await RunAsync(
+            services,
+            ("datasetId", DatasetId),
+            ("layerId", SourceLayerId.ToString(CultureInfo.InvariantCulture)),
+            ("aggregates", "count"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!)
+            .Select(static feature => Convert.ToInt64(
+                feature.Attributes.GetOptionalValue(StatisticsSupport.OutputName(StatisticsSupport.StatKind.Count, string.Empty)),
+                CultureInfo.InvariantCulture))
+            .Should().BeEquivalentTo([2L, 1L]);
+    }
+
+    [UnitTest]
+    public async Task Enrich_RegisteredDefaultMaskedForSubmitter_IsLeftOutOfTheResult()
+    {
+        using var services = ServicesWithDatasetSchema(
+            ["name"],
+            new MetadataV2Field { Name = "name" },
+            new MetadataV2Field { Name = "pop" });
+
+        var (status, uri) = await RunAsync(
+            services,
+            ("datasetId", DatasetId),
+            ("layerId", SourceLayerId.ToString(CultureInfo.InvariantCulture)));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().NotBeEmpty()
+            .And.OnlyContain(feature => !feature.Attributes.GetNames().Contains("name"));
+    }
+
     private static ServiceProvider ServicesWithDatasetSchema(params MetadataV2Field[] schemaFields)
+        => ServicesWithDatasetSchema([], schemaFields);
+
+    private static ServiceProvider ServicesWithDatasetSchema(string[] maskedFields, params MetadataV2Field[] schemaFields)
     {
         var baseServices = DefaultServices(dataset: Dataset());
         var services = new ServiceCollection();
@@ -80,7 +152,14 @@ public sealed partial class EnrichmentJobExecutorTests
 
         services.AddSingleton<IMetadataV2GraphProvider>(
             new StubMetadataV2GraphProvider(BuildDatasetLayerSnapshot(DatasetLayerId, schemaFields)));
+        services.AddSingleton<IFieldMaskSource>(new StubFieldMaskSource(maskedFields));
         return services.BuildServiceProvider();
+    }
+
+    private sealed class StubFieldMaskSource(string[] maskedFields) : IFieldMaskSource
+    {
+        public Task<ImmutableArray<string>> ResolveAsync(MetadataV2Object resource, CancellationToken cancellationToken = default)
+            => Task.FromResult<ImmutableArray<string>>([.. maskedFields]);
     }
 
     private sealed class StubMetadataV2GraphProvider(MetadataV2GraphSnapshot snapshot) : IMetadataV2GraphProvider
