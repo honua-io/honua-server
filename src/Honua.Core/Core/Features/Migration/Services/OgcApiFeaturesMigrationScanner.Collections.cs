@@ -299,7 +299,8 @@ public sealed partial class OgcApiFeaturesMigrationScanner
         state.Issues.MissingArtifacts.Add("collections:paging-error");
         if (_logger.IsEnabled(LogLevel.Debug))
         {
-            Log.OptionalDocumentUnavailable(_logger, "collections-page", MigrationSourceUrls.ToSafeSourceUrl(pageUri), ex);
+            var pageUrl = MigrationSourceUrls.ToSafeSourceUrl(pageUri);
+            Log.OptionalDocumentUnavailable(_logger, "collections-page", pageUrl, ex);
         }
     }
 
