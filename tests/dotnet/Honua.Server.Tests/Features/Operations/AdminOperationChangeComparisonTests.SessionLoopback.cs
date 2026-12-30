@@ -144,7 +144,7 @@ public sealed partial class AdminOperationChangeComparisonTests
                 Arg.Any<DateTimeOffset?>(),
                 Arg.Any<string?>(),
                 Arg.Any<CancellationToken>())
-            .Returns<Task<AdminApiKeyIssueResult>>(_ => throw new InvalidOperationException("Key store unavailable"));
+            .Returns<Task<AdminApiKeyCreateResult>>(_ => throw new InvalidOperationException("Key store unavailable"));
         using var handler = new AuthenticatedLoopbackHandler(failingStore, WrappedDisplaySettingsEnvelope);
         await using var harness = CreateSessionLoopbackHarness(handler, failingStore);
 

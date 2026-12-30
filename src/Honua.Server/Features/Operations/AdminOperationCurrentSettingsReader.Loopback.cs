@@ -101,7 +101,7 @@ internal static partial class AdminOperationCurrentSettingsReader
         var tenantId = fetch.Proposal.TenantId
             ?? fetch.Context.RequestServices.GetService<ITenantContext>()?.TenantId;
         var createdBy = ConsolePrincipal.ResolveActorId(fetch.Context.User);
-        AdminApiKeyIssueResult issued;
+        AdminApiKeyCreateResult issued;
         try
         {
             issued = await apiKeyStore.CreateAsync(
