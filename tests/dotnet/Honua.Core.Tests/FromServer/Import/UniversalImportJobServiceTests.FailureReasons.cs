@@ -248,7 +248,7 @@ public sealed partial class UniversalImportJobServiceTests
         return logger;
     }
 
-    private static IReadOnlyList<(LogLevel Level, EventId EventId, Exception? Exception)> ReadLogEntries(
+    private static (LogLevel Level, EventId EventId, Exception? Exception)[] ReadLogEntries(
         ILogger<UniversalImportJobService> logger)
         => logger.ReceivedCalls()
             .Where(static call => call.GetMethodInfo().Name == nameof(ILogger.Log))
