@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.TestKit.Attributes;
+using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
@@ -217,6 +218,28 @@ public sealed class Wfs20TransactionOrdinateTests
             </gml:Curve>
             """), 3857);
 
-        geometry.Coordinates.Length.Should().Be(3);
+        geometry.Coordinates.Should().Equal(
+            new Coordinate(-13627000d, 4545000d),
+            new Coordinate(-13626900d, 4545100d),
+            new Coordinate(-13626800d, 4545200d));
+    }
+
+    [UnitTest]
+    public void ParseTransactionGeometry_CollinearDecimalArcAtProjectedCoordinates_PreservesExactControlPoints()
+    {
+        var geometry = Wfs20Handler.ParseTransactionGeometry(XElement.Parse("""
+            <gml:Curve srsName="EPSG:3857" xmlns:gml="http://www.opengis.net/gml/3.2">
+              <gml:segments>
+                <gml:Arc>
+                  <gml:posList>-13626107.74 4545174.92 -13626541.53 4545587.17 -13626975.32 4545999.42</gml:posList>
+                </gml:Arc>
+              </gml:segments>
+            </gml:Curve>
+            """), 3857);
+
+        geometry.Coordinates.Should().Equal(
+            new Coordinate(-13626107.74d, 4545174.92d),
+            new Coordinate(-13626541.53d, 4545587.17d),
+            new Coordinate(-13626975.32d, 4545999.42d));
     }
 }

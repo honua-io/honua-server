@@ -2057,7 +2057,10 @@ internal sealed partial class Wfs20Handler
         var dy2 = end.Y - start.Y;
         var determinant = 2d * ((dx1 * dy2) - (dy1 * dx2));
         var scaleSquared = Math.Max((dx1 * dx1) + (dy1 * dy1), (dx2 * dx2) + (dy2 * dy2));
-        if (scaleSquared <= 0d || Math.Abs(determinant) <= 1e-12 * scaleSquared)
+        var collinearTolerance = Math.Max(
+            1e-12 * scaleSquared,
+            8d * Math.ScaleB(1d, -52) * MaxAbsCoordinate(start, middle, end) * Math.Sqrt(scaleSquared));
+        if (scaleSquared <= 0d || Math.Abs(determinant) <= collinearTolerance)
         {
             return fullCircle ? [start, middle, end, start] : [start, middle, end];
         }
@@ -2123,6 +2126,13 @@ internal sealed partial class Wfs20Handler
 
         return sampled;
     }
+
+    private static double MaxAbsCoordinate(Coordinate start, Coordinate middle, Coordinate end)
+        => Math.Max(
+            Math.Max(Math.Abs(start.X), Math.Abs(start.Y)),
+            Math.Max(
+                Math.Max(Math.Abs(middle.X), Math.Abs(middle.Y)),
+                Math.Max(Math.Abs(end.X), Math.Abs(end.Y))));
 
     private static double CounterClockwiseDelta(double from, double to)
     {
