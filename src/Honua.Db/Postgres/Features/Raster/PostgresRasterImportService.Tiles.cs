@@ -14,8 +14,8 @@ namespace Honua.Db.Postgres.Features.Raster;
 
 internal sealed partial class PostgresRasterImportService
 {
-    private const int TileBatchSize = 64;
-    private const int MaxPreGeneratedTiles = 512;
+    private const int TileBatchSize = 32;
+    private const int MaxPreGeneratedTiles = 128;
     private static readonly TimeSpan TileBatchTimeout = TimeSpan.FromSeconds(120);
     private static readonly int TileBatchTimeoutSeconds = TransactionStatementBudget.CommandTimeoutSeconds(TileBatchTimeout);
 

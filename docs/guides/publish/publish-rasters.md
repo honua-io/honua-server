@@ -36,7 +36,7 @@ Run `POST /api/v1/admin/import/raster` with these form values:
 | `layerId` | `1` |
 | `name` | `City DEM 2026` |
 
-Optional form fields: `description`, `srid` (overrides CRS detection), `acquisitionDate` (ISO 8601, used by temporal mosaic selection), `tileZoomLevels` (comma-separated integers from 0 to 24, such as `0,1,2`; ranges such as `0-2` are rejected; defaults to `0,1,2,3,4,5,6,7,8`, subject to a pre-generation cap of 512 tiles per import — zoom levels that exceed the cap are skipped, reported in the response `warnings`, and rendered on demand). For PNG/JPEG, attach the world file as another `file` value and optionally add a `.prj` sidecar. The direct PostGIS import runs synchronously and accepts at most the lower of `Limits:Imports:MaxSyncImportSize` and the fixed 50 MiB serving-process safety ceiling. Larger rasters require the durable staged-import pipeline.
+Optional form fields: `description`, `srid` (overrides CRS detection), `acquisitionDate` (ISO 8601, used by temporal mosaic selection), `tileZoomLevels` (comma-separated integers from 0 to 24, such as `0,1,2`; ranges such as `0-2` are rejected; defaults to `0,1,2,3,4,5,6,7,8`, subject to a pre-generation cap of 128 tiles per import — zoom levels that exceed the cap are skipped, reported in the response `warnings`, and rendered on demand). For PNG/JPEG, attach the world file as another `file` value and optionally add a `.prj` sidecar. The direct PostGIS import runs synchronously and accepts at most the lower of `Limits:Imports:MaxSyncImportSize` and the fixed 50 MiB serving-process safety ceiling. Larger rasters require the durable staged-import pipeline.
 
 Raster storage needs the `postgis_raster` extension in the server's database. On an install without it, such as the feature-only quickstart, the import returns `503` with that operator action (enable `postgis_raster`, then restart the server), and ImageServer service info, tile and export requests answer not found instead of a server error.
 
@@ -46,7 +46,7 @@ PNG and JPEG pictures draw bands 1, 2 and 3 as red, green and blue. A fourth ban
 
 Four-band rasters imported before this declaration was recorded default to `fourth_band_is_alpha = false` because the original file metadata is not kept. After upgrading from an earlier release, re-import existing RGBA rasters to restore transparency in PNG pictures.
 
-Imported rasters are stored with `EXTERNAL` TOAST storage (out-of-line and uncompressed) so tile, terrain, statistics, and export reads fetch only the pixels they need instead of detoasting and decompressing the entire raster on every request. Pre-generated zoom levels resolve as indexed `raster_tiles` lookups rather than full-raster clips; any zoom level skipped by the 512-tile per-import pre-generation cap renders on demand.
+Imported rasters are stored with `EXTERNAL` TOAST storage (out-of-line and uncompressed) so tile, terrain, statistics, and export reads fetch only the pixels they need instead of detoasting and decompressing the entire raster on every request. Pre-generated zoom levels resolve as indexed `raster_tiles` lookups rather than full-raster clips; any zoom level skipped by the 128-tile per-import pre-generation cap renders on demand.
 
 ### 3. Register a cloud-hosted COG (alternative to import)
 

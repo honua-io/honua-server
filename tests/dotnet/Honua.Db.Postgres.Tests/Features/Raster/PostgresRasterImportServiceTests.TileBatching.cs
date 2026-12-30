@@ -34,15 +34,15 @@ public sealed partial class PostgresRasterImportServiceTests
 
             result.Success.Should().BeTrue(result.ErrorMessage);
             result.RasterId.Should().BeGreaterThan(0);
-            result.TilesGenerated.Should().Be(341);
+            result.TilesGenerated.Should().Be(85);
             stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(60));
             result.Warnings.Should().Contain(warning =>
-                warning.Contains("5, 6, 7, 8", StringComparison.Ordinal) &&
-                warning.Contains("512", StringComparison.Ordinal) &&
+                warning.Contains("4, 5, 6, 7, 8", StringComparison.Ordinal) &&
+                warning.Contains("128", StringComparison.Ordinal) &&
                 warning.Contains("on demand", StringComparison.OrdinalIgnoreCase));
-            (await CountTilesAsync(schemaName, result.RasterId!.Value)).Should().Be(341);
+            (await CountTilesAsync(schemaName, result.RasterId!.Value)).Should().Be(85);
             var generatedZooms = await GetGeneratedZoomLevelsAsync(schemaName, result.RasterId!.Value);
-            generatedZooms.Should().Equal([0, 1, 2, 3, 4]);
+            generatedZooms.Should().Equal([0, 1, 2, 3]);
         }
         finally
         {
@@ -73,13 +73,12 @@ public sealed partial class PostgresRasterImportServiceTests
             });
 
             result.Success.Should().BeTrue(result.ErrorMessage);
-            result.TilesGenerated.Should().BeLessThanOrEqualTo(512);
-            result.TilesGenerated.Should().BeGreaterThan(100);
+            result.TilesGenerated.Should().Be(48);
             var generatedZooms = await GetGeneratedZoomLevelsAsync(schemaName, result.RasterId!.Value);
-            generatedZooms.Should().Equal([6, 7, 8, 9]);
+            generatedZooms.Should().Equal([6, 7, 8]);
             result.Warnings.Should().Contain(warning =>
-                warning.Contains("10", StringComparison.Ordinal) &&
-                warning.Contains("512", StringComparison.Ordinal));
+                warning.Contains("9, 10", StringComparison.Ordinal) &&
+                warning.Contains("128", StringComparison.Ordinal));
             result.Warnings.Should().Contain(warning =>
                 warning.Contains("-1, 25", StringComparison.Ordinal) &&
                 warning.Contains("out-of-range", StringComparison.OrdinalIgnoreCase));
