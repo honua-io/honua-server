@@ -394,7 +394,7 @@ internal static class DataEnrichmentRequestHandlers
 
     private static int? ResolveValidatedStorageLayerId(LayerValidationHelpers.MetadataV2ValidationResult validation)
         => validation is { Snapshot: { } snapshot, Publication: { } publication }
-            ? snapshot.ResolveStorageLayerId(publication, validation.Resource)
+            ? snapshot.ResolveIndexedStorageLayerId(publication, validation.Resource)
             : null;
 
     private readonly record struct EnrichFailureContext(HttpContext Context, Activity? Activity, ILogger? Logger);

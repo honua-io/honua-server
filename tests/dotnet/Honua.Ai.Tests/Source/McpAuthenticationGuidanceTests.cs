@@ -143,8 +143,11 @@ public sealed class McpAuthenticationGuidanceTests(McpAuthenticationGuidanceTest
             message.Should().Contain("X-API-Key").And.Contain("administrator")
                 .And.Contain("Authorization: Bearer").And.Contain("identity provider");
             message.Should().NotContain(uri);
-            first ??= responseBody;
-            responseBody.Should().Be(first);
+            var correlationId = document.RootElement.GetProperty("error").GetProperty("data").GetProperty("correlationId").GetString();
+            correlationId.Should().NotBeNullOrEmpty();
+            var comparableBody = responseBody.Replace(correlationId!, string.Empty, StringComparison.Ordinal);
+            first ??= comparableBody;
+            comparableBody.Should().Be(first, "nothing but the per-request correlation id may differ between a known and an unknown resource");
         }
     }
 

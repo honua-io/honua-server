@@ -120,7 +120,7 @@ internal static class OgcMapsResourceResolver
                     ? views
                     : [new DatasetMapEntry(storageLayerId, resolvedResource, resolvedService)]);
             }
-            else if (snapshot.Index.ResourcesByStorageLayerId.TryGetValue(storageLayerId, out var indexResource) &&
+            else if (FirstListedDataset(snapshot, storageLayerId) is { } indexResource &&
                      !snapshot.Index.PublicationsByResource[indexResource.Metadata.Id].Any())
             {
                 entries.Add(new DatasetMapEntry(
@@ -257,8 +257,8 @@ internal static class OgcMapsResourceResolver
         string? tenantId)
     {
         var (storageLayerId, logger) = request;
-        MetadataV2Object? indexedResource = null;
-        if (snapshot.Index.ResourcesByStorageLayerId.TryGetValue(storageLayerId, out indexedResource))
+        var indexedResource = FirstListedDataset(snapshot, storageLayerId);
+        if (indexedResource is not null)
         {
             var indexedService = ResolveOgcApiMapsService(snapshot, indexedResource, tenantId);
             if (indexedService is not null)
@@ -296,6 +296,13 @@ internal static class OgcMapsResourceResolver
 
         return (null, null);
     }
+
+    // A map draws a raster or features, so the number is not looked up by kind.
+    private static MetadataV2Object? FirstListedDataset(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+        => snapshot.Graph.StorageBindings
+            .Where(binding => binding.StorageLayerId == storageLayerId)
+            .Select(binding => snapshot.Index.ResourcesById.GetValueOrDefault(binding.ResourceId))
+            .FirstOrDefault(static resource => resource is not null);
 
     public static MetadataV2Service? ResolveOgcApiMapsService(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, string? tenantId = null)
         => EnumerateOgcApiMapsPublications(snapshot, resource, tenantId).Select(static source => source.Service).FirstOrDefault();
