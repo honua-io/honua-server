@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.GeoZarr;
+using Honua.Core.Features.Raster.Rendering;
 
 namespace Honua.Core.Features.Raster.ZarrParser;
 
@@ -26,6 +27,8 @@ public sealed record ZarrTileSliceRequest
     public int? TargetPixelWidth { get; init; }
 
     public int? TargetPixelHeight { get; init; }
+
+    public int CellMargin { get; init; }
 }
 
 public sealed record ZarrTileSlicePlanResult(ZarrTileSlicePlan? Plan, string? Error);
@@ -47,6 +50,16 @@ public sealed record ZarrTileSlicePlan(
 
 public static class ZarrTileSlicePlanner
 {
+    public static int CellMarginFor(RasterResampling resampling)
+        => resampling == RasterResampling.Bilinear ? 1 : 0;
+
+    public static int CellMarginFor(ResamplingAlgorithm resampling) => resampling switch
+    {
+        ResamplingAlgorithm.Bilinear => 1,
+        ResamplingAlgorithm.Bicubic or ResamplingAlgorithm.Lanczos => 2,
+        _ => 0,
+    };
+
     public static bool TryPlan(
         ZarrStoreMetadata metadata,
         string? variable,
@@ -78,6 +91,7 @@ public static class ZarrTileSlicePlanner
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Metadata);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(request.MaxOutputBytes);
+        ArgumentOutOfRangeException.ThrowIfNegative(request.CellMargin);
 
         var metadata = request.Metadata;
         if (metadata.Srid <= 0)
@@ -134,7 +148,7 @@ public static class ZarrTileSlicePlanner
         ZarrStoreMetadata metadata,
         (ZarrArrayMetadata Array, string? AssetPath) target)
     {
-        var (window, windowError) = ComputeGridWindow(metadata, target.Array, request.Bounds);
+        var (window, windowError) = ComputeGridWindow(metadata, target.Array, request);
         if (window is not { } resolvedWindow)
         {
             return new ZarrTileSlicePlanResult(null, windowError);
@@ -158,7 +172,7 @@ public static class ZarrTileSlicePlanner
     private static (GridWindow? Window, string? Error) ComputeGridWindow(
         ZarrStoreMetadata metadata,
         ZarrArrayMetadata array,
-        ZarrTileBounds bounds)
+        ZarrTileSliceRequest request)
     {
         var xDim = FindSpatialDimension(metadata, array, isX: true);
         var yDim = FindSpatialDimension(metadata, array, isX: false);
@@ -167,45 +181,36 @@ public static class ZarrTileSlicePlanner
             return (null, "The coverage variable does not declare resolvable X and Y dimensions for tile rendering.");
         }
 
-        if (!double.IsFinite(bounds.MinX) || !double.IsFinite(bounds.MinY)
-            || !double.IsFinite(bounds.MaxX) || !double.IsFinite(bounds.MaxY))
-        {
-            return (null, "The requested tile bounds must be finite.");
-        }
+        var bounds = request.Bounds;
+        if (!HasFiniteBounds(bounds)) return (null, "The requested tile bounds must be finite.");
 
         var extent = metadata.Extent;
-        var width = array.Shape[xDim];
-        var height = array.Shape[yDim];
-        if (width <= 0 || height <= 0
-            || !double.IsFinite(extent.XMin) || !double.IsFinite(extent.XMax)
-            || !double.IsFinite(extent.YMin) || !double.IsFinite(extent.YMax)
-            || extent.XMax <= extent.XMin || extent.YMax <= extent.YMin)
+        var (width, height) = (array.Shape[xDim], array.Shape[yDim]);
+        if (!HasValidGrid(extent, width, height))
         {
             return (null, "The coverage extent or grid dimensions are degenerate; tile rendering is unavailable.");
         }
 
-        var (xStart, xStop) = ZarrSpatialAxisCells.AlongX(metadata, width).Overlapping(bounds.MinX, bounds.MaxX);
-        var (yStart, yStop) = ZarrSpatialAxisCells.AlongY(metadata, height).Overlapping(bounds.MinY, bounds.MaxY);
-        if (xStop <= xStart || yStop <= yStart)
-        {
-            return (null, "The requested tile does not intersect the coverage extent.");
-        }
+        var (xStart, xStop) = ZarrSpatialAxisCells.AlongX(metadata, width).Overlapping(bounds.MinX, bounds.MaxX, request.CellMargin);
+        var (yStart, yStop) = ZarrSpatialAxisCells.AlongY(metadata, height).Overlapping(bounds.MinY, bounds.MaxY, request.CellMargin);
+        if (xStop <= xStart || yStop <= yStart) return (null, "The requested tile does not intersect the coverage extent.");
 
-        var cellWidth = (extent.XMax - extent.XMin) / width;
-        var cellHeight = (extent.YMax - extent.YMin) / height;
         return (new GridWindow
         {
-            Array = array,
-            XDim = xDim,
-            YDim = yDim,
-            XStart = xStart,
-            XStop = xStop,
-            YStart = yStart,
-            YStop = yStop,
-            CellWidth = cellWidth,
-            CellHeight = cellHeight,
+            Array = array, XDim = xDim, YDim = yDim,
+            XStart = xStart, XStop = xStop, YStart = yStart, YStop = yStop,
+            CellWidth = (extent.XMax - extent.XMin) / width,
+            CellHeight = (extent.YMax - extent.YMin) / height,
         }, null);
     }
+
+    private static bool HasFiniteBounds(ZarrTileBounds b)
+        => double.IsFinite(b.MinX) && double.IsFinite(b.MinY) && double.IsFinite(b.MaxX) && double.IsFinite(b.MaxY);
+
+    private static bool HasValidGrid(RasterExtent e, int width, int height)
+        => width > 0 && height > 0
+           && double.IsFinite(e.XMin) && double.IsFinite(e.XMax) && double.IsFinite(e.YMin) && double.IsFinite(e.YMax)
+           && e.XMax > e.XMin && e.YMax > e.YMin;
 
     private static ZarrTileSlicePlan BuildSlicePlan(
         ZarrStoreMetadata metadata,

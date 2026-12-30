@@ -118,6 +118,39 @@ public sealed class ZarrRenderSpecTileTests
         maskedBitmap.GetPixel(255, 255).Alpha.Should().Be(255);
     }
 
+    [UnitTest]
+    public async Task HandleAsync_BilinearAdjacentSingleCellTiles_InterpolateAcrossBordersWithoutSeams()
+    {
+        var harness = await CreateHarnessAsync();
+
+        var nearestLeft = await harness.GetTileAsync("?rescale=0,100&resampling=nearest", (2, 1, 1));
+        var bilinearLeft = await harness.GetTileAsync("?rescale=0,100&resampling=bilinear", (2, 1, 1));
+        var bilinearRight = await harness.GetTileAsync("?rescale=0,100&resampling=bilinear", (2, 2, 1));
+
+        nearestLeft.StatusCode.Should().Be(StatusCodes.Status200OK);
+        bilinearLeft.StatusCode.Should().Be(StatusCodes.Status200OK);
+        bilinearRight.StatusCode.Should().Be(StatusCodes.Status200OK);
+        bilinearLeft.Body.Should().NotEqual(nearestLeft.Body, "zoomed-in single-cell bilinear tile must blend with neighbour cells");
+
+        using var leftBitmap = SKBitmap.Decode(bilinearLeft.Body);
+        using var rightBitmap = SKBitmap.Decode(bilinearRight.Body);
+        var leftCenter = leftBitmap.GetPixel(128, 128).Red;
+        var leftSeam = leftBitmap.GetPixel(255, 128).Red;
+        var rightSeam = rightBitmap.GetPixel(0, 128).Red;
+        var rightCenter = rightBitmap.GetPixel(128, 128).Red;
+
+        leftSeam.Should().BeGreaterThan(leftCenter, "east edge of left tile must ramp toward right neighbour cell");
+        rightSeam.Should().BeLessThan(rightCenter, "west edge of right tile must ramp toward left neighbour cell");
+        Math.Abs(rightSeam - leftSeam).Should().BeLessThanOrEqualTo(1, "adjacent bilinear tiles must meet seamlessly across their shared edge");
+
+        var nearestPlan = await harness.GetTilePlanAsync("?rescale=0,100&resampling=nearest", (2, 1, 1));
+        var bilinearPlan = await harness.GetTilePlanAsync("?rescale=0,100&resampling=bilinear", (2, 1, 1));
+        using var nearestDoc = JsonDocument.Parse(nearestPlan.Body);
+        using var bilinearDoc = JsonDocument.Parse(bilinearPlan.Body);
+        nearestDoc.RootElement.GetProperty("totals").GetProperty("estimated_output_bytes").GetInt64().Should().Be(4);
+        bilinearDoc.RootElement.GetProperty("totals").GetProperty("estimated_output_bytes").GetInt64().Should().Be(36);
+    }
+
     // protects=conflicting, unsupported, and invalid expressions on Zarr return structured 400 codes with parameters and locations; fails_when=Zarr
     // returns plain text or drops code, parameters, position, or jsonPointer; no_claim=HTTP 401 behavior on anonymous requests.
     [UnitTheory]
@@ -306,15 +339,18 @@ public sealed class ZarrRenderSpecTileTests
     {
         public int ReadCount => reader.Reads.Count;
 
-        public async Task<(int StatusCode, byte[] Body, string ETag, string CacheControl)> GetTileAsync(string queryString)
+        public async Task<(int StatusCode, byte[] Body, string ETag, string CacheControl)> GetTileAsync(
+            string queryString,
+            (int Z, int X, int Y)? tile = null)
         {
+            var (z, x, y) = tile ?? (0, 0, 0);
             using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
             var context = new DefaultHttpContext { RequestServices = provider };
-            context.Request.Path = $"/api/v1/datacubes/{LayerId}/tiles/WebMercatorQuad/0/0/0";
+            context.Request.Path = $"/api/v1/datacubes/{LayerId}/tiles/WebMercatorQuad/{z}/{x}/{y}";
             context.Request.QueryString = new QueryString(queryString);
             context.Response.Body = new MemoryStream();
 
-            var result = await service.HandleAsync(context, LayerId, TileMatrixSetRegistry.WebMercatorQuadId, 0, 0, 0, CancellationToken.None);
+            var result = await service.HandleAsync(context, LayerId, TileMatrixSetRegistry.WebMercatorQuadId, z, x, y, CancellationToken.None);
             await result.ExecuteAsync(context);
             return (
                 context.Response.StatusCode,
@@ -323,11 +359,14 @@ public sealed class ZarrRenderSpecTileTests
                 context.Response.Headers.CacheControl.ToString());
         }
 
-        public async Task<(int StatusCode, byte[] Body)> GetTilePlanAsync(string queryString)
+        public async Task<(int StatusCode, byte[] Body)> GetTilePlanAsync(
+            string queryString,
+            (int Z, int X, int Y)? tile = null)
         {
+            var (z, x, y) = tile ?? (0, 0, 0);
             using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
             var context = new DefaultHttpContext { RequestServices = provider };
-            context.Request.Path = $"/api/v1/datacubes/{LayerId}/tiles/WebMercatorQuad/0/0/0/plan";
+            context.Request.Path = $"/api/v1/datacubes/{LayerId}/tiles/WebMercatorQuad/{z}/{x}/{y}/plan";
             context.Request.QueryString = new QueryString(queryString);
             context.Response.Body = new MemoryStream();
 
@@ -335,9 +374,9 @@ public sealed class ZarrRenderSpecTileTests
             {
                 LayerId = LayerId,
                 TileMatrixSetId = TileMatrixSetRegistry.WebMercatorQuadId,
-                Z = 0,
-                X = 0,
-                Y = 0,
+                Z = z,
+                X = x,
+                Y = y,
             };
             var result = await service.HandleTilePlanAsync(context, target, CancellationToken.None);
             await result.ExecuteAsync(context);

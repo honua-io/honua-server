@@ -180,26 +180,24 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
             "honua.slice.dimensions",
             string.Join(',', request.Selections.Select(static selection => selection.Dimension)));
 
-        var tileBounds = new ZarrTileBounds(
-            nativeReadBounds.XMin, nativeReadBounds.YMin, nativeReadBounds.XMax, nativeReadBounds.YMax);
-        if (!ZarrTileSlicePlanner.TryPlan(
-                metadata,
-                variable,
-                tileBounds,
-                datetime,
-                verticalIndex,
-                MaxSubsetBytes,
-                out var slice,
-                out var planError))
+        var slicePlan = ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
         {
-            var status = planError?.Contains("does not intersect", StringComparison.Ordinal) == true
+            Metadata = metadata, Variable = variable,
+            Bounds = new ZarrTileBounds(nativeReadBounds.XMin, nativeReadBounds.YMin, nativeReadBounds.XMax, nativeReadBounds.YMax),
+            Datetime = datetime, VerticalIndex = verticalIndex, MaxOutputBytes = MaxSubsetBytes,
+            TargetPixelWidth = ZarrTileRenderer.DefaultTileSize, TargetPixelHeight = ZarrTileRenderer.DefaultTileSize,
+            CellMargin = ZarrTileSlicePlanner.CellMarginFor(request.Resampling),
+        });
+        if (slicePlan.Plan is not { } slice)
+        {
+            var status = slicePlan.Error?.Contains("does not intersect", StringComparison.Ordinal) == true
                 ? ZarrRasterSliceReadStatus.OutsideCoverage
                 : ZarrRasterSliceReadStatus.InvalidSelection;
             return Finish(
                 status,
                 request.Selections.Count,
                 variable,
-                error: planError ?? "The coordinate-selected slice could not be planned.",
+                error: slicePlan.Error ?? "The coordinate-selected slice could not be planned.",
                 activity: activity);
         }
 
