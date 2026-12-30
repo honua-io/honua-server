@@ -51,6 +51,16 @@ internal static class ShapefilePolygons
 
     private static IFeature Rebuild(IFeature feature, IReadOnlyList<Coordinate[]> rings)
     {
+        // A ring cannot be left out: without its hole or its shell the shape would cover other ground.
+        // The rings carry no M, so the library's reading is checked too.
+        if (!FiniteCoordinateValidator.HasOnlyFiniteCoordinates(feature.Geometry) || !rings.All(HasOnlyFiniteCoordinates))
+        {
+            return new RejectedSourceRow(
+                feature.Attributes,
+                ImportRowCategories.InvalidGeometry,
+                "the shape has a coordinate that is NaN or infinite");
+        }
+
         var read = feature.Geometry;
         var (assembled, asWritten) = rings.Count > 0 ? Assemble(rings, read, RingWinding.Standard) : (read, false);
         if (assembled.IsEmpty)
@@ -184,6 +194,9 @@ internal static class ShapefilePolygons
         oriented.SRID = geometry.SRID;
         return oriented;
     }
+
+    private static bool HasOnlyFiniteCoordinates(Coordinate[] ring)
+        => ring.All(point => double.IsFinite(point.X) && double.IsFinite(point.Y) && !double.IsInfinity(point.Z));
 
     private static Coordinate[] Close(Coordinate[] ring)
         => ring.Length >= 3 && !ring[0].Equals2D(ring[^1]) ? [.. ring, ring[0].Copy()] : ring;

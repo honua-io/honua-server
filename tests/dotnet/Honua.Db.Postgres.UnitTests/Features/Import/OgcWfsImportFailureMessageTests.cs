@@ -1,0 +1,24 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using FluentAssertions;
+using Honua.Db.Postgres.Features.Migration;
+using Honua.TestKit.Attributes;
+using Npgsql;
+
+namespace Honua.Db.Postgres.UnitTests.Features.Import;
+
+public sealed class OgcWfsImportFailureMessageTests
+{
+    [UnitTest]
+    public void ToSafeFailureReason_LockNotAvailable_ExplainsAnotherImportOrPublish()
+    {
+        var exception = new PostgresException(
+            "could not obtain lock on relation", "ERROR", "ERROR", PostgresErrorCodes.LockNotAvailable);
+
+        var message = OgcWfsImportService.ToSafeFailureReason(exception);
+
+        message.Should().Contain("Another import or publish is currently using the target table");
+        message.Should().Contain("retry after it finishes");
+    }
+}

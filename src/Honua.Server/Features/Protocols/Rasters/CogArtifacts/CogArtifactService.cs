@@ -9,9 +9,16 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.MultiTenancy;
+using Honua.Server.Features.Admin.TileOperations;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Protocols.Rasters.CogArtifacts;
 
@@ -38,34 +45,54 @@ internal sealed record CogArtifactSource(
 
 internal sealed record CogArtifactReadTarget(CloudFile File, CogArtifactSource Source);
 
+internal readonly record struct CogArtifactScope(string? TenantId, string? SchemaName)
+{
+    public bool IsScoped => !string.IsNullOrWhiteSpace(TenantId) || !string.IsNullOrWhiteSpace(SchemaName);
+}
+
 internal sealed class CogArtifactService
 {
     internal const string ContentType = "image/tiff; application=geotiff; profile=cloud-optimized";
     internal const string OperationMetadataKey = "operation";
     internal const string PublishOperationValue = "publish-cog";
     internal const string ProxyRoutePrefix = "/api/v1/rasters/cog/";
+    internal const string TenantMetadataKey = "tenantId";
+    internal const string SchemaMetadataKey = "schemaName";
 
     private readonly IRasterStore _rasterStore;
     private readonly ICloudFileStorage _storage;
     private readonly IMetadataV2GraphProvider _graphProvider;
     private readonly ILogger<CogArtifactService> _logger;
+    private readonly ITenantContext? _tenantContext;
+    private readonly ISchemaContext? _schemaContext;
+    private readonly TenantContextOptions? _tenantOptions;
+    private readonly TenantSchemaOptions? _schemaOptions;
 
-    public CogArtifactService(
-        IRasterStore rasterStore,
-        ICloudFileStorage storage,
-        IMetadataV2GraphProvider graphProvider,
-        ILogger<CogArtifactService> logger)
+    public CogArtifactService(IServiceProvider services)
     {
-        _rasterStore = rasterStore ?? throw new ArgumentNullException(nameof(rasterStore));
-        _storage = storage ?? throw new ArgumentNullException(nameof(storage));
-        _graphProvider = graphProvider ?? throw new ArgumentNullException(nameof(graphProvider));
-        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        ArgumentNullException.ThrowIfNull(services);
+        _rasterStore = services.GetRequiredService<IRasterStore>();
+        _storage = services.GetRequiredService<ICloudFileStorage>();
+        _graphProvider = services.GetRequiredService<IMetadataV2GraphProvider>();
+        _logger = services.GetRequiredService<ILogger<CogArtifactService>>();
+        _tenantContext = services.GetService<ITenantContext>();
+        _schemaContext = services.GetService<ISchemaContext>();
+        _tenantOptions = services.GetService<IOptions<TenantContextOptions>>()?.Value;
+        _schemaOptions = services.GetService<IOptions<TenantSchemaOptions>>()?.Value;
     }
 
-    public async Task<CogArtifactSource?> ResolveSourceAsync(int layerId, CancellationToken cancellationToken)
+    public async Task<CogArtifactSource?> ResolveSourceAsync(
+        int layerId,
+        CancellationToken cancellationToken,
+        string? tenantId = null)
     {
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var publication = CogPublicationBinding.Resolve(snapshot, layerId);
+        var applyTenantScope = tenantId is not null
+            || _tenantOptions?.Enabled == true
+            || _schemaOptions?.Enabled == true;
+        var publication = applyTenantScope
+            ? CogPublicationBinding.Resolve(snapshot, layerId, NormalizeNullable(tenantId ?? _tenantContext?.TenantId))
+            : CogPublicationBinding.Resolve(snapshot, layerId);
         if (publication is null || snapshot.ResolveResource(publication) is not { } resource ||
             !snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ||
             snapshot.ResolveStorageBinding(publication) is not { StorageLayerId: not null } binding ||
@@ -79,6 +106,43 @@ internal sealed class CogArtifactService
 
     internal static string BuildObjectKey(int layerId, long rasterId)
         => $"cog/{layerId.ToString(CultureInfo.InvariantCulture)}/{rasterId.ToString(CultureInfo.InvariantCulture)}.tif";
+
+    internal static string BuildObjectKey(int layerId, long rasterId, CogArtifactScope scope)
+    {
+        if (!scope.IsScoped)
+        {
+            return BuildObjectKey(layerId, rasterId);
+        }
+
+        var canonical = CloudTileCache.FormatScopeKey(
+            NormalizeNullable(scope.TenantId),
+            NormalizeNullable(scope.SchemaName));
+        var scopeHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..32];
+        return $"cog/scoped/{scopeHash}/{layerId.ToString(CultureInfo.InvariantCulture)}/{rasterId.ToString(CultureInfo.InvariantCulture)}.tif";
+    }
+
+    internal string BuildObjectKey(CogArtifactSource source, long rasterId)
+        => BuildObjectKey(source.LayerId, rasterId, ResolveScope(source));
+
+    internal CogArtifactScope ResolveScope(CogArtifactSource source)
+    {
+        var multiTenancyEnabled = _tenantOptions?.Enabled == true || _schemaOptions?.Enabled == true;
+        var schemaRoutingEnabled = _schemaOptions?.Enabled == true;
+        var entityTenant = TileOperationExecutionCore.FirstNonBlank(
+            source.Publication.Metadata.Tenant,
+            source.Resource.Metadata.Tenant,
+            source.Service.Metadata.Tenant);
+        var tenantId = entityTenant
+            ?? (multiTenancyEnabled || (_tenantOptions is null && _schemaOptions is null)
+                ? NormalizeNullable(_tenantContext?.TenantId)
+                : null);
+        var schemaName = schemaRoutingEnabled
+            ? NormalizeNullable(_schemaContext?.CurrentSchema ?? SchemaContext.AmbientCurrentSchema)
+            : (_tenantOptions is null && _schemaOptions is null
+                ? NormalizeNullable(_schemaContext?.CurrentSchema)
+                : null);
+        return new CogArtifactScope(tenantId, schemaName);
+    }
 
     public async Task<CogArtifactPublishOutcome> PublishAsync(CogArtifactSource source, CancellationToken cancellationToken)
     {
@@ -115,7 +179,8 @@ internal sealed class CogArtifactService
             return new CogArtifactPublishOutcome(CogArtifactPublishStatus.ExportFailed, null, "COG export produced no bytes.");
         }
 
-        var objectKey = BuildObjectKey(layerId, raster.Id);
+        var scope = ResolveScope(source);
+        var objectKey = BuildObjectKey(layerId, raster.Id, scope);
         await using var content = new MemoryStream(export.Data, writable: false);
         var upload = await _storage.UploadAsync(new FileUploadRequest
         {
@@ -125,15 +190,7 @@ internal sealed class CogArtifactService
             SizeBytes = export.Data.LongLength,
             TimeToLive = null,
             ObjectKeyOverride = objectKey,
-            Metadata = ImmutableDictionary<string, string>.Empty
-                .Add(OperationMetadataKey, PublishOperationValue)
-                .Add("layerId", layerId.ToString(CultureInfo.InvariantCulture))
-                .Add("publicationId", source.Publication.Metadata.Id)
-                .Add("resourceId", source.Resource.Metadata.Id)
-                .Add("serviceId", source.Service.Metadata.Id)
-                .Add("bindingId", source.Binding.Metadata.Id)
-                .Add("bindingFingerprint", BindingFingerprint(source.Binding))
-                .Add("rasterId", raster.Id.ToString(CultureInfo.InvariantCulture)),
+            Metadata = BuildUploadMetadata(source, (layerId, raster.Id), scope),
         }, cancellationToken).ConfigureAwait(false);
 
         if (!upload.Success || upload.File is null)
@@ -205,22 +262,103 @@ internal sealed class CogArtifactService
 
         var source = await ResolveSourceAsync(layerId, cancellationToken).ConfigureAwait(false);
         if (source is null ||
-            !userMetadata.TryGetValue("publicationId", out var publicationId) ||
-            !string.Equals(publicationId, source.Publication.Metadata.Id, StringComparison.Ordinal) ||
-            !userMetadata.TryGetValue("resourceId", out var resourceId) ||
-            !string.Equals(resourceId, source.Resource.Metadata.Id, StringComparison.Ordinal) ||
-            !userMetadata.TryGetValue("serviceId", out var serviceId) ||
-            !string.Equals(serviceId, source.Service.Metadata.Id, StringComparison.Ordinal) ||
-            !userMetadata.TryGetValue("bindingId", out var bindingId) ||
-            !string.Equals(bindingId, source.Binding.Metadata.Id, StringComparison.Ordinal) ||
-            !userMetadata.TryGetValue("bindingFingerprint", out var bindingFingerprint) ||
-            !string.Equals(bindingFingerprint, BindingFingerprint(source.Binding), StringComparison.Ordinal))
+            !MatchesPublishedMetadata(userMetadata, source) ||
+            !MatchesScope((artifactId, layerId), userMetadata, ResolveScope(source)))
         {
             return null;
         }
 
         return new CogArtifactReadTarget(metadata, source);
     }
+
+    private static bool MatchesPublishedMetadata(
+        Dictionary<string, string> userMetadata,
+        CogArtifactSource source)
+        => userMetadata.TryGetValue("publicationId", out var publicationId) &&
+            string.Equals(publicationId, source.Publication.Metadata.Id, StringComparison.Ordinal) &&
+            userMetadata.TryGetValue("resourceId", out var resourceId) &&
+            string.Equals(resourceId, source.Resource.Metadata.Id, StringComparison.Ordinal) &&
+            userMetadata.TryGetValue("serviceId", out var serviceId) &&
+            string.Equals(serviceId, source.Service.Metadata.Id, StringComparison.Ordinal) &&
+            userMetadata.TryGetValue("bindingId", out var bindingId) &&
+            string.Equals(bindingId, source.Binding.Metadata.Id, StringComparison.Ordinal) &&
+            userMetadata.TryGetValue("bindingFingerprint", out var bindingFingerprint) &&
+            string.Equals(bindingFingerprint, BindingFingerprint(source.Binding), StringComparison.Ordinal);
+
+    private static ImmutableDictionary<string, string> BuildUploadMetadata(
+        CogArtifactSource source,
+        (int LayerId, long RasterId) target,
+        CogArtifactScope scope)
+    {
+        var metadata = ImmutableDictionary<string, string>.Empty
+            .Add(OperationMetadataKey, PublishOperationValue)
+            .Add("layerId", target.LayerId.ToString(CultureInfo.InvariantCulture))
+            .Add("publicationId", source.Publication.Metadata.Id)
+            .Add("resourceId", source.Resource.Metadata.Id)
+            .Add("serviceId", source.Service.Metadata.Id)
+            .Add("bindingId", source.Binding.Metadata.Id)
+            .Add("bindingFingerprint", BindingFingerprint(source.Binding))
+            .Add("rasterId", target.RasterId.ToString(CultureInfo.InvariantCulture));
+        if (!string.IsNullOrWhiteSpace(scope.TenantId))
+        {
+            metadata = metadata.Add(TenantMetadataKey, scope.TenantId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(scope.SchemaName))
+        {
+            metadata = metadata.Add(SchemaMetadataKey, scope.SchemaName);
+        }
+
+        return metadata;
+    }
+
+    private static bool MatchesScope(
+        (string ArtifactId, int LayerId) target,
+        IReadOnlyDictionary<string, string> userMetadata,
+        CogArtifactScope scope)
+        => MatchesTenantScope(target, userMetadata, scope.TenantId)
+            && MatchesSchemaScope(userMetadata, scope.SchemaName);
+
+    private static bool MatchesTenantScope(
+        (string ArtifactId, int LayerId) target,
+        IReadOnlyDictionary<string, string> userMetadata,
+        string? expectedTenant)
+    {
+        if (userMetadata.TryGetValue(TenantMetadataKey, out var storedTenant)
+            && !string.IsNullOrWhiteSpace(storedTenant))
+        {
+            return string.Equals(storedTenant, expectedTenant, StringComparison.Ordinal);
+        }
+
+        if (string.IsNullOrWhiteSpace(expectedTenant))
+        {
+            return true;
+        }
+
+        // Preserve read compatibility for pre-fix legacy cog/{layerId}/{rasterId}.tif keys
+        // in shared-schema mode, while rejecting non-legacy keys that omit tenant metadata.
+        return userMetadata.TryGetValue("rasterId", out var rasterValue)
+            && long.TryParse(rasterValue, NumberStyles.None, CultureInfo.InvariantCulture, out var rasterId)
+            && string.Equals(target.ArtifactId, BuildObjectKey(target.LayerId, rasterId), StringComparison.Ordinal);
+    }
+
+    private static bool MatchesSchemaScope(
+        IReadOnlyDictionary<string, string> userMetadata,
+        string? expectedSchema)
+    {
+        if (userMetadata.TryGetValue(SchemaMetadataKey, out var storedSchema)
+            && !string.IsNullOrWhiteSpace(storedSchema))
+        {
+            return string.Equals(storedSchema, expectedSchema, StringComparison.Ordinal);
+        }
+
+        // Schema-per-tenant mode requires explicit schema binding so colliding per-schema IDs
+        // can never read another tenant's or unscoped artifact.
+        return string.IsNullOrWhiteSpace(expectedSchema);
+    }
+
+    private static string? NormalizeNullable(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static string BindingFingerprint(MetadataV2StorageBinding binding)
     {

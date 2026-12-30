@@ -69,6 +69,10 @@ public sealed class TileNode
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TileContent? Content { get; set; }
 
+    [JsonPropertyName("contents")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TileContent>? Contents { get; set; }
+
     [JsonPropertyName("children")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TileNode>? Children { get; set; }

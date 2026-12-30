@@ -9,9 +9,12 @@ using Honua.Core.Features.Geoprocessing.Domain;
 
 namespace Honua.Geoprocessing;
 
+// A raster and a feature dataset can have the same storage layer number.
+internal readonly record struct JobInputDataset(int StorageLayerId, bool IsRaster);
+
 internal sealed record JobInputLineage
 {
-    public required IReadOnlySet<int> Layers { get; init; }
+    public required IReadOnlySet<JobInputDataset> Layers { get; init; }
 
     // False when the job read data through a selector other than a layer id (such as a managed
     // dataset), whose audience cannot be checked from the job record.
@@ -30,22 +33,22 @@ internal static class JobInputLayers
 
         var parameters = job.Spec.Parameters;
         var selectors = SelectorParameters(parameters, catalog);
-        var layers = new HashSet<int>();
+        var layers = new HashSet<JobInputDataset>();
         var isComplete = true;
         foreach (var (key, value) in parameters)
         {
             var name = key.StartsWith(ExecutionJobParameterKeys.GeoprocessingStepInputPrefix, StringComparison.Ordinal)
                 ? key[(key.LastIndexOf('.') + 1)..]
                 : null;
-            if (name is null || string.IsNullOrWhiteSpace(value) || !selectors.TryGetValue(name, out var type))
+            if (name is null || string.IsNullOrWhiteSpace(value) || !selectors.TryGetValue(name, out var declared))
             {
                 continue;
             }
 
-            if (type == ProcessParameterValueType.LayerId
+            if (declared.All(static selector => selector.Type == ProcessParameterValueType.LayerId)
                 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var layerId))
             {
-                layers.Add(layerId);
+                layers.UnionWith(declared.Select(selector => new JobInputDataset(layerId, selector.IsRaster)));
             }
             else
             {
@@ -56,11 +59,11 @@ internal static class JobInputLayers
         return new JobInputLineage { Layers = layers, IsComplete = isComplete };
     }
 
-    private static Dictionary<string, ProcessParameterValueType> SelectorParameters(
+    private static Dictionary<string, HashSet<(ProcessParameterValueType Type, bool IsRaster)>> SelectorParameters(
         IReadOnlyDictionary<string, string> parameters,
         IProcessCatalog catalog)
     {
-        var selectors = new Dictionary<string, ProcessParameterValueType>(StringComparer.OrdinalIgnoreCase);
+        var selectors = new Dictionary<string, HashSet<(ProcessParameterValueType Type, bool IsRaster)>>(StringComparer.OrdinalIgnoreCase);
         if (!parameters.TryGetValue(ExecutionJobParameterKeys.GeoprocessingProcessDefinitions, out var definitions))
         {
             return selectors;
@@ -70,11 +73,21 @@ internal static class JobInputLayers
             ExecutionJobParameterKeys.MetadataListSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var processId in processIds)
         {
-            foreach (var parameter in catalog.GetProcess(processId)?.Parameters ?? [])
+            if (catalog.GetProcess(processId) is not { } definition)
+            {
+                continue;
+            }
+
+            foreach (var parameter in definition.Parameters)
             {
                 if (parameter.ValueType == ProcessParameterValueType.LayerId || parameter.IsAuthorizationSelector)
                 {
-                    selectors[parameter.Name] = parameter.ValueType;
+                    if (!selectors.TryGetValue(parameter.Name, out var declared))
+                    {
+                        selectors[parameter.Name] = declared = [];
+                    }
+
+                    declared.Add((parameter.ValueType, PlanLayerReferences.NamesRaster(definition, parameter)));
                 }
             }
         }
