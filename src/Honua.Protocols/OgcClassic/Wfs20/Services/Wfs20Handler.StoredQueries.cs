@@ -549,9 +549,7 @@ internal sealed partial class Wfs20Handler
             {
                 Descriptor = descriptor,
                 ResourceId = input.FeatureId,
-                CqlFilter = input.Filters.CqlFilter,
-                ViewParams = input.Filters.ViewParams,
-                ViewParamsError = input.Filters.ViewParamsError,
+                RequestFilters = input.Filters,
                 ResourceIdMode = ResourceIdMatchingMode.SingleType
             },
             cancellationToken).ConfigureAwait(false)).Query;

@@ -209,9 +209,7 @@ internal sealed partial class Wfs20Handler
                             SortBy = sortBy,
                             Bbox = bbox,
                             Filter = filter,
-                            CqlFilter = singleCqlFilter,
-                            ViewParams = requestFilters.ViewParams,
-                            ViewParamsError = requestFilters.ViewParamsError,
+                            RequestFilters = requestFilters with { CqlFilter = singleCqlFilter },
                             ResourceId = resourceId,
                             SrsName = srsName,
                             ResourceIdMode = selectedTypes.Length > 1
@@ -576,9 +574,7 @@ internal sealed partial class Wfs20Handler
                         SortBy = xmlQuery.SortBy ?? request.SortBy,
                         Bbox = request.Bbox,
                         Filter = xmlQuery.Filter,
-                        CqlFilter = perQueryCqlFilters?[queryIndex],
-                        ViewParams = request.RequestFilters.ViewParams,
-                        ViewParamsError = request.RequestFilters.ViewParamsError,
+                        RequestFilters = request.RequestFilters with { CqlFilter = perQueryCqlFilters?[queryIndex] },
                         ResourceId = request.ResourceId,
                         SrsName = xmlQuery.SrsName ?? request.FallbackSrsName,
                         ResourceIdMode = selectedTypes.Length > 1

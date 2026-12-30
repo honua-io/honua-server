@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.TestKit;
@@ -81,5 +82,42 @@ public sealed partial class Wfs20EndpointsTests
         var response = await fixture.Client.GetAsync(
             $"/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&TYPENAMES=Test_Layer&VALUEREFERENCE=name&CQL_FILTER={Uri.EscapeDataString(cqlFilter)}");
         return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    [IntegrationTheory]
+    [InlineData("CQL_FILTER=name%3D%27NoSuchRow%27", "cql_filter")]
+    [InlineData("VIEWPARAMS=region:oahu", "viewparams")]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("POST /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
+    public async Task Wfs_TransactionDelete_RowSelectionParameterInUrl_IsRefusedAndKeepsTheRow(
+        string queryString,
+        string expectedLocator)
+    {
+        await using var fixture = await StartIsolatedApplicationAsync();
+        await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, "CqlDeleteTarget");
+        const string requestBody = """
+            <wfs:Transaction service="WFS" version="2.0.0"
+                xmlns:wfs="http://www.opengis.net/wfs/2.0"
+                xmlns:fes="http://www.opengis.net/fes/2.0">
+              <wfs:Delete typeName="Test_Layer">
+                <fes:Filter>
+                  <fes:PropertyIsEqualTo>
+                    <fes:ValueReference>name</fes:ValueReference>
+                    <fes:Literal>CqlDeleteTarget</fes:Literal>
+                  </fes:PropertyIsEqualTo>
+                </fes:Filter>
+              </wfs:Delete>
+            </wfs:Transaction>
+            """;
+
+        using var requestContent = new StringContent(requestBody, Encoding.UTF8, "application/xml");
+        var response = await fixture.Client.PostAsync($"/wfs?{queryString}", requestContent);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        body.Should().Contain($"locator=\"{expectedLocator}\"");
+        var (_, remaining) = await GetWfsWithCqlAsync(fixture, "name = 'CqlDeleteTarget'");
+        remaining.Should().Contain("numberMatched=\"1\"");
     }
 }

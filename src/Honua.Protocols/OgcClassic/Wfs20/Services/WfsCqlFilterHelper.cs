@@ -5,6 +5,7 @@ using System.Globalization;
 using Honua.Core.Queries.Filters;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 using WfsQueryException = Honua.Protocols.Ogc.Classic.Wfs20.Services.Wfs20Handler.WfsQueryException;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
@@ -16,8 +17,6 @@ internal readonly record struct WfsRequestFilters(
 
 internal static class WfsCqlFilterHelper
 {
-    private const string ViewParamsQueryKey = "viewparams";
-
     internal static WfsRequestFilters ReadRequestFilters(HttpContext? context)
     {
         if (context is null)
@@ -30,73 +29,25 @@ internal static class WfsCqlFilterHelper
         return new WfsRequestFilters(cqlFilter, viewParams, viewParamsError);
     }
 
-    internal static (string? Value, string? Error) ReadRequestViewParams(HttpContext? context)
-    {
-        if (context is null)
-        {
-            return (null, null);
-        }
-
-        var queryResult = ReadSingleViewParams(context.Request.Query);
-        if (queryResult.Value is not null || queryResult.Error is not null)
-        {
-            return queryResult;
-        }
-
-        return context.Request.HasFormContentType
-            ? ReadSingleViewParams(context.Request.Form)
-            : (null, null);
-    }
-
     private static string? ReadRequestCqlFilter(HttpContext context)
-    {
-        if (context.Request.HasFormContentType)
-        {
-            var formCql = ReadParameter(context.Request.Form, Wfs20Utilities.ParameterNames.CqlFilter);
-            if (formCql.Found)
-            {
-                return formCql.Value;
-            }
-        }
+        => FindNonBlankParameter(context, Wfs20Utilities.ParameterNames.CqlFilter).FirstOrDefault();
 
-        return ReadParameter(context.Request.Query, Wfs20Utilities.ParameterNames.CqlFilter).Value;
+    private static (string? Value, string? Error) ReadRequestViewParams(HttpContext context)
+    {
+        var values = FindNonBlankParameter(context, Wfs20Utilities.ParameterNames.ViewParams);
+        return values.Count > 1
+            ? (null, "Duplicate VIEWPARAMS parameter is not allowed.")
+            : (values.FirstOrDefault(), null);
     }
 
-    private static (bool Found, string? Value) ReadParameter(
-        IEnumerable<KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues>> pairs,
-        string name)
+    private static StringValues FindNonBlankParameter(HttpContext context, string name)
     {
-        foreach (var pair in pairs)
-        {
-            if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
-            {
-                return (true, pair.Value.FirstOrDefault());
-            }
-        }
-
-        return (false, null);
+        var formValues = context.Request.HasFormContentType ? FindParameter(context.Request.Form, name) : default;
+        return formValues.All(string.IsNullOrWhiteSpace) ? FindParameter(context.Request.Query, name) : formValues;
     }
 
-    private static (string? Value, string? Error) ReadSingleViewParams(
-        IEnumerable<KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues>> pairs)
-    {
-        foreach (var pair in pairs)
-        {
-            if (!string.Equals(pair.Key, ViewParamsQueryKey, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (pair.Value.Count > 1)
-            {
-                return (null, "Duplicate VIEWPARAMS parameter is not allowed.");
-            }
-
-            return (pair.Value.FirstOrDefault(), null);
-        }
-
-        return (null, null);
-    }
+    private static StringValues FindParameter(IEnumerable<KeyValuePair<string, StringValues>> pairs, string name)
+        => pairs.FirstOrDefault(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
 
     internal static string?[]? ResolvePerTypeFilters(string? cqlFilter, string? fesFilter, int typeCount)
     {

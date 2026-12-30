@@ -22,6 +22,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 using NSubstitute;
@@ -176,6 +177,30 @@ public sealed class Wfs20SqlQueryViewParamsTests
         status.Should().Be(StatusCodes.Status200OK, body);
         body.Should().Contain("next=\"")
             .And.Contain("VIEWPARAMS=min_pop%3A50000");
+    }
+
+    [UnitTheory]
+    [InlineData("min_pop:50000", "50000")]
+    [InlineData("", "70000")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetPropertyValue")]
+    [Endpoint("POST /wfs")]
+    public async Task GetPropertyValue_FormPost_UsesFormViewParamsUnlessBlank(string formViewParams, string expectedMinimum)
+    {
+        FeatureQuery? captured = null;
+        var handler = CreateHandler(query => captured = query);
+        await using var services = CreateWfsHttpServices();
+        var context = CreateWfsHttpContext(services, "VIEWPARAMS=min_pop:70000");
+        context.Request.Method = HttpMethods.Post;
+        context.Request.ContentType = "application/x-www-form-urlencoded";
+        context.Request.Form = new FormCollection(new Dictionary<string, StringValues> { ["VIEWPARAMS"] = formViewParams });
+
+        var result = await handler.HandleGetPropertyValueAsync(
+            context, "cities", "name", valueReferenceSpecified: true, null, null, null, null, null, null, null, null, null, CancellationToken.None);
+        var (status, body) = await ExecuteResultAsync(context, result);
+
+        status.Should().Be(StatusCodes.Status200OK, body);
+        captured!.Value.SqlQueryParameters!.GetValueOrDefault("min_pop").Should().Be(expectedMinimum);
     }
 
     private static async Task<(int Status, string Body)> ExecuteGetPropertyValueAsync(

@@ -40,9 +40,7 @@ internal sealed partial class Wfs20Handler
                 ResourceId = ResourceId,
                 SrsName = SrsName,
                 WfsVersion = WfsVersion,
-                CqlFilter = cqlFilter,
-                ViewParams = RequestFilters.ViewParams,
-                ViewParamsError = RequestFilters.ViewParamsError,
+                RequestFilters = RequestFilters with { CqlFilter = cqlFilter },
                 ResourceIdMode = mode
             };
     }

@@ -34,9 +34,7 @@ internal sealed partial class Wfs20Handler
         public string? ResourceId { get; init; }
         public string? SrsName { get; init; }
         public string? WfsVersion { get; init; }
-        public string? CqlFilter { get; init; }
-        public string? ViewParams { get; init; }
-        public string? ViewParamsError { get; init; }
+        public WfsRequestFilters RequestFilters { get; init; }
         public ResourceIdMatchingMode ResourceIdMode { get; init; }
     }
 
@@ -169,8 +167,7 @@ internal sealed partial class Wfs20Handler
         sqlFilter = resourceIds.MatchesNothing
             ? SqlFragmentHelpers.CombineSqlFilters(sqlFilter, FalseSqlFilter)
             : sqlFilter;
-        var sqlQueryParameters = ResolveWfsSqlQueryParameters(
-            descriptor, new WfsRequestFilters(request.CqlFilter, request.ViewParams, request.ViewParamsError));
+        var sqlQueryParameters = ResolveWfsSqlQueryParameters(descriptor, request.RequestFilters);
         return await ConvertAndBuildFeatureQueryAsync(new ResolvedWfsQueryParts
         {
             Resource = resource,
@@ -227,7 +224,7 @@ internal sealed partial class Wfs20Handler
         string? normalizedFilter,
         CancellationToken cancellationToken)
     {
-        var cqlFilter = request.CqlFilter;
+        var cqlFilter = request.RequestFilters.CqlFilter;
         if (!string.IsNullOrWhiteSpace(cqlFilter))
         {
             var fields = new OgcClassicFilterFields(request.Descriptor.Resource, request.Descriptor.Publication.FieldAliases);

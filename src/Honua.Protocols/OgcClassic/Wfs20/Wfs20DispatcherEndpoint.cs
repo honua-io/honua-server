@@ -1208,6 +1208,22 @@ internal static partial class Wfs20DispatcherEndpoint
                 "releaseAction is not supported because this WFS endpoint does not implement LockFeature.");
         }
 
+        if (parameters.Get(Wfs20Utilities.ParameterNames.CqlFilter) is not null)
+        {
+            return new WfsValidationError(
+                "InvalidParameterValue",
+                "cql_filter",
+                "CQL_FILTER does not apply to Transaction. Select features with the Filter of each Update, Replace or Delete.");
+        }
+
+        if (parameters.Get(Wfs20Utilities.ParameterNames.ViewParams) is not null)
+        {
+            return new WfsValidationError(
+                "InvalidParameterValue",
+                "viewparams",
+                "VIEWPARAMS does not apply to Transaction.");
+        }
+
         return null;
     }
 

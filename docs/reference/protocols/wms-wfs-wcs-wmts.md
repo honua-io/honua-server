@@ -236,9 +236,9 @@ All WFS versions share `GET/POST /wfs`. WFS 2.0 operations:
 | --- | --- |
 | `GetCapabilities` | Version negotiation via `ACCEPTVERSIONS`. |
 | `DescribeFeatureType` | GML 3.2 application schema. |
-| `GetFeature` | `TYPENAMES`, `BBOX`, `FILTER` (FES 2.0 XML), `COUNT`, `STARTINDEX`, `SORTBY`, `OUTPUTFORMAT`, `SRSNAME`, stored query `GetFeatureById`. A `gml:Surface` with several patches is merged into one area; a filter whose patches meet in more than about 25,000 places (a grid of a few hundred patches), or cross each other in more than 100, returns an error. |
-| `GetPropertyValue` | Single property projection. |
-| `Transaction` | Insert/Update/Delete (CITE-validated transactional slice). |
+| `GetFeature` | `TYPENAMES`, `BBOX`, `FILTER` (FES 2.0 XML) or `CQL_FILTER` (not both), `VIEWPARAMS`, `COUNT`, `STARTINDEX`, `SORTBY`, `OUTPUTFORMAT`, `SRSNAME`, stored query `GetFeatureById`. A `gml:Surface` with several patches is merged into one area; a filter whose patches meet in more than about 25,000 places (a grid of a few hundred patches), or cross each other in more than 100, returns an error. |
+| `GetPropertyValue` | Single property projection. Takes the same `FILTER`, `CQL_FILTER` and `VIEWPARAMS` as `GetFeature`. |
+| `Transaction` | Insert/Update/Delete (CITE-validated transactional slice). Refuses `CQL_FILTER` and `VIEWPARAMS`; select features with the `Filter` of each action. |
 | `ListStoredQueries`, `DescribeStoredQueries`, `CreateStoredQuery`, `DropStoredQuery` | Stored query management. |
 
 > Open `https://server.example.com/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=roads:centerlines&COUNT=10` in a browser.
