@@ -321,7 +321,7 @@ public sealed class ODataSearchServiceSqlTests
             Resources = [resource],
             Services = [new() { Metadata = new() { Id = "svc" }, Status = active, Protocols = ["OData"] }],
             Publications = [new() { Metadata = new() { Id = "pub" }, Status = active, ResourceId = "res-17", ServiceId = "svc", LayerIndex = 1, StorageBindingId = "bind-17" }],
-            StorageBindings = [new() { Metadata = new() { Id = "bind-17" }, Status = active, ResourceId = "res-17", StorageLayerId = 1 }]
+            StorageBindings = [new() { Metadata = new() { Id = "bind-17" }, Status = active, ResourceId = "res-17", Locator = "honua.features", StorageLayerId = 1 }]
         }, "etag", DateTimeOffset.UtcNow));
         return graph;
     }
