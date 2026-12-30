@@ -102,6 +102,7 @@ internal static class OpsFindingEvidenceMap
             [OpsFindingsService.RuleCacheSecurityViolation] = CacheObservabilitySources,
             [OpsFindingsService.RuleCdnPurgeBudget] = CacheObservabilitySources,
             [OpsFindingsService.RuleLayerSourceDrift] = LayerSourceDriftSources,
+            [OpsNotificationCheckHealth.RuleFailed] = [OpsNotificationCheckHealth.SourceId],
             [OpsSelfChecks.CollectionRule] = [.. OpsSelfChecks.SourceIdByRule.Values],
         }.ToFrozenDictionary(StringComparer.Ordinal);
 

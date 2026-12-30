@@ -218,7 +218,8 @@ internal static partial class GrpcConversionHelpers
                 GeometryLimits = geometryLimits,
                 ObjectIdFieldName = objectIdFieldName,
                 HiddenFields = hiddenFields,
-                ExactFieldTypes = GrpcTypedValues.BuildExactFieldTypeMap(fields)
+                ExactFieldTypes = GrpcTypedValues.BuildExactFieldTypeMap(fields),
+                ReadFieldTypes = GrpcTypedValues.BuildReadFieldTypeMap(fields)
             });
 
     private const string StorageObjectIdColumn = "objectid";
@@ -305,9 +306,24 @@ internal static partial class GrpcConversionHelpers
     }
 
     private static Proto.AttributeValue ToAttributeValue(object? value, MetadataV2FieldType? fieldType = null)
-        => value is not null && fieldType is { } type && GrpcTypedValues.IsExactWireType(type)
-            ? ToExactAttributeValue(value, type)
-            : ToPlainAttributeValue(value);
+    {
+        if (value is null || fieldType is not { } type)
+        {
+            return ToPlainAttributeValue(value);
+        }
+
+        if (GrpcTypedValues.IsExactWireType(type))
+        {
+            return ToExactAttributeValue(value, type);
+        }
+
+        return type switch
+        {
+            MetadataV2FieldType.DateTime => ToDateTimeAttributeValue(value) ?? ToPlainAttributeValue(value),
+            MetadataV2FieldType.Binary => ToBinaryAttributeValue(value) ?? ToPlainAttributeValue(value),
+            _ => ToPlainAttributeValue(value)
+        };
+    }
 
     private static Proto.AttributeValue ToExactAttributeValue(object value, MetadataV2FieldType type)
     {
@@ -410,6 +426,11 @@ internal static partial class GrpcConversionHelpers
 
     private static Feature ToDomainFeature(Proto.Feature feature, bool requireId, GeometryLimits? geometryLimits)
     {
+        if (feature.AttributeValues.Count > 0)
+        {
+            throw new ArgumentException("Edits must supply attributes by name; positional attribute_values are not supported.");
+        }
+
         var attributes = feature.Attributes.Count == 0
             ? ImmutableDictionary<string, object?>.Empty.WithComparers(StringComparer.OrdinalIgnoreCase)
             : feature.Attributes.ToImmutableDictionary(
@@ -460,7 +481,8 @@ internal static partial class GrpcConversionHelpers
                 => GrpcTypedValues.ExactTimestampOffset(value.TimestampOffsetValue),
             Proto.AttributeValue.ValueOneofCase.DecimalValue => GrpcTypedValues.ExactDecimal(value.DecimalValue),
             Proto.AttributeValue.ValueOneofCase.JsonValue => new GrpcExactValue(MetadataV2FieldType.Json, value.JsonValue),
-            _ => null
+            Proto.AttributeValue.ValueOneofCase.NullValue => null,
+            _ => throw new ArgumentException("Attribute value must set a value case (use null_value to clear a field).")
         };
     }
 

@@ -10,7 +10,13 @@ internal sealed record OidcRuntimeProvider(
     string Authority,
     string ClientId,
     bool Enabled,
-    string? ClientSecret = null);
+    string? ClientSecret = null)
+{
+    // Nobody can sign in through it, but it still counts as a configured provider.
+    public bool IsUnreadable { get; private init; }
+
+    public static OidcRuntimeProvider Unreadable(string key) => new(key, "", key, "", "", Enabled: false) { IsUnreadable = true };
+}
 
 internal interface IOidcRuntimeProviderSource
 {
