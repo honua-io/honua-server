@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Configuration;
@@ -118,7 +119,16 @@ internal static class CollectionsEndpoints
                 return StandardErrorHelpers.CreateNotFound(context, "No collections are available.");
             }
 
-            var collections = new CollectionInfo[visible.Length];
+            var collections = new CollectionInfo?[visible.Length];
+            var listingDependencies = new CollectionListingDependencies
+            {
+                Snapshot = snapshot,
+                Context = context,
+                FeatureReader = featureReader,
+                CoordinateTransformService = coordinateTransformService,
+                CrsRegistry = crsRegistry,
+                Logger = logger
+            };
             await Parallel.ForEachAsync(
                 visible.Select((entry, index) => (entry, index)),
                 new ParallelOptions
@@ -128,16 +138,16 @@ internal static class CollectionsEndpoints
                 },
                 async (item, token) =>
                 {
-                    collections[item.index] = await CreateCollectionAsync(
-                        item.entry.Resource,
-                        item.entry.Publication,
-                        snapshot,
-                        context,
-                        featureReader,
-                        coordinateTransformService,
-                        crsRegistry,
-                        token);
+                    collections[item.index] = await TryCreateCollectionForListingAsync(
+                        item.entry,
+                        listingDependencies,
+                        token).ConfigureAwait(false);
                 });
+
+            var availableCollections = collections
+                .Where(static collection => collection is not null)
+                .Select(static collection => collection!)
+                .ToImmutableArray();
 
             var links = OgcCommonUtilities.BuildFormatLinks(
                     request,
@@ -155,7 +165,7 @@ internal static class CollectionsEndpoints
 
             var response = new Collections
             {
-                CollectionList = collections.ToImmutableArray(),
+                CollectionList = availableCollections,
                 Links = links.ToImmutable()
             };
 
@@ -507,6 +517,61 @@ internal static class CollectionsEndpoints
         };
     }
 
+    private sealed record CollectionListingDependencies
+    {
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+        public required HttpContext Context { get; init; }
+        public required IFeatureReader FeatureReader { get; init; }
+        public required ICoordinateTransformService CoordinateTransformService { get; init; }
+        public required ICrsRegistry CrsRegistry { get; init; }
+        public required ILogger Logger { get; init; }
+    }
+
+    private static async Task<CollectionInfo?> TryCreateCollectionForListingAsync(
+        CollectionVisibilityEntry entry,
+        CollectionListingDependencies dependencies,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await CreateCollectionAsync(
+                entry.Resource,
+                entry.Publication,
+                dependencies.Snapshot,
+                dependencies.Context,
+                dependencies.FeatureReader,
+                dependencies.CoordinateTransformService,
+                dependencies.CrsRegistry,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsUnavailableCollectionSource(ex, cancellationToken))
+        {
+            var collectionId = entry.Publication.ServiceLocalId ?? entry.Resource.Metadata.Name;
+            OgcTilesCollectionsEndpointLogging.LogCollectionSourceUnavailable(dependencies.Logger, collectionId, ex);
+            return null;
+        }
+    }
+
+    private static bool IsUnavailableCollectionSource(Exception exception, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is DataConnectionInactiveException
+                or SourceSchemaDriftException
+                or DbException { SqlState: "42P01" or "3F000" })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
 }
 
 internal static partial class OgcTilesCollectionsEndpointLogging
@@ -518,6 +583,10 @@ internal static partial class OgcTilesCollectionsEndpointLogging
     [LoggerMessage(EventId = 5302, Level = LogLevel.Error,
         Message = "Failed to retrieve OGC Tiles collection {CollectionId}.")]
     public static partial void LogCollectionQueryFailed(ILogger logger, string collectionId, Exception exception);
+
+    [LoggerMessage(EventId = 5303, Level = LogLevel.Warning,
+        Message = "Skipping OGC Tiles collection {CollectionId} because its data source is unavailable.")]
+    public static partial void LogCollectionSourceUnavailable(ILogger logger, string collectionId, Exception exception);
 }
 
 internal sealed class OgcTilesCollectionsLog

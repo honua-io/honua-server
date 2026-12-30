@@ -22,7 +22,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles;
 
 [Protocol(TestProtocols.OgcApiTiles)]
 [Collection("Database.OgcApiTiles")]
-public sealed class OgcTilesEndpointTests : IAsyncLifetime
+public sealed partial class OgcTilesEndpointTests : IAsyncLifetime
 {
     // Run the tiles host as Pro so the time-series vector-tile gate
     // (temporal.time-series-tiles) passes for datetime-filtered tile requests.
