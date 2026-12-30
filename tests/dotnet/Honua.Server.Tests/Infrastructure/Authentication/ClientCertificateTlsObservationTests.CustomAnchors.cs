@@ -41,7 +41,7 @@ public sealed partial class ClientCertificateTlsObservationTests
 
         var validator = new ClientCertificateValidator(monitor, trustStore);
         var result = await validator.ValidateAsync(leafWithAia);
-        result.IsValid.Should().BeFalse();
+        result.Succeeded.Should().BeFalse();
 
         await aiaProbe.StopAsync();
         aiaProbe.AcceptedConnections.Should().Be(0,
