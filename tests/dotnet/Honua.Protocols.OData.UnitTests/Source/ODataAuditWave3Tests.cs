@@ -565,6 +565,32 @@ public sealed class ODataAuditWave3Tests
             .AddPublication("pub-employees", "svc-odata", "res-employees", layerIndex: 5, storageBindingId: "bind-employees", publicationType: MetadataV2LayerType.ODataEntitySet)
             .BuildProvider();
 
+    [UnitTheory]
+    [InlineData("layers", "range", StatusCodes.Status500InternalServerError)]
+    [InlineData("layer", "range", StatusCodes.Status500InternalServerError)]
+    [InlineData("count", "range", StatusCodes.Status500InternalServerError)]
+    [InlineData("layers", "argument", StatusCodes.Status400BadRequest)]
+    public async Task ODataQueryHandler_MetadataGuardFails_IsAServerErrorUnlessTheArgumentIsTheCallers(
+        string request, string failure, int expectedStatus)
+    {
+        var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
+        graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns<MetadataV2GraphSnapshot>(
+            _ => throw (failure == "range" ? new ArgumentOutOfRangeException(nameof(failure)) : new ArgumentException("unknown field")));
+        var (handler, _, services) = CreateQueryHandlers(graphProvider, Substitute.For<IFeatureReader>(), Substitute.For<IFieldMaskSource>());
+        using var disposableServices = services;
+        var context = CreateHttpContext(services, "/odata/Layers", "");
+
+        var result = request switch
+        {
+            "layers" => await handler.HandleGetLayersAsync(context),
+            "layer" => await handler.HandleGetLayerAsync(context, layerId: 5),
+            _ => await handler.HandleGetLayersCountAsync(context),
+        };
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(expectedStatus);
+    }
+
     private static (ODataQueryHandler QueryHandler, ODataStreamingQueryHandler StreamingHandler, ServiceProvider Services) CreateQueryHandlers(
         IMetadataV2GraphProvider graphProvider,
         IFeatureReader reader,

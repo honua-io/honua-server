@@ -83,7 +83,7 @@ def validate(exit_code: int, logs: str, dumps: list[str], oom: bool) -> None:
         raise ValueError(f"expected clean exit 1, observed exit={exit_code}, OOMKilled={oom}")
     if REFUSAL not in logs or CONTRACT not in logs:
         raise ValueError("missing positive migration safety refusal and pending 038 contract evidence")
-    if "Now listening on:" in logs or "Unhandled exception" in logs:
+    if any(text in logs for text in ("Now listening on:", "Unhandled exception", "server.unhandled_error")):
         raise ValueError("refused boot served requests or propagated an unhandled exception")
     if dumps:
         raise ValueError(f"crash dumps created: {dumps}")
