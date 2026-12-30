@@ -159,7 +159,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         connectionProvider.GetConnectionString().Returns("Host=localhost;Database=honua");
         var crsRegistry = Substitute.For<ICrsRegistry>();
         crsRegistry.ResolveBySridAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo => ValueTask.FromResult(callInfo.Arg<int>() switch
+            .Returns(callInfo => ValueTask.FromResult<CrsDefinition?>(callInfo.Arg<int>() switch
             {
                 3857 => new CrsDefinition("http://www.opengis.net/def/crs/EPSG/0/3857", 3857, AxisOrder.EastNorth, false),
                 4326 => new CrsDefinition("http://www.opengis.net/def/crs/EPSG/0/4326", 4326, AxisOrder.EastNorth, true),
