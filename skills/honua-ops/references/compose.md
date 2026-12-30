@@ -4,4 +4,4 @@ Read the install `AGENTS.md`. Day-2 calls go to that install's MCP. Release stat
 
 Upgrade and rollback stay on the path in the install `AGENTS.md` and [Upgrade & rollback](https://honua.gitbook.io/honuaio/deploy-and-operate/honua-server/deploy-and-operate/upgrade-and-rollback). Never run `docker compose down --volumes` and never delete `backups/`.
 
-Common failure: proposing convergence before `releaseVersion` is the target. The server rejects that with `platform_release_version_mismatch`. Set `HONUA_RELEASE_IMAGE`, `HONUA_RELEASE_WORKER_IMAGE`, and `HONUA_RELEASE_VERSION` from the new lock, pull the serving image, and run `python3 quickstart.py` so the manager advertises that version before the proposal.
+Common failure: proposing convergence before `releaseVersion` is the target. The server rejects that with `platform_release_version_mismatch`. Set `HONUA_RELEASE_IMAGE`, `HONUA_EXECUTOR_IMAGE`, `HONUA_RELEASE_WORKER_IMAGE`, and `HONUA_RELEASE_VERSION` from the new lock, pull the serving image, and run `python3 quickstart.py` so the manager and executor restart on the new release and the manager advertises that version before the proposal.

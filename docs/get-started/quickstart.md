@@ -67,8 +67,10 @@ not a Docker daemon authorization boundary.
 
 This package requires a fresh managed-key installation. An upgrade or rollback
 needs releases that use the same managed-key format and a qualified image pair.
-For convergence to a later release, set the release image, worker image, and version
-in `.env` from that release's lock and pull the serving image before approval.
+For convergence to a later release, set the release image, executor image, worker image,
+and version (`HONUA_RELEASE_IMAGE`, `HONUA_EXECUTOR_IMAGE`, `HONUA_RELEASE_WORKER_IMAGE`,
+and `HONUA_RELEASE_VERSION`) in `.env` from that release's lock and pull the serving image
+before approval.
 Rollback across an incompatible migration requires the verified pre-migration
 backup; unknown schemas and unsupported configuration changes fail closed. The
 executor retains backups under `backups/`; file storage needs its own backup.
