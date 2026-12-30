@@ -49,19 +49,20 @@ internal static class WfsXmlRequestBody
             throw BodyTooLarge(limits.MaxCharactersInDocument);
         }
 
-        return ParseDocument(input, (limits, isTransaction));
+        return ParseDocument(input, limits, isTransaction);
     }
 
     private static XDocument ParseDocument(
         XmlPayloadInput input,
-        (XmlDocumentLimits Limits, bool IsTransaction) options)
+        XmlDocumentLimits limits,
+        bool isTransaction)
     {
         try
         {
             return RemoteXmlDocumentParser.ParseProhibitingDtd(
-                input, LoadOptions.PreserveWhitespace, options.Limits);
+                input, LoadOptions.PreserveWhitespace, limits);
         }
-        catch (XmlContentLimitException ex) when (options.IsTransaction)
+        catch (XmlContentLimitException ex) when (isTransaction)
         {
             throw new RequestBodyTooLargeException(ex.Message, ex);
         }

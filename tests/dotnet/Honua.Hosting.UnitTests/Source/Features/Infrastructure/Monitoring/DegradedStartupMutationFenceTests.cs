@@ -256,6 +256,48 @@ public sealed class DegradedStartupMutationFenceTests
     }
 
     [UnitTest]
+    public async Task WfsMutatingFormWithReadQuery_WhileAwaitingDatabase_IsRefused()
+    {
+        const string drop = "request=DropStoredQuery&STOREDQUERY_ID=myq1";
+        const string urlEncoded = "application/x-www-form-urlencoded";
+        const string multipartDrop =
+            "--b\r\nContent-Disposition: form-data; name=\"request\"\r\n\r\nDropStoredQuery\r\n--b--\r\n";
+        (byte[] Body, string ContentType)[] cases =
+        [
+            ([0xFF, 0xFE, .. Encoding.ASCII.GetBytes("=1&" + drop)], urlEncoded),
+            (Encoding.ASCII.GetBytes("<?xml version=\"1.0\" encoding=\"utf-16\"?>&" + drop), urlEncoded),
+            (Encoding.ASCII.GetBytes($"padding={new string('x', 5000)}&{drop}"), urlEncoded),
+            (Encoding.Unicode.GetBytes(drop), urlEncoded + "; charset=utf-16"),
+            (Encoding.ASCII.GetBytes(multipartDrop), "multipart/form-data; boundary=b"),
+        ];
+
+        foreach (var (body, contentType) in cases)
+        {
+            var executed = false;
+            var context = ContextWithBytes(Awaiting(null), "?request=GetFeature", (body, contentType));
+
+            await InvokeAsync(context, () => executed = true);
+
+            executed.Should().BeFalse(Encoding.Latin1.GetString(body));
+            context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    [UnitTest]
+    public async Task WfsGetFeatureFormPost_WhileAwaitingDatabase_LeavesFormReadableByHandler()
+    {
+        string? operation = null;
+        var body = Encoding.ASCII.GetBytes("service=WFS&request=GetFeature");
+        var context = ContextWithBytes(Awaiting(null), null, (body, "application/x-www-form-urlencoded"));
+        var middleware = new DegradedStartupMutationFenceMiddleware(
+            async ctx => operation = (await ctx.Request.ReadFormAsync())["request"]);
+
+        await middleware.InvokeAsync(context);
+
+        operation.Should().Be("GetFeature");
+    }
+
+    [UnitTest]
     public async Task WfsUtf16GetFeatureXmlPost_WhileAwaitingDatabase_IsNotRefused()
     {
         const string xml = "<wfs:GetFeature service=\"WFS\" version=\"2.0.0\"/>";

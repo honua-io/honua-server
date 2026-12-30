@@ -14,6 +14,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 public sealed partial class Wfs20EndpointsTests
 {
     private static readonly string[] UnsupportedXmlCharsets = ["utf-7", "nonexistent-charset"];
+
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /wfs")]
@@ -22,7 +23,7 @@ public sealed partial class Wfs20EndpointsTests
     {
         await using var fixture = await StartIsolatedApplicationAsync();
         const string expectedName = "Caf\u00E9 Montr\u00E9al";
-        var requestBody = BuildLatin1InsertTransaction(
+        var requestBody = BuildInsertTransaction(
             """<?xml version="1.0" encoding="ISO-8859-1"?>""", "latin1-insert", expectedName);
 
         var response = await PostLatin1XmlAsync(fixture.Client, requestBody);
@@ -36,7 +37,7 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_Transaction_Insert_InvalidUtf8BytesWithoutEncodingDeclaration_ReturnsBadRequest()
     {
         await using var fixture = await StartIsolatedApplicationAsync();
-        var requestBody = BuildLatin1InsertTransaction(string.Empty, "invalid-utf8", "Caf\u00E9");
+        var requestBody = BuildInsertTransaction(string.Empty, "invalid-utf8", "Caf\u00E9");
 
         var response = await PostLatin1XmlAsync(fixture.Client, requestBody);
         var content = await response.Content.ReadAsStringAsync();
@@ -53,7 +54,7 @@ public sealed partial class Wfs20EndpointsTests
     {
         await using var fixture = await StartIsolatedApplicationAsync();
         const string expectedName = "Caf\u00E9 Montr\u00E9al";
-        var requestBody = BuildLatin1InsertTransaction(string.Empty, "latin1-charset", expectedName);
+        var requestBody = BuildInsertTransaction(string.Empty, "latin1-charset", expectedName);
 
         var response = await PostRawXmlAsync(
             fixture.Client,
@@ -69,7 +70,7 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_Transaction_Insert_UnsupportedHttpCharset_ReturnsBadRequest()
     {
         await using var fixture = await StartIsolatedApplicationAsync();
-        var requestBody = Encoding.ASCII.GetBytes(BuildLatin1InsertTransaction(string.Empty, "bad-charset", "Cafe"));
+        var requestBody = Encoding.ASCII.GetBytes(BuildInsertTransaction(string.Empty, "bad-charset", "Cafe"));
 
         foreach (var charset in UnsupportedXmlCharsets)
         {
@@ -96,7 +97,7 @@ public sealed partial class Wfs20EndpointsTests
         byte[] utf8WithBom =
         [
             .. Encoding.UTF8.GetPreamble(),
-            .. Encoding.UTF8.GetBytes(BuildLatin1InsertTransaction(string.Empty, "utf8-bom", expectedName)),
+            .. Encoding.UTF8.GetBytes(BuildInsertTransaction(string.Empty, "utf8-bom", expectedName)),
         ];
         var utf8Response = await PostRawXmlAsync(
             fixture.Client, utf8WithBom, "application/xml; charset=ISO-8859-1");
@@ -105,7 +106,7 @@ public sealed partial class Wfs20EndpointsTests
         byte[] utf16BeWithBom =
         [
             .. Encoding.BigEndianUnicode.GetPreamble(),
-            .. Encoding.BigEndianUnicode.GetBytes(BuildLatin1InsertTransaction(string.Empty, "utf16be-bom", expectedName)),
+            .. Encoding.BigEndianUnicode.GetBytes(BuildInsertTransaction(string.Empty, "utf16be-bom", expectedName)),
         ];
         var utf16Response = await PostRawXmlAsync(
             fixture.Client, utf16BeWithBom, "application/xml; charset=utf-16");
@@ -119,7 +120,7 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_Transaction_Insert_DeclaredUsAsciiWithNonAsciiByte_ReturnsBadRequest()
     {
         await using var fixture = await StartIsolatedApplicationAsync();
-        var requestBody = BuildLatin1InsertTransaction(
+        var requestBody = BuildInsertTransaction(
             """<?xml version="1.0" encoding="US-ASCII"?>""", "ascii-invalid", "Caf\u00E9");
 
         var response = await PostLatin1XmlAsync(fixture.Client, requestBody);
@@ -161,7 +162,7 @@ public sealed partial class Wfs20EndpointsTests
         return await client.PostAsync("/wfs", requestContent);
     }
 
-    private static string BuildLatin1InsertTransaction(string xmlDeclaration, string handle, string name)
+    private static string BuildInsertTransaction(string xmlDeclaration, string handle, string name)
         => $"""
             {xmlDeclaration}
             <wfs:Transaction service="WFS" version="2.0.0"
