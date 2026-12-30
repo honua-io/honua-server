@@ -387,6 +387,71 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.QueryH3)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
+    public async Task QueryH3Post_WithResolutionOnQueryStringAndWhereInBody_MergesParameters()
+    {
+        var reader = new SpatialAggregationSummaryFeatureReader();
+        var fixture = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ReplaceService<IH3CapabilityChecker>(new AlwaysAvailableH3Checker())
+            .ReplaceService<IFeatureReader>(reader);
+        await fixture.InitializeAsync();
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { where = "category='test'" });
+            using var payloadContent = new StringContent(payload, Encoding.UTF8, "application/json");
+            var response = await fixture.Client.PostAsync(
+                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryH3?resolution=7&f=json",
+                payloadContent);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            document.RootElement.TryGetProperty("error", out _).Should().BeFalse();
+            document.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
+            reader.LastH3Query.Should().NotBeNull();
+            reader.LastH3Query!.Value.Resolution.Should().Be(7);
+            reader.LastFeatureQuery.Should().NotBeNull();
+            reader.LastFeatureQuery!.Where.Should().Be("category='test'");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryH3)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
+    public async Task QueryH3Post_WithDuplicateParameterInQueryAndBody_BodyTakesPrecedence()
+    {
+        var reader = new SpatialAggregationSummaryFeatureReader();
+        var fixture = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ReplaceService<IH3CapabilityChecker>(new AlwaysAvailableH3Checker())
+            .ReplaceService<IFeatureReader>(reader);
+        await fixture.InitializeAsync();
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { resolution = 7 });
+            using var payloadContent = new StringContent(payload, Encoding.UTF8, "application/json");
+            var response = await fixture.Client.PostAsync(
+                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryH3?resolution=3&f=json",
+                payloadContent);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            document.RootElement.TryGetProperty("error", out _).Should().BeFalse();
+            reader.LastH3Query.Should().NotBeNull();
+            reader.LastH3Query!.Value.Resolution.Should().Be(7);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
     private sealed class AlwaysAvailableH3Checker : IH3CapabilityChecker
     {
         public Task<bool?> IsH3AvailableAsync(CancellationToken cancellationToken = default)
@@ -397,6 +462,9 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
     {
         private readonly long _totalCount;
         private readonly long _cellCount;
+
+        public FeatureQuery? LastFeatureQuery { get; private set; }
+        public H3AggregationQuery? LastH3Query { get; private set; }
 
         public SpatialAggregationSummaryFeatureReader(long totalCount = 5L, long cellCount = 3L)
         {
@@ -491,6 +559,8 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
             H3AggregationQuery h3Query,
             CancellationToken cancellationToken = default)
         {
+            LastFeatureQuery = query;
+            LastH3Query = h3Query;
             var incompleteHistogramSummaries = h3Query.SummaryDefinitions.GetValueOrDefault()
                 .Where(summary => summary.Kind == SpatialAggregationSummaryKind.Histogram &&
                     (!summary.HistogramMin.HasValue || !summary.HistogramMax.HasValue));
