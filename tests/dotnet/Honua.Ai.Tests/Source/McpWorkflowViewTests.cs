@@ -987,7 +987,7 @@ public sealed partial class McpWorkflowViewTests
         operate.Members.Select(member => member.ToolName).Should().Contain(["honua_ops_health", "honua_propose_finding"]);
         operate.Members.Select(member => member.ToolName).Should().Contain(
             ["honua_propose_platform_release_convergence", "honua_propose_rollback"],
-            "AGENTS.md and the honua-ops skill send upgrade and rollback to the operate view");
+            "AGENTS.md of a Compose install sends upgrade and rollback to the operate view");
     }
 
     [UnitTest]

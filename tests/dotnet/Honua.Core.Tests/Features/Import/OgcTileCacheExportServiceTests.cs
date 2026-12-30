@@ -19,7 +19,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Core.Tests.Features.Import;
 
-public sealed class OgcTileCacheExportServiceTests
+public sealed partial class OgcTileCacheExportServiceTests
 {
     private const string ServiceUrl = "https://wmts.example.test/wmts";
     private const string LayerId = "basemap";

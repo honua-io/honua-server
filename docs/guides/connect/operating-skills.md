@@ -14,7 +14,7 @@ your home directory or permissions.
 | --- | --- | --- |
 | `honua-exports` | Cloud-native file Exports, approvals and public URL readback | Publish Data |
 | `honua-install` | Install, readiness and secret files | Automate / Deploy |
-| `honua-ops` | Health, failed jobs and layers, keys and access, approvals, upgrades and rollback | Automate / Deploy |
+| `honua-ops` | Health, failed jobs and layers, keys and access, approvals, and upgrades and rollback of an AWS Launch Stack install | Automate / Deploy |
 | `honua-services` | Import, publish and verify filtered results | Publish Data |
 | `honua-tuning` | Measured publication budgets | Automate / Deploy |
 | `honua-wildfire-burn-impact` | Burn-impact analysis with GPU packs, which are off by default | Analyze |
@@ -63,7 +63,7 @@ Honua also advertises `io.modelcontextprotocol/skills` through MCP
 using `resources/read`. MCP serves the skills that work on any install:
 `honua-services`, `honua-exports`, `honua-ops`, and `honua-wildfire-burn-impact`. `honua-install`
 and `honua-tuning` drive a Compose install, so they ship only in the
-quickstart package, as do the Compose pages of `honua-ops`. Served files are embedded from the canonical `skills/`
+quickstart package. Served files are embedded from the canonical `skills/`
 directory at build time, with the same bytes as the quickstart package.
 The legacy MCP revision does not advertise the extension.
 
