@@ -60,11 +60,12 @@ internal static partial class LayerValidationHelpers
             CancellationToken cancellationToken)
     {
         var tenantId = TenantScopeHelpers.ResolveRequestTenantId(context);
-        var storageCandidates = lookup.Snapshot.PublicationsForStorageLayer(lookup.LayerId)
+        var numbered = lookup.Snapshot.PublicationsForStorageLayer(lookup.LayerId)
             .Where(p => IsPublicationVisibleToTenant(lookup.Snapshot, p, tenantId))
             .ToList();
-        if (storageCandidates.Count > 0)
+        if (numbered.Count > 0)
         {
+            var storageCandidates = numbered.FindAll(p => IsReadBy(lookup.Snapshot, p, lookup.RequiredProtocol));
             var storageLookup = new StorageCandidateLookup
             {
                 Snapshot = lookup.Snapshot,
@@ -83,7 +84,7 @@ internal static partial class LayerValidationHelpers
             tenantId,
             applyTenantScope: true);
         if (resolved.AmbiguityError is null && !lookup.Snapshot.Graph.Publications
-            .Where(layer => layer.LayerIndex == lookup.LayerId)
+            .Where(layer => layer.LayerIndex == lookup.LayerId && IsReadBy(lookup.Snapshot, layer, lookup.RequiredProtocol))
             .Skip(1)
             .Any())
         {
@@ -93,9 +94,8 @@ internal static partial class LayerValidationHelpers
         return await ResolveAmongReadableIndexCandidatesAsync(context, lookup, cancellationToken).ConfigureAwait(false);
     }
 
-    // The number is resolved to a layer before the caller's access is looked at. When multiple distinct resources share a
-    // storage layer id, prefer one the caller can perform the requested operation on, keeping protocol preference ahead of
-    // exact layer-index preference.
+    // The number leads to one dataset. Of its layers, one the caller can perform the requested operation on is preferred, ahead of
+    // the exact layer index.
     private static async Task<(MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)>
         SelectStorageTripleAsync(
             HttpContext context,
@@ -103,7 +103,9 @@ internal static partial class LayerValidationHelpers
             CancellationToken cancellationToken)
     {
         var number = SharedLayerName.ForStorageNumber(lookup.Snapshot, lookup.LayerId);
-        var meant = number.MeantAmong(FilterByRequiredProtocol(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol));
+        var meant = OfTheNumberedDataset(
+            lookup,
+            number.MeantAmong(FilterByRequiredProtocol(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol)));
         // Check accessibility whenever multiple protocol-matched publications exist, even for one resource,
         // because one service policy may allow access while a preferred publication type does not.
         if (meant.Count <= 1 && !number.IsUndecidedFor(meant))
@@ -255,7 +257,9 @@ internal static partial class LayerValidationHelpers
             (MetadataV2GraphSnapshot Snapshot, int LayerId, string? RequiredProtocol, AuthorizationOperation Operation) lookup,
             CancellationToken cancellationToken)
     {
-        var numbered = lookup.Snapshot.Graph.Publications.Where(candidate => candidate.LayerIndex == lookup.LayerId).ToList();
+        var numbered = lookup.Snapshot.Graph.Publications
+            .Where(candidate => candidate.LayerIndex == lookup.LayerId && IsReadBy(lookup.Snapshot, candidate, lookup.RequiredProtocol))
+            .ToList();
         var number = SharedLayerName.SharedBy(lookup.Snapshot, numbered);
         var routable = numbered.FindAll(lookup.Snapshot.IsRoutable);
         var enabled = FilterByRequiredProtocol(lookup.Snapshot, routable, lookup.RequiredProtocol);
@@ -307,15 +311,19 @@ internal static partial class LayerValidationHelpers
             bool applyTenantScope)
     {
         bool IsVisible(MetadataV2Layer p) => !applyTenantScope || IsPublicationVisibleToTenant(snapshot, p, tenantId);
+        bool IsReadable(MetadataV2Layer p) => IsReadBy(snapshot, p, requiredProtocol);
 
-        var storageCandidates = snapshot.PublicationsForStorageLayer(layerId).Where(IsVisible).ToList();
-        if (storageCandidates.Count > 0)
+        var numbered = snapshot.PublicationsForStorageLayer(layerId).Where(IsVisible).ToList();
+        if (numbered.Count > 0)
         {
-            return SelectTripleFromCandidates(snapshot, storageCandidates, requiredProtocol);
+            var storageCandidates = numbered.FindAll(IsReadable);
+            return storageCandidates.Count == 0
+                ? (null, null, null, null)
+                : SelectTripleFromCandidates(snapshot, storageCandidates, requiredProtocol);
         }
 
         var indexCandidates = snapshot.Graph.Publications
-            .Where(p => p.LayerIndex == layerId && snapshot.IsRoutable(p) && IsVisible(p))
+            .Where(p => p.LayerIndex == layerId && snapshot.IsRoutable(p) && IsReadable(p) && IsVisible(p))
             .ToList();
         if (indexCandidates.Count == 0)
         {
@@ -339,9 +347,10 @@ internal static partial class LayerValidationHelpers
             return (null, null);
         }
 
-        var storageCandidates = snapshot.PublicationsForStorageLayer(numericId).Where(isVisible).ToList();
-        if (storageCandidates.Count > 0)
+        var numbered = snapshot.PublicationsForStorageLayer(numericId).Where(isVisible).ToList();
+        if (numbered.Count > 0)
         {
+            var storageCandidates = numbered.FindAll(layer => IsReadBy(snapshot, layer, requiredProtocol));
             var storageLookup = new StorageCandidateLookup
             {
                 Snapshot = snapshot,
@@ -357,7 +366,8 @@ internal static partial class LayerValidationHelpers
         // Only fall back to LayerIndex for synthetic publications without a storage layer id;
         // storage-backed layers advertise their storage layer id and must 404 when deleted or disabled.
         var indexCandidates = snapshot.Graph.Publications
-            .Where(p => p.LayerIndex == numericId && snapshot.ResolveStorageLayerId(p) is null && isVisible(p))
+            .Where(p => p.LayerIndex == numericId && snapshot.ResolveStorageLayerId(p) is null
+                && IsReadBy(snapshot, p, requiredProtocol) && isVisible(p))
             .ToList();
         return await ResolveNumericIndexCandidatesAsync(
             context, (snapshot, numericId, requiredProtocol, indexCandidates, operation), cancellationToken).ConfigureAwait(false);

@@ -3,9 +3,11 @@
 
 using System.Net;
 using System.Text;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Server.Features.AgentWorkspace;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.AgentWorkspace;
 
@@ -182,6 +184,109 @@ public sealed class LocalProcessWorkspaceGatewayTests
         using var client = new HttpClient();
         var gateway = Create(client, url);
         Assert.True(gateway.IsConfigured);
+    }
+
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData("aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:gp-workspace-key")]
+    [InlineData("vault:secret/data/honua/gp-workspace-key-1234567890")]
+    [InlineData("env:HONUA_TEST_MISSING_WORKSPACE_KEY_1234567890")]
+    public void Configuration_UnresolvedSecretReferenceWithoutProvider_ThrowsArgumentException(string reference)
+    {
+        using var client = new HttpClient();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["LocalProcesses:WorkspaceUrl"] = "http://127.0.0.1:7194",
+            ["HONUA_GP_WORKSPACE_KEY"] = reference,
+        }).Build();
+
+        Assert.Throws<ArgumentException>(() => new LocalProcessWorkspaceGateway(client, config));
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public async Task GetIdentity_ResolvesWorkspaceKeyViaSecretProvider_NeverSendsLiteralReference()
+    {
+        const string reference = "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:gp-workspace-key";
+        var resolvedKey = new string('r', 40);
+        var secretProvider = Substitute.For<ISecretProvider>();
+        secretProvider.IsSecretReference(reference).Returns(true);
+        secretProvider.GetSecretAsync(reference, Arg.Any<CancellationToken>()).Returns(resolvedKey);
+
+        using var handler = new Handler(request =>
+        {
+            Assert.Equal(resolvedKey, request.Headers.GetValues("X-Honua-Workspace-Key").Single());
+            return Json("""{"projectId":"p","revision":1,"sourceDigest":"hash","image":"sha256:image","binding":null}""");
+        });
+        using var client = new HttpClient(handler);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["LocalProcesses:WorkspaceUrl"] = "http://127.0.0.1:7194",
+            ["HONUA_GP_WORKSPACE_KEY"] = reference,
+        }).Build();
+
+        var gateway = new LocalProcessWorkspaceGateway(client, config, secretProvider);
+        var identity = await gateway.GetIdentityAsync(Access, CancellationToken.None);
+
+        Assert.Equal("p", identity.ProjectId);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public async Task GetIdentity_SecretProviderFailsToResolveKey_Throws503WithoutSendingRequest()
+    {
+        const string reference = "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:gp-workspace-key";
+        var secretProvider = Substitute.For<ISecretProvider>();
+        secretProvider.IsSecretReference(reference).Returns(true);
+        secretProvider.GetSecretAsync(reference, Arg.Any<CancellationToken>())
+            .Returns<string?>(_ => throw new InvalidOperationException("Secret manager error"));
+
+        using var handler = new Handler(_ => throw new InvalidOperationException("Must not send."));
+        using var client = new HttpClient(handler);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["LocalProcesses:WorkspaceUrl"] = "http://127.0.0.1:7194",
+            ["HONUA_GP_WORKSPACE_KEY"] = reference,
+        }).Build();
+
+        var gateway = new LocalProcessWorkspaceGateway(client, config, secretProvider);
+        var ex = await Assert.ThrowsAsync<LocalProcessWorkspaceException>(() =>
+            gateway.GetIdentityAsync(Access, CancellationToken.None));
+
+        Assert.Equal(503, ex.StatusCode);
+        Assert.Equal(0, handler.Calls);
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public async Task Configuration_EnvSecretReference_ResolvesWorkspaceKey()
+    {
+        var envName = $"HONUA_TEST_GP_KEY_{Guid.NewGuid():N}";
+        var resolvedKey = new string('e', 40);
+        Environment.SetEnvironmentVariable(envName, resolvedKey);
+        try
+        {
+            using var handler = new Handler(request =>
+            {
+                Assert.Equal(resolvedKey, request.Headers.GetValues("X-Honua-Workspace-Key").Single());
+                return Json("""{"projectId":"p","revision":1,"sourceDigest":"hash","image":"sha256:image","binding":null}""");
+            });
+            using var client = new HttpClient(handler);
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["LocalProcesses:WorkspaceUrl"] = "http://127.0.0.1:7194",
+                ["HONUA_GP_WORKSPACE_KEY"] = $"env:{envName}",
+            }).Build();
+
+            var gateway = new LocalProcessWorkspaceGateway(client, config);
+            var identity = await gateway.GetIdentityAsync(Access, CancellationToken.None);
+            Assert.Equal("p", identity.ProjectId);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envName, null);
+        }
     }
 
     private static LocalProcessWorkspaceGateway Create(HttpClient client, string url = "http://127.0.0.1:7194") => new(client,

@@ -159,7 +159,7 @@ public sealed class GatedBootExitTests
         run.Output.Should().Contain(GatedBootShutdown.ContractGateRefusalPrefix);
         run.Output.Should().Contain(PendingContractScript);
         run.Output.Should().NotContain("Now listening on:", "a refused boot must never start serving");
-        run.Output.Should().NotContain("Unhandled exception", "the gate refusal must be handled by the entry point");
+        RefusedBootRun.AssertNoUnhandledError(run.Output);
         dumpsCreated.Should().BeEmpty(
             "refused boot must not write a crash dump. Output tail:{0}{1}",
             Environment.NewLine,

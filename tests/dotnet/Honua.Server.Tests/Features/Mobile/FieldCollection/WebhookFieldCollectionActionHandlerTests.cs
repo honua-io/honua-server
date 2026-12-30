@@ -5,6 +5,8 @@ using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
 using Honua.Core.Features.Mobile.FieldCollection.Domain;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Infrastructure.Events;
 using Honua.Server.Features.Mobile.FieldCollection.Automations;
 using Honua.TestKit.Attributes;
 using NSubstitute;
@@ -174,9 +176,75 @@ public sealed class WebhookFieldCollectionActionHandlerTests
         httpClientFactory.DidNotReceive().CreateClient(Arg.Any<string>());
     }
 
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData("aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:webhook")]
+    [InlineData("vault:secret/data/webhook")]
+    [InlineData("env:HONUA_TEST_MISSING_WEBHOOK_SECRET_XYZ")]
+    public async Task ExecuteAsync_UnresolvedSecretReferenceWithoutProvider_FailsClosedWithoutSending(string reference)
+    {
+        var httpClientFactory = Substitute.For<IHttpClientFactory>();
+        var sut = new WebhookFieldCollectionActionHandler(httpClientFactory);
+
+        var result = await sut.ExecuteAsync(CreateInvocation(secret: reference));
+
+        Assert.False(result.Succeeded);
+        Assert.False(result.Retryable);
+        httpClientFactory.DidNotReceive().CreateClient(Arg.Any<string>());
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public async Task ExecuteAsync_SecretReferenceWithProvider_SignsWithResolvedSecretNotLiteralReference()
+    {
+        const string reference = "aws:secretsmanager:webhook-signing-key";
+        const string resolvedSecret = "resolved-hmac-signing-secret";
+        var secretProvider = Substitute.For<ISecretProvider>();
+        secretProvider.IsSecretReference(reference).Returns(true);
+        secretProvider.GetSecretAsync(reference, Arg.Any<CancellationToken>()).Returns(resolvedSecret);
+
+        var httpClientFactory = Substitute.For<IHttpClientFactory>();
+        var handler = new CapturingHandler();
+        using var httpClient = new HttpClient(handler);
+        httpClientFactory.CreateClient(WebhookFieldCollectionActionHandler.HttpClientName).Returns(httpClient);
+
+        var sut = new WebhookFieldCollectionActionHandler(httpClientFactory, secretProvider);
+        var result = await sut.ExecuteAsync(CreateInvocation(secret: reference));
+
+        Assert.True(result.Succeeded);
+        Assert.NotNull(handler.TimestampHeader);
+        Assert.NotNull(handler.Body);
+        var expectedSignature = "sha256=" + WebhookDeliveryHelper.ComputeSignature(resolvedSecret, handler.TimestampHeader!, handler.Body!);
+        var literalSignature = "sha256=" + WebhookDeliveryHelper.ComputeSignature(reference, handler.TimestampHeader!, handler.Body!);
+        Assert.Equal(expectedSignature, handler.SignatureHeader);
+        Assert.NotEqual(literalSignature, handler.SignatureHeader);
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public async Task ExecuteAsync_SecretProviderThrows_ReturnsRetryableFailureWithoutSending()
+    {
+        const string reference = "aws:secretsmanager:webhook-signing-key";
+        var secretProvider = Substitute.For<ISecretProvider>();
+        secretProvider.IsSecretReference(reference).Returns(true);
+        secretProvider.GetSecretAsync(reference, Arg.Any<CancellationToken>())
+            .Returns<string?>(_ => throw new InvalidOperationException("Secrets Manager timeout"));
+
+        var httpClientFactory = Substitute.For<IHttpClientFactory>();
+        var sut = new WebhookFieldCollectionActionHandler(httpClientFactory, secretProvider);
+
+        var result = await sut.ExecuteAsync(CreateInvocation(secret: reference));
+
+        Assert.False(result.Succeeded);
+        Assert.True(result.Retryable);
+        httpClientFactory.DidNotReceive().CreateClient(Arg.Any<string>());
+    }
+
     private sealed class CapturingHandler : HttpMessageHandler
     {
         public string? SignatureHeader { get; private set; }
+
+        public string? TimestampHeader { get; private set; }
 
         public string? ActionHeader { get; private set; }
 
@@ -187,6 +255,7 @@ public sealed class WebhookFieldCollectionActionHandlerTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             SignatureHeader = request.Headers.GetValues("X-Honua-Signature").Single();
+            TimestampHeader = request.Headers.GetValues("X-Honua-Event-Timestamp").Single();
             ActionHeader = request.Headers.GetValues("X-Honua-FieldCollection-Action").Single();
             IdempotencyHeader = request.Headers.GetValues("Idempotency-Key").Single();
             Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
