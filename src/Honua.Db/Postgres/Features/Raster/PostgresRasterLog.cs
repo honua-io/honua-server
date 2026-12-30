@@ -62,6 +62,12 @@ internal static partial class PostgresRasterLog
     public static partial void HistogramFailed(ILogger logger, Exception ex, int layerId, long rasterId, int band);
 
     [LoggerMessage(
+        EventId = 7815,
+        Level = LogLevel.Debug,
+        Message = "Clipped histogram returned no bins for band {Band}; emitting empty histogram")]
+    public static partial void ClippedHistogramEmptyFallback(ILogger logger, Exception ex, int band);
+
+    [LoggerMessage(
         EventId = 7816,
         Level = LogLevel.Debug,
         Message = "Batched histogram query failed for layer {LayerId}, raster {RasterId}; falling back to per-band loop")]

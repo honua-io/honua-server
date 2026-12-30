@@ -10,7 +10,9 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
-internal sealed class SingleConnectionTrackingProvider(NpgsqlDataSource dataSource) : IAdoNetDatabaseConnectionProvider
+internal sealed class SingleConnectionTrackingProvider(
+    NpgsqlDataSource dataSource,
+    Action<DbCommand>? beforeReaderExecute = null) : IAdoNetDatabaseConnectionProvider
 {
     private readonly PostgresRasterMapRendererTests.FixtureConnectionProvider _inner = new(dataSource);
     private readonly ConcurrentQueue<string> _commands = new();
@@ -37,7 +39,10 @@ internal sealed class SingleConnectionTrackingProvider(NpgsqlDataSource dataSour
 
         UpdateMax(open);
         var connection = await _inner.OpenConnectionAsync(cancellationToken);
-        return new TrackingDbConnection(connection, _commands, () => Interlocked.Decrement(ref _openConnections));
+        return new TrackingDbConnection(
+            connection,
+            (_commands, beforeReaderExecute),
+            () => Interlocked.Decrement(ref _openConnections));
     }
 
     public async Task<(DbConnection Connection, DbTransaction Transaction)> OpenTransactionAsync(
@@ -75,7 +80,10 @@ internal sealed class SingleConnectionTrackingProvider(NpgsqlDataSource dataSour
         }
     }
 
-    private sealed class TrackingDbConnection(DbConnection inner, ConcurrentQueue<string> commands, Action onClose) : DbConnection
+    private sealed class TrackingDbConnection(
+        DbConnection inner,
+        (ConcurrentQueue<string> Commands, Action<DbCommand>? BeforeReaderExecute) hooks,
+        Action onClose) : DbConnection
     {
         private int _closed;
 
@@ -104,7 +112,7 @@ internal sealed class SingleConnectionTrackingProvider(NpgsqlDataSource dataSour
             CancellationToken cancellationToken)
             => inner.BeginTransactionAsync(isolationLevel, cancellationToken);
 
-        protected override DbCommand CreateDbCommand() => new TrackingDbCommand(inner.CreateCommand(), this, commands);
+        protected override DbCommand CreateDbCommand() => new TrackingDbCommand(inner.CreateCommand(), this, hooks);
 
         public override async ValueTask DisposeAsync()
         {
@@ -123,7 +131,10 @@ internal sealed class SingleConnectionTrackingProvider(NpgsqlDataSource dataSour
         }
     }
 
-    private sealed class TrackingDbCommand(DbCommand inner, DbConnection connection, ConcurrentQueue<string> commands) : DbCommand
+    private sealed class TrackingDbCommand(
+        DbCommand inner,
+        DbConnection connection,
+        (ConcurrentQueue<string> Commands, Action<DbCommand>? BeforeReaderExecute) hooks) : DbCommand
     {
         [AllowNull]
         public override string CommandText
@@ -176,37 +187,39 @@ internal sealed class SingleConnectionTrackingProvider(NpgsqlDataSource dataSour
 
         public override int ExecuteNonQuery()
         {
-            commands.Enqueue(inner.CommandText);
+            hooks.Commands.Enqueue(inner.CommandText);
             return inner.ExecuteNonQuery();
         }
 
         public override Task<int> ExecuteNonQueryAsync(CancellationToken cancellationToken)
         {
-            commands.Enqueue(inner.CommandText);
+            hooks.Commands.Enqueue(inner.CommandText);
             return inner.ExecuteNonQueryAsync(cancellationToken);
         }
 
         public override object? ExecuteScalar()
         {
-            commands.Enqueue(inner.CommandText);
+            hooks.Commands.Enqueue(inner.CommandText);
             return inner.ExecuteScalar();
         }
 
         public override Task<object?> ExecuteScalarAsync(CancellationToken cancellationToken)
         {
-            commands.Enqueue(inner.CommandText);
+            hooks.Commands.Enqueue(inner.CommandText);
             return inner.ExecuteScalarAsync(cancellationToken);
         }
 
         protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
         {
-            commands.Enqueue(inner.CommandText);
+            hooks.Commands.Enqueue(inner.CommandText);
+            hooks.BeforeReaderExecute?.Invoke(inner);
             return inner.ExecuteReader(behavior);
         }
 
         protected override Task<DbDataReader> ExecuteDbDataReaderAsync(CommandBehavior behavior, CancellationToken cancellationToken)
         {
-            commands.Enqueue(inner.CommandText);
+            hooks.Commands.Enqueue(inner.CommandText);
+            hooks.BeforeReaderExecute?.Invoke(inner);
             return inner.ExecuteReaderAsync(behavior, cancellationToken);
         }
 

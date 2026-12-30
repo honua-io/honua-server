@@ -17,7 +17,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
 [Collection("Database")]
-public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
+public sealed partial class PostgresRasterStoreCrudTests(PostgresFixture fixture)
 {
     private const int LayerId = 9050;
 
