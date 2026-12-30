@@ -181,6 +181,41 @@ public sealed class ObservabilitySpineTests
         }
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void AlertsOverviewDashboard_DispatchRatePanel_SeparatesSucceededAndFailedTargetsByChannel()
+    {
+        var path = Path.Join(FindMonitoringDashboardsDirectory(), "honua-ops-alerts-overview.json");
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+
+        var panel = document.RootElement
+            .GetProperty("panels")
+            .EnumerateArray()
+            .Single(p => p.GetProperty("id").GetInt32() == 4);
+
+        var targets = panel.GetProperty("targets").EnumerateArray().ToArray();
+        Assert.Equal(2, targets.Length);
+
+        var succeeded = targets.Single(t =>
+            t.GetProperty("expr").GetString()!.Contains("honua_alerts_deliveries_succeeded_total", StringComparison.Ordinal));
+        var failed = targets.Single(t =>
+            t.GetProperty("expr").GetString()!.Contains("honua_alerts_deliveries_failed_total", StringComparison.Ordinal));
+
+        Assert.NotEqual(succeeded.GetProperty("refId").GetString(), failed.GetProperty("refId").GetString());
+
+        foreach (var target in targets)
+        {
+            var expr = target.GetProperty("expr").GetString()!;
+            var legend = target.GetProperty("legendFormat").GetString()!;
+            Assert.DoesNotContain(" or ", expr, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("{{outcome}}", legend, StringComparison.Ordinal);
+            Assert.Contains("{{channel}}", legend, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("succeeded", succeeded.GetProperty("legendFormat").GetString()!, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("failed", failed.GetProperty("legendFormat").GetString()!, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static int EntryCount(IReadOnlyList<ExecutionQueueDepthEntry> snapshot, string status, string backend)
     {
         foreach (var entry in snapshot.Where(e => e.Status == status && e.Backend == backend))
