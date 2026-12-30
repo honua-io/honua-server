@@ -4,8 +4,11 @@
 using System.Collections.Immutable;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Queries.Filters;
 using Honua.Db.MySql.Features.FeatureStore.Services;
 using Honua.Db.MySql.Features.Infrastructure;
+using Honua.Db.MySql.Queries.Filters;
 using Honua.TestKit.Attributes;
 using MySqlConnector;
 using Testcontainers.MySql;
@@ -42,7 +45,40 @@ public sealed class MySqlGeographicEnvelopeIntegrationTests
             connection, PlacesQueryBuilder().BuildObjectIdsQuery(LayerId, IntersectsEnvelope(WideBox)));
 
         Assert.Equal([InsideNearSouthEdgeId, InsideNearNorthEdgeId], ids.Order());
+
+        var translator = new MySqlSqlFilterTranslator();
+        var resource = CreatePlacesResource();
+        var wideCql2 = translator.Translate(
+            new SpatialPredicate(SpatialOperator.Intersects, new PropertyReference("geom"), new GeometryLiteral(EnvelopePolygonWkb((-180, -90, 2.8125, 90)), 4326, "BBOX")),
+            resource);
+        var wideCql2Ids = await ReadIdsAsync(
+            connection, PlacesQueryBuilder().BuildObjectIdsQuery(LayerId, new FeatureQuery { SqlFilter = wideCql2 }));
+        Assert.Equal([InsideNearSouthEdgeId, NorthOfBoxId, InsideNearNorthEdgeId], wideCql2Ids.Order());
+
+        var worldCql2 = translator.Translate(
+            new SpatialPredicate(SpatialOperator.Intersects, new PropertyReference("geom"), new GeometryLiteral(EnvelopePolygonWkb((-180, -90, 180, 90)), 4326, "BBOX")),
+            resource);
+        var worldCql2Ids = await ReadIdsAsync(
+            connection, PlacesQueryBuilder().BuildObjectIdsQuery(LayerId, new FeatureQuery { SqlFilter = worldCql2 }));
+        Assert.Equal([InsideNearSouthEdgeId, NorthOfBoxId, InsideNearNorthEdgeId], worldCql2Ids.Order());
     }
+
+    private static MetadataV2Object CreatePlacesResource() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "res-places", Name = "places" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        Spatial = new MetadataV2ObjectSpatial
+        {
+            SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true },
+            GeometryType = MetadataV2GeometryType.Point,
+            PrimaryGeometryField = "geom",
+        },
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "id", Type = MetadataV2FieldType.BigInteger, Nullable = false, SemanticRoles = ["id.primary"] },
+            new MetadataV2Field { Name = "geom", Type = MetadataV2FieldType.Geometry, Nullable = false, SemanticRoles = ["geometry.primary"] },
+        ],
+    };
 
     private static async Task CreatePlacesAsync(MySqlConnection connection)
     {

@@ -60,7 +60,7 @@ internal sealed partial class MySqlFeatureQueryBuilder
             SpatialRelationship.Intersects when CanUseEnvelopeOnlyPointIntersects(query, mapping, filter) =>
                 $"MBRIntersects({geomCol}, {filterGeom})",
             SpatialRelationship.Intersects when IsGeographicEnvelopeOnMySql(mapping, filter) =>
-                $"MBRIntersects({geomCol}, {filterGeom}) AND ST_Intersects(ST_SRID({geomCol}, 0), ST_SRID({filterGeom}, 0))",
+                $"MBRIntersects({geomCol}, {filterGeom}) AND ST_Intersects({MySqlSpatialSql.ToPlanar(geomCol)}, {MySqlSpatialSql.ToPlanar(filterGeom)})",
             // MBRIntersects is index-eligible (uses SPATIAL index when available); ST_Intersects
             // refines the candidates to exact intersection. MySQL/MariaDB plan this combo well.
             SpatialRelationship.Intersects =>
@@ -148,19 +148,15 @@ internal sealed partial class MySqlFeatureQueryBuilder
         MySqlLayerMapping mapping,
         MySqlEngineFlavor engineFlavor)
     {
-        if (engineFlavor == MySqlEngineFlavor.Mysql
+        var plainWkb = WkbSridNormalizer.RemoveEmbeddedSrid(filter.Geometry);
+        if (MySqlGeographicEnvelope.IsGeographicOnMySql(mapping.Srid, engineFlavor)
             && filter.IsSimpleEnvelope
-            && filter is { EnvelopeMinX: { } minX, EnvelopeMinY: { } minY, EnvelopeMaxX: { } maxX, EnvelopeMaxY: { } maxY }
-            && GeographicSridClassifier.IsGeographicSrid(mapping.Srid))
+            && filter is { EnvelopeMinX: { } minX, EnvelopeMinY: { } minY, EnvelopeMaxX: { } maxX, EnvelopeMaxY: { } maxY })
         {
-            var envelope = BoundingBox.Create(minX, minY, maxX, maxY);
-            if (MySqlGeographicEnvelope.NeedsSplit(envelope))
-            {
-                return MySqlGeographicEnvelope.SplitAtCentreMeridian(envelope);
-            }
+            return MySqlGeographicEnvelope.SplitIfNeeded(plainWkb, BoundingBox.Create(minX, minY, maxX, maxY));
         }
 
-        return WkbSridNormalizer.RemoveEmbeddedSrid(filter.Geometry);
+        return plainWkb;
     }
 
     private static string BuildDistanceClause(

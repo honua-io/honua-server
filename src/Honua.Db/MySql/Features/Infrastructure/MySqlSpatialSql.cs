@@ -42,4 +42,7 @@ internal static class MySqlSpatialSql
         var radius = DistanceSphereRadiusMeters.ToString(CultureInfo.InvariantCulture);
         return $"ST_Distance_Sphere({left}, {right}, {radius})";
     }
+
+    public static string ToPlanar(string geometryExpression)
+        => $"ST_SRID({geometryExpression}, 0)";
 }

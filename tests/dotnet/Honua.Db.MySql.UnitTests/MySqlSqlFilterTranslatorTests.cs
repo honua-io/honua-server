@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Globalization;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -435,6 +436,80 @@ public class MySqlSqlFilterTranslatorTests
 
         Assert.Contains("ST_GeomFromWKB(@p0, 4326)", result.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain("axis-order", result.Sql, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(-180.0, -90.0, 2.8125, 90.0)]
+    [InlineData(-180.0, -90.0, 180.0, 90.0)]
+    public void Translate_WideAndWorldGeographicEnvelope_SplitsWkbAndUsesPlanarIntersects(
+        double minX, double minY, double maxX, double maxY)
+    {
+        var filter = new SpatialPredicate(
+            SpatialOperator.Intersects,
+            new PropertyReference("geometry"),
+            new GeometryLiteral(CreateEnvelopeWkb(minX, minY, maxX, maxY), 4326, "BBOX"));
+
+        var result = _translator.Translate(filter, _resource);
+
+        Assert.Equal(
+            "(MBRIntersects(`geometry`, ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat')) AND ST_Intersects(ST_SRID(`geometry`, 0), ST_SRID(ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat'), 0)))",
+            result.Sql);
+        var wkb = Assert.IsType<byte[]>(Assert.Single(result.Parameters));
+        Assert.Equal(6u, BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(1, 4)));
+        Assert.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(5, 4)));
+    }
+
+    [Fact]
+    public void Translate_SubHemisphereGeographicEnvelope_UsesPlanarComparisonWithoutSplitting()
+    {
+        var boxWkb = CreateEnvelopeWkb(-125.0, 25.0, -65.0, 50.0);
+        var filter = new SpatialPredicate(
+            SpatialOperator.Contains,
+            new GeometryLiteral(boxWkb, 4326, "BBOX"),
+            new PropertyReference("geometry"));
+
+        var result = _translator.Translate(filter, _resource);
+
+        Assert.Equal(
+            "ST_Contains(ST_SRID(ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat'), 0), ST_SRID(`geometry`, 0))",
+            result.Sql);
+        Assert.Equal(boxWkb, Assert.IsType<byte[]>(Assert.Single(result.Parameters)));
+    }
+
+    [Fact]
+    public void Translate_WideEnvelopeOnMariaDbAndProjectedSrid_KeepsNativeWkbAndPredicate()
+    {
+        var worldWkb = CreateEnvelopeWkb(-180.0, -90.0, 180.0, 90.0);
+        var mariaDbResult = new MySqlSqlFilterTranslator(MySqlEngineFlavor.MariaDb).Translate(
+            new SpatialPredicate(SpatialOperator.Intersects, new PropertyReference("geometry"), new GeometryLiteral(worldWkb, 4326, "BBOX")),
+            _resource);
+
+        Assert.DoesNotContain("ST_SRID(", mariaDbResult.Sql, StringComparison.Ordinal);
+        Assert.Equal(worldWkb, Assert.IsType<byte[]>(Assert.Single(mariaDbResult.Parameters)));
+
+        var projected = CreateResource("parcels_3857", MetadataV2GeometryType.Polygon, srid: 3857);
+        var projectedResult = _translator.Translate(
+            new SpatialPredicate(SpatialOperator.Intersects, new PropertyReference("geometry"), new GeometryLiteral(worldWkb, 3857, "BBOX")),
+            projected);
+
+        Assert.DoesNotContain("ST_SRID(", projectedResult.Sql, StringComparison.Ordinal);
+        Assert.Equal(worldWkb, Assert.IsType<byte[]>(Assert.Single(projectedResult.Parameters)));
+    }
+
+    private static byte[] CreateEnvelopeWkb(double minX, double minY, double maxX, double maxY)
+    {
+        var wkb = new byte[1 + 4 + 4 + 4 + (5 * 2 * sizeof(double))];
+        wkb[0] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(1), 3u);
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(5), 1u);
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(9), 5u);
+        ReadOnlySpan<double> coords = [minX, minY, maxX, minY, maxX, maxY, minX, maxY, minX, minY];
+        for (var i = 0; i < coords.Length; i++)
+        {
+            BinaryPrimitives.WriteDoubleLittleEndian(wkb.AsSpan(13 + (i * sizeof(double))), coords[i]);
+        }
+
+        return wkb;
     }
 
     private static MetadataV2Object CreateResource(

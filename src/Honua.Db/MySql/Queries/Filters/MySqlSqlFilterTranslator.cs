@@ -102,23 +102,23 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
 
     protected override string TranslateSpatial(SpatialPredicate spatial, FilterTranslationContext context)
     {
-        var left = TranslateGeometryExpression(spatial.Left, context);
-        var right = TranslateGeometryExpression(spatial.Right, context);
+        var left = TranslateSpatialOperand(spatial.Left, context);
+        var right = TranslateSpatialOperand(spatial.Right, context);
+        var usePlanar = left.UsePlanarComparison || right.UsePlanarComparison;
+        var exactLeft = usePlanar ? MySqlSpatialSql.ToPlanar(left.Sql) : left.Sql;
+        var exactRight = usePlanar ? MySqlSpatialSql.ToPlanar(right.Sql) : right.Sql;
 
         return spatial.Operator switch
         {
-            // Refer to MySqlFeatureQueryBuilder.Spatial for the same predicate→function mapping
-            // applied to FeatureQuery.SpatialFilter; both paths use identical MySQL functions.
-            // Wrap the conjunction so outer comparisons or negations (e.g. `= FALSE`) bind to
-            // the whole spatial predicate rather than only ST_Intersects.
-            SpatialOperator.Intersects => $"(MBRIntersects({left}, {right}) AND ST_Intersects({left}, {right}))",
-            SpatialOperator.Contains => $"ST_Contains({left}, {right})",
-            SpatialOperator.Within => $"ST_Within({left}, {right})",
-            SpatialOperator.Crosses => $"ST_Crosses({left}, {right})",
-            SpatialOperator.Touches => $"ST_Touches({left}, {right})",
-            SpatialOperator.Overlaps => $"ST_Overlaps({left}, {right})",
-            SpatialOperator.Disjoint => $"ST_Disjoint({left}, {right})",
-            SpatialOperator.Equals => $"ST_Equals({left}, {right})",
+            // Wrap the conjunction so outer comparisons or negations bind to the whole predicate.
+            SpatialOperator.Intersects => $"(MBRIntersects({left.Sql}, {right.Sql}) AND ST_Intersects({exactLeft}, {exactRight}))",
+            SpatialOperator.Contains => $"ST_Contains({exactLeft}, {exactRight})",
+            SpatialOperator.Within => $"ST_Within({exactLeft}, {exactRight})",
+            SpatialOperator.Crosses => $"ST_Crosses({exactLeft}, {exactRight})",
+            SpatialOperator.Touches => $"ST_Touches({exactLeft}, {exactRight})",
+            SpatialOperator.Overlaps => $"ST_Overlaps({exactLeft}, {exactRight})",
+            SpatialOperator.Disjoint => $"ST_Disjoint({exactLeft}, {exactRight})",
+            SpatialOperator.Equals => $"ST_Equals({exactLeft}, {exactRight})",
             _ => throw MySqlUnsupportedFeature.Create(
                 $"Spatial operator '{spatial.Operator}' is not supported by the MySQL/MariaDB provider.")
         };
@@ -166,28 +166,30 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
         };
     }
 
+    private readonly record struct TranslatedSpatialOperand(string Sql, bool UsePlanarComparison);
+
+    private TranslatedSpatialOperand TranslateSpatialOperand(FilterExpression expression, FilterTranslationContext context)
+    {
+        if (expression is GeometryLiteral geometry)
+        {
+            ValidateGeometryLiteral(geometry, context);
+            var prepared = MySqlGeographicEnvelope.PrepareWkb(geometry.Wkb, context.Wkid, _engineFlavor);
+            var wkbParam = AddParameter(prepared.Wkb);
+            return new TranslatedSpatialOperand(
+                MySqlSpatialSql.GeomFromWkb(wkbParam, context.Wkid, _engineFlavor),
+                prepared.UsePlanarComparison);
+        }
+
+        return new TranslatedSpatialOperand(TranslateGeometryExpression(expression, context), UsePlanarComparison: false);
+    }
+
     private string TranslateGeometryExpression(FilterExpression expression, FilterTranslationContext context)
     {
         switch (expression)
         {
             case GeometryLiteral geometry:
                 {
-                    if (geometry.Srid != 0 && geometry.Srid != context.Wkid)
-                    {
-                        throw MySqlUnsupportedFeature.Create(
-                            $"Cross-SRID geometry literals are not supported by the MySQL/MariaDB provider " +
-                            $"(layer SRID is {context.Wkid}, literal SRID is {geometry.Srid}). " +
-                            $"Pre-project geometries to the layer SRID before filtering.");
-                    }
-
-                    if (WkbSridNormalizer.HasZOrMOrdinates(geometry.Wkb))
-                    {
-                        throw MySqlUnsupportedFeature.Create(
-                            "Z/M-dimensioned spatial filter geometries are not supported by the MySQL/MariaDB " +
-                            "provider. MySQL/MariaDB GIS types are 2D-only; pre-flatten the filter geometry to " +
-                            "X/Y before querying.");
-                    }
-
+                    ValidateGeometryLiteral(geometry, context);
                     var wkbParam = AddParameter(WkbSridNormalizer.RemoveEmbeddedSrid(geometry.Wkb));
                     return MySqlSpatialSql.GeomFromWkb(wkbParam, context.Wkid, _engineFlavor);
                 }
@@ -215,6 +217,25 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
             default:
                 throw MySqlUnsupportedFeature.Create(
                     $"Geometry expression '{expression.GetType().Name}' is not supported by the MySQL/MariaDB provider.");
+        }
+    }
+
+    private static void ValidateGeometryLiteral(GeometryLiteral geometry, FilterTranslationContext context)
+    {
+        if (geometry.Srid != 0 && geometry.Srid != context.Wkid)
+        {
+            throw MySqlUnsupportedFeature.Create(
+                $"Cross-SRID geometry literals are not supported by the MySQL/MariaDB provider " +
+                $"(layer SRID is {context.Wkid}, literal SRID is {geometry.Srid}). " +
+                $"Pre-project geometries to the layer SRID before filtering.");
+        }
+
+        if (WkbSridNormalizer.HasZOrMOrdinates(geometry.Wkb))
+        {
+            throw MySqlUnsupportedFeature.Create(
+                "Z/M-dimensioned spatial filter geometries are not supported by the MySQL/MariaDB " +
+                "provider. MySQL/MariaDB GIS types are 2D-only; pre-flatten the filter geometry to " +
+                "X/Y before querying.");
         }
     }
 
