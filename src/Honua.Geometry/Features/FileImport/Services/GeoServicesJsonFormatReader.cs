@@ -306,7 +306,14 @@ internal static class GeoServicesJsonFormatReader
             holes.Clear();
         }
 
-        var lookup = new ShellContainmentLookup(shells, factory, new RingCoverageTester(RingCoverageTester.DefaultWorkLimit));
+        var coverage = new RingCoverageTester(RingCoverageTester.DefaultWorkLimit);
+        var reversedLookup = ShellContainmentLookup.CreateForReversedWinding((shells, holes), factory, coverage);
+        if (reversedLookup is not null)
+        {
+            (shells, holes) = (holes, shells);
+        }
+
+        var lookup = reversedLookup ?? new ShellContainmentLookup(shells, factory, coverage);
         var holesAreMarked = holes.Count > 0;
         lookup.AssignHoles(holes);
         // Equal rings share their holes.

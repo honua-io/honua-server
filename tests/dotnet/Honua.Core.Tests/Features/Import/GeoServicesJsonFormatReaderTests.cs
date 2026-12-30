@@ -233,6 +233,31 @@ public sealed class GeoServicesJsonFormatReaderTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ReadStreamingAsync_CounterClockwiseShellsWithClockwiseHoles_KeepsEveryHoleHollow()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326},"features":[
+            {"attributes":{"id":3},"geometry":{"rings":[
+              [[0,0],[10,0],[10,10],[0,10],[0,0]],
+              [[20,0],[30,0],[30,10],[20,10],[20,0]],
+              [[4,4],[4,6],[6,6],[6,4],[4,4]],
+              [[24,4],[24,6],[26,6],[26,4],[24,4]]
+            ]}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().ContainSingle();
+        var multi = features[0].Geometry.Should().BeOfType<MultiPolygon>().Subject;
+        multi.IsValid.Should().BeTrue();
+        multi.Geometries.Cast<Polygon>()
+            .Should().HaveCount(2)
+            .And.OnlyContain(polygon => polygon.NumInteriorRings == 1);
+        multi.Area.Should().BeApproximately(192, 0.001);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task ReadStreamingAsync_MultiRingPolygonWithHolesAndNestedShell_PairsHolesWithSmallestContainingShell()
     {
         // Outer shell CW [0..20] (area 400), outer hole CCW [2..18] (area 256),

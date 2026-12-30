@@ -69,7 +69,7 @@ internal sealed partial class GeoservicesImportService
                 // Polygon. Carry the optional Z (coord[2]) through ring extraction,
                 // closing, classification, and orientation so elevation-enabled
                 // GeoServices REST polygons round-trip instead of flattening to 2-D.
-                // The ring math (signed area, point-in-ring, orientation) reads only
+                // The ring math (signed area, containment, orientation) reads only
                 // X/Y (indices 0/1), so longer coordinate arrays pass through intact.
                 // GeoJSON consumers interpret a third ordinate as Z, so retain M only
                 // for the WKT insertion path, which supplies explicit layer dimensions
