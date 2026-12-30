@@ -129,10 +129,12 @@ internal static partial class FeatureServerEndpoints
             !TryReadOptionalDouble(element, "min", out var min) ||
             !TryReadOptionalDouble(element, "max", out var max))
         {
-            return new SummaryItemParseResult
-            {
-                Error = CreateSummaryBadRequest(input.Context, "Summary numeric properties must be finite positive values where required.")
-            };
+            return new SummaryItemParseResult { Error = CreateSummaryBadRequest(input.Context, "Summary numeric properties must be finite positive values where required.") };
+        }
+
+        if (!TryReadOptionalBool(element, "includeOther", out var includeOther))
+        {
+            return new SummaryItemParseResult { Error = CreateSummaryBadRequest(input.Context, "Summary includeOther must be a JSON boolean when supplied.") };
         }
 
         ImmutableArray<SpatialAggregationRangeBucketDefinition>? ranges = null;
@@ -143,26 +145,13 @@ internal static partial class FeatureServerEndpoints
         }
 
         var (bucketSubQueries, normalizedBins, bucketError) = ValidateSummaryBuckets(
-            input.Context,
-            identity.Kind,
-            (bins, min, max, ranges, input.TotalBucketSubQueries));
+            input.Context, identity.Kind, (bins, min, max, ranges, input.TotalBucketSubQueries));
         if (bucketError is not null)
         {
             return new SummaryItemParseResult { Error = bucketError };
         }
 
-        if (!TryReadOptionalBool(element, "includeOther", out var includeOther))
-        {
-            return new SummaryItemParseResult
-            {
-                Error = CreateSummaryBadRequest(input.Context, "Summary includeOther must be a JSON boolean when supplied.")
-            };
-        }
-
-        var definition = BuildSummaryDefinition(
-            input,
-            identity,
-            (limit, normalizedBins, min, max, ranges, includeOther.GetValueOrDefault()));
+        var definition = BuildSummaryDefinition(input, identity, (limit, normalizedBins, min, max, ranges, includeOther.GetValueOrDefault()));
         return new SummaryItemParseResult { Definition = definition, BucketSubQueries = bucketSubQueries };
     }
 

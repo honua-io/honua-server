@@ -225,6 +225,31 @@ public sealed class FeatureQueryBuilderH3SummaryTests
         act.Should().Throw<ArgumentException>();
     }
 
+    [Fact]
+    public void BuildH3AggregationQuery_SingleValueHistogramBounds_EmitsSingleClosedBucketSql()
+    {
+        var queryBuilder = CreateQueryBuilder();
+        var h3Query = new H3AggregationQuery
+        {
+            Resolution = 7,
+            SummaryDefinitions = ImmutableArray.Create(
+                new SpatialAggregationSummaryDefinition
+                {
+                    Id = "ratingHistogram",
+                    Kind = SpatialAggregationSummaryKind.Histogram,
+                    Field = "rating",
+                    HistogramBins = 4,
+                    HistogramMin = 5d,
+                    HistogramMax = 5d
+                })
+        };
+
+        var result = queryBuilder.BuildH3AggregationQuery(layerId: 1, new FeatureQuery(), h3Query);
+
+        result.Sql.Should().Contain("jsonb_build_object('min', 5, 'max', 5, 'count', COUNT(*) FILTER (WHERE (attributes->>'rating')::numeric >= 5 AND (attributes->>'rating')::numeric <= 5), 'includeMin', true, 'includeMax', true)");
+        result.Sql.Split("jsonb_build_object('min',").Should().HaveCount(2);
+    }
+
     private static FeatureQueryBuilder CreateQueryBuilder()
     {
         var poolProvider = new DefaultObjectPoolProvider();

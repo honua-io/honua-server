@@ -602,9 +602,9 @@ internal static partial class FeatureServerEndpoints
                 featureReader, resource, storageLayerId, featureQuery, summary.Field!, r, context, rangeCancellation),
             cancellationToken).ConfigureAwait(false);
 
-        var buckets = new SpatialAggregationBucketValueResponse[bins];
+        var buckets = new SpatialAggregationBucketValueResponse[binRanges.Length];
         var hasUnevaluatedBuckets = false;
-        for (var i = 0; i < bins; i++)
+        for (var i = 0; i < binRanges.Length; i++)
         {
             hasUnevaluatedBuckets |= counts[i] is null;
             buckets[i] = new SpatialAggregationBucketValueResponse
@@ -636,6 +636,11 @@ internal static partial class FeatureServerEndpoints
         double maxValue,
         int bins)
     {
+        if (minValue == maxValue)
+        {
+            return [CreateSingleValueHistogramBin(minValue)];
+        }
+
         var width = (maxValue - minValue) / bins;
         if (!double.IsFinite(width))
         {
@@ -657,18 +662,14 @@ internal static partial class FeatureServerEndpoints
                 return null;
             }
 
-            binRanges[i] = new SpatialAggregationRangeBucketDefinition
-            {
-                Id = i.ToString(CultureInfo.InvariantCulture),
-                Min = lower,
-                Max = upper,
-                IncludeMin = true,
-                IncludeMax = i == bins - 1
-            };
+            binRanges[i] = new SpatialAggregationRangeBucketDefinition { Id = i.ToString(CultureInfo.InvariantCulture), Min = lower, Max = upper, IncludeMin = true, IncludeMax = i == bins - 1 };
         }
 
         return binRanges;
     }
+
+    private static SpatialAggregationRangeBucketDefinition CreateSingleValueHistogramBin(double value)
+        => new() { Id = "0", Min = value, Max = value, IncludeMin = true, IncludeMax = true };
 
     [RequiresPublishedLayerScope]
     private static async Task<(double? Min, double? Max)> ResolveHistogramBoundsAsync(
@@ -718,7 +719,7 @@ internal static partial class FeatureServerEndpoints
             max.HasValue &&
             double.IsFinite(min.Value) &&
             double.IsFinite(max.Value) &&
-            min.Value < max.Value;
+            min.Value <= max.Value;
 
     [RequiresPublishedLayerScope]
     private static async Task<SpatialAggregationSummaryValueResponse> BuildRangeTotalAsync(
@@ -899,7 +900,10 @@ internal static partial class FeatureServerEndpoints
                 builder.Add(summary with
                 {
                     HistogramMin = histogramBuckets[0].Min,
-                    HistogramMax = histogramBuckets[^1].Max
+                    HistogramMax = histogramBuckets[^1].Max,
+                    HistogramBins = histogramBuckets.Length == 1 && histogramBuckets[0].Min == histogramBuckets[0].Max
+                        ? 1
+                        : summary.HistogramBins
                 });
                 continue;
             }
@@ -942,7 +946,8 @@ internal static partial class FeatureServerEndpoints
             builder.Add(summary with
             {
                 HistogramMin = min,
-                HistogramMax = max
+                HistogramMax = max,
+                HistogramBins = min == max ? 1 : summary.HistogramBins
             });
         }
 
@@ -1138,15 +1143,23 @@ internal static partial class FeatureServerEndpoints
             input.GroupBy.Select(group => group.Limit).Where(limit => limit.HasValue).Min() ?? 100,
             1,
             MaxGroupedSummaryRows);
+        var probeLimit = limit < int.MaxValue ? limit + 1 : limit;
         var rows = await source.Reader.QueryStatisticsAsync(
             source.LayerId,
             source.Query with
             {
                 GroupByFields = input.GroupBy.Select(group => group.Field).ToImmutableArray(),
                 OutStatistics = stats,
-                Limit = limit
+                Limit = probeLimit
             },
             cancellationToken);
+
+        if (rows.Length > limit)
+        {
+            input.Degraded.Add(CreateDegraded(
+                input.SourceId,
+                $"Grouped summaries were truncated to {limit} groups because more distinct groups exist for the current filter."));
+        }
 
         return rows
             .Take(limit)

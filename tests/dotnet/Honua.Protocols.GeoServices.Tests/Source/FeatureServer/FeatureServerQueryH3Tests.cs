@@ -413,7 +413,7 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
             reader.LastH3Query.Should().NotBeNull();
             reader.LastH3Query!.Value.Resolution.Should().Be(7);
             reader.LastFeatureQuery.Should().NotBeNull();
-            reader.LastFeatureQuery!.Where.Should().Be("category='test'");
+            reader.LastFeatureQuery!.Value.Where.Should().Be("category='test'");
         }
         finally
         {
@@ -457,33 +457,14 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
     public async Task QueryH3Post_SummariesWithExactCellPageFit_ReportsCompleteWithoutDegradedWarning()
     {
-        var reader = new SpatialAggregationSummaryFeatureReader(returnedCellCount: 2);
-        var fixture = new WebAppFixture()
-            .WithTestLicense(HonuaEdition.Pro)
-            .ReplaceService<IH3CapabilityChecker>(new AlwaysAvailableH3Checker())
-            .ReplaceService<IFeatureReader>(reader);
+        var reader = new SpatialAggregationSummaryFeatureReader { ReturnedCellCount = 2 };
+        var fixture = CreateH3SummaryFixture(reader);
         await fixture.InitializeAsync();
         try
         {
-            var payload = JsonSerializer.Serialize(new
-            {
-                resolution = 7,
-                summaries = new object[]
-                {
-                    new { id = "featureCount", kind = "count", title = "Features" }
-                },
-                include = new { cells = true, totals = true },
-                page = new { limit = 2 },
-                f = "json"
-            });
-
-            using var payloadContent = new StringContent(payload, Encoding.UTF8, "application/json");
-            var response = await fixture.Client.PostAsync(
-                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryH3",
-                payloadContent);
-
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            const string payload =
+                """{"resolution":7,"summaries":[{"id":"featureCount","kind":"count","title":"Features"}],"include":{"cells":true,"totals":true},"page":{"limit":2},"f":"json"}""";
+            using var document = await PostQueryH3JsonAsync(fixture, payload);
             var root = document.RootElement;
             root.GetProperty("cells").GetArrayLength().Should().Be(2);
             reader.LastH3Query!.Value.MaxCells.Should().Be(3);
@@ -504,24 +485,12 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
     public async Task QueryH3Post_SummariesWithUnknownGroupByField_ReturnsBadRequest()
     {
-        var fixture = new WebAppFixture()
-            .WithTestLicense(HonuaEdition.Pro)
-            .ReplaceService<IH3CapabilityChecker>(new AlwaysAvailableH3Checker())
-            .ReplaceService<IFeatureReader>(new SpatialAggregationSummaryFeatureReader());
+        var fixture = CreateH3SummaryFixture(new SpatialAggregationSummaryFeatureReader());
         await fixture.InitializeAsync();
         try
         {
-            var payload = JsonSerializer.Serialize(new
-            {
-                resolution = 7,
-                summaries = new object[]
-                {
-                    new { id = "featureCount", kind = "count" }
-                },
-                groupBy = new[] { new { field = "nonexistent_field" } },
-                f = "json"
-            });
-
+            const string payload =
+                """{"resolution":7,"summaries":[{"id":"featureCount","kind":"count"}],"groupBy":[{"field":"nonexistent_field"}],"f":"json"}""";
             using var payloadContent = new StringContent(payload, Encoding.UTF8, "application/json");
             var response = await fixture.Client.PostAsync(
                 $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryH3",
@@ -540,10 +509,7 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
     public async Task QueryH3Post_SummariesWithNonBooleanFlags_ReturnsBadRequest()
     {
-        var fixture = new WebAppFixture()
-            .WithTestLicense(HonuaEdition.Pro)
-            .ReplaceService<IH3CapabilityChecker>(new AlwaysAvailableH3Checker())
-            .ReplaceService<IFeatureReader>(new SpatialAggregationSummaryFeatureReader());
+        var fixture = CreateH3SummaryFixture(new SpatialAggregationSummaryFeatureReader());
         await fixture.InitializeAsync();
         try
         {
@@ -570,6 +536,91 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.QueryH3)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
+    public async Task QueryH3Post_SingleValueHistogramSummary_ReturnsSingleClosedBucketForTotalsAndCells()
+    {
+        var reader = new SpatialAggregationSummaryFeatureReader { HistogramMin = 5d, HistogramMax = 5d };
+        var fixture = CreateH3SummaryFixture(reader);
+        await fixture.InitializeAsync();
+        try
+        {
+            const string withTotalsPayload =
+                """{"resolution":7,"summaries":[{"id":"valueHistogram","kind":"histogram","field":"rating","bins":4}],"include":{"cells":true,"totals":true},"f":"json"}""";
+            using var doc = await PostQueryH3JsonAsync(fixture, withTotalsPayload);
+            doc.RootElement.TryGetProperty("degraded", out _).Should().BeFalse();
+            var totalBucket = doc.RootElement.GetProperty("totals").GetProperty("valueHistogram").GetProperty("buckets")
+                .EnumerateArray().Should().ContainSingle().Subject;
+            AssertSingleValueHistogramBucket(totalBucket, expectedValue: 5d, expectedCount: 4L);
+            var cellBucket = doc.RootElement.GetProperty("cells")[0].GetProperty("summaries").GetProperty("valueHistogram")
+                .GetProperty("buckets").EnumerateArray().Should().ContainSingle().Subject;
+            AssertSingleValueHistogramBucket(cellBucket, expectedValue: 5d, expectedCount: 3L);
+
+            const string cellsOnlyPayload =
+                """{"resolution":7,"summaries":[{"id":"valueHistogram","kind":"histogram","field":"rating","bins":4}],"include":{"cells":true,"totals":false},"f":"json"}""";
+            using var cellsOnlyDoc = await PostQueryH3JsonAsync(fixture, cellsOnlyPayload);
+            cellsOnlyDoc.RootElement.TryGetProperty("degraded", out _).Should().BeFalse();
+            var cellsOnlyBucket = cellsOnlyDoc.RootElement.GetProperty("cells")[0].GetProperty("summaries")
+                .GetProperty("valueHistogram").GetProperty("buckets").EnumerateArray().Should().ContainSingle().Subject;
+            AssertSingleValueHistogramBucket(cellsOnlyBucket, expectedValue: 5d, expectedCount: 3L);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryH3)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
+    public async Task QueryH3Post_GroupedSummariesExceedingLimit_AppendsDegradedTruncationReason()
+    {
+        var reader = new SpatialAggregationSummaryFeatureReader { GroupedRowCount = 105 };
+        var fixture = CreateH3SummaryFixture(reader);
+        await fixture.InitializeAsync();
+        try
+        {
+            const string payload =
+                """{"resolution":7,"summaries":[{"id":"featureCount","kind":"count"}],"groupBy":[{"field":"category"}],"include":{"cells":false,"totals":true},"f":"json"}""";
+            using var document = await PostQueryH3JsonAsync(fixture, payload);
+            var root = document.RootElement;
+            root.GetProperty("groups").GetArrayLength().Should().Be(100);
+            reader.LastGroupedStatisticsQuery!.Value.Limit.Should().Be(101);
+            var degraded = root.GetProperty("degraded").EnumerateArray().Select(item => item.GetProperty("reason").GetString()).ToArray();
+            degraded.Should().Contain(reason => reason != null && reason.Contains("truncated", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static WebAppFixture CreateH3SummaryFixture(IFeatureReader reader)
+        => new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ReplaceService<IH3CapabilityChecker>(new AlwaysAvailableH3Checker())
+            .ReplaceService<IFeatureReader>(reader);
+
+    private static async Task<JsonDocument> PostQueryH3JsonAsync(WebAppFixture fixture, string payload)
+    {
+        using var payloadContent = new StringContent(payload, Encoding.UTF8, "application/json");
+        var response = await fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryH3",
+            payloadContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    }
+
+    private static void AssertSingleValueHistogramBucket(JsonElement bucket, double expectedValue, long expectedCount)
+    {
+        bucket.GetProperty("min").GetDouble().Should().Be(expectedValue);
+        bucket.GetProperty("max").GetDouble().Should().Be(expectedValue);
+        bucket.GetProperty("includeMin").GetBoolean().Should().BeTrue();
+        bucket.GetProperty("includeMax").GetBoolean().Should().BeTrue();
+        bucket.GetProperty("count").GetInt64().Should().Be(expectedCount);
+    }
+
     private sealed class AlwaysAvailableH3Checker : IH3CapabilityChecker
     {
         public Task<bool?> IsH3AvailableAsync(CancellationToken cancellationToken = default)
@@ -580,16 +631,20 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
     {
         private readonly long _totalCount;
         private readonly long _cellCount;
-        private readonly int _returnedCellCount;
+
+        public int ReturnedCellCount { get; init; } = 1;
+        public double HistogramMin { get; init; }
+        public double HistogramMax { get; init; } = 100d;
+        public int GroupedRowCount { get; init; } = 1;
 
         public FeatureQuery? LastFeatureQuery { get; private set; }
+        public FeatureQuery? LastGroupedStatisticsQuery { get; private set; }
         public H3AggregationQuery? LastH3Query { get; private set; }
 
-        public SpatialAggregationSummaryFeatureReader(long totalCount = 5L, long cellCount = 3L, int returnedCellCount = 1)
+        public SpatialAggregationSummaryFeatureReader(long totalCount = 5L, long cellCount = 3L)
         {
             _totalCount = totalCount;
             _cellCount = cellCount;
-            _returnedCellCount = returnedCellCount;
         }
 
         public Task<Feature?> GetAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
@@ -617,13 +672,20 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
         {
             if (query.GroupByFields is { IsDefaultOrEmpty: false } groupByFields)
             {
+                LastGroupedStatisticsQuery = query;
                 var countAlias = query.OutStatistics?.FirstOrDefault().OutStatisticFieldName ?? "count";
-                var grouped = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                var takeCount = query.Limit is > 0 ? Math.Min(GroupedRowCount, query.Limit.Value) : GroupedRowCount;
+                var groupedRows = ImmutableArray.CreateBuilder<IReadOnlyDictionary<string, object?>>(takeCount);
+                for (var i = 0; i < takeCount; i++)
                 {
-                    [groupByFields[0]] = "test",
-                    [countAlias] = 2L
-                };
-                return Task.FromResult(ImmutableArray.Create<IReadOnlyDictionary<string, object?>>(grouped));
+                    groupedRows.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        [groupByFields[0]] = i == 0 ? "test" : $"group_{i}",
+                        [countAlias] = 2L
+                    });
+                }
+
+                return Task.FromResult(groupedRows.MoveToImmutable());
             }
 
             var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -634,8 +696,8 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
                     StatisticType.Count => (object)_totalCount,
                     StatisticType.Sum => 42d,
                     StatisticType.Avg => 8.4d,
-                    StatisticType.Min => 0d,
-                    StatisticType.Max => 100d,
+                    StatisticType.Min => HistogramMin,
+                    StatisticType.Max => HistogramMax,
                     _ => 0d
                 };
             }
@@ -681,32 +743,40 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
         {
             LastFeatureQuery = query;
             LastH3Query = h3Query;
-            var incompleteHistogramSummaries = h3Query.SummaryDefinitions.GetValueOrDefault()
-                .Where(summary => summary.Kind == SpatialAggregationSummaryKind.Histogram &&
-                    (!summary.HistogramMin.HasValue || !summary.HistogramMax.HasValue));
-            if (incompleteHistogramSummaries.Any())
+            if (h3Query.SummaryDefinitions.GetValueOrDefault().Any(summary => summary.Kind == SpatialAggregationSummaryKind.Histogram && (!summary.HistogramMin.HasValue || !summary.HistogramMax.HasValue)))
             {
                 throw new InvalidOperationException("Histogram cell summaries must have finite bounds before query execution.");
             }
 
-            var takeCount = h3Query.MaxCells is > 0
-                ? Math.Min(_returnedCellCount, h3Query.MaxCells.Value)
-                : _returnedCellCount;
+            var cellHistogramJson = BuildCellHistogramJson(h3Query);
+            var takeCount = h3Query.MaxCells is > 0 ? Math.Min(ReturnedCellCount, h3Query.MaxCells.Value) : ReturnedCellCount;
             var rows = ImmutableArray.CreateBuilder<IReadOnlyDictionary<string, object?>>(takeCount);
             for (var i = 0; i < takeCount; i++)
             {
-                rows.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["cellIndex"] = i == 0 ? "8928308280fffff" : $"8928308280fff{i:x2}",
-                    ["cellGeometry"] = "{\"type\":\"Polygon\",\"coordinates\":[[[-122.5,37.5],[-122.4,37.5],[-122.4,37.6],[-122.5,37.6],[-122.5,37.5]]]}",
-                    ["featureCount"] = _cellCount,
-                    ["byCategory"] = "{\"kind\":\"category\",\"buckets\":[{\"value\":\"test\",\"count\":3}],\"otherCount\":0,\"nullCount\":0}",
-                    ["valueHistogram"] = "{\"kind\":\"histogram\",\"buckets\":[{\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}",
-                    ["valueRanges"] = "{\"kind\":\"range\",\"buckets\":[{\"id\":\"low\",\"label\":\"Low\",\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"id\":\"high\",\"label\":\"High\",\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}"
-                });
+                rows.Add(CreateCellRow(i, cellHistogramJson));
             }
 
             return Task.FromResult(rows.MoveToImmutable());
         }
+
+        private string BuildCellHistogramJson(H3AggregationQuery h3Query)
+        {
+            var histogramSummary = h3Query.SummaryDefinitions.GetValueOrDefault()
+                .FirstOrDefault(summary => summary.Kind == SpatialAggregationSummaryKind.Histogram);
+            return histogramSummary is { HistogramMin: { } hMin, HistogramMax: { } hMax } && hMin.CompareTo(hMax) == 0
+                ? string.Format(CultureInfo.InvariantCulture, "{{\"kind\":\"histogram\",\"buckets\":[{{\"min\":{0},\"max\":{1},\"count\":{2},\"includeMin\":true,\"includeMax\":true}}]}}", hMin, hMax, _cellCount)
+                : "{\"kind\":\"histogram\",\"buckets\":[{\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}";
+        }
+
+        private Dictionary<string, object?> CreateCellRow(int index, string cellHistogramJson)
+            => new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["cellIndex"] = index == 0 ? "8928308280fffff" : $"8928308280fff{index:x2}",
+                ["cellGeometry"] = "{\"type\":\"Polygon\",\"coordinates\":[[[-122.5,37.5],[-122.4,37.5],[-122.4,37.6],[-122.5,37.6],[-122.5,37.5]]]}",
+                ["featureCount"] = _cellCount,
+                ["byCategory"] = "{\"kind\":\"category\",\"buckets\":[{\"value\":\"test\",\"count\":3}],\"otherCount\":0,\"nullCount\":0}",
+                ["valueHistogram"] = cellHistogramJson,
+                ["valueRanges"] = "{\"kind\":\"range\",\"buckets\":[{\"id\":\"low\",\"label\":\"Low\",\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"id\":\"high\",\"label\":\"High\",\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}"
+            };
     }
 }
