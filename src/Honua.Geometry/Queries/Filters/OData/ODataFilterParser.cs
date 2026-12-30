@@ -922,7 +922,7 @@ public sealed class ODataFilterParser
     }
 
     // OData 4.01: De Morgan's laws preserve NULL rows under SQL 3VL for both `not (a or b)` and `not (a and b)`.
-    private static BinaryExpression RewriteNegatedLogical(BinaryExpression binary)
+    private BinaryExpression RewriteNegatedLogical(BinaryExpression binary)
         => new(
             RewriteNegatedComparison(binary.Left),
             binary.Operator == BinaryOperator.Or ? BinaryOperator.And : BinaryOperator.Or,
