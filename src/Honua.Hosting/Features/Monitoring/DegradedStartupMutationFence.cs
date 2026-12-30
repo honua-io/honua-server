@@ -5,6 +5,7 @@ using System.Text;
 using Honua.Core.Features.Infrastructure.Health;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Net.Http.Headers;
 
 namespace Honua.Infrastructure.Monitoring;
 
@@ -139,6 +140,11 @@ internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate nex
             return UnreadableOperation;
         }
 
+        if (request.HasFormContentType && !HasSupportedFormCharset(request.ContentType))
+        {
+            return UnreadableOperation;
+        }
+
         if (request.ContentLength == 0)
         {
             return null;
@@ -155,24 +161,7 @@ internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate nex
         {
             var read = await ReadPrefixAsync(request.Body, buffer, request.HttpContext.RequestAborted)
                 .ConfigureAwait(false);
-            if (read == 0)
-            {
-                return null;
-            }
-
-            var isTruncated = read > MaxBodyProbeBytes || request.ContentLength > MaxBodyProbeBytes;
-            var text = DecodePrefix(buffer, Math.Min(read, MaxBodyProbeBytes));
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                return isTruncated ? UnreadableOperation : null;
-            }
-
-            if (LooksLikeXml(request.ContentType, text))
-            {
-                return ReadXmlRootLocalName(text);
-            }
-
-            return isTruncated ? UnreadableOperation : ReadFormRequestParameter(text);
+            return read == 0 ? null : ClassifyBodyPrefix(request, buffer, read);
         }
         finally
         {
@@ -181,6 +170,30 @@ internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate nex
                 request.Body.Position = 0;
             }
         }
+    }
+
+    private static string? ClassifyBodyPrefix(HttpRequest request, byte[] buffer, int read)
+    {
+        var isTruncated = read > MaxBodyProbeBytes || request.ContentLength > MaxBodyProbeBytes;
+        var text = DecodePrefix(buffer, Math.Min(read, MaxBodyProbeBytes));
+        if (request.HasFormContentType)
+        {
+            return isTruncated
+                ? UnreadableOperation
+                : string.IsNullOrWhiteSpace(text) ? null : ReadFormRequestParameter(text);
+        }
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return isTruncated ? UnreadableOperation : null;
+        }
+
+        if (LooksLikeXml(request.ContentType, text))
+        {
+            return ReadXmlRootLocalName(text);
+        }
+
+        return isTruncated ? UnreadableOperation : ReadFormRequestParameter(text);
     }
 
     private static async Task<int> ReadPrefixAsync(Stream body, byte[] buffer, CancellationToken cancellationToken)
@@ -210,6 +223,42 @@ internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate nex
     private static bool IsMultipartContentType(string? contentType)
         => !string.IsNullOrWhiteSpace(contentType)
             && contentType.AsSpan().TrimStart().StartsWith("multipart/", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasSupportedFormCharset(string? contentType)
+    {
+        if (!MediaTypeHeaderValue.TryParse(contentType, out var mediaType))
+        {
+            return false;
+        }
+
+        var sawCharset = false;
+        foreach (var parameter in mediaType.Parameters)
+        {
+            if (!parameter.Name.Equals("charset", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (sawCharset)
+            {
+                return false;
+            }
+
+            sawCharset = true;
+            var charset = parameter.Value.AsSpan().Trim().Trim('"');
+            if (!IsUtf8OrAsciiCharset(charset))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsUtf8OrAsciiCharset(ReadOnlySpan<char> charset)
+        => charset.Equals("utf-8", StringComparison.OrdinalIgnoreCase)
+            || charset.Equals("us-ascii", StringComparison.OrdinalIgnoreCase)
+            || charset.Equals("ascii", StringComparison.OrdinalIgnoreCase);
 
     private static bool LooksLikeXml(string? contentType, string text)
     {
