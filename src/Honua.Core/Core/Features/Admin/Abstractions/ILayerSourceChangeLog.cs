@@ -11,22 +11,9 @@ public interface ILayerSourceChangeLog
 
     Task<LayerSourceChange?> FindAsync(int storageLayerId, CancellationToken cancellationToken);
 
-    async Task<IReadOnlyList<LayerSourceChange>> ListAsync(
+    Task<IReadOnlyList<LayerSourceChange>> ListAsync(
         IReadOnlyCollection<int> storageLayerIds,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(storageLayerIds);
-        var results = new List<LayerSourceChange>();
-        foreach (var storageLayerId in storageLayerIds)
-        {
-            if (await FindAsync(storageLayerId, cancellationToken).ConfigureAwait(false) is { } change)
-            {
-                results.Add(change);
-            }
-        }
-
-        return results;
-    }
+        CancellationToken cancellationToken);
 
     Task ClearAsync(int storageLayerId, CancellationToken cancellationToken);
 }

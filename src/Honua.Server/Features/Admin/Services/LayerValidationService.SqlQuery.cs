@@ -15,6 +15,23 @@ internal sealed partial class LayerValidationService
 {
     internal const string SqlQueryCheckCode = "sql-query";
 
+    private static readonly HashSet<string> SqlQueryDriftSqlStates = new(StringComparer.Ordinal)
+    {
+        "42601",
+        "42702",
+        "42703",
+        "42704",
+        "42725",
+        "42804",
+        "42809",
+        "42846",
+        "42883",
+        "42P01",
+        "42P02",
+        "42P10",
+        "42P18",
+    };
+
     private async Task<(TableInfo? Table, LayerValidationCheck? Error)> IntrospectSqlQueryAsync(
         DbConnection connection,
         StorageValidationMapping storageMapping,
@@ -23,7 +40,10 @@ internal sealed partial class LayerValidationService
         var request = new SqlQueryIntrospectionRequest(
             storageMapping.SqlQuery!,
             storageMapping.PrimaryKeyColumn,
-            storageMapping.GeometryColumn);
+            storageMapping.GeometryColumn)
+        {
+            SchemaOnly = true,
+        };
         try
         {
             var result = await RunSqlQueryIntrospectionAsync(connection, request, cancellationToken).ConfigureAwait(false);
@@ -34,15 +54,28 @@ internal sealed partial class LayerValidationService
 
             return (ToSqlQueryTableInfo(storageMapping, result), null);
         }
-        catch (LayerPublishingException)
+        catch (LayerPublishingException ex)
         {
-            return (null, Error(SqlQueryCheckCode, "Mapped SQL query could not be validated against its backing storage.", storageMapping.QualifiedName));
+            return (null, ClassifySqlQueryIntrospectionError(ex, storageMapping));
         }
         catch (Exception ex) when (IsExternalDatabaseFailure(ex) && !string.IsNullOrWhiteSpace(storageMapping.ConnectionId))
         {
             return (null, Error(TableDiscoveryCheckCode, "Tables on the mapped external storage connection could not be read.", storageMapping.ConnectionId, null));
         }
     }
+
+    private static LayerValidationCheck ClassifySqlQueryIntrospectionError(
+        LayerPublishingException exception,
+        StorageValidationMapping storageMapping)
+        => exception.InnerException is PostgresException pgEx && !SqlQueryDriftSqlStates.Contains(pgEx.SqlState)
+            ? Error(
+                TableDiscoveryCheckCode,
+                "Mapped SQL query could not be introspected due to a transient or execution database failure.",
+                storageMapping.QualifiedName)
+            : Error(
+                SqlQueryCheckCode,
+                "Mapped SQL query could not be validated against its backing storage.",
+                storageMapping.QualifiedName);
 
     private async Task<SqlQueryIntrospectionResult?> RunSqlQueryIntrospectionAsync(
         DbConnection connection,
@@ -99,18 +132,12 @@ internal sealed partial class LayerValidationService
 
     private static bool IsSqlQueryDefinitionValid(MetadataV2SqlQueryBinding sqlQuery)
     {
-        if (SqlQueryTemplateCompiler.Validate(sqlQuery).Count > 0)
-        {
-            return false;
-        }
-
         try
         {
-            var compiled = SqlQueryTemplateCompiler.Compile(sqlQuery);
-            _ = SqlQueryParameterValidator.ResolveBoundValues(compiled, supplied: null);
+            _ = PostgreSqlSqlQueryIntrospectionService.CompileAndValidateDefaults(sqlQuery);
             return true;
         }
-        catch (Exception ex) when (ex is SqlQueryParameterException or InvalidOperationException)
+        catch (LayerPublishingException)
         {
             return false;
         }

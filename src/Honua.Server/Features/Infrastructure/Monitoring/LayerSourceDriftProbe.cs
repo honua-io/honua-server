@@ -92,14 +92,19 @@ internal sealed class LayerValidationSourceDriftProbe(
             return summary;
         }
 
-        var recorded = await SourceChangeLog.ListAsync(scope.LayerIds, cancellationToken).ConfigureAwait(false);
+        var (recorded, readFailed) = await TryListRecordedChangesAsync(scope.LayerIds, cancellationToken).ConfigureAwait(false);
+        if (readFailed)
+        {
+            return summary with { FailedLayerChecks = summary.FailedLayerChecks + 1 };
+        }
+
         if (recorded.Count == 0)
         {
             return summary;
         }
 
         var byLayer = summary.DriftedLayers.ToDictionary(static entry => entry.StorageLayerId);
-        foreach (var change in recorded)
+        foreach (var change in recorded.Where(change => !IsClearedByCleanSweep(change)))
         {
             MergeRecordedChange(byLayer, scope.Snapshot, change);
         }
@@ -109,6 +114,24 @@ internal sealed class LayerValidationSourceDriftProbe(
             DriftedLayers = byLayer.Values.OrderBy(static entry => entry.StorageLayerId).ToArray(),
         };
     }
+
+    private async Task<(IReadOnlyList<LayerSourceChange> Changes, bool Failed)> TryListRecordedChangesAsync(
+        int[] layerIds,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await SourceChangeLog!.ListAsync(layerIds, cancellationToken).ConfigureAwait(false), false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            return ([], true);
+        }
+    }
+
+    private bool IsClearedByCleanSweep(LayerSourceChange change)
+        => sweep.GetCheck(change.StorageLayerId) is { Conclusive: true, Drift: null, ObservedAt: { } observedAt }
+            && observedAt > change.DetectedAt;
 
     private static void MergeRecordedChange(
         Dictionary<int, LayerSourceDriftEntry> byLayer,
@@ -279,20 +302,18 @@ internal sealed class LayerValidationSourceDriftProbe(
             return null;
         }
 
-        var sourceMissing = driftErrors.Any(static check =>
-            string.Equals(check.Code, "storage-table", StringComparison.Ordinal)
-            || string.Equals(check.Code, LayerValidationService.SqlQueryCheckCode, StringComparison.Ordinal));
+        var sourceMissing = driftErrors.Any(IsSourceUnreadableCheck);
         var changedColumns = driftErrors
-            .Where(static check =>
-                !string.Equals(check.Code, "storage-table", StringComparison.Ordinal)
-                && !string.Equals(check.Code, LayerValidationService.SqlQueryCheckCode, StringComparison.Ordinal))
+            .Where(static check => !IsSourceUnreadableCheck(check))
             .Select(static check => check.Expected)
             .Where(static name => !string.IsNullOrWhiteSpace(name))
             .Select(static name => name!)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var qualifiedTable = FormatQualifiedTable(response.StorageSchema, response.StorageTable);
+        var isSqlQuery = response.Checks.Any(static check =>
+            string.Equals(check.Code, LayerValidationService.SqlQueryCheckCode, StringComparison.Ordinal));
+        var qualifiedTable = isSqlQuery ? null : FormatQualifiedTable(response.StorageSchema, response.StorageTable);
 
         return new LayerSourceDriftEntry(response.StorageLayerId, response.LayerName)
         {
@@ -301,6 +322,10 @@ internal sealed class LayerValidationSourceDriftProbe(
             ChangedColumns = changedColumns,
         };
     }
+
+    private static bool IsSourceUnreadableCheck(LayerValidationCheck check)
+        => string.Equals(check.Code, "storage-table", StringComparison.Ordinal)
+            || string.Equals(check.Code, LayerValidationService.SqlQueryCheckCode, StringComparison.Ordinal);
 
     private static string? FormatQualifiedTable(string? schema, string? table)
     {

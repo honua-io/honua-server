@@ -13,6 +13,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.Admin;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Admin.Services;
 using Honua.TestKit.Attributes;
@@ -20,6 +21,7 @@ using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
@@ -108,7 +110,7 @@ public sealed partial class OpsFindingsServiceTests
 
         var evaluation = await EvaluateRealDriftProbeAsync(
             BuildSingleLayerDriftGraph(new DriftLayerSpec(42, "parcels") { ExtraFields = [extraField] }),
-            table);
+            new RealDriftProbeOptions { Table = table });
 
         var finding = Assert.Single(evaluation.Findings, item => item.Rule == OpsFindingsService.RuleLayerSourceDrift);
         Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
@@ -129,7 +131,7 @@ public sealed partial class OpsFindingsServiceTests
 
         var evaluation = await EvaluateRealDriftProbeAsync(
             BuildSingleLayerDriftGraph(new DriftLayerSpec(42, "parcels") { ExtraFields = [extraField] }),
-            table);
+            new RealDriftProbeOptions { Table = table });
 
         var finding = Assert.Single(evaluation.Findings, item => item.Rule == OpsFindingsService.RuleLayerSourceDrift);
         Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
@@ -143,14 +145,24 @@ public sealed partial class OpsFindingsServiceTests
         var graph = BuildSingleLayerDriftGraph(new DriftLayerSpec(42, "parcels_query")
         {
             StorageType = MetadataV2StorageType.SqlQuery,
-            SqlQuery = new MetadataV2SqlQueryBinding { Sql = "DELETE FROM parcels" },
+            SqlQuery = new MetadataV2SqlQueryBinding { Sql = "SELECT id FROM parcels" },
         });
+        Func<DbConnection, SqlQueryIntrospectionRequest, CancellationToken, Task<SqlQueryIntrospectionResult>> introspector =
+            (_, _, _) =>
+            {
+                var pgEx = new PostgresException("relation \"parcels\" does not exist", "ERROR", "ERROR", "42P01");
+                return Task.FromException<SqlQueryIntrospectionResult>(
+                    new LayerPublishingException(LayerPublishingErrorKind.Validation, pgEx.MessageText, pgEx));
+            };
 
-        var evaluation = await EvaluateRealDriftProbeAsync(graph, table: null);
+        var evaluation = await EvaluateRealDriftProbeAsync(
+            graph,
+            new RealDriftProbeOptions { SqlQueryIntrospector = introspector });
 
         var finding = Assert.Single(evaluation.Findings, item => item.Rule == OpsFindingsService.RuleLayerSourceDrift);
         Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
         Assert.Contains("parcels_query", finding.Title, StringComparison.Ordinal);
+        Assert.DoesNotContain(finding.EvidenceRefs, item => item.StartsWith("source-table:", StringComparison.Ordinal));
     }
 
     [UnitTest]
@@ -163,33 +175,58 @@ public sealed partial class OpsFindingsServiceTests
             Table = "parcels",
             Columns = [new() { Name = "id", DataType = "integer", IsPrimaryKey = true }],
         };
+        var fixedClock = new FixedDriftClock(new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero));
         var changeLog = new LayerSourceDriftProbeTests.InMemoryLayerSourceChangeLog();
         await changeLog.RecordAsync(
-            new LayerSourceChange(42, ["owner_name"]) { DetectedAt = DateTimeOffset.UtcNow },
+            new LayerSourceChange(42, ["owner_name"]) { DetectedAt = fixedClock.GetUtcNow() },
             CancellationToken.None);
 
         var evaluation = await EvaluateRealDriftProbeAsync(
             BuildSingleLayerDriftGraph(new DriftLayerSpec(42, "parcels")),
-            table,
-            changeLog);
+            new RealDriftProbeOptions { Table = table, ChangeLog = changeLog, Clock = fixedClock });
 
         var finding = Assert.Single(evaluation.Findings, item => item.Rule == OpsFindingsService.RuleLayerSourceDrift);
         Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
         Assert.Contains("owner_name", finding.Explanation, StringComparison.Ordinal);
     }
 
+    private sealed record RealDriftProbeOptions
+    {
+        public TableInfo? Table { get; init; }
+
+        public ILayerSourceChangeLog? ChangeLog { get; init; }
+
+        public Func<DbConnection, SqlQueryIntrospectionRequest, CancellationToken, Task<SqlQueryIntrospectionResult>>? SqlQueryIntrospector { get; init; }
+
+        public TimeProvider? Clock { get; init; }
+    }
+
     private static async Task<OpsFindingsEvaluation> EvaluateRealDriftProbeAsync(
         MetadataV2Graph graph,
-        TableInfo? table,
-        ILayerSourceChangeLog? changeLog = null)
+        RealDriftProbeOptions options)
+    {
+        using var provider = BuildRealDriftServiceProvider(graph, options);
+        using var scope = provider.CreateScope();
+        var probe = scope.ServiceProvider.GetRequiredService<OpsFindingsExtendedSignals>().LayerSourceDriftProbe!;
+        return await CreateDriftService(probe).EvaluateWithEvidenceAsync();
+    }
+
+    private static ServiceProvider BuildRealDriftServiceProvider(
+        MetadataV2Graph graph,
+        RealDriftProbeOptions options)
     {
         var discovery = Substitute.For<ITableDiscoveryService>();
         discovery.DiscoverTableAsync(Arg.Any<DbConnection>(), Arg.Any<TableDiscoveryLookup>(), Arg.Any<CancellationToken>())
-            .Returns(table);
+            .Returns(options.Table);
         discovery.DiscoverPostGisTablesAsync(Arg.Any<DbConnection>(), Arg.Any<CancellationToken>()).Returns([]);
 
         var services = new ServiceCollection();
         services.AddLogging();
+        if (options.Clock is not null)
+        {
+            services.AddSingleton(options.Clock);
+        }
+
         services.AddSingleton(Substitute.For<IComposeExecutorClient>());
         services.AddSingleton<IOptionsMonitor<ControlPlaneOptions>>(new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()));
         services.AddSingleton(Options.Create(new ComposeExecutorOptions()));
@@ -197,18 +234,25 @@ public sealed partial class OpsFindingsServiceTests
         services.AddSingleton(discovery);
         services.AddSingleton(Substitute.For<IAdoNetDatabaseConnectionProvider>());
         services.AddSingleton(Substitute.For<IFilterExpressionService>());
-        services.AddScoped<LayerValidationDependencies>();
-        services.AddScoped<LayerValidationService>();
-        if (changeLog is not null)
+        services.AddScoped(sp => new LayerValidationDependencies(
+            sp.GetRequiredService<ITableDiscoveryService>(),
+            sp.GetRequiredService<IAdoNetDatabaseConnectionProvider>())
         {
-            services.AddSingleton(changeLog);
+            SqlQueryIntrospector = options.SqlQueryIntrospector,
+        });
+        services.AddScoped<LayerValidationService>();
+        if (options.ChangeLog is not null)
+        {
+            services.AddSingleton(options.ChangeLog);
         }
 
         services.AddObservability(new ConfigurationBuilder().Build());
-        using var provider = services.BuildServiceProvider();
-        using var scope = provider.CreateScope();
-        var probe = scope.ServiceProvider.GetRequiredService<OpsFindingsExtendedSignals>().LayerSourceDriftProbe!;
-        return await CreateDriftService(probe).EvaluateWithEvidenceAsync();
+        return services.BuildServiceProvider();
+    }
+
+    private sealed class FixedDriftClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     private sealed record DriftLayerSpec(int LayerId, string Name)

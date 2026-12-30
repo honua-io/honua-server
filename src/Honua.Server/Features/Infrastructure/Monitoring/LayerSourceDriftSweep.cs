@@ -29,6 +29,8 @@ internal sealed class LayerSourceDriftSweep(TimeProvider clock)
 
     public TimeProvider Clock => clock;
 
+    public LayerSourceDriftCheck? GetCheck(int storageLayerId) => _checks.GetValueOrDefault(storageLayerId);
+
     public bool TryBeginPass() => Interlocked.CompareExchange(ref _passRunning, 1, 0) == 0;
 
     public void EndPass() => Volatile.Write(ref _passRunning, 0);

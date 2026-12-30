@@ -440,35 +440,60 @@ internal sealed partial class LayerValidationService(
         FieldValidationInput input,
         List<LayerValidationCheck> checks)
     {
+        var storesAttributesAsDocument = !string.IsNullOrWhiteSpace(input.Mapping.AttributesColumn);
         var hasAttributesColumn = ValidateAttributesColumn(input.Mapping, input.Table, checks);
         ValidateLayerDiscriminatorColumn(input.Mapping, input.Table, checks);
 
+        if (storesAttributesAsDocument && !hasAttributesColumn)
+        {
+            return;
+        }
+
         foreach (var field in input.Resource.SchemaFields)
         {
-            if (string.IsNullOrWhiteSpace(field.Name) ||
-                field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
+            if (!IsPhysicalOrDocumentAttributeField(field))
             {
                 continue;
             }
 
             var sourceColumn = string.IsNullOrWhiteSpace(field.SourceColumn) ? field.Name : field.SourceColumn;
-            var column = FindColumn(input.Table, sourceColumn);
-            if (column != null)
+            if (storesAttributesAsDocument)
             {
-                checks.Add(HasIncompatibleColumnType(field.Type, column.DataType)
-                    ? Error(
-                        "declared-field",
-                        $"Declared field '{field.Name}' changed to an incompatible column type.",
-                        sourceColumn,
-                        column.DataType)
-                    : Pass("declared-field", $"Declared field '{field.Name}' exists.", sourceColumn, sourceColumn));
+                checks.Add(Pass(
+                    "declared-field",
+                    $"Declared field '{field.Name}' is stored in '{input.Mapping.AttributesColumn}'.",
+                    sourceColumn,
+                    input.Mapping.AttributesColumn));
                 continue;
             }
 
-            checks.Add(hasAttributesColumn
-                ? Pass("declared-field", $"Declared field '{field.Name}' is stored in '{input.Mapping.AttributesColumn}'.", sourceColumn, input.Mapping.AttributesColumn)
-                : Error("declared-field", $"Declared field '{field.Name}' is missing from the storage table.", sourceColumn, null));
+            checks.Add(ValidatePhysicalField(field, sourceColumn, input.Table));
         }
+    }
+
+    private static bool IsPhysicalOrDocumentAttributeField(MetadataV2Field field)
+        => !string.IsNullOrWhiteSpace(field.Name)
+            && string.IsNullOrWhiteSpace(field.Expression)
+            && field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography);
+
+    private static LayerValidationCheck ValidatePhysicalField(
+        MetadataV2Field field,
+        string sourceColumn,
+        TableInfo table)
+    {
+        var column = FindColumn(table, sourceColumn);
+        if (column is null)
+        {
+            return Error("declared-field", $"Declared field '{field.Name}' is missing from the storage table.", sourceColumn, null);
+        }
+
+        return HasIncompatibleColumnType(field.Type, column.DataType)
+            ? Error(
+                "declared-field",
+                $"Declared field '{field.Name}' changed to an incompatible column type.",
+                sourceColumn,
+                column.DataType)
+            : Pass("declared-field", $"Declared field '{field.Name}' exists.", sourceColumn, sourceColumn);
     }
 
     private static bool ValidateAttributesColumn(

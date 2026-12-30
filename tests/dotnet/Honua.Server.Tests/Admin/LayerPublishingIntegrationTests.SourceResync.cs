@@ -4,8 +4,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Honua.Server.Tests.Admin;
@@ -38,6 +40,14 @@ public sealed partial class LayerPublishingIntegrationTests
         sourceChanged.GetProperty("severity").GetString().Should().Be("error");
         sourceChanged.GetProperty("actual").GetString().Should().Be("population");
         sourceChanged.GetProperty("message").GetString().Should().Contain("Refresh the layer");
+        using (var scope = _fixture.Services.CreateScope())
+        {
+            var changeLog = scope.ServiceProvider.GetRequiredService<ILayerSourceChangeLog>();
+            var listed = await changeLog.ListAsync([_layerId!.Value], CancellationToken.None);
+            listed.Should().ContainSingle(item => item.StorageLayerId == _layerId.Value && !item.SourceMissing)
+                .Which.Columns.Should().Contain("population");
+        }
+
         await ForgetRecordedSourceChangeAsync();
     }
 

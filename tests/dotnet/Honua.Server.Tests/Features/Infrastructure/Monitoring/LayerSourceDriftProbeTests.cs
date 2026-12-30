@@ -14,6 +14,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.Admin;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Admin.Services;
 using Honua.Server.Tests.Infrastructure;
@@ -29,7 +30,7 @@ namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
 [Protocol(TestProtocols.TestQuality)]
 [Operation(Operations.TestInfrastructure)]
-public sealed class LayerSourceDriftProbeTests
+public sealed partial class LayerSourceDriftProbeTests
 {
     private const string ServiceId = "service.parcels";
 
@@ -218,14 +219,14 @@ public sealed class LayerSourceDriftProbeTests
         _layersWithoutTable.UnionWith([1, 2]);
         var graph = BuildGraph([new(1), new(2)]);
         var sweep = new LayerSourceDriftSweep(_clock);
-        await CreateProbe(new TestMetadataV2GraphProvider(graph), sweep).ScanAsync(CancellationToken.None);
+        await CreateProbe(new TestMetadataV2GraphProvider(graph), new ProbeOverrides { Sweep = sweep }).ScanAsync(CancellationToken.None);
         var disabled = Active with { Lifecycle = MetadataV2LifecycleStatus.Retired };
         var withoutSecondLayer = graph with
         {
             Publications = [graph.Publications[0], graph.Publications[1] with { Status = disabled }],
         };
 
-        var scan = await CreateProbe(new TestMetadataV2GraphProvider(withoutSecondLayer), sweep).ScanAsync(CancellationToken.None);
+        var scan = await CreateProbe(new TestMetadataV2GraphProvider(withoutSecondLayer), new ProbeOverrides { Sweep = sweep }).ScanAsync(CancellationToken.None);
 
         Assert.Equal(1, Assert.Single(scan.DriftedLayers).StorageLayerId);
         Assert.Empty(scan.UncheckedLayerIds);
@@ -352,16 +353,35 @@ public sealed class LayerSourceDriftProbeTests
         return services.BuildServiceProvider();
     }
 
-    private LayerValidationSourceDriftProbe CreateProbe(IEnumerable<LayerSource> layers)
-        => CreateProbe(new TestMetadataV2GraphProvider(BuildGraph(layers.ToArray())));
+    private sealed record ProbeOverrides
+    {
+        public LayerSourceDriftSweep? Sweep { get; init; }
 
-    private LayerValidationSourceDriftProbe CreateProbe(TestMetadataV2GraphProvider graph, LayerSourceDriftSweep? sweep = null)
+        public Func<DbConnection, SqlQueryIntrospectionRequest, CancellationToken, Task<SqlQueryIntrospectionResult>>? SqlQueryIntrospector { get; init; }
+
+        public ILayerSourceChangeLog? ChangeLog { get; init; }
+    }
+
+    private LayerValidationSourceDriftProbe CreateProbe(
+        IEnumerable<LayerSource> layers,
+        ProbeOverrides? overrides = null)
+        => CreateProbe(new TestMetadataV2GraphProvider(BuildGraph(layers.ToArray())), overrides);
+
+    private LayerValidationSourceDriftProbe CreateProbe(
+        TestMetadataV2GraphProvider graph,
+        ProbeOverrides? overrides = null)
     {
         var validation = new LayerValidationService(
-            new LayerValidationDependencies(_discovery, Substitute.For<IAdoNetDatabaseConnectionProvider>(), _connections),
+            new LayerValidationDependencies(_discovery, Substitute.For<IAdoNetDatabaseConnectionProvider>(), _connections)
+            {
+                SqlQueryIntrospector = overrides?.SqlQueryIntrospector,
+            },
             Substitute.For<IFilterExpressionService>(),
             graph);
-        return new LayerValidationSourceDriftProbe(graph, validation, sweep ?? new LayerSourceDriftSweep(_clock));
+        return new LayerValidationSourceDriftProbe(graph, validation, overrides?.Sweep ?? new LayerSourceDriftSweep(_clock))
+        {
+            SourceChangeLog = overrides?.ChangeLog,
+        };
     }
 
     private static MetadataV2Graph BuildGraph(LayerSource[] layers) => new()
@@ -381,23 +401,32 @@ public sealed class LayerSourceDriftProbeTests
         SchemaFields = [new() { Name = "id", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] }, .. layer.ExtraFields ?? []],
     };
 
-    private static MetadataV2StorageBinding StorageBinding(LayerSource layer) => new()
+    private static MetadataV2StorageBinding StorageBinding(LayerSource layer)
     {
-        Metadata = new() { Id = BindingId(layer), Name = BindingId(layer) },
-        ResourceId = ResourceId(layer),
-        ConnectionId = layer.ConnectionId?.ToString("D"),
-        Status = Active,
-        StorageType = layer.StorageType,
-        Locator = $"public.{TableName(layer.LayerId)}",
-        StorageLayerId = layer.LayerId,
-        SqlQuery = layer.SqlQuery,
-        Options = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+        var options = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
         {
             ["primaryKeyColumn"] = JsonSerializer.SerializeToElement("id"),
             ["storageSrid"] = JsonSerializer.SerializeToElement(4326),
             ["sourceBacked"] = JsonSerializer.SerializeToElement("true"),
-        },
-    };
+        };
+        if (!string.IsNullOrWhiteSpace(layer.AttributesColumn))
+        {
+            options["attributesColumn"] = JsonSerializer.SerializeToElement(layer.AttributesColumn);
+        }
+
+        return new MetadataV2StorageBinding
+        {
+            Metadata = new() { Id = BindingId(layer), Name = BindingId(layer) },
+            ResourceId = ResourceId(layer),
+            ConnectionId = layer.ConnectionId?.ToString("D"),
+            Status = Active,
+            StorageType = layer.StorageType,
+            Locator = $"public.{TableName(layer.LayerId)}",
+            StorageLayerId = layer.LayerId,
+            SqlQuery = layer.SqlQuery,
+            Options = options,
+        };
+    }
 
     private static MetadataV2Layer Publication(LayerSource layer) => new()
     {
@@ -434,6 +463,8 @@ public sealed class LayerSourceDriftProbeTests
         public MetadataV2StorageType StorageType { get; init; } = MetadataV2StorageType.RelationalTable;
 
         public MetadataV2SqlQueryBinding? SqlQuery { get; init; }
+
+        public string? AttributesColumn { get; init; }
     }
 
     internal sealed class InMemoryLayerSourceChangeLog : ILayerSourceChangeLog
@@ -448,6 +479,12 @@ public sealed class LayerSourceDriftProbeTests
 
         public Task<LayerSourceChange?> FindAsync(int storageLayerId, CancellationToken cancellationToken)
             => Task.FromResult(_changes.GetValueOrDefault(storageLayerId));
+
+        public Task<IReadOnlyList<LayerSourceChange>> ListAsync(
+            IReadOnlyCollection<int> storageLayerIds,
+            CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<LayerSourceChange>>(
+                storageLayerIds.Select(id => _changes.GetValueOrDefault(id)).OfType<LayerSourceChange>().ToArray());
 
         public Task ClearAsync(int storageLayerId, CancellationToken cancellationToken)
         {
