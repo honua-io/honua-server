@@ -15,7 +15,7 @@ internal static class StartupRefusal
     {
         ArgumentException.ThrowIfNullOrEmpty(message);
         Environment.ExitCode = ExitCode;
-        Console.Error.WriteLine(message);
+        ProcessErrorLog.Write(new(message, ProcessErrorLog.RefusalEventKind));
     }
 
     // Runs a startup check whose failure is an operator error. Left unhandled, its exception aborts the

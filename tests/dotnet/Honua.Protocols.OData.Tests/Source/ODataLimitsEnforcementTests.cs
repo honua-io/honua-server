@@ -1,10 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Protocols.OData;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -16,7 +18,10 @@ namespace Honua.Server.Tests.Features.Protocols.OData;
 [Protocol(TestProtocols.ODataV4)]
 public sealed class ODataLimitsEnforcementTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new();
+    private const int ConfiguredMaxPageSize = 5;
+    private readonly WebAppFixture _fixture = new WebAppFixture()
+        .ConfigureWebHost(builder => builder
+            .UseSetting("OData:MaxPageSize", ConfiguredMaxPageSize.ToString(CultureInfo.InvariantCulture)));
     private const int TestLayerId = 0;
 
     public async Task InitializeAsync()
@@ -32,9 +37,11 @@ public sealed class ODataLimitsEnforcementTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Pagination)]
     [Endpoint("GET /odata/Features({layerId})?$top={max+1}")]
-    public async Task Features_WithTopExceedingMaxRecordCount_ReturnsClampedPage()
+    public async Task Features_WithTopExceedingMaxRecordCount_ReturnsPageClampedToMaxPageSize()
     {
         var limits = _fixture.GetService<IOptions<LimitsOptions>>().Value;
+        var odataOptions = _fixture.GetService<IOptions<ODataOptions>>().Value;
+        odataOptions.MaxPageSize.Should().Be(ConfiguredMaxPageSize);
         var excessiveTop = limits.Query.MaxRecordCount + 1;
 
         var response = await _fixture.Client.GetAsync(
@@ -43,7 +50,9 @@ public sealed class ODataLimitsEnforcementTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.GetProperty("value").GetArrayLength()
-            .Should().BeLessThanOrEqualTo(limits.Query.MaxRecordCount);
+            .Should().Be(ConfiguredMaxPageSize);
+        document.RootElement.TryGetProperty("@odata.nextLink", out var nextLink).Should().BeTrue();
+        nextLink.GetString().Should().NotBeNullOrWhiteSpace();
     }
 
     [IntegrationTest]

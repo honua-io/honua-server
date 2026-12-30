@@ -33,8 +33,8 @@ public sealed partial class GrpcMaskedFieldPredicateTests
         response.Layer.Relationships.Should().HaveCount(expectedCount);
         if (expectedCount > 0)
         {
-            response.Layer.Relationships[0].OriginKeyField.Should().Be("parent_id");
-            response.Layer.Relationships[0].DestinationKeyField.Should().Be("objectid");
+            response.Layer.Relationships[0].OriginKeyField.Should().Be("objectid");
+            response.Layer.Relationships[0].DestinationKeyField.Should().Be("parent_id");
             response.Layer.Relationships[0].Role.Should().Be(Geospatial.V1.RelationshipRole.Destination);
         }
         AssertNoRead();

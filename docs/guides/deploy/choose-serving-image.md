@@ -90,7 +90,9 @@ the database refers to, so it must survive restarts: mount a volume at
 `/var/lib/honua/storage`, as the versioned Compose configuration does, or use
 `FileStorage__Provider=AwsS3` or `AzureBlob`. Outside Development the server
 refuses to start with Local storage under a temporary directory such as `/tmp`.
-With a read-only root, that volume is the one writable path outside `/tmp/honua`. Diagnostics are disabled by default; enabling .NET diagnostic sockets
+With a read-only root, that volume is the one writable path outside `/tmp/honua`. The server still starts when it
+cannot use `TemporaryFiles__StorageDirectory`: it logs an error, and the `temporary-storage` health check reports
+`Degraded` until uploads and exports that need the directory can work again. Diagnostics are disabled by default; enabling .NET diagnostic sockets
 requires a writable `TMPDIR` or an explicit writable diagnostic socket path.
 
 The image health check executes `/app/honua-healthcheck --ready` directly and
