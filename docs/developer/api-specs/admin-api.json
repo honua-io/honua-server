@@ -44045,6 +44045,11 @@
             "nullable": true,
             "description": "The proposal the notice is about."
           },
+          "findingId": {
+            "type": "string",
+            "nullable": true,
+            "description": "The operations finding the notice is about."
+          },
           "attributes": {
             "type": "object",
             "nullable": true,

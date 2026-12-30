@@ -36,6 +36,7 @@
         "operationInstanceId": { "type": "string" },
         "correlationId": { "type": "string" },
         "proposalId": { "type": "string" },
+        "findingId": { "type": "string", "description": "The operations finding the notice is about." },
         "attributes": { "type": "object", "additionalProperties": { "type": "string" }, "description": "What the notice is about, for example importReport." },
         "deliveries": {
           "type": "array",

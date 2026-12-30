@@ -9,6 +9,7 @@ using Honua.Alerts;
 using Honua.Alerts.Ops;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Observability.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -33,7 +34,7 @@ public sealed class OpsAlertToolsIntegrationTests : IAsyncLifetime
     {
         await _fixture.InitializeAsync();
         _admin = _fixture.CreateAdminClient();
-        await RaiseFailedImportAlertAsync();
+        await RaiseAsync(OpsJobTerminalCallback.FailedImportNotice(FailedImport()));
     }
 
     public async Task DisposeAsync()
@@ -82,6 +83,39 @@ public sealed class OpsAlertToolsIntegrationTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Protocol(TestProtocols.Mcp)]
+    [Endpoint("POST /mcp")]
+    public async Task AlertEvents_FindingReminder_NamesTheFinding()
+    {
+        var notice = OpsNotificationServiceTests.LatencyReminder(OpsFindingSeverity.Critical);
+        await RaiseAsync(notice);
+
+        var alert = (await CallToolAsync("honua_alert_events", new { source = "ops" })).GetProperty("items").EnumerateArray()
+            .Should().ContainSingle(static item => item.TryGetProperty("findingId", out _)).Subject;
+
+        alert.GetProperty("title").GetString().Should().Be(notice.Title);
+        alert.GetProperty("findingId").GetString().Should().Be(notice.FindingId).And.NotBeNullOrEmpty();
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Mcp)]
+    [Endpoint("POST /mcp")]
+    public async Task AlertEvents_UnreadableStoredNotice_IsListedWithoutItsText()
+    {
+        await using (var connection = await _fixture.Postgres.GetConnectionAsync())
+        {
+            await using var command = new NpgsqlCommand("UPDATE honua.alert_events SET payload = '{}'", connection);
+            (await command.ExecuteNonQueryAsync()).Should().Be(1);
+        }
+
+        var alert = (await CallToolAsync("honua_alert_events", new { source = "ops" })).GetProperty("items").EnumerateArray()
+            .Should().ContainSingle().Subject;
+
+        alert.GetProperty("source").GetString().Should().Be("ops");
+        alert.TryGetProperty("title", out _).Should().BeFalse();
+    }
+
+    [IntegrationTest]
     [Protocol(TestProtocols.Admin)]
     [Endpoint("GET /api/v1/admin/observability/alerts")]
     public async Task ListAlerts_ForLayerZero_LeavesOutAlertsThatHaveNoLayer()
@@ -115,12 +149,12 @@ public sealed class OpsAlertToolsIntegrationTests : IAsyncLifetime
         (await command.ExecuteNonQueryAsync()).Should().Be(2);
     }
 
-    private async Task RaiseFailedImportAlertAsync()
+    private async Task RaiseAsync(OpsNotification notice)
     {
         await using var scope = _fixture.Services.CreateAsyncScope();
         var options = Options.Create(new AlertOptions { Ops = new AlertOpsOptions { Enabled = true, Channels = ["webhook"] } });
         await ActivatorUtilities.CreateInstance<OpsNotificationService>(scope.ServiceProvider, options)
-            .NotifyAsync(OpsJobTerminalCallback.FailedImportNotice(FailedImport()), CancellationToken.None);
+            .NotifyAsync(notice, CancellationToken.None);
     }
 
     private ExecutionJobRecord FailedImport() => new()

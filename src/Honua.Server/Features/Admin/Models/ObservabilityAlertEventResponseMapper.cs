@@ -29,6 +29,7 @@ internal static class ObservabilityAlertEventResponseMapper
             OperationInstanceId = notice?.OperationInstanceId,
             CorrelationId = notice?.CorrelationId,
             ProposalId = notice?.ProposalId,
+            FindingId = notice?.FindingId,
             Attributes = notice?.Attributes,
             Deliveries = Deliveries(summary),
             ServiceId = summary.ServiceId,
@@ -50,9 +51,7 @@ internal static class ObservabilityAlertEventResponseMapper
     }
 
     public static OpsAlertPayload? Notice(AlertEventSummary summary)
-        => summary.NoticeJson is { } json
-            ? JsonSerializer.Deserialize(json, OpsNotificationJsonContext.Default.OpsAlertPayload)
-            : null;
+        => summary.NoticeJson is { } json ? OpsNotificationPresentation.TryParse(json) : null;
 
     // Absent, not empty: no channel was set up, or the delivery record is past its retention.
     public static ObservabilityAlertDeliveryResponse[]? Deliveries(AlertEventSummary summary)

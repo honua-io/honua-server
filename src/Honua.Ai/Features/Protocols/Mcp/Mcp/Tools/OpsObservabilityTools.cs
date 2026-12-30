@@ -117,7 +117,7 @@ internal sealed class AlertEventsTool(ILogger<AlertEventsTool> logger) : IMcpToo
         Description =
             "Read-only deterministic alert-event query over GIS alert events and ops notifications. "
             + "An ops notification carries its title, body, whatToDo and the job, import or finding it is about "
-            + "(jobId, attributes); layerId, objectId and triggerType are on GIS alerts only. deliveries lists each "
+            + "(jobId, findingId, attributes); layerId, objectId and triggerType are on GIS alerts only. deliveries lists each "
             + "channel with its status; it is absent when no channel was set up or the delivery record has expired. "
             + "Supports bounded pageSize, cursor, time range, severity, lifecycle, source, and rule filters.",
         InputSchema = McpOpsObservabilitySchemas.AlertEventsInputSchema,

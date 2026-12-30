@@ -33,6 +33,8 @@ internal sealed class ObservabilityAlertEventResponse
 
     public string? ProposalId { get; init; }
 
+    public string? FindingId { get; init; }
+
     public IReadOnlyDictionary<string, string>? Attributes { get; init; }
 
     public IReadOnlyList<ObservabilityAlertDeliveryResponse>? Deliveries { get; init; }
