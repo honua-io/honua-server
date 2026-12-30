@@ -235,6 +235,37 @@ public class ImageServerMultidimensionalInfoHandlerTests
         ImageServerSlicesBuilder.Build(info).Should().BeEmpty();
     }
 
+    [UnitTest]
+    [Operation(Operations.GetServiceInfo)]
+    public async Task GetMultidimensionalInfoAsync_StoredInstantsShorterThanTimeDimension_OmitsMismatchedValues()
+    {
+        var variable = CreateTemperatureMetadata().Variables[0] with
+        {
+            Dimensions = [new MultidimensionalCoverageDimension("time", 3) { Axis = MultidimensionalAxisKind.Temporal }],
+        };
+        var metadata = CreateTemperatureMetadata() with
+        {
+            Temporal = TemporalExtent.FromStoredInstants(
+            [
+                new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            ]),
+            Vertical = null,
+            Variables = [variable],
+        };
+        _store.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([CreateRegistration(metadata)]);
+
+        var result = await CreateHandler().GetMultidimensionalInfoAsync(CreateImageServerContext(), 1);
+
+        var info = result.Should().BeOfType<JsonHttpResult<MultidimensionalInfoResponse>>().Which.Value!.MultidimensionalInfo;
+        var dimension = info.Variables.Should().ContainSingle().Which.Dimensions.Should().ContainSingle().Subject;
+        dimension.Name.Should().Be("StdTime");
+        dimension.DimensionSize.Should().Be(3);
+        dimension.Values.Should().BeNull();
+        dimension.HasRegularIntervals.Should().BeFalse();
+        ImageServerSlicesBuilder.Build(info).Should().BeEmpty();
+    }
+
     private async Task<ImageServerMultidimensionalDimension> ReadAdvertisedLevelDimensionAsync(string levels)
     {
         var gdalInfo = """

@@ -245,7 +245,7 @@ public sealed class MultidimCoverageScanJobTests
     [Trait("Tier", "Fast")]
     public void EnrichDerivedZarrMetadata_IrregularDescendingLevels_ResolveToTheirStoredIndex(string gdalInfo)
     {
-        var store = DeriveLevelStore(gdalInfo);
+        var store = DeriveAxisStore(gdalInfo, "level");
 
         foreach (var (level, storedIndex) in new[] { (1000d, 0), (850d, 1), (500d, 2) })
         {
@@ -261,13 +261,95 @@ public sealed class MultidimCoverageScanJobTests
     [UnitTest]
     public void EnrichDerivedZarrMetadata_LevelsDoNotCoverTheStoredAxis_RejectsLevelSelection()
     {
-        var store = DeriveLevelStore(RepeatedLevels);
+        var store = DeriveAxisStore(RepeatedLevels, "level");
 
         ZarrDimensionSliceResolver.TryResolveSliceIndex(store, "level", 500, out _, out var error).Should().BeFalse();
         error.Should().NotBeNullOrEmpty();
     }
 
-    private static ZarrStoreMetadata DeriveLevelStore(string gdalInfo)
+    private const string IrregularNetCdfTimes =
+        """{"metadata":{"":{"NETCDF_DIM_EXTRA":"{time}","time#units":"days since 2000-01-01 00:00:00","NETCDF_DIM_time_VALUES":"{0,7305,7671}"}}}""";
+
+    private const string IrregularBandTimes =
+        """{"bands":[{"metadata":{"":{"DIM_time_VALUE":"2000-01-01T00:00:00Z"}}},{"metadata":{"":{"DIM_time_VALUE":"2020-01-01T00:00:00Z"}}},{"metadata":{"":{"DIM_time_VALUE":"2021-01-01T00:00:00Z"}}}]}""";
+
+    private const string DescendingBandTimes =
+        """{"bands":[{"metadata":{"":{"DIM_time_VALUE":"2021-01-01T00:00:00Z"}}},{"metadata":{"":{"DIM_time_VALUE":"2020-01-01T00:00:00Z"}}},{"metadata":{"":{"DIM_time_VALUE":"2019-01-01T00:00:00Z"}}}]}""";
+
+    private const string RegularAscendingNetCdfTimes =
+        """{"metadata":{"":{"NETCDF_DIM_EXTRA":"{time}","time#units":"days since 2000-01-01 00:00:00","NETCDF_DIM_time_VALUES":"{0,1,2}"}}}""";
+
+    private const string RepeatedBandTimes =
+        """{"bands":[{"metadata":{"":{"DIM_time_VALUE":"2000-01-01T00:00:00Z"}}},{"metadata":{"":{"DIM_time_VALUE":"2000-01-01T00:00:00Z"}}},{"metadata":{"":{"DIM_time_VALUE":"2000-01-02T00:00:00Z"}}}]}""";
+
+    [Theory]
+    [InlineData(IrregularNetCdfTimes)]
+    [InlineData(IrregularBandTimes)]
+    [Trait("Tier", "Fast")]
+    public void EnrichDerivedZarrMetadata_IrregularTimeInstants_RefusesTimeSelection(string gdalInfo)
+    {
+        var store = DeriveAxisStore(gdalInfo, "time");
+
+        store.Temporal.Should().BeNull();
+        foreach (var instant in new[]
+                 {
+                     new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                     new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                     new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                 })
+        {
+            ZarrDimensionSliceResolver.TryResolveSliceIndex(
+                    store, "time", instant.ToUnixTimeMilliseconds(), out _, out var error)
+                .Should().BeFalse("an irregular time axis must be refused rather than resolving to another step");
+            error.Should().NotBeNullOrEmpty();
+        }
+    }
+
+    [UnitTest]
+    public void EnrichDerivedZarrMetadata_DescendingTimeInstants_RefusesTimeSelection()
+    {
+        var store = DeriveAxisStore(DescendingBandTimes, "time");
+
+        store.Temporal.Should().BeNull();
+        ZarrDimensionSliceResolver.TryResolveSliceIndex(
+                store, "time", new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds(), out _, out var error)
+            .Should().BeFalse();
+        error.Should().NotBeNullOrEmpty();
+    }
+
+    [UnitTest]
+    public void EnrichDerivedZarrMetadata_RegularAscendingTimeInstants_ResolvesToTheirStoredIndex()
+    {
+        var store = DeriveAxisStore(RegularAscendingNetCdfTimes, "time");
+
+        store.Temporal.Should().NotBeNull();
+        foreach (var (instant, storedIndex) in new[]
+                 {
+                     (new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero), 0),
+                     (new DateTimeOffset(2000, 1, 2, 0, 0, 0, TimeSpan.Zero), 1),
+                     (new DateTimeOffset(2000, 1, 3, 0, 0, 0, TimeSpan.Zero), 2),
+                 })
+        {
+            ZarrDimensionSliceResolver.TryResolveSliceIndex(
+                    store, "time", instant.ToUnixTimeMilliseconds(), out var index, out var error)
+                .Should().BeTrue(error);
+            index.Should().Be(storedIndex);
+        }
+    }
+
+    [UnitTest]
+    public void EnrichDerivedZarrMetadata_TimeInstantsDoNotCoverTheStoredAxis_RejectsTimeSelection()
+    {
+        var store = DeriveAxisStore(RepeatedBandTimes, "time");
+
+        store.Temporal.Should().BeNull();
+        ZarrDimensionSliceResolver.TryResolveSliceIndex(
+                store, "time", new DateTimeOffset(2000, 1, 2, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds(), out _, out var error)
+            .Should().BeFalse();
+        error.Should().NotBeNullOrEmpty();
+    }
+
+    private static ZarrStoreMetadata DeriveAxisStore(string gdalInfo, string extraDimension)
     {
         var envelope = $$"""{"mdiminfo":{{GdalMdimInfoJson}},"info":{{gdalInfo}}}""";
         var source = MultidimCoverageScanJob.MapArtifact(
@@ -276,7 +358,7 @@ public sealed class MultidimCoverageScanJobTests
             []).Metadata;
         var array = new ZarrArrayMetadata(
             "sst", ZarrFormatVersion.V2, "sst", [3, 4, 5], [1, 4, 5], "<f4", "C", null, double.NaN,
-            ["level", "latitude", "longitude"]);
+            [extraDimension, "latitude", "longitude"]);
         var derived = new ZarrStoreMetadata(
             ZarrFormatVersion.V2, 4326,
             new RasterExtent { XMin = 0, YMin = 0, XMax = 5, YMax = 4, Srid = 4326 },

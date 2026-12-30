@@ -433,10 +433,8 @@ internal static class MultidimCoverageScanJob
         var yDim = zarrMetadata.SpatialYDimension ?? FindDimension(primary, IsYDimension);
         var tDim = zarrMetadata.TemporalDimension ?? FindDimension(primary, IsTimeDimension);
 
-        var axes = AppendSourceVerticalAxis(
-            zarrMetadata.Axes,
-            sourceMetadata,
-            new VerticalAxisTarget { Primary = primary, XDim = xDim, YDim = yDim, TDim = tDim });
+        var target = new DerivedAxisTarget { Primary = primary, XDim = xDim, YDim = yDim, TDim = tDim };
+        var axes = AppendSourceVerticalAxis(zarrMetadata.Axes, sourceMetadata, target);
         var hasSourceGrid = sourceMetadata.Extent is not null ||
             sourceMetadata.Resolution is { X: not 0, Y: not 0 };
 
@@ -447,17 +445,48 @@ internal static class MultidimCoverageScanJob
             SpatialXDimension = xDim,
             SpatialYDimension = yDim,
             TemporalDimension = tDim,
-            Temporal = sourceMetadata.Temporal ?? zarrMetadata.Temporal,
+            Temporal = ResolveDerivedTemporal(zarrMetadata, sourceMetadata, target),
             Axes = axes,
             YAxisAscending = sourceMetadata.HasYAxisOrientation || hasSourceGrid
                 ? sourceMetadata.YAxisAscending : zarrMetadata.YAxisAscending,
         };
     }
 
+    // Zarr temporal indexers interpolate evenly between Start and End, so only regular ascending
+    // source time axes matching the stored dimension length can be carried onto the derived store.
+    private static TemporalExtent? ResolveDerivedTemporal(
+        ZarrStoreMetadata zarrMetadata,
+        MultidimensionalCoverageMetadata sourceMetadata,
+        DerivedAxisTarget target)
+    {
+        if (sourceMetadata.Temporal is not { } sourceTemporal)
+        {
+            return zarrMetadata.Temporal;
+        }
+
+        if (target.Primary is not null && target.TDim is not null)
+        {
+            var dimIndex = Array.IndexOf(target.Primary.DimensionNames, target.TDim);
+            if (dimIndex >= 0 && target.Primary.Shape[dimIndex] != sourceTemporal.StepCount)
+            {
+                return null;
+            }
+        }
+
+        if (sourceTemporal.StoredInstants is { } instants)
+        {
+            return instants.Length == sourceTemporal.StepCount && TemporalExtent.IsEvenlySpacedAscending(instants)
+                ? sourceTemporal
+                : null;
+        }
+
+        return sourceTemporal;
+    }
+
     private static ZarrAxis[] AppendSourceVerticalAxis(
         ZarrAxis[] existingAxes,
         MultidimensionalCoverageMetadata sourceMetadata,
-        VerticalAxisTarget target)
+        DerivedAxisTarget target)
     {
         if (sourceMetadata.Vertical is not { StoredLevels: { Length: > 0 } levels } vertical || target.Primary is null)
         {
@@ -487,7 +516,7 @@ internal static class MultidimCoverageScanJob
         ];
     }
 
-    private sealed record VerticalAxisTarget
+    private sealed record DerivedAxisTarget
     {
         public ZarrArrayMetadata? Primary { get; init; }
         public string? XDim { get; init; }

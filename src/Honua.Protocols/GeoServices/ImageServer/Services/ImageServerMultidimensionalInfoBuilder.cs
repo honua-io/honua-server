@@ -133,7 +133,7 @@ internal sealed class ImageServerMultidimensionalInfoBuilder(
         {
             var min = (double)temporal.Start.ToUnixTimeMilliseconds();
             var max = (double)temporal.End.ToUnixTimeMilliseconds();
-            var size = temporal.StepCount > 0 ? temporal.StepCount : dimension.Size;
+            var size = dimension.Size > 0 ? dimension.Size : temporal.StepCount;
             var values = ReadStoredInstants(temporal, size);
             return new ImageServerMultidimensionalDimension
             {
