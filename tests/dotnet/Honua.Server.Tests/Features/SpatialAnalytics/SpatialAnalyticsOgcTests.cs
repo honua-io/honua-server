@@ -219,6 +219,7 @@ public sealed class SpatialAnalyticsOgcTests : IAsyncLifetime
             JsonBody(new { mode = "hexGrid", cellSize = 20000, weightField = "name" }));
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("weightField").And.Contain("numeric");
     }
 
     [IntegrationTest]
@@ -231,6 +232,7 @@ public sealed class SpatialAnalyticsOgcTests : IAsyncLifetime
             JsonBody(new { mode = "hexGrid", cellSize = 20000, weightField = "nonexistent_weight" }));
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("nonexistent_weight").And.Contain("weightField");
     }
 
     [IntegrationTest]
@@ -243,10 +245,107 @@ public sealed class SpatialAnalyticsOgcTests : IAsyncLifetime
             JsonBody(new { distance = 500, unit = "meters", dissolve = true, groupByFields = "nonexistent_group" }));
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("nonexistent_group").And.Contain("groupByFields");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryBufferAggregate)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/buffer-aggregate")]
+    public async Task OgcBufferAggregate_NumericStatisticOnTextField_ReturnsBadRequest()
+    {
+        var response = await _fixture.Client.PostAsync(
+            $"/ogc/features/collections/{WebAppFixture.TestLayerId}/buffer-aggregate",
+            JsonBody(new
+            {
+                distance = 500,
+                unit = "meters",
+                dissolve = true,
+                outStatistics = new[]
+                {
+                    new { statisticType = "sum", onStatisticField = "name", outStatisticFieldName = "sum_name" },
+                },
+            }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("name").And.Contain("numeric");
+    }
+
+    [IntegrationTheory]
+    [InlineData("bufferGeometry")]
+    [InlineData("featureCount")]
+    [InlineData("_inputCount")]
+    [Operation(Operations.QueryBufferAggregate)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/buffer-aggregate")]
+    public async Task OgcBufferAggregate_ReservedOutStatisticAlias_ReturnsBadRequest(string alias)
+    {
+        var response = await _fixture.Client.PostAsync(
+            $"/ogc/features/collections/{WebAppFixture.TestLayerId}/buffer-aggregate",
+            JsonBody(new
+            {
+                distance = 500,
+                unit = "meters",
+                dissolve = true,
+                outStatistics = new[]
+                {
+                    new { statisticType = "count", onStatisticField = "name", outStatisticFieldName = alias },
+                },
+            }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(alias).And.Contain("reserved");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryClusters)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/clusters")]
+    public async Task OgcClusters_NumericStatisticOnTextField_ReturnsBadRequest()
+    {
+        var response = await _fixture.Client.PostAsync(
+            $"/ogc/features/collections/{WebAppFixture.TestLayerId}/clusters",
+            JsonBody(new
+            {
+                algorithm = "kmeans",
+                k = 2,
+                returnHullPerCluster = true,
+                outStatistics = new[]
+                {
+                    new { statisticType = "sum", onStatisticField = "name", outStatisticFieldName = "sum_name" },
+                },
+            }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("name").And.Contain("numeric");
+    }
+
+    [IntegrationTheory]
+    [InlineData("clusterGeometry")]
+    [InlineData("featureCount")]
+    [InlineData("clusterId")]
+    [InlineData("_inputCount")]
+    [Operation(Operations.QueryClusters)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/clusters")]
+    public async Task OgcClusters_ReservedOutStatisticAlias_ReturnsBadRequest(string alias)
+    {
+        var response = await _fixture.Client.PostAsync(
+            $"/ogc/features/collections/{WebAppFixture.TestLayerId}/clusters",
+            JsonBody(new
+            {
+                algorithm = "kmeans",
+                k = 2,
+                returnHullPerCluster = true,
+                outStatistics = new[]
+                {
+                    new { statisticType = "count", onStatisticField = "name", outStatisticFieldName = alias },
+                },
+            }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(alias).And.Contain("reserved");
     }
 
     [IntegrationTheory]
     [InlineData("objectid")]
+    [InlineData("attributes")]
     [InlineData("geometry")]
     [Operation(Operations.SpatialJoin)]
     [Endpoint("POST /ogc/features/collections/{collectionId}/spatial-join")]
@@ -257,5 +356,6 @@ public sealed class SpatialAnalyticsOgcTests : IAsyncLifetime
             JsonBody(new { joinLayerId = 1, predicate = "intersects", carryFields = carryField }));
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(carryField).And.Contain("reserved");
     }
 }

@@ -417,22 +417,6 @@ internal static partial class SpatialAnalyticsRequestHandlers
         return null;
     }
 
-    private static bool IsAllowedAnalyticsField(MetadataV2Object resource, string fieldName)
-    {
-        if (resource.IsHiddenSchemaField(fieldName))
-        {
-            return false;
-        }
-
-        if (string.Equals(fieldName, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(fieldName, resource.FindPrimaryIdField()?.Name, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return resource.SchemaFields.Count == 0 || resource.FindVisibleSchemaField(fieldName) is not null;
-    }
-
     private static void LogRequestFailed(ILogger? logger, (string Operation, int LayerId) target, Exception exception)
     {
         if (logger == null)

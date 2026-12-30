@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Configuration;
@@ -16,7 +15,6 @@ using Honua.Core.Features.SpatialAnalytics.Domain;
 using Honua.Protocols.GeoServices;
 using Honua.Infrastructure.Analytics;
 using Honua.Infrastructure.Models;
-using Honua.Infrastructure.Validation;
 using Honua.Server.Features.Protocols.SpatialAnalytics.Models;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Logging;
@@ -28,9 +26,6 @@ namespace Honua.Server.Features.Protocols.SpatialAnalytics;
 internal static partial class SpatialAnalyticsRequestHandlers
 {
     private const string SpatialJoinOperation = "spatial-join";
-
-    private static readonly FrozenSet<string> ReservedSpatialJoinOutputNames =
-        new[] { "objectId", "attributes", "geometry", "matchCount" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     public static async Task<IResult> HandleSpatialJoinPost(
         string serviceId,
@@ -210,7 +205,14 @@ internal static partial class SpatialAnalyticsRequestHandlers
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (parsed.Length > 0)
             {
-                var fieldError = ValidateSpatialJoinCarryFields(context, parsed, joinLayerValidation.Resource!);
+                var fieldError = ValidateSchemaFields(context, new SchemaFieldListValidation
+                {
+                    ParameterName = "carryFields",
+                    Fields = parsed,
+                    Resource = joinLayerValidation.Resource!,
+                    ReservedOutputNames = ReservedSpatialJoinOutputNames,
+                    OperationName = SpatialJoinOperation,
+                });
                 if (fieldError != null)
                 {
                     return fieldError;
@@ -226,7 +228,13 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return outStatsError!;
         }
 
-        var outStatsValidationError = ValidateSpatialJoinOutStatistics(context, outStatistics, joinLayerValidation.Resource!);
+        var outStatsValidationError = ValidateOutStatistics(context, outStatistics, new OutStatisticsValidation
+        {
+            Resource = joinLayerValidation.Resource!,
+            ReservedOutputNames = ReservedSpatialJoinOutputNames,
+            OperationName = SpatialJoinOperation,
+            ConflictingOutputNames = carryFields,
+        });
         if (outStatsValidationError != null)
         {
             return outStatsValidationError;
@@ -324,13 +332,6 @@ internal static partial class SpatialAnalyticsRequestHandlers
         return WriteAnalyticsResponse(response);
     }
 
-    private sealed class FieldVisibilityCheck
-    {
-        public required string ParameterName { get; init; }
-        public required string[] Fields { get; init; }
-        public required MetadataV2Object Resource { get; init; }
-    }
-
     private static (SpatialJoinPredicate Predicate, double? DistanceMeters, IResult? Error) ParseSpatialJoinPredicateAndDistance(
         HttpContext context,
         IReadOnlyDictionary<string, StringValues> values,
@@ -396,103 +397,5 @@ internal static partial class SpatialAnalyticsRequestHandlers
         }
 
         return (distanceValue, null);
-    }
-
-    private static IResult? ValidateSpatialJoinCarryFields(
-        HttpContext context,
-        string[] fields,
-        MetadataV2Object joinResource)
-    {
-        if (ValidateFieldNameList(context, "carryFields", fields) is { } syntaxError)
-        {
-            return syntaxError;
-        }
-
-        foreach (var field in fields)
-        {
-            if (ReservedSpatialJoinOutputNames.Contains(field))
-            {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    "Invalid carryFields",
-                    [$"carryFields entry '{field}' collides with a reserved spatial-join output field."]);
-            }
-        }
-
-        return ValidateFieldsVisible(context, new FieldVisibilityCheck
-        {
-            ParameterName = "carryFields",
-            Fields = fields,
-            Resource = joinResource
-        });
-    }
-
-    private static IResult? ValidateSpatialJoinOutStatistics(
-        HttpContext context,
-        ImmutableArray<StatisticDefinition>? outStatistics,
-        MetadataV2Object joinResource)
-    {
-        if (ValidateOutStatisticsVisible(context, outStatistics, joinResource) is { } visibilityError)
-        {
-            return visibilityError;
-        }
-
-        if (!outStatistics.HasValue || outStatistics.Value.IsDefaultOrEmpty)
-        {
-            return null;
-        }
-
-        foreach (var statistic in outStatistics.Value)
-        {
-            if (ReservedSpatialJoinOutputNames.Contains(statistic.OutStatisticFieldName))
-            {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    "Invalid outStatistics",
-                    [$"outStatisticFieldName '{statistic.OutStatisticFieldName}' collides with a reserved spatial-join output field."]);
-            }
-        }
-
-        return null;
-    }
-
-    private static IResult? ValidateFieldsVisible(HttpContext context, FieldVisibilityCheck check)
-    {
-        for (var i = 0; i < check.Fields.Length; i++)
-        {
-            if (!IsAllowedAnalyticsField(check.Resource, check.Fields[i]))
-            {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    $"Invalid {check.ParameterName}",
-                    [$"Unknown field '{check.Fields[i]}' in {check.ParameterName}."]);
-            }
-        }
-
-        return null;
-    }
-
-    private static IResult? ValidateOutStatisticsVisible(
-        HttpContext context,
-        ImmutableArray<StatisticDefinition>? outStatistics,
-        MetadataV2Object resource)
-    {
-        if (!outStatistics.HasValue || outStatistics.Value.IsDefaultOrEmpty)
-        {
-            return null;
-        }
-
-        foreach (var statistic in outStatistics.Value)
-        {
-            if (!IsAllowedAnalyticsField(resource, statistic.OnStatisticField))
-            {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    "Invalid outStatistics",
-                    [$"Unknown field '{statistic.OnStatisticField}' in outStatistics."]);
-            }
-        }
-
-        return null;
     }
 }

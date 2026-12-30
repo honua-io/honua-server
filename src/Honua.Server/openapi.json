@@ -1945,7 +1945,7 @@
                   },
                   "outStatistics": {
                     "type": "array",
-                    "description": "Optional statistic definitions evaluated per cluster. Only honored when returnHullPerCluster=true; supplying outStatistics with returnHullPerCluster=false returns HTTP 400.",
+                    "description": "Optional statistic definitions evaluated per cluster. Only honored when returnHullPerCluster=true; supplying outStatistics with returnHullPerCluster=false returns HTTP 400. Source fields must exist and be visible (numeric for sum, avg, stddev, var), and outStatisticFieldName must be unique and not collide with reserved cluster outputs (_inputCount, clusterId, featureCount, clusterGeometry).",
                     "items": {
                       "type": "object"
                     }
@@ -2078,10 +2078,11 @@
                   },
                   "carryFields": {
                     "type": "string",
-                    "description": "Comma-separated list of join-layer field names to aggregate onto each target row."
+                    "description": "Comma-separated list of visible join-layer field names to aggregate onto each target row. Unknown fields and reserved spatial-join output names (objectId, attributes, geometry, matchCount) return HTTP 400."
                   },
                   "outStatistics": {
                     "type": "array",
+                    "description": "Optional statistic definitions evaluated over matched join rows. Source fields must exist and be visible on the join layer (numeric for sum, avg, stddev, var), and outStatisticFieldName must be unique and not collide with carryFields or reserved spatial-join output names (objectId, attributes, geometry, matchCount).",
                     "items": {
                       "type": "object"
                     }
@@ -2216,10 +2217,11 @@
                   },
                   "groupByFields": {
                     "type": "string",
-                    "description": "Comma-separated list of field names to group buffers by before dissolving."
+                    "description": "Comma-separated list of visible field names to group buffers by before dissolving. Unknown fields and reserved output names (_inputCount, featureCount, bufferGeometry, or objectId when dissolve=false) return HTTP 400."
                   },
                   "outStatistics": {
                     "type": "array",
+                    "description": "Optional statistic definitions evaluated per dissolved buffer group. Source fields must exist and be visible (numeric for sum, avg, stddev, var), and outStatisticFieldName must be unique and not collide with groupByFields or reserved output names (_inputCount, featureCount, bufferGeometry).",
                     "items": {
                       "type": "object"
                     }

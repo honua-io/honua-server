@@ -251,10 +251,15 @@ internal static partial class SpatialAnalyticsRequestHandlers
                 ["outStatistics requires returnHullPerCluster=true; per-feature cluster assignments cannot carry aggregate statistics."]);
         }
 
-        var outStatsVisibilityError = ValidateOutStatisticsVisible(context, outStatistics, resource);
-        if (outStatsVisibilityError != null)
+        var outStatsValidationError = ValidateOutStatistics(context, outStatistics, new OutStatisticsValidation
         {
-            return outStatsVisibilityError;
+            Resource = resource,
+            ReservedOutputNames = ReservedClusterHullOutputNames,
+            OperationName = ClusterOperation,
+        });
+        if (outStatsValidationError != null)
+        {
+            return outStatsValidationError;
         }
 
         outStatistics = AnalyticsFeatureQueryFactory.ApplyStatisticFieldTypes(outStatistics, resource);
