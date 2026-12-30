@@ -37,7 +37,7 @@ public static partial class MetadataCompatibilityAnalyzer
             foreach (var script in dataScripts)
             {
                 if (!AppliesToTarget(script, targetEnvironment) ||
-                    !AfterContractCovers(script.AfterContract, finding))
+                    !AfterContractCovers(script.AfterContract, finding, targetSnapshot))
                 {
                     continue;
                 }
@@ -97,7 +97,10 @@ public static partial class MetadataCompatibilityAnalyzer
         => string.IsNullOrWhiteSpace(script.TargetEnvironment) ||
             string.Equals(script.TargetEnvironment.Trim(), targetEnvironment, StringComparison.OrdinalIgnoreCase);
 
-    private static bool AfterContractCovers(MetadataDataScriptContract? contract, MetadataCompatibilityFinding finding)
+    private static bool AfterContractCovers(
+        MetadataDataScriptContract? contract,
+        MetadataCompatibilityFinding finding,
+        MetadataV2GraphSnapshot targetSnapshot)
     {
         if (contract is null)
         {
@@ -125,7 +128,7 @@ public static partial class MetadataCompatibilityAnalyzer
             MetadataCompatibilityCode.PublicationTypeMismatch => FindArtifactContract(contract, finding)?.PublicationType?.ToString() == finding.Expected.Value,
             MetadataCompatibilityCode.PublicationFormatMissing => FindArtifactContract(contract, finding)?.SupportedFormats.Contains(finding.Expected.Value ?? string.Empty, StringComparer.OrdinalIgnoreCase) == true,
             MetadataCompatibilityCode.PublicationCapabilityMissing => FindArtifactContract(contract, finding)?.Capabilities.Contains(finding.Expected.Value ?? string.Empty, StringComparer.OrdinalIgnoreCase) == true,
-            MetadataCompatibilityCode.PolicyReferenceMissing => FindPolicyContract(contract, finding)?.Exists == true,
+            MetadataCompatibilityCode.PolicyReferenceMissing => PolicyReferenceAfterContractCovers(contract, finding, targetSnapshot),
             _ => false,
         };
     }
@@ -183,6 +186,21 @@ public static partial class MetadataCompatibilityAnalyzer
         };
     }
 
+    private static bool PolicyReferenceAfterContractCovers(
+        MetadataDataScriptContract contract,
+        MetadataCompatibilityFinding finding,
+        MetadataV2GraphSnapshot targetSnapshot)
+    {
+        if (!string.Equals(finding.Expected.Label, "policy", StringComparison.Ordinal))
+        {
+            return FindArtifactContract(contract, finding)?.Exists == true;
+        }
+
+        return finding.Expected.Value is { Length: > 0 } policyId &&
+            !targetSnapshot.Index.PoliciesById.ContainsKey(policyId) &&
+            FindPolicyContract(contract, finding)?.Exists == true;
+    }
+
     private static MetadataScriptResourceContract? FindPolicyContract(
         MetadataDataScriptContract contract,
         MetadataCompatibilityFinding finding)
@@ -197,17 +215,15 @@ public static partial class MetadataCompatibilityAnalyzer
         MetadataCompatibilityFinding finding,
         MetadataV2GraphSnapshot targetSnapshot)
     {
-        var policyId = finding.Expected.Value;
-        if (string.IsNullOrWhiteSpace(policyId))
+        if (!string.Equals(finding.Expected.Label, "policy", StringComparison.Ordinal))
         {
-            return false;
+            return FindArtifactContract(contract, finding)?.Exists == false &&
+                !TargetArtifactExists(targetSnapshot, finding);
         }
 
-        var policyContract = FindPolicyContract(contract, finding);
-        var existsInTarget = targetSnapshot.Index.PoliciesById.ContainsKey(policyId);
-        return existsInTarget
-            ? policyContract?.Exists == true
-            : policyContract?.Exists == false;
+        return finding.Expected.Value is { Length: > 0 } policyId &&
+            !targetSnapshot.Index.PoliciesById.ContainsKey(policyId) &&
+            FindPolicyContract(contract, finding)?.Exists == false;
     }
 
     private static bool IdentifierBeforeContractMatches(
@@ -237,10 +253,7 @@ public static partial class MetadataCompatibilityAnalyzer
         }
 
         finding.Expected.Details.TryGetValue("fieldName", out var fieldName);
-        return resource.SchemaFields.Any(field =>
-            string.Equals(GetFieldSemanticId(resource, field), finding.AffectedSemanticId, StringComparison.Ordinal) ||
-            (!string.IsNullOrWhiteSpace(fieldName) &&
-             string.Equals(field.Name, fieldName, StringComparison.OrdinalIgnoreCase)));
+        return FindMatchingField(resource, finding.AffectedSemanticId, fieldName) is not null;
     }
 
     private static bool HasPrimaryIdentifierRole(IReadOnlyList<string> semanticRoles)

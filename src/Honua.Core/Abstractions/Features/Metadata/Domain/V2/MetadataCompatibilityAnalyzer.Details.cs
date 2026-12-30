@@ -88,17 +88,16 @@ public static partial class MetadataCompatibilityAnalyzer
     }
 
     private static MetadataV2Field? FindMatchingField(MetadataV2Object resource, MetadataV2Field sourceField)
-    {
-        var sourceSemanticId = GetFieldSemanticId(resource, sourceField);
-        return resource.SchemaFields.FirstOrDefault(field =>
-            string.Equals(GetFieldSemanticId(resource, field), sourceSemanticId, StringComparison.Ordinal) ||
-            string.Equals(field.Name, sourceField.Name, StringComparison.OrdinalIgnoreCase));
-    }
+        => FindMatchingField(resource, GetFieldSemanticId(resource, sourceField), sourceField.Name);
+
+    private static MetadataV2Field? FindMatchingField(MetadataV2Object resource, string semanticId, string? fieldName)
+        => resource.SchemaFields.FirstOrDefault(field =>
+            string.Equals(GetFieldSemanticId(resource, field), semanticId, StringComparison.Ordinal) ||
+            (!string.IsNullOrWhiteSpace(fieldName) &&
+             string.Equals(field.Name, fieldName, StringComparison.OrdinalIgnoreCase)));
 
     private static MetadataV2Field? FindPrimaryIdentifierField(MetadataV2Object resource)
-        => resource.SchemaFields.FirstOrDefault(static field =>
-                field.SemanticRoles.Contains("id.primary", StringComparer.OrdinalIgnoreCase) ||
-                field.SemanticRoles.Contains("identifier.primary", StringComparer.OrdinalIgnoreCase))
+        => resource.SchemaFields.FirstOrDefault(static field => HasPrimaryIdentifierRole(field.SemanticRoles))
             ?? resource.FindPrimaryIdField();
 
     private static string GetFieldSemanticId(MetadataV2Object resource, MetadataV2Field field)
@@ -171,20 +170,6 @@ public static partial class MetadataCompatibilityAnalyzer
                 .Where(static value => !string.IsNullOrWhiteSpace(value))
                 .Order(StringComparer.OrdinalIgnoreCase));
 
-    private static string[] ExtractDomainTokens(MetadataV2Field field)
-    {
-        var tokens = new HashSet<string>(
-            ExtractTokens(field.Extensions, DomainIdKey, DomainKey, DomainsKey),
-            StringComparer.OrdinalIgnoreCase);
-
-        if (field.Domain is not null)
-        {
-            AddToken(tokens, FormatFieldDomain(field.Domain));
-        }
-
-        return tokens.Order(StringComparer.OrdinalIgnoreCase).ToArray();
-    }
-
     private static string FormatFieldDomain(MetadataV2FieldDomain domain)
     {
         var parts = new List<string>();
@@ -201,18 +186,21 @@ public static partial class MetadataCompatibilityAnalyzer
         if (domain.CodedValues.Count > 0)
         {
             var coded = domain.CodedValues
-                .Select(static item => $"{item.Code.GetRawText()}:{item.Name.Trim()}")
-                .Order(StringComparer.OrdinalIgnoreCase);
+                .Select(static item => $"{FormatJsonToken(item.Code)}:{(item.Name ?? string.Empty).Trim()}")
+                .Order(StringComparer.Ordinal);
             parts.Add($"codedValues=[{string.Join("|", coded)}]");
         }
 
         if (domain.Range is { Count: > 0 })
         {
-            parts.Add($"range=[{string.Join("|", domain.Range.Select(static item => item.GetRawText()))}]");
+            parts.Add($"range=[{string.Join("|", domain.Range.Select(FormatJsonToken))}]");
         }
 
         return string.Join(";", parts);
     }
+
+    private static string FormatJsonToken(JsonElement element)
+        => element.ValueKind == JsonValueKind.Undefined ? "undefined" : element.GetRawText();
 
     private static string[] ExtractTokens(
         IReadOnlyDictionary<string, JsonElement> values,

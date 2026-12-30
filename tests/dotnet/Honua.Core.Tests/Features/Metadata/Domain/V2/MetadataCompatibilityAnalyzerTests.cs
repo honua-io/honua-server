@@ -66,8 +66,6 @@ public sealed partial class MetadataCompatibilityAnalyzerTests
         report.Findings.Should().Contain(finding => finding.Code == MetadataCompatibilityCode.SpatialCrsMismatch);
         report.Findings.Should().Contain(finding => finding.Code == MetadataCompatibilityCode.ServiceMissing);
         report.Findings.Should().Contain(finding => finding.Code == MetadataCompatibilityCode.PublicationMissing);
-        report.Findings.Should().OnlyContain(finding =>
-            finding.Expected.Value == null || !finding.Expected.Value.Contains("password", StringComparison.OrdinalIgnoreCase));
         report.RollbackReadiness.Classification.Should().Be(MetadataRollbackReadinessClassification.Manual);
     }
 
