@@ -106,13 +106,14 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         jobs = workflow("release-bundle.yml")["jobs"]
         call = jobs["ogc-conformance"]
         self.assertEqual(call["needs"], ["release-context", "rc-image"])
-        self.assertEqual(call["if"], "${{ github.event.inputs.channel == 'rc' && needs.release-context.outputs.candidate == 'true' }}")
-        self.assertNotIn("run_integration", call["if"])
+        self.assertEqual(call["if"], "${{ needs.release-context.outputs.candidate == 'true' }}", "no channel or input may leave it out")
         self.assertEqual(call["with"]["server_image"], "${{ needs.rc-image.outputs.image_digest_ref }}")
         self.assertEqual(call["with"]["source_sha"], "${{ needs.rc-image.outputs.server_sha }}")
         self.assertIn("ogc-conformance", jobs["aggregate"]["needs"])
-        self.assertIn("github.event.inputs.channel != 'rc' || needs.ogc-conformance.result == 'success'",
-                      jobs["aggregate"]["if"])
+        required = [term.strip() for term in jobs["aggregate"]["if"].split("&&")]
+        self.assertIn("needs.ogc-conformance.result == 'success'", required, "a skipped or failed run must stop every channel")
+        self.assertIn("aggregate", jobs["promote"]["needs"])
+        self.assertIn("needs.aggregate.outputs.verdict == 'pass'", jobs["promote"]["if"])
 
     def test_release_contract_tests_run_when_the_rc_qualification_changes(self):
         paths = workflow("release-bundle.yml")["on"]["pull_request"]["paths"]
@@ -265,6 +266,14 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         self.assertFalse(any(step.get("id") == "generated-only" for step in job["steps"]))
         text = (WORKFLOWS / "ogc-api-building-block-conformance.yml").read_text()
         self.assertNotIn("pull_request", text)
+
+    def test_building_blocks_run_every_night(self):
+        nightly = workflow("client-interop-nightly.yml")
+        self.assertTrue(nightly["on"]["schedule"])
+        job = nightly["jobs"]["ogc-api-building-blocks"]
+        self.assertEqual(job["uses"], "./.github/workflows/ogc-api-building-block-conformance.yml")
+        self.assertEqual(job["if"], "${{ inputs.lanes == '' }}")
+        self.assertNotIn("continue-on-error", job)
 
     def test_maps_conformance_receives_candidate_image_and_fails_closed(self):
         call = workflow("ogc-rc-conformance.yml")["jobs"]["ogc-maps-conformance"]

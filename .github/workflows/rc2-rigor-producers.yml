@@ -1,4 +1,5 @@
 name: RC2 Rigor Proof Producers
+run-name: RC2 rigor proof image ${{ inputs.server_digest }} source ${{ inputs.server_sha }} candidate ${{ inputs.platform_lock_digest }}
 
 on:
   workflow_dispatch:
