@@ -29,8 +29,8 @@ public sealed class GeoservicesRendererAndLabelAccountingTests
         var uniqueInfos = string.Join(",", Enumerable.Range(0, 12).Select(i => $$"""{"value":"C{{i}}"}"""));
         var breakInfos = string.Join(",", Enumerable.Range(0, 11).Select(i => $$"""{"classMaxValue":{{(i + 1) * 10}}}"""));
         var responses = CreateServiceResponses(
-            ("Zones", $$"""{"renderer":{"type":"uniqueValue","field1":"ZONE","uniqueValueInfos":[{{uniqueInfos}}]}}"""),
-            ("Density", $$"""{"renderer":{"type":"classBreaks","field":"DENS","classBreakInfos":[{{breakInfos}}]}}"""));
+            ("Zones", $$$"""{"renderer":{"type":"uniqueValue","field1":"ZONE","uniqueValueInfos":[{{{uniqueInfos}}}]}}"""),
+            ("Density", $$$"""{"renderer":{"type":"classBreaks","field":"DENS","classBreakInfos":[{{{breakInfos}}}]}}"""));
 
         var (inventory, manifest) = await ScanAndTranslateAsync(responses);
 
