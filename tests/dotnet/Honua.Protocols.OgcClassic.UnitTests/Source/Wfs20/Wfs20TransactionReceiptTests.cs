@@ -167,7 +167,7 @@ public sealed class Wfs20TransactionReceiptTests
         Activity? capturedActivity = null;
         using var listener = new ActivityListener
         {
-            ShouldListenTo = source => source.Name == HonuaTelemetry.ActivitySource.Name,
+            ShouldListenTo = source => source.Name == HonuaTelemetry.ServiceName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = activity =>
             {
