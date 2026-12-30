@@ -36,18 +36,32 @@ internal sealed class CogArtifactLocator : ICogArtifactLocator
             return null;
         }
 
-        var artifactId = CogArtifactService.BuildObjectKey(storageLayerId, raster.Id);
-        var target = await _service
-            .ResolvePublishedAsync(artifactId, cancellationToken)
+        var (artifactId, target) = await ResolvePublishedWithLegacyFallbackAsync(source, (storageLayerId, raster.Id), cancellationToken)
             .ConfigureAwait(false);
-        if (target is null)
+        return target is null
+            ? null
+            : new CogArtifactReference(
+                CogArtifactService.ProxyRoutePrefix + artifactId,
+                CogArtifactService.ContentType,
+                target.File.SizeBytes > 0 ? target.File.SizeBytes : null);
+    }
+
+    private async Task<(string ArtifactId, CogArtifactReadTarget? Target)> ResolvePublishedWithLegacyFallbackAsync(
+        CogArtifactSource source, (int LayerId, long RasterId) targetKey, CancellationToken cancellationToken)
+    {
+        var artifactId = _service.BuildObjectKey(source, targetKey.RasterId);
+        var target = await _service.ResolvePublishedAsync(artifactId, cancellationToken).ConfigureAwait(false);
+        if (target is not null)
         {
-            return null;
+            return (artifactId, target);
         }
 
-        return new CogArtifactReference(
-            CogArtifactService.ProxyRoutePrefix + artifactId,
-            CogArtifactService.ContentType,
-            target.File.SizeBytes > 0 ? target.File.SizeBytes : null);
+        var legacyArtifactId = CogArtifactService.BuildObjectKey(targetKey.LayerId, targetKey.RasterId);
+        if (string.Equals(legacyArtifactId, artifactId, StringComparison.Ordinal))
+        {
+            return (artifactId, null);
+        }
+
+        return (legacyArtifactId, await _service.ResolvePublishedAsync(legacyArtifactId, cancellationToken).ConfigureAwait(false));
     }
 }

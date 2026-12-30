@@ -552,6 +552,8 @@
       "toolName": "honua_admin_layer_display_set",
       "title": "Set layer display",
       "inputFields": [
+        "clearMaxScale",
+        "clearMinScale",
         "defaultVisibility",
         "displayField",
         "hasM",
@@ -559,7 +561,8 @@
         "maxScale",
         "minScale",
         "queryable",
-        "storageLayerId"
+        "storageLayerId",
+        "timeInfo"
       ],
       "outputFields": [
         "approvalLane",
@@ -1036,6 +1039,7 @@
         "serviceLayerIndex",
         "serviceName",
         "sourceUrl",
+        "sqlQuery",
         "srid",
         "storageMode",
         "subtypes",
@@ -1501,6 +1505,7 @@
         "accessConstraints",
         "attribution",
         "contactPoint",
+        "customFields",
         "description",
         "etag",
         "fees",
@@ -1594,6 +1599,7 @@
         "accessConstraints",
         "attribution",
         "contactPoint",
+        "customFields",
         "description",
         "etag",
         "fees",
