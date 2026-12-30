@@ -15,10 +15,12 @@ internal sealed record WktNode(string Keyword, IReadOnlyList<object> Arguments)
     public IEnumerable<WktNode> Children(string keyword) =>
         Arguments.OfType<WktNode>().Where(node => node.Keyword.Equals(keyword, StringComparison.OrdinalIgnoreCase));
 
-    public string? Text(int index) => index < Arguments.Count ? Arguments[index] as string : null;
+    public string? Text(int index) => index >= 0 && index < Arguments.Count ? Arguments[index] as string : null;
 
     public double? Number(int index) =>
-        double.TryParse(Text(index), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : null;
+        double.TryParse(Text(index), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value)
+            ? value
+            : null;
 }
 
 // Bounded recursive-descent reader for WKT1 (OGC and GSR dialects). Returns null for anything it cannot read.
