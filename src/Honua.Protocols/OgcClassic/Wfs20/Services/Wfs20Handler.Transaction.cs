@@ -293,7 +293,6 @@ internal sealed partial class Wfs20Handler
         }
     }
 
-
     private async Task<TransactionPreparationResult> PrepareTransactionAsync(
         HttpContext context,
         XElement root,

@@ -59,3 +59,18 @@ internal static class Wfs20HandlerTestFactory
         return new Wfs20Handler(NullLogger<Wfs20Handler>.Instance, queryServices, new Lazy<Wfs20EditServices>(editServices), spatialServices);
     }
 }
+
+internal sealed class ThrowingCoordinateTransformService(Exception error) : ICoordinateTransformService
+{
+    public ValueTask<(double MinX, double MinY, double MaxX, double MaxY)?> TransformExtentAsync(
+        double minX, double minY, double maxX, double maxY, int fromSrid, int toSrid, CancellationToken cancellationToken = default)
+        => ValueTask.FromException<(double MinX, double MinY, double MaxX, double MaxY)?>(error);
+
+    public ValueTask<(double X, double Y)?> TransformPointAsync(
+        double x, double y, int fromSrid, int toSrid, CancellationToken cancellationToken = default)
+        => ValueTask.FromException<(double X, double Y)?>(error);
+
+    public ValueTask<bool> TransformPointsAsync(
+        double[] xs, double[] ys, int fromSrid, int toSrid, CancellationToken cancellationToken = default)
+        => ValueTask.FromException<bool>(error);
+}
