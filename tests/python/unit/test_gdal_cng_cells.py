@@ -272,6 +272,12 @@ class MultidimFacetTests(unittest.TestCase):
                 raise RuntimeError("HTTP error code : 404")
             if "5201" in path and headers not in ({"X-API-Key": "valid"}, {"Authorization": "Bearer valid"}):
                 raise RuntimeError("HTTP error code : 401")
+            if "subset%3D" in path or "subset=" in path:
+                return FakeDataset(replace(
+                    valid_spec,
+                    size=(2, 2),
+                    band=FakeBandSpec([14.0, 15.0, -9999.0, 11.0], nodata=-9999.0, dtype="Float32"),
+                ))
             if path.startswith("OGCAPI:"):
                 return FakeDataset(replace(valid_spec, band=replace(valid_spec.band, nodata=None)))
             return FakeDataset(valid_spec)
@@ -284,6 +290,40 @@ class MultidimFacetTests(unittest.TestCase):
         checks = _run_cell(StubConfig(open_fn, probe_fn), "multidim")
         for facet in ("positive", "negative", "auth", "metadata", "boundary", "crs-axis", "media-schema"):
             self.assertEqual(checks[facet]["outcome"], "pass", f"{facet}: {checks[facet]}")
+
+    def test_multidim_boundary_requires_subset_request_and_rejects_unsubsetted_grid(self):
+        expected_north_up = [
+            22.0, 23.0, 24.0, 25.0,
+            18.0, 19.0, 20.0, 21.0,
+            14.0, 15.0, 16.0, 17.0,
+            -9999.0, 11.0, 12.0, 13.0,
+        ]
+        valid_spec = FakeDatasetSpec(
+            size=(4, 4),
+            band=FakeBandSpec(expected_north_up, nodata=-9999.0, dtype="Float32"),
+            metadata={"TITLE": "Roster Zarr"},
+            srs_code="4326",
+            geotransform=(-122.50, 0.05, 0.0, 37.85, 0.0, -0.05),
+        )
+        opened_paths: list[str] = []
+
+        def open_fn(path, *_a, headers=None, **_kw):
+            opened_paths.append(path)
+            if "999999" in path:
+                raise RuntimeError("HTTP error code : 404")
+            if "5201" in path and headers not in ({"X-API-Key": "valid"}, {"Authorization": "Bearer valid"}):
+                raise RuntimeError("HTTP error code : 401")
+            return FakeDataset(valid_spec)
+
+        def probe_fn(_target, _headers=None):
+            return 200, {"content-type": "image/tiff"}, b"II*\x00" + b"0" * 16
+
+        checks = _run_cell(StubConfig(open_fn, probe_fn), "multidim")
+        self.assertTrue(
+            any("subset%3D" in path or "subset=" in path for path in opened_paths),
+            f"expected an edge subset request, got paths={opened_paths}",
+        )
+        self.assertEqual(checks["boundary"]["outcome"], "fail", checks["boundary"])
 
 
 if __name__ == "__main__":

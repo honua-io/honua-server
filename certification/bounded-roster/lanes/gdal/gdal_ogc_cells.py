@@ -439,6 +439,37 @@ def features_service() -> None:
 # WFS 2.0
 # ---------------------------------------------------------------------------
 
+_OWS_CLIENT_EXCEPTION_MARKERS = (
+    "exceptionreport",
+    "exceptioncode",
+    "invalidparametervalue",
+    "nosuchcoverage",
+    "nosuchtype",
+    "notfound",
+    "coveragenotdefined",
+)
+_NETWORK_ERROR_MARKERS = ("timed out", "timeout", "could not resolve", "connection refused")
+
+
+def _is_ows_client_refusal(message: str | None, allowed_statuses: tuple[int, ...]) -> bool:
+    if not message:
+        return False
+    status = gdalkit.http_status_in(message)
+    if status is not None:
+        return status in allowed_statuses
+    lowered = message.lower()
+    return any(marker in lowered for marker in _OWS_CLIENT_EXCEPTION_MARKERS)
+
+
+def _wcs_auth_admitted(outcome: object) -> bool:
+    if outcome == "opened":
+        return True
+    if isinstance(outcome, int):
+        return 200 <= outcome < 400
+    lowered = str(outcome).lower()
+    return not any(marker in lowered for marker in _NETWORK_ERROR_MARKERS)
+
+
 def _wfs_layer(dataset):
     for index in range(dataset.GetLayerCount()):
         layer = dataset.GetLayer(index)
@@ -469,6 +500,8 @@ def _wfs_checks(cell: Cell) -> None:
             except RuntimeError as error:
                 outcome = str(error)
             del dataset
+        expect(_is_ows_client_refusal(message, tuple(range(400, 500))),
+               f"typed open did not return an OWS/4xx refusal: {message!r}")
         expect(outcome == "absent" or "exception" in outcome.lower(), outcome)
         c.detail = f"typed open -> {message!r}; layer lookup -> {outcome}"
     with cell.check("auth", "the protected feature type is advertised only to authenticated principals") as c:
@@ -569,7 +602,8 @@ def _wcs_checks(cell: Cell) -> None:
         c.detail = f"{size} min/max {minmax}; requests {sorted(set(record.fetched))}"
     with cell.check("negative", "an unknown coverage fails to open with the server's exception") as c:
         message = gdalkit.open_failure("WCS:" + WCS_PUBLIC + "?version=2.0.1&coverage=coverage_999999", flags=gdal.OF_RASTER)
-        expect(message is not None, "an unknown coverage opened")
+        expect(_is_ows_client_refusal(message, (400, 404)),
+               f"expected 400/404 or OWS exception, got: {message!r}")
         c.detail = f"GDAL: {message[:300]}"
     with cell.check("auth", "protected coverage service challenges without a valid credential") as c:
         outcomes = {}
@@ -578,7 +612,7 @@ def _wcs_checks(cell: Cell) -> None:
             message = gdalkit.open_failure("WCS:" + WCS_PROTECTED + "?version=2.0.1", headers, flags=gdal.OF_RASTER)
             outcomes[label] = "opened" if message is None else (gdalkit.http_status_in(message) or message[:120])
         expect(all(outcomes[label] == 401 for label in ("anonymous", "wrong-api-key", "expired-bearer")), outcomes)
-        expect(all(outcomes[label] != 401 for label in ("api-key", "oidc-bearer")), outcomes)
+        expect(all(_wcs_auth_admitted(outcomes[label]) for label in ("api-key", "oidc-bearer")), outcomes)
         c.detail = (f"{outcomes} (authenticated principals pass the access policy; the protected mirror "
                     "offers no coverage for GDAL to open)")
     with cell.check("crs-axis", "EPSG:4326 georeferencing and lon/lat SUBSET axes") as c:
