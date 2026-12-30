@@ -94,7 +94,9 @@ keys, because none of them carry a capability key of their own today:
 Every pair in `tests/baselines/client-compat/expected-pairs.json` that is not
 `nightly_only` needs an `interop` row. The projection generator and
 `generate-capability-matrix.py --validate-release` both fail when one is missing,
-because a pair without a row would never be checked before a release.
+because a pair without a row would never be checked before a release. Release
+validation then needs fresh, proven evidence for every one of these pairs, also
+when the capability is still in preview.
 
 **Hard Esri lock-ins are never silently absent.** The `geoservicesAssess` crosswalk
 intentionally omits the registry's `no-go` (`hard_lock_in`) tier keys

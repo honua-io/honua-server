@@ -137,7 +137,7 @@ def load_required_interop_pairs(path: Path = EXPECTED_PAIRS_PATH) -> frozenset[t
     doc = load_json(path)
     return frozenset(
         (row["client_lane"], row["protocol"])
-        for row in doc.get("expected_pairs", [])
+        for row in doc["expected_pairs"]
         if not row.get("nightly_only")
     )
 

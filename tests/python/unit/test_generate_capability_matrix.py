@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -171,12 +172,7 @@ class SharedProjectionAndReleaseValidationTests(unittest.TestCase):
                 self.assertTrue(any("required interop cell" in err for err in errors), errors)
 
     def test_required_pair_that_reaches_no_capability_fails_release_validation(self):
-        pairs = [
-            (row["client_lane"], row["protocol"])
-            for row in MODULE.load_json(MODULE.EXPECTED_PAIRS_PATH)["expected_pairs"]
-            if not row.get("nightly_only")
-        ]
-        for lane, protocol in pairs:
+        for lane, protocol in sorted(PROJECTION.load_required_interop_pairs()):
             with self.subTest(pair=f"{lane}/{protocol}"):
                 incomplete = copy.deepcopy(self.matrix)
                 for capability in incomplete["capabilities"]:
@@ -189,9 +185,17 @@ class SharedProjectionAndReleaseValidationTests(unittest.TestCase):
     def test_failing_required_client_lane_fails_release_validation(self):
         sources = MODULE.load_live_sources()
         cells, anchor = sources.interop_evidence
-        failing = {**cells, ("r-sf", "ogc-features"): {**cells[("r-sf", "ogc-features")], "state": "failing"}}
-        errors = MODULE.validate_release_evidence(MODULE.build_matrix(sources._replace(interop_evidence=(failing, anchor))))
-        self.assertTrue(any("r-sf/ogc-features" in error for error in errors), errors)
+        for lane, protocol in sorted(PROJECTION.load_required_interop_pairs()):
+            with self.subTest(pair=f"{lane}/{protocol}"):
+                failing = {**cells, (lane, protocol): {**cells[(lane, protocol)], "state": "failing"}}
+                matrix = MODULE.build_matrix(sources._replace(interop_evidence=(failing, anchor)))
+                errors = MODULE.validate_release_evidence(matrix)
+                self.assertTrue(any(f"required interop cell {lane}/{protocol}" in error for error in errors), errors)
+
+    def test_empty_list_of_required_pairs_fails_release_validation(self):
+        with mock.patch.object(MODULE, "load_json", return_value={"expected_pairs": []}):
+            errors = MODULE.validate_release_evidence(self.matrix)
+        self.assertTrue(any("names no required interop pair" in error for error in errors), errors)
 
     def test_projection_refuses_a_required_pair_without_a_crosswalk_row(self):
         keys = MODULE.load_json(PROJECTION.KEYS_PATH)
