@@ -17,7 +17,7 @@ corresponding event occurs. Use it with the [Operate scenario](scenario.md).
 | `generatedAt` | Response/evaluation time | Never use as observation freshness. |
 | `sourceId` | Closed source identity | Must match every finding `requiredSourceIds` entry. |
 | `backendKind`, `backendId` | Implementation actually queried | Blank ids and `unverified` are non-actionable. |
-| `observedAt` | Time represented by the data | Required, valid UTC; the server applies its documented one-minute future-clock tolerance. |
+| `observedAt` | Time represented by the data (for event and deploy-operation queries, the store read time; item timestamps are in `coverage.returnedFrom`/`returnedTo`) | Required, valid UTC; the server applies its documented one-minute future-clock tolerance. |
 | `lastSuccessfulAt` | Last confirmed successful collection | Required and no older than the server validity policy. |
 | `completeness` | `complete`, `partial`, `unavailable`, or `notConfigured` | Only `complete` is actionable. |
 | `reasonCodes` | Closed failure/coverage vocabulary | Diagnose from these; do not parse prose. |
