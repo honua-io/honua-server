@@ -448,4 +448,32 @@ public sealed class FeatureAttributeValidatorTests
         timeSpan.IsValid.Should().BeTrue(timeSpan.ErrorMessage);
         timeSpan.Value!["value"].Should().Be("12:30:00");
     }
+
+    [UnitTest]
+    public void Validate_TimeCodedValueDomain_MatchesCanonicalAndNonCanonicalSpellings()
+    {
+        var domain = new MetadataV2FieldDomain
+        {
+            Name = "shift_times",
+            Type = "codedValue",
+            CodedValues = [new MetadataV2CodedValue { Name = "NoonHalf", Code = JsonDocument.Parse("\"12:30\"").RootElement.Clone() }]
+        };
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "value", Type = MetadataV2FieldType.Time, Editable = true, Nullable = true, Domain = domain }
+            ]
+        };
+
+        var shortInput = FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["value"] = "12:30" });
+        var canonicalInput = FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["value"] = "12:30:00" });
+        var invalidInput = FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["value"] = "12:31" });
+
+        shortInput.IsValid.Should().BeTrue(shortInput.ErrorMessage);
+        shortInput.Value!["value"].Should().Be("12:30:00");
+        canonicalInput.IsValid.Should().BeTrue(canonicalInput.ErrorMessage);
+        canonicalInput.Value!["value"].Should().Be("12:30:00");
+        invalidInput.IsValid.Should().BeFalse();
+    }
 }

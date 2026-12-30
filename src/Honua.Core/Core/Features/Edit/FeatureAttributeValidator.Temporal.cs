@@ -3,14 +3,13 @@
 
 using System.Globalization;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.Edit;
 
 public static partial class FeatureAttributeValidator
 {
     private const string CanonicalDateFormat = "yyyy'-'MM'-'dd";
-    private const string CanonicalWholeSecondTimeFormat = "HH':'mm':'ss";
-    private const string CanonicalFractionalTimeFormat = "HH':'mm':'ss'.'FFFFFFF";
     private const string CanonicalWholeSecondUtcFormat = "yyyy'-'MM'-'dd'T'HH':'mm':'ss'Z'";
     private const string CanonicalFractionalUtcFormat = "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'FFFFFFF'Z'";
 
@@ -24,11 +23,6 @@ public static partial class FeatureAttributeValidator
 
     public static string FormatCanonicalDate(DateOnly value)
         => value.ToString(CanonicalDateFormat, CultureInfo.InvariantCulture);
-
-    public static string FormatCanonicalTime(TimeOnly value)
-        => value.Ticks % TimeSpan.TicksPerSecond == 0
-            ? value.ToString(CanonicalWholeSecondTimeFormat, CultureInfo.InvariantCulture)
-            : value.ToString(CanonicalFractionalTimeFormat, CultureInfo.InvariantCulture);
 
     internal static string? TryCanonicalizeTemporalValue(
         MetadataV2FieldType fieldType,
@@ -173,19 +167,19 @@ public static partial class FeatureAttributeValidator
         switch (value)
         {
             case TimeOnly timeOnly:
-                return FormatCanonicalTime(timeOnly);
+                return ExactAttributeValues.FormatTime(timeOnly);
             case TimeSpan timeSpan when timeSpan >= TimeSpan.Zero && timeSpan < TimeSpan.FromDays(1):
-                return FormatCanonicalTime(TimeOnly.FromTimeSpan(timeSpan));
+                return ExactAttributeValues.FormatTime(TimeOnly.FromTimeSpan(timeSpan));
             case string stringValue:
                 if (TimeOnly.TryParse(stringValue, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedTime))
                 {
-                    return FormatCanonicalTime(parsedTime);
+                    return ExactAttributeValues.FormatTime(parsedTime);
                 }
                 if (TimeSpan.TryParse(stringValue, CultureInfo.InvariantCulture, out var parsedSpan) &&
                     parsedSpan >= TimeSpan.Zero &&
                     parsedSpan < TimeSpan.FromDays(1))
                 {
-                    return FormatCanonicalTime(TimeOnly.FromTimeSpan(parsedSpan));
+                    return ExactAttributeValues.FormatTime(TimeOnly.FromTimeSpan(parsedSpan));
                 }
                 return null;
             default:
