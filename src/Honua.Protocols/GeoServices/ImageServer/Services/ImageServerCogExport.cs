@@ -101,7 +101,7 @@ internal static class ImageServerCogExport
             : new ImageServerCogExportResult(image, null);
     }
 
-    private static IResult? DescribeReadFailure(HttpContext context, CogTileReadBatch batch)
+    internal static IResult? DescribeReadFailure(HttpContext context, CogTileReadBatch batch)
     {
         if (batch.Refusal is { } refused)
         {

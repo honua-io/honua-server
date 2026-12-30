@@ -114,7 +114,6 @@ internal static partial class ImageServerSoapEndpoints
         scope.WithTag(HonuaTelemetry.Tags.ServiceId, serviceId)
             .WithTag(HonuaTelemetry.Tags.Operation, operationName);
 
-        var requirePrimaryRaster = operationName is "GetServiceInfo" or "GetView" or "ExportImage" or "GetImage";
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         try
         {
@@ -123,7 +122,7 @@ internal static partial class ImageServerSoapEndpoints
                 context,
                 authorizationOperation.Value,
                 cancellationToken,
-                requirePrimaryRaster).ConfigureAwait(false);
+                requirePrimaryRaster: false).ConfigureAwait(false);
             if (resolution.ErrorResult is not null)
             {
                 var statusCode = (resolution.ErrorResult as IStatusCodeHttpResult)?.StatusCode

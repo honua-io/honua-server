@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Geometries;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Core.Features.FileImport.Services;
@@ -109,7 +110,7 @@ internal sealed partial class StreamingGeoJsonReader
             || geometry.OgcGeometryType is not (NetTopologySuite.Geometries.OgcGeometryType.Polygon
                 or NetTopologySuite.Geometries.OgcGeometryType.MultiPolygon
                 or NetTopologySuite.Geometries.OgcGeometryType.GeometryCollection)
-            || geometry.IsValid)
+            || AsStored(geometry).IsValid)
         {
             return null;
         }
@@ -122,4 +123,12 @@ internal sealed partial class StreamingGeoJsonReader
             "geometry",
             ImportValidationSeverity.Warning);
     }
+
+    // The factory labels every geometry as WGS 84, also in a file that declares a projected system.
+    private static NtsGeometry AsStored(NtsGeometry geometry)
+        => geometry.EnvelopeInternal is { MinX: >= -180, MaxX: <= 180 }
+            ? AntimeridianCutter.UnwrapStoredGeometry(geometry, geometry.SRID) is { IsValid: false } invalid
+                ? invalid
+                : AntimeridianCutter.TryCutStoredGeometry(geometry, geometry.SRID)
+            : geometry;
 }

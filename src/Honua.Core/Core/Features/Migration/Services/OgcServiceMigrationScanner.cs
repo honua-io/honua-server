@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -1168,7 +1169,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                             Kind = "ogc-endpoint",
                             Name = $"WMTS {resourceType} template {layerId}",
                             DependencyType = $"resource-url:{resourceType}",
-                            Address = ToSafeExternalAddress(template),
+                            Address = ToSafeResourceUrlTemplate(template),
                             Metadata = BuildOptionalMetadata(
                                 ("service", "WMTS"),
                                 ("operation", "ResourceURL"),
@@ -1409,6 +1410,17 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
 
         return builder.Uri.AbsoluteUri;
     }
+
+    private static string? ToSafeResourceUrlTemplate(string? template)
+    {
+        var safeAddress = ToSafeExternalAddress(template);
+        return safeAddress == null
+            ? null
+            : EncodedTemplatePlaceholderRegex().Replace(safeAddress, "{$1}");
+    }
+
+    [GeneratedRegex(@"%7[Bb]([A-Za-z0-9_.:-]+)%7[Dd]", RegexOptions.CultureInvariant)]
+    private static partial Regex EncodedTemplatePlaceholderRegex();
 
     private static string? AttributeValue(XElement element, string localName)
         => element.Attributes()
