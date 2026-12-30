@@ -79,11 +79,33 @@ public sealed class ImageServerProjectAndSensorRegressionTests
         ImageServerSensorModel.TryReadRpc(metadata).Should().BeNull();
     }
 
-    [UnitTest]
-    public void TryReadRpc_NonFiniteCoefficients_ReturnsNull()
+    [UnitTheory]
+    [InlineData(
+        """["NaN",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+        """[0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""")]
+    [InlineData(
+        """["Infinity",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+        """[0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""")]
+    [InlineData(
+        """[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+        "\"Infinity 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\"",
+        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""")]
+    [InlineData(
+        """[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+        """[0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+        "\"-Infinity 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\"")]
+    public void TryReadRpc_NonFiniteCoefficients_ReturnsNull(
+        string sampNum,
+        string sampDen,
+        string lineNum,
+        string lineDen)
     {
-        var coeffsArray = """["NaN",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""";
-        var coeffsString = "Infinity 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0";
         var metadata = new RasterSensorMetadata
         {
             RasterDataId = 1,
@@ -91,15 +113,17 @@ public sealed class ImageServerProjectAndSensorRegressionTests
             {
                 "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
                 "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
-                "sampNumCoeff": {{coeffsArray}},
-                "lineNumCoeff": "{{coeffsString}}"
+                "sampNumCoeff": {{sampNum}},
+                "sampDenCoeff": {{sampDen}},
+                "lineNumCoeff": {{lineNum}},
+                "lineDenCoeff": {{lineDen}}
             }
             """,
         };
 
         var (rpc, error) = ImageServerSensorModel.ParseRpc(metadata);
         rpc.Should().BeNull();
-        error.Should().NotBeNullOrWhiteSpace();
+        error.Should().Contain("malformed");
     }
 
     [UnitTheory]

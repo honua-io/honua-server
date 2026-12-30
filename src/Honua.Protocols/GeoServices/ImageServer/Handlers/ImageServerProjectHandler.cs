@@ -213,7 +213,8 @@ internal sealed class ImageServerProjectHandler
                 "Image-coordinate-system projection requires a configured raster store.");
         }
 
-        var (rpc, rpcError) = await ResolveRpcModelAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var sensor = await ResolveSensorMetadataAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var (rpc, rpcError) = ImageServerSensorModel.ParseRpc(sensor);
         if (rpc is not { } rpcModel)
         {
             var error = rpcError is not null
@@ -333,17 +334,16 @@ internal sealed class ImageServerProjectHandler
         return Results.Json(response, ImageServerJsonContext.Default.ImageServerProjectResponse);
     }
 
-    private async Task<(RpcModel? Model, string? Error)> ResolveRpcModelAsync(int layerId, CancellationToken cancellationToken)
+    private async Task<RasterSensorMetadata?> ResolveSensorMetadataAsync(int layerId, CancellationToken cancellationToken)
     {
         var primary = await _rasterStore!.GetPrimaryRasterInfoAsync(layerId, cancellationToken).ConfigureAwait(false);
         if (primary is not { } raster || raster.Id <= 0)
         {
-            return (null, null);
+            return null;
         }
 
         var metadata = await _rasterStore.GetSensorMetadataAsync([raster.Id], cancellationToken).ConfigureAwait(false);
-        var sensor = metadata.TryGetValue(raster.Id, out var meta) ? meta : raster.SensorMetadata;
-        return ImageServerSensorModel.ParseRpc(sensor);
+        return metadata.TryGetValue(raster.Id, out var meta) ? meta : raster.SensorMetadata;
     }
 
     private static bool TryGetGeometryDouble(JsonElement root, string propertyName, out double value)

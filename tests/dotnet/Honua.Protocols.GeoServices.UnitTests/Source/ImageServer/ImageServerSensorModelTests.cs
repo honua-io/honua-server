@@ -474,6 +474,20 @@ public class ImageServerSensorModelTests
             10d,
             0d
         },
+        {
+            """
+            {
+                "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
+                "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
+                "sampNumCoeff": [0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "sampDenCoeff": [1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0],
+                "lineNumCoeff": [0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+            }
+            """,
+            0.55d,
+            0d
+        },
     };
 
     [UnitTheory]
