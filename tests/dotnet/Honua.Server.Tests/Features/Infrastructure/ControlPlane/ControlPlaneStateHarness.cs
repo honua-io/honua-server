@@ -49,6 +49,7 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
         "Honua.Server.Migrations.201_CreateEmbedKeyUsage.sql",
         "Honua.Server.Migrations.212_CreateConfigurationDocumentRevisions.sql",
         "Honua.Server.Migrations.267_PreserveConfigurationDocumentRevisions.sql",
+        "Honua.Server.Migrations.306_KeepConfigurationDocumentRevisionWithoutPayloadChange.sql",
         "Honua.Server.Migrations.221_CreateProposalEvidenceConsumptions.sql",
         "Honua.Server.Migrations.230_CreateAuthenticationFailureWindows.sql",
         "Honua.Server.Migrations.245_CreateEmbedAnalyticsEvents.sql",

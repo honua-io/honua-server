@@ -441,6 +441,42 @@ public sealed class McpErrorMappingTests
     }
 
     [UnitTest]
+    public void WithCorrelationId_PopulatesMissingAndPreservesExistingCorrelationId()
+    {
+        var missing = McpErrorMapper.WithCorrelationId(McpErrorMapper.MethodNotFound("nope"), "corr-123");
+        missing.Data!.CorrelationId.Should().Be("corr-123");
+
+        var nullData = McpErrorMapper.WithCorrelationId(new McpJsonRpcError { Code = JsonRpcInvalidRequest, Message = "bad" }, "corr-456");
+        nullData.Data!.CorrelationId.Should().Be("corr-456");
+
+        var existing = McpErrorMapper.WithCorrelationId(McpErrorMapper.SessionCapacityReached(5, "corr-existing"), "corr-new");
+        existing.Data!.CorrelationId.Should().Be("corr-existing");
+    }
+
+    [UnitTest]
+    public async Task DispatchAsync_NonInternalError_CarriesRequestCorrelationId()
+    {
+        var surface = new McpDataAccessSurface([], [], Microsoft.Extensions.Logging.Abstractions.NullLogger<McpDataAccessSurface>.Instance);
+        var context = new DefaultHttpContext();
+        context.Response.Headers["X-Correlation-ID"] = "corr-mcp-789";
+
+        using var idDoc = JsonDocument.Parse("1");
+        var response = await surface.DispatchAsync(
+            context,
+            new McpJsonRpcRequest
+            {
+                JsonRpc = "2.0",
+                Id = idDoc.RootElement.Clone(),
+                Method = "unknown/method"
+            },
+            CancellationToken.None);
+
+        response.Should().NotBeNull();
+        response!.Error.Should().NotBeNull();
+        response.Error!.Data!.CorrelationId.Should().Be("corr-mcp-789");
+    }
+
+    [UnitTest]
     public void SqlDivisionByZero_MapsToInvalidArgumentWithSameMessageAsHttp()
     {
         var dbException = new FakeSqlStateException("division by zero", "22012");

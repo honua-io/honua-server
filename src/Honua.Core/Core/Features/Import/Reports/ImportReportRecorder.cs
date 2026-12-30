@@ -63,6 +63,14 @@ public sealed partial class ImportReportRecorder(IImportReportStore store, strin
         _rejectedRowsTruncated = true;
     }
 
+    // Counts a stored-row transformation (such as splitting at the antimeridian) in the report's
+    // category summary without marking the row rejected or repaired.
+    public void RecordInformationalCategory(string category)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(category);
+        _categories[category] = _categories.GetValueOrDefault(category) + 1;
+    }
+
     public void RecordRowsRead(int count) => _rowsRead = count;
 
     // Rows committed straight to the live table; they stay there even if a later batch fails.
