@@ -258,6 +258,10 @@ internal sealed partial class WorkflowPackageService(
         var schedule = request.Target == WorkflowPublicationTarget.Schedule
             ? request.Schedule ?? packageVersion.Graph.Schedule
             : null;
+        if (schedule is not null)
+        {
+            schedule = schedule with { TimeZone = Normalize(schedule.TimeZone) };
+        }
         if (request.Target == WorkflowPublicationTarget.Schedule && schedule is null)
         {
             var result = WorkflowPackageValidationResult.Failed(
@@ -1013,7 +1017,7 @@ internal sealed partial class WorkflowPackageService(
             {
                 Kind = WorkflowTriggerKind.Cron,
                 CronExpression = schedule.CronExpression,
-                TimeZone = schedule.TimeZone,
+                TimeZone = Normalize(schedule.TimeZone),
                 Enabled = triggerEnabled
             },
             CreatedAt = now,
@@ -1064,7 +1068,7 @@ internal sealed partial class WorkflowPackageService(
         {
             Code = "INVALID_WORKFLOW_DEFINITION",
             Message = message,
-            FieldPath = "schedule"
+            FieldPath = null
         };
     }
 

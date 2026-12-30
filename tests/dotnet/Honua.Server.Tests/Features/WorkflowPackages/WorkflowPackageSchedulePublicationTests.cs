@@ -109,6 +109,34 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
     }
 
     [UnitTest]
+    public async Task Publish_BlankTimeZone_NormalizesToNullAndKeepsScheduleRunnable()
+    {
+        var harness = CreateHarness();
+        var version = await PublishableVersionAsync(harness);
+
+        foreach (var blankTimeZone in new[] { "", "   " })
+        {
+            var pubId = $"pub-blank-tz-{Guid.NewGuid():N}"[..16];
+            var request = new PublishWorkflowPackageRequest
+            {
+                PublicationId = pubId,
+                Target = WorkflowPublicationTarget.Schedule,
+                Enabled = true,
+                Schedule = new WorkflowSchedule { CronExpression = "0 6 * * *", TimeZone = blankTimeZone, Enabled = true }
+            };
+
+            var publication = await harness.Service.PublishVersionAsync(
+                version.PackageId, version.Version, request, Author(), CancellationToken.None);
+
+            Assert.Equal(WorkflowPublicationStatus.Active, publication.Status);
+            Assert.Null(publication.Schedule?.TimeZone);
+            var definition = await harness.Definitions.GetAsync(publication.WorkflowDefinitionId!);
+            Assert.NotNull(definition);
+            Assert.Null(definition!.Trigger!.TimeZone);
+        }
+    }
+
+    [UnitTest]
     public async Task TwoSchedulePublications_KeepIndependentDefinitions()
     {
         var harness = CreateHarness();
