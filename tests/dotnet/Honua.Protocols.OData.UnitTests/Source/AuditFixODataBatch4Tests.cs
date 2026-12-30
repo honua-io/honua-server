@@ -344,7 +344,7 @@ public sealed class AuditFixODataBatch4Tests
                 new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>())),
             NullLogger<ODataBatchOperationHandler>.Instance);
 
-    private sealed class RecordingFeatureWriter : IFeatureWriter
+    internal sealed class RecordingFeatureWriter : IFeatureWriter
     {
         public FeatureEditBatch? CapturedBatch { get; private set; }
 

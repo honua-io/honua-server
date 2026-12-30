@@ -6,7 +6,6 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -29,7 +28,7 @@ public sealed class ODataAtomicBatchHardeningTests
     {
         var existing = CreateTicketFeature("open", "a");
         var reader = CreateReader(existing);
-        var writer = new RecordingFeatureWriter();
+        var writer = new AuditFixODataBatch4Tests.RecordingFeatureWriter();
         var (graphProvider, _) = await CreateRuleGraphProviderAsync();
 
         const string batchJson = """
@@ -67,7 +66,7 @@ public sealed class ODataAtomicBatchHardeningTests
     {
         var existing = CreateTicketFeature("open", "a");
         var reader = CreateReader(existing);
-        var writer = new RecordingFeatureWriter();
+        var writer = new AuditFixODataBatch4Tests.RecordingFeatureWriter();
         var (graphProvider, resource) = await CreateRuleGraphProviderAsync();
 
         var expectedAfterFirstPatch = CreateTicketFeature("closed", "a");
@@ -183,32 +182,5 @@ public sealed class ODataAtomicBatchHardeningTests
         ctx.Response.Body.Position = 0;
         using var doc = await JsonDocument.ParseAsync(ctx.Response.Body);
         return doc.RootElement.GetProperty("responses").EnumerateArray().Select(static element => element.Clone()).ToArray();
-    }
-
-    private sealed class RecordingFeatureWriter : IFeatureWriter
-    {
-        public FeatureEditBatch? CapturedBatch { get; private set; }
-
-        public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<Feature> UpdateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<bool> DeleteAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default)
-        {
-            CapturedBatch = editBatch;
-            return Task.FromResult(FeatureEditResult.Success(
-                createdCount: 0,
-                updatedCount: editBatch.Updates.Length,
-                deletedCount: editBatch.Deletes.Length,
-                createdIds: ImmutableArray<long>.Empty,
-                createResults: ImmutableArray<EditOperationResult>.Empty,
-                updateResults: editBatch.Updates.Select(u => EditOperationResult.Success(u.Id)).ToImmutableArray(),
-                deleteResults: editBatch.Deletes.Select(id => EditOperationResult.Success(id)).ToImmutableArray()));
-        }
     }
 }
