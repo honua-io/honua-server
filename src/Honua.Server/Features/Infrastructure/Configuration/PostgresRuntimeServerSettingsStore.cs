@@ -97,8 +97,9 @@ internal sealed partial class PostgresRuntimeServerSettingsStore(
         catch (Exception exception) when (exception is CryptographicException or JsonException)
         {
             SettingsResetOnUpdate(_logger, exception);
-            await documents.DeleteKeyAsync([Collection.Kind], DocumentKey, cancellationToken).ConfigureAwait(false);
-            return (await _store.MutateAsync(DocumentKey, _ => change(RuntimeServerSettings.Unreadable), cancellationToken).ConfigureAwait(false))!;
+            var replacement = change(RuntimeServerSettings.Unreadable);
+            await _store.ReplaceAsync(DocumentKey, replacement, cancellationToken).ConfigureAwait(false);
+            return replacement;
         }
     }
 

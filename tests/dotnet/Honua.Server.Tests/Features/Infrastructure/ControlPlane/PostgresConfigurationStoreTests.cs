@@ -408,6 +408,32 @@ public sealed class PostgresConfigurationStoreTests(DatabaseFixtureAdapter datab
         saved.PublicCatalogEnabled.Should().BeFalse("a save that leaves the catalog out must not open it");
         reread!.IsUnreadable.Should().BeFalse();
         reread.DefaultMaxRecordCount.Should().Be(300);
+        await using var deletions = harness.DataSource.CreateCommand(
+            $"SELECT count(*) FROM {harness.Table("configuration_document_revisions")} WHERE change = 'deleted'");
+        (await deletions.ExecuteScalarAsync()).Should().Be(0L, "the save is one write");
+    }
+
+    [IntegrationTest]
+    public async Task RuntimeServerSettings_InterruptedSaveOverAnUnreadableDocument_KeepsTheDocument()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var documents = harness.CreateConfigurationDocuments();
+        using var refresh = new ConfigurationRuntimeRefresh(documents, new OidcRuntimeProviderRegistry());
+        await new PostgresRuntimeServerSettingsStore(documents, refresh)
+            .UpdateAsync(_ => new RuntimeServerSettings { DefaultMaxRecordCount = 10 });
+        await using var damage = harness.DataSource.CreateCommand(
+            $"UPDATE {harness.Table("configuration_documents")} SET payload = '\\x00'");
+        await damage.ExecuteNonQueryAsync();
+        using var request = new CancellationTokenSource();
+
+        var save = () => new PostgresRuntimeServerSettingsStore(documents, refresh).UpdateAsync(previous =>
+        {
+            request.Cancel();
+            return previous! with { DefaultMaxRecordCount = 300, IsUnreadable = false };
+        }, request.Token);
+
+        await save.Should().ThrowAsync<OperationCanceledException>();
+        (await new PostgresRuntimeServerSettingsStore(documents, refresh).GetAsync()).Should().BeSameAs(RuntimeServerSettings.Unreadable);
     }
 
     [IntegrationTest]
