@@ -146,33 +146,30 @@ internal static partial class MapServerEndpoints
             // feature database just to number a key. An enabled cache reuses a short-lived
             // observation: a hot hit does not wait on Postgres, and a database outage still
             // serves the last generation's tiles.
-            var (tenantId, activeSchema) = ResolveTileScope(context);
-            var tileScopeKey = FormatTileScopePartitionKey(tenantId, activeSchema);
-            var generation = await ResolveTileCacheGenerationAsync(
-                storage,
-                storageOptions,
-                context.RequestServices.GetService<IChangeTracker>(),
-                TimeProvider.System,
-                cancellationToken,
-                tileScopeKey).ConfigureAwait(false);
-            var tileCacheKey = BuildMapServerTileCacheKey(
-                generation,
-                storageOptions,
-                snapshot,
-                serviceId,
-                service,
-                renderLayers,
-                serviceSrid,
-                maxFeatures,
-                rlsFingerprint,
-                fieldMaskFingerprint,
-                z,
-                y,
-                x,
-                tenantId,
-                activeSchema);
+            var tileCacheKey = await TryBuildTileCacheKeyAsync(
+                context,
+                new MapServerTileCacheInput(snapshot, serviceId, service)
+                {
+                    RenderLayers = renderLayers,
+                    ServiceSrid = serviceSrid,
+                    MaxFeatures = maxFeatures,
+                    RlsFingerprint = rlsFingerprint,
+                    FieldMaskFingerprint = fieldMaskFingerprint,
+                    Z = z,
+                    Y = y,
+                    X = x,
+                    Storage = storage,
+                    StorageOptions = storageOptions
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (tileCacheKey is null)
+            {
+                // Policy contains a parameter without an exact text form: draw fresh and never store.
+                storage = null;
+            }
 
-            if (await GeoServicesCloudTileCache.TryReadAsync(storage, storageOptions, tileCacheKey, cancellationToken).ConfigureAwait(false) is { } cachedTile)
+            if (tileCacheKey is not null &&
+                await GeoServicesCloudTileCache.TryReadAsync(storage, storageOptions, tileCacheKey, cancellationToken).ConfigureAwait(false) is { } cachedTile)
             {
                 stopwatch.Stop();
                 MapServerLog.TileCompleted(logger, serviceId, 0, stopwatch.Elapsed.TotalMilliseconds);
@@ -200,23 +197,26 @@ internal static partial class MapServerEndpoints
             HonuaTelemetry.SetSuccess(activity, renderResult.FeatureCount);
             HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
 
-            await GeoServicesCloudTileCache.TryWriteAsync(
-                storage,
-                storageOptions,
-                tileCacheKey,
-                renderResult.ImageBytes,
-                "image/png",
-                $"{z.ToString(CultureInfo.InvariantCulture)}-{x.ToString(CultureInfo.InvariantCulture)}-{y.ToString(CultureInfo.InvariantCulture)}.png",
-                ImmutableDictionary<string, string>.Empty
-                    .Add("operation", "tile")
-                    .Add("protocol", "MapServer")
-                    .Add("serviceId", serviceId)
-                    .Add("tileMatrixSetId", "WebMercatorQuad")
-                    .Add("z", z.ToString(CultureInfo.InvariantCulture))
-                    .Add("x", x.ToString(CultureInfo.InvariantCulture))
-                    .Add("y", y.ToString(CultureInfo.InvariantCulture))
-                    .Add("metadataEtag", snapshot.Etag),
-                cancellationToken).ConfigureAwait(false);
+            if (tileCacheKey is not null)
+            {
+                await GeoServicesCloudTileCache.TryWriteAsync(
+                    storage,
+                    storageOptions,
+                    tileCacheKey,
+                    renderResult.ImageBytes,
+                    "image/png",
+                    $"{z.ToString(CultureInfo.InvariantCulture)}-{x.ToString(CultureInfo.InvariantCulture)}-{y.ToString(CultureInfo.InvariantCulture)}.png",
+                    ImmutableDictionary<string, string>.Empty
+                        .Add("operation", "tile")
+                        .Add("protocol", "MapServer")
+                        .Add("serviceId", serviceId)
+                        .Add("tileMatrixSetId", "WebMercatorQuad")
+                        .Add("z", z.ToString(CultureInfo.InvariantCulture))
+                        .Add("x", x.ToString(CultureInfo.InvariantCulture))
+                        .Add("y", y.ToString(CultureInfo.InvariantCulture))
+                        .Add("metadataEtag", snapshot.Etag),
+                    cancellationToken).ConfigureAwait(false);
+            }
 
             return Results.Bytes(renderResult.ImageBytes, "image/png");
         }
@@ -326,8 +326,62 @@ internal static partial class MapServerEndpoints
             .Where(layer => layer.Resource is null || IsTileLayerVisibleAtScale(layer.Resource, z))
             .ToArray();
 
+    private sealed record MapServerTileCacheInput(
+        MetadataV2GraphSnapshot Snapshot,
+        string ServiceId,
+        MetadataV2Service Service)
+    {
+        public required RenderLayerDescriptor[] RenderLayers { get; init; }
+        public required int ServiceSrid { get; init; }
+        public required int MaxFeatures { get; init; }
+        public required string? RlsFingerprint { get; init; }
+        public required string FieldMaskFingerprint { get; init; }
+        public required int Z { get; init; }
+        public required int Y { get; init; }
+        public required int X { get; init; }
+        public required ICloudFileStorage? Storage { get; init; }
+        public CloudStorageOptions? StorageOptions { get; init; }
+    }
+
+    private static async Task<string?> TryBuildTileCacheKeyAsync(
+        HttpContext context,
+        MapServerTileCacheInput input,
+        CancellationToken cancellationToken)
+    {
+        if (input.RlsFingerprint is null)
+        {
+            return null;
+        }
+
+        var (tenantId, activeSchema) = ResolveTileScope(context);
+        var tileScopeKey = FormatTileScopePartitionKey(tenantId, activeSchema);
+        var generation = await ResolveTileCacheGenerationAsync(
+            input.Storage,
+            input.StorageOptions,
+            context.RequestServices.GetService<IChangeTracker>(),
+            TimeProvider.System,
+            cancellationToken,
+            tileScopeKey).ConfigureAwait(false);
+        return BuildMapServerTileCacheKey(
+            generation,
+            input.StorageOptions,
+            input.Snapshot,
+            input.ServiceId,
+            input.Service,
+            input.RenderLayers,
+            input.ServiceSrid,
+            input.MaxFeatures,
+            input.RlsFingerprint,
+            input.FieldMaskFingerprint,
+            input.Z,
+            input.Y,
+            input.X,
+            tenantId,
+            activeSchema);
+    }
+
     // The tile-cache key includes the row-level-security predicate and its bound claim values, so one principal's tile is never served to a principal with different visibility.
-    internal static Task<string> BuildTileRlsFingerprintAsync(
+    internal static Task<string?> BuildTileRlsFingerprintAsync(
         IRowLevelSecurityFilterSource? rlsFilterSource,
         TileLayerDescriptor[] renderResources,
         CancellationToken cancellationToken)

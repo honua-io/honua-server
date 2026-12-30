@@ -39,7 +39,8 @@ internal static class OidcTokenValidationParametersFactory
         var audiencesByIssuer = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var authorities = new List<string>();
 
-        foreach (var provider in OidcProviderCatalog.GetProviders(options, runtimeProviders))
+        var catalog = OidcProviderCatalog.Read(options, runtimeProviders);
+        foreach (var provider in catalog.Providers)
         {
             if (!provider.IsValid)
             {
@@ -68,7 +69,8 @@ internal static class OidcTokenValidationParametersFactory
         }
 
         // An agent audience names no issuer, so it is only unambiguous when every provider shares one authority.
-        if (authorities.Count <= 1)
+        // The authority of an unreadable provider is not known, so it counts as another one.
+        if (authorities.Count + catalog.UnreadableCount <= 1)
         {
             AddAgentAudiences(options.AgentAudiences, audiences, audiencesByIssuer);
         }
