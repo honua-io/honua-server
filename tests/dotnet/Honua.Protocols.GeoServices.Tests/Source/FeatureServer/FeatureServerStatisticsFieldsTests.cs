@@ -546,9 +546,7 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
     {
         App.MutateV2Graph(static graph =>
         {
-            var basePub = graph.Publications.First(layer =>
-                layer.LayerIndex == WebAppFixture.TestLayerId
-                && layer.PublicationType == MetadataV2LayerType.EsriFeatureLayer);
+            var basePub = graph.Publications.Single(static layer => layer.Metadata.Id == "pub-feature-0");
             var baseResource = graph.Resources.First(resource => resource.Metadata.Id == basePub.ResourceId);
             var unmappedResource = baseResource with
             {
