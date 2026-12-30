@@ -274,9 +274,10 @@ public sealed class ODataSearchServiceSqlTests
     {
         var graph = CreateSeventeenFieldGraph();
         var provider = Substitute.For<IFeatureDataProvider>();
+        var externalReader = CreateSeventeenFieldReader(captured);
         provider.ProviderName.Returns(DataProviderNames.Postgis);
         provider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
-        provider.Reader.Returns(CreateSeventeenFieldReader(captured));
+        provider.Reader.Returns(externalReader);
         var router = new Honua.Core.Features.FeatureStore.Services.FeatureProviderQueryRouter(
             Substitute.For<ISecureConnectionRegistry>(),
             new Honua.Core.Features.FeatureStore.Services.FeatureDataProviderRegistry([provider]));
