@@ -15,7 +15,11 @@ public sealed partial class PostgresServerJobArtifactImportLedgerDiscardTests
         await CreateLayerCatalogTablesAsync(metaSchema);
         await CreateServiceCatalogTablesAsync(metaSchema);
         await CreateMetadataV2AndFeatureTablesAsync(metaSchema);
-        await ApplyReceiptMigrationsAsync(metaSchema);
+        await ApplyMigrationsAsync(
+            metaSchema,
+            "138_CreateJobArtifactImportReceipt.sql",
+            "225_AddDiscardedAtToJobArtifactImportReceipt.sql",
+            "307_CreateUnpublishedLayerCopies.sql");
     }
 
     private Task CreateLayerCatalogTablesAsync(string metaSchema)
@@ -109,15 +113,13 @@ public sealed partial class PostgresServerJobArtifactImportLedgerDiscardTests
             """);
     }
 
-    private async Task ApplyReceiptMigrationsAsync(string metaSchema)
+    private async Task ApplyMigrationsAsync(string metaSchema, params string[] scripts)
     {
-        var q = $"\"{metaSchema}\"";
-        var receiptSql = await File.ReadAllTextAsync(RepositoryPaths.Resolve(
-            "src", "Honua.Server", "Migrations", "138_CreateJobArtifactImportReceipt.sql"));
-        var discardSql = await File.ReadAllTextAsync(RepositoryPaths.Resolve(
-            "src", "Honua.Server", "Migrations", "225_AddDiscardedAtToJobArtifactImportReceipt.sql"));
-        await fixture.ExecuteAsync(receiptSql.Replace("$HonuaSchema$", q, StringComparison.Ordinal));
-        await fixture.ExecuteAsync(discardSql.Replace("$HonuaSchema$", q, StringComparison.Ordinal));
+        foreach (var script in scripts)
+        {
+            var sql = await File.ReadAllTextAsync(RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", script));
+            await fixture.ExecuteAsync(sql.Replace("$HonuaSchema$", $"\"{metaSchema}\"", StringComparison.Ordinal));
+        }
     }
 
     private async Task CreateOwnedStagedTableAsync(string dataSchema, string physicalTable)

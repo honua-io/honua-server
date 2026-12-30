@@ -592,6 +592,12 @@ internal static partial class ServiceCollectionExtensions
         services.AddScoped<ILayerStatusWriter>(static serviceProvider =>
             serviceProvider.GetRequiredService<PostgreSqlLayerPublishingService>());
 
+        services.AddScoped<AbandonedLayerCopyMaintenance>();
+        if (!Honua.Core.Features.ControlPlane.Abstractions.ControlPlaneEventHandlerHost.IsEventHandler(configuration))
+        {
+            services.AddHostedService<AbandonedLayerCopyMaintenanceService>();
+        }
+
         services.AddScoped<IImportedTableDeletionService>(serviceProvider =>
             new PostgresImportedTableDeletionService(
                 serviceProvider.GetRequiredService<PostgresSchemaConfiguration>(), serviceProvider.GetService<ISchemaContext>()));

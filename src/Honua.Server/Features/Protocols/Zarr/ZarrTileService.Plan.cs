@@ -24,7 +24,7 @@ internal sealed partial class ZarrTileService
         ZarrTileRouteTarget target,
         CancellationToken cancellationToken)
     {
-        var denied = await AuthorizeLayerIndexAsync(context, target.LayerId, cancellationToken).ConfigureAwait(false);
+        var denied = await AuthorizeStorageLayerAsync(context, target.LayerId, cancellationToken).ConfigureAwait(false);
         if (denied is not null)
         {
             return denied;
@@ -112,7 +112,7 @@ internal sealed partial class ZarrTileService
         int layerId,
         CancellationToken cancellationToken)
     {
-        var denied = await AuthorizeLayerIndexAsync(context, layerId, cancellationToken).ConfigureAwait(false);
+        var denied = await AuthorizeStorageLayerAsync(context, layerId, cancellationToken).ConfigureAwait(false);
         if (denied is not null)
         {
             return denied;
