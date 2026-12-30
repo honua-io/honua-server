@@ -281,7 +281,6 @@ public sealed partial class AdminOperationChangeComparisonTests
         var httpContext = new DefaultHttpContext { RequestServices = services };
         httpContext.Connection.LocalPort = 5000;
         httpContext.Request.Host = new HostString("localhost", 5000);
-        httpContext.Request.Headers["X-API-Key"] = "test-api-key";
 
         var proposal = CreateDisplaySetProposal();
         string[] storedDiff = ["Mode: apply", "Target operation: admin.layer.display.set", "stale line"];
