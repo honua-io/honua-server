@@ -3,7 +3,9 @@
 
 using System.Globalization;
 using System.Net;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
@@ -24,6 +26,7 @@ public sealed class ExposedFieldAliasProtocolTests : IAsyncLifetime
 {
     private const string PhysicalGeometryName = "geom_4326";
     private const string ExposedGeometryName = "shape";
+    private const string CustomExposedGeometryName = "footprint";
     private const string PhysicalPopulationName = "population";
     private const string ExposedPopulationName = "residents";
     private const string ComputedFieldName = "population_thousands";
@@ -224,6 +227,93 @@ public sealed class ExposedFieldAliasProtocolTests : IAsyncLifetime
         document.RootElement.GetProperty("fields").EnumerateArray()
             .Select(static field => field.GetProperty("name").GetString())
             .Should().NotContain(ExposedPopulationName);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Wfs20)]
+    [Operation(Operations.Create, Operations.Update)]
+    [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
+    [Endpoint("POST /wfs")]
+    public async Task Transaction_InsertUpdateAndReplaceWithAliasedProperties_PersistsToPhysicalColumns()
+    {
+        PublishCustomGeometryAlias();
+        var insertBody = await PostWfsTransactionAsync(BuildAliasedInsertXml(("Delta", 5500), (41, 11)));
+        insertBody.Should().Contain("<wfs:totalInserted>1</wfs:totalInserted>");
+        var (resourceId, objectId) = ExtractInsertedFeatureId(insertBody);
+        await AssertPhysicalFeatureAsync(objectId, ("Delta", 5500), (11d, 41d));
+
+        var updateBody = await PostWfsTransactionAsync(BuildAliasedUpdateXml((5500, 6200), (42, 12)));
+        updateBody.Should().Contain("<wfs:totalUpdated>1</wfs:totalUpdated>");
+        await AssertPhysicalFeatureAsync(objectId, ("Delta", 6200), (12d, 42d));
+
+        var replaceBody = await PostWfsTransactionAsync(BuildAliasedReplaceXml(resourceId, ("Delta Replaced", 7300), (43, 13)));
+        replaceBody.Should().Contain("<wfs:totalReplaced>1</wfs:totalReplaced>");
+        await AssertPhysicalFeatureAsync(objectId, ("Delta Replaced", 7300), (13d, 43d));
+    }
+
+    private void PublishCustomGeometryAlias()
+    {
+        var aliases = new Dictionary<string, string>
+        {
+            [PhysicalGeometryName] = CustomExposedGeometryName,
+            [PhysicalPopulationName] = ExposedPopulationName,
+        };
+        _fixture.MutateV2Graph(graph => graph with
+        {
+            Publications = [.. graph.Publications.Select(p =>
+                p.LayerIndex == WebAppFixture.TestLayerId ? p with { FieldAliases = aliases } : p)],
+        });
+    }
+
+    private static string BuildAliasedInsertXml((string Name, int Residents) values, (int Lat, int Lon) point) =>
+        $"""<wfs:Transaction service="WFS" version="2.0.0" xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:test="{WebAppFixture.TestWfsNamespaceUri}">""" +
+        $"""<wfs:Insert><test:{WebAppFixture.TestOgcLayerLocalName}><test:name>{values.Name}</test:name><test:{ExposedPopulationName}>{values.Residents}</test:{ExposedPopulationName}>""" +
+        $"""<test:{CustomExposedGeometryName}><gml:Point srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>{point.Lat} {point.Lon}</gml:pos></gml:Point></test:{CustomExposedGeometryName}>""" +
+        $"""</test:{WebAppFixture.TestOgcLayerLocalName}></wfs:Insert></wfs:Transaction>""";
+
+    private static string BuildAliasedUpdateXml((int Match, int Updated) residents, (int Lat, int Lon) point) =>
+        $"""<wfs:Transaction service="WFS" version="2.0.0" xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">""" +
+        $"""<wfs:Update typeName="{WebAppFixture.TestOgcLayerLocalName}">""" +
+        $"""<wfs:Property><wfs:ValueReference>{ExposedPopulationName}</wfs:ValueReference><wfs:Value>{residents.Updated}</wfs:Value></wfs:Property>""" +
+        $"""<wfs:Property><wfs:ValueReference>{CustomExposedGeometryName}</wfs:ValueReference><wfs:Value><gml:Point srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>{point.Lat} {point.Lon}</gml:pos></gml:Point></wfs:Value></wfs:Property>""" +
+        $"""<fes:Filter><fes:PropertyIsEqualTo><fes:ValueReference>{ExposedPopulationName}</fes:ValueReference><fes:Literal>{residents.Match}</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""" +
+        "</wfs:Update></wfs:Transaction>";
+
+    private static string BuildAliasedReplaceXml(string resourceId, (string Name, int Residents) values, (int Lat, int Lon) point) =>
+        $"""<wfs:Transaction service="WFS" version="2.0.0" xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:test="{WebAppFixture.TestWfsNamespaceUri}">""" +
+        $"""<wfs:Replace><test:{WebAppFixture.TestOgcLayerLocalName} gml:id="{resourceId}"><test:name>{values.Name}</test:name><test:{ExposedPopulationName}>{values.Residents}</test:{ExposedPopulationName}>""" +
+        $"""<test:{CustomExposedGeometryName}><gml:Point srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>{point.Lat} {point.Lon}</gml:pos></gml:Point></test:{CustomExposedGeometryName}>""" +
+        $"""</test:{WebAppFixture.TestOgcLayerLocalName}><fes:Filter><fes:ResourceId rid="{resourceId}" /></fes:Filter></wfs:Replace></wfs:Transaction>""";
+
+    private async Task<string> PostWfsTransactionAsync(string xml)
+    {
+        using var content = new StringContent(xml, Encoding.UTF8, "application/xml");
+        using var response = await _fixture.Client.PostAsync("/wfs", content);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return body;
+    }
+
+    private static (string ResourceId, long ObjectId) ExtractInsertedFeatureId(string responseXml)
+    {
+        var match = Regex.Match(
+            responseXml,
+            $"rid=\"(?<rid>{Regex.Escape(WebAppFixture.TestServiceId + "." + WebAppFixture.TestOgcLayerLocalName)}\\.(?<id>\\d+))\"",
+            RegexOptions.CultureInvariant);
+        match.Success.Should().BeTrue(responseXml);
+        return (match.Groups["rid"].Value, long.Parse(match.Groups["id"].Value, CultureInfo.InvariantCulture));
+    }
+
+    private async Task AssertPhysicalFeatureAsync(long objectId, (string Name, int Population) expected, (double X, double Y) point)
+    {
+        using var document = await ReadJsonAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query" +
+            $"?objectIds={objectId}&outFields=name,{PhysicalPopulationName}&f=json");
+        var feature = document.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle().Subject;
+        feature.GetProperty("attributes").GetProperty("name").GetString().Should().Be(expected.Name);
+        feature.GetProperty("attributes").GetProperty(PhysicalPopulationName).GetInt32().Should().Be(expected.Population);
+        feature.GetProperty("geometry").GetProperty("x").GetDouble().Should().BeApproximately(point.X, 1e-6);
+        feature.GetProperty("geometry").GetProperty("y").GetDouble().Should().BeApproximately(point.Y, 1e-6);
     }
 
     private static string Fes(string predicate) => $"{FesFilterStart}{predicate}</fes:Filter>";
