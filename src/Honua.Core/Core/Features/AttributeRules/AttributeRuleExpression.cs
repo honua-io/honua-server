@@ -105,8 +105,8 @@ public static class AttributeRuleExpression
 
     private static readonly string[] IsoTemporalFormats =
     [
-        "yyyy'-'MM'-'dd", "yyyy'-'MM'-'dd'T'HH':'mm':'ssK", "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'fFFFFFFK",
-        "yyyy'-'MM'-'dd'T'HH':'mm':'ss", "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'fFFFFFF"
+        "yyyy'-'MM'-'dd", "yyyy'-'MM'-'dd'T'HH':'mm':'ssK", "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'FFFFFFFK",
+        "yyyy'-'MM'-'dd'T'HH':'mm':'ss", "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'FFFFFFF"
     ];
 
     private static DateTimeOffset? TryParseTemporalInstant(object? value) => value switch
