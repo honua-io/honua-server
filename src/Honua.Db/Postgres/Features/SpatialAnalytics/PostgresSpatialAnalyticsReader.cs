@@ -6,6 +6,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.SpatialAnalytics.Abstractions;
 using Honua.Core.Features.SpatialAnalytics.Domain;
 using Honua.Core.Queries.Filters;
@@ -45,7 +46,7 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
         ClusterQuery clusterQuery,
         CancellationToken cancellationToken = default)
     {
-        await EnsureServerManagedAsync(layerId, cancellationToken).ConfigureAwait(false);
+        await EnsureServerManagedAsync(layerId, LayerDefinitionFilterScope.Current, cancellationToken).ConfigureAwait(false);
         query = await _readSecurity.ApplyAsync(layerId, query, cancellationToken).ConfigureAwait(false);
         FeatureQuerySecurity.ValidateClusters(query, clusterQuery);
         var geometryStorageType = await _cacheManager
@@ -62,8 +63,11 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
         SpatialJoinQuery joinQuery,
         CancellationToken cancellationToken = default)
     {
-        await EnsureServerManagedAsync(targetLayerId, cancellationToken).ConfigureAwait(false);
-        await EnsureServerManagedAsync(joinQuery.JoinLayerId, cancellationToken).ConfigureAwait(false);
+        await EnsureServerManagedAsync(targetLayerId, LayerDefinitionFilterScope.Current, cancellationToken).ConfigureAwait(false);
+        await EnsureServerManagedAsync(
+            joinQuery.JoinLayerId,
+            joinQuery.JoinPublication ?? LayerDefinitionFilterScope.Current,
+            cancellationToken).ConfigureAwait(false);
         targetQuery = await _readSecurity.ApplyAsync(targetLayerId, targetQuery, cancellationToken).ConfigureAwait(false);
 
         // The join layer carries its own read policy. Its enforced row filter (permanent
@@ -113,7 +117,7 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
         BufferAggregateQuery bufferQuery,
         CancellationToken cancellationToken = default)
     {
-        await EnsureServerManagedAsync(layerId, cancellationToken).ConfigureAwait(false);
+        await EnsureServerManagedAsync(layerId, LayerDefinitionFilterScope.Current, cancellationToken).ConfigureAwait(false);
         query = await _readSecurity.ApplyAsync(layerId, query, cancellationToken).ConfigureAwait(false);
         FeatureQuerySecurity.ValidateBufferAggregate(query, bufferQuery);
         var geometryStorageType = await _cacheManager
@@ -131,7 +135,7 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
         DensityQuery densityQuery,
         CancellationToken cancellationToken = default)
     {
-        await EnsureServerManagedAsync(layerId, cancellationToken).ConfigureAwait(false);
+        await EnsureServerManagedAsync(layerId, LayerDefinitionFilterScope.Current, cancellationToken).ConfigureAwait(false);
         query = await _readSecurity.ApplyAsync(layerId, query, cancellationToken).ConfigureAwait(false);
         FeatureQuerySecurity.ValidateDensity(query, densityQuery);
         var geometryStorageType = await _cacheManager
@@ -144,7 +148,10 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
 
     // The analytics SQL reads the server's own features table, so a layer published from a customer's table is
     // refused rather than answered from its publish-time copy.
-    private async Task EnsureServerManagedAsync(int layerId, CancellationToken cancellationToken)
+    private async Task EnsureServerManagedAsync(
+        int layerId,
+        MetadataV2Layer? publication,
+        CancellationToken cancellationToken)
     {
         if (_v2Provider is null)
         {
@@ -152,7 +159,7 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
         }
 
         var snapshot = await _v2Provider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (StorageLayerFeatureReaders.IsSourceBacked(snapshot, layerId))
+        if (StorageLayerFeatureReaders.IsPublicationSourceBacked(snapshot, layerId, publication))
         {
             throw new NotSupportedException(
                 "Spatial analytics are not supported for layers published from a connected table yet.");
