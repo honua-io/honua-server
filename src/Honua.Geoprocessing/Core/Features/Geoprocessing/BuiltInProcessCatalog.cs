@@ -1877,6 +1877,9 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             defaultValue: RasterGpuRoutingPolicy.ComputeTierAuto,
             allowedValues: ProcessValueDomains.ComputeTier);
 
+    private const string LayerReferenceForms =
+        "Name a published layer as '<service>/<layer number>', for example 'parcels/0'. A storage layer number is also accepted.";
+
     private static ProcessParameterSpec Param(
         string name,
         string displayName,
@@ -1892,7 +1895,9 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             Name = name,
             DisplayName = displayName,
-            Description = description,
+            Description = valueType == ProcessParameterValueType.LayerId && layerAccess == ProcessLayerAccess.Read
+                ? $"{description} {LayerReferenceForms}"
+                : description,
             ValueType = valueType,
             Required = required,
             DefaultValue = defaultValue,

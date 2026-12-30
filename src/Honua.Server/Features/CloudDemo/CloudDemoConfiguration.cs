@@ -1,6 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Server.Features.Infrastructure.Configuration;
+
 namespace Honua.Server.Features.CloudDemo;
 
 internal static class CloudDemoConfiguration
@@ -21,10 +24,32 @@ internal static class CloudDemoConfiguration
         => GetBoolean(configuration, "SeedOnStartup", "HONUA_CLOUD_DEMO_SEED_ON_STARTUP");
 
     public static string? ResetToken(IConfiguration configuration)
-        => GetString(configuration, "ResetToken", "HONUA_CLOUD_DEMO_RESET_TOKEN");
+        => SecretReferenceResolutionHelper.TryResolveSync(
+            GetString(configuration, "ResetToken", "HONUA_CLOUD_DEMO_RESET_TOKEN"),
+            "CloudDemoServices:ResetToken");
 
     public static string? WriteToken(IConfiguration configuration)
-        => GetString(configuration, "WriteToken", "HONUA_CLOUD_DEMO_WRITE_TOKEN");
+        => SecretReferenceResolutionHelper.TryResolveSync(
+            GetString(configuration, "WriteToken", "HONUA_CLOUD_DEMO_WRITE_TOKEN"),
+            "CloudDemoServices:WriteToken");
+
+    public static Task<string?> ResolveResetTokenAsync(
+        IConfiguration configuration,
+        ISecretProvider? secretProvider,
+        CancellationToken cancellationToken = default)
+        => SecretReferenceResolutionHelper.ResolveAsync(
+            GetString(configuration, "ResetToken", "HONUA_CLOUD_DEMO_RESET_TOKEN"),
+            new(secretProvider, "CloudDemoServices:ResetToken"),
+            cancellationToken);
+
+    public static Task<string?> ResolveWriteTokenAsync(
+        IConfiguration configuration,
+        ISecretProvider? secretProvider,
+        CancellationToken cancellationToken = default)
+        => SecretReferenceResolutionHelper.ResolveAsync(
+            GetString(configuration, "WriteToken", "HONUA_CLOUD_DEMO_WRITE_TOKEN"),
+            new(secretProvider, "CloudDemoServices:WriteToken"),
+            cancellationToken);
 
     private static bool GetBoolean(IConfiguration configuration, string key, string envName)
         => GetString(configuration, key, envName) is { } value &&

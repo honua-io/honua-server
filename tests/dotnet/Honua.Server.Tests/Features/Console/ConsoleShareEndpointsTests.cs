@@ -340,6 +340,55 @@ public sealed class ConsoleShareEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [SecurityTest]
+    [Endpoint("PUT /api/v1/console/content/{id}/share/access")]
+    [Endpoint("PUT /api/v1/console/content/{id}/share/embed")]
+    [Endpoint("POST /api/v1/console/content/{id}/share/embed")]
+    [Endpoint("POST /api/v1/console/share/embed/{token}/redeem")]
+    [Endpoint("PATCH /api/v1/console/content/{id}")]
+    public async Task EmbedTokens_DowngradingAccessTierOrVisibilityToPrivate_DeniesRedemptionAndMinting()
+    {
+        var tierItem = await CreateItemAsync("share-embed-downgrade", ConsoleVisibility.Organization, title: "Private Tier Sentinel");
+        await EnableEmbedAsync(tierItem.Id, ConsoleEmbedAudience.Map);
+        var tierToken = await MintEmbedTokenAsync(tierItem.Id, ttlSeconds: 60);
+        await SetAccessTierAsync(tierItem.Id, ConsoleShareAccessTier.Private);
+
+        var downgradedProjection = await ReadDataAsync<ConsoleShareProjection>(
+            await _adminClient.GetAsync($"/api/v1/console/content/{tierItem.Id}/share"));
+        Assert.False(downgradedProjection.EmbedEnabled);
+        Assert.False(downgradedProjection.AnonymousEligible);
+        await AssertEmbedTokenRevokedAndMintBlockedAsync(tierItem, tierToken.Token!);
+
+        var visibilityItem = await CreateItemAsync("share-embed-visibility", ConsoleVisibility.Public, title: "Visibility Narrowed Sentinel");
+        await EnableEmbedAsync(visibilityItem.Id, ConsoleEmbedAudience.Map);
+        var visibilityToken = await MintEmbedTokenAsync(visibilityItem.Id, ttlSeconds: 60);
+        using var patchRequest = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/console/content/{visibilityItem.Id}")
+        { Content = JsonContent.Create(new { visibility = "personal" }, options: JsonOptions) };
+        using var patchResponse = await _adminClient.SendAsync(patchRequest);
+        Assert.Equal(HttpStatusCode.OK, patchResponse.StatusCode);
+        await AssertEmbedTokenRevokedAndMintBlockedAsync(visibilityItem, visibilityToken.Token!);
+    }
+
+    private async Task AssertEmbedTokenRevokedAndMintBlockedAsync(ConsoleContentItem item, string token)
+    {
+        var denied = await _anonymousClient.PostAsync($"/api/v1/console/share/embed/{token}/redeem", content: null);
+        await AssertNonLeakingNotFoundAsync(denied, item.Id, item.Title);
+        var mint = await _adminClient.PostAsJsonAsync(
+            $"/api/v1/console/content/{item.Id}/share/embed",
+            new MintEmbedTokenRequest { Audience = ConsoleEmbedAudience.Map, TtlSeconds = 60 }, JsonOptions);
+        Assert.Equal(HttpStatusCode.Conflict, mint.StatusCode);
+    }
+
+    private async Task EnableEmbedAsync(string itemId, ConsoleEmbedAudience audience)
+    {
+        var response = await _adminClient.PutAsJsonAsync(
+            $"/api/v1/console/content/{itemId}/share/embed",
+            new SetEmbedRequest { Enabled = true, Audience = audience },
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/console/content/{id}/share/link")]
     [Endpoint("GET /api/v1/console/content/{id}/share")]
     [Endpoint("GET /api/v1/console/share/link/{token}")]

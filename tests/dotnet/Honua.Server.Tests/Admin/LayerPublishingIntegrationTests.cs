@@ -1294,8 +1294,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
     [Endpoint("POST /api/v1/admin/import/upload")]
     public async Task RefreshMaterializedFeaturesForSourceTable_WithoutSchema_RebuildsPublishedSnapshot()
     {
-        // A same-named nonspatial publication sorts first. Skipping it must not
-        // terminate the refresh scan before the later spatial publication.
+        // A same-named nonspatial publication sorts first and is refreshed with the spatial one.
         var nonSpatialSchema = _fixture.CurrentSchema ?? throw new InvalidOperationException("Test schema was not initialized.");
         await using (var connection = await _fixture.Postgres.GetConnectionAsync())
         await using (var command = connection.CreateCommand())
@@ -1344,9 +1343,8 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             _tableName);
 
         nonSpatial.StorageLayerId.Should().BeLessThan(layerId);
-        refreshed.Should().NotContain(result => result.StorageLayerId == nonSpatial.StorageLayerId);
-        refreshed.Should().ContainSingle(result =>
-            result.StorageLayerId == layerId && result.MaterializedFeatureCount == 2);
+        refreshed.Select(result => (result.StorageLayerId, result.MaterializedFeatureCount))
+            .Should().Equal((nonSpatial.StorageLayerId, 1), (layerId, 2));
         (await GetCanonicalSnapshotCountAsync(layerId)).Should().Be(2);
     }
 
