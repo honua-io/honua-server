@@ -188,6 +188,86 @@ public sealed class ZarrRasterSliceReaderTests
         result.Rgba![31 * 4].Should().Be(255);
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(1024, 1024, "ms/r0/temperature/")]
+    [InlineData(64, 64, "ms/r3/temperature/")]
+    public async Task ReadAsync_MultiscaleGeoZarr_SelectsLevelMatchingRequestedOutputDimensions(
+        int outputWidth,
+        int outputHeight,
+        string expectedKeyPrefix)
+    {
+        var (store, rangeReader) = BuildMultiscale3857Store();
+        var reader = new ZarrRasterSliceReader(store, new ZarrSubsetReader(), [rangeReader]);
+        var request = Request(outputWidth: outputWidth, outputHeight: outputHeight) with { InputSrid = 3857 };
+
+        var result = await reader.ReadAsync(7, request);
+
+        result.Status.Should().Be(ZarrRasterSliceReadStatus.Success, result.Error);
+        result.Raster!.Value.Width.Should().Be(outputWidth);
+        result.Raster.Value.Height.Should().Be(outputHeight);
+        rangeReader.KeysRead.Should().NotBeEmpty();
+        rangeReader.KeysRead.Should().OnlyContain(key => key.StartsWith(expectedKeyPrefix, StringComparison.Ordinal));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadAsync_MultiscaleGeoZarrOverExtent_ScalesTargetPixelsToIntersectedCoverage()
+    {
+        var (store, rangeReader) = BuildMultiscale3857Store();
+        var reader = new ZarrRasterSliceReader(store, new ZarrSubsetReader(), [rangeReader]);
+        var request = Request(outputWidth: 256, outputHeight: 256) with
+        {
+            Bounds = new RasterExtent { XMin = 0, YMin = 0, XMax = 409_600, YMax = 409_600, Srid = 3857 },
+            InputSrid = 3857,
+        };
+
+        var result = await reader.ReadAsync(7, request);
+
+        result.Status.Should().Be(ZarrRasterSliceReadStatus.Success, result.Error);
+        rangeReader.KeysRead.Should().NotBeEmpty();
+        rangeReader.KeysRead.Should().OnlyContain(key => key.StartsWith("ms/r3/temperature/", StringComparison.Ordinal));
+    }
+
+    private static (CountingZarrStore Store, CountingZarrRangeReader RangeReader) BuildMultiscale3857Store()
+    {
+        var specs = new (string Asset, string Name, int Size, double Resolution)[]
+        {
+            ("r0", "temperature", 1024, 100.0),
+            ("r1", "r1/temperature", 512, 200.0),
+            ("r2", "r2/temperature", 256, 400.0),
+            ("r3", "r3/temperature", 64, 1600.0),
+        };
+        var extent = new RasterExtent { XMin = 0, YMin = 0, XMax = 102_400, YMax = 102_400, Srid = 3857 };
+        var objects = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var arrays = new ZarrArrayMetadata[specs.Length];
+        var levels = new GeoZarrMultiscaleLevel[specs.Length];
+
+        for (var i = 0; i < specs.Length; i++)
+        {
+            var (asset, name, size, res) = specs[i];
+            var relPath = $"{asset}/temperature";
+            var chunk = new byte[size * size];
+            Array.Fill(chunk, (byte)(50 + (i * 50)));
+            objects[$"ms/{relPath}/0.0.0"] = chunk;
+            arrays[i] = new ZarrArrayMetadata(name, ZarrFormatVersion.V2, relPath, [1, size, size], [1, size, size], "|u1", "C", null, null, ["elevation", "y", "x"]);
+            levels[i] = new GeoZarrMultiscaleLevel { AssetPath = asset, ResolutionX = res, ResolutionY = res, SpatialShape = [size, size], SpatialBbox = [0, 0, 102_400, 102_400], ArrayNames = [name] };
+        }
+
+        var metadata = new ZarrStoreMetadata(
+            ZarrFormatVersion.V2, 3857, extent, arrays, "temperature", "x", "y", null,
+            Axes: [new ZarrAxis("elevation", 1, [500], 500, 500)])
+        {
+            GeoZarr = new GeoZarrConventionsMetadata
+            {
+                Spatial = new GeoZarrSpatialReference { ResolvedSrid = 3857, SpatialDimensions = ["y", "x"] },
+                Multiscales = new GeoZarrMultiscales { Layout = levels },
+            },
+        };
+        var reg = Registration() with { Name = "multiscale", RootPath = "ms", Metadata = metadata };
+        return (new CountingZarrStore([reg]), new CountingZarrRangeReader(objects));
+    }
+
     private static (CountingZarrStore Store, InMemoryZarrRangeReader RangeReader) BuildAntimeridian4326Store()
     {
         var chunkBytes = new byte[4 * 4 * 4 * sizeof(float)];
