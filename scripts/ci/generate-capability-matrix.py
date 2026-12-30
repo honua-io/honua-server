@@ -46,6 +46,8 @@ SOURCE_ARTIFACTS = [
 ]
 
 NON_GA_STATUSES = frozenset({"internal", "planned", "deferred", "experimental", "preview", "partial"})
+SUPPORTED_RELEASE_MATURITIES = frozenset({"ga", "live"})
+INFRASTRUCTURE_OWNED_REASON_CODE = "infra-owned"
 VALID_FRESHNESS_STATES = frozenset({"fresh", "stale", "unknown"})
 VALID_GA_PARITY_VALUES = frozenset({"complete", "partial"})
 FAILURE_STATUS_ORDER = ("missing", "unknown", "failing", "stale")
@@ -384,6 +386,7 @@ def _build_capability_record(capability: dict, ctx: _BuildContext) -> dict:
     if projected is None:
         raise RuntimeError(f"Capability {key!r} is missing from capability-projection.v1.json")
     counts = ctx.per_capability.get(key, {"entryCount": 0, "provingTestCount": 0, "securityTests": set(), "maturity": {}})
+    no_surface = ctx.no_surface_by_capability.get(key)
     policy = projected.get("certificationPolicy") or {}
     cite_entries, parity_entries = _collect_capability_evidence(key, policy, ctx)
     record = {
@@ -394,10 +397,10 @@ def _build_capability_record(capability: dict, ctx: _BuildContext) -> dict:
         "status": capability.get("status"),
         "releaseMaturity": projected["releaseMaturity"],
         "entryCount": counts["entryCount"],
-        "provingTestCount": counts["provingTestCount"],
+        "provingTestCount": counts["provingTestCount"] + len((no_surface or {}).get("provingTests", [])),
         "securityTestCount": len(counts["securityTests"]),
         "maturity": counts["maturity"],
-        "noSurface": ctx.no_surface_by_capability.get(key),
+        "noSurface": no_surface,
         "manifestBindings": list(projected.get("manifestBindings") or []),
         "cite": cite_entries,
         "parity": parity_entries,
@@ -593,6 +596,18 @@ def _validate_manifest_projection(matrix: dict, capabilities_by_key: dict[str, d
     return errors
 
 
+def _validate_supported_without_route(capability: dict) -> list[str]:
+    no_surface = capability.get("noSurface")
+    if (
+        not no_surface
+        or no_surface.get("reasonCode") == INFRASTRUCTURE_OWNED_REASON_CODE
+        or capability.get("releaseMaturity") not in SUPPORTED_RELEASE_MATURITIES
+        or int(capability.get("provingTestCount") or 0) > 0
+    ):
+        return []
+    return [f"{capability['key']}: supported capability without a catalogued route names no proving tests"]
+
+
 def validate_release_evidence(matrix: dict) -> list[str]:
     capabilities = matrix.get("capabilities")
     if not isinstance(capabilities, list) or not capabilities:
@@ -604,6 +619,7 @@ def validate_release_evidence(matrix: dict) -> list[str]:
     # A required client must work whatever the maturity of the capability it is mapped to.
     for capability in capabilities_by_key.values():
         errors.extend(_validate_interop(capability, freshness_meta))
+        errors.extend(_validate_supported_without_route(capability))
     ga_caps = [
         row for row in capabilities
         if isinstance(row, dict)
