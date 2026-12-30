@@ -17,9 +17,9 @@ Submit and poll jobs through OGC API - Processes.
 | Category | Process |
 | Edition | Community |
 | Status | preview |
-| Surface maturity | 10 preview |
-| Registry entries | 10 |
-| Proving tests | 222 |
+| Surface maturity | 11 preview |
+| Registry entries | 11 |
+| Proving tests | 227 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

@@ -140,7 +140,7 @@ internal sealed partial class TileExportJobService
         }
 
         var decision = await _layerAccessAuthorizer!
-            .AuthorizeLayerAsync(principal, layerId, AuthorizationOperation.Export, cancellationToken)
+            .AuthorizeRasterLayerAsync(principal, layerId, AuthorizationOperation.Export, cancellationToken)
             .ConfigureAwait(false);
         if (!decision.IsAllowed)
         {

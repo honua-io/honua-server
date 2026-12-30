@@ -18,20 +18,21 @@ readonly BUILD_HOST_GROUP=honua-lane-build-host
 readonly HEARTBEAT_PARAMETER=/honua-lane-build-host/gate-runner/heartbeat
 readonly WAIT_SECONDS="${GATE_RUNNER_WAIT_SECONDS:-180}"
 readonly POLL_SECONDS="${GATE_RUNNER_POLL_SECONDS:-10}"
-# All start jobs (format, analyzers, fast-tests, fast-server-tests) run on the
-# build host's heavy pool whenever the host heartbeat is fresh and online.
-readonly ALL_START_JOBS=(format analyzers-source analyzers-server analyzers-other architecture unit-fast server-fast server-governance)
+# The three Analyzers, two fast-tests and two fast-server-tests jobs. They hold a heavy runner for
+# over an hour in total and take about as long on ubuntu-latest, so they use the heavy pool only when
+# it has a free runner for each of them; otherwise the shards of every open gate would wait.
+readonly START_JOBS=7
 
 heavy_ready=false
-start_heavy=","
+start_heavy=false
 
 select_runner() {
   echo "runner=$1" >> "${GITHUB_OUTPUT}"
   echo "heavy_ready=${heavy_ready}" >> "${GITHUB_OUTPUT}"
   echo "start_heavy=${start_heavy}" >> "${GITHUB_OUTPUT}"
-  echo "PR Gate compute: $1 ($2); heavy_ready=${heavy_ready}; heavy start jobs: ${start_heavy}"
+  echo "PR Gate compute: $1 ($2); heavy_ready=${heavy_ready}; start_heavy=${start_heavy}"
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-    echo "PR Gate compute: \`$1\` ($2); heavy_ready=\`${heavy_ready}\`; heavy start jobs: \`${start_heavy}\`" >> "${GITHUB_STEP_SUMMARY}"
+    echo "PR Gate compute: \`$1\` ($2); heavy_ready=\`${heavy_ready}\`; start_heavy=\`${start_heavy}\`" >> "${GITHUB_STEP_SUMMARY}"
   fi
   exit 0
 }
@@ -46,14 +47,6 @@ heavy_pool_configured() {
       (type == "array" and labels) or
       (type == "object" and (.group | type) == "string" and (.group | length) > 0 and
         ((has("labels") | not) or (.labels | labels))))' <<< "${HONUA_HEAVY_RUNNER:-}" >/dev/null 2>&1
-}
-
-all_start_jobs_csv() {
-  local planned="," job
-  for job in "${ALL_START_JOBS[@]}"; do
-    planned+="${job},"
-  done
-  echo "${planned}"
 }
 
 group_field() {
@@ -87,14 +80,14 @@ while true; do
   state="$(jq -r '.state' <<< "${proof}")"
   case "${state}" in
     ready|busy)
-      if [[ "${heavy_ready}" == true ]] && heavy_pool_configured; then
-        start_heavy="$(all_start_jobs_csv)"
+      if [[ "${heavy_ready}" == true ]] && (( heavy_idle >= START_JOBS )) && heavy_pool_configured; then
+        start_heavy=true
       fi
       select_runner "${label}" "build host online (${state}; ${heavy_idle} idle heavy runners)" ;;
   esac
   (( SECONDS < deadline )) || {
     heavy_ready=false
-    start_heavy=","
+    start_heavy=false
     select_runner "${HOSTED_RUNNER}" "build host not ready within ${WAIT_SECONDS}s (${state})"
   }
   sleep "${POLL_SECONDS}"

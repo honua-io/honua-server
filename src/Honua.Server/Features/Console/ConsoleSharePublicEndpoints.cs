@@ -195,16 +195,17 @@ internal static class ConsoleSharePublicEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure(EmbedDeniedMessage));
             }
 
-            ConsoleShareEndpointsLog.EmbedRedeemGranted(logger, resolution.TokenId, resolution.ItemId, resolution.Audience);
-            return TypedResults.Ok(ApiResponse<ConsoleEmbedRedeemResponse>.CreateSuccess(new ConsoleEmbedRedeemResponse
+            // Re-verify the share state and effective access tier against current item visibility:
+            // downgrading the item or share tier to Private must immediately block anonymous embed redemption.
+            var state = await shareStore.GetAsync(resolution.ItemId, context.RequestAborted).ConfigureAwait(false);
+            if (!IsEmbedRedeemAllowed(state, item, resolution.Audience))
             {
-                ItemId = item.Id,
-                ItemType = item.ItemType,
-                Title = item.Title,
-                Audience = resolution.Audience,
-                ExpiresAt = resolution.ExpiresAt,
-                Endpoints = ConsoleShareMapper.BuildEndpoints(item.Id),
-            }));
+                ConsoleShareEndpointsLog.EmbedRedeemDenied(logger);
+                return TypedResults.NotFound(ApiResponse<object>.Failure(EmbedDeniedMessage));
+            }
+
+            ConsoleShareEndpointsLog.EmbedRedeemGranted(logger, resolution.TokenId, resolution.ItemId, resolution.Audience);
+            return TypedResults.Ok(ApiResponse<ConsoleEmbedRedeemResponse>.CreateSuccess(BuildEmbedRedeemResponse(item, resolution)));
         }
         catch (OperationCanceledException)
         {
@@ -222,6 +223,28 @@ internal static class ConsoleSharePublicEndpoints
                 statusCode: StatusCodes.Status500InternalServerError);
         }
     }
+
+    private static bool IsEmbedRedeemAllowed(
+        ConsoleShareState? state,
+        ConsoleContentItem item,
+        ConsoleEmbedAudience audience)
+        => state is not null
+            && state.EmbedEnabled
+            && state.EmbedAudience == audience
+            && ConsoleShareMapper.ResolveEffectiveTier(state, item) != ConsoleShareAccessTier.Private;
+
+    private static ConsoleEmbedRedeemResponse BuildEmbedRedeemResponse(
+        ConsoleContentItem item,
+        ConsoleEmbedTokenResolution resolution)
+        => new()
+        {
+            ItemId = item.Id,
+            ItemType = item.ItemType,
+            Title = item.Title,
+            Audience = resolution.Audience,
+            ExpiresAt = resolution.ExpiresAt,
+            Endpoints = ConsoleShareMapper.BuildEndpoints(item.Id),
+        };
 
     private static bool CoversPublicLink(ConsoleShareAccessTier tier)
         => tier is ConsoleShareAccessTier.PublicLink or ConsoleShareAccessTier.PublicIndexed;
