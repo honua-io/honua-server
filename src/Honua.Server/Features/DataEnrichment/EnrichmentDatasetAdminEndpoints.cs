@@ -4,6 +4,7 @@
 using Honua.Core.Configuration;
 using Honua.Core.Features.EnrichmentCatalog.Abstractions;
 using Honua.Core.Features.EnrichmentCatalog.Domain;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin;
@@ -201,21 +202,36 @@ internal static partial class EnrichmentDatasetAdminEndpoints
         }
     }
 
-    private static bool TryBuildRecord(
-        RegisterEnrichmentDatasetRequest request,
-        HttpContext context,
-        out EnrichmentDatasetRecord record,
-        out string error)
-    {
-        record = null!;
+    private readonly record struct ValidatedRegistration(string Category, string Predicate, HonuaEdition Edition);
 
-        if (!EnrichmentDatasetValidation.TryValidateId(request.Id, out error)
+    private static (ValidatedRegistration? Validated, string? Error) ValidateRegistration(RegisterEnrichmentDatasetRequest request)
+    {
+        if (!EnrichmentDatasetValidation.TryValidateId(request.Id, out var error)
             || !EnrichmentDatasetValidation.TryValidateTitle(request.Title, out error)
             || !EnrichmentDatasetValidation.TryValidateCategory(request.Category, out var category, out error)
             || !EnrichmentDatasetValidation.TryValidateLayerId(request.LayerId, out error)
             || !EnrichmentDatasetValidation.TryValidatePredicate(request.DefaultPredicate, out var predicate, out error)
             || !EnrichmentDatasetValidation.TryValidateMinimumEdition(request.MinimumEdition, out var edition, out error))
         {
+            return (null, error);
+        }
+
+        return EnrichmentDatasetValidation.AttributionError(request.Attribution) is { } attributionError
+            ? (null, attributionError)
+            : (new ValidatedRegistration(category, predicate, edition), null);
+    }
+
+    private static bool TryBuildRecord(
+        RegisterEnrichmentDatasetRequest request,
+        HttpContext context,
+        out EnrichmentDatasetRecord record,
+        out string error)
+    {
+        var (validated, validationError) = ValidateRegistration(request);
+        if (validated is not { } valid)
+        {
+            record = null!;
+            error = validationError!;
             return false;
         }
 
@@ -224,16 +240,16 @@ internal static partial class EnrichmentDatasetAdminEndpoints
         record = new EnrichmentDatasetRecord(
             Id: request.Id!.Trim(),
             Title: request.Title!.Trim(),
-            Category: category,
+            Category: valid.Category,
             LayerId: request.LayerId!.Value,
             GeometryType: NormalizeOptional(request.GeometryType),
             JoinAttributes: NormalizeAttributes(request.Attributes),
-            DefaultPredicate: predicate,
+            DefaultPredicate: valid.Predicate,
             DistanceMeters: request.DistanceMeters,
             Provenance: NormalizeOptional(request.Provenance),
             Attribution: NormalizeOptional(request.Attribution),
             License: NormalizeOptional(request.License),
-            MinimumEdition: edition,
+            MinimumEdition: valid.Edition,
             CreatedAt: now,
             UpdatedAt: now,
             CreatedBy: actor,
@@ -288,6 +304,13 @@ internal static partial class EnrichmentDatasetAdminEndpoints
         if (request.MinimumEdition is not null
             && !EnrichmentDatasetValidation.TryValidateMinimumEdition(request.MinimumEdition, out edition, out error))
         {
+            return false;
+        }
+
+        if (request.Attribution is not null
+            && EnrichmentDatasetValidation.AttributionError(request.Attribution) is { } attributionError)
+        {
+            error = attributionError;
             return false;
         }
 

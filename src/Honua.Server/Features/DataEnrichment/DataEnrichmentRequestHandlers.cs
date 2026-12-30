@@ -380,10 +380,10 @@ internal static class DataEnrichmentRequestHandlers
         };
 
         // Echo the dataset attribution so downstream consumers can comply with the
-        // provider's terms.
-        if (!string.IsNullOrWhiteSpace(dataset.Attribution))
+        // provider's terms; sanitize to printable ASCII so Kestrel never throws on legacy or Unicode rows.
+        if (EnrichmentDatasetValidation.FormatAttributionHeaderValue(dataset.Attribution) is { } attributionHeader)
         {
-            context.Response.Headers["X-Honua-Data-Attribution"] = dataset.Attribution;
+            context.Response.Headers["X-Honua-Data-Attribution"] = attributionHeader;
         }
 
         return Results.Json(
