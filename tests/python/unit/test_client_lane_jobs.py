@@ -49,6 +49,10 @@ class PullRequestLaneSelectionTests(unittest.TestCase):
         for path in (
             "tests/js/package.json",
             "tests/js/package-lock.json",
+            "tests/js/vitest.config.ts",
+            "tests/js/vitest.global.ts",
+            "tests/shared/js-bootstrap.ts",
+            "scripts/ci/owned-server.py",
             "tests/js-browser/package.json",
             "tests/js-browser/package-lock.json",
             "tests/js-browser/playwright.maplibre.config.ts",

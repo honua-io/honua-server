@@ -109,6 +109,12 @@ def downgrade_operation(process_id: str) -> dict:
     return matrix
 
 
+def remove_operation(process_id: str) -> dict:
+    matrix = json.loads(GP_MATRIX.read_text(encoding="utf-8"))
+    matrix["operations"] = [op for op in matrix["operations"] if op.get("processId") != process_id]
+    return matrix
+
+
 class LayerExecutionProofReceiptTests(unittest.TestCase):
     def test_valid_trx_cites_all_six_proven_layer_execution_tests(self) -> None:
         entries = [(name.replace("_", " "), "Passed") for name in EXPECTED_SIX_TESTS]
@@ -152,6 +158,14 @@ class LayerExecutionProofReceiptTests(unittest.TestCase):
         result = run_receipt_step(entries, matrix_doc=matrix)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("matrix cites 4 layer execution receipt(s)", result.stdout)
+
+    def test_missing_layer_row_fails_step(self) -> None:
+        entries = [(name.replace("_", " "), "Passed") for name in EXPECTED_SIX_TESTS]
+        geoservices_process_id = load_layer_process_ids_by_class()["GeoServicesSourceExecutionProofTests"]
+        matrix = remove_operation(geoservices_process_id)
+        result = run_receipt_step(entries, matrix_doc=matrix)
+        self.assertNotEqual(0, result.returncode, "step should fail when a layer row disappears from the matrix")
+        self.assertIn(geoservices_process_id, result.stdout + result.stderr)
 
     def test_layer_execution_proof_doc_names_current_geoservices_class_and_tests(self) -> None:
         doc = LAYER_PROOF_DOC.read_text(encoding="utf-8")

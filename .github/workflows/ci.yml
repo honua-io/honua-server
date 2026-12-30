@@ -3308,6 +3308,14 @@ jobs:
           proof_path_re='/Execution/(LayerSource|GeoServicesSource|LayerSink)ExecutionProofTests[.]cs$'
           selection_broken=0
           for process_id in source.honua-layer source.esri-featureserver sink.honua-layer; do
+            row_exists=$(jq -r --arg pid "${process_id}" \
+              '[.operations[] | select(.processId == $pid)] | length' \
+              eng/gp-operation-matrix.v1.json)
+            if [[ "${row_exists}" -lt 1 ]]; then
+              echo "::error::the matrix is missing expected layer execution row ${process_id} — the receipt selection is broken"
+              selection_broken=1
+              continue
+            fi
             is_proven=$(jq -r --arg pid "${process_id}" \
               '[.operations[] | select(.processId == $pid and .status == "proven")] | length' \
               eng/gp-operation-matrix.v1.json)
