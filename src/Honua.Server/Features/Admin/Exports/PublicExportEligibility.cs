@@ -23,15 +23,32 @@ internal sealed record PublicExportLayerTarget(string ServiceId, string Resource
 
 internal sealed record PublicExportLayer(MetadataV2Object Resource, MetadataV2Service Service, MetadataV2Layer Publication);
 
+internal enum PublicExportEligibilityStatus
+{
+    Eligible,
+    Ineligible,
+    Unverified
+}
+
 internal sealed record PublicExportEligibilityResult
 {
-    public bool IsEligible { get; init; }
+    public PublicExportEligibilityStatus Status { get; init; }
+
+    public bool IsEligible => Status == PublicExportEligibilityStatus.Eligible;
+
+    public bool IsUnverified => Status == PublicExportEligibilityStatus.Unverified;
 
     public string? Reason { get; init; }
 
-    public static PublicExportEligibilityResult Eligible { get; } = new() { IsEligible = true };
+    public Exception? Failure { get; init; }
 
-    public static PublicExportEligibilityResult Ineligible(string reason) => new() { IsEligible = false, Reason = reason };
+    public static PublicExportEligibilityResult Eligible { get; } = new() { Status = PublicExportEligibilityStatus.Eligible };
+
+    public static PublicExportEligibilityResult Ineligible(string reason)
+        => new() { Status = PublicExportEligibilityStatus.Ineligible, Reason = reason };
+
+    public static PublicExportEligibilityResult Unverified(string reason, Exception? failure = null)
+        => new() { Status = PublicExportEligibilityStatus.Unverified, Reason = reason, Failure = failure };
 }
 
 // A public Export is served directly from object storage / CDN with no server in the request path.
@@ -75,6 +92,7 @@ internal sealed class PublicExportEligibility(
             return PublicExportEligibilityResult.Ineligible(ReasonNotPubliclyPublished);
         }
 
+        PublicExportEligibilityResult? unverified = null;
         foreach (var layer in layers)
         {
             if (LayerReadSecurityTarget.ForLayer(snapshot, resource, layer).HasPermanentFilter)
@@ -83,13 +101,19 @@ internal sealed class PublicExportEligibility(
             }
 
             var result = await EvaluateAsync(new PublicExportLayer(resource, service, layer), cancellationToken).ConfigureAwait(false);
+            if (result.IsUnverified)
+            {
+                unverified ??= result;
+                continue;
+            }
+
             if (!result.IsEligible)
             {
                 return result;
             }
         }
 
-        return PublicExportEligibilityResult.Eligible;
+        return unverified ?? PublicExportEligibilityResult.Eligible;
     }
 
     public async Task<PublicExportEligibilityResult> EvaluateAsync(
@@ -164,9 +188,9 @@ internal sealed class PublicExportEligibility(
                 ? PublicExportEligibilityResult.Ineligible(ReasonHiddenField)
                 : PublicExportEligibilityResult.Eligible;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
         {
-            return PublicExportEligibilityResult.Ineligible(ReasonPolicyEvaluationFailed);
+            return PublicExportEligibilityResult.Unverified(ReasonPolicyEvaluationFailed, exception);
         }
     }
 

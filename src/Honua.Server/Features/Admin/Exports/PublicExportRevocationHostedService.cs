@@ -35,9 +35,11 @@ internal sealed partial class PublicExportRevocationHostedService(
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
     internal static readonly TimeSpan EligibilitySweepInterval = TimeSpan.FromMinutes(5);
+    internal const int PersistentPolicyFailureEscalationThreshold = 3;
 
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private DateTimeOffset? _lastEligibilitySweepAt;
+    private int _consecutivePolicyVerificationFailures;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -96,9 +98,23 @@ internal sealed partial class PublicExportRevocationHostedService(
 
         try
         {
-            // An export whose unpublish check failed was logged by the service and waits for the
-            // next scheduled sweep; only a failure of the whole sweep retries on the next tick.
-            _ = await revocation.SweepEligibilityAsync(stoppingToken).ConfigureAwait(false);
+            var result = await revocation.SweepEligibilityAsync(stoppingToken).ConfigureAwait(false);
+            if (result.UnverifiedExportCount > 0)
+            {
+                _consecutivePolicyVerificationFailures++;
+                if (_consecutivePolicyVerificationFailures >= PersistentPolicyFailureEscalationThreshold)
+                {
+                    LogPersistentPolicyVerificationFailure(
+                        logger,
+                        result.UnverifiedExportCount,
+                        _consecutivePolicyVerificationFailures,
+                        result.PolicyVerificationFailure);
+                }
+
+                return;
+            }
+
+            _consecutivePolicyVerificationFailures = 0;
             _lastEligibilitySweepAt = _timeProvider.GetUtcNow();
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -114,4 +130,9 @@ internal sealed partial class PublicExportRevocationHostedService(
     [LoggerMessage(EventId = 10343, Level = LogLevel.Warning,
         Message = "Public export eligibility sweep failed; re-evaluation will retry on the next tick.")]
     private static partial void LogEligibilitySweepFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 10347, Level = LogLevel.Error,
+        Message = "Public export eligibility sweep could not verify read policies for {UnverifiedCount} export(s) across {ConsecutiveFailures} consecutive attempts.")]
+    private static partial void LogPersistentPolicyVerificationFailure(
+        ILogger logger, int unverifiedCount, int consecutiveFailures, Exception? exception);
 }

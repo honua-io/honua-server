@@ -11,6 +11,11 @@ using Microsoft.Extensions.Configuration;
 
 namespace Honua.Server.Features.Admin.Exports;
 
+internal sealed record PublicExportEligibilitySweepResult(
+    Exception? UnpublishCheckFailure = null,
+    Exception? PolicyVerificationFailure = null,
+    int UnverifiedExportCount = 0);
+
 // Durable revocation state machine for public Exports:
 // Requested -> ObjectsDeleted -> CatalogRewritten -> InvalidationCreated(id) -> Completed.
 // Persisted before every step so a crash between any two steps resumes cleanly on restart.
@@ -40,49 +45,79 @@ internal sealed partial class PublicExportRevocationService(
         IReadOnlyCollection<int>? layerIds,
         CancellationToken cancellationToken = default)
     {
-        var unpublishCheckFailure = await SweepEligibilityAsync(cancellationToken).ConfigureAwait(false);
-        if (unpublishCheckFailure is not null)
+        var sweep = await SweepEligibilityAsync(cancellationToken).ConfigureAwait(false);
+        var failure = sweep.PolicyVerificationFailure ?? sweep.UnpublishCheckFailure;
+        if (failure is not null)
         {
-            ExceptionDispatchInfo.Capture(unpublishCheckFailure).Throw();
+            ExceptionDispatchInfo.Capture(failure).Throw();
         }
     }
 
-    // Re-evaluates every promoted export. A failed unpublish check for one export is logged and
-    // returned rather than thrown: the other exports are still evaluated and that export waits
-    // for the next sweep. Failures that stop the whole sweep (graph, promoted list) still throw.
-    internal async Task<Exception?> SweepEligibilityAsync(CancellationToken cancellationToken)
+    private sealed class EligibilitySweepState(MetadataV2GraphSnapshot snapshot, string changeId)
+    {
+        public MetadataV2GraphSnapshot Snapshot { get; } = snapshot;
+        public string ChangeId { get; } = changeId;
+        public Exception? FirstUnpublishCheckFailure { get; set; }
+        public Exception? FirstPolicyVerificationFailure { get; set; }
+        public int UnverifiedExportCount { get; set; }
+
+        public PublicExportEligibilitySweepResult ToResult()
+            => new(FirstUnpublishCheckFailure, FirstPolicyVerificationFailure, UnverifiedExportCount);
+    }
+
+    // Re-evaluates every promoted export. Policy-read and unpublish-check failures for one export
+    // are logged and returned without revoking that export, while remaining exports are still checked.
+    // Failures that stop the whole sweep (graph, promoted list) still throw.
+    internal async Task<PublicExportEligibilitySweepResult> SweepEligibilityAsync(CancellationToken cancellationToken)
     {
         if (deps.Destination is null)
         {
-            return null;
+            return new PublicExportEligibilitySweepResult();
         }
 
         var promoted = await deps.StateStore.ListPromotedAsync(cancellationToken).ConfigureAwait(false);
         if (promoted.Count == 0)
         {
-            return null;
+            return new PublicExportEligibilitySweepResult();
         }
 
-        var snapshot = await deps.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var changeId = ResolveCurrentChangeId();
-
-        Exception? firstUnpublishCheckFailure = null;
+        var state = new EligibilitySweepState(
+            await deps.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false),
+            ResolveCurrentChangeId());
         foreach (var export in promoted)
         {
-            if (!await StillEligibleAsync(export, snapshot, cancellationToken).ConfigureAwait(false))
-            {
-                await RequestRevocationAsync(
-                    new PublicExportRevocationRequest(export.PublicationId, ReasonAccessRestricted, changeId),
-                    cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-
-            var failure = await TryRevokeIfUnpublishedAsync(
-                export, changeId, cancellationToken).ConfigureAwait(false);
-            firstUnpublishCheckFailure ??= failure;
+            await SweepExportAsync(export, state, cancellationToken).ConfigureAwait(false);
         }
 
-        return firstUnpublishCheckFailure;
+        return state.ToResult();
+    }
+
+    private async Task SweepExportAsync(
+        PromotedExportRecord export,
+        EligibilitySweepState state,
+        CancellationToken cancellationToken)
+    {
+        var eligibility = await EvaluateEligibilityAsync(export, state.Snapshot, cancellationToken).ConfigureAwait(false);
+        if (eligibility.IsUnverified)
+        {
+            state.UnverifiedExportCount++;
+            LogPolicyVerificationFailed(logger, export.PublicationId, eligibility.Failure);
+            state.FirstPolicyVerificationFailure ??= eligibility.Failure
+                ?? new InvalidOperationException(eligibility.Reason ?? PublicExportEligibility.ReasonPolicyEvaluationFailed);
+            return;
+        }
+
+        if (!eligibility.IsEligible)
+        {
+            await RequestRevocationAsync(
+                new PublicExportRevocationRequest(export.PublicationId, ReasonAccessRestricted, state.ChangeId),
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var failure = await TryRevokeIfUnpublishedAsync(
+            export, state.ChangeId, cancellationToken).ConfigureAwait(false);
+        state.FirstUnpublishCheckFailure ??= failure;
     }
 
     public Task<PublicExportRevocationRecord> RevokeUnpublishedAsync(
@@ -487,16 +522,14 @@ internal sealed partial class PublicExportRevocationService(
         return marker is not null && pointer.SwitchedAt <= marker.UnpublishedAt;
     }
 
-    private async Task<bool> StillEligibleAsync(
+    private Task<PublicExportEligibilityResult> EvaluateEligibilityAsync(
         PromotedExportRecord export,
         MetadataV2GraphSnapshot snapshot,
         CancellationToken cancellationToken)
-    {
-        var target = new PublicExportLayerTarget(export.ServiceId, export.ResourceId, export.LayerId);
-        var result = await deps.Eligibility.EvaluateSnapshotAsync(
-            snapshot, target, cancellationToken).ConfigureAwait(false);
-        return result.IsEligible;
-    }
+        => deps.Eligibility.EvaluateSnapshotAsync(
+            snapshot,
+            new PublicExportLayerTarget(export.ServiceId, export.ResourceId, export.LayerId),
+            cancellationToken);
 
     private string ResolveCurrentChangeId()
         => deps.HttpContextAccessor?.HttpContext is { } context
@@ -515,4 +548,9 @@ internal sealed partial class PublicExportRevocationService(
         Message = "Failed to check unpublish state for promoted export {PublicationId}; deferring to next sweep.")]
     private static partial void LogUnpublishCheckFailed(
         ILogger logger, string publicationId, Exception exception);
+
+    [LoggerMessage(EventId = 10346, Level = LogLevel.Warning,
+        Message = "Read policy verification failed for promoted export {PublicationId}; skipping revocation and retrying on next sweep.")]
+    private static partial void LogPolicyVerificationFailed(
+        ILogger logger, string publicationId, Exception? exception);
 }
