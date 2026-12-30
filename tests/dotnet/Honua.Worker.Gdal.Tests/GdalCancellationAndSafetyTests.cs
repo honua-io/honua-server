@@ -69,9 +69,9 @@ public sealed class GdalCancellationAndSafetyTests
         using var jobCts = new CancellationTokenSource();
         var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
-            if (tool == "python3" && args.Any(a => a.EndsWith("gdal_zarr_ownership.py", StringComparison.Ordinal)))
+            if (GdalMultidimCoverageExecutorTests.TryHandleOwnershipScript(tool, args) is { } ownership)
             {
-                return new GdalCommandResult { ExitCode = 0, StandardOutput = """{"status":"absent"}""" };
+                return ownership;
             }
 
             if (tool == "gdalmdimtranslate")
@@ -141,9 +141,9 @@ public sealed class GdalCancellationAndSafetyTests
     private static FakeGdalCommandRunner NewFallbackCancelRunner(string cancelOnTool, CancellationTokenSource jobCts)
         => new((tool, args, _) =>
         {
-            if (tool == "python3" && args.Any(a => a.EndsWith("gdal_zarr_ownership.py", StringComparison.Ordinal)))
+            if (GdalMultidimCoverageExecutorTests.TryHandleOwnershipScript(tool, args) is { } ownership)
             {
-                return new GdalCommandResult { ExitCode = 0, StandardOutput = """{"status":"absent"}""" };
+                return ownership;
             }
 
             if (tool == cancelOnTool)

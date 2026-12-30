@@ -7,6 +7,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit.Attributes;
 using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
 
 namespace Honua.Worker.Gdal.Tests;
 
@@ -59,7 +60,7 @@ public sealed partial class GdalMultidimCoverageExecutorTests
             File.ReadAllText(sentinelPath).Should().Be("unrelated-store");
             var derivedRoot = ReadZarrRootPath(context.Artifacts.Single());
             derivedRoot.Should().Be("data/sst.nc.honua-reg-7.zarr");
-            var markerPath = Path.Join(localRoot, derivedRoot, ".honua-derived-zarr.json");
+            var markerPath = Path.Join(localRoot, derivedRoot + ".honua-owner.json");
             File.Exists(markerPath).Should().BeTrue();
             using var marker = JsonDocument.Parse(await File.ReadAllTextAsync(markerPath));
             marker.RootElement.GetProperty("registrationId").GetString().Should().Be("7");
@@ -115,7 +116,7 @@ public sealed partial class GdalMultidimCoverageExecutorTests
             var targetZarr = Path.Join(dataDir, "sst.nc.honua-reg-7.zarr");
             Directory.CreateDirectory(targetZarr);
             await File.WriteAllTextAsync(
-                Path.Join(targetZarr, ".honua-derived-zarr.json"),
+                targetZarr + ".honua-owner.json",
                 """{"owner":"honua-multidim-derived-zarr","version":1,"registrationId":"999","sourceObjectKey":"data/sst.nc"}""");
             var sentinelPath = Path.Join(targetZarr, "foreign.txt");
             await File.WriteAllTextAsync(sentinelPath, "other-registration");
@@ -174,7 +175,7 @@ public sealed partial class GdalMultidimCoverageExecutorTests
             var targetZarr = Path.Join(dataDir, "sst.nc.honua-reg-7.zarr");
             Directory.CreateDirectory(targetZarr);
             await File.WriteAllTextAsync(
-                Path.Join(targetZarr, ".honua-derived-zarr.json"),
+                targetZarr + ".honua-owner.json",
                 """{"owner":"honua-multidim-derived-zarr","version":1,"registrationId":"7","sourceObjectKey":"data/sst.nc"}""");
             await File.WriteAllTextAsync(Path.Join(dataDir, "sst.nc"), "fake-nc");
 
@@ -188,7 +189,7 @@ public sealed partial class GdalMultidimCoverageExecutorTests
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             runner.Invocations.Should().Contain(i => i.Tool == "gdalmdimtranslate");
             ReadZarrRootPath(context.Artifacts.Single()).Should().Be("data/sst.nc.honua-reg-7.zarr");
-            var markerPath = Path.Join(targetZarr, ".honua-derived-zarr.json");
+            var markerPath = targetZarr + ".honua-owner.json";
             File.Exists(markerPath).Should().BeTrue();
             using var marker = JsonDocument.Parse(await File.ReadAllTextAsync(markerPath));
             marker.RootElement.GetProperty("registrationId").GetString().Should().Be("7");
@@ -198,6 +199,68 @@ public sealed partial class GdalMultidimCoverageExecutorTests
         {
             GdalCli.CleanupScratch(localRoot);
         }
+    }
+
+    [UnitTest]
+    public async Task Execute_RetryAfterConversionFailedPartWay_ReplacesItsOwnPartialStore()
+    {
+        var localRoot = GdalCli.NewScratch("honua-multidim-partial-retry");
+        try
+        {
+            var dataDir = Path.Join(localRoot, "data");
+            Directory.CreateDirectory(dataDir);
+            await File.WriteAllTextAsync(Path.Join(dataDir, "sst.nc"), "fake-nc");
+            var conversions = 0;
+            var runner = new FakeGdalCommandRunner((tool, args, _) =>
+            {
+                if (tool != "gdalmdimtranslate")
+                {
+                    return new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson };
+                }
+
+                Directory.CreateDirectory(args[^1]);
+                File.WriteAllText(Path.Join(args[^1], ".zgroup"), """{"zarr_format":2}""");
+                return ++conversions == 1
+                    ? new GdalCommandResult { ExitCode = 1, StandardError = "ERROR 3: write interrupted" }
+                    : new GdalCommandResult { ExitCode = 0 };
+            });
+            var executor = NewLocalExecutor(runner, localRoot);
+            var job = JobWithRegistrationId("7", ("provider", "Local"), ("bucket", localRoot), ("objectKey", "data/sst.nc"));
+            var interrupted = new RecordingJobExecutionContext(job.OperationId);
+            var retried = new RecordingJobExecutionContext(job.OperationId);
+
+            await executor.ExecuteAsync(job, interrupted, default);
+            await executor.ExecuteAsync(job, retried, default);
+
+            using var firstArtifact = JsonDocument.Parse(DecodeDataUriJson(interrupted.Artifacts.Single()));
+            firstArtifact.RootElement.TryGetProperty("zarrError", out _).Should().BeTrue();
+            ReadZarrRootPath(retried.Artifacts.Single()).Should().Be("data/sst.nc.honua-reg-7.zarr");
+            conversions.Should().Be(2);
+        }
+        finally
+        {
+            GdalCli.CleanupScratch(localRoot);
+        }
+    }
+
+    [UnitTest]
+    public async Task Execute_RemoteOwnershipClaimFails_DoesNotStartConversion()
+    {
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
+            tool == "python3" && args.Contains("write")
+                ? new GdalCommandResult { ExitCode = 1, StandardError = "ERROR 1: access denied" }
+                : TryHandleOwnershipScript(tool, args)
+                    ?? new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson });
+        var executor = NewExecutor(runner, out _);
+        var job = JobWithRegistrationId("7", ("provider", "AwsS3"), ("bucket", "honua-cubes"), ("objectKey", "data/sst.nc"));
+        var context = new RecordingJobExecutionContext(job.OperationId);
+
+        await executor.ExecuteAsync(job, context, default);
+
+        runner.Invocations.Should().NotContain(i => i.Tool == "gdalmdimtranslate");
+        using var artifact = JsonDocument.Parse(DecodeDataUriJson(context.Artifacts.Single()));
+        artifact.RootElement.TryGetProperty("zarr", out _).Should().BeFalse();
+        artifact.RootElement.TryGetProperty("zarrError", out _).Should().BeTrue();
     }
 
     [UnitTest]
@@ -215,106 +278,41 @@ public sealed partial class GdalMultidimCoverageExecutorTests
         runner.Invocations.Should().BeEmpty();
     }
 
-    [UnitTest]
-    public async Task GdalZarrOwnershipScript_CheckAndWrite_EnforcesOwnershipAndRejectsOptionPaths()
+    [IntegrationTest]
+    [Trait("Category", "RasterExecutionProof")]
+    public async Task GdalZarrOwnershipScript_RunByPinnedContainerGdal_ReportsAndClaimsOwnership()
     {
+        const string sourceKey = "data/sst.nc";
         var scratch = GdalCli.NewScratch("honua-zarr-ownership-script");
         Directory.CreateDirectory(scratch);
         try
         {
-            var storeRoot = Path.Join(scratch, "store");
-            var target = Path.Join(storeRoot, "data", "sst.nc.honua-reg-7.zarr");
-            await WriteGdalVsiStubAsync(scratch);
+            var script = Path.Join(scratch, "gdal_zarr_ownership.py");
+            File.Copy(Path.Join(AppContext.BaseDirectory, "Scripts", "gdal_zarr_ownership.py"), script);
+            var destination = Path.Join(scratch, "sst.nc.honua-reg-7.zarr");
+            var runner = GdalProofRuntime.CreateRunner();
+            async Task<string> RunScript(string action, string registrationId)
+            {
+                var result = await runner.RunAsync(
+                    "python3", [script, action, destination, sourceKey, registrationId], scratch, default);
+                result.ExitCode.Should().Be(0, result.StandardError);
+                return result.StandardOutput.Trim();
+            }
 
-            var badPath = await RunOwnershipScriptAsync(scratch, "check", "--optfile", "data/sst.nc", "7");
-            badPath.ExitCode.Should().NotBe(0);
+            (await RunScript("check", "7")).Should().Be("""{"status":"absent"}""");
+            (await RunScript("write", "7")).Should().Be("""{"status":"written"}""");
+            (await RunScript("check", "7")).Should().Be("""{"status":"owned"}""");
+            Directory.CreateDirectory(destination);
+            (await RunScript("check", "7")).Should().Be("""{"status":"owned"}""");
+            (await RunScript("check", "999")).Should().Be("""{"status":"unowned"}""");
 
-            var absent = await RunOwnershipScriptAsync(scratch, "check", target, "data/sst.nc", "7");
-            absent.ExitCode.Should().Be(0, absent.Stderr);
-            absent.Stdout.Trim().Should().Be("""{"status":"absent"}""");
-
-            Directory.CreateDirectory(target);
-            var unowned = await RunOwnershipScriptAsync(scratch, "check", target, "data/sst.nc", "7");
-            unowned.ExitCode.Should().Be(0, unowned.Stderr);
-            unowned.Stdout.Trim().Should().Be("""{"status":"unowned"}""");
-
-            var written = await RunOwnershipScriptAsync(scratch, "write", target, "data/sst.nc", "7");
-            written.ExitCode.Should().Be(0, written.Stderr);
-            written.Stdout.Trim().Should().Be("""{"status":"written"}""");
-
-            var owned = await RunOwnershipScriptAsync(scratch, "check", target, "data/sst.nc", "7");
-            owned.ExitCode.Should().Be(0, owned.Stderr);
-            owned.Stdout.Trim().Should().Be("""{"status":"owned"}""");
-
-            var foreign = await RunOwnershipScriptAsync(scratch, "check", target, "data/sst.nc", "999");
-            foreign.ExitCode.Should().Be(0, foreign.Stderr);
-            foreign.Stdout.Trim().Should().Be("""{"status":"unowned"}""");
+            File.Delete(destination + ".honua-owner.json");
+            (await RunScript("check", "7")).Should().Be("""{"status":"unowned"}""");
         }
         finally
         {
             GdalCli.CleanupScratch(scratch);
         }
-    }
-
-    private static async Task WriteGdalVsiStubAsync(string scratch)
-    {
-        var stubDir = Path.Join(scratch, "osgeo");
-        Directory.CreateDirectory(stubDir);
-        await File.WriteAllTextAsync(Path.Join(stubDir, "__init__.py"), string.Empty);
-        await File.WriteAllTextAsync(Path.Join(stubDir, "gdal.py"), """
-            import os
-            VSI_STAT_EXISTS_FLAG = 1
-            VSI_STAT_SIZE_FLAG = 2
-            CE_Failure = 3
-            class _Stat:
-                def __init__(self, size):
-                    self.size = size
-            def UseExceptions(): pass
-            def ErrorReset(): pass
-            def GetLastErrorType(): return 0
-            def VSIStatL(path, flags):
-                if not os.path.exists(path):
-                    return None
-                return _Stat(0 if os.path.isdir(path) else os.path.getsize(path))
-            def ReadDirEx(path, max_files):
-                return os.listdir(path)[:max_files] if os.path.isdir(path) else None
-            def VSIFOpenL(path, mode):
-                if "w" in mode:
-                    os.makedirs(os.path.dirname(path), exist_ok=True)
-                return open(path, mode)
-            def VSIFReadL(size, count, handle): return handle.read(size * count)
-            def VSIFWriteL(data, size, count, handle):
-                handle.write(data)
-                return len(data)
-            def VSIFCloseL(handle):
-                handle.close()
-                return 0
-            """);
-    }
-
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunOwnershipScriptAsync(
-        string pythonPath,
-        params string[] scriptArgs)
-    {
-        var startInfo = new System.Diagnostics.ProcessStartInfo
-        {
-            FileName = "python3",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        startInfo.ArgumentList.Add(Path.Join(AppContext.BaseDirectory, "Scripts", "gdal_zarr_ownership.py"));
-        foreach (var arg in scriptArgs)
-        {
-            startInfo.ArgumentList.Add(arg);
-        }
-
-        startInfo.Environment["PYTHONPATH"] = pythonPath;
-        using var process = System.Diagnostics.Process.Start(startInfo)!;
-        var stdout = await process.StandardOutput.ReadToEndAsync();
-        var stderr = await process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        return (process.ExitCode, stdout, stderr);
     }
 
     private static ExecutionJobRecord JobWithRegistrationId(
@@ -365,7 +363,7 @@ public sealed partial class GdalMultidimCoverageExecutorTests
         return new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson };
     });
 
-    private static GdalCommandResult? TryHandleOwnershipScript(string tool, IReadOnlyList<string> args)
+    internal static GdalCommandResult? TryHandleOwnershipScript(string tool, IReadOnlyList<string> args)
     {
         if (tool != "python3" || !args.Any(a => a.EndsWith("gdal_zarr_ownership.py", StringComparison.Ordinal)))
         {

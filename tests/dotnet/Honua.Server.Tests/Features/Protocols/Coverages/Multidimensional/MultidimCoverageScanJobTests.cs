@@ -18,7 +18,7 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Coverages.Multidimensional;
 
-public sealed class MultidimCoverageScanJobTests
+public sealed partial class MultidimCoverageScanJobTests
 {
     private const string GdalMdimInfoJson =
         """{"type":"group","driver":"netCDF","name":"/","arrays":{"sst":{"datatype":"Float32","dimensions":["/time"],"dimension_size":[3],"block_size":[1],"unit":"degC"}}}""";
@@ -408,7 +408,9 @@ public sealed class MultidimCoverageScanJobTests
             CreatedAt = DateTimeOffset.UtcNow,
         };
 
-    private static ICloudRangeReader BuildConsolidatedZarrReader(CloudStorageProvider provider)
+    private static ICloudRangeReader BuildConsolidatedZarrReader(
+        CloudStorageProvider provider,
+        string rootPath = "maui/sst.zarr")
     {
         var bytes = Encoding.UTF8.GetBytes("""
             {"zarr_consolidated_format":1,"metadata":{
@@ -419,9 +421,9 @@ public sealed class MultidimCoverageScanJobTests
             """);
         var reader = Substitute.For<ICloudRangeReader>();
         reader.Provider.Returns(provider);
-        reader.GetObjectSizeAsync(Arg.Any<string>(), "maui/sst.zarr/.zmetadata", Arg.Any<CancellationToken>())
+        reader.GetObjectSizeAsync(Arg.Any<string>(), rootPath + "/.zmetadata", Arg.Any<CancellationToken>())
             .Returns((long)bytes.Length);
-        reader.ReadRangeAsync(Arg.Any<string>(), "maui/sst.zarr/.zmetadata", Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+        reader.ReadRangeAsync(Arg.Any<string>(), rootPath + "/.zmetadata", Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(call => bytes.AsSpan((int)call.ArgAt<long>(2), Math.Min(call.ArgAt<int>(3), bytes.Length - (int)call.ArgAt<long>(2))).ToArray());
         return reader;
     }
