@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -145,6 +147,67 @@ public sealed class GeoZarrMultiscaleResolverTests
         discovery.TileMatrixSet!.Crs.Should().Be("http://www.opengis.net/def/crs/EPSG/0/3857");
         discovery.TileMatrixSet.TileMatrices.Select(static m => m.AssetPath).Should().Equal("2", "1", "0");
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadMetadataAndPlan_SouthUpOverviewWithoutScale_PreservesAscendingYAxis()
+    {
+        var objects = BuildSouthUpOverviewWithoutScaleStore("geo/southup");
+
+        var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(
+            new InMemoryZarrRangeReader(objects),
+            "bucket",
+            "geo/southup");
+
+        var levels = metadata.GeoZarr!.Multiscales!.Layout;
+        levels[0].SpatialTransform.Should().Equal(1000.0, 0.0, 0.0, 0.0, 1000.0, 0.0);
+        levels[1].SpatialTransform.Should().Equal(2000.0, 0.0, 0.0, 0.0, 2000.0, 0.0);
+
+        var coarse = PlanFor16Px(metadata, new ZarrTileBounds(0, 0, 64000, 64000));
+        coarse.MultiscaleAssetPath.Should().Be("1");
+        coarse.YAxisAscending.Should().BeTrue();
+    }
+
+    private static Dictionary<string, byte[]> BuildSouthUpOverviewWithoutScaleStore(string root)
+        => new(StringComparer.Ordinal)
+        {
+            [$"{root}/zarr.json"] = Encoding.UTF8.GetBytes("""
+            {
+              "zarr_format": 3,
+              "node_type": "group",
+              "attributes": {
+                "proj:code": "EPSG:3857",
+                "spatial:dimensions": ["y", "x"],
+                "spatial:transform": [1000.0, 0.0, 0.0, 0.0, 1000.0, 0.0],
+                "spatial:bbox": [0.0, 0.0, 64000.0, 64000.0],
+                "spatial:shape": [64, 64],
+                "multiscales": {
+                  "layout": [
+                    { "asset": "0" },
+                    { "asset": "1", "derived_from": "0" }
+                  ]
+                }
+              }
+            }
+            """),
+            [$"{root}/0/zarr.json"] = BuildV3ArrayJson(64, 64),
+            [$"{root}/1/zarr.json"] = BuildV3ArrayJson(32, 32),
+        };
+
+    private static byte[] BuildV3ArrayJson(int rows, int cols)
+        => Encoding.UTF8.GetBytes($$"""
+            {
+              "zarr_format": 3,
+              "node_type": "array",
+              "shape": [{{rows}}, {{cols}}],
+              "data_type": "float32",
+              "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [{{rows}}, {{cols}}] } },
+              "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } },
+              "fill_value": "NaN",
+              "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }],
+              "dimension_names": ["y", "x"]
+            }
+            """);
 
     [Trait("Tier", "Fast")]
     [Fact]
