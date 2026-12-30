@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.MultiTenancy;
@@ -11,13 +12,14 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Core.Features.Temporal.Services;
 
-public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrectiveJobSink
+public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrectiveJobSink, IHostedService
 {
     private static readonly TimeSpan ProgressTtl = TimeSpan.FromHours(24);
 
     private readonly ILogger<InProcessTemporalCorrectiveJobSink> _logger;
     private readonly IUniversalProgressStore? _progressStore;
     private readonly IHostApplicationLifetime? _lifetime;
+    private readonly ConcurrentDictionary<string, Task> _inFlight = new(StringComparer.Ordinal);
 
     public InProcessTemporalCorrectiveJobSink(
         ILogger<InProcessTemporalCorrectiveJobSink> logger,
@@ -56,14 +58,41 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
 
         var shutdownToken = _lifetime?.ApplicationStopping ?? CancellationToken.None;
 
-        // Detach the corrective run from the request scope so submission returns a queued handle the
-        // client polls via the persisted job status. Exceptions are logged and recorded as a Failed
-        // terminal status rather than crashing the host.
-        _ = Task.Run(
+        var task = Task.Run(
             () => RunCorrectiveJobAsync(jobId, operationName, serviceId, layerId, queued, token => RunAsTenantAsync(job, token), shutdownToken),
             CancellationToken.None);
+        TrackInFlight(jobId, task);
 
         return (jobId, "Queued");
+    }
+
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        var pending = _inFlight.Values.ToArray();
+        if (pending.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.WhenAll(pending).WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    private void TrackInFlight(string jobId, Task task)
+    {
+        _inFlight[jobId] = task;
+        _ = task.ContinueWith(
+            finished => _inFlight.TryRemove(new KeyValuePair<string, Task>(jobId, finished)),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private static async Task RunAsTenantAsync(TemporalCorrectiveJob job, CancellationToken cancellationToken)
@@ -155,16 +184,11 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
 
         try
         {
-            var result = await _progressStore
-                .TrySetProgressAsync(new OperationProgressWrite(jobId, progress, ProgressTtl), expectedStatus, CancellationToken.None)
-                .ConfigureAwait(false);
-
-            if (result.Outcome == ProgressCompareAndSetOutcome.StatusMismatch &&
-                result.CurrentProgress is { Status: OperationStatus.Queued or OperationStatus.Processing } observed)
+            var result = await TryCompareAndSetAsync(jobId, progress, expectedStatus).ConfigureAwait(false);
+            if (result.Outcome == ProgressCompareAndSetOutcome.NotFound)
             {
-                result = await _progressStore
-                    .TrySetProgressAsync(new OperationProgressWrite(jobId, progress, ProgressTtl), observed.Status, CancellationToken.None)
-                    .ConfigureAwait(false);
+                await _progressStore.SetProgressAsync(jobId, progress, ProgressTtl, CancellationToken.None).ConfigureAwait(false);
+                return;
             }
 
             if (result.Outcome != ProgressCompareAndSetOutcome.Updated)
@@ -178,6 +202,26 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
         {
             LogCorrectiveJobProgressWriteFailed(jobId, operationName, ex);
         }
+    }
+
+    private async Task<ProgressCompareAndSetResult> TryCompareAndSetAsync(
+        string jobId,
+        TemporalCorrectiveJobProgress progress,
+        OperationStatus expectedStatus)
+    {
+        var result = await _progressStore!
+            .TrySetProgressAsync(new OperationProgressWrite(jobId, progress, ProgressTtl), expectedStatus, CancellationToken.None)
+            .ConfigureAwait(false);
+
+        if (result.Outcome == ProgressCompareAndSetOutcome.StatusMismatch &&
+            result.CurrentProgress is { Status: OperationStatus.Queued or OperationStatus.Processing } observed)
+        {
+            return await _progressStore
+                .TrySetProgressAsync(new OperationProgressWrite(jobId, progress, ProgressTtl), observed.Status, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+
+        return result;
     }
 
     [LoggerMessage(12130, LogLevel.Information, "Temporal corrective job {JobId} ({Operation}) started for {ServiceId}/{LayerId}")]
