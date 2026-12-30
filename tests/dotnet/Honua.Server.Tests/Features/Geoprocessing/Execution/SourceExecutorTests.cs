@@ -213,7 +213,7 @@ public sealed class SourceExecutorTests
 
     [UnitTheory]
     [InlineData("NOT A GEOMETRY")]
-    [InlineData("POINT (1 \u0662)")]
+    [InlineData("POINT (1 2)\ufffd")]
     public async Task CsvSource_InvalidWkt_EmitsWarning(string wkt)
     {
         var executor = new CsvSourceExecutor(Options());

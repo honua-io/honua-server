@@ -363,7 +363,7 @@ public sealed class ElevationEndpointTests : IAsyncLifetime
 
     [IntegrationTheory]
     [InlineData("NOT_VALID_WKT")]
-    [InlineData("LINESTRING(0 0, 1 \u0662)")]
+    [InlineData("LINESTRING(0 0, 1 1)\ufffd")]
     [Operation(Operations.ErrorHandling)]
     [Endpoint("GET /elevation/{datasetId}/profile")]
     public async Task GetElevationProfile_WithInvalidWkt_ReturnsUnprocessableEntity(string line)
