@@ -1088,10 +1088,17 @@ public sealed class SpecParser : ISpecParser
         var sectionPointers = BuildSectionPointers(sectionOrder);
         var builder = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
 
+        var sectionIndex = 0;
         for (var i = 0; i < comments.Count; i++)
         {
-            var targetPointer = ParseCommentOffset(comments[i].LocationKey) is int commentOffset
-                ? sectionPointers.FirstOrDefault(section => section.Offset > commentOffset).Pointer
+            var commentOffset = ParseCommentOffset(comments[i].LocationKey);
+            while (sectionIndex < sectionPointers.Count && sectionPointers[sectionIndex].Offset <= commentOffset)
+            {
+                sectionIndex++;
+            }
+
+            var targetPointer = commentOffset is not null && sectionIndex < sectionPointers.Count
+                ? sectionPointers[sectionIndex].Pointer
                 : null;
             builder[targetPointer is not null ? $"{targetPointer}#{i}" : $"/meta/comments/trailing#{i}"] = comments[i].Text;
         }

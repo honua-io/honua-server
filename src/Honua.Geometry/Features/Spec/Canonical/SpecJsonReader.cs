@@ -293,9 +293,7 @@ public static class SpecJsonReader
                     SourceSpan.Synthetic,
                     geometry,
                     wkt,
-                    element.TryGetProperty("crs", out var crsEl) && crsEl.ValueKind == JsonValueKind.String
-                        ? crsEl.GetString()
-                        : null);
+                    GetOptionalString(element, "crs"));
                 return true;
             }
             catch (ParseException)

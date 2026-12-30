@@ -141,8 +141,8 @@ values, not exceptions, so IDEs see a partial AST even when input is broken.
 
 | code                        | severity | emitted by       | meaning                                                                 |
 |-----------------------------|----------|------------------|-------------------------------------------------------------------------|
-| `SyntaxError`               | error    | lexer / parser   | malformed token (unterminated string, bad escape, unterminated comment) |
-| `ParseError`                | error    | parser           | unexpected token, missing separator, unknown section name               |
+| `SyntaxError`               | error    | lexer / parser   | malformed token (unterminated string, bad escape, unterminated comment) or an invalid token inside a WKT geometry |
+| `ParseError`                | error    | parser           | unexpected token, missing separator, unknown section name, unquoted bareword outside `compute.op` |
 | `DuplicateIdentifier`       | error    | resolver         | two sources/computes/outputs share an id                                |
 | `UnknownReference`          | error    | resolver         | `@foo` doesn't match any declared id                                    |
 | `CatalogUnavailable`        | warning  | resolver         | external catalog snapshot is empty (structural-only validation)         |
@@ -165,7 +165,7 @@ existing CQL2 diagnostic surface (which only exposes character offsets).
 | `filter`       | `input: dataset`                      | `where: string`              | no            |
 | `spatial_join` | `left: dataset`, `right: dataset`     | —                            | yes           |
 | `buffer`       | `input: dataset`                      | `distance` (+ optional `crs`)| yes           |
-| `reproject`    | `input: dataset`                      | `crs`                        | no            |
+| `reproject`    | `input: dataset` or `raster`          | `crs`                        | no            |
 | `zonal_stats`  | `zones: dataset`, `values: raster`    | —                            | no            |
 | `slope`        | `input: raster`                       | —                            | no            |
 

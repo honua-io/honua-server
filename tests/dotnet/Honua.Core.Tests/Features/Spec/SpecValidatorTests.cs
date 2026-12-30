@@ -308,16 +308,121 @@ public sealed class SpecValidatorTests
 
         datasetResult.Diagnostics.Should().BeEmpty();
         datasetResult.IsValid.Should().BeTrue();
+    }
 
-        var parsedRaster = _parser.Parse(
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(
+        """
+        compute r { op = reproject, inputs = { input = @dem }, params = { crs = "EPSG:3857" } }
+        compute s { op = slope, inputs = { input = @r } }
+        """)]
+    [InlineData(
+        """
+        compute s { op = slope, inputs = { input = @dem } }
+        compute r { op = reproject, inputs = { input = @s }, params = { crs = "EPSG:3857" } }
+        compute z { op = zonal_stats, inputs = { zones = @zones, values = @r } }
+        """)]
+    public void Validate_RasterThroughReproject_SucceedsWithoutTypeMismatch(string steps)
+    {
+        var result = Validate(
+            $$"""
+            grammar "v1.0"
+            source dem   { type = "raster", ref = "dem:1" }
+            source zones { type = "layer",  ref = "zones:1" }
+            {{steps}}
+            """,
+            BuildCatalog(("dem", SpecTypeKind.Raster), ("zones", SpecTypeKind.Dataset)));
+
+        result.Diagnostics.Should().BeEmpty();
+        result.IsValid.Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_VectorOperatorOnReprojectedRaster_ReportsTypeMismatch()
+    {
+        var result = Validate(
             """
             grammar "v1.0"
             source dem { type = "raster", ref = "dem:1" }
             compute r { op = reproject, inputs = { input = @dem }, params = { crs = "EPSG:3857" } }
-            """);
-        var resolver = new ReferenceResolver(parsedRaster.Document!, catalog, new OperatorCatalog());
+            compute f { op = filter, inputs = { input = @r }, params = { where = "a = 1" } }
+            """,
+            BuildCatalog(("dem", SpecTypeKind.Raster)));
+
+        result.Diagnostics.Should().ContainSingle(d => d.Code == SpecDiagnosticCode.TypeMismatch)
+            .Which.Message.Should().Contain("expects dataset but '@r' resolves to raster");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_ReprojectOfALiteral_ReportsBothAcceptedTypes()
+    {
+        var result = Validate(
+            """
+            grammar "v1.0"
+            compute r { op = reproject, inputs = { input = 5 }, params = { crs = "EPSG:3857" } }
+            """,
+            BuildCatalog());
+
+        result.Diagnostics.Should().ContainSingle(d => d.Code == SpecDiagnosticCode.TypeMismatch)
+            .Which.Message.Should().Contain("expects dataset or raster");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_StepAfterAnUnknownOperator_ReportsOnlyTheUnknownOperator()
+    {
+        var result = Validate(
+            """
+            grammar "v1.0"
+            source zones { type = "layer", ref = "zones:1" }
+            compute u { op = no_such_operator, inputs = { input = @zones } }
+            compute f { op = filter, inputs = { input = @u }, params = { where = "a = 1" } }
+            """,
+            BuildCatalog(("zones", SpecTypeKind.Dataset)));
+
+        result.Diagnostics.Should().ContainSingle()
+            .Which.Code.Should().Be(SpecDiagnosticCode.UnknownOperator);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_LongReprojectChainInReverseOrder_ForwardsTheSourceType()
+    {
+        const int stepCount = 10_000;
+        var steps = Enumerable.Range(0, stepCount).Select(static index =>
+            $"compute s{index} {{ op = reproject, inputs = {{ input = @s{index + 1} }}, params = {{ crs = \"EPSG:3857\" }} }}");
+        var spec = string.Join(
+            '\n',
+            [
+                "grammar \"v1.0\"",
+                $"source s{stepCount} {{ type = \"raster\", ref = \"dem:1\" }}",
+                .. steps,
+                "compute last { op = slope, inputs = { input = @s0 } }"
+            ]);
+
+        var result = Validate(spec, BuildCatalog(($"s{stepCount}", SpecTypeKind.Raster)));
+
+        result.Diagnostics.Should().BeEmpty();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Resolve_ReprojectStepsThatReferenceEachOther_LeavesTheirTypeUnknown()
+    {
+        var document = _parser.Parse(
+            """
+            grammar "v1.0"
+            compute a { op = reproject, inputs = { input = @b }, params = { crs = "EPSG:3857" } }
+            compute b { op = reproject, inputs = { input = @a }, params = { crs = "EPSG:3857" } }
+            """).Document!;
+        var resolver = new ReferenceResolver(document, BuildCatalog(), new OperatorCatalog());
+
         resolver.Resolve();
-        resolver.Locals["r"].Kind.Should().Be(SpecTypeKind.Raster);
+
+        resolver.Locals.Values.Should().HaveCount(2).And.OnlyContain(type => type.Kind == SpecTypeKind.Unknown);
     }
 
     [Trait("Tier", "Fast")]
@@ -395,6 +500,7 @@ public sealed class SpecValidatorTests
     [InlineData("""{"grammar":"v1.0","compute":[{"id":"c","op":"buffer","params":["bad"]}]}""")]
     [InlineData("""{"grammar":"v1.0","map":{"layers":"not-an-array"}}""")]
     [InlineData("""{"grammar":123}""")]
+    [InlineData("""{"grammar":"v1.0","sources":[{"id":"s","at":{"type":"geometry","crs":4326,"wkt":"POINT(1 2)"}}]}""")]
     public void SpecJsonReader_WrongKindSectionOrInvalidScopeTarget_ThrowsFormatException(string json)
     {
         var act = () => SpecJsonReader.Read(json);

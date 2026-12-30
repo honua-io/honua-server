@@ -68,6 +68,8 @@ internal sealed class ReferenceResolver
             computeById.TryAdd(step.Id, step);
         }
 
+        var stepTypes = new Dictionary<string, TypeRef>(StringComparer.Ordinal);
+
         foreach (var step in _document.Compute)
         {
             if (_locals.ContainsKey(step.Id))
@@ -79,17 +81,45 @@ internal sealed class ReferenceResolver
                 continue;
             }
 
-            var visiting = new HashSet<string>(StringComparer.Ordinal) { step.Id };
-            var outputType = ResolveComputeOutputType(step, computeById, visiting);
-            _locals[step.Id] = (outputType, step.Span);
+            _locals[step.Id] = (ResolveStepType(step, computeById, stepTypes), step.Span);
         }
     }
 
-    private TypeRef ResolveComputeOutputType(
+    private TypeRef ResolveStepType(
         ComputeStep step,
         IReadOnlyDictionary<string, ComputeStep> computeById,
-        HashSet<string> visiting)
+        Dictionary<string, TypeRef> stepTypes)
     {
+        var forwardingSteps = new HashSet<string>(StringComparer.Ordinal);
+        var type = TypeRef.Intrinsic(SpecTypeKind.Unknown);
+        ComputeStep? current = step;
+        while (current is not null && forwardingSteps.Add(current.Id))
+        {
+            if (FindSettledType(current, stepTypes) is { } settled)
+            {
+                type = settled;
+                break;
+            }
+
+            current = FindForwardedInput(current) is { } input ? computeById.GetValueOrDefault(input.Root) : null;
+        }
+
+        foreach (var id in forwardingSteps)
+        {
+            stepTypes[id] = type;
+        }
+
+        return type;
+    }
+
+    // Null while the type still depends on another compute step.
+    private TypeRef? FindSettledType(ComputeStep step, Dictionary<string, TypeRef> stepTypes)
+    {
+        if (stepTypes.TryGetValue(step.Id, out var known))
+        {
+            return known;
+        }
+
         var signature = _operators.Lookup(step.OperatorName);
         if (signature is null)
         {
@@ -101,37 +131,17 @@ internal sealed class ReferenceResolver
             return signature.Output;
         }
 
-        return ResolveForwardingOutputType(step, computeById, visiting);
+        return FindForwardedInput(step) is { } input && _locals.TryGetValue(input.Root, out var local)
+            ? local.Type
+            : null;
     }
 
-    private TypeRef ResolveForwardingOutputType(
-        ComputeStep step,
-        IReadOnlyDictionary<string, ComputeStep> computeById,
-        HashSet<string> visiting)
-    {
-        var inputRef = step.Inputs?.Fields
-            .Where(field => string.Equals(field.Key, "input", StringComparison.Ordinal))
-            .Select(field => field.Value)
+    private static ReferenceNode? FindForwardedInput(ComputeStep step)
+        => step.Inputs?.Fields
+            .Where(static field => string.Equals(field.Key, "input", StringComparison.Ordinal))
+            .Select(static field => field.Value)
             .OfType<ReferenceNode>()
             .LastOrDefault();
-
-        if (inputRef is null)
-        {
-            return TypeRef.Intrinsic(SpecTypeKind.Unknown);
-        }
-
-        if (_locals.TryGetValue(inputRef.Root, out var resolved))
-        {
-            return resolved.Type;
-        }
-
-        if (computeById.TryGetValue(inputRef.Root, out var upstream) && visiting.Add(upstream.Id))
-        {
-            return ResolveComputeOutputType(upstream, computeById, visiting);
-        }
-
-        return TypeRef.Intrinsic(SpecTypeKind.Unknown);
-    }
 
     private void RegisterOutputs()
     {
