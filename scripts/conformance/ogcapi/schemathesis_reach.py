@@ -21,7 +21,7 @@ COLLECTION = "/collections/{collectionId}"
 FEATURE = "/collections/{collectionId}/items/{featureId}"
 
 
-def seeds(collection: str, features: list[dict]) -> dict[str, dict]:
+def seeds(collection: str, features: list[dict], join: str) -> dict[str, dict]:
     """The parts of a valid request that an operation needs besides its path."""
     changed = {key: features[0][key] for key in ("type", "geometry", "properties")}
     return {
@@ -33,7 +33,7 @@ def seeds(collection: str, features: list[dict]) -> dict[str, dict]:
         f"POST {COLLECTION}/buffer-aggregate": {"body": {"distance": 100}},
         f"POST {COLLECTION}/clusters": {"body": {"algorithm": "kmeans", "k": 2}},
         f"POST {COLLECTION}/density": {"body": {"cellSize": 100000}},
-        f"POST {COLLECTION}/spatial-join": {"body": {"joinLayerId": int(collection)}},
+        f"POST {COLLECTION}/spatial-join": {"body": {"joinLayerId": int(join), "predicate": "Intersects"}},
         f"GET {COLLECTION}/h3": {"query": {"resolution": 3}},
         f"POST {COLLECTION}/items": {"body": changed, "media_type": "application/geo+json"},
         f"POST {COLLECTION}/items/batch": {"body": {"operations": [{"type": "CREATE", "feature": changed}]}},
@@ -89,7 +89,7 @@ if answers_path := os.environ.get("SCHEMATHESIS_ANSWERS"):
     import schemathesis
 
     TARGET = json.loads(Path(os.environ["SCHEMATHESIS_TARGET"]).read_text(encoding="utf-8"))
-    SEEDS = seeds(TARGET["collection"], TARGET["features"])
+    SEEDS = seeds(**TARGET)
     EXISTING = {"collectionId": TARGET["collection"], "featureId": str(TARGET["features"][0]["id"])}
 
     @schemathesis.hook

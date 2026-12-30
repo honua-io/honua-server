@@ -11,10 +11,13 @@ import urllib.request
 from pathlib import Path
 
 
+def read(url: str) -> dict:
+    with urllib.request.urlopen(url, timeout=30) as response:
+        return json.load(response)
+
+
 def main(api_url: str, collection: str, directory: str) -> None:
-    items = f"{api_url}/collections/{urllib.parse.quote(collection, safe='')}/items?limit=50&f=json"
-    with urllib.request.urlopen(items, timeout=30) as response:
-        features = json.load(response)["features"]
+    features = read(f"{api_url}/collections/{urllib.parse.quote(collection, safe='')}/items?limit=50&f=json")["features"]
     if not features:
         raise SystemExit(f"collection {collection} has no feature to test with")
     api_key = os.environ.get("HONUA_API_KEY")
@@ -32,7 +35,9 @@ def main(api_url: str, collection: str, directory: str) -> None:
     ]
     target = Path(directory)
     (target / "schemathesis.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    (target / "target.json").write_text(json.dumps({"collection": collection, "features": features}), encoding="utf-8")
+    others = [other["id"] for other in read(f"{api_url}/collections?f=json")["collections"] if other["id"] != collection]
+    seeds = {"collection": collection, "features": features, "join": next(iter(others), collection)}
+    (target / "target.json").write_text(json.dumps(seeds), encoding="utf-8")
 
 
 if __name__ == "__main__":

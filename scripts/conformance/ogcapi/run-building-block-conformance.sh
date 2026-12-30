@@ -161,9 +161,14 @@ if [[ -z "$postgres_container" ]]; then
     echo "Postgres container was not created" >&2
     exit 1
 fi
-docker cp "$REPO_ROOT/docker/cite/ogc-api-features/seed.sql" "$postgres_container:/tmp/ogcapi-building-blocks-seed.sql"
-docker exec "$postgres_container" psql -v ON_ERROR_STOP=1 -U postgres -d honua_cite \
-    -f /tmp/ogcapi-building-blocks-seed.sql >/dev/null
+# The PostGIS image has no H3 extension, and its Debian release is only in the archive of the package repository.
+docker exec "$postgres_container" bash -c '
+    sed -i "s#http://apt.postgresql.org#https://apt-archive.postgresql.org#" /etc/apt/sources.list.d/pgdg.list
+    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends postgresql-16-h3
+' >/dev/null
+for seed in docker/cite/ogc-api-features/seed.sql scripts/conformance/ogcapi/building-blocks-seed.sql; do
+    docker exec -i "$postgres_container" psql -v ON_ERROR_STOP=1 -U postgres -d honua_cite <"$REPO_ROOT/$seed" >/dev/null
+done
 
 compose up -d honua-server
 wait_for_service honua-server 300

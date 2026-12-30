@@ -64,7 +64,11 @@ class Api(BaseHTTPRequestHandler):
     features = FEATURES
 
     def do_GET(self) -> None:
-        bodies = {"/openapi.json": DOCUMENT, "/ogc/features/collections/1/items": self.features}
+        bodies = {
+            "/openapi.json": DOCUMENT,
+            "/ogc/features/collections": {"collections": [{"id": "1"}, {"id": "2"}]},
+            "/ogc/features/collections/1/items": self.features,
+        }
         body = bodies.get(self.path.split("?")[0])
         self.send_response(404 if body is None else 200)
         self.end_headers()
