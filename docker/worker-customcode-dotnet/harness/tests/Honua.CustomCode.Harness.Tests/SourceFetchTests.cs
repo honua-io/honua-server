@@ -187,7 +187,8 @@ public sealed class SourceFetchTests
         var dir = Directory.CreateTempSubdirectory("ccnet-fetch-cancel");
         try
         {
-            var act = () => fetch.ClonePinned("https://github.com/x/y.git", ValidSha, dir.FullName, cts.Token);
+            var target = new PinnedSourceTarget("https://github.com/x/y.git", ValidSha, dir.FullName);
+            var act = () => fetch.ClonePinned(target, cts.Token);
 
             act.Should().Throw<OperationCanceledException>();
             called.Should().BeFalse("git must not be invoked after cancellation");

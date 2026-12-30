@@ -15,6 +15,8 @@ public sealed class SourceFetchException(string message) : Exception(message);
 /// <param name="StdErr">Captured standard error.</param>
 public sealed record ProcessResult(int ExitCode, string StdOut, string StdErr);
 
+internal sealed record PinnedSourceTarget(string RepoUrl, string GitRef, string Destination);
+
 /// <summary>
 /// Clone + pin user code at an exact git SHA, then verify the checkout. The harness
 /// only ever runs code at a fully-pinned 40-hex SHA; after fetching we
@@ -63,29 +65,39 @@ public sealed class SourceFetch
     /// <param name="repoUrl">The git repository URL.</param>
     /// <param name="gitRef">The pinned 40-hex commit SHA.</param>
     /// <param name="destination">The destination directory.</param>
-    /// <param name="cancellationToken">Optional cancellation token for git subprocesses.</param>
     /// <returns>The destination directory.</returns>
     /// <exception cref="SourceFetchException">On any clone/checkout/verify failure.</exception>
-    public string ClonePinned(
-        string repoUrl,
-        string gitRef,
-        string destination,
-        CancellationToken cancellationToken = default)
+    public string ClonePinned(string repoUrl, string gitRef, string destination)
+        => ClonePinned(new PinnedSourceTarget(repoUrl, gitRef, destination));
+
+    internal string ClonePinned(PinnedSourceTarget target, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!JobSpec.IsValidGitSha(gitRef))
+        if (!JobSpec.IsValidGitSha(target.GitRef))
         {
-            // Defense-in-depth: never pass an unvalidated ref to git.
-            throw new SourceFetchException($"refusing to fetch non-SHA git_ref '{gitRef}' (must be 40-hex).");
+            throw new SourceFetchException($"refusing to fetch non-SHA git_ref '{target.GitRef}' (must be 40-hex).");
         }
 
-        Directory.CreateDirectory(destination);
-        Git(destination, cancellationToken, "init", "--quiet");
-        Git(destination, cancellationToken, "remote", "add", "origin", repoUrl);
+        Directory.CreateDirectory(target.Destination);
+        Git(target.Destination, cancellationToken, "init", "--quiet");
+        Git(target.Destination, cancellationToken, "remote", "add", "origin", target.RepoUrl);
+        FetchPinnedRef(target.Destination, target.GitRef, cancellationToken);
+        Git(target.Destination, cancellationToken, "checkout", "--quiet", "--detach", target.GitRef);
 
+        var head = Git(target.Destination, cancellationToken, "rev-parse", "HEAD").Trim();
+        if (!string.Equals(head, target.GitRef, StringComparison.Ordinal))
+        {
+            throw new SourceFetchException(
+                $"checkout verification failed: HEAD is '{head}' but expected '{target.GitRef}'.");
+        }
+
+        return target.Destination;
+    }
+
+    private void FetchPinnedRef(string destination, string gitRef, CancellationToken cancellationToken)
+    {
         try
         {
-            // A direct fetch of the SHA keeps the download minimal.
             Git(destination, cancellationToken, "fetch", "--depth", "1", "origin", gitRef);
         }
         catch (SourceFetchException)
@@ -95,17 +107,6 @@ public sealed class SourceFetch
             Git(destination, cancellationToken, "fetch", "--depth", "1", "origin");
             Git(destination, cancellationToken, "fetch", "--depth", "50", "origin");
         }
-
-        Git(destination, cancellationToken, "checkout", "--quiet", "--detach", gitRef);
-
-        var head = Git(destination, cancellationToken, "rev-parse", "HEAD").Trim();
-        if (!string.Equals(head, gitRef, StringComparison.Ordinal))
-        {
-            throw new SourceFetchException(
-                $"checkout verification failed: HEAD is '{head}' but expected '{gitRef}'.");
-        }
-
-        return destination;
     }
 
     private string Git(string cwd, CancellationToken cancellationToken, params string[] args)
