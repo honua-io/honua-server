@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -15,7 +17,7 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
 
-public sealed class AdminOperationChangeComparisonTests
+public sealed partial class AdminOperationChangeComparisonTests
 {
     [UnitTest]
     public void Update_ShowsCurrentBesideNewAndOmitsUnchangedSettings()
@@ -234,48 +236,61 @@ public sealed class AdminOperationChangeComparisonTests
     }
 
     [UnitTest]
-    public async Task EnrichDiffAsync_WhenLoopbackTimesOut_FallsBackToStoredDiff()
+    public void ParseCurrentObject_ApiResponseEnvelope_ExtractsDataProperties()
     {
-        using var handler = new ThrowingMessageHandler(_ =>
-            new TaskCanceledException("Loopback HttpClient timed out.", new TimeoutException()));
-        await using var harness = CreateLoopbackHarness(handler);
-        string[] storedDiff = ["Mode: apply", "Target operation: admin.layer.display.set", "stored line"];
+        var parsed = AdminOperationCurrentSettingsReader.ParseCurrentObject(
+            """{"success":true,"data":{"displayField":"old_name","maxScale":50000,"defaultVisibility":true,"minScale":null},"message":null,"timestamp":"2026-12-29T00:00:00Z"}""");
 
-        var result = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(
-            CreateDisplaySetProposal(),
-            storedDiff,
-            harness.Context);
-
-        result.Should().Equal(storedDiff);
+        parsed.Should().NotBeNull();
+        parsed!.Should().ContainKey("displayField").WhoseValue.Should().Be("old_name");
+        parsed.Should().ContainKey("maxScale").WhoseValue.Should().Be("50000");
+        parsed.Should().ContainKey("defaultVisibility").WhoseValue.Should().Be("true");
+        parsed.Should().ContainKey("minScale").WhoseValue.Should().BeNull();
+        parsed.Should().NotContainKey("success");
+        parsed.Should().NotContainKey("data");
     }
 
     [UnitTest]
-    public async Task EnrichDiffAsync_WhenCallerCancelsRequest_PropagatesCancellation()
+    public void ParseCurrentObject_FailedOrNullDataApiResponseEnvelope_ReturnsNull()
     {
-        using var cts = new CancellationTokenSource();
-        await cts.CancelAsync();
-        using var handler = new ThrowingMessageHandler(ct => new TaskCanceledException("Caller canceled.", null, ct));
-        await using var harness = CreateLoopbackHarness(handler, cts.Token);
-        string[] storedDiff = ["Mode: apply", "Target operation: admin.layer.display.set", "stored line"];
-
-        var act = () => AdminOperationCurrentSettingsReader.EnrichDiffAsync(
-            CreateDisplaySetProposal(),
-            storedDiff,
-            harness.Context);
-
-        await act.Should().ThrowAsync<OperationCanceledException>();
+        AdminOperationCurrentSettingsReader.ParseCurrentObject(
+            """{"success":false,"data":{"displayField":"old_name"},"message":"error"}""")
+            .Should().BeNull();
+        AdminOperationCurrentSettingsReader.ParseCurrentObject(
+            """{"success":false,"message":"error"}""")
+            .Should().BeNull();
+        AdminOperationCurrentSettingsReader.ParseCurrentObject(
+            """{"success":true,"data":null,"message":null}""")
+            .Should().BeNull();
     }
 
-    private static LoopbackHarness CreateLoopbackHarness(HttpMessageHandler handler, CancellationToken requestAborted = default)
+    [UnitTest]
+    public async Task EnrichDiffAsync_ApiResponseWrappedCurrentSettings_ShowsLiveBeforeAndAfterValues()
     {
-        var httpClient = new HttpClient(handler);
+        const string wrappedResponse =
+            """{"success":true,"data":{"storageLayerId":15,"displayField":"old_name","maxScale":50000,"defaultVisibility":true},"message":null,"timestamp":"2026-12-29T00:00:00Z"}""";
+
+        using var handler = new StubJsonMessageHandler(wrappedResponse);
+        using var httpClient = new HttpClient(handler);
         var httpClientFactory = Substitute.For<IHttpClientFactory>();
         httpClientFactory.CreateClient(AdminApiOperationExecutor.HttpClientName).Returns(httpClient);
-        var services = new ServiceCollection().AddSingleton(httpClientFactory).BuildServiceProvider();
-        var context = new DefaultHttpContext { RequestServices = services, RequestAborted = requestAborted };
-        context.Connection.LocalPort = 5000;
-        context.Request.Host = new HostString("localhost", 5000);
-        return new LoopbackHarness(httpClient, services, context);
+        await using var services = new ServiceCollection()
+            .AddSingleton(httpClientFactory)
+            .BuildServiceProvider();
+
+        var httpContext = new DefaultHttpContext { RequestServices = services };
+        httpContext.Connection.LocalPort = 5000;
+        httpContext.Request.Host = new HostString("localhost", 5000);
+
+        var proposal = CreateDisplaySetProposal();
+        string[] storedDiff = ["Mode: apply", "Target operation: admin.layer.display.set", "stale line"];
+
+        var enriched = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(proposal, storedDiff, httpContext);
+
+        enriched.Should().Contain("\"displayField\": current \"old_name\" -> new \"new_name\"");
+        enriched.Should().Contain("\"maxScale\": current 50000 -> new 25000");
+        enriched.Should().NotContain(line => line.Contains("\"defaultVisibility\"", StringComparison.Ordinal));
+        enriched.Should().NotContain(line => line.Contains("(none)", StringComparison.Ordinal));
     }
 
     private static OperationProposal CreateDisplaySetProposal()
@@ -287,12 +302,14 @@ public sealed class AdminOperationChangeComparisonTests
             {
                 ["storageLayerId"] = "15",
                 ["displayField"] = "new_name",
+                ["maxScale"] = "25000",
+                ["defaultVisibility"] = "true",
             },
         };
         var now = DateTimeOffset.UtcNow;
         return new OperationProposal
         {
-            ProposalId = "prop-timeout-1",
+            ProposalId = "prop-1",
             OperationId = "admin.layer.display.set",
             Kind = OperationClass.AdminConfigChange,
             Status = OperationProposalStatus.AwaitingApproval,
@@ -307,21 +324,18 @@ public sealed class AdminOperationChangeComparisonTests
         };
     }
 
-    private sealed class LoopbackHarness(HttpClient client, ServiceProvider services, DefaultHttpContext context) : IAsyncDisposable
+    private sealed class StubJsonMessageHandler(string json) : HttpMessageHandler
     {
-        public DefaultHttpContext Context { get; } = context;
-
-        public ValueTask DisposeAsync()
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
         {
-            client.Dispose();
-            return services.DisposeAsync();
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+            return Task.FromResult(response);
         }
-    }
-
-    private sealed class ThrowingMessageHandler(Func<CancellationToken, Exception> exceptionFactory) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromException<HttpResponseMessage>(exceptionFactory(cancellationToken));
     }
 
     private static OperationRequest Request(

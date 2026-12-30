@@ -27,9 +27,9 @@ internal sealed partial class HonuaFeatureService
     public override async Task<Proto.DescribeServiceResponse> DescribeService(
         Proto.DescribeServiceRequest request, ServerCallContext context)
     {
-        if (request.PageSize < 0 || request.PageSize > 1000)
+        if (request.PageSize < 0)
         {
-            throw MetadataArgument("page_size must be between 0 and 1000.");
+            throw MetadataArgument("page_size must be non-negative.");
         }
         var (service, snapshot) = await ValidateMetadataServiceAsync(request.ServiceId, context).ConfigureAwait(false);
         var layers = await VisibleServiceLayersAsync(service, snapshot, context).ConfigureAwait(false);
@@ -135,7 +135,7 @@ internal sealed partial class HonuaFeatureService
         List<GrpcLayerContext> layers, MetadataPage page)
     {
         var (request, revision, offset) = page;
-        var pageSize = request.PageSize == 0 ? 100 : request.PageSize;
+        var pageSize = request.PageSize == 0 ? 100 : Math.Min(request.PageSize, 1000);
         foreach (var layer in layers.Skip(offset).Take(pageSize))
         {
             response.Layers.Add(new Proto.LayerSummary
