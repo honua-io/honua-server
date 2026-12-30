@@ -27,9 +27,12 @@ public sealed class PostgresStorageMappedFeatureReaderExactTypesTests
     [UnitTest]
     public void BuildFeatureSelect_DecimalInAttributesJson_UsesTextAccessor()
     {
-        var sql = BuildFeatureSelect(attributesColumn: "attributes");
+        var sql = BuildFeatureSelect(
+            attributesColumn: "attributes",
+            resource: CreateResource([new MetadataV2Field { Name = "amount", Type = MetadataV2FieldType.Decimal }]));
 
         sql.Should().Contain("\"attributes\" ->> ");
+        sql.Should().NotContain("\"attributes\" -> ");
         sql.Should().NotContain("\"amount\"::text");
     }
 
@@ -54,12 +57,15 @@ public sealed class PostgresStorageMappedFeatureReaderExactTypesTests
         sql.Should().Contain("::uuid");
     }
 
-    private static string BuildFeatureSelect(string? attributesColumn, FeatureQuery? query = null)
+    private static string BuildFeatureSelect(
+        string? attributesColumn,
+        FeatureQuery? query = null,
+        MetadataV2Object? resource = null)
     {
         var reader = new PostgresStorageMappedFeatureReader(
             Substitute.For<IAdoNetDatabaseConnectionProvider>(),
             new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
-            CreateResource(),
+            resource ?? CreateResource(),
             new FeatureStorageMapping(
                 TableName: "exact_features",
                 PrimaryKeyColumn: "objectid",
@@ -75,12 +81,12 @@ public sealed class PostgresStorageMappedFeatureReaderExactTypesTests
             .ToString()!;
     }
 
-    private static MetadataV2Object CreateResource()
+    private static MetadataV2Object CreateResource(IReadOnlyList<MetadataV2Field>? schemaFields = null)
         => new()
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "res-exact", Name = "Exact" },
             Type = MetadataV2ObjectType.FeatureDataset,
-            SchemaFields =
+            SchemaFields = schemaFields ??
             [
                 new MetadataV2Field { Name = "amount", Type = MetadataV2FieldType.Decimal },
                 new MetadataV2Field { Name = "observed_at", Type = MetadataV2FieldType.TimestampOffset },
