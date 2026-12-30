@@ -254,7 +254,10 @@ internal sealed partial class ZarrCoverageService
         byte[] payload;
         try
         {
-            payload = CoverageJsonWriter.Write(result, axes, crs);
+            payload = CoverageJsonWriter.Write(
+                result,
+                axes,
+                new CoverageJsonEncoding(crs, request.Plan.Array.ServedFillValue));
         }
         catch (InvalidOperationException ex)
         {
