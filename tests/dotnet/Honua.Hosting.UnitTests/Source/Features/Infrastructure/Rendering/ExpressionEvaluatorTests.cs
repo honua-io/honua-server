@@ -1012,18 +1012,15 @@ public class ExpressionEvaluatorTests
     public void EvaluateColor_PaddedHexAndToStringRoundTrip_PreserveCssColor()
     {
         var padded = """["interpolate", ["linear"], ["get", "value"], 0, "#ff0000 ", 100, " #0000ff80"]""";
+        var opaque = """["to-string", ["interpolate", ["linear"], ["get", "value"], 0, "#ff0000", 100, "#0000ff"]]""";
+        var alpha = """["to-string", ["interpolate", ["linear"], ["get", "value"], 0, "#ff000080", 100, "#0000ff80"]]""";
+        var concat = """["concat", ["interpolate", ["linear"], ["get", "value"], 0, "#ff000080", 100, "#0000ff80"]]""";
         EvaluateRamp(padded, 0.0).Should().Be(new SKColor(255, 0, 0, 255));
         EvaluateRamp(padded, 100.0).Should().Be(new SKColor(0, 0, 255, 128));
-        var opaque = MapLibreExpressionParser.Parse(
-            """["to-string", ["interpolate", ["linear"], ["get", "value"], 0, "#ff0000", 100, "#0000ff"]]""");
-        var alpha = MapLibreExpressionParser.Parse(
-            """["to-string", ["interpolate", ["linear"], ["get", "value"], 0, "#ff000080", 100, "#0000ff80"]]""");
-        var concat = MapLibreExpressionParser.Parse(
-            """["concat", ["interpolate", ["linear"], ["get", "value"], 0, "#ff000080", 100, "#0000ff80"]]""");
-        ExpressionEvaluator.Evaluate(opaque, Props(("value", 50.0)), _noZoom).Should().Be("rgba(128,0,128,1)");
-        ExpressionEvaluator.EvaluateColor(opaque, Props(("value", 50.0)), _noZoom).Should().Be(new SKColor(128, 0, 128, 255));
-        ExpressionEvaluator.EvaluateColor(alpha, Props(("value", 50.0)), _noZoom).Should().Be(new SKColor(128, 0, 128, 128));
-        ExpressionEvaluator.EvaluateColor(concat, Props(("value", 100.0)), _noZoom).Should().Be(new SKColor(0, 0, 255, 128));
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse(opaque), Props(("value", 50.0)), _noZoom).Should().Be("rgba(128,0,128,1)");
+        EvaluateRamp(opaque, 50.0).Should().Be(new SKColor(128, 0, 128, 255));
+        EvaluateRamp(alpha, 50.0).Should().Be(new SKColor(128, 0, 128, 128));
+        EvaluateRamp(concat, 100.0).Should().Be(new SKColor(0, 0, 255, 128));
     }
 
     [UnitTheory]
