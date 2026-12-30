@@ -27,7 +27,14 @@ internal sealed class DatabricksStatementClient
 {
     private const string SubmitPath = "/api/2.0/sql/statements/";
     private const string StatusPathPrefix = "/api/2.0/sql/statements/";
+    private const int ShortCancelWaitSeconds = 5;
     internal const long MaxResponseContentBytes = 64L * 1024 * 1024;
+
+    private enum SubmitWaitMode
+    {
+        Asynchronous,
+        CancelOnWait,
+    }
 
     private sealed record ExecutionTarget(
         Uri WorkspaceBaseUri,
@@ -71,36 +78,25 @@ internal sealed class DatabricksStatementClient
         var target = await ResolveExecutionTargetAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
 
         // Compute the overall deadline before submission so the initial server-side wait counts
-        // toward CommandTimeoutSeconds rather than extending it by up to 50s.
+        // toward CommandTimeoutSeconds. Submit asynchronously (0s) whenever the budget exceeds the
+        // 5s minimum server-side wait so PostAsync returns statement_id promptly and polling runs
+        // inside the cancellation-handling try block.
         var deadline = DateTimeOffset.UtcNow.AddSeconds(_options.CommandTimeoutSeconds);
-        var waitTimeoutSeconds = _options.CommandTimeoutSeconds >= 50
-            ? 50
-            : _options.CommandTimeoutSeconds >= 5
-                ? _options.CommandTimeoutSeconds
-                : 0;
-
-        var request = new DatabricksStatementRequest
-        {
-            Statement = statement.Sql,
-            WarehouseId = target.WarehouseId,
-            Catalog = target.Catalog,
-            Schema = target.Schema,
-            WaitTimeout = $"{waitTimeoutSeconds.ToString(CultureInfo.InvariantCulture)}s",
-            // When the whole command budget fits in that first wait, ask Databricks to
-            // cancel the statement instead of leaving it running.
-            OnWaitTimeout = _options.CommandTimeoutSeconds <= 50 ? "CANCEL" : null,
-            Parameters = statement.Parameters.Count == 0
-                ? null
-                : statement.Parameters
-                    .Select(p => new DatabricksStatementParameter { Name = p.Name, Value = p.Value, Type = p.Type })
-                    .ToList(),
-        };
+        var waitMode = _options.CommandTimeoutSeconds == ShortCancelWaitSeconds
+            ? SubmitWaitMode.CancelOnWait
+            : SubmitWaitMode.Asynchronous;
+        var request = BuildStatementRequest(statement, target, waitMode);
 
         var response = await PostAsync(request, target, cancellationToken).ConfigureAwait(false);
-        var statementId = response.StatementId;
+        var statementId = string.Equals(response.Status?.State, "CANCELED", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : response.StatementId;
         try
         {
-            response = await AwaitCompletionAsync(response, new CompletionWait(target, deadline), cancellationToken).ConfigureAwait(false);
+            response = await AwaitCompletionAsync(
+                response,
+                new CompletionWait(target, deadline, waitMode),
+                cancellationToken).ConfigureAwait(false);
             statementId = response.StatementId ?? statementId;
 
             var (columns, columnTypes) = ResolveSchema(response);
@@ -116,6 +112,29 @@ internal sealed class DatabricksStatementClient
 
             throw;
         }
+    }
+
+    private static DatabricksStatementRequest BuildStatementRequest(
+        DatabricksSqlStatement statement,
+        ExecutionTarget target,
+        SubmitWaitMode waitMode)
+    {
+        var cancelOnWait = waitMode == SubmitWaitMode.CancelOnWait;
+        var waitTimeoutSeconds = cancelOnWait ? ShortCancelWaitSeconds : 0;
+        return new DatabricksStatementRequest
+        {
+            Statement = statement.Sql,
+            WarehouseId = target.WarehouseId,
+            Catalog = target.Catalog,
+            Schema = target.Schema,
+            WaitTimeout = $"{waitTimeoutSeconds.ToString(CultureInfo.InvariantCulture)}s",
+            OnWaitTimeout = cancelOnWait ? "CANCEL" : null,
+            Parameters = statement.Parameters.Count == 0
+                ? null
+                : statement.Parameters
+                    .Select(p => new DatabricksStatementParameter { Name = p.Name, Value = p.Value, Type = p.Type })
+                    .ToList(),
+        };
     }
 
     private async Task<ExecutionTarget> ResolveExecutionTargetAsync(
@@ -242,7 +261,7 @@ internal sealed class DatabricksStatementClient
         return await ReadResponseAsync(httpResponse, cancellationToken).ConfigureAwait(false);
     }
 
-    private readonly record struct CompletionWait(ExecutionTarget Target, DateTimeOffset Deadline);
+    private readonly record struct CompletionWait(ExecutionTarget Target, DateTimeOffset Deadline, SubmitWaitMode WaitMode);
 
     private async Task<DatabricksStatementResponse> AwaitCompletionAsync(
         DatabricksStatementResponse response,
@@ -258,8 +277,15 @@ internal sealed class DatabricksStatementClient
             {
                 case "SUCCEEDED":
                     return current;
-                case "FAILED":
                 case "CANCELED":
+                    if (wait.WaitMode == SubmitWaitMode.CancelOnWait && !cancellationToken.IsCancellationRequested)
+                    {
+                        throw new TimeoutException(
+                            $"Databricks statement did not complete within {_options.CommandTimeoutSeconds}s.");
+                    }
+
+                    throw BuildError(current);
+                case "FAILED":
                 case "CLOSED":
                     throw BuildError(current);
                 case "PENDING":

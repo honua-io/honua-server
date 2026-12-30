@@ -111,10 +111,14 @@ public sealed class DatabricksWave18AuditTests
     }
 
     [Theory]
-    [InlineData(10, "10s")]
-    [InlineData(3, "0s")]
-    [InlineData(120, "50s")]
-    public async Task ExecuteAsync_ClampsWaitTimeoutToCommandBudget(int commandTimeoutSeconds, string expectedWaitTimeout)
+    [InlineData(3, "0s", null)]
+    [InlineData(5, "5s", "CANCEL")]
+    [InlineData(10, "0s", null)]
+    [InlineData(120, "0s", null)]
+    public async Task ExecuteAsync_ClampsWaitTimeoutToCommandBudget(
+        int commandTimeoutSeconds,
+        string expectedWaitTimeout,
+        string? expectedOnWaitTimeout)
     {
         var json = """
         {
@@ -140,6 +144,14 @@ public sealed class DatabricksWave18AuditTests
 
         using var doc = JsonDocument.Parse(handler.LastRequestBody!);
         Assert.Equal(expectedWaitTimeout, doc.RootElement.GetProperty("wait_timeout").GetString());
+        if (expectedOnWaitTimeout is null)
+        {
+            Assert.False(doc.RootElement.TryGetProperty("on_wait_timeout", out _));
+        }
+        else
+        {
+            Assert.Equal(expectedOnWaitTimeout, doc.RootElement.GetProperty("on_wait_timeout").GetString());
+        }
     }
 
     private sealed class CapturingJsonHandler(string responseJson) : HttpMessageHandler
