@@ -47,9 +47,17 @@ public sealed class OgcCoveragesSharedCacheTests
         await AssertCredentialedMetadataPrivateAsync(credentialedClient);
 
         // Restricted collections must stay private, no-store for anonymous callers too.
-        fixture.UpdateV2ResourceMetadata(
-            WebAppFixture.TestLayerId,
-            accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["catalog-reader"] });
+        // Coverages serves the raster dataset (res-image-test), not the co-numbered feature dataset.
+        var restricted = new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["catalog-reader"] };
+        fixture.MutateV2Graph(graph => graph with
+        {
+            Resources =
+            [
+                .. graph.Resources.Select(resource => resource.Metadata.Id == "res-image-test"
+                    ? resource with { AccessPolicy = restricted }
+                    : resource),
+            ],
+        });
         await AssertRestrictedMetadataPrivateAsync(anonymousClient);
     }
 

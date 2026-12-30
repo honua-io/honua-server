@@ -244,8 +244,9 @@ public sealed class ZarrRenderSpecTileTests
 
         var graph = new TestMetadataV2GraphBuilder()
             .AddResource("res-zarr", "zarr-layer", MetadataV2ObjectType.RasterDataset)
+            .AddStorageBinding("binding-zarr", "res-zarr", "test.zarr", storageLayerId: LayerId, storageType: MetadataV2StorageType.Zarr)
             .AddService("svc-zarr", "zarr-service")
-            .AddPublication("pub-zarr", "svc-zarr", "res-zarr", layerIndex: LayerId)
+            .AddPublication("pub-zarr", "svc-zarr", "res-zarr", layerIndex: LayerId, storageBindingId: "binding-zarr")
             .BuildProvider();
 
         var registry = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions()));
