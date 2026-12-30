@@ -89,6 +89,45 @@ public sealed class AgentNoteGeneratorTests
     }
 
     [Fact]
+    public void LayerAgentNoteGenerator_LayerNameWithSpaces_EscapesCollectionIdInUrlAndCommand()
+    {
+        var baseInput = BuildLayerInput(new LayerFixtureOptions());
+        var input = baseInput with
+        {
+            Publication = baseInput.Publication with
+            {
+                Metadata = baseInput.Publication.Metadata with { Name = "Road Centrelines" },
+            },
+        };
+
+        var note = LayerAgentNoteGenerator.Generate(input);
+
+        note.StableUrls.Metadata.Should().Be("/ogc/features/collections/Road%20Centrelines/agents");
+        note.QueryPatterns.Should().Contain(p =>
+            p.Protocol == "ogc-api-features"
+            && p.Command == "honua.ogcFeatures.items(\"Road%20Centrelines\", { limit: 50 })");
+        AgentNoteValidator.Validate(note).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void LayerAgentNoteGenerator_ExplicitAdvertisedCollectionId_PrefersAndEscapesAdvertisedId()
+    {
+        var baseInput = BuildLayerInput(new LayerFixtureOptions());
+        var input = baseInput with
+        {
+            AdvertisedCollectionId = "Road Centrelines",
+        };
+
+        var note = LayerAgentNoteGenerator.Generate(input);
+
+        note.StableUrls.Metadata.Should().Be("/ogc/features/collections/Road%20Centrelines/agents");
+        note.QueryPatterns.Should().Contain(p =>
+            p.Protocol == "ogc-api-features"
+            && p.Command == "honua.ogcFeatures.items(\"Road%20Centrelines\", { limit: 50 })");
+        AgentNoteValidator.Validate(note).Should().BeEmpty();
+    }
+
+    [Fact]
     public void OperationAgentNoteGenerator_DerivesValidDeterministicNoteFromProcessDefinition()
     {
         var process = BuildBufferProcess();

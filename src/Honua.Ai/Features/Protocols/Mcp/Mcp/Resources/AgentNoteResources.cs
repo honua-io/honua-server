@@ -11,6 +11,7 @@ using Honua.Core.Features.Metadata.AgentNotes;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Validation;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Ai.Protocols.Mcp.Resources;
@@ -76,6 +77,7 @@ internal sealed class LayerAgentNoteResource : IMcpResource
             Publication = resolved.Publication,
             VisibleResource = visibleResource,
             HasCallerFieldMasks = hasCallerFieldMasks,
+            AdvertisedCollectionId = LayerValidationHelpers.AdvertisedCollectionId(snapshot, resolved.Publication, resolved.Resource),
         });
 
         return McpResourceHelpers.SingleJsonContent(uri, note, AgentNoteJsonContext.Default.AgentNoteDocument);
