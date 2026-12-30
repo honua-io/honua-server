@@ -76,6 +76,51 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
         exception.Message.Should().Contain("Exactly one of ReleasePackageId or ReleasePackage is required.");
     }
 
+    [UnitTest]
+    public async Task PrevalidateAsync_WithInvalidInlineReleasePackage_ThrowsDescriptiveArgumentException()
+    {
+        var service = CreateService(
+            new InMemoryMetadataReleasePackageStore(),
+            BuildGraph("dev", 41, includeField: true),
+            BuildGraph("staging", 7, includeField: true));
+
+        var invalidPackages = new (MetadataReleasePackage Package, string ExpectedSnippet)[]
+        {
+            (BuildPackage() with { Metadata = null! }, "ReleasePackage.Metadata"),
+            (BuildPackage() with { Metadata = new MetadataV2ObjectMetadata { Id = "pkg.parcels", Name = "   " } }, "ReleasePackage.Metadata.Name"),
+            (BuildPackage() with { SourceEnvironment = null! }, "ReleasePackage.SourceEnvironment"),
+            (BuildPackage() with { Entries = [null!] }, "ReleasePackage.Entries"),
+            (
+                BuildPackage() with
+                {
+                    Entries =
+                    [
+                        new MetadataReleaseEntry
+                        {
+                            SemanticId = null!,
+                            ArtifactKind = MetadataSemanticArtifactKind.Resource,
+                            DesiredMetadataRevision = 41,
+                        },
+                    ],
+                },
+                "semanticId"),
+        };
+
+        foreach (var (package, expectedSnippet) in invalidPackages)
+        {
+            var act = () => service.PrevalidateAsync(new MetadataCompatibilityPrevalidationRequest
+            {
+                ReleasePackage = package,
+                TargetEnvironment = "staging",
+            });
+
+            var exception = await Assert.ThrowsAsync<ArgumentException>(act);
+            exception.Should().NotBeOfType<ArgumentNullException>();
+            exception.Message.Should().Contain(expectedSnippet);
+            exception.Message.Should().NotContain("affectedSemanticId");
+        }
+    }
+
     private static MetadataCompatibilityPrevalidationService CreateService(
         IMetadataReleasePackageStore store,
         params MetadataV2Graph[] graphs)

@@ -138,6 +138,7 @@ public sealed class MetadataCompatibilityPrevalidationService(
 
         if (hasInline)
         {
+            ValidateInlinePackage(request.ReleasePackage!);
             return new PackageResolution(request.ReleasePackage, null);
         }
 
@@ -181,6 +182,47 @@ public sealed class MetadataCompatibilityPrevalidationService(
         }
 
         return targetEnvironment.Trim();
+    }
+
+    private static void ValidateInlinePackage(MetadataReleasePackage package)
+    {
+        if (package.Metadata is null)
+        {
+            throw new ArgumentException("ReleasePackage.Metadata is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(package.Metadata.Name))
+        {
+            throw new ArgumentException("ReleasePackage.Metadata.Name is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(package.SourceEnvironment))
+        {
+            throw new ArgumentException("ReleasePackage.SourceEnvironment is required.");
+        }
+
+        if (package.Entries is null)
+        {
+            throw new ArgumentException("ReleasePackage.Entries must be an array.");
+        }
+
+        ValidatePackageEntries(package.Entries);
+    }
+
+    private static void ValidatePackageEntries(IReadOnlyList<MetadataReleaseEntry> entries)
+    {
+        foreach (var entry in entries)
+        {
+            if (entry is null)
+            {
+                throw new ArgumentException("ReleasePackage.Entries cannot contain null entries.");
+            }
+
+            if (string.IsNullOrWhiteSpace(entry.SemanticId))
+            {
+                throw new ArgumentException("ReleasePackage.Entries cannot contain an entry with a blank semanticId.");
+            }
+        }
     }
 
     private static IReadOnlyList<MetadataDataScriptEntry> ValidateDataScripts(
