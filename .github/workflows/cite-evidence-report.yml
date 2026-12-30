@@ -106,10 +106,12 @@ jobs:
 
       - name: Build Honua Server image
         if: inputs.server_image == ''
+        timeout-minutes: 90
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: ./Dockerfile
+          file: docker/Dockerfile.aot
+          platforms: linux/${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
           push: false
           load: true
           tags: honua-server:latest
@@ -118,8 +120,8 @@ jobs:
           secrets: |
             github_actor=${{ github.actor }}
             github_token=${{ secrets.GITHUB_TOKEN }}
-          cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
-          cache-to: ${{ github.ref == 'refs/heads/trunk' && format('type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-{0},mode=max', runner.arch == 'ARM64' && 'arm64' || 'amd64') || '' }}
+          cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-aot-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+          cache-to: ${{ github.ref == 'refs/heads/trunk' && format('type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-aot-{0},mode=max', runner.arch == 'ARM64' && 'arm64' || 'amd64') || '' }}
           # buildx defaults to attaching provenance/SBOM attestations, which
           # produce an OCI image index (manifest list). The docker exporter
           # used by `load: true` cannot export a manifest list, so the build
