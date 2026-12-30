@@ -27,7 +27,8 @@ public sealed class CommittedEditReadbackTests
         activity.Events.Should().Contain(evt =>
             evt.Name == "exception"
             && evt.Tags.Any(tag => tag.Key == "exception.message"
-                                   && string.Equals(tag.Value?.ToString(), failure.Message, StringComparison.Ordinal)));
+                                   && tag.Value != null
+                                   && string.Equals(tag.Value.ToString(), failure.Message, StringComparison.Ordinal)));
     }
 
     [UnitTest]
