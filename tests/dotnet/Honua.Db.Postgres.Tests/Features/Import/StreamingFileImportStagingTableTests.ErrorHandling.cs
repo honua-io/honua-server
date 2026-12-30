@@ -249,9 +249,9 @@ public sealed partial class StreamingFileImportStagingTableTests
     private async Task<ImportResult> ImportWithRoleStatementTimeoutAsync(
         string schema, string roleName, string timeoutSetting)
     {
-        var settings = new NpgsqlConnectionStringBuilder(fixture.DataSource.ConnectionString) { Pooling = false };
+        var settings = new NpgsqlConnectionStringBuilder(fixture.ConnectionString) { Pooling = false };
         await using var dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
-        var provider = new RoleTimeoutConnectionProvider(dataSource, schema, roleName, timeoutSetting);
+        var provider = new RoleTimeoutConnectionProvider(dataSource, settings.ConnectionString, schema, roleName, timeoutSetting);
         var service = CreateStreamingServiceWithLogger(provider, schema, NullLogger<StreamingFileImportService>.Instance);
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(PointGeoJson));
         return await service.ImportFileAsync(new ImportRequest
@@ -314,11 +314,12 @@ public sealed partial class StreamingFileImportStagingTableTests
 
     private sealed class RoleTimeoutConnectionProvider(
         NpgsqlDataSource dataSource,
+        string connectionString,
         string schemaName,
         string roleName,
         string statementTimeout) : IAdoNetDatabaseConnectionProvider
     {
-        public string GetConnectionString() => dataSource.ConnectionString;
+        public string GetConnectionString() => connectionString;
 
         public async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
         {
