@@ -1443,10 +1443,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         string clipGeom;
         if (clip.Srid is > 0)
         {
-            var sourceGeom = $"ST_GeomFromWKB({geomParam}, {sridParam})";
-            clipGeom = clip.WholeCells
-                ? RasterWholeCellTrimSql.ReprojectedRegion(sourceGeom, sridExpr)
-                : $"ST_Transform({sourceGeom}, {sridExpr})";
+            clipGeom = ReprojectClip(clip, $"ST_GeomFromWKB({geomParam}, {sridParam})", sridExpr);
             extraParams.Add((sridParam, clip.Srid!.Value));
         }
         else
@@ -1472,6 +1469,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             ? RasterWholeCellTrimSql.Trim(rasterExpr, clipGeom)
             : $"ST_Clip({rasterExpr}, {maskGeom})";
     }
+
+    private static string ReprojectClip(RasterClipRegion clip, string clipGeometry, string targetSrid)
+        => clip.WholeCells
+            ? RasterWholeCellTrimSql.ReprojectedRegion(clipGeometry, targetSrid)
+            : $"ST_Transform({clipGeometry}, {targetSrid})";
 
     // ----- renderingRule execution for identify ------------------------------
     // Reuses the export pipeline's clip/stretch/colormap expression builders so the value
