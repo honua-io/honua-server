@@ -211,6 +211,24 @@ public sealed partial class FileImportJobExecutorCleanupTests
     }
 
     [UnitTest]
+    public async Task EveryAttempt_WithCallerAppendOnceId_KeepsCallerIdentityInsteadOfJobId()
+    {
+        ImportRequest? imported = null;
+        var importer = new ScriptedImporter((request, _) =>
+        {
+            imported = request;
+            return Task.FromResult(ImportResult.CreateSuccess("roads", SupportedFileFormat.GeoPackage, 1));
+        });
+
+        await ExecuteAsync(new(new RecordingStorage(), importer, 1)
+        {
+            Request = StagedUpload with { LoadMode = ImportLoadMode.Append, AppendOnceId = "request:same-key" }
+        });
+
+        imported!.AppendOnceId.Should().Be("request:same-key");
+    }
+
+    [UnitTest]
     public async Task StagedUpload_IsDeletedOnlyAfterTheResultIsRecorded()
     {
         var progress = new MemoryProgress();
