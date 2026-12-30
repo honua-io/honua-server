@@ -191,4 +191,264 @@ public sealed class GdalInfoCoverageEnricherTests
 
         statistics.Should().Be(new CoverageSampleStatistics(Minimum: 250, Maximum: 265, Mean: 260, StandardDeviation: 2));
     }
+
+    [UnitTest]
+    public void Enrich_EnsembleOnlyNetCdfExtraDimension_DoesNotEmitVerticalExtent()
+    {
+        const string ensembleInfo =
+            """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{ensemble}",
+                  "ensemble#units": "1",
+                  "NETCDF_DIM_ensemble_VALUES": "{1,2,3,4,5,6,7,8,9,10}"
+                }
+              }
+            }
+            """;
+
+        var baseMetadata = MetadataWithDimensions(
+            new MultidimensionalCoverageDimension("ensemble", 10),
+            new MultidimensionalCoverageDimension("lat", 4) { Axis = MultidimensionalAxisKind.HorizontalY },
+            new MultidimensionalCoverageDimension("lon", 5) { Axis = MultidimensionalAxisKind.HorizontalX });
+
+        var enriched = GdalInfoCoverageEnricher.Enrich(baseMetadata, ensembleInfo);
+
+        enriched.Vertical.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void Enrich_EnsembleAndLevelNetCdfExtraDimensions_PopulatesVerticalFromLevel()
+    {
+        const string ensembleAndLevelInfo =
+            """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{ensemble,level}",
+                  "NETCDF_DIM_ensemble_VALUES": "{1,2,3}",
+                  "level#units": "hPa",
+                  "NETCDF_DIM_level_VALUES": "{1000,850,500}"
+                }
+              }
+            }
+            """;
+
+        var baseMetadata = MetadataWithDimensions(
+            new MultidimensionalCoverageDimension("ensemble", 3),
+            new MultidimensionalCoverageDimension("level", 3) { Axis = MultidimensionalAxisKind.Vertical },
+            new MultidimensionalCoverageDimension("lat", 4) { Axis = MultidimensionalAxisKind.HorizontalY },
+            new MultidimensionalCoverageDimension("lon", 5) { Axis = MultidimensionalAxisKind.HorizontalX });
+
+        var enriched = GdalInfoCoverageEnricher.Enrich(baseMetadata, ensembleAndLevelInfo);
+
+        enriched.Vertical.Should().NotBeNull();
+        enriched.Vertical!.Min.Should().Be(500);
+        enriched.Vertical.Max.Should().Be(1000);
+        enriched.Vertical.StepCount.Should().Be(3);
+        enriched.Vertical.Units.Should().Be("hPa");
+        enriched.Vertical.StoredLevels.Should().Equal(1000, 850, 500);
+    }
+
+    [UnitTest]
+    public void Enrich_ClassifiedVerticalAxis_TakesPrecedenceOverHeuristicName()
+    {
+        const string customVerticalInfo =
+            """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{level,k_index}",
+                  "NETCDF_DIM_level_VALUES": "{1,2}",
+                  "k_index#units": "sigma_level",
+                  "NETCDF_DIM_k_index_VALUES": "{0.1,0.5,0.9}"
+                }
+              }
+            }
+            """;
+
+        var baseMetadata = MetadataWithDimensions(
+            new MultidimensionalCoverageDimension("level", 2),
+            new MultidimensionalCoverageDimension("k_index", 3) { Axis = MultidimensionalAxisKind.Vertical },
+            new MultidimensionalCoverageDimension("lat", 4) { Axis = MultidimensionalAxisKind.HorizontalY },
+            new MultidimensionalCoverageDimension("lon", 5) { Axis = MultidimensionalAxisKind.HorizontalX });
+
+        var enriched = GdalInfoCoverageEnricher.Enrich(baseMetadata, customVerticalInfo);
+
+        enriched.Vertical.Should().NotBeNull();
+        enriched.Vertical!.Units.Should().Be("sigma_level");
+        enriched.Vertical.StoredLevels.Should().Equal(0.1, 0.5, 0.9);
+    }
+
+    [UnitTest]
+    public void Enrich_BandMetadataWithEnsembleAndLevel_IgnoresEnsembleAndUsesLevel()
+    {
+        const string ensembleOnlyBands =
+            """
+            {
+              "bands": [
+                { "metadata": { "": { "DIM_ensemble_VALUE": "1" } } },
+                { "metadata": { "": { "DIM_ensemble_VALUE": "2" } } }
+              ]
+            }
+            """;
+
+        const string ensembleAndLevelBands =
+            """
+            {
+              "bands": [
+                { "metadata": { "": { "DIM_ensemble_VALUE": "1", "DIM_level_VALUE": "1000", "DIM_level_UNIT": "hPa" } } },
+                { "metadata": { "": { "DIM_ensemble_VALUE": "2", "DIM_level_VALUE": "500", "DIM_level_UNIT": "hPa" } } }
+              ]
+            }
+            """;
+
+        var ensembleOnlyBase = MetadataWithDimensions(
+            new MultidimensionalCoverageDimension("ensemble", 2),
+            new MultidimensionalCoverageDimension("lat", 4) { Axis = MultidimensionalAxisKind.HorizontalY },
+            new MultidimensionalCoverageDimension("lon", 5) { Axis = MultidimensionalAxisKind.HorizontalX });
+
+        var withLevelBase = MetadataWithDimensions(
+            new MultidimensionalCoverageDimension("ensemble", 2),
+            new MultidimensionalCoverageDimension("level", 2) { Axis = MultidimensionalAxisKind.Vertical },
+            new MultidimensionalCoverageDimension("lat", 4) { Axis = MultidimensionalAxisKind.HorizontalY },
+            new MultidimensionalCoverageDimension("lon", 5) { Axis = MultidimensionalAxisKind.HorizontalX });
+
+        GdalInfoCoverageEnricher.Enrich(ensembleOnlyBase, ensembleOnlyBands).Vertical.Should().BeNull();
+
+        var enriched = GdalInfoCoverageEnricher.Enrich(withLevelBase, ensembleAndLevelBands);
+        enriched.Vertical.Should().NotBeNull();
+        enriched.Vertical!.Units.Should().Be("hPa");
+        enriched.Vertical.StoredLevels.Should().Equal(1000, 500);
+    }
+
+    [UnitTest]
+    public void Enrich_UnclassifiedFallback_RecognizesVerticalUnitWithoutMatchingEnsemble()
+    {
+        const string fallbackInfo =
+            """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{ensemble,iso_layer}",
+                  "ensemble#units": "1",
+                  "NETCDF_DIM_ensemble_VALUES": "{1,2,3}",
+                  "iso_layer#units": "hPa",
+                  "NETCDF_DIM_iso_layer_VALUES": "{925,700}"
+                }
+              }
+            }
+            """;
+
+        var enriched = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), fallbackInfo);
+
+        enriched.Vertical.Should().NotBeNull();
+        enriched.Vertical!.DimensionName.Should().Be("iso_layer");
+        enriched.Vertical.Units.Should().Be("hPa");
+        enriched.Vertical.StoredLevels.Should().Equal(925, 700);
+    }
+
+    [UnitTest]
+    public void Enrich_UnclassifiedFallback_PrefersVerticalNameOverEarlierUnitMatch()
+    {
+        const string info =
+            """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{particle_size,lev}",
+                  "particle_size#units": "mm",
+                  "NETCDF_DIM_particle_size_VALUES": "{1,2,5}",
+                  "lev#units": "hPa",
+                  "NETCDF_DIM_lev_VALUES": "{1000,850,500}"
+                }
+              }
+            }
+            """;
+
+        var enriched = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), info);
+
+        enriched.Vertical.Should().NotBeNull();
+        enriched.Vertical!.DimensionName.Should().Be("lev");
+        enriched.Vertical.Units.Should().Be("hPa");
+        enriched.Vertical.StoredLevels.Should().Equal(1000, 850, 500);
+    }
+
+    [UnitTest]
+    public void Enrich_UnclassifiedCfAxisZAttribute_MatchesOnNetCdfPath()
+    {
+        const string info =
+            """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{ensemble,model_k}",
+                  "NETCDF_DIM_ensemble_VALUES": "{1,2}",
+                  "model_k#axis": "Z",
+                  "model_k#units": "1",
+                  "NETCDF_DIM_model_k_VALUES": "{10,20,30}"
+                }
+              }
+            }
+            """;
+
+        var enriched = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), info);
+        enriched.Vertical.Should().NotBeNull();
+        enriched.Vertical!.DimensionName.Should().Be("model_k");
+        enriched.Vertical.StoredLevels.Should().Equal(10, 20, 30);
+    }
+
+    [UnitTest]
+    public void Enrich_UnclassifiedCfPositiveAttribute_MatchesOnBandPath()
+    {
+        const string info =
+            """
+            {
+              "metadata": { "": { "ocean_k#positive": "down" } },
+              "bands": [
+                { "metadata": { "": { "DIM_ensemble_VALUE": "1", "DIM_ocean_k_VALUE": "5", "DIM_ocean_k_UNIT": "1" } } },
+                { "metadata": { "": { "DIM_ensemble_VALUE": "2", "DIM_ocean_k_VALUE": "15", "DIM_ocean_k_UNIT": "1" } } }
+              ]
+            }
+            """;
+
+        var enriched = GdalInfoCoverageEnricher.Enrich(BaseMetadata(), info);
+        enriched.Vertical.Should().NotBeNull();
+        enriched.Vertical!.DimensionName.Should().Be("ocean_k");
+        enriched.Vertical.StoredLevels.Should().Equal(5, 15);
+    }
+
+    [UnitTest]
+    public void Enrich_NonVerticalClassifiedDimension_IsRejectedEvenWithVerticalNameOrUnit()
+    {
+        const string info =
+            """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{height}",
+                  "height#units": "m",
+                  "NETCDF_DIM_height_VALUES": "{10,20}"
+                }
+              }
+            }
+            """;
+
+        var baseMetadata = MetadataWithDimensions(
+            new MultidimensionalCoverageDimension("height", 2) { Axis = MultidimensionalAxisKind.HorizontalY },
+            new MultidimensionalCoverageDimension("lon", 5) { Axis = MultidimensionalAxisKind.HorizontalX });
+
+        GdalInfoCoverageEnricher.Enrich(baseMetadata, info).Vertical.Should().BeNull();
+    }
+
+    private static MultidimensionalCoverageMetadata MetadataWithDimensions(
+        params MultidimensionalCoverageDimension[] dimensions) =>
+        BaseMetadata() with
+        {
+            Variables =
+            [
+                new MultidimensionalCoverageVariable("sst", "Float32", dimensions, null, "degC", null, null, null),
+            ],
+        };
 }
