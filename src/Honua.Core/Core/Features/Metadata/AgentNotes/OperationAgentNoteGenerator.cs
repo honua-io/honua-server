@@ -16,6 +16,7 @@ public static class OperationAgentNoteGenerator
             static feature => feature.Key,
             static feature => feature.MinimumEdition,
             StringComparer.OrdinalIgnoreCase);
+
     public static AgentNoteDocument Generate(ProcessDefinition process, string? catalogVersion = null)
     {
         ArgumentNullException.ThrowIfNull(process);
