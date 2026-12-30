@@ -65,7 +65,7 @@ public sealed class OpsStoredEventsEndpointTests : IAsyncLifetime
     [Endpoint("GET /api/v1/admin/observability/ops-events")]
     public async Task ListOpsEvents_WithAnUnknownCursor_IsABadRequest()
     {
-        using var response = await _client.GetAsync($"{Route}?cursor=nothing");
+        using var response = await _client.GetAsync("/api/v1/admin/observability/ops-events?cursor=nothing");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
@@ -76,7 +76,7 @@ public sealed class OpsStoredEventsEndpointTests : IAsyncLifetime
     {
         using var anonymous = _fixture.CreateClient();
 
-        using var response = await anonymous.GetAsync(Route);
+        using var response = await anonymous.GetAsync("/api/v1/admin/observability/ops-events");
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await response.Content.ReadAsStringAsync()).Should().NotContain("items");
