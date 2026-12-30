@@ -162,7 +162,7 @@ public sealed partial class OpsSelfCheckSourceTests
         public async Task<AlertSinkSelfCheckResult> CheckAsync(CancellationToken cancellationToken = default)
         {
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-            return new AlertSinkSelfCheckResult(ChannelType, AlertSinkCheckStatus.Reachable, "ok");
+            return new AlertSinkSelfCheckResult(ChannelType, AlertSinkCheckStatus.Healthy, "ok");
         }
     }
 
