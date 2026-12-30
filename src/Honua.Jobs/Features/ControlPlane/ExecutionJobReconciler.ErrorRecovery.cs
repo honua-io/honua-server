@@ -28,7 +28,8 @@ internal sealed partial class ExecutionJobReconciler
                 UpdatedAt = failedAt,
                 CompletedAt = failedAt,
                 CurrentPhase = "Execution-job reconciliation failed.",
-                ErrorMessage = $"Execution-job reconciliation failed due to {failure.Error.GetType().Name}."
+                ErrorMessage = $"Execution-job reconciliation failed due to {failure.Error.GetType().Name}.",
+                RasterExecutionJson = RasterBatchSummaryMerger.Merge(job.RasterExecutionJson, ExecutionJobStatus.Failed, null)
             })
             : job with
             {

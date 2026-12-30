@@ -97,7 +97,8 @@ internal sealed partial class ExecutionJobReconciler(
                     UpdatedAt = failedAt,
                     CompletedAt = failedAt,
                     CurrentPhase = "No batch compute backend is registered for this job.",
-                    ErrorMessage = $"No batch compute backend registered for '{job.Spec.Backend}' ({job.Spec.TargetKind})."
+                    ErrorMessage = $"No batch compute backend registered for '{job.Spec.Backend}' ({job.Spec.TargetKind}).",
+                    RasterExecutionJson = RasterBatchSummaryMerger.Merge(job.RasterExecutionJson, ExecutionJobStatus.Failed, null)
                 });
                 if (await jobStore.TrySetAsync(missing, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false))
                 {
