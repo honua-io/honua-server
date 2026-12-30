@@ -29,7 +29,7 @@ internal sealed class ApprovedOperationRequesterFilter(
 
         var proposal = await FindApprovedProposalAsync(context).ConfigureAwait(false);
         var requester = proposal is not null && matchesPlan(invocation, proposal.Plan)
-            ? await ApprovedOperationRequester.ResolveCurrentAsync(proposal, context.RequestServices, context.RequestAborted).ConfigureAwait(false)
+            ? await ApprovedOperationRequester.ResolveCurrentAsync(proposal, context).ConfigureAwait(false)
             : null;
         if (requester is null)
         {

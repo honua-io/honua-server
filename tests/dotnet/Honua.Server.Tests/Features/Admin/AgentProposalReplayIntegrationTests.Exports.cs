@@ -10,6 +10,8 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Domain;
+using Honua.Core.Features.Identity.Domain;
+using Honua.Db.Postgres.Features.Identity;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 using Honua.Server.Features.Admin.Exports;
@@ -64,6 +66,11 @@ public sealed partial class AgentProposalReplayIntegrationTests
         (await FilingRefusalAsync(plan, ["agent", $"read:{WebAppFixture.TestServiceId}/{WebAppFixture.TestLayerId + 1000}"]))
             .Should().Be(ExportProposalAuthorization.RequesterRefused);
         (await FilingRefusalAsync(plan, ReaderAgent)).Should().BeNull();
+        var missingLayer = plan! with
+        {
+            ExecutionPayload = plan.ExecutionPayload!.Replace(WebAppFixture.TestServiceId, "no-such-service", StringComparison.Ordinal),
+        };
+        (await FilingRefusalAsync(missingLayer, ReaderAgent)).Should().Be(ExportProposalAuthorization.RequesterRefused, "a hidden Layer looks missing");
     }
 
     [IntegrationTest]
@@ -86,6 +93,35 @@ public sealed partial class AgentProposalReplayIntegrationTests
         (await FindExportAsync(exportId)).Should().BeNull();
     }
 
+    [IntegrationTheory]
+    [InlineData("viewer", true)]
+    [InlineData("admin", false)]
+    [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [Endpoint("POST /api/v1/admin/exports")]
+    public async Task Export_SignedInRequesterNoLongerAnActiveAdministrator_IsNotRun(string role, bool isActive)
+    {
+        var exportId = NewExportId();
+        using var agent = await CreateCallerAsync("oidc-admin-mcp");
+        var proposalId = await SubmitMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId));
+
+        await _fixture.Services.GetRequiredService<PostgresUserStore>().SeedAsync(new ManagedUser
+        {
+            UserId = $"requester-{exportId}",
+            ExternalId = "oidc-agent-administrator",
+            ExternalIssuer = Issuer,
+            DisplayName = "Former administrator",
+            ProvisioningSource = "oidc",
+            Roles = [role],
+            IsActive = isActive,
+        });
+        using var response = await _approver.ApproveAsync(proposalId);
+
+        (await _proposals.GetAsync(proposalId, CancellationToken.None))!.Status.Should().Be(OperationProposalStatus.Failed);
+        (await FindExportAsync(exportId)).Should().BeNull();
+    }
+
     [IntegrationTest]
     [Protocol(TestProtocols.Admin)]
     [Operation(Operations.Create)]
@@ -105,7 +141,9 @@ public sealed partial class AgentProposalReplayIntegrationTests
         using var content = new StringContent(JsonSerializer.Serialize(ExportArguments(exportId)), Encoding.UTF8, "application/json");
         using var response = await credential.PostAsync("/api/v1/admin/exports", content);
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+        var refusal = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, refusal);
+        refusal.Should().Contain(ApprovedOperationRequester.RightsUnavailable);
         (await FindExportAsync(exportId)).Should().BeNull();
     }
 

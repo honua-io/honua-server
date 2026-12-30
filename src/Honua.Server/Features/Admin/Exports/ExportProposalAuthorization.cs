@@ -15,16 +15,17 @@ namespace Honua.Server.Features.Admin.Exports;
 internal static class ExportProposalAuthorization
 {
     internal const string AuthenticatedRequesterRequired = "An Export can only be proposed by a signed-in requester.";
-    internal const string RequesterRefused = "The requester does not have permission to export this Layer.";
+    internal const string RequesterRefused = "The Layer is not published, or the requester does not have permission to export it.";
 
     // Returns why the proposal is refused, or null when the requester may export the Layer.
-    // A Layer that is not published is left to the create route, which answers the same to everyone.
+    // A Layer that does not exist and one that is hidden from the requester get the same answer.
     internal static async Task<string?> RefusalAsync(
         OperationGatewayRequest request, HttpContext? context, CancellationToken cancellationToken)
     {
         if (context?.User.Identity?.IsAuthenticated != true
             || context.User.IsInRole(AdminApiKeyPermission.ApprovedOperationRole)
-            || CanonicalSecurityActor.Resolve(context.User)?.ActorId != request.RequestedBy)
+            || CanonicalSecurityActor.Resolve(context.User) is not { IsDurablyRevalidatable: true } actor
+            || actor.ActorId != request.RequestedBy)
         {
             return AuthenticatedRequesterRequired;
         }
@@ -36,10 +37,15 @@ internal static class ExportProposalAuthorization
 
         var snapshot = await context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>()
             .GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        return ExportCreateDefaults.ResolveSource(export, snapshot).Source is { } source
-            && await ExportAdminTenantAuthorization.AuthorizeCreateAsync(context, source, cancellationToken).ConfigureAwait(false) is not null
-                ? RequesterRefused
-                : null;
+        var plan = ExportCreateDefaults.ResolveSource(export, snapshot);
+        if (plan.Source is null)
+        {
+            return plan.StatusCode == StatusCodes.Status404NotFound ? RequesterRefused : plan.Problem;
+        }
+
+        return await ExportAdminTenantAuthorization.AuthorizeCreateAsync(context, plan.Source, cancellationToken).ConfigureAwait(false) is null
+            ? null
+            : RequesterRefused;
     }
 
     internal static bool MatchesPlan(EndpointFilterInvocationContext invocation, OperationProposalPlan plan)

@@ -6,6 +6,8 @@ using Honua.ControlPlane;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Security;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Operations;
@@ -19,7 +21,22 @@ internal static class ApprovedOperationRequester
 
     internal static bool ChecksRequesterRights(string? operationId) => operationId is "admin.exports.create";
 
-    internal static async Task<ClaimsPrincipal?> ResolveCurrentAsync(
+    // The credential passed the route's own check. The requester has to pass it too, because their sign-in stays
+    // active after they lose the role that let them make the request.
+    internal static async Task<ClaimsPrincipal?> ResolveCurrentAsync(OperationProposal proposal, HttpContext context)
+    {
+        var requester = await ReadRequesterAsync(proposal, context.RequestServices, context.RequestAborted).ConfigureAwait(false);
+        if (requester is null)
+        {
+            return null;
+        }
+
+        var admitted = await context.RequestServices.GetRequiredService<IAuthorizationService>()
+            .AuthorizeAsync(requester, context, AuthenticationExtensions.AdminPolicy).ConfigureAwait(false);
+        return admitted.Succeeded ? requester : null;
+    }
+
+    private static async Task<ClaimsPrincipal?> ReadRequesterAsync(
         OperationProposal proposal, IServiceProvider services, CancellationToken cancellationToken)
     {
         var apiKeys = new OperationProposerApiKeyAuthority(
@@ -51,6 +68,7 @@ internal static class ApprovedOperationRequester
         }
 
         var identity = new ClaimsIdentity("ApprovedOperationRequester");
+        CanonicalSecurityActor.StampFrameworkClaim(identity, CanonicalSecurityActor.CanonicalActorClaim, actor);
         identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, subjectId));
         if (subjectIssuer is not null)
         {
