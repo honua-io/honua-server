@@ -94,7 +94,7 @@ internal static class McpOperatorReadSchemas
                 "type": "object",
                 "required": ["status", "createdAt", "updatedAt"],
                 "properties": {
-                  "jobId": { "type": ["string", "null"], "description": "Null for an import that ran during its request." },
+                  "jobId": { "type": ["string", "null"], "description": "The background job of the import. Null when it ran during its request or inside a processing job, and when the job record has expired." },
                   "reportId": { "type": ["string", "null"], "description": "Pass it to honua_get_import_report. Null when no report was saved." },
                   "dataset": {
                     "type": ["object", "null"],

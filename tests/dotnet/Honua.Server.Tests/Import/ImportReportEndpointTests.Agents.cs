@@ -7,6 +7,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Import;
 
@@ -27,7 +28,7 @@ public sealed partial class ImportReportEndpointTests
     {
         var table = NewTable();
         var body = $$"""{"type":"FeatureCollection","features":[{{ClosedRingFeature}},{{OpenRingFeature}},{{OpenRingFeature}}]}""";
-        await RunImportAsync(new ImportReportUpload("marks.geojson", body, table) { Background = run == "background" });
+        var finished = await RunImportAsync(new ImportReportUpload("marks.geojson", body, table) { Background = run == "background" });
 
         var imports = (await CallImportToolAsync("honua_list_imports", new { })).GetProperty("imports").EnumerateArray().ToArray();
         var import = imports.Single(item =>
@@ -48,6 +49,28 @@ public sealed partial class ImportReportEndpointTests
         var rows = report.GetProperty("rows").EnumerateArray().ToArray();
         rows.Select(static row => row.GetProperty("sourceRow").GetInt32()).Should().Equal(2, 3);
         rows.Should().OnlyContain(static row => row.GetProperty("reason").GetString()!.Contains("geometry", StringComparison.Ordinal));
+        using var rejectedRows = await _admin.GetAsync(finished.GetProperty("rejectedRowsUrl").GetString());
+        using var download = JsonDocument.Parse(await rejectedRows.Content.ReadAsStringAsync());
+        download.RootElement.GetProperty("features").GetArrayLength().Should().Be(0, "nothing of these rows was kept to correct");
+    }
+
+    [IntegrationTheory]
+    [InlineData("cancelled", "Failed", "failed")]
+    [InlineData("cancelled", "Queued", "running")]
+    [InlineData("cancelled", "Cancelled", "cancelled")]
+    [InlineData("failed", "Running", "running")]
+    [Protocol(TestProtocols.Mcp)]
+    [Endpoint("POST /mcp")]
+    public async Task ListImports_ReportOfAStoppedRun_ShowsWhatBecameOfItsJob(string savedOutcome, string jobStatus, string shownOutcome)
+    {
+        var importId = $"stopped-{Guid.NewGuid():N}";
+        await SeedStoppedRunAsync(importId, savedOutcome, jobStatus);
+
+        var listed = await CallImportToolAsync("honua_list_imports", new { status = new[] { jobStatus }, limit = 100 });
+
+        var import = listed.GetProperty("imports").EnumerateArray().Single(item => item.GetProperty("reportId").GetString() == importId);
+        import.GetProperty("status").GetString().Should().Be(jobStatus);
+        import.GetProperty("outcome").GetString().Should().Be(shownOutcome);
     }
 
     [IntegrationTest]
@@ -84,6 +107,29 @@ public sealed partial class ImportReportEndpointTests
         var failed = await CallImportToolAsync("honua_list_imports", new { status = new[] { "Failed" }, limit = 100 });
         failed.GetProperty("imports").EnumerateArray().Select(static item => item.GetProperty("reportId").GetString())
             .Should().Contain([ids.StaleId, ids.DeadJobId]).And.NotContain(ids.ActiveId);
+    }
+
+    private async Task SeedStoppedRunAsync(string importId, string savedOutcome, string jobStatus)
+    {
+        var dataSource = _fixture.Services.GetRequiredService<Npgsql.NpgsqlDataSource>();
+        await using var command = dataSource.CreateCommand(
+            """
+            INSERT INTO honua.import_reports (report_id, dataset_table, source_name, source_kind, load_mode, outcome, started_at, finished_at)
+            VALUES (@importId, @table, 'stopped.csv', 'upload', 'CreateOnly', @outcome, now() - interval '5 minutes', now());
+            INSERT INTO honua.execution_jobs (
+                operation_id, version, status, attempt_count, updated_at, expires_at, record,
+                kind, runtime_profile, backend, priority, created_at, cancellation_requested,
+                heartbeat_timeout, max_duration, lookup_keys)
+            VALUES (
+                @importId, 1, @status, 1, now(), now() + interval '1 day', '{}'::json,
+                'FileImport', 'default', 'local', 0, now() - interval '5 minutes', false,
+                interval '5 minutes', interval '1 hour', '{}'::text[]);
+            """);
+        command.Parameters.AddWithValue("importId", importId);
+        command.Parameters.AddWithValue("table", NewTable());
+        command.Parameters.AddWithValue("outcome", savedOutcome);
+        command.Parameters.AddWithValue("status", jobStatus);
+        await command.ExecuteNonQueryAsync();
     }
 
     private static string? StatusOf(IEnumerable<JsonElement> imports, string reportId)

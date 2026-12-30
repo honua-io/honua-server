@@ -213,7 +213,7 @@ internal sealed class McpOperatorReadService(
         Dataset = MapDataset(entry.Report),
         SourceName = entry.Report?.SourceName,
         Status = entry.Status,
-        Outcome = entry.Report?.Outcome,
+        Outcome = OutcomeOf(entry),
         RowsStored = entry.Report?.RowsStored,
         RowsRejected = entry.Report?.RowsRejected,
         RowsRepaired = entry.Report?.RowsRepaired,
@@ -227,6 +227,19 @@ internal sealed class McpOperatorReadService(
         UpdatedAt = job?.UpdatedAt ?? entry.Report?.FinishedAt ?? entry.StartedAt,
         CompletedAt = entry.Report?.FinishedAt ?? job?.CompletedAt,
     };
+
+    // The status already settles what the report cannot know, so both fields tell the same.
+    private static string? OutcomeOf(ImportListEntry entry) => entry.Report is null
+        ? null
+        : entry.Status switch
+        {
+            nameof(ExecutionJobStatus.Failed) => ImportReportOutcomes.Failed,
+            nameof(ExecutionJobStatus.Cancelled) => ImportReportOutcomes.Cancelled,
+            nameof(ExecutionJobStatus.Succeeded) when entry.Report.Outcome == ImportReportOutcomes.SucceededWithIssues
+                => ImportReportOutcomes.SucceededWithIssues,
+            nameof(ExecutionJobStatus.Succeeded) => ImportReportOutcomes.Succeeded,
+            _ => ImportReportOutcomes.Running,
+        };
 
     private static McpImportDatasetDto? MapDataset(ImportReport? report)
         => report is null ? null : new() { Schema = report.Dataset.Schema, Table = report.Dataset.Table };

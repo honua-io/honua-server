@@ -26,15 +26,19 @@ internal sealed partial class PostgresImportReportStore
         }, StatementRepeat.SafeToRepeat, cancellationToken);
     }
 
-    // A finished report gives the status. A running one takes the status of its job, whose server may be gone.
+    // A finished report gives the status, except while its job is active and when the run was stopped: only the job
+    // knows whether a stopped run was cancelled, timed out or waits to run again. An import keeps its place in the
+    // list when its job starts, so the job's time orders it.
     private string ImportsSql =>
         $"""
-        SELECT report.report_id COLLATE "C" AS import_id, report.started_at,
-            CASE report.outcome
-                WHEN 'failed' THEN 'Failed'
-                WHEN 'cancelled' THEN 'Cancelled'
-                WHEN 'running' THEN COALESCE(
-                    job.status, CASE WHEN report.started_at < now() - interval '24 hours' THEN 'Failed' ELSE 'Running' END)
+        SELECT report.report_id COLLATE "C" AS import_id, COALESCE(job.created_at, report.started_at) AS started_at,
+            CASE
+                WHEN job.status IN ('{nameof(ExecutionJobStatus.Queued)}', '{nameof(ExecutionJobStatus.Provisioning)}', '{nameof(ExecutionJobStatus.Running)}')
+                    OR report.outcome IN ('running', 'cancelled') AND job.status IS NOT NULL THEN job.status
+                WHEN report.outcome = 'failed' THEN 'Failed'
+                WHEN report.outcome = 'cancelled' THEN 'Cancelled'
+                WHEN report.outcome = 'running' THEN
+                    CASE WHEN report.started_at < now() - interval '24 hours' THEN 'Failed' ELSE 'Running' END
                 ELSE 'Succeeded'
             END AS status
         FROM {_reports} report
