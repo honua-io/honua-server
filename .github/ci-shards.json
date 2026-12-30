@@ -98,7 +98,8 @@
         "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.Edit",
         "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.ExpectedAbsence",
         "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.OperationEvidence",
-        "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.RowSecurityWriteCheck"
+        "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.RowSecurityWriteCheck",
+        "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.VersionEdits"
       ],
       "tests": [
         "FeatureServerWriteRoundTripTests",
@@ -107,7 +108,9 @@
         "GrpcWriteRoundTripTests",
         "ProtocolWriteParityTests",
         "FeatureServerApplyEditsTransactionalCancellationTests",
-        "FeatureServerApplyEditsConflictCodePostgresTests"
+        "FeatureServerApplyEditsConflictCodePostgresTests",
+        "FeatureServerGdbVersionFlowTests",
+        "VersionManagementPostRowsVisibilityTests"
       ]
     },
     {
