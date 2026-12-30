@@ -122,6 +122,30 @@ public sealed class McpOpsObservabilityToolTests
     }
 
     [UnitTest]
+    public async Task OperateEventsTool_Invoke_PreservesCursorAndExposesCursorInSchema()
+    {
+        var reader = new FakeOpsObservabilityReader();
+        var context = BuildContext(reader);
+        var tool = new OperateEventsTool(NullLogger<OperateEventsTool>.Instance);
+        var arguments = Json("""{"cursor":"cursor-1","pageSize":10}""");
+
+        var result = await tool.InvokeAsync(context, arguments, CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        reader.OperateArgument.Should().NotBeNull();
+        reader.OperateArgument!.Cursor.Should().Be("cursor-1");
+        var serialized = JsonSerializer.SerializeToElement(
+            reader.OperateArgument!,
+            McpJsonContext.Default.McpOperateEventsArgument);
+        serialized.TryGetProperty("cursor", out var cursor).Should().BeTrue();
+        cursor.GetString().Should().Be("cursor-1");
+        var descriptor = tool.Describe();
+        descriptor.Description.Should().Contain("cursor");
+        descriptor.InputSchema.GetProperty("properties").TryGetProperty("cursor", out _).Should().BeTrue();
+        descriptor.OutputSchema!.Value.GetProperty("properties").TryGetProperty("nextCursor", out _).Should().BeTrue();
+    }
+
+    [UnitTest]
     public async Task OpsRecentErrorsTool_Invoke_PassesFiltersToReader()
     {
         var reader = new FakeOpsObservabilityReader();

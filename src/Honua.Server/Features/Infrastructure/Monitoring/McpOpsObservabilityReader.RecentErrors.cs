@@ -35,38 +35,39 @@ internal sealed partial class McpOpsObservabilityReader
 
         var errors = includeErrors
             ? await ReadRecentErrorItemsAsync(sources, filter, call).ConfigureAwait(false)
-            : [];
+            : RecentErrorsReadResult<OpsRecentErrorItemResponse>.Empty;
         var slowQueries = includeSlowQueries
             ? await ReadSlowQueryItemsAsync(sources.Item2, filter, call).ConfigureAwait(false)
-            : [];
+            : RecentErrorsReadResult<OpsSlowQueryItemResponse>.Empty;
 
         return Serialize(BuildRecentErrorsResponse(errors, slowQueries, sourceErrors),
             ObservabilityJsonContext.Default.OpsRecentErrorsResponse);
     }
 
     private static OpsRecentErrorsResponse BuildRecentErrorsResponse(
-        IReadOnlyList<OpsRecentErrorItemResponse> errors,
-        IReadOnlyList<OpsSlowQueryItemResponse> slowQueries,
+        RecentErrorsReadResult<OpsRecentErrorItemResponse> errors,
+        RecentErrorsReadResult<OpsSlowQueryItemResponse> slowQueries,
         Dictionary<string, string> sourceErrors)
     {
-        var partial = sourceErrors.Count > 0;
-        var timestamps = errors.Select(item => item.RecordedAt)
-            .Concat(slowQueries.Select(item => item.RecordedAt));
+        var hasSourceErrors = sourceErrors.Count > 0;
+        var truncated = errors.Truncated || slowQueries.Truncated;
+        var timestamps = errors.Items.Select(item => item.RecordedAt)
+            .Concat(slowQueries.Items.Select(item => item.RecordedAt));
         return new OpsRecentErrorsResponse
         {
             GeneratedAt = DateTimeOffset.UtcNow,
-            Errors = errors,
-            SlowQueries = slowQueries,
-            PartialResult = partial,
-            SourceErrors = partial ? sourceErrors : null,
+            Errors = errors.Items,
+            SlowQueries = slowQueries.Items,
+            PartialResult = hasSourceErrors,
+            SourceErrors = hasSourceErrors ? sourceErrors : null,
             EvidencePosture = BuildEventPosture(
                 EvidencePostureVocabulary.SourceIds.OpsRecentErrors,
                 "recent-server-events",
                 requestedFrom: null,
                 requestedTo: null,
                 timestamps,
-                hasMore: false,
-                partial),
+                hasMore: truncated,
+                partial: hasSourceErrors),
         };
     }
 
@@ -80,53 +81,62 @@ internal sealed partial class McpOpsObservabilityReader
                 $"Unsupported kind '{rawKind}'. Expected '{KindAll}', '{KindErrors}', or '{KindSlowQueries}'.")
         };
 
-    private static async Task<IReadOnlyList<OpsRecentErrorItemResponse>> ReadRecentErrorItemsAsync(
+    private static async Task<RecentErrorsReadResult<OpsRecentErrorItemResponse>> ReadRecentErrorItemsAsync(
         (RecentErrorBuffer? Buffer, IRecentServerObservabilityStore? Store) sources,
         (string? Service, string? LayerId, int Limit) filter,
         (Dictionary<string, string> SourceErrors, CancellationToken CancellationToken) call)
     {
         var fetchLimit = filter.Service is not null || filter.LayerId is not null ? MaxPageSize : filter.Limit;
-        var entries = await LoadErrorEntriesAsync(sources, fetchLimit, call).ConfigureAwait(false);
-        return entries
+        var (entries, sourceTruncated) = await LoadErrorEntriesAsync(sources, fetchLimit, call).ConfigureAwait(false);
+        var matched = entries
             .Where(entry => MatchesFilter(entry.Service, entry.LayerIds, (filter.Service, filter.LayerId)))
+            .ToArray();
+        var items = matched
             .Take(filter.Limit)
             .Select(MapRecentError)
             .ToArray();
+        return new RecentErrorsReadResult<OpsRecentErrorItemResponse>
+        {
+            Items = items,
+            Truncated = sourceTruncated || matched.Length > filter.Limit,
+        };
     }
 
-    private static async Task<IReadOnlyList<RecentErrorEntry>> LoadErrorEntriesAsync(
+    private static async Task<(IReadOnlyList<RecentErrorEntry> Entries, bool SourceTruncated)> LoadErrorEntriesAsync(
         (RecentErrorBuffer? Buffer, IRecentServerObservabilityStore? Store) sources,
         int limit,
         (Dictionary<string, string> SourceErrors, CancellationToken CancellationToken) call)
     {
         var local = sources.Buffer?.Snapshot() ?? [];
+        var bufferFull = sources.Buffer is { Capacity: > 0 } && local.Count >= sources.Buffer.Capacity;
         if (sources.Store is null)
         {
-            return local;
+            return (local, bufferFull);
         }
 
         try
         {
             var persisted = await sources.Store.ListRecentErrorsAsync(limit, call.CancellationToken)
                 .ConfigureAwait(false);
-            return SharedRecentServerEventWriter.MergeErrors(
-                local, persisted, Math.Max(limit, sources.Buffer?.Capacity ?? limit));
+            var merged = SharedRecentServerEventWriter.MergeErrors(
+                local, persisted, local.Count + persisted.Count);
+            return (merged, persisted.Count >= limit);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
             call.SourceErrors["recentErrors"] = ex.GetType().Name;
-            return local;
+            return (local, bufferFull);
         }
     }
 
-    private static async Task<IReadOnlyList<OpsSlowQueryItemResponse>> ReadSlowQueryItemsAsync(
+    private static async Task<RecentErrorsReadResult<OpsSlowQueryItemResponse>> ReadSlowQueryItemsAsync(
         IRecentServerObservabilityStore? store,
         (string? Service, string? LayerId, int Limit) filter,
         (Dictionary<string, string> SourceErrors, CancellationToken CancellationToken) call)
     {
         if (store is null)
         {
-            return [];
+            return RecentErrorsReadResult<OpsSlowQueryItemResponse>.Empty;
         }
 
         try
@@ -134,17 +144,33 @@ internal sealed partial class McpOpsObservabilityReader
             var fetchLimit = filter.Service is not null || filter.LayerId is not null ? MaxPageSize : filter.Limit;
             var records = await store.ListSlowQueriesAsync(fetchLimit, call.CancellationToken)
                 .ConfigureAwait(false);
-            return records
+            var matched = records
                 .Where(record => MatchesFilter(record.Service, record.LayerIds, (filter.Service, filter.LayerId)))
+                .ToArray();
+            var items = matched
                 .Take(filter.Limit)
                 .Select(MapSlowQuery)
                 .ToArray();
+            return new RecentErrorsReadResult<OpsSlowQueryItemResponse>
+            {
+                Items = items,
+                Truncated = records.Count >= fetchLimit || matched.Length > filter.Limit,
+            };
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
             call.SourceErrors["slowQueries"] = ex.GetType().Name;
-            return [];
+            return RecentErrorsReadResult<OpsSlowQueryItemResponse>.Empty;
         }
+    }
+
+    private readonly record struct RecentErrorsReadResult<T>
+    {
+        public static RecentErrorsReadResult<T> Empty => new() { Items = [] };
+
+        public required IReadOnlyList<T> Items { get; init; }
+
+        public bool Truncated { get; init; }
     }
 
     private static bool MatchesFilter(
