@@ -251,7 +251,7 @@ internal static class SamlSignatureVerifier
         {
             using var ecdsa = certificate.GetECDsaPublicKey();
             return ecdsa is not null &&
-                ecdsa.VerifyData(canonicalSignedInfo, signatureBytes, hashAlgorithm, DSASignatureFormat.Rfc3279DerSequence);
+                ecdsa.VerifyData(canonicalSignedInfo, signatureBytes, hashAlgorithm, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
 
         using var rsa = certificate.GetRSAPublicKey();
