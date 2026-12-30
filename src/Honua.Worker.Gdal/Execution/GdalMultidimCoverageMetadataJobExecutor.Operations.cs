@@ -350,17 +350,20 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
     private GdalDerivedZarrOwnership.OwnershipRequest CreateOwnershipRequest(
         ConvertStageRequest stage,
         string vsiOut,
-        string normalizedObjectKey) => new()
+        string normalizedObjectKey)
     {
-        Runner = runner,
-        Context = stage.Context,
-        DestinationPath = vsiOut,
-        SourceObjectKey = normalizedObjectKey,
-        RegistrationId = stage.RegistrationId,
-        Workspace = stage.Workspace,
-        IsRemote = IsRemoteVsi(vsiOut),
-        JobCancellation = stage.JobCancellation,
-    };
+        return new GdalDerivedZarrOwnership.OwnershipRequest
+        {
+            Runner = runner,
+            Context = stage.Context,
+            DestinationPath = vsiOut,
+            SourceObjectKey = normalizedObjectKey,
+            RegistrationId = stage.RegistrationId,
+            Workspace = stage.Workspace,
+            IsRemote = IsRemoteVsi(vsiOut),
+            JobCancellation = stage.JobCancellation,
+        };
+    }
 
     private ConvertRequest CreateConvertRequest(ConvertStageRequest stage, string vsiOut) => new()
     {
@@ -513,9 +516,13 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
         var endpoints = values.EnumerateArray()
             .Where(value => value.ValueKind == JsonValueKind.Number)
             .Select(value => value.GetDouble()).ToArray();
-        return endpoints.Length == 2 && double.IsFinite(endpoints[0]) && double.IsFinite(endpoints[1])
-            // codeql[cs/equality-on-floats]: equal parsed endpoints mean the axis direction is unknown; a tolerance would hide a real span
-            && endpoints[1].CompareTo(endpoints[0]) is var comparison and not 0
+        if (endpoints.Length != 2 || !double.IsFinite(endpoints[0]) || !double.IsFinite(endpoints[1]))
+        {
+            return null;
+        }
+
+        // codeql[cs/equality-on-floats]: equal parsed endpoints mean the axis direction is unknown; a tolerance would hide a real span
+        return endpoints[1].CompareTo(endpoints[0]) is var comparison and not 0
             ? comparison > 0
             : null;
     }
