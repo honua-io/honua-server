@@ -1029,49 +1029,6 @@ internal sealed partial class WorkflowPackageService(
         return workflowDefinition;
     }
 
-    private static void ValidateCompiledDefinition(WorkflowDefinition definition, string packageHash)
-    {
-        var definitionFailures = WorkflowDefinitionValidator.Validate(definition);
-        if (definitionFailures.Count == 0)
-        {
-            return;
-        }
-
-        var failures = definitionFailures.Select(MapDefinitionValidationFailure).ToArray();
-        throw new WorkflowPackageValidationException(
-            WorkflowPackageValidationResult.Failed(failures, packageHash));
-    }
-
-    private static WorkflowPackageValidationFailure MapDefinitionValidationFailure(string message)
-    {
-        if (message.StartsWith("Cron trigger time zone", StringComparison.Ordinal))
-        {
-            return new WorkflowPackageValidationFailure
-            {
-                Code = "INVALID_SCHEDULE_TIMEZONE",
-                Message = message,
-                FieldPath = "schedule.timeZone"
-            };
-        }
-
-        if (message.StartsWith("Cron trigger", StringComparison.Ordinal))
-        {
-            return new WorkflowPackageValidationFailure
-            {
-                Code = "INVALID_SCHEDULE_CRON",
-                Message = message,
-                FieldPath = "schedule.cronExpression"
-            };
-        }
-
-        return new WorkflowPackageValidationFailure
-        {
-            Code = "INVALID_WORKFLOW_DEFINITION",
-            Message = message,
-            FieldPath = null
-        };
-    }
-
     // The publisher's layer binding is stored on the definition, because later ticks run under an admin identity.
     private async Task<WorkflowDefinition> BindRequesterLayerAuthorizationAsync(
         WorkflowDefinition definition,
