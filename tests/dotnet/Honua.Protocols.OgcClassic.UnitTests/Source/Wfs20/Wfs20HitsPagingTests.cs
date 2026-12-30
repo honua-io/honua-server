@@ -10,11 +10,9 @@ using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Query;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
-using Honua.Core.Queries.Filters;
 using Honua.Protocols.Ogc.Classic.Wfs20;
 using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Honua.TestKit.Attributes;
@@ -24,8 +22,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using NSubstitute;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
@@ -165,6 +161,97 @@ public sealed class Wfs20HitsPagingTests
             .Where(ex => ex.CancellationToken == cancellation.Token);
     }
 
+    [UnitTest]
+    public async Task HandleGetFeatureAsync_WithToken_PreservesTokenInPagingLinksAndSchemaLocation()
+    {
+        var handler = CreateHandler(totalMatched: 3, pageSize: 1);
+        using var services = CreateServiceProvider();
+
+        var gmlContext = new DefaultHttpContext { RequestServices = services };
+        gmlContext.Request.Scheme = "https";
+        gmlContext.Request.Host = new HostString("gis.example");
+        gmlContext.Request.QueryString = new QueryString("?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&token=pager-secret");
+        using var gmlBody = new MemoryStream();
+        gmlContext.Response.Body = gmlBody;
+
+        var gmlResult = await handler.HandleGetFeatureAsync(
+            gmlContext, FeatureTypeName, null, "1", "1", null, null, null, null, null, null, null);
+        await gmlResult.ExecuteAsync(gmlContext);
+
+        var gmlDoc = XDocument.Parse(Encoding.UTF8.GetString(gmlBody.ToArray()));
+        var nextHref = gmlDoc.Root!.Attribute("next")?.Value;
+        var prevHref = gmlDoc.Root!.Attribute("previous")?.Value;
+        nextHref.Should().NotBeNullOrWhiteSpace();
+        prevHref.Should().NotBeNullOrWhiteSpace();
+        nextHref!.Count(static c => c == '?').Should().Be(1);
+        prevHref!.Count(static c => c == '?').Should().Be(1);
+        QueryHelpers.ParseQuery(new Uri(nextHref).Query)["token"].ToString().Should().Be("pager-secret");
+        QueryHelpers.ParseQuery(new Uri(prevHref).Query)["token"].ToString().Should().Be("pager-secret");
+        XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
+        var schemaLocation = gmlDoc.Root.Attribute(xsi + "schemaLocation");
+        schemaLocation.Should().NotBeNull();
+        schemaLocation!.Value.Should().Contain("token=pager-secret");
+    }
+
+    [UnitTest]
+    public async Task HandleGetPropertyValueAsync_WithToken_PreservesTokenInPagingLinks()
+    {
+        var handler = CreateHandler(totalMatched: 3, pageSize: 1);
+        using var services = CreateServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("gis.example");
+        context.Request.QueryString = new QueryString("?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetPropertyValue&token=value-secret");
+        using var body = new MemoryStream();
+        context.Response.Body = body;
+
+        var result = await handler.HandleGetPropertyValueAsync(
+            context, FeatureTypeName, "name", true, null, "1", "1", null, null, null, null);
+        await result.ExecuteAsync(context);
+
+        var xml = Encoding.UTF8.GetString(body.ToArray());
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, xml);
+        var doc = XDocument.Parse(xml);
+        var nextHref = doc.Root!.Attribute("next")?.Value;
+        var prevHref = doc.Root!.Attribute("previous")?.Value;
+        nextHref.Should().NotBeNullOrWhiteSpace();
+        prevHref.Should().NotBeNullOrWhiteSpace();
+        nextHref!.Count(static c => c == '?').Should().Be(1);
+        prevHref!.Count(static c => c == '?').Should().Be(1);
+        QueryHelpers.ParseQuery(new Uri(nextHref).Query)["token"].ToString().Should().Be("value-secret");
+        QueryHelpers.ParseQuery(new Uri(prevHref).Query)["token"].ToString().Should().Be("value-secret");
+    }
+
+    [UnitTest]
+    public async Task HandleGetFeatureAsync_MultiQueryWithToken_PreservesTokenInPagingLinks()
+    {
+        var handler = CreateHandler(totalMatched: 2, pageSize: 1);
+        using var services = CreateServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("gis.example");
+        context.Request.QueryString = new QueryString("?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&token=multi-secret");
+        context.Items[Wfs20DispatcherEndpoint.ParsedXmlQueriesItemKey] = new Wfs20XmlQueryParameters[]
+        {
+            new(FeatureTypeName, null, null, null, null),
+            new(FeatureTypeName, null, null, null, null),
+        };
+        using var body = new MemoryStream();
+        context.Response.Body = body;
+
+        var result = await handler.HandleGetFeatureAsync(
+            context, FeatureTypeName, null, "1", "1", null, null, null, null, null, null, null);
+        await result.ExecuteAsync(context);
+
+        var doc = XDocument.Parse(Encoding.UTF8.GetString(body.ToArray()));
+        var nextHref = doc.Root!.Attribute("next")?.Value;
+        var prevHref = doc.Root.Attribute("previous")?.Value;
+        nextHref.Should().NotBeNullOrWhiteSpace();
+        prevHref.Should().NotBeNullOrWhiteSpace();
+        QueryHelpers.ParseQuery(new Uri(nextHref!).Query)["token"].ToString().Should().Be("multi-secret");
+        QueryHelpers.ParseQuery(new Uri(prevHref!).Query)["token"].ToString().Should().Be("multi-secret");
+    }
+
     private static async Task<JsonDocument> ExecuteGetFeatureJsonAsync(
         Wfs20Handler handler,
         IServiceProvider services,
@@ -238,18 +325,7 @@ public sealed class Wfs20HitsPagingTests
         => CreateHandler(CreateFeatureReader(totalMatched, pageSize), new Wfs20Options());
 
     private static Wfs20Handler CreateHandler(IFeatureReader reader, Wfs20Options options)
-    {
-        var queryServices = new Wfs20QueryServices(
-            reader,
-            new TestMetadataV2GraphProvider(CreateGraph()),
-            Substitute.For<IFilterExpressionService>(),
-            new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
-            CreateQueryProcessor(),
-            Options.Create(options),
-            Substitute.For<IConfiguration>());
-
-        return Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>());
-    }
+        => Wfs20HandlerTestFactory.CreateWithGraph(CreateGraph(), reader, options);
 
     private static IFeatureReader CreateFeatureReader(long totalMatched, int pageSize)
     {
@@ -258,7 +334,7 @@ public sealed class Wfs20HitsPagingTests
             .Returns(totalMatched);
 
         var items = Enumerable.Range(1, (int)Math.Min(totalMatched, pageSize))
-            .Select(id => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty))
+            .Select(id => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty.Add("name", $"Feature {id}")))
             .ToImmutableArray();
         reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(new QueryResult<Feature>
@@ -272,23 +348,13 @@ public sealed class Wfs20HitsPagingTests
 
     private static MetadataV2Graph CreateGraph()
         => new TestMetadataV2GraphBuilder()
-            .AddResource("res-layer-1", "Layer1", accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddResource("res-layer-1", "Layer1",
+                fields: [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = true }],
+                accessPolicy: new AccessPolicy { AllowAnonymous = true })
             .AddStorageBinding("binding-layer-1", "res-layer-1", "test.layers.1", storageLayerId: 1)
             .AddService("svc-alpha", "alpha", protocols: [MetadataV2ServiceProtocols.Wfs20],
                 accessPolicy: new AccessPolicy { AllowAnonymous = true })
             .AddPublication("svc-alpha-layer-1", "svc-alpha", "res-layer-1", layerIndex: 1,
                 storageBindingId: "binding-layer-1", publicationType: MetadataV2LayerType.OgcCollection)
             .Build();
-
-    private static IQueryProcessor CreateQueryProcessor()
-    {
-        var queryProcessor = Substitute.For<IQueryProcessor>();
-        queryProcessor.OptimizeQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>())
-            .Returns(call => call.Arg<UnifiedQuery>());
-        queryProcessor.ValidateQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>())
-            .Returns(QueryValidationResult.Success());
-        queryProcessor.ToFeatureQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>())
-            .Returns(new FeatureQuery());
-        return queryProcessor;
-    }
 }

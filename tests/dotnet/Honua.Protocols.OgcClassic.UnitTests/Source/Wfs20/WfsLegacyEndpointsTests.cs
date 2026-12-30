@@ -11,6 +11,9 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
+using Honua.Core.Features.Security;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Classic.Wfs20;
@@ -18,11 +21,14 @@ using Honua.Protocols.Ogc.Classic.Wfs20.Models;
 using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 
@@ -138,6 +144,53 @@ public sealed class WfsLegacyEndpointsTests
         context.Response.Body.Position = 0;
         var xml = await new StreamReader(context.Response.Body, Encoding.UTF8).ReadToEndAsync();
         xml.Should().Contain("NoApplicableCode").And.NotContain("query slot");
+    }
+
+    [UnitTheory]
+    [InlineData("1.0.0")]
+    [InlineData("1.1.0")]
+    public async Task HandleLegacyGetFeatureAsync_WithToken_PreservesTokenInSchemaLocation(string version)
+    {
+        var handler = CreateLegacyGetFeatureHandler();
+        using var services = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+            .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
+            .BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("gis.example");
+        context.Request.QueryString = new QueryString($"?service=WFS&version={version}&request=GetFeature&token=legacy-secret");
+        using var body = new MemoryStream();
+        context.Response.Body = body;
+
+        var result = await handler.HandleLegacyGetFeatureAsync(
+            context, version, "alpha:Layer1", null, "1", null, null, null, null, null, null, null);
+        await result.ExecuteAsync(context);
+
+        var xml = Encoding.UTF8.GetString(body.ToArray());
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, xml);
+        XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
+        var schemaLocation = XDocument.Parse(xml).Root!.Attribute(xsi + "schemaLocation");
+        schemaLocation.Should().NotBeNull();
+        schemaLocation!.Value.Should().Contain("request=DescribeFeatureType").And.Contain("token=legacy-secret");
+    }
+
+    private static Wfs20Handler CreateLegacyGetFeatureHandler()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("res-layer-1", "Layer1", accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddStorageBinding("binding-layer-1", "res-layer-1", "test.layers.1", storageLayerId: 1)
+            .AddService("svc-alpha", "alpha", protocols: [MetadataV2ServiceProtocols.Wfs20],
+                accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddPublication("svc-alpha-layer-1", "svc-alpha", "res-layer-1", layerIndex: 1,
+                storageBindingId: "binding-layer-1", publicationType: MetadataV2LayerType.OgcCollection)
+            .Build();
+        var reader = Substitute.For<IFeatureReader>();
+        reader.CountAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(1L);
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new QueryResult<Feature> { TotalCount = 1, Items = [Feature.Create(1, null)] });
+        return Wfs20HandlerTestFactory.CreateWithGraph(graph, reader);
     }
 
     private static string[] ReadWfs10OperationNames(string xml)

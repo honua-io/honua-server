@@ -148,7 +148,7 @@ internal sealed partial class Wfs20Handler
                     : CreateEmptyValueCollectionResult(normalizedOutputFormat);
             }
 
-            var wfsUrl = $"{BaseUrlResolver.GetBaseUrl(context)}/wfs";
+            var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{BaseUrlResolver.GetBaseUrl(context)}/wfs");
             var planSet = await BuildLayerValuePlansAsync(
                 selectedTypes,
                 valueReference,
@@ -668,7 +668,7 @@ internal sealed partial class Wfs20Handler
         AppendQueryPart(queryParts, "RESOURCEID", resourceId);
         AppendQueryPart(queryParts, "SRSNAME", srsName);
 
-        return $"{wfsUrl}?{string.Join("&", queryParts)}";
+        return AppendWfsQueryString(wfsUrl, string.Join("&", queryParts));
     }
 
     private sealed record LayerValuePlan(

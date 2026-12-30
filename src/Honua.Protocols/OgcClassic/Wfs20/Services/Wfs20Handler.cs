@@ -221,12 +221,11 @@ internal sealed partial class Wfs20Handler
         });
     }
 
-    private static ImmutableArray<string>? ResolveProjectedFields(
-        MetadataV2Object resource,
-        string? propertyName,
-        IReadOnlyDictionary<string, string>? fieldAliases = null)
+    private static ImmutableArray<string>? ResolveProjectedFields(WfsFeatureQueryRequest request)
     {
-        var requestedProperties = ParseQualifiedList(propertyName);
+        var resource = request.Descriptor.Resource;
+        var fieldAliases = request.Descriptor.Publication.FieldAliases;
+        var requestedProperties = ParseQualifiedList(request.PropertyName);
         if (requestedProperties.Length == 0)
         {
             return null;
@@ -279,14 +278,34 @@ internal sealed partial class Wfs20Handler
             }
         }
 
-        if (resource.Metadata.Name.Equals("Other", StringComparison.Ordinal) &&
-            !resolved.Any(existing => existing.Equals("string1", StringComparison.OrdinalIgnoreCase)) &&
-            GetVisibleAttributeFields(resource).Any(field => field.Name.Equals("string1", StringComparison.OrdinalIgnoreCase)))
+        if (IsGmlOutputFormat(request.OutputFormat))
         {
-            resolved.Insert(0, "string1");
+            AppendRequiredGmlFields(resource, resolved);
         }
 
         return resolved.ToImmutable();
+    }
+
+    private static bool IsGmlOutputFormat(string? normalizedFormat)
+        => string.IsNullOrWhiteSpace(normalizedFormat)
+            || string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Gml32, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Gml32Simplified, StringComparison.OrdinalIgnoreCase);
+
+    private static void AppendRequiredGmlFields(MetadataV2Object resource, ImmutableArray<string>.Builder resolved)
+    {
+        var integerPrimaryId = resource.FindDeclaredIntegerPrimaryIdField()?.Name;
+        foreach (var field in GetVisibleAttributeFields(resource))
+        {
+            if (field.Nullable
+                || field.Name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
+                || (integerPrimaryId is not null && field.Name.Equals(integerPrimaryId, StringComparison.OrdinalIgnoreCase))
+                || resolved.Any(existing => existing.Equals(field.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            resolved.Add(field.Name);
+        }
     }
 
     private static ImmutableArray<OrderByClause>? ParseSortBy(
@@ -645,8 +664,9 @@ internal sealed partial class Wfs20Handler
         {
             var typeNames = string.Join(",", group.Select(descriptor => descriptor.QualifiedName));
             values.Add(group.Key);
-            values.Add(
-                $"{wfsUrl}?SERVICE=WFS&VERSION={Wfs20Utilities.Version}&REQUEST=DescribeFeatureType&TYPENAMES={Uri.EscapeDataString(typeNames)}");
+            values.Add(AppendWfsQueryString(
+                wfsUrl,
+                $"SERVICE=WFS&VERSION={Wfs20Utilities.Version}&REQUEST=DescribeFeatureType&TYPENAMES={Uri.EscapeDataString(typeNames)}"));
         }
 
         return string.Join(" ", values);
@@ -719,8 +739,13 @@ internal sealed partial class Wfs20Handler
             AppendQueryPart(queryParts, "RESULTTYPE", request.ResultType);
         }
 
-        return $"{request.WfsUrl}?{string.Join("&", queryParts)}";
+        return AppendWfsQueryString(request.WfsUrl, string.Join("&", queryParts));
     }
+
+    private static string AppendWfsQueryString(string wfsUrl, string queryString)
+        => wfsUrl.Contains('?', StringComparison.Ordinal)
+            ? $"{wfsUrl}&{queryString}"
+            : $"{wfsUrl}?{queryString}";
 
     private sealed record WfsPagingRequest
     {
@@ -1723,11 +1748,7 @@ internal sealed partial class Wfs20Handler
         {
             return field.Type switch
             {
-                MetadataV2FieldType.DateTime when DateTimeOffset.TryParse(
-                    text,
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.None,
-                    out var dateTimeOffset) => FormatXmlDateTimeOffset(dateTimeOffset),
+                MetadataV2FieldType.DateTime => FormatDateTimeString(text),
                 MetadataV2FieldType.Date when DateOnly.TryParse(
                     text,
                     CultureInfo.InvariantCulture,
@@ -1745,11 +1766,31 @@ internal sealed partial class Wfs20Handler
         return ConvertToInvariantString(value);
     }
 
+    private static string FormatDateTimeString(string text)
+    {
+        if (DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
+            && parsed.Kind == DateTimeKind.Unspecified)
+        {
+            return FormatXmlDateTime(parsed);
+        }
+
+        return DateTimeOffset.TryParse(
+            text,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal,
+            out var dateTimeOffset)
+            ? FormatXmlDateTimeOffset(dateTimeOffset)
+            : text;
+    }
+
     private static string FormatXmlDateTime(DateTime value)
     {
         if (value.Kind == DateTimeKind.Unspecified)
         {
-            return value.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
+            var format = value.Millisecond == 0
+                ? "yyyy-MM-dd'T'HH:mm:ss"
+                : "yyyy-MM-dd'T'HH:mm:ss.fff";
+            return value.ToString(format, CultureInfo.InvariantCulture);
         }
 
         return FormatXmlDateTimeOffset(new DateTimeOffset(value.ToUniversalTime(), TimeSpan.Zero));

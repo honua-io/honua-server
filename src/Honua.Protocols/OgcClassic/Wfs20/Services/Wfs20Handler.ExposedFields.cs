@@ -34,6 +34,7 @@ internal sealed partial class Wfs20Handler
         public string? ResourceId { get; init; }
         public string? SrsName { get; init; }
         public string? WfsVersion { get; init; }
+        public string? OutputFormat { get; init; }
         public ResourceIdMatchingMode ResourceIdMode { get; init; }
     }
 
@@ -148,7 +149,7 @@ internal sealed partial class Wfs20Handler
         var resource = descriptor.Resource;
         var fieldAliases = descriptor.Publication.FieldAliases;
         var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
-        var projectedFields = ResolveProjectedFields(resource, request.PropertyName, fieldAliases);
+        var projectedFields = ResolveProjectedFields(request);
         var sqlOutFields = projectedFields is { } requested && exposed.IncludesComputedField(requested)
             ? null
             : projectedFields;
