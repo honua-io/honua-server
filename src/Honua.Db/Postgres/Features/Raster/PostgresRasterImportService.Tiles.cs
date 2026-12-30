@@ -17,7 +17,7 @@ internal sealed partial class PostgresRasterImportService
     private const int MaxPreGeneratedTilesPerZoom = 512;
     private const int MaxPreGeneratedTilesTotal = 2048;
     private const int TileBatchTimeoutSeconds = 120;
-    private const int MaxSupportedTileZoom = 22;
+    private const int MaxSupportedTileZoom = 24;
     private const double WebMercatorWorldWidth = 40075016.686;
 
     private readonly record struct TileEnvelopePart
