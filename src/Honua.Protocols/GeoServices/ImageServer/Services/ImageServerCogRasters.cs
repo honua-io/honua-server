@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -336,9 +335,7 @@ internal static class ImageServerCogRasters
         var metadata = registration.Metadata ?? throw new ArgumentException("The COG has not been scanned.", nameof(registration));
         int? srid = metadata.Extent.Srid is > 0 ? metadata.Extent.Srid : metadata.Srid > 0 ? metadata.Srid : null;
         var extent = metadata.Extent with { Srid = srid };
-        var noData = double.TryParse(metadata.NoData, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
-            ? value
-            : (double?)null;
+        var noData = CogNoData.ParseFinite(metadata);
         return new RasterInfo
         {
             Id = registration.Id,
