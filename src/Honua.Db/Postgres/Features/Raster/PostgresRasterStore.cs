@@ -2928,7 +2928,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 command.CommandText = $"""
                     INSERT INTO {_rasterStatisticsTable}
                         (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
-                    SELECT @rasterId, sub.*
+                    SELECT @rasterId, sub.band_num, sub.min_value, sub.max_value, sub.mean_value,
+                           sub.std_dev, sub.valid_pixel_count, sub.nodata_pixel_count
                     FROM ({SingleRasterStatisticsSql()}) AS sub
                     ON CONFLICT (raster_data_id, band_number) DO NOTHING
                     """;
@@ -3125,8 +3126,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             CROSS JOIN generate_series(1, rd.band_count) AS g(band_num)
             WHERE rd.layer_id = @layerId AND rd.id = @rasterId
         )
-        SELECT band_num, (stats).min, (stats).max, (stats).mean, (stats).stddev,
-               (stats).count, GREATEST(total_pixels - (stats).count, 0), pixel_type
+        SELECT band_num, (stats).min AS min_value, (stats).max AS max_value, (stats).mean AS mean_value,
+               (stats).stddev AS std_dev, (stats).count AS valid_pixel_count,
+               GREATEST(total_pixels - (stats).count, 0) AS nodata_pixel_count, pixel_type
         FROM per_band
         WHERE (stats).count IS NOT NULL
         """;
