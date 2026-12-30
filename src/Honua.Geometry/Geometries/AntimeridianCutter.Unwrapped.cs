@@ -25,7 +25,7 @@ public static partial class AntimeridianCutter
         return CutUnwrapped(geometry, geometry.SRID, depth: 0);
     }
 
-    // Each ring in unwrapped longitudes, all within one turn, so a hole lies inside the shell that holds it.
+    // Each ring in unwrapped longitudes, all within one turn, so a hole lies inside the shell that holds it unless the rings cover every longitude.
     internal static IReadOnlyList<Coordinate[]> UnwrapRings(IReadOnlyList<Coordinate[]> rings)
     {
         ArgumentNullException.ThrowIfNull(rings);
@@ -100,8 +100,11 @@ public static partial class AntimeridianCutter
         return unwrapped;
     }
 
+    // A polygon that is valid only as written was meant the long way round, such as a mask with holes along its length.
     private static Polygon UnwrapIfCrossing(Polygon polygon)
-        => (HasLongEdge(polygon) ? TryUnwrapPolygon(polygon) : null) ?? (Polygon)polygon.Copy();
+        => HasLongEdge(polygon) && TryUnwrapPolygon(polygon) is { } unwrapped && (unwrapped.IsValid || !polygon.IsValid)
+            ? unwrapped
+            : (Polygon)polygon.Copy();
 
     private static Geometry? CutUnwrapped(Geometry geometry, int srid, int depth)
     {

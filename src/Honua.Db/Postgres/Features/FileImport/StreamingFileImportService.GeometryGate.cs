@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Geometry.Services;
@@ -77,7 +78,8 @@ internal sealed partial class StreamingFileImportService
     // repaired in unwrapped longitudes and then cut. Null when no crossing polygon needs that.
     private GeometryPreparationResult? RepairUnwrapped(IFeature feature, NtsGeometry geometry, WkbGateContext context)
     {
-        if (feature is IImportGeometrySource { HasPlanarEdges: true }
+        if (_limits.GeometryValidityMode == ValidationMode.Accept
+            || feature is IImportGeometrySource { HasPlanarEdges: true }
             || AntimeridianCutter.UnwrapStoredGeometry(geometry, context.TargetSrid) is not { IsValid: false } unwrapped)
         {
             return null;

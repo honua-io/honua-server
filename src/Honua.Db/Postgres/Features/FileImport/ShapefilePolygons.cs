@@ -19,7 +19,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 // shell is a shell written the wrong way round. The library's own reading is kept when valid, since a misassigned
 // hole always leaves it invalid. A valid assembly is stored as read; anything else is repaired by
 // the geometry fixer, the same structure rule the rest of file import uses, and reported as repaired. A shape that
-// crosses the antimeridian is judged and assembled in unwrapped longitudes, where its shells cover their holes.
+// crosses the antimeridian is assembled in unwrapped longitudes, where its shells cover their holes.
 internal static class ShapefilePolygons
 {
     public static IFeature Normalize(IFeature feature, Func<IReadOnlyList<Coordinate[]>> sourceRings, int? sourceSrid = null)
@@ -29,14 +29,14 @@ internal static class ShapefilePolygons
             return feature;
         }
 
-        var crosses = sourceSrid is { } srid && GeographicSridClassifier.IsGeographicSrid(srid)
-            && AntimeridianCutter.CrossesAntimeridian(feature.Geometry);
-        if (!crosses && feature.Geometry.IsValid)
+        if (feature.Geometry.IsValid)
         {
             feature.Geometry = ShellsCounterClockwise(feature.Geometry);
             return feature;
         }
 
+        var crosses = sourceSrid is { } srid && GeographicSridClassifier.IsGeographicSrid(srid)
+            && AntimeridianCutter.CrossesAntimeridian(feature.Geometry);
         try
         {
             return crosses ? RebuildUnwrapped(feature, sourceRings()) : Rebuild(feature, sourceRings());

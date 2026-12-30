@@ -70,6 +70,22 @@ internal sealed class ShapefileTestFiles
         return record;
     }
 
+    public static byte[] MeasuredPolygonRecord((double X, double Y)[] ring, double[] measures)
+    {
+        var polygon = PolygonRecord(ring);
+        var record = new byte[polygon.Length + 16 + (8 * measures.Length)];
+        polygon.CopyTo(record, 0);
+        BinaryPrimitives.WriteInt32LittleEndian(record, 25);
+        BinaryPrimitives.WriteDoubleLittleEndian(record.AsSpan(polygon.Length), measures.Min());
+        BinaryPrimitives.WriteDoubleLittleEndian(record.AsSpan(polygon.Length + 8), measures.Max());
+        for (var index = 0; index < measures.Length; index++)
+        {
+            BinaryPrimitives.WriteDoubleLittleEndian(record.AsSpan(polygon.Length + 16 + (8 * index)), measures[index]);
+        }
+
+        return record;
+    }
+
     public Dictionary<string, byte[]> Build() => new()
     {
         [".shp"] = ShpFile(),

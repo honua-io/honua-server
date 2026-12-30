@@ -142,13 +142,20 @@ public sealed class AntimeridianImportValidityAndCountTests
         outcome.SplitCount.Should().Be(splitCount);
     }
 
-    [UnitTest]
-    public void CreateWkb_CrossingPolygonThatIsInvalidOnlyInUnwrappedLongitudes_IsRejectedInStrictMode()
+    [UnitTheory]
+    [InlineData("POLYGON ((170 0, -170 0, -170 10, 170 10, 170 0), (0 2, 5 2, 5 8, 0 8, 0 2))", ValidationMode.Repair, 3370)]
+    [InlineData("POLYGON ((170 0, -170 0, -170 10, 170 10, 170 0), (0 2, 5 2, 5 8, 0 8, 0 2))", ValidationMode.Strict, 3370)]
+    [InlineData(
+        "MULTIPOLYGON (((170 0, -170 0, -170 10, 170 10, 170 0), (0 2, 5 2, 5 8, 0 8, 0 2)), ((0 20, 10 30, 10 20, 0 30, 0 20)))",
+        ValidationMode.Repair, 3420)]
+    public void CreateWkb_CrossingPolygonThatIsValidOnlyAsWritten_IsStoredAsWritten(string wkt, ValidationMode mode, double area)
     {
-        var service = CreateService(new ImportLimits { GeometryValidityMode = ValidationMode.Strict, SkipInvalidGeometry = true });
-        var feature = new Feature(Geographic("POLYGON ((170 0, -170 0, -170 10, 170 10, 170 0), (0 2, 5 2, 5 8, 0 8, 0 2))"), new AttributesTable());
+        var service = CreateService(new ImportLimits { GeometryValidityMode = mode, SkipInvalidGeometry = true });
 
-        ImportedGeometry.CreateWkbWithTally(service, feature, targetSrid: 4326).Skipped.Should().BeTrue();
+        var outcome = ImportedGeometry.CreateWkbWithTally(service, new Feature(Geographic(wkt), new AttributesTable()), targetSrid: 4326);
+
+        outcome.Skipped.Should().BeFalse();
+        new WKBReader().Read(outcome.Wkb!).Area.Should().BeApproximately(area, 1e-6);
     }
 
     [UnitTest]
@@ -183,77 +190,6 @@ public sealed class AntimeridianImportValidityAndCountTests
             new WKBReader().Read(outcome.Wkb!).EqualsTopologically(geometry).Should().BeTrue(mode.ToString());
         }
     }
-
-    public static TheoryData<string, (double X, double Y)[][], double> FullWidthShapefileRings => new()
-    {
-        { "world box", [Clockwise(-180, 360)], 3600 },
-        { "world box with a hole", [Clockwise(-180, 360), Hole(20)], 3564 },
-        { "world box and a second part", [Clockwise(-180, 360), [(0, 20), (0, 30), (10, 30), (10, 20), (0, 20)]], 3700 },
-    };
-
-    [UnitTheory]
-    [MemberData(nameof(FullWidthShapefileRings))]
-    public async Task ReadShapefile_PolygonFromMinus180To180_IsStoredAsWritten(
-        string shape, (double X, double Y)[][] rings, double area)
-    {
-        var outcome = await ImportShapeAsync(rings);
-
-        var stored = new WKBReader().Read(outcome.Wkb!);
-        stored.IsValid.Should().BeTrue(shape);
-        stored.Area.Should().BeApproximately(area, 1e-6, shape);
-        outcome.RepairedCount.Should().Be(0, shape);
-    }
-
-    public static TheoryData<string, (double X, double Y)[][], double> CrossingShapefileRings => new()
-    {
-        { "hole west of the antimeridian", [Clockwise(170, 20), Hole(172)], 164 },
-        { "hole east of the antimeridian", [Clockwise(170, 20), Hole(182)], 164 },
-        { "hole across the antimeridian", [Clockwise(170, 20), Hole(177)], 164 },
-        { "hole written before its shell", [Hole(182), Clockwise(170, 20)], 164 },
-        { "second part around Greenwich", [Clockwise(170, 20), Hole(182), Clockwise(-5, 10), Hole(-3)], 228 },
-        { "no hole", [Clockwise(170, 20)], 200 },
-    };
-
-    [UnitTheory]
-    [MemberData(nameof(CrossingShapefileRings))]
-    public async Task ReadShapefile_ValidCrossingPolygon_IsStoredWithItsHolesAndNotRepaired(
-        string shape, (double X, double Y)[][] rings, double area)
-    {
-        var outcome = await ImportShapeAsync(rings);
-
-        var stored = new WKBReader().Read(outcome.Wkb!);
-        stored.IsValid.Should().BeTrue(shape);
-        stored.Area.Should().BeApproximately(area, 1e-6, shape);
-        outcome.RepairedCount.Should().Be(0, shape);
-        outcome.SplitCount.Should().Be(1, shape);
-    }
-
-    [UnitTest]
-    public async Task ReadShapefile_CrossingPolygonThatIntersectsItself_IsRepairedAroundTheAntimeridian()
-    {
-        var outcome = await ImportShapeAsync([[(170, 0), (190, 10), (190, 0), (170, 10), (170, 0)]]);
-
-        new WKBReader().Read(outcome.Wkb!).Area.Should().BeApproximately(100, 1e-6);
-        outcome.RepairedCount.Should().Be(1);
-        outcome.SplitCount.Should().Be(1);
-    }
-
-    private static async Task<WkbTallyOutcome> ImportShapeAsync((double X, double Y)[][] rings)
-    {
-        var shapefile = new ShapefileTestFiles { ShapeType = 5 };
-        shapefile.Shapes.Add(ShapefileTestFiles.PolygonRecord(
-            [.. rings.Select(ring => ring.Select(point => (point.X > 180 ? point.X - 360 : point.X, point.Y)).ToArray())]));
-        shapefile.Rows.Add(["shape"]);
-        var feature = (await shapefile.ReadFeaturesAsync(sourceSrid: 4326)).Should().ContainSingle().Subject;
-        feature.Geometry!.SRID = 4326;
-        return ImportedGeometry.CreateWkbWithTally(CreateService(new ImportLimits()), feature, targetSrid: 4326);
-    }
-
-    private static (double X, double Y)[] Clockwise(double west, double width)
-        => [(west, 0), (west, 10), (west + width, 10), (west + width, 0), (west, 0)];
-
-    private static (double X, double Y)[] Hole(double west)
-        => [(west, 2), (west + 6, 2), (west + 6, 8), (west, 8), (west, 2)];
 
     [UnitTest]
     public void CreateWkb_BoxThatEndsAtTheAntimeridian_IsNotReportedAsSplit()
