@@ -374,7 +374,12 @@ public class ImageServerRasterMetadataTests : IClassFixture<ImageServerRasterMet
         var extent = new RasterExtent { XMin = -13638811.83098057, YMin = 4539747.983913188, XMax = -13619243.951739565, YMax = 4559315.863154193 };
         var registration = new CogRegistration
         {
-            Id = 7, LayerId = TestLayerId, Name = "cog-stats-test", Provider = CloudStorageProvider.AwsS3, Bucket = "fixtures", ObjectKey = "cog/stats-3857.tif",
+            Id = 7,
+            LayerId = TestLayerId,
+            Name = "cog-stats-test",
+            Provider = CloudStorageProvider.AwsS3,
+            Bucket = "fixtures",
+            ObjectKey = "cog/stats-3857.tif",
             Metadata = new CogMetadata(512, 512, 1, "uint8", 3857, "DEFLATE", 256, 256, [new(0, 512, 512, 0, [], []), new(1, 256, 256, 0, [], [])], extent),
             CreatedAt = DateTimeOffset.UnixEpoch,
         };

@@ -51,7 +51,11 @@ internal sealed class ImageServerRasterMetadataHandler
             var scope = ImageServerStatisticsBudget.CaptureScope(context);
             var operationKey = ImageServerStatisticsBudget.CreateStatisticsOperationKey(new()
             {
-                SchemaName = scope.SchemaName, LayerId = layerId, RasterIds = rasterIds, MergeStrategy = mergeStrategy, TenantId = scope.TenantId,
+                SchemaName = scope.SchemaName,
+                LayerId = layerId,
+                RasterIds = rasterIds,
+                MergeStrategy = mergeStrategy,
+                TenantId = scope.TenantId,
             });
             var statistics = await ImageServerStatisticsBudget.ResolveAsync(
                 new ImageServerStatisticsBudget.StatisticsBackfillRequest<RasterStatistics>
@@ -59,13 +63,9 @@ internal sealed class ImageServerRasterMetadataHandler
                     ScopeFactory = context.RequestServices.GetRequiredService<IServiceScopeFactory>(),
                     OperationKey = operationKey,
                     Scope = scope,
-                    Operation = (services, ct) =>
-                    {
-                        var rasterStore = services.GetRequiredService<IRasterStore>();
-                        return rasterIds.Length == 1
-                            ? rasterStore.GetStatisticsAsync(layerId, rasterIds[0], bands: null, cancellationToken: ct)
-                            : rasterStore.GetMosaicStatisticsAsync(layerId, rasterIds, mergeStrategy, bands: null, cancellationToken: ct);
-                    },
+                    Operation = (services, ct) => rasterIds.Length == 1
+                        ? services.GetRequiredService<IRasterStore>().GetStatisticsAsync(layerId, rasterIds[0], bands: null, cancellationToken: ct)
+                        : services.GetRequiredService<IRasterStore>().GetMosaicStatisticsAsync(layerId, rasterIds, mergeStrategy, bands: null, cancellationToken: ct),
                     OnBudgetExceeded = ImageServerStatisticsBudget.MarkResponseIncomplete(context.Response, _logger, layerId),
                     Budget = ImageServerStatisticsBudget.Timeout,
                 },
