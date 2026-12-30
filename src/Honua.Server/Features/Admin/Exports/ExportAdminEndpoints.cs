@@ -37,6 +37,7 @@ internal static class ExportAdminEndpoints
         var create = AdminHttpOperationRouteBinding.ForOperate("admin.exports.create", "/exports");
         group.MapMethods(create.RoutePattern, create.Methods, CreateAsync)
             .WithAdminOperation(create.Definition)
+            .AddEndpointFilter(new ApprovedOperationRequesterFilter(create.Definition, ExportProposalAuthorization.MatchesPlan))
             .WithSummary("Export a Layer as files");
         var delete = AdminHttpOperationRouteBinding.ForOperate("admin.exports.delete", "/exports");
         group.MapMethods(delete.RoutePattern, delete.Methods, DeleteAsync)

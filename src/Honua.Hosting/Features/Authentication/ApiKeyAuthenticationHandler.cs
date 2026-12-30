@@ -533,6 +533,11 @@ internal sealed class ApiKeyAuthenticationHandler(
         return matches && providedBytes.Length == configuredBytes.Length;
     }
 
+    // The principal a request signed with this key has now.
+    internal static ClaimsPrincipal? CreatePrincipal(AdminApiKeyRecord record)
+        => CreateSuccessfulAuthenticationResult(
+            AuthenticationExtensions.ApiKeyScheme, "admin-api-key", record.Id, record.Name, record.Permissions).Principal;
+
     private static AuthenticateResult CreateSuccessfulAuthenticationResult(
         string schemeName,
         string authenticationType,

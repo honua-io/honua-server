@@ -23,6 +23,7 @@ using Honua.Core.Features.Operations.Policy;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Operations;
 using Honua.Server.Features.Admin;
+using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.MultiTenancy;
@@ -862,6 +863,18 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             }
             : null;
 
+    // Refuses before a person is asked to approve something the requester may not do.
+    private async Task<OperationGatewayResult?> TryRefuseRequesterAsync(
+        OperationGatewayRequest request, GuardrailDecision decision, CancellationToken cancellationToken)
+    {
+        if (!ApprovedOperationRequester.ChecksRequesterRights(request.OperationId)) return null;
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetService<IHttpContextAccessor>()?.HttpContext;
+        return await ExportProposalAuthorization.RefusalAsync(request, context, cancellationToken).ConfigureAwait(false) is { } refusal
+            ? new OperationGatewayResult { Outcome = OperationGatewayOutcome.Blocked, Decision = decision, Message = refusal }
+            : null;
+    }
+
     private async Task<OperationGatewayResult> CreateProposalAsync(
         OperationGatewayRequest request,
         GuardrailDecision decision,
@@ -899,6 +912,8 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             }
         }
         else plan = plan with { FolderAuthorization = null };
+        if (await TryRefuseRequesterAsync(request with { Plan = plan }, decision, cancellationToken).ConfigureAwait(false) is { } requesterRefusal)
+            return requesterRefusal;
         var hasIdempotencyKey = !string.IsNullOrWhiteSpace(request.IdempotencyKey);
         if (hasIdempotencyKey)
         {
