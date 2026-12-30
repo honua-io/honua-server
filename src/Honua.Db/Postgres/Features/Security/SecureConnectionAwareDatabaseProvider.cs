@@ -17,7 +17,7 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Security;
 
-internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseConnectionProvider, ILookupConnectionProvider, IDisposable
+internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseConnectionProvider, ILookupConnectionProvider, IDirectHealthProbeConnectionProvider, IDisposable
 {
     private readonly IAdoNetDatabaseConnectionProvider _defaultProvider;
     private readonly ISecureConnectionResolver _secureResolver;
@@ -211,6 +211,75 @@ internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseCon
             // The connection never served any work, so release the slot without
             // feeding a failed-open duration into adaptive concurrency metrics.
             await CleanupFailedOpenAsync(connection, gateAcquired ? () => ReleaseOneSlot(0) : null).ConfigureAwait(false);
+            throw;
+        }
+        finally
+        {
+            acquisition?.Dispose();
+        }
+    }
+
+    public async Task<DirectHealthProbeLease> OpenHealthProbeConnectionAsync(CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(_namedConnectionToUse))
+        {
+            return await OpenDefaultHealthProbeAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        string? connectionString;
+        try
+        {
+            connectionString = await _secureResolver.ResolveConnectionStringAsync(
+                _namedConnectionToUse, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (_allowFallbackToDefault)
+        {
+            _logSecureConnectionFallback(_logger, _namedConnectionToUse, ex);
+            return await OpenDefaultHealthProbeAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logSecureConnectionResolutionFailed(_logger, _namedConnectionToUse, ex);
+            throw new ServiceUnavailableException("The configured secure database connection could not be resolved.");
+        }
+
+        return await OpenSecureHealthProbeAsync(connectionString, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<DirectHealthProbeLease> OpenDefaultHealthProbeAsync(CancellationToken cancellationToken)
+    {
+        if (_defaultProvider is IDirectHealthProbeConnectionProvider direct)
+        {
+            return await direct.OpenHealthProbeConnectionAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        var connection = await _defaultProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return new DirectHealthProbeLease(connection, OnProbeSucceeded: null);
+    }
+
+    private async Task<DirectHealthProbeLease> OpenSecureHealthProbeAsync(
+        string connectionString,
+        CancellationToken cancellationToken)
+    {
+        NpgsqlConnection? connection = null;
+        // codeql[cs/missed-using-statement]: ownership moves into SemaphoreReleasingConnection, or finally disposes on failure
+        SecureConnectionDataSourceCache.Acquisition? acquisition = null;
+        try
+        {
+            var source = _dataSourceCache.Acquire(_namedConnectionToUse!, connectionString);
+            acquisition = source;
+            connection = await source.DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            var lease = new SemaphoreReleasingConnection(connection, static () => { }, acquisition);
+            acquisition = null;
+            return new DirectHealthProbeLease(lease, () => ResiliencePolicies.ResetConnectionCircuitBreaker(source.DataSource));
+        }
+        catch
+        {
+            await CleanupFailedOpenAsync(connection, releaseSlot: null).ConfigureAwait(false);
             throw;
         }
         finally

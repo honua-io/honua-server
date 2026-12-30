@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Honua.Core.Features.Infrastructure.Resilience;
 using Npgsql;
 using Polly;
+using Polly.CircuitBreaker;
 
 namespace Honua.Db.Postgres.Features.Infrastructure.Resilience;
 
@@ -17,8 +18,20 @@ internal static class ResiliencePolicies
     // soon as their owning data source is disposed/GC'd. This matters for the
     // SecureConnectionDataSourceCache, which can churn data source instances
     // when secure connection registry entries are rotated.
-    private static readonly ConditionalWeakTable<NpgsqlDataSource, IAsyncPolicy> _connectionPolicies = new();
+    private sealed record ConnectionPolicyBundle(IAsyncPolicy Policy, AsyncCircuitBreakerPolicy CircuitBreaker);
+
+    private static readonly ConditionalWeakTable<NpgsqlDataSource, ConnectionPolicyBundle> _connectionPolicies = new();
     private static readonly ConditionalWeakTable<NpgsqlDataSource, IAsyncPolicy> _deadlockPolicies = new();
+
+    public static ResiliencePolicyOptions ConnectionDefaults { get; } = new()
+    {
+        MaxRetryAttempts = 3,
+        BaseDelay = TimeSpan.FromMilliseconds(100),
+        BackoffExponent = 2.0,
+        JitterPercentage = 0.25,
+        CircuitBreakerFailures = 5,
+        CircuitBreakDuration = TimeSpan.FromSeconds(5)
+    };
 
     public static ResiliencePolicyOptions DeadlockDefaults { get; } = new()
     {
@@ -33,7 +46,16 @@ internal static class ResiliencePolicies
     public static IAsyncPolicy GetConnectionRetryPolicy(NpgsqlDataSource dataSource)
     {
         ArgumentNullException.ThrowIfNull(dataSource);
-        return _connectionPolicies.GetValue(dataSource, static _ => BuildConnectionRetryPolicy());
+        return _connectionPolicies.GetValue(dataSource, static _ => BuildConnectionPolicyBundle()).Policy;
+    }
+
+    internal static void ResetConnectionCircuitBreaker(NpgsqlDataSource dataSource)
+    {
+        ArgumentNullException.ThrowIfNull(dataSource);
+        if (_connectionPolicies.TryGetValue(dataSource, out var bundle))
+        {
+            bundle.CircuitBreaker.Reset();
+        }
     }
 
     public static IAsyncPolicy GetDeadlockRetryPolicy(NpgsqlDataSource dataSource)
@@ -97,17 +119,17 @@ internal static class ResiliencePolicies
         return ex.SqlState is "40P01" or "40001";
     }
 
-    internal static IAsyncPolicy CreateFreshConnectionRetryPolicy() => BuildConnectionRetryPolicy();
+    internal static IAsyncPolicy CreateFreshConnectionRetryPolicy() => BuildConnectionPolicyBundle().Policy;
 
     internal static IAsyncPolicy CreateFreshDeadlockRetryPolicy() => BuildDeadlockRetryPolicy();
 
-    private static Polly.Wrap.AsyncPolicyWrap BuildConnectionRetryPolicy()
+    private static ConnectionPolicyBundle BuildConnectionPolicyBundle()
     {
         var builder = Policy
             .Handle<NpgsqlException>(IsConnectionError)
             .Or<TimeoutException>();
 
-        return BuildPolicyWithContextCallback(builder, ResiliencePolicyOptions.Default);
+        return BuildPolicyWithContextCallback(builder, ConnectionDefaults);
     }
 
     private static Polly.Retry.AsyncRetryPolicy BuildDeadlockRetryPolicy()
@@ -133,13 +155,13 @@ internal static class ResiliencePolicies
             });
     }
 
-    private static Polly.Wrap.AsyncPolicyWrap BuildPolicyWithContextCallback(PolicyBuilder builder, ResiliencePolicyOptions options)
+    private static ConnectionPolicyBundle BuildPolicyWithContextCallback(PolicyBuilder builder, ResiliencePolicyOptions options)
     {
         var retryPolicy = BuildRetryPolicyWithContextCallback(builder, options);
         var circuitPolicy = builder.CircuitBreakerAsync(
             options.CircuitBreakerFailures,
-            options.CircuitBreakDuration);
+            options.GetCircuitBreakDuration());
 
-        return Policy.WrapAsync(retryPolicy, circuitPolicy);
+        return new ConnectionPolicyBundle(Policy.WrapAsync(retryPolicy, circuitPolicy), circuitPolicy);
     }
 }

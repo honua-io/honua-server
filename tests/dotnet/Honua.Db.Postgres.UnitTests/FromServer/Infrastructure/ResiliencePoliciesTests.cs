@@ -11,7 +11,7 @@ using Polly.CircuitBreaker;
 namespace Honua.Server.Tests.Infrastructure;
 
 [Protocol(TestProtocols.TestQuality)]
-public sealed class ResiliencePoliciesTests
+public sealed partial class ResiliencePoliciesTests
 {
     private const string FakeConnectionString1 =
         "Host=fake1.example.invalid;Port=5432;Database=test;Username=u;Password=p;SslMode=Disable";
@@ -391,11 +391,11 @@ public sealed class ResiliencePoliciesTests
                 },
                 context));
 
-        // Assert — Exponential backoff: 100ms * 2^attempt
+        // Assert — Jittered exponential backoff around 100ms * 2^attempt (+/-25%)
         retryDelays.Should().HaveCount(3);
-        retryDelays[0].Should().Be(TimeSpan.FromMilliseconds(200)); // 100 * 2^1
-        retryDelays[1].Should().Be(TimeSpan.FromMilliseconds(400)); // 100 * 2^2
-        retryDelays[2].Should().Be(TimeSpan.FromMilliseconds(800)); // 100 * 2^3
+        retryDelays[0].Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(150)).And.BeLessThanOrEqualTo(TimeSpan.FromMilliseconds(250));
+        retryDelays[1].Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(300)).And.BeLessThanOrEqualTo(TimeSpan.FromMilliseconds(500));
+        retryDelays[2].Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(600)).And.BeLessThanOrEqualTo(TimeSpan.FromMilliseconds(1000));
     }
 
     [UnitTest]
