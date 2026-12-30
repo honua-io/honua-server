@@ -1,8 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+<<<<<<< HEAD
 using System.Collections.Immutable;
 using System.Globalization;
+=======
+using System.Linq;
+>>>>>>> origin/trunk
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
@@ -70,6 +74,21 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
         var (_, error) = FeatureServerQueryHandler.ResolveFieldDelimiter(doc.RootElement);
 
         error.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [UnitTest]
+    public void BuildNaturalBreaks_FewerDistinctValuesThanBreakCount_ReturnsDistinctValuesWithoutThrowing()
+    {
+        var twoDistinct = FeatureServerQueryHandler.BuildNaturalBreaks([1d, 1d, 1d, 1d, 1d, 5d], 5);
+        twoDistinct.Should().Equal(1d, 5d);
+
+        var threeDistinct = FeatureServerQueryHandler.BuildNaturalBreaks(
+            [.. Enumerable.Repeat(1d, 10), .. Enumerable.Repeat(2d, 10), .. Enumerable.Repeat(3d, 10)],
+            5);
+        threeDistinct.Should().Equal(1d, 2d, 3d);
+
+        var allSame = FeatureServerQueryHandler.BuildNaturalBreaks([7d, 7d, 7d, 7d, 7d, 7d], 5);
+        allSame.Should().Equal(7d);
     }
 
     [UnitTest]
@@ -246,6 +265,7 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
 
         var handler = new FeatureServerQueryHandler(deps, NullLogger<FeatureServerQueryHandler>.Instance);
         var services = new ServiceCollection()
+            .AddSingleton<Microsoft.Extensions.Logging.ILoggerFactory>(NullLoggerFactory.Instance)
             .AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator())
             .AddSingleton(Options.Create(new RbacOptions()))
             .BuildServiceProvider();
