@@ -78,6 +78,7 @@ internal static class PostgresRasterMapSqlBuilder
             ),
             source AS (
                 SELECT r.id,
+                       r.layer_id,
                        r.srid,
                        r.scale_x,
                        r.scale_y,
@@ -244,11 +245,14 @@ internal static class PostgresRasterMapSqlBuilder
 
         return $"""
             selected_time AS (
-                SELECT MAX(effective_acquisition) AS target_acquisition
+                SELECT layer_id, MAX(effective_acquisition) AS target_acquisition
                 FROM source
                 WHERE {rangePredicate}
+                GROUP BY layer_id
             ),
-            {BuildFilteredAndWindowedCtes("effective_acquisition = (SELECT target_acquisition FROM selected_time)", filter)}
+            {BuildFilteredAndWindowedCtes(
+                "EXISTS (SELECT 1 FROM selected_time st WHERE st.layer_id = source.layer_id AND source.effective_acquisition = st.target_acquisition)",
+                filter)}
             """;
     }
 

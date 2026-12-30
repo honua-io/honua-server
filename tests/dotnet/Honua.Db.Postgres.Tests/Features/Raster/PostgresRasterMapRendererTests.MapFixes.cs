@@ -124,4 +124,70 @@ public sealed partial class PostgresRasterMapRendererTests
             await fixture.DropSchemaAsync(schemaName);
         }
     }
+
+    [IntegrationTest]
+    public async Task RenderDatasetMapAsync_WithDatetimeAndDifferentLayerAcquisitions_RendersAllLayers()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterMapRendererTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            var layerA = LayerId;
+            var layerB = LayerId + 1;
+            await SeedTwoLayerAcquisitionsAsync(schemaName, layerA, layerB);
+
+            var result = await CreateRenderer(schemaName).RenderDatasetMapAsync(
+                [layerA, layerB],
+                new MapRenderRequest
+                {
+                    BoundingBox = [0d, 0d, 2d, 1d],
+                    BoundingBoxCrs = 4326,
+                    Crs = 4326,
+                    Width = 2,
+                    Height = 1,
+                    Format = RasterFormat.TIFF,
+                    DateTime = DateTimeOffset.Parse("2024-04-01T00:00:00Z", CultureInfo.InvariantCulture)
+                });
+
+            result.Data.Should().NotBeEmpty();
+            var (left, right) = await ReadTwoByOnePixelsAsync(schemaName, result.Data);
+            left.Should().Be(111d, "layer A's latest acquisition before datetime must be included");
+            right.Should().Be(222d, "layer B's latest acquisition before datetime must be included");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private async Task SeedTwoLayerAcquisitionsAsync(string schemaName, int layerA, int layerB)
+    {
+        await InsertRasterAsync(
+            schemaName, "layer-a-older", DateTimeOffset.Parse("2024-01-01T00:00:00Z", CultureInfo.InvariantCulture),
+            55, layerId: layerA, upperLeftX: 0, upperLeftY: 1);
+        await InsertRasterAsync(
+            schemaName, "layer-a-feb", DateTimeOffset.Parse("2024-02-01T00:00:00Z", CultureInfo.InvariantCulture),
+            111, layerId: layerA, upperLeftX: 0, upperLeftY: 1);
+        await InsertRasterAsync(
+            schemaName, "layer-b-mar", DateTimeOffset.Parse("2024-03-01T00:00:00Z", CultureInfo.InvariantCulture),
+            222, layerId: layerB, upperLeftX: 1, upperLeftY: 1);
+        await InsertRasterAsync(
+            schemaName, "layer-b-future", DateTimeOffset.Parse("2024-05-01T00:00:00Z", CultureInfo.InvariantCulture),
+            99, layerId: layerB, upperLeftX: 1, upperLeftY: 1);
+    }
+
+    private async Task<(double? Left, double? Right)> ReadTwoByOnePixelsAsync(string schemaName, byte[] data)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH r AS (SELECT ST_FromGDALRaster(@data) AS rast)
+            SELECT ST_Value(rast, 1, 1, 1), ST_Value(rast, 1, 2, 1)
+            FROM r
+            """;
+        command.Parameters.AddWithValue("data", data);
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        return (reader.IsDBNull(0) ? null : reader.GetDouble(0), reader.IsDBNull(1) ? null : reader.GetDouble(1));
+    }
 }
