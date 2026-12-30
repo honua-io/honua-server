@@ -47,18 +47,22 @@ public sealed class DagSourceReaderPagingAndCrsTests
 
         var features = await CollectAsync(reader.ReadAsync(new DagSourceRequest
         {
-            ServiceUrl = "https://example.com/wfs?map=parcels.map&api_key=abc%2B1",
+            ServiceUrl = "https://example.com/wfs?SERVICE=WFS&REQUEST=GetCapabilities&map=parcels.map&api_key=abc%2B1",
             CollectionId = "topp:states",
             PageSize = 10,
         }));
 
         features.Should().BeEmpty();
         var requestUri = new Uri(capturedUrls.Should().ContainSingle().Subject);
+        var queryPairs = requestUri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
         requestUri.AbsolutePath.Should().Be("/wfs");
-        requestUri.Query.Should().Contain("map=parcels.map")
+        queryPairs.Should().Contain("map=parcels.map")
             .And.Contain("api_key=abc%2B1")
             .And.Contain("service=WFS")
+            .And.Contain("request=GetFeature")
             .And.Contain("typeNames=topp%3Astates");
+        queryPairs.Count(p => p.StartsWith("service=", StringComparison.OrdinalIgnoreCase)).Should().Be(1);
+        queryPairs.Count(p => p.StartsWith("request=", StringComparison.OrdinalIgnoreCase)).Should().Be(1);
     }
 
     [UnitTest]

@@ -49,7 +49,7 @@ public sealed record LayerSelectionTranslation
         => new() { ErrorTitle = title, ErrorDetail = detail };
 }
 
-// The service does not page through every feature under this request, so another attempt stops at the same page.
+// The service stopped paging early or returned a non-FeatureCollection payload, so retrying the same request will not succeed.
 public sealed class DagSourceIncompleteReadException(string message) : InvalidOperationException(message);
 
 public sealed class DagSourceSelectionException : Exception

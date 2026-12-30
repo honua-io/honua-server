@@ -87,7 +87,7 @@ public sealed class OgcFeaturesDagSourceOriginTests
         var features = new List<DagSourceFeature>();
         await foreach (var feature in reader.ReadAsync(new DagSourceRequest
         {
-            ServiceUrl = "https://maps.example.com/ogc?map=parcels.map&api_key=abc%2B1",
+            ServiceUrl = "https://maps.example.com/ogc?LIMIT=10&map=parcels.map&api_key=abc%2B1",
             CollectionId = "parcels",
             PageSize = 50,
         }))
@@ -98,10 +98,12 @@ public sealed class OgcFeaturesDagSourceOriginTests
         features.Should().BeEmpty();
 
         var requestUri = new Uri(handler.Requests.Should().ContainSingle().Subject.Uri);
+        var queryPairs = requestUri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
         requestUri.AbsolutePath.Should().Be("/ogc/collections/parcels/items");
-        requestUri.Query.Should().Contain("map=parcels.map")
+        queryPairs.Should().Contain("map=parcels.map")
             .And.Contain("api_key=abc%2B1")
             .And.Contain("limit=50");
+        queryPairs.Count(p => p.StartsWith("limit=", StringComparison.OrdinalIgnoreCase)).Should().Be(1);
     }
 
     private const string EmptyPage = """{"type":"FeatureCollection","features":[]}""";

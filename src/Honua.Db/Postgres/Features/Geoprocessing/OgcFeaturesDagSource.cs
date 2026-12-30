@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Migration.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Db.Postgres.Features.Geoprocessing;
@@ -114,30 +115,30 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
         var basePath = builder.Path.TrimEnd('/');
         builder.Path = $"{basePath}/collections/{Uri.EscapeDataString(request.CollectionId!)}/items";
 
-        var query = new List<string>
+        var query = new Dictionary<string, string?>
         {
-            $"limit={(request.PageSize <= 0 ? 1000 : request.PageSize).ToString(CultureInfo.InvariantCulture)}"
+            ["limit"] = (request.PageSize <= 0 ? 1000 : request.PageSize).ToString(CultureInfo.InvariantCulture)
         };
 
         if (!string.IsNullOrWhiteSpace(request.Bbox))
         {
-            query.Add($"bbox={Uri.EscapeDataString(request.Bbox)}");
+            query["bbox"] = request.Bbox;
         }
 
         // Where is interpreted as a CQL2-text filter on the OGC API Features path.
         if (!string.IsNullOrWhiteSpace(request.Where))
         {
-            query.Add($"filter={Uri.EscapeDataString(request.Where)}");
-            query.Add("filter-lang=cql2-text");
+            query["filter"] = request.Where;
+            query["filter-lang"] = "cql2-text";
         }
 
         // Watermark (incremental extract) maps to the standard datetime open-interval.
         if (!string.IsNullOrWhiteSpace(request.Since))
         {
-            query.Add($"datetime={Uri.EscapeDataString(request.Since)}/..");
+            query["datetime"] = $"{request.Since}/..";
         }
 
-        builder.Query = GeoJsonPageReader.MergeQueryParameters(builder.Query, query);
+        builder.Query = MigrationSourceUrls.BuildQuery(builder.Query, query);
         return builder.Uri;
     }
 

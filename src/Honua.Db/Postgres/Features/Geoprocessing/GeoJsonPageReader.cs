@@ -39,38 +39,6 @@ internal static class GeoJsonPageReader
         return ParsePage(body);
     }
 
-    internal static string MergeQueryParameters(string existingQuery, IReadOnlyList<string> managedParameters)
-    {
-        if (string.IsNullOrWhiteSpace(existingQuery))
-        {
-            return string.Join("&", managedParameters);
-        }
-
-        var managedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var parameter in managedParameters)
-        {
-            managedKeys.Add(ExtractQueryKey(parameter));
-        }
-
-        var merged = new List<string>();
-        foreach (var segment in existingQuery.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (!managedKeys.Contains(ExtractQueryKey(segment)))
-            {
-                merged.Add(segment);
-            }
-        }
-
-        merged.AddRange(managedParameters);
-        return string.Join("&", merged);
-    }
-
-    private static string ExtractQueryKey(string segment)
-    {
-        var equalsIndex = segment.IndexOf('=', StringComparison.Ordinal);
-        return equalsIndex >= 0 ? segment[..equalsIndex] : segment;
-    }
-
     internal static GeoJsonPage ParsePage(string body)
     {
         using var document = JsonDocument.Parse(body);
