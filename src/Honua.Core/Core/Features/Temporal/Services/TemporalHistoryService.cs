@@ -203,6 +203,10 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
                 },
                 cancellationToken)
             .ConfigureAwait(false);
+        await RetainedTemporalHistory.EnsureCoversAsync(
+            _changeTracker,
+            new ResolvedTemporalCheckpoint(TemporalCheckpoint.ForGeneration(resolvedGeneration), resolvedGeneration),
+            cancellationToken).ConfigureAwait(false);
 
         // Bound the page first, then batch-fetch the surviving features' current snapshots with a
         // single ObjectIds query instead of one feature read per change (avoids up to MaxLimit
