@@ -45,6 +45,20 @@ internal static class ImportTableOwnership
         }
     }
 
+    // Lock-free pre-download fail-fast check; the swap transaction still calls AssertOwnedAsync after taking the advisory lock.
+    internal static async Task AssertExistingOwnedWithoutLockAsync(
+        NpgsqlConnection connection, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        await using var check = new NpgsqlCommand(
+            "SELECT obj_description(to_regclass(@relation), 'pg_class')", connection);
+        var quoted = $"{SqlIdentifier.QuoteIdentifier(target.Schema)}.{SqlIdentifier.QuoteIdentifier(target.Table)}";
+        check.Parameters.AddWithValue("relation", quoted);
+        if (await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not string marker || marker != Marker)
+        {
+            throw new ImportTableOwnershipException(target.Schema, target.Table);
+        }
+    }
+
     internal static async Task<bool> ExistsAsync(NpgsqlConnection connection, string schema, string table,
         CancellationToken cancellationToken)
     {

@@ -21,7 +21,8 @@ public sealed partial class FormPackageValidator
 
         var package = packageVersion.Package;
         if (package.AttachmentPolicy.RequireExifStripping || package.AttachmentPolicy.RequireFaceBlur ||
-            package.AttachmentPolicy.RequireRedaction || package.PrivacyPolicy.RequiredTransformations.Length > 0)
+            package.AttachmentPolicy.RequireRedaction ||
+            package.PrivacyPolicy.RequiredTransformations.Any(static transform => !_allowedPrivacyTransforms.Contains(transform)))
         {
             AddError(issues, "attachmentTransformUnavailable", "Required attachment transformations are unavailable.");
         }
