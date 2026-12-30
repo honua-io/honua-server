@@ -28,6 +28,7 @@ internal static class FileImportJobParameters
     public const string SourceKind = "import.source_kind";
     public const string SourceUrl = "import.source_url";
     public const string UploadId = "import.upload_id";
+    public const string AppendOnceId = "import.append_once_id";
     public const string OperationInstanceId = "import.operation_instance_id";
     public const string CorrelationId = "import.correlation_id";
     public const string AuditId = "import.audit_id";
@@ -108,6 +109,7 @@ internal static class FileImportJobParameters
         AddIfPresent(parameters, KeyColumns, request.KeyColumns.Count == 0 ? null : string.Join(',', request.KeyColumns));
         AddIfPresent(parameters, SourceUrl, request.SourceUrl);
         AddIfPresent(parameters, UploadId, request.UploadId);
+        AddIfPresent(parameters, AppendOnceId, request.AppendOnceId);
         AddIfPresent(parameters, OperationInstanceId, request.OperationInstanceId);
         AddIfPresent(parameters, CorrelationId, request.CorrelationId);
         AddIfPresent(parameters, AuditId, request.AuditId);
@@ -195,6 +197,7 @@ internal static class FileImportJobParameters
             SourceKind = Get(parameters, SourceKind) ?? "cloud-file",
             SourceUrl = Get(parameters, SourceUrl),
             UploadId = Get(parameters, UploadId),
+            AppendOnceId = Get(parameters, AppendOnceId),
             OperationInstanceId = Get(parameters, OperationInstanceId),
             CorrelationId = Get(parameters, CorrelationId),
             AuditId = Get(parameters, AuditId),

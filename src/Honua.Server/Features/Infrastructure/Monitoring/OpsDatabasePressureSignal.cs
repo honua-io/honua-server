@@ -95,5 +95,7 @@ internal sealed class OpsFindingsExtendedSignals
 
     public ServingResourceErrorTracker? ResourceErrors { get; init; }
 
+    public OpsNotificationCheckHealth? NotificationCheckHealth { get; init; }
+
     public TimeProvider? TimeProvider { get; init; }
 }
