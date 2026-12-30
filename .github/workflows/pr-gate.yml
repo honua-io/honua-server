@@ -66,10 +66,11 @@ jobs:
   # ubuntu-latest. Light control jobs (runner-select, flake-quarantine,
   # affected-shards-select, affected-shards, ci-router-validation, js-typecheck,
   # serving-smoke-verdict, required) use fork-guarded vars.HONUA_LIGHT_RUNNER
-  # (falling back to ubuntu-latest when unset or for forks), while Format,
-  # Analyzers, Fast and architecture, shards, and compatibility/build lanes use
-  # fork-guarded vars.HONUA_HEAVY_RUNNER (and optional vars.HONUA_PR_OVERFLOW_RUNNER
-  # for shard fan-out) whenever heavy_ready is true.
+  # (falling back to ubuntu-latest when unset or for forks), while shards and
+  # compatibility/build lanes use fork-guarded vars.HONUA_HEAVY_RUNNER (and optional
+  # vars.HONUA_PR_OVERFLOW_RUNNER for shard fan-out) whenever heavy_ready is true.
+  # Analyzers and Fast and architecture use that pool only when start_heavy is true:
+  # it had a free runner for each of them. Format always stays hosted.
   # When HONUA_PR_GATE_RUNNER is set, AWS CLI failures fall back to hosted.
   # This job must never fail: its dependents include the required producer,
   # which may not carry a job condition. Step timeouts therefore sum below the
@@ -86,7 +87,7 @@ jobs:
     outputs:
       runner: ${{ steps.select.outputs.runner || 'ubuntu-latest' }}
       heavy_ready: ${{ steps.select.outputs.heavy_ready || 'false' }}
-      start_heavy: ${{ steps.select.outputs.start_heavy || ',' }}
+      start_heavy: ${{ steps.select.outputs.start_heavy || 'false' }}
     steps:
       # Several self-hosted runners share one host and its /tmp. runner.temp is
       # unavailable in job env, so this step pins temp at the job directory
@@ -137,7 +138,7 @@ jobs:
     if: always() && !cancelled() && (needs.runner-select.result == 'success' || github.event.pull_request.draft == true)
     name: PR Gate / ${{ matrix.check }}
     needs: runner-select
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || matrix.format != 'true' && needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || matrix.format != 'true' && needs.runner-select.outputs.start_heavy == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
     # Bound Roslyn/MSBuild threads and GC heap inside 8-vCPU / 16 GiB self-hosted
     # cgroups so runners on the 128-vCPU host never spawn 128 workers and OOM.
@@ -147,9 +148,9 @@ jobs:
       DOTNET_CLI_USE_MSBUILD_SERVER: 'false'
       MSBUILDDISABLENODEREUSE: '1'
       DOTNET_GCHeapHardLimitPercent: '65'
-    # All analyzer partitions run on the build host's heavy pool whenever
-    # runner-select proves the host is online; Format, forks, drafts, and
-    # offline-host runs stay on ubuntu-latest.
+    # All analyzer partitions run on the build host's heavy pool when
+    # runner-select found it free enough (start_heavy); every other run, and
+    # Format, uses ubuntu-latest.
     strategy:
       fail-fast: false
       matrix:
@@ -243,9 +244,9 @@ jobs:
   fast-tests:
     name: PR Gate / Fast and architecture (${{ matrix.test-group }})
     needs: [runner-select, flake-quarantine]
-    # Uses the build host's heavy pool whenever runner-select proves the host is
-    # online; forks and offline-host runs fall back to ubuntu-latest.
-    runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
+    # Uses the build host's heavy pool when runner-select found it free enough
+    # (start_heavy); every other run uses ubuntu-latest.
+    runs-on: ${{ needs.runner-select.outputs.start_heavy == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
     env:
       DOTNET_PROCESSOR_COUNT: '4'
@@ -358,7 +359,7 @@ jobs:
     # Start after the parallel producer so a ready Server.Tests build is restored
     # instead of compiled again. Architecture and unit-fast stay on fast-tests.
     needs: [runner-select, server-test-producer, flake-quarantine]
-    runs-on: ${{ needs.runner-select.outputs.heavy_ready == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ needs.runner-select.outputs.start_heavy == 'true' && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
     env:
       DOTNET_PROCESSOR_COUNT: '4'
@@ -480,6 +481,7 @@ jobs:
       producer-attempt: ${{ steps.managed-producer.outputs.producer-attempt }}
       managed-sdk-version: ${{ steps.managed-sdk.outputs.dotnet-sdk-version }}
     steps:
+      - *job-temp
       # `rerun-failed-jobs` only releases jobs that failed attempt 1. Make this
       # independent path an admission failure too, otherwise a skipped-success
       # Fast job would never execute on enforced attempt 2.
@@ -578,6 +580,7 @@ jobs:
       producer-attempt: ${{ steps.managed-producer.outputs.producer-attempt }}
       managed-sdk-version: ${{ steps.managed-sdk.outputs.dotnet-sdk-version }}
     steps:
+      - *job-temp
       # fetch-depth 2, not the default 1: the checked-out ref is
       # refs/pull/N/merge, whose FIRST PARENT is the current tip of `trunk`. That
       # parent is what the lean gate's affected-scope computation diffs against,

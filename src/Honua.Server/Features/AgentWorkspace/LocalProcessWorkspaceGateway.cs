@@ -8,6 +8,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Server.Features.Infrastructure.Configuration;
 
 namespace Honua.Server.Features.AgentWorkspace;
 
@@ -15,23 +17,73 @@ internal sealed class LocalProcessWorkspaceGateway : ILocalProcessWorkspaceGatew
 {
     private const int JsonBudget = 16 * 1024 * 1024;
     private const int ArtifactBudget = 4 * 1024 * 1024;
+    private const string InvalidConfigurationMessage =
+        "Local processes require a pinned private origin and independent service key.";
     private readonly HttpClient _client;
     private readonly Uri? _endpoint;
     private readonly string? _key;
+    private readonly string? _keyReference;
+    private readonly ISecretProvider? _secretProvider;
 
-    public LocalProcessWorkspaceGateway(HttpClient client, IConfiguration configuration)
+    public LocalProcessWorkspaceGateway(
+        HttpClient client,
+        IConfiguration configuration,
+        ISecretProvider? secretProvider = null)
     {
         _client = client;
         var url = configuration["LocalProcesses:WorkspaceUrl"];
-        _key = configuration["HONUA_GP_WORKSPACE_KEY"];
-        if (string.IsNullOrEmpty(url) && string.IsNullOrEmpty(_key)) return;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var endpoint) || endpoint.Scheme is not ("http" or "https") ||
-            endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0 ||
-            endpoint.AbsolutePath != "/" || !PrivateHost(endpoint.DnsSafeHost) ||
-            _key is not { Length: >= 32 and <= 512 } || _key.Any(character => character is < '!' or > '~'))
-            throw new ArgumentException("Local processes require a pinned private origin and independent service key.");
+        var rawKey = configuration["HONUA_GP_WORKSPACE_KEY"];
+        if (string.IsNullOrEmpty(url) && string.IsNullOrEmpty(rawKey)) return;
+        var endpoint = TryValidateEndpoint(url);
+        if (endpoint is null)
+        {
+            throw new ArgumentException(InvalidConfigurationMessage);
+        }
+
+        (_key, _keyReference, _secretProvider) = InitializeKey(rawKey, secretProvider);
         _endpoint = endpoint;
     }
+
+    private static Uri? TryValidateEndpoint(string? url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var endpoint)
+            || endpoint.Scheme is not ("http" or "https")
+            || endpoint.UserInfo.Length != 0
+            || endpoint.Query.Length != 0
+            || endpoint.Fragment.Length != 0
+            || endpoint.AbsolutePath != "/"
+            || !PrivateHost(endpoint.DnsSafeHost))
+        {
+            return null;
+        }
+
+        return endpoint;
+    }
+
+    private static (string? LiteralKey, string? Reference, ISecretProvider? Provider) InitializeKey(
+        string? rawKey,
+        ISecretProvider? secretProvider)
+    {
+        if (!SecretReferenceResolutionHelper.IsSecretReference(rawKey, secretProvider))
+        {
+            return IsValidWorkspaceKey(rawKey)
+                ? (rawKey, null, null)
+                : throw new ArgumentException(InvalidConfigurationMessage);
+        }
+
+        if (secretProvider is not null && secretProvider.IsSecretReference(rawKey))
+        {
+            return (null, rawKey, secretProvider);
+        }
+
+        var resolved = SecretReferenceResolutionHelper.TryResolveSync(rawKey, "HONUA_GP_WORKSPACE_KEY");
+        return IsValidWorkspaceKey(resolved)
+            ? (resolved, null, null)
+            : throw new ArgumentException(InvalidConfigurationMessage);
+    }
+
+    private static bool IsValidWorkspaceKey(string? key)
+        => key is { Length: >= 32 and <= 512 } && !key.Any(character => character is < '!' or > '~');
 
     public bool IsConfigured => _endpoint is not null;
 
@@ -48,7 +100,10 @@ internal sealed class LocalProcessWorkspaceGateway : ILocalProcessWorkspaceGatew
     public async Task RevokeAsync(LocalProcessWorkspaceAccess access, CancellationToken cancellationToken)
     {
         RequireHuman(access);
-        using var request = Request(access, HttpMethod.Delete, "project/bindings/" + Identifier(access.WorkspaceId));
+        using var request = await RequestAsync(
+            access,
+            new(HttpMethod.Delete, "project/bindings/" + Identifier(access.WorkspaceId)),
+            cancellationToken).ConfigureAwait(false);
         _ = await SendBytes(request, JsonBudget, cancellationToken).ConfigureAwait(false);
     }
 
@@ -105,7 +160,10 @@ internal sealed class LocalProcessWorkspaceGateway : ILocalProcessWorkspaceGatew
             matches[0].Bytes is < 0 or > ArtifactBudget || !IsHex(matches[0].Sha256, 64))
             throw new LocalProcessWorkspaceException(409, "The run has no bounded successful artifact at this path.");
         var artifact = matches[0];
-        using var request = Request(access, HttpMethod.Get, "runs/" + Hex(runId, 32) + "/artifacts/" + relative);
+        using var request = await RequestAsync(
+            access,
+            new(HttpMethod.Get, "runs/" + Hex(runId, 32) + "/artifacts/" + relative),
+            cancellationToken).ConfigureAwait(false);
         var bytes = await SendBytes(request, (int)artifact.Bytes, cancellationToken).ConfigureAwait(false);
         if (bytes.LongLength != artifact.Bytes || !string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), artifact.Sha256, StringComparison.Ordinal))
             throw new LocalProcessWorkspaceException(502, "The output no longer matches its canonical artifact receipt.");
@@ -115,7 +173,7 @@ internal sealed class LocalProcessWorkspaceGateway : ILocalProcessWorkspaceGatew
     private async Task<T> Get<T>(LocalProcessWorkspaceAccess access, string path, JsonTypeInfo<T> type,
         CancellationToken cancellationToken, HttpMethod? method = null)
     {
-        using var request = Request(access, method ?? HttpMethod.Get, path);
+        using var request = await RequestAsync(access, new(method ?? HttpMethod.Get, path), cancellationToken).ConfigureAwait(false);
         return Deserialize(await SendBytes(request, JsonBudget, cancellationToken).ConfigureAwait(false), type);
     }
 
@@ -123,19 +181,23 @@ internal sealed class LocalProcessWorkspaceGateway : ILocalProcessWorkspaceGatew
         TRequest value, JsonTypeInfo<TRequest> requestType, JsonTypeInfo<TResponse> responseType,
         CancellationToken cancellationToken, string? ifMatch = null)
     {
-        using var request = Request(access, method, path);
+        using var request = await RequestAsync(access, new(method, path), cancellationToken).ConfigureAwait(false);
         request.Content = JsonContent.Create(value, requestType);
         if (ifMatch is not null) request.Headers.TryAddWithoutValidation("If-Match", '"' + ifMatch + '"');
         return Deserialize(await SendBytes(request, JsonBudget, cancellationToken).ConfigureAwait(false), responseType);
     }
 
-    private HttpRequestMessage Request(LocalProcessWorkspaceAccess access, HttpMethod method, string path)
+    private async Task<HttpRequestMessage> RequestAsync(
+        LocalProcessWorkspaceAccess access,
+        WorkspaceRequestTarget target,
+        CancellationToken cancellationToken)
     {
         if (_endpoint is null) throw new LocalProcessWorkspaceException(503, "No local process workspace is configured.");
-        var request = new HttpRequestMessage(method, new Uri(_endpoint, path));
+        var workspaceKey = await ResolveWorkspaceKeyAsync(cancellationToken).ConfigureAwait(false);
+        var request = new HttpRequestMessage(target.Method, new Uri(_endpoint, target.Path));
         try
         {
-            Add("X-Honua-Workspace-Key", _key!);
+            Add("X-Honua-Workspace-Key", workspaceKey);
             Add("X-Honua-Actor-Id", access.ActorId);
             Add("X-Honua-Workspace-Owner-Id", access.OwnerActorId);
             Add("X-Honua-Workspace-Id", access.WorkspaceId);
@@ -157,6 +219,26 @@ internal sealed class LocalProcessWorkspaceGateway : ILocalProcessWorkspaceGatew
             request.Headers.Add(name, value);
         }
     }
+
+    private async Task<string> ResolveWorkspaceKeyAsync(CancellationToken cancellationToken)
+    {
+        if (_key is not null)
+        {
+            return _key;
+        }
+
+        var resolved = await SecretReferenceResolutionHelper
+            .ResolveAsync(_keyReference, new(_secretProvider, "HONUA_GP_WORKSPACE_KEY"), cancellationToken)
+            .ConfigureAwait(false);
+        if (!IsValidWorkspaceKey(resolved))
+        {
+            throw new LocalProcessWorkspaceException(503, "Local process workspace key could not be resolved.");
+        }
+
+        return resolved!;
+    }
+
+    private readonly record struct WorkspaceRequestTarget(HttpMethod Method, string Path);
 
     private async Task<byte[]> SendBytes(HttpRequestMessage request, int budget, CancellationToken cancellationToken)
     {
