@@ -10,6 +10,7 @@ using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Attachments.Domain;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Infrastructure.Authentication;
 using Proto = Geospatial.V1;
 
 namespace Honua.Server.Features.Protocols.Grpc;
@@ -61,12 +62,15 @@ internal sealed partial class HonuaFeatureService
             target.Layer.StorageLayerId, target.FeatureId, request.AttachmentId, context.CancellationToken).ConfigureAwait(false)
             ?? throw AttachmentError(StatusCode.NotFound, "The attachment was not found.");
         var expires = DateTimeOffset.UtcNow.Add(AttachmentDownloadLinks.Lifetime);
+        var httpContext = context.GetHttpContext();
         var url = await ResolveAttachmentDownloadUrlAsync(new AttachmentDownloadTarget
         {
             LayerId = target.Layer.StorageLayerId,
             FeatureId = target.FeatureId,
             AttachmentId = attachment.Id,
-            StoragePath = attachment.StoragePath
+            StoragePath = attachment.StoragePath,
+            TenantId = AttachmentDownloadLinks.NormalizeNullable(TenantScopeHelpers.ResolveRequestTenantId(httpContext)),
+            SchemaName = AttachmentDownloadLinks.ResolveRequestSchemaName(httpContext)
         }, expires, context).ConfigureAwait(false)
             ?? throw AttachmentError(StatusCode.FailedPrecondition, "Secure attachment downloads are not configured.");
         return new Proto.GetAttachmentUrlResponse

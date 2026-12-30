@@ -288,7 +288,7 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
         var content = await response.Content.ReadAsStringAsync();
         content.Should().NotBeNullOrWhiteSpace();
         long.TryParse(content.Trim(), out var count).Should().BeTrue();
-        count.Should().BeGreaterOrEqualTo(0);
+        count.Should().Be(15);
     }
 
     [IntegrationTest]
@@ -302,7 +302,7 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
         var content = await response.Content.ReadAsStringAsync();
         content.Should().NotBeNullOrWhiteSpace();
         long.TryParse(content.Trim(), out var count).Should().BeTrue();
-        count.Should().BeGreaterOrEqualTo(0);
+        count.Should().Be(15);
     }
 
     [IntegrationTest]
@@ -316,7 +316,7 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
         var content = await response.Content.ReadAsStringAsync();
         content.Should().NotBeNullOrWhiteSpace();
         long.TryParse(content.Trim(), out var count).Should().BeTrue();
-        count.Should().BeGreaterOrEqualTo(0);
+        count.Should().Be(15);
     }
 
     [IntegrationTest]
@@ -332,7 +332,7 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
 
         var values = document.RootElement.GetProperty("value");
         values.ValueKind.Should().Be(JsonValueKind.Array);
-        values.GetArrayLength().Should().BeLessThanOrEqualTo(3);
+        values.GetArrayLength().Should().Be(3);
     }
 
     [IntegrationTest]
@@ -346,8 +346,8 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
         var content = await response.Content.ReadAsStringAsync();
         using var document = JsonDocument.Parse(content);
 
-        document.RootElement.GetProperty("@odata.count").GetInt64().Should().BeGreaterOrEqualTo(0);
-        document.RootElement.GetProperty("value").GetArrayLength().Should().BeLessThanOrEqualTo(2);
+        document.RootElement.GetProperty("@odata.count").GetInt64().Should().Be(15);
+        document.RootElement.GetProperty("value").GetArrayLength().Should().Be(2);
     }
 
     [IntegrationTest]
@@ -389,7 +389,7 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
         var content = await response.Content.ReadAsStringAsync();
         content.Should().NotBeNullOrWhiteSpace();
         long.TryParse(content.Trim(), out var count).Should().BeTrue();
-        count.Should().BeGreaterOrEqualTo(0);
+        count.Should().Be(4);
     }
 
     [IntegrationTest]
@@ -501,7 +501,7 @@ public sealed class ODataEndpointTests : IClassFixture<ODataProHost>, IAsyncLife
         var content = await response.Content.ReadAsStringAsync();
         content.Should().NotBeNullOrWhiteSpace();
         long.TryParse(content.Trim(), out var count).Should().BeTrue();
-        count.Should().BeGreaterOrEqualTo(0);
+        count.Should().Be(2);
     }
 
     [IntegrationTest]

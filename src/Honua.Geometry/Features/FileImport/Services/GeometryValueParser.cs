@@ -145,7 +145,7 @@ internal static class GeometryValueParser
         try
         {
             BoundedGeometryNestingGuard.EnsureWktNestingDepth(wkt, "WKT geometry");
-            var geometry = wktReader.Read(wkt);
+            var geometry = wktReader.ReadGeometry(wkt);
             return geometry is not null && FiniteCoordinateValidator.HasOnlyFiniteCoordinates(geometry)
                 ? geometry
                 : null;
