@@ -383,10 +383,11 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
     public async Task Batch_WithNullPropertiesOnCreateAndUpdate_ReturnsOk()
     {
         var existingId = await _fixture.InsertFeatureAsync(TestLayerId, "Batch Null Properties Original");
-        var payload = $$"""
+        var existingIdText = existingId.ToString(CultureInfo.InvariantCulture);
+        var payload = $$$"""
             {"operations":[
               {"id":"create-null-props","type":"CREATE","feature":{"type":"Feature","geometry":{"type":"Point","coordinates":[-122.4194,37.7749]},"properties":null}},
-              {"id":"update-null-props","type":"UPDATE","featureId":"{{existingId}}","feature":{"type":"Feature","geometry":{"type":"Point","coordinates":[-122.5,37.8]},"properties":null}}
+              {"id":"update-null-props","type":"UPDATE","featureId":"{{{existingIdText}}}","feature":{"type":"Feature","geometry":{"type":"Point","coordinates":[-122.5,37.8]},"properties":null}}
             ]}
             """;
 
