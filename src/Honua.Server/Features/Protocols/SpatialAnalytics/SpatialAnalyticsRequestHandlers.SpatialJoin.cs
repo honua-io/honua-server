@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Configuration;
@@ -27,6 +28,9 @@ namespace Honua.Server.Features.Protocols.SpatialAnalytics;
 internal static partial class SpatialAnalyticsRequestHandlers
 {
     private const string SpatialJoinOperation = "spatial-join";
+
+    private static readonly FrozenSet<string> ReservedSpatialJoinOutputNames =
+        new[] { "objectId", "attributes", "geometry", "matchCount" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     public static async Task<IResult> HandleSpatialJoinPost(
         string serviceId,
@@ -206,13 +210,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (parsed.Length > 0)
             {
-                var fieldError = ValidateFieldNameList(context, "carryFields", parsed)
-                    ?? ValidateFieldsVisible(context, new FieldVisibilityCheck
-                    {
-                        ParameterName = "carryFields",
-                        Fields = parsed,
-                        Resource = joinLayerValidation.Resource!
-                    });
+                var fieldError = ValidateSpatialJoinCarryFields(context, parsed, joinLayerValidation.Resource!);
                 if (fieldError != null)
                 {
                     return fieldError;
@@ -228,10 +226,10 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return outStatsError!;
         }
 
-        var outStatsVisibilityError = ValidateOutStatisticsVisible(context, outStatistics, joinLayerValidation.Resource!);
-        if (outStatsVisibilityError != null)
+        var outStatsValidationError = ValidateSpatialJoinOutStatistics(context, outStatistics, joinLayerValidation.Resource!);
+        if (outStatsValidationError != null)
         {
-            return outStatsVisibilityError;
+            return outStatsValidationError;
         }
 
         outStatistics = AnalyticsFeatureQueryFactory.ApplyStatisticFieldTypes(outStatistics, joinLayerValidation.Resource!);
@@ -400,11 +398,69 @@ internal static partial class SpatialAnalyticsRequestHandlers
         return (distanceValue, null);
     }
 
+    private static IResult? ValidateSpatialJoinCarryFields(
+        HttpContext context,
+        string[] fields,
+        MetadataV2Object joinResource)
+    {
+        if (ValidateFieldNameList(context, "carryFields", fields) is { } syntaxError)
+        {
+            return syntaxError;
+        }
+
+        foreach (var field in fields)
+        {
+            if (ReservedSpatialJoinOutputNames.Contains(field))
+            {
+                return StandardErrorHelpers.CreateBadRequest(
+                    context,
+                    "Invalid carryFields",
+                    [$"carryFields entry '{field}' collides with a reserved spatial-join output field."]);
+            }
+        }
+
+        return ValidateFieldsVisible(context, new FieldVisibilityCheck
+        {
+            ParameterName = "carryFields",
+            Fields = fields,
+            Resource = joinResource
+        });
+    }
+
+    private static IResult? ValidateSpatialJoinOutStatistics(
+        HttpContext context,
+        ImmutableArray<StatisticDefinition>? outStatistics,
+        MetadataV2Object joinResource)
+    {
+        if (ValidateOutStatisticsVisible(context, outStatistics, joinResource) is { } visibilityError)
+        {
+            return visibilityError;
+        }
+
+        if (!outStatistics.HasValue || outStatistics.Value.IsDefaultOrEmpty)
+        {
+            return null;
+        }
+
+        foreach (var statistic in outStatistics.Value)
+        {
+            if (ReservedSpatialJoinOutputNames.Contains(statistic.OutStatisticFieldName))
+            {
+                return StandardErrorHelpers.CreateBadRequest(
+                    context,
+                    "Invalid outStatistics",
+                    [$"outStatisticFieldName '{statistic.OutStatisticFieldName}' collides with a reserved spatial-join output field."]);
+            }
+        }
+
+        return null;
+    }
+
     private static IResult? ValidateFieldsVisible(HttpContext context, FieldVisibilityCheck check)
     {
         for (var i = 0; i < check.Fields.Length; i++)
         {
-            if (check.Resource.IsHiddenSchemaField(check.Fields[i]))
+            if (!IsAllowedAnalyticsField(check.Resource, check.Fields[i]))
             {
                 return StandardErrorHelpers.CreateBadRequest(
                     context,
@@ -428,7 +484,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
 
         foreach (var statistic in outStatistics.Value)
         {
-            if (resource.IsHiddenSchemaField(statistic.OnStatisticField))
+            if (!IsAllowedAnalyticsField(resource, statistic.OnStatisticField))
             {
                 return StandardErrorHelpers.CreateBadRequest(
                     context,

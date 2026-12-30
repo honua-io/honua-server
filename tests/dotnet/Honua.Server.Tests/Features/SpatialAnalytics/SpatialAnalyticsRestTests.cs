@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Helpers;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -16,7 +17,7 @@ namespace Honua.Server.Tests.Features.SpatialAnalytics;
 
 [Collection("Database")]
 [Protocol(TestProtocols.SpatialAnalytics)]
-public sealed class SpatialAnalyticsRestTests : IClassFixture<SpatialAnalyticsRestTests.ReadOnlyProHost>, IAsyncLifetime
+public sealed partial class SpatialAnalyticsRestTests : IClassFixture<SpatialAnalyticsRestTests.ReadOnlyProHost>, IAsyncLifetime
 {
     private readonly HttpClient _client;
     private WebAppFixture? _seededFixture;
@@ -637,6 +638,12 @@ public sealed class SpatialAnalyticsRestTests : IClassFixture<SpatialAnalyticsRe
                 (9103, 1, ST_SetSRID(ST_MakePoint(0.095, 0.0), 4326), jsonb_build_object('objectid', 9103, 'name', 'J3', 'weight', 7));
             """,
             fixture.CurrentSchema);
+        fixture.UpdateV2ResourceSchemaField(1, new MetadataV2Field
+        {
+            Name = "weight",
+            Type = MetadataV2FieldType.Integer,
+            Nullable = true,
+        });
 
         // Sanity-check the fixture's own geometry against the margins the comment above claims,
         // so a future edit that moves these coordinates fails loudly instead of silently
@@ -768,6 +775,12 @@ public sealed class SpatialAnalyticsRestTests : IClassFixture<SpatialAnalyticsRe
             UPDATE features SET attributes = jsonb_set(attributes, '{score}', '15'::jsonb) WHERE layer_id = 0 AND objectid = 4;
             """,
             fixture.CurrentSchema);
+        fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field
+        {
+            Name = "score",
+            Type = MetadataV2FieldType.Integer,
+            Nullable = true,
+        });
 
         var payload = JsonSerializer.Serialize(new
         {

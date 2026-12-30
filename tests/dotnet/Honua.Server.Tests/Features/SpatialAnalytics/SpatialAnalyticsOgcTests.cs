@@ -208,4 +208,54 @@ public sealed class SpatialAnalyticsOgcTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryDensity)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/density")]
+    public async Task OgcDensity_NonNumericWeightField_ReturnsBadRequest()
+    {
+        var response = await _fixture.Client.PostAsync(
+            $"/ogc/features/collections/{WebAppFixture.TestLayerId}/density",
+            JsonBody(new { mode = "hexGrid", cellSize = 20000, weightField = "name" }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryDensity)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/density")]
+    public async Task OgcDensity_UnknownWeightField_ReturnsBadRequest()
+    {
+        var response = await _fixture.Client.PostAsync(
+            $"/ogc/features/collections/{WebAppFixture.TestLayerId}/density",
+            JsonBody(new { mode = "hexGrid", cellSize = 20000, weightField = "nonexistent_weight" }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryBufferAggregate)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/buffer-aggregate")]
+    public async Task OgcBufferAggregate_UnknownGroupByField_ReturnsBadRequest()
+    {
+        var response = await _fixture.Client.PostAsync(
+            $"/ogc/features/collections/{WebAppFixture.TestLayerId}/buffer-aggregate",
+            JsonBody(new { distance = 500, unit = "meters", dissolve = true, groupByFields = "nonexistent_group" }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTheory]
+    [InlineData("objectid")]
+    [InlineData("geometry")]
+    [Operation(Operations.SpatialJoin)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/spatial-join")]
+    public async Task OgcSpatialJoin_ReservedCarryField_ReturnsBadRequest(string carryField)
+    {
+        var response = await _fixture.Client.PostAsync(
+            $"/ogc/features/collections/{WebAppFixture.TestLayerId}/spatial-join",
+            JsonBody(new { joinLayerId = 1, predicate = "intersects", carryFields = carryField }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
 }
