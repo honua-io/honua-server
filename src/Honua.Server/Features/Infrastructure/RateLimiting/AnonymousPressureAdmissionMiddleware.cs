@@ -89,6 +89,7 @@ internal sealed class AnonymousPressureAdmissionMiddleware(RequestDelegate next)
             "tiles" => IsOgcTileCoordinateRead(context),
             "map" => PathEndsWithSegment(context, "/map"),
             "layers" => IsODataLayerFeatureRead(context),
+            "stream" => IsSensorThingsRequest(context),
             "attachments" => !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method),
             null => IsVectorTileServerTileRead(context),
             _ => operation.StartsWith("geospatial.v1.", StringComparison.Ordinal),
@@ -121,6 +122,9 @@ internal sealed class AnonymousPressureAdmissionMiddleware(RequestDelegate next)
     private static bool IsODataLayerFeatureRead(HttpContext context)
         => context.Request.Path.StartsWithSegments("/odata", StringComparison.OrdinalIgnoreCase) &&
            context.Request.Path.Value?.Contains("/Features", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static bool IsSensorThingsRequest(HttpContext context)
+        => context.Request.Path.StartsWithSegments("/sta", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsClassicOgcOperation(string? operation)
         => operation is "wfs" or "wms" or "wcs" or "wps" ||

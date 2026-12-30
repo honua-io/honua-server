@@ -359,6 +359,8 @@ public static class HonuaTelemetry
 
         public const string OgcEdr = "OGC-EDR";
 
+        public const string OgcStyles = "OGC-Styles";
+
         public const string MapServer = "MapServer";
 
         public const string ImageServer = "ImageServer";
@@ -399,6 +401,10 @@ public static class HonuaTelemetry
 
         public const string GeocodeServer = "GeocodeServer";
 
+        public const string VersionManagementServer = "VersionManagementServer";
+
+        public const string SceneServer = "SceneServer";
+
         public const string Stac = "STAC";
 
         public const string SensorThings = "SensorThings";
@@ -418,7 +424,9 @@ public static class HonuaTelemetry
             GeometryService,
             PrintingTools,
             StaticMap,
-            GeocodeServer
+            GeocodeServer,
+            VersionManagementServer,
+            SceneServer
         ];
     }
 

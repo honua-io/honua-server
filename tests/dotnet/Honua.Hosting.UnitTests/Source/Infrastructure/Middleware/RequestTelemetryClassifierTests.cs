@@ -62,6 +62,12 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/elevation/dem/viewshed", HonuaTelemetry.Protocols.Elevation)]
     [InlineData("/ogc/wms", HonuaTelemetry.Protocols.OgcMaps)]
     [InlineData("/ogc/wmts", HonuaTelemetry.Protocols.OgcTiles)]
+    [InlineData("/ogc/styles", HonuaTelemetry.Protocols.OgcStyles)]
+    [InlineData("/ogc/styles/night/metadata", HonuaTelemetry.Protocols.OgcStyles)]
+    [InlineData("/rest/services/parcels/VersionManagementServer", HonuaTelemetry.Protocols.VersionManagementServer)]
+    [InlineData("/rest/services/parcels/VersionManagementServer/versions/1/reconcile", HonuaTelemetry.Protocols.VersionManagementServer)]
+    [InlineData("/rest/services/city/SceneServer", HonuaTelemetry.Protocols.SceneServer)]
+    [InlineData("/rest/services/city/SceneServer/layers/0/nodes/1/geometries/0", HonuaTelemetry.Protocols.SceneServer)]
     public void ResolveProtocol_KnownSurface_ReturnsExpectedProtocol(string path, string expectedProtocol)
     {
         RequestTelemetryClassifier.ResolveProtocol(new PathString(path)).Should().Be(expectedProtocol);
@@ -89,6 +95,9 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/ogc/wmsx")]
     [InlineData("/ogc/wmtsx")]
     [InlineData("/rest/services/world/GeocodeServerx")]
+    [InlineData("/ogc/stylesx")]
+    [InlineData("/rest/services/world/VersionManagementServerx")]
+    [InlineData("/rest/services/world/SceneServerx")]
     public void ResolveProtocol_PrefixWithoutSegmentBoundary_ReturnsNull(string path)
     {
         RequestTelemetryClassifier.ResolveProtocol(new PathString(path)).Should().BeNull();
@@ -243,10 +252,47 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/elevation/dem/other", "unknown")]
     [InlineData("/ogc/wms", "wms")]
     [InlineData("/ogc/wmts", "wmts")]
+    [InlineData("/ogc/features/schemas/honua-ogcapi-features.xsd", "schema")]
+    [InlineData("/sta/v1.1/ObservationsStream", "stream")]
+    [InlineData("/ogc/styles", "style.list")]
+    [InlineData("/ogc/styles/conformance", "conformance")]
+    [InlineData("/ogc/styles/openapi.json", "api")]
+    [InlineData("/ogc/styles/night", "style.get")]
+    [InlineData("/ogc/styles/night/impact", "style.impact")]
+    [InlineData("/ogc/styles/night/metadata", "style.metadata")]
+    [InlineData("/rest/services/parcels/VersionManagementServer", "metadata")]
+    [InlineData("/rest/services/parcels/VersionManagementServer/versions", "version.versions")]
+    [InlineData("/rest/services/parcels/VersionManagementServer/versionInfos", "version.versionInfos")]
+    [InlineData("/rest/services/parcels/VersionManagementServer/versions/1", "version.info")]
+    [InlineData("/rest/services/parcels/VersionManagementServer/versions/1/inspectConflicts", "version.inspectConflicts")]
+    [InlineData("/rest/services/parcels/VersionManagementServer/versions/1/jobs/2", "version.jobStatus")]
+    [InlineData("/rest/services/city/SceneServer", "metadata")]
+    [InlineData("/rest/services/city/SceneServer/layers/0", "metadata")]
+    [InlineData("/rest/services/city/SceneServer/layers/0/nodepages/1", "scene.nodepage")]
+    [InlineData("/rest/services/city/SceneServer/layers/0/nodes/1/geometries/0", "scene.geometry")]
+    [InlineData("/rest/services/city/SceneServer/layers/0/nodes/1/textures/0", "scene.texture")]
+    [InlineData("/rest/services/city/SceneServer/layers/0/nodes/1/attributes/f_0/0", "scene.attribute")]
     public void ResolveOperation_KnownSurface_ReturnsExpectedOperation(string path, string expectedOperation)
     {
         var context = new DefaultHttpContext();
         context.Request.Method = HttpMethods.Get;
+        context.Request.Path = path;
+
+        RequestTelemetryClassifier.ResolveOperation(context).Should().Be(expectedOperation);
+    }
+
+    [Theory]
+    [InlineData("POST", "/ogc/styles", "style.create")]
+    [InlineData("PUT", "/ogc/styles/night", "style.update")]
+    [InlineData("DELETE", "/ogc/styles/night", "style.delete")]
+    [InlineData("POST", "/rest/services/parcels/VersionManagementServer/create", "version.create")]
+    [InlineData("POST", "/rest/services/parcels/VersionManagementServer/versions/1/reconcile", "version.reconcile")]
+    [InlineData("POST", "/rest/services/parcels/VersionManagementServer/versions/1/POST", "version.post")]
+    [InlineData("POST", "/rest/services/parcels/VersionManagementServer/versions/1/differences", "version.differences")]
+    public void ResolveOperation_WriteMethod_ReturnsExpectedOperation(string method, string path, string expectedOperation)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = method;
         context.Request.Path = path;
 
         RequestTelemetryClassifier.ResolveOperation(context).Should().Be(expectedOperation);

@@ -31,12 +31,14 @@ internal static partial class RequestTelemetryClassifier
             return HonuaTelemetry.Protocols.OgcEdr;
         }
 
-        if (ContainsPathSegment(value, "/GeocodeServer"))
+        if (StartsWithPathSegment(value, OgcStylesPathPrefix))
         {
-            return HonuaTelemetry.Protocols.GeocodeServer;
+            return HonuaTelemetry.Protocols.OgcStyles;
         }
 
-        return IsRoutingRestPath(value) ? HonuaTelemetry.Protocols.NAServer : null;
+        return IsRoutingRestPath(value)
+            ? HonuaTelemetry.Protocols.NAServer
+            : ResolveServiceTypeProtocol(value);
     }
 
     private static string? ResolveAdditionalOperation(string path, string method)
@@ -56,12 +58,7 @@ internal static partial class RequestTelemetryClassifier
             return ResolveSensorThingsOperation(path, method);
         }
 
-        if (ContainsPathSegment(path, "/GeocodeServer"))
-        {
-            return ResolveGeocodeServerOperation(path);
-        }
-
-        return ResolveAdditionalOgcOperation(path, method);
+        return ResolveServiceTypeOperation(path) ?? ResolveAdditionalOgcOperation(path, method);
     }
 
     private static string? ResolveAdditionalOgcOperation(string path, string method)
@@ -80,6 +77,11 @@ internal static partial class RequestTelemetryClassifier
         if (StartsWithPathSegment(path, "/ogc/records"))
         {
             return ResolveOgcRecordsOperation(path);
+        }
+
+        if (StartsWithPathSegment(path, OgcStylesPathPrefix))
+        {
+            return ResolveOgcStylesOperation(path, method);
         }
 
         return StartsWithPathSegment(path, "/ogc/geovolumes")
@@ -214,7 +216,17 @@ internal static partial class RequestTelemetryClassifier
             return "agents";
         }
 
-        return ResolveOgcFeaturesAnalyticsOperation(trimmed) ?? "collection";
+        if (ResolveOgcFeaturesAnalyticsOperation(trimmed) is { } analyticsOperation)
+        {
+            return analyticsOperation;
+        }
+
+        if (trimmed.Contains("/collections/", StringComparison.OrdinalIgnoreCase))
+        {
+            return "collection";
+        }
+
+        return StartsWithPathSegment(trimmed, "/ogc/features/schemas") ? "schema" : UnknownOperation;
     }
 
     private static string ResolveFeatureMethodOperation(string method, string readOperation)
@@ -271,6 +283,11 @@ internal static partial class RequestTelemetryClassifier
         if (segmentCount < 2)
         {
             return "service_document";
+        }
+
+        if (remaining.EndsWith("/ObservationsStream", StringComparison.OrdinalIgnoreCase))
+        {
+            return "stream";
         }
 
         return ResolveFeatureMethodOperation(method, "query");
