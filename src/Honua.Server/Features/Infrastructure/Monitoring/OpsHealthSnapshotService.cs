@@ -73,10 +73,11 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
         var release = ManagedComposeObserver.ProjectRelease(_controlPlaneOptions.CurrentValue, managedTargets,
             EvidencePostureVocabulary.SourceIds.DeployRelease, generatedAt);
         var alertDispatch = BuildAlertDispatchView();
+        var presentReplicas = await ReadPresentReplicasAsync(cancellationToken).ConfigureAwait(false);
         var database = new OpsDatabaseView
         {
             ReplicaId = _rollupOptions.Value.ResolveReplicaId(),
-            ClusterReplicaCount = await CountReplicasAsync(cancellationToken).ConfigureAwait(false),
+            ClusterReplicaCount = presentReplicas?.Count,
             ConnectionPoolUtilization = healthMetrics.HasDatabaseConnectionPoolUtilization
                 ? healthMetrics.DatabaseConnectionPoolUtilization
                 : null,
@@ -97,7 +98,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
                 "aspnet-health-checks",
                 generatedAt,
                 SectionValidity),
-            BuildServingLatencySource(servingLatencyResult, generatedAt),
+            BuildServingLatencySource(servingLatencyResult, presentReplicas, generatedAt),
             gpQueueSource,
             BuildAlertDispatchSource(alertDispatch),
             release.EvidencePosture!.Sources.Single(source => source.SourceId == EvidencePostureVocabulary.SourceIds.DeployRelease),
@@ -138,18 +139,26 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
 
     internal static readonly TimeSpan SectionValidity = TimeSpan.FromMinutes(2);
 
-    // A failed cluster read leaves this replica reporting only its own samples, never a complete cluster posture.
-    private static EvidenceSourceEnvelope BuildServingLatencySource(
+    // A failed cluster read, unknown replica count, or missing present peer leaves cluster coverage incomplete.
+    private EvidenceSourceEnvelope BuildServingLatencySource(
         ServingLatencyReadResult result,
+        IReadOnlySet<string>? presentReplicas,
         DateTimeOffset generatedAt)
     {
+        var observed = result.View.ClusterReplicaCount ?? 1;
+        var expected = result.RollupDegraded
+            ? null
+            : presentReplicas?.Count ?? (_rollupStore is null ? 1 : null);
         var coverage = new EvidenceSourceCoverage
         {
-            ObservedReplicaCount = result.View.ClusterReplicaCount ?? 1,
-            ExpectedReplicaCount = result.RollupDegraded ? null : result.View.ClusterReplicaCount ?? 1,
+            ObservedReplicaCount = observed,
+            ExpectedReplicaCount = expected,
         };
+        var incomplete = result.RollupDegraded
+            || (_rollupStore is not null && presentReplicas is null)
+            || (presentReplicas is not null && !presentReplicas.IsSubsetOf(result.ObservedReplicaIds));
 
-        return result.RollupDegraded
+        return incomplete
             ? EvidencePostureFactory.Partial(
                 EvidencePostureVocabulary.SourceIds.ServingLatency,
                 EvidencePostureVocabulary.BackendKinds.InProcess,
@@ -201,7 +210,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
 
     // Every process stores its vitals on each flush, also when it served no requests. Until this process finds its own
     // row, the store does not show who is running, so the count stays unknown.
-    private async Task<int?> CountReplicasAsync(CancellationToken cancellationToken)
+    private async Task<IReadOnlySet<string>?> ReadPresentReplicasAsync(CancellationToken cancellationToken)
     {
         if (_rollupStore is null)
         {
@@ -216,7 +225,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
                 .ReadVitalsAsync(OpsHealthRollupTier.OneMinute, now - options.ReplicaPresenceWindow, now.AddMinutes(1), cancellationToken)
                 .ConfigureAwait(false);
             var replicas = vitals.Select(row => row.ReplicaId).ToHashSet(StringComparer.Ordinal);
-            return replicas.Contains(options.ResolveReplicaId()) ? replicas.Count : null;
+            return replicas.Contains(options.ResolveReplicaId()) ? replicas : null;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
@@ -262,7 +271,10 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
                 maximumAge: SectionValidity);
     }
 
-    private readonly record struct ServingLatencyReadResult(OpsServingLatencyView View, bool RollupDegraded);
+    private readonly record struct ServingLatencyReadResult(
+        OpsServingLatencyView View,
+        IReadOnlySet<string> ObservedReplicaIds,
+        bool RollupDegraded);
 
     private static OpsHealthChecksView BuildHealthView(HealthReport report)
     {
@@ -316,15 +328,14 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
             };
         }
 
-        var clusterReplicaCount = 1;
+        var selfReplicaId = _rollupOptions.Value.ResolveReplicaId();
+        var observedReplicas = new HashSet<string>(StringComparer.Ordinal) { selfReplicaId };
         var rollupDegraded = false;
         if (_rollupStore is not null)
         {
             try
             {
-                var options = _rollupOptions.Value;
-                var since = DateTimeOffset.UtcNow.AddSeconds(-options.LiveMergeRecencyWindowSeconds);
-                var selfReplicaId = options.ResolveReplicaId();
+                var since = _timeProvider.GetUtcNow() - _rollupOptions.Value.EffectiveLiveMergeRecencyWindow;
                 var recent = await _rollupStore.ReadRecentLatencyAsync(since, selfReplicaId, cancellationToken).ConfigureAwait(false);
 
                 // Keep only the most recent bucket per (replica, protocol) so overlapping rolling-window
@@ -333,10 +344,9 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
                     .GroupBy(row => (row.ReplicaId, row.Point.Protocol))
                     .Select(group => group.OrderByDescending(row => row.BucketStart).First());
 
-                var peerReplicas = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var row in latestPerReplicaProtocol)
                 {
-                    peerReplicas.Add(row.ReplicaId);
+                    observedReplicas.Add(row.ReplicaId);
                     if (!local.TryGetValue(row.Point.Protocol, out var list))
                     {
                         list = new List<OpsHealthLatencyPoint>();
@@ -345,14 +355,13 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
 
                     list.Add(row.Point);
                 }
-
-                clusterReplicaCount += peerReplicas.Count;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Fail-open for the diagnostic view: report the responding instance only. The
                 // evidence envelope still records that cluster coverage is incomplete.
-                clusterReplicaCount = 1;
+                observedReplicas.Clear();
+                observedReplicas.Add(selfReplicaId);
                 rollupDegraded = true;
             }
         }
@@ -381,8 +390,9 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
             {
                 WindowSeconds = snapshot.WindowSeconds,
                 Protocols = protocols,
-                ClusterReplicaCount = clusterReplicaCount,
+                ClusterReplicaCount = observedReplicas.Count,
             },
+            observedReplicas,
             rollupDegraded);
     }
 
@@ -425,6 +435,7 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
         {
             Status = snapshot.Status,
             ReadyForCoordinatedDeploy = snapshot.ReadyForCoordinatedDeploy,
+            MigrationPlanAvailable = snapshot.Migration.PlanAvailable,
             PendingMigrationsCount = snapshot.Migration.PendingScripts.Count,
             PendingContractScriptsCount = snapshot.Migration.PendingContractScripts.Count,
             PlatformRelease = new OpsPlatformReleaseView

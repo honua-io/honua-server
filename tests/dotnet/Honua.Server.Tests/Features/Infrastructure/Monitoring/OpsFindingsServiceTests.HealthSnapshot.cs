@@ -116,6 +116,13 @@ public sealed partial class OpsFindingsServiceTests
 
             Assert.Null(snapshot.Database.ClusterReplicaCount);
             AssertCoversOnlyPartOfTheCluster(snapshot);
+            if (store is not null)
+            {
+                var latencySource = Source(snapshot, EvidencePostureVocabulary.SourceIds.ServingLatency);
+                Assert.Equal(EvidencePostureVocabulary.Completeness.Partial, latencySource.Completeness);
+                Assert.Contains(EvidencePostureVocabulary.ReasonCodes.IncompleteCoverage, latencySource.ReasonCodes);
+                Assert.Null(latencySource.Coverage?.ExpectedReplicaCount);
+            }
         }
     }
 
@@ -219,4 +226,114 @@ public sealed partial class OpsFindingsServiceTests
             TimeProvider.System,
             new OpsGpQueueReader(NullLogger<OpsGpQueueReader>.Instance, jobStore),
             rollupStore: rollupStore).GetAsync());
+
+    private static Task<OpsHealthSnapshotResponse> ReadHealthSnapshotWithRollupAsync(
+        IOpsHealthRollupStore rollupStore,
+        OpsHealthRollupOptions rollupOptions,
+        TimeProvider timeProvider)
+        => RunWithMetricsCollectorAsync(collector => new OpsHealthSnapshotService(
+            HealthChecks("postgres", HealthStatus.Healthy),
+            new FakeDeployPreflightProbe(BuildDeploySnapshot()),
+            new StaticOptionsMonitor<ControlPlaneOptions>(new()),
+            new FakeAlertDispatchHealth(),
+            collector,
+            Options.Create(rollupOptions),
+            timeProvider,
+            new OpsGpQueueReader(NullLogger<OpsGpQueueReader>.Instance, jobStore: null),
+            rollupStore: rollupStore).GetAsync());
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task OpsHealthSnapshot_FlushIntervalLongerThanLiveMergeWindow_StillMergesPeerLatency()
+    {
+        var now = new DateTimeOffset(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
+        var peerBucket = now.AddSeconds(-200);
+        var store = RunningReplicasAt(now, OwnReplicaId, "slow-flush-peer");
+        store.ReadRecentLatencyAsync(Arg.Any<DateTimeOffset>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<DateTimeOffset>(0) <= peerBucket
+                ? [new OpsHealthLatencyRow
+                {
+                    ReplicaId = "slow-flush-peer",
+                    BucketStart = peerBucket,
+                    Point = new OpsHealthLatencyPoint { Protocol = "ogc", RequestCount = 4, ErrorCount = 0, P50Ms = 10, P95Ms = 20, P99Ms = 30, MaxMs = 40 },
+                }]
+                : []);
+        var options = new OpsHealthRollupOptions { FlushIntervalSeconds = 300, LiveMergeRecencyWindowSeconds = 120 };
+
+        var snapshot = await ReadHealthSnapshotWithRollupAsync(store, options, new FixedHealthClock(now));
+
+        Assert.Equal(2, snapshot.ServingLatency.ClusterReplicaCount);
+        var latencySource = Source(snapshot, EvidencePostureVocabulary.SourceIds.ServingLatency);
+        Assert.Equal(EvidencePostureVocabulary.Completeness.Complete, latencySource.Completeness);
+        Assert.Equal(2, latencySource.Coverage?.ObservedReplicaCount);
+        Assert.Equal(2, latencySource.Coverage?.ExpectedReplicaCount);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task OpsHealthSnapshot_PeerInVitalsMissingFromLatencyMerge_ReportsIncompleteCoverage()
+    {
+        var now = new DateTimeOffset(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
+        var store = RunningReplicasAt(now, OwnReplicaId, "silent-peer");
+        var options = new OpsHealthRollupOptions { FlushIntervalSeconds = 300, LiveMergeRecencyWindowSeconds = 120 };
+
+        var snapshot = await ReadHealthSnapshotWithRollupAsync(store, options, new FixedHealthClock(now));
+
+        Assert.Equal(1, snapshot.ServingLatency.ClusterReplicaCount);
+        var latencySource = Source(snapshot, EvidencePostureVocabulary.SourceIds.ServingLatency);
+        Assert.Equal(EvidencePostureVocabulary.Completeness.Partial, latencySource.Completeness);
+        Assert.Contains(EvidencePostureVocabulary.ReasonCodes.IncompleteCoverage, latencySource.ReasonCodes);
+        Assert.Equal(1, latencySource.Coverage?.ObservedReplicaCount);
+        Assert.Equal(2, latencySource.Coverage?.ExpectedReplicaCount);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task OpsHealthSnapshot_StoppedPeerInLatencyWindow_DoesNotMaskMissingLivePeer()
+    {
+        var now = new DateTimeOffset(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
+        var store = RunningReplicasAt(now, OwnReplicaId, "live-peer");
+        store.ReadRecentLatencyAsync(Arg.Any<DateTimeOffset>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns([new OpsHealthLatencyRow
+            {
+                ReplicaId = "stopped-peer",
+                BucketStart = now.AddSeconds(-400),
+                Point = new OpsHealthLatencyPoint { Protocol = "ogc", RequestCount = 3, ErrorCount = 0, P50Ms = 5, P95Ms = 10, P99Ms = 15, MaxMs = 20 },
+            }]);
+        var options = new OpsHealthRollupOptions { FlushIntervalSeconds = 45, LiveMergeRecencyWindowSeconds = 600 };
+
+        var snapshot = await ReadHealthSnapshotWithRollupAsync(store, options, new FixedHealthClock(now));
+
+        var latencySource = Source(snapshot, EvidencePostureVocabulary.SourceIds.ServingLatency);
+        Assert.Equal(EvidencePostureVocabulary.Completeness.Partial, latencySource.Completeness);
+        Assert.Contains(EvidencePostureVocabulary.ReasonCodes.IncompleteCoverage, latencySource.ReasonCodes);
+        Assert.Equal(2, latencySource.Coverage?.ObservedReplicaCount);
+        Assert.Equal(2, latencySource.Coverage?.ExpectedReplicaCount);
+    }
+
+    private static IOpsHealthRollupStore RunningReplicasAt(DateTimeOffset at, params string[] replicaIds)
+    {
+        var store = Substitute.For<IOpsHealthRollupStore>();
+        store.ReadRecentLatencyAsync(Arg.Any<DateTimeOffset>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns([]);
+        store.ReadVitalsAsync(OpsHealthRollupTier.OneMinute, Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
+            .Returns([.. replicaIds.Select(id => new OpsHealthVitalsRow
+            {
+                ReplicaId = id,
+                BucketStart = at,
+                Point = new OpsHealthVitalsPoint
+                {
+                    OverallStatus = "Healthy",
+                    GpQueueTotal = 0,
+                    DbActiveConnections = 0,
+                    CacheHitRatio = 0,
+                    ErrorRate = 0,
+                },
+            })]);
+        return store;
+    }
+
+    private sealed class FixedHealthClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
 }

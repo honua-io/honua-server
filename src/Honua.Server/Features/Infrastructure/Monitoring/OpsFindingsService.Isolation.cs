@@ -55,7 +55,10 @@ internal sealed partial class OpsFindingsService
     {
         var managedRead = _managedComposeObserver is null
             ? new SourceReadOutcome<IReadOnlyList<OpsManagedTargetHealthView>> { Succeeded = true, Value = [] }
-            : await ReadWithIsolationAsync(_managedComposeObserver.ReadAsync, pass.Timeout, cancellationToken).ConfigureAwait(false);
+            : await ReadWithIsolationAsync(
+                new IsolatedSourceRead(ManagedComposeObserver.SourceId, "managed-compose", pass.Timeout),
+                _managedComposeObserver.ReadAsync,
+                cancellationToken).ConfigureAwait(false);
         pass.ManagedTargets = managedRead.Value ?? [];
         EvaluateManagedComposeServices(pass.Now, pass.ManagedTargets, pass.Findings);
         return managedRead;
@@ -77,37 +80,51 @@ internal sealed partial class OpsFindingsService
         EvaluationPass pass,
         CancellationToken cancellationToken)
     {
-        var preflight = await RunWithIsolationAsync(
-            token => EvaluatePendingContractMigrationsAsync(pass.Now, pass.Findings, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
+        var preflight = await ReadWithIsolationAsync(
+            IsolatedSourceRead.Managed(EvidencePostureVocabulary.SourceIds.FindingsDeployPreflight, "deploy-preflight", pass.Timeout),
+            token => EvaluatePendingContractMigrationsAsync(pass.Now, pass.Findings, token), cancellationToken).ConfigureAwait(false);
         var gpQueue = await RunWithIsolationAsync(
-            token => EvaluateGpQueueDepthAsync(pass.Now, pass.Options, pass.Findings, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
+            new(EvidencePostureVocabulary.SourceIds.FindingsGpQueue, "gp-queue", pass.Timeout),
+            token => EvaluateGpQueueDepthAsync(pass.Now, pass.Options, pass.Findings, token), cancellationToken).ConfigureAwait(false);
         var failedJobs = await ReadWithIsolationAsync(
-            token => EvaluateFailedJobsAsync(pass.Now, pass.Findings, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
+            IsolatedSourceRead.Managed(EvidencePostureVocabulary.SourceIds.FindingsFailedJobs, "failed-jobs", pass.Timeout),
+            token => EvaluateFailedJobsAsync(pass.Now, pass.Findings, token), cancellationToken).ConfigureAwait(false);
+        var workflowTarget = IsolatedSourceRead.Managed(
+            EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations, "workflow-operations", pass.Timeout);
         var deployManual = await RunWithIsolationAsync(
-            token => EvaluateDeployManualInterventionAsync(pass.Now, pass.Findings, pass.WorkflowCollection, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
+            workflowTarget, token => EvaluateDeployManualInterventionAsync(pass.Now, pass.Findings, pass.WorkflowCollection, token),
+            cancellationToken).ConfigureAwait(false);
         var rollup = await ReadWithIsolationAsync(
-            token => EvaluateServingLatencySloAsync(pass.Now, pass.Options, pass.Findings, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
+            IsolatedSourceRead.Managed(EvidencePostureVocabulary.SourceIds.FindingsServingLatencyRollup, "serving-latency-rollup", pass.Timeout),
+            token => EvaluateServingLatencySloAsync(pass.Now, pass.Options, pass.Findings, token), cancellationToken).ConfigureAwait(false);
         var releaseDivergence = await RunWithIsolationAsync(
-            token => EvaluatePlatformReleaseRuntimeDivergenceAsync(pass.Now, pass.Findings, pass.WorkflowCollection, pass.ManagedTargets, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
-        var workflowSource = !deployManual.Succeeded || !releaseDivergence.Succeeded
-            ? UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations, WorkflowOperationStoreBackendId)
-            : pass.WorkflowCollection?.Publish(_collectionLedger, SignalValidity)
-                ?? EvidencePostureFactory.NotConfigured(
-                    EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
-                    EvidencePostureVocabulary.BackendKinds.DurableStore,
-                    WorkflowOperationStoreBackendId);
+            workflowTarget,
+            token => EvaluatePlatformReleaseRuntimeDivergenceAsync(pass.Now, pass.Findings, pass.WorkflowCollection, pass.ManagedTargets, token),
+            cancellationToken).ConfigureAwait(false);
 
         return new CoreRuleResults
         {
-            PreflightFailed = !preflight.Succeeded,
+            PreflightFailed = !preflight.Succeeded || !preflight.Value,
             GpQueueFailed = !gpQueue.Succeeded,
             RollupDegraded = !rollup.Succeeded || rollup.Value,
             FailedJobSource = failedJobs.Succeeded && failedJobs.Value is not null
                 ? failedJobs.Value
                 : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsFailedJobs, JobStoreBackendId),
-            WorkflowSource = workflowSource,
+            WorkflowSource = ResolveWorkflowSource(pass.WorkflowCollection, deployManual, releaseDivergence),
         };
     }
+
+    private EvidenceSourceEnvelope ResolveWorkflowSource(
+        OpsFindingsStoreCollection? workflowCollection,
+        SourceReadOutcome<bool> deployManual,
+        SourceReadOutcome<bool> releaseDivergence)
+        => !deployManual.Succeeded || !releaseDivergence.Succeeded
+            ? UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations, WorkflowOperationStoreBackendId)
+            : workflowCollection?.Publish(_collectionLedger, SignalValidity)
+                ?? EvidencePostureFactory.NotConfigured(
+                    EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
+                    EvidencePostureVocabulary.BackendKinds.DurableStore,
+                    WorkflowOperationStoreBackendId);
 
     private async Task<ExtendedRuleResults> EvaluateExtendedRulesAsync(
         EvaluationPass pass,
@@ -120,13 +137,17 @@ internal sealed partial class OpsFindingsService
         }
 
         var cache = await ReadWithIsolationAsync(
-            token => EvaluateCacheSignalsAsync(new CacheEvaluationContext(pass.Now, pass.Options, pass.Findings), token), pass.Timeout, cancellationToken).ConfigureAwait(false);
+            new(EvidencePostureVocabulary.SourceIds.FindingsCacheObservability, "cache-observability", pass.Timeout),
+            token => EvaluateCacheSignalsAsync(new CacheEvaluationContext(pass.Now, pass.Options, pass.Findings), token), cancellationToken).ConfigureAwait(false);
         var catalog = await ReadWithIsolationAsync(
-            token => EvaluateCatalogRollbacksAsync(pass.Findings, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
+            new(EvidencePostureVocabulary.SourceIds.FindingsCatalogRollbacks, "catalog-rollbacks", pass.Timeout),
+            token => EvaluateCatalogRollbacksAsync(pass.Findings, token), cancellationToken).ConfigureAwait(false);
         var drift = await ReadWithIsolationAsync(
-            token => EvaluateLayerSourceDriftAsync(pass.Now, pass.Findings, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
+            IsolatedSourceRead.Managed(LayerSourceDriftSourceId, "layer-source-drift-scan", pass.Timeout),
+            token => EvaluateLayerSourceDriftAsync(pass.Now, pass.Findings, token), cancellationToken).ConfigureAwait(false);
         var external = await ReadWithIsolationAsync(
-            token => EvaluateExternalEventsAsync(pass.Now, pass.Findings, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
+            IsolatedSourceRead.Managed(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, "external-events", pass.Timeout),
+            token => EvaluateExternalEventsAsync(pass.Now, pass.Findings, token), cancellationToken).ConfigureAwait(false);
         var notificationSource = _notificationCheckHealth?.Evaluate(pass.Now, pass.Findings);
 
         var layerDrift = drift.Succeeded && drift.Value is not null
@@ -135,17 +156,13 @@ internal sealed partial class OpsFindingsService
         return new ExtendedRuleResults
         {
             SelfChecks = selfChecks,
-            CacheSource = cache.Succeeded
-                ? cache.Value
-                : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsCacheObservability, "cache-observability"),
+            CacheSource = cache.Succeeded ? cache.Value : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsCacheObservability, "cache-observability"),
             CatalogSource = catalog.Succeeded && catalog.Value is not null
                 ? catalog.Value
                 : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsCatalogRollbacks, "catalog-activation-watches"),
             LayerDriftSource = layerDrift.Source,
             UncheckedFindingIds = layerDrift.UncheckedFindingIds,
-            ExternalSource = external.Succeeded
-                ? external.Value
-                : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, "postgres-ops-external-events"),
+            ExternalSource = external.Succeeded ? external.Value : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, "postgres-ops-external-events"),
             NotificationSource = notificationSource,
         };
     }
@@ -172,31 +189,39 @@ internal sealed partial class OpsFindingsService
             return null;
         }
 
-        var outcome = await ReadWithIsolationAsync(_selfChecks.EvaluateWithEvidenceAsync, timeout, cancellationToken)
+        var outcome = await ReadWithIsolationAsync(
+                new IsolatedSourceRead(OpsSelfChecks.CollectionRule, "self-checks", timeout),
+                _selfChecks.EvaluateWithEvidenceAsync,
+                cancellationToken)
             .ConfigureAwait(false);
         return outcome.Succeeded ? outcome.Value : BuildUnavailableSelfCheckEvaluation(now);
     }
 
     private Task<SourceReadOutcome<bool>> RunWithIsolationAsync(
+        IsolatedSourceRead target,
         Func<CancellationToken, Task> read,
-        TimeSpan timeout,
         CancellationToken cancellationToken)
-        => ReadWithIsolationAsync(async token =>
+        => ReadWithIsolationAsync(target, async token =>
         {
             await read(token).ConfigureAwait(false);
             return true;
-        }, timeout, cancellationToken);
+        }, cancellationToken);
 
     private async Task<SourceReadOutcome<T>> ReadWithIsolationAsync<T>(
+        IsolatedSourceRead target,
         Func<CancellationToken, Task<T>> read,
-        TimeSpan timeout,
         CancellationToken cancellationToken)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(timeout);
+        budget.CancelAfter(target.Timeout);
         try
         {
             var value = await read(budget.Token).ConfigureAwait(false);
+            if (target.ResetMode == LedgerResetMode.OnSuccess)
+            {
+                _collectionLedger.RecordNoFailure(target.SourceId);
+            }
+
             return new SourceReadOutcome<T> { Succeeded = true, Value = value };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -205,8 +230,26 @@ internal sealed partial class OpsFindingsService
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            var failure = ex is OperationCanceledException
+                ? new OpsFindingsReadFailure(target.ComponentId, nameof(TimeoutException))
+                : OpsFindingsReadFailure.From(target.ComponentId, ex);
+            _collectionLedger.RecordFailure(target.SourceId, failure, _clock.GetUtcNow());
             return new SourceReadOutcome<T> { Succeeded = false };
         }
+    }
+
+    private enum LedgerResetMode
+    {
+        OnSuccess,
+        ManagedByReader,
+    }
+
+    private readonly record struct IsolatedSourceRead(string SourceId, string ComponentId, TimeSpan Timeout)
+    {
+        public LedgerResetMode ResetMode { get; init; } = LedgerResetMode.OnSuccess;
+
+        public static IsolatedSourceRead Managed(string sourceId, string componentId, TimeSpan timeout)
+            => new(sourceId, componentId, timeout) { ResetMode = LedgerResetMode.ManagedByReader };
     }
 
     private static EvidenceSourceEnvelope UnavailableSource(string sourceId, string backendId)
