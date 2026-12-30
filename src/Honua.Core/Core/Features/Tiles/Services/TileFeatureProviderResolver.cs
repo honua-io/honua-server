@@ -136,6 +136,15 @@ public sealed class TileFeatureProviderResolver(FeatureProviderQueryRouter? prov
         return binding.Provider is IBindableTileProvider;
     }
 
+    // Without routing, tiles are read by the storage layer number alone.
+    public static bool NumberLeadsToAnotherDataset(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        MetadataV2Object resource)
+        => !RequiresRouting(snapshot, publication)
+            && snapshot.ResolveStorageLayerId(publication, resource).HasValue
+            && snapshot.ResolveIndexedStorageLayerId(publication, resource) is null;
+
     public static bool RequiresRouting(MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication)
     {
         ArgumentNullException.ThrowIfNull(snapshot);

@@ -471,20 +471,11 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             groupByResolved.Add(ResolveDeclaredField(field, mapping, "GROUP BY"));
         }
 
-        var orderByExprs = new List<string>(topFilter.OrderByFields.Length);
-        foreach (var orderBy in topFilter.OrderByFields)
-        {
-            ValidateFieldName(orderBy.Field);
-            var resolved = ResolveDeclaredField(orderBy.Field, mapping, "ORDER BY");
-            var dir = orderBy.Ascending ? "ASC" : "DESC";
-            orderByExprs.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {dir}");
-        }
+        var orderByStr = BuildTopFeaturesWindowOrderBy(topFilter, mapping);
 
         var geometryExpr = BuildGeometryWkbExpression(mapping, query);
         var columnsExpr = BuildAttributeColumnsExpression(mapping, query);
         var partitionFields = string.Join(", ", groupByResolved.Select(DuckDBExternalSourceSql.QuoteIdentifier));
-
-        var orderByStr = string.Join(", ", orderByExprs);
 
         sb.Append(CultureInfo.InvariantCulture,
             $"""
@@ -509,7 +500,40 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         sb.Append(CultureInfo.InvariantCulture,
             $") AS ranked WHERE ranked.rn <= {topFilter.TopCount}");
 
+        if (query.Limit.HasValue || query.Offset.HasValue)
+        {
+            sb.Append(CultureInfo.InvariantCulture,
+                $" ORDER BY ranked.rn, ranked.{mapping.QuotedObjectIdColumn}");
+        }
+
+        AppendPagination(sb, query, ref paramIndex, parameters);
+
         return new ParameterizedQuery(sb.ToString(), parameters);
+    }
+
+    private static string BuildTopFeaturesWindowOrderBy(TopFilter topFilter, DuckDBLayerMapping mapping)
+    {
+        var orderByExprs = new List<string>(topFilter.OrderByFields.Length + 1);
+        var hasObjectIdOrder = false;
+        foreach (var orderBy in topFilter.OrderByFields)
+        {
+            ValidateFieldName(orderBy.Field);
+            var resolved = ResolveDeclaredField(orderBy.Field, mapping, "ORDER BY");
+            if (string.Equals(resolved, mapping.ObjectIdColumn, StringComparison.OrdinalIgnoreCase))
+            {
+                hasObjectIdOrder = true;
+            }
+
+            var dir = orderBy.Ascending ? "ASC" : "DESC";
+            orderByExprs.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {dir}");
+        }
+
+        if (!hasObjectIdOrder)
+        {
+            orderByExprs.Add($"{mapping.QuotedObjectIdColumn} ASC");
+        }
+
+        return string.Join(", ", orderByExprs);
     }
 
     public ParameterizedQuery BuildTopFeaturesCountQuery(

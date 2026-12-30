@@ -125,7 +125,8 @@ jobs:
       always() && !cancelled() &&
       (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
       (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]')
-    runs-on: ${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    # The PR and push lane takes as long on hosted runners, so it leaves the heavy pool to required checks.
+    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'push' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '"ubuntu-latest"') || 'ubuntu-latest' }}
     # The scheduled manual-build scan remains the upper bound for this job.
     timeout-minutes: 90
     permissions:
