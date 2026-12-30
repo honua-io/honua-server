@@ -204,12 +204,12 @@ public sealed class WfsLegacyEndpointsTests
         body.Should().Contain("Honolulu").And.Contain("Diamond Head");
         var cityQuery = recordedQueries.First(q => q.LayerId == 1).Query;
         var parkQuery = recordedQueries.First(q => q.LayerId == 2).Query;
-        cityQuery.SqlFilter?.Sql.Should().Be("population = '350000'");
+        (cityQuery.SqlFilter?.Sql).Should().Be("population = '350000'");
         cityQuery.OrderBy.Should().Be("population DESC");
-        cityQuery.OutputCrs?.Srid.Should().Be(3857);
-        parkQuery.SqlFilter?.Sql.Should().Be("title = 'Diamond Head'");
+        (cityQuery.OutputCrs?.Srid).Should().Be(3857);
+        (parkQuery.SqlFilter?.Sql).Should().Be("title = 'Diamond Head'");
         parkQuery.OrderBy.Should().BeNull();
-        parkQuery.OutputCrs?.Srid.Should().Be(4326);
+        (parkQuery.OutputCrs?.Srid).Should().Be(4326);
     }
 
     private static async Task<(int Status, string Body)> PostWfsXmlAsync(Wfs20Handler handler, string xmlBody)
