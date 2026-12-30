@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://honua.io/spec/mcp/answer-provenance/v1.schema.json",
+  "title": "Honua MCP Answer Provenance Envelope v1",
+  "description": "Canonical machine-readable provenance envelope for MCP tool answers that read or compute over layers, aligned with honua.certification-evidence-receipt/v2 and extending the geospatial-mcp ProvenanceRecord resource contract.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "candidate",
+    "layers",
+    "executed_requests",
+    "result_digest",
+    "receipt_id",
+    "executed_at"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "honua.mcp-answer-provenance/v1"
+    },
+    "candidate": {
+      "$ref": "#/$defs/candidate"
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/layerReference"
+      }
+    },
+    "executed_requests": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/replayableRequest"
+      }
+    },
+    "result_digest": {
+      "$ref": "#/$defs/sha256Digest"
+    },
+    "receipt_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$",
+      "description": "Opaque receipt identifier resolvable through the Honua evidence surface."
+    },
+    "evidence_receipt_schema": {
+      "type": "string",
+      "const": "honua.certification-evidence-receipt/v2"
+    },
+    "executed_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timezone-aware RFC 3339 timestamp when the tool answer was produced."
+    },
+    "geoprocessing": {
+      "$ref": "#/$defs/geoprocessingProvenance"
+    },
+    "legacy_provenance_uri": {
+      "type": "string",
+      "pattern": "^honua://results/[A-Za-z0-9._-]+/provenance$",
+      "description": "Optional pointer to the existing geospatial-mcp ProvenanceRecord resource."
+    }
+  },
+  "$defs": {
+    "sha40": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "sha256Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_sha", "image_digest"],
+      "properties": {
+        "source_sha": { "$ref": "#/$defs/sha40" },
+        "image_digest": { "$ref": "#/$defs/sha256Digest" },
+        "candidate_cut_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "layerReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["layer_id", "version"],
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "resource_uri": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "source_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
+    "replayableRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "method", "path", "response_sha256"],
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "geoservices-rest",
+            "ogc-api-features",
+            "ogc-api-tiles",
+            "ogc-api-coverages",
+            "ogc-api-edr",
+            "ogc-api-processes",
+            "wfs",
+            "wms",
+            "wcs",
+            "wmts",
+            "odata",
+            "stac",
+            "sensorthings",
+            "grpc"
+          ]
+        },
+        "method": {
+          "type": "string",
+          "enum": ["GET", "POST", "HEAD", "RPC"]
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/[^\\s?#]*$",
+          "description": "Sanitized protocol path without scheme, host, query string, or credentials."
+        },
+        "query_canonical": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Sorted canonical query string with auth tokens stripped."
+        },
+        "body_sha256": { "$ref": "#/$defs/sha256Digest" },
+        "response_sha256": { "$ref": "#/$defs/sha256Digest" }
+      }
+    },
+    "geoprocessingProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id", "artifacts"],
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["succeeded", "failed", "cancelled"]
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["artifact_id", "sha256"],
+            "properties": {
+              "artifact_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "sha256": { "$ref": "#/$defs/sha256Digest" },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
