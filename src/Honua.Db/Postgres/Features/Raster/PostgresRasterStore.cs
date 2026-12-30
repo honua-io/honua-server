@@ -3717,11 +3717,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         // materializing pixel rows, and admitted AOIs execute ST_Clip/ST_Union only once.
         var hasExplicitBands = bands is { Length: > 0 };
         var requestedBands = hasExplicitBands ? bands! : Array.Empty<int>();
-        var bandColumn = new Dictionary<int, int>(requestedBands.Length);
-        for (var i = 0; i < requestedBands.Length; i++)
-        {
-            bandColumn[requestedBands[i]] = i;
-        }
+        var distinctRequestedBands = hasExplicitBands ? requestedBands.Distinct().ToArray() : Array.Empty<int>();
+        var bandColumns = BuildBandColumnMap(requestedBands);
 
         long boundingPixelCount = 0;
         int[]? effectiveBands = hasExplicitBands ? requestedBands : null;
@@ -3740,7 +3737,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             }
 
             AddParameter(read, "@hasBands", hasExplicitBands);
-            AddParameter(read, "@bands", requestedBands);
+            AddParameter(read, "@bands", distinctRequestedBands);
             AddParameter(read, "@maxPixels", maxPixels);
 
             await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -3754,10 +3751,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                     if (effectiveBands is null)
                     {
                         effectiveBands = Enumerable.Range(1, bandCount).ToArray();
-                        for (var i = 0; i < effectiveBands.Length; i++)
-                        {
-                            bandColumn[effectiveBands[i]] = i;
-                        }
+                        bandColumns = BuildBandColumnMap(effectiveBands);
                     }
 
                     if (boundingPixelCount > maxPixels)
@@ -3783,7 +3777,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 }
 
                 var band = reader.GetInt32(2);
-                if (!bandColumn.TryGetValue(band, out var column))
+                if (!bandColumns.TryGetValue(band, out var columns))
                 {
                     continue;
                 }
@@ -3795,8 +3789,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                     pixelByCell[key] = accumulator;
                 }
 
-                accumulator.Values[column] = reader.GetDouble(5);
-                accumulator.Filled++;
+                accumulator.SetBandValue(columns, reader.GetDouble(5));
             }
         }
 
@@ -3819,16 +3812,6 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             ExceededPixelBudget = false,
             BoundingPixelCount = boundingPixelCount,
         };
-    }
-
-    // Mutable per-grid-cell accumulator zipping each band's pixel value into one aligned vector.
-    private sealed class CellAccumulator
-    {
-        public CellAccumulator(double[] values) => Values = values;
-
-        public double[] Values { get; }
-
-        public int Filled { get; set; }
     }
 
     private const string AoiSourcePixels = "aoi_source.pixels";
