@@ -59,6 +59,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
 
     private string TranslateBinaryWithValues(BinaryExpression binary, FilterTranslationContext context)
     {
+        ValidateExactTemporalBinaryOperator(binary, context);
         var useExactTemporal = SupportsExactTemporalComparison(binary.Operator);
         var left = useExactTemporal
             ? TranslateExactOperand(binary.Left, binary.Right, context)
@@ -114,55 +115,6 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
         }
 
         return $"{left} {op} {right}";
-    }
-
-    private static bool SupportsExactTemporalComparison(BinaryOperator op) => op is
-        BinaryOperator.Equal or BinaryOperator.NotEqual or
-        BinaryOperator.LessThan or BinaryOperator.LessThanOrEqual or
-        BinaryOperator.GreaterThan or BinaryOperator.GreaterThanOrEqual or
-        BinaryOperator.In or BinaryOperator.NotIn;
-
-    private string TranslateExactOperand(FilterExpression operand, FilterExpression other, FilterTranslationContext context)
-    {
-        if (operand is PropertyReference exactProperty && TryTranslateExactProperty(exactProperty, context, out var exactSql))
-        {
-            return exactSql;
-        }
-        if (_useJsonAttributes && other is PropertyReference property
-            && context.TryGetField(property.PropertyName)?.Type is { } type
-            && type is MetadataV2FieldType.TimestampOffset or MetadataV2FieldType.Time)
-        {
-            if (operand is ValueList list)
-            {
-                return $"({string.Join(", ", list.Values.Select(value => TranslateExactOperand(value, other, context)))})";
-            }
-            if (type == MetadataV2FieldType.TimestampOffset
-                && operand is PropertyReference otherProperty
-                && context.TryGetField(otherProperty.PropertyName)?.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date)
-            {
-                return $"EXTRACT(EPOCH FROM ({TranslateProperty(otherProperty, context)})::timestamptz)";
-            }
-            if (operand is Literal { Value: not null } literal)
-            {
-                return TranslateExactLiteral(type, literal);
-            }
-        }
-        return TranslateExpression(operand, context);
-    }
-
-    private string TranslateExactLiteral(MetadataV2FieldType type, Literal literal)
-    {
-        var seconds = (type, literal.Value) switch
-        {
-            (MetadataV2FieldType.TimestampOffset, DateTimeOffset timestamp) =>
-                (timestamp.UtcTicks - DateTimeOffset.UnixEpoch.Ticks) / (decimal)TimeSpan.TicksPerSecond,
-            (MetadataV2FieldType.TimestampOffset, string text) =>
-                (ExactAttributeValues.ParseTimestampOffset(text).UtcTicks - DateTimeOffset.UnixEpoch.Ticks) / (decimal)TimeSpan.TicksPerSecond,
-            (MetadataV2FieldType.Time, TimeOnly time) => time.Ticks / (decimal)TimeSpan.TicksPerSecond,
-            (MetadataV2FieldType.Time, string text) => ExactAttributeValues.ParseTime(text).Ticks / (decimal)TimeSpan.TicksPerSecond,
-            _ => throw new ArgumentException("Exact temporal comparisons require a matching temporal literal.")
-        };
-        return AddParameter(seconds);
     }
 
     protected override string TranslateUnary(UnaryExpression unary, FilterTranslationContext context)
@@ -238,23 +190,6 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
 
         return $"{nullSafe}::{castType}";
     }
-
-    private bool TryTranslateExactProperty(PropertyReference property, FilterTranslationContext context, out string sql)
-    {
-        var field = context.TryGetField(property.PropertyName);
-        if (_useJsonAttributes && field?.Type is MetadataV2FieldType.TimestampOffset or MetadataV2FieldType.Time)
-        {
-            var text = $"NULLIF({QuoteIdentifier(_attributesColumn)} ->> '{EscapeSqlLiteral(field.Value.Name)}', '')";
-            sql = field.Value.Type == MetadataV2FieldType.Time ? ExactTemporalSql.Time(text) : ExactTemporalSql.Timestamp(text);
-            return true;
-        }
-        sql = string.Empty;
-        return false;
-    }
-
-    private bool RequiresExactTemporal(FilterExpression expression, FilterTranslationContext context)
-        => _useJsonAttributes && expression is PropertyReference property
-            && context.TryGetField(property.PropertyName)?.Type == MetadataV2FieldType.TimestampOffset;
 
     // A date/datetime attribute stored in JSONB may be ISO-8601 text (seeded rows)
     // or epoch-milliseconds rendered as text (GSR applyEdits). A bare
@@ -1315,8 +1250,8 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
                     var sql = TranslateProperty(property, context);
                     if (exact)
                     {
-                        sql = TryTranslateExactProperty(property, context, out var exactSql)
-                            ? exactSql : $"EXTRACT(EPOCH FROM ({sql})::timestamptz)";
+                        sql = TranslateExactPropertyOrNull(property, context)
+                            ?? $"EXTRACT(EPOCH FROM ({sql})::timestamptz)";
                         kind = TemporalKind.ExactTimestamp;
                     }
                     return new TemporalBounds(sql, sql, kind, false, false, false);
