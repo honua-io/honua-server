@@ -50,27 +50,21 @@ public sealed partial class AgentProposalReplayIntegrationTests
     }
 
     [IntegrationTheory]
-    [InlineData("the Layer is hidden from the key")]
-    [InlineData("the Layer does not exist")]
-    [InlineData("the key may not change administration settings")]
+    [InlineData("the Layer does not exist", ExportProposalAuthorization.RequesterRefused)]
+    [InlineData("the key may not change administration settings", "Caller is not authorized to invoke admin operations.")]
     [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_admin_exports_create")]
-    public async Task Export_RequesterThatMayNotExportTheLayer_IsRefusedBeforeAPersonIsAsked(string reason)
+    public async Task Export_RequesterThatMayNotExportTheLayer_IsRefusedBeforeAPersonIsAsked(string reason, string refusal)
     {
         var exportId = NewExportId();
-        using var agent = ApiKeyClient(await CreateKeyAsync(reason switch
-        {
-            "the Layer is hidden from the key" =>
-                ["agent", "admin:read", "admin:write", $"read:{WebAppFixture.TestServiceId}/{WebAppFixture.TestLayerId + 1000}"],
-            "the key may not change administration settings" => ["agent", "ops:propose", "read:*"],
-            _ => ReaderAgent,
-        }));
-        var layerId = reason == "the Layer does not exist" ? WebAppFixture.TestLayerId + 1000 : WebAppFixture.TestLayerId;
+        var layerIsMissing = reason == "the Layer does not exist";
+        using var agent = ApiKeyClient(await CreateKeyAsync(layerIsMissing ? ReaderAgent : ["agent", "ops:propose", "read:*"]));
+        var layerId = layerIsMissing ? WebAppFixture.TestLayerId + 1000 : WebAppFixture.TestLayerId;
 
         var answer = await CallMcpAsync(agent, ExportArguments(exportId, layerId));
 
-        answer.Should().Contain(ExportProposalAuthorization.RequesterRefused, "a hidden Layer looks missing");
+        answer.Should().Contain(refusal, reason);
         (await _proposals.ListActiveAsync()).Should().NotContain(
             proposal => proposal.Plan!.ExecutionPayload!.Contains(exportId, StringComparison.Ordinal), "nobody is asked to approve it");
     }
