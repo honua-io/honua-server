@@ -497,7 +497,7 @@ def _query_layer_limit_metadata(settings: RunSettings) -> tuple[int | None, int 
 def _validate_limit_payload(payload: dict[str, Any], max_rec: int | None, total_count: int | None) -> str | None:
     features = payload.get("features")
     if payload.get("type") == "FeatureCollection" or not isinstance(features, list) or not (0 < len(features) < UNBOUNDED_RECORD_REQUEST):
-        return "FIX2-LIM-01 requires a bounded non-empty Esri JSON feature list"
+        return "FIX2-LIM-01 requires a bounded non-empty GeoServices JSON feature list"
     exceeded = payload.get("exceededTransferLimit")
     if not isinstance(exceeded, bool):
         return "FIX2-LIM-01 requires boolean exceededTransferLimit"

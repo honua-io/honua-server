@@ -104,7 +104,7 @@ def _wfs_gml_body(axis_order: str = "lat-lon") -> bytes:
     return xml.encode("utf-8")
 
 
-def _esri_projected_body(offset_m: float = 0.0) -> bytes:
+def _featureserver_projected_body(offset_m: float = 0.0) -> bytes:
     features = []
     for idx, (name, lon, lat) in enumerate(SEED_POINTS, start=1):
         x, y = _project_3857(lon, lat)
@@ -120,7 +120,7 @@ def _esri_projected_body(offset_m: float = 0.0) -> bytes:
     return json.dumps(payload).encode("utf-8")
 
 
-def _esri_limited_body(faults: dict[str, Any]) -> bytes:
+def _featureserver_limited_body(faults: dict[str, Any]) -> bytes:
     features = [
         {"attributes": {"objectid": idx, "name": name}, "geometry": {"x": lon, "y": lat}}
         for idx, (name, lon, lat) in enumerate(SEED_POINTS[:MAX_RECORD_COUNT], start=1)
@@ -214,8 +214,8 @@ class MockFixtureServer:
             return 200, {"Content-Type": "application/json"}, json.dumps({"count": len(SEED_POINTS)}).encode("utf-8")
         if "outSR=3857" in path:
             offset = float(self.faults.get("crs03_offset_m", 0.0))
-            return 200, {"Content-Type": "application/json"}, _esri_projected_body(offset)
-        return 200, {"Content-Type": "application/json"}, _esri_limited_body(self.faults)
+            return 200, {"Content-Type": "application/json"}, _featureserver_projected_body(offset)
+        return 200, {"Content-Type": "application/json"}, _featureserver_limited_body(self.faults)
 
     def _ogc_collection_payload(self, features: list[dict[str, Any]], matched: int, links: list[dict[str, Any]]) -> bytes:
         return json.dumps({
