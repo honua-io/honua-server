@@ -37,8 +37,13 @@ owner of Console content. Make those changes yourself in Console.
 Give each agent its own agent key (`"kind": "agent"`, which always carries the
 `agent` grant) and only the grants its task needs. Do not give an agent the
 bootstrap admin password, your own sign-in token or a standard key: the server
-cannot tell an agent using them over the REST API from you, so none of these
-rules apply. An API key created from a proposal an agent made is an agent key even
+cannot tell an agent that uses them only over the REST API from you, so none of
+these rules apply. Once one of them is used on `/mcp`, the server treats your own
+REST requests with it as an agent's too, for at least an hour: direct admin
+changes and feature edits are refused, and changes sent as operations can be held
+as proposals. Use a separate key for your own scripts; see
+[a key used on `/mcp` counts as an agent everywhere](../connect/ai-agents-mcp.md#a-key-used-on-mcp-counts-as-an-agent-everywhere).
+An API key created from a proposal an agent made is an agent key even
 after you approve it. An agent key cannot manage API keys or client-certificate credentials, or exchange its credentials
 for a portal token. Studio rollback requests also require approval because they
 can change the published version. Under the default policy an agent edits and saves
