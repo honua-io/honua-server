@@ -74,6 +74,71 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         PostgreSqlLayerPublishingService.ReachesSameDatabase(server, new("other.internal", 5432, "honua")).Should().BeFalse();
     }
 
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(4326)]
+    [InlineData(4674)]
+    [InlineData(4267)]
+    [InlineData(7844)]
+    [InlineData(4490)]
+    public void BuildLinkedLayerMetadataV2Graph_GeographicSrids_MarksServiceSpatialReferenceGeographic(int srid)
+    {
+        var updated = PostgreSqlLayerPublishingService.BuildLinkedLayerMetadataV2Graph(
+            CreateSingleLayerGraphForSridTest(),
+            $"svc-srid-{srid}",
+            layerId: 7,
+            layerName: "Parcels",
+            srid: srid,
+            now: DateTimeOffset.UtcNow);
+
+        var service = updated.Services.Should().ContainSingle().Which;
+        service.SpatialReference!.Srid.Should().Be(srid);
+        service.SpatialReference.IsGeographic.Should().BeTrue();
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildLinkedLayerMetadataV2Graph_ProjectedSrid_MarksServiceSpatialReferenceNonGeographic()
+    {
+        var updated = PostgreSqlLayerPublishingService.BuildLinkedLayerMetadataV2Graph(
+            CreateSingleLayerGraphForSridTest(),
+            "svc-srid-3857",
+            layerId: 7,
+            layerName: "Parcels",
+            srid: 3857,
+            now: DateTimeOffset.UtcNow);
+
+        var service = updated.Services.Should().ContainSingle().Which;
+        service.SpatialReference!.Srid.Should().Be(3857);
+        service.SpatialReference.IsGeographic.Should().BeFalse();
+    }
+
+    private static MetadataV2Graph CreateSingleLayerGraphForSridTest() => new()
+    {
+        Resources =
+        [
+            new MetadataV2Object
+            {
+                Metadata = new MetadataV2ObjectMetadata { Id = "resource-srid", Name = "Parcels" },
+                Type = MetadataV2ObjectType.FeatureDataset,
+                PrimaryStorageBindingId = "binding-srid",
+                StorageBindingIds = ["binding-srid"],
+            }
+        ],
+        StorageBindings =
+        [
+            new MetadataV2StorageBinding
+            {
+                Metadata = new MetadataV2ObjectMetadata { Id = "binding-srid" },
+                ResourceId = "resource-srid",
+                StorageType = MetadataV2StorageType.RelationalTable,
+                ConnectionId = null,
+                Locator = "public.parcels",
+                StorageLayerId = 7,
+            }
+        ]
+    };
+
     private static MetadataV2StorageBinding SharedIdBinding(string name, Guid connectionId, string locator) => new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = $"binding-{name}" },
