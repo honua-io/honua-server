@@ -315,23 +315,34 @@ public sealed class ImageServerExportTilesCogTests
         await _rasterStore.DidNotReceiveWithAnyArgs().GetMosaicImageTileAsync(default, default);
     }
 
-    public sealed record MosaicOrderingCase(
-        string MosaicRule, long[] RasterIds, RasterMosaicOrdering Ordering, RasterMosaicAttributeSort? AttributeSort);
+    public sealed record MosaicOrderingCase(string MosaicRule, RasterMosaicTileRequest ExpectedTile);
 
     public static TheoryData<MosaicOrderingCase> MosaicOrderingCases => new()
     {
-        new MosaicOrderingCase("""{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[102,101]}""", [102, 101], RasterMosaicOrdering.LockOrder, null),
-        new MosaicOrderingCase("""{"mosaicMethod":"esriMosaicNorthwest"}""", [101, 102], RasterMosaicOrdering.Northwest, null),
-        new MosaicOrderingCase("""{"mosaicMethod":"esriMosaicNadir"}""", [101, 102], RasterMosaicOrdering.Nadir, null),
+        new MosaicOrderingCase(
+            """{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[102,101]}""",
+            new() { LayerId = 1, RasterIds = [102, 101], Ordering = RasterMosaicOrdering.LockOrder }),
+        new MosaicOrderingCase(
+            """{"mosaicMethod":"esriMosaicNorthwest"}""",
+            new() { LayerId = 1, RasterIds = [101, 102], Ordering = RasterMosaicOrdering.Northwest }),
+        new MosaicOrderingCase(
+            """{"mosaicMethod":"esriMosaicNadir"}""",
+            new() { LayerId = 1, RasterIds = [101, 102], Ordering = RasterMosaicOrdering.Nadir }),
         new MosaicOrderingCase(
             """{"mosaicMethod":"esriMosaicAttribute","sortField":"OBJECTID","ascending":true}""",
-            [101, 102], RasterMosaicOrdering.Attribute, new RasterMosaicAttributeSort("id", Ascending: true)),
+            new()
+            {
+                LayerId = 1,
+                RasterIds = [101, 102],
+                Ordering = RasterMosaicOrdering.Attribute,
+                AttributeSort = new RasterMosaicAttributeSort("id", Ascending: true),
+            }),
     };
 
     [UnitTheory]
     [Operation(Operations.Export)]
     [MemberData(nameof(MosaicOrderingCases))]
-    public async Task ExportTiles_NonCogOverlappingRasters_CompositesInMosaicRuleOrder(MosaicOrderingCase expected)
+    public async Task ExportTiles_NonCogOverlappingRasters_CompositesInMosaicRuleOrder(MosaicOrderingCase ordering)
     {
         ConfigureNonCogLockedRasters();
         ConfigureArchiveUpload(_ => { });
@@ -346,23 +357,23 @@ public sealed class ImageServerExportTilesCogTests
             ["format"] = "png",
             ["levels"] = "0",
             ["exportExtent"] = "-180,-85,180,85",
-            ["mosaicRule"] = expected.MosaicRule,
+            ["mosaicRule"] = ordering.MosaicRule,
         };
         await handler.ExportTilesAsync(CreateContext(), 1, values, CancellationToken.None);
-        AssertCompositedInOrder(compositedTiles, expected);
+        AssertCompositedInOrder(compositedTiles, ordering.ExpectedTile);
 
         compositedTiles.Clear();
         await using var output = new MemoryStream();
-        await CreateProducer().ProduceAsync(await CreateDurablePlanAsync(expected.MosaicRule, null), output, CancellationToken.None);
-        AssertCompositedInOrder(compositedTiles, expected);
+        await CreateProducer().ProduceAsync(await CreateDurablePlanAsync(ordering.MosaicRule, null), output, CancellationToken.None);
+        AssertCompositedInOrder(compositedTiles, ordering.ExpectedTile);
     }
 
-    private static void AssertCompositedInOrder(List<RasterMosaicTileRequest> compositedTiles, MosaicOrderingCase expected)
+    private static void AssertCompositedInOrder(List<RasterMosaicTileRequest> compositedTiles, RasterMosaicTileRequest expected)
     {
         compositedTiles.Should().NotBeEmpty();
         compositedTiles.Should().AllSatisfy(tile =>
         {
-            tile.LayerId.Should().Be(1);
+            tile.LayerId.Should().Be(expected.LayerId);
             tile.RasterIds.Should().Equal(expected.RasterIds);
             tile.Ordering.Should().Be(expected.Ordering);
             tile.AttributeSort.Should().Be(expected.AttributeSort);
