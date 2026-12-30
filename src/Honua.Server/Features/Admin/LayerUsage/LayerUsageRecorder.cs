@@ -1,8 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Threading.Channels;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Server.Features.Infrastructure;
 
 namespace Honua.Server.Features.Admin.LayerUsage;
 
@@ -22,176 +22,57 @@ internal sealed partial class LayerUsageRecorder : BackgroundService
     // never accept cannot block the ones behind them.
     internal static readonly TimeSpan GiveUpAfter = TimeSpan.FromMinutes(5);
 
-    private readonly Channel<LayerUsageRecord> _buffer = Channel.CreateBounded<LayerUsageRecord>(
-        new BoundedChannelOptions(BufferCapacity) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
-    private readonly Channel<bool> _flushRequests = Channel.CreateBounded<bool>(
-        new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
-    private readonly List<LayerUsageRecord> _batch = new(BatchSize);
-    private readonly LayerUsageBatchWriter _writer;
-    private readonly TimeProvider _timeProvider;
+    private readonly BufferedBatchWriter<LayerUsageRecord> _buffer;
     private readonly ILogger<LayerUsageRecorder> _logger;
-    private readonly LayerUsageDropCounter _dropped = new();
-    private long? _batchFirstFailedAt;
-    private volatile bool _storeIsFailing;
 
     public LayerUsageRecorder(
         LayerUsageBatchWriter writer,
         TimeProvider timeProvider,
         ILogger<LayerUsageRecorder> logger)
     {
-        _writer = writer ?? throw new ArgumentNullException(nameof(writer));
-        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(timeProvider);
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-    }
-
-    internal long DroppedCount => _dropped.Total;
-
-    internal TimeSpan ShutdownWriteLimit { get; set; } = LayerUsageShutdown.Limit;
-
-    public void Record(LayerUsageRecord record)
-    {
-        ArgumentNullException.ThrowIfNull(record);
-        if (!_buffer.Writer.TryWrite(record))
-        {
-            CountDropped(1);
-        }
-
-        // While storage fails only the timer retries, or a full buffer would retry on every request.
-        if (!_storeIsFailing && _buffer.Reader.Count >= EarlyFlushCount)
-        {
-            _flushRequests.Writer.TryWrite(true);
-        }
-    }
-
-    public override async Task StopAsync(CancellationToken cancellationToken)
-    {
-        await LayerUsageShutdown
-            .TryFinishAsync(() => StopLoopAndWriteWhatIsLeftAsync(cancellationToken), ShutdownWriteLimit, cancellationToken)
-            .ConfigureAwait(false);
-
-        // A write that outlived the limit may still succeed, so these samples are unconfirmed, not known lost.
-        var unconfirmed = _batch.Count + _buffer.Reader.Count;
-        if (unconfirmed > 0)
-        {
-            _dropped.Add(unconfirmed);
-            LogUnconfirmedAtStop(_logger, unconfirmed);
-        }
-    }
-
-    private async Task StopLoopAndWriteWhatIsLeftAsync(CancellationToken cancellationToken)
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(ShutdownWriteLimit);
-        await base.StopAsync(limit.Token).ConfigureAwait(false);
-        if (limit.IsCancellationRequested)
-        {
-            // The loop may still be using the batch.
-            return;
-        }
-
-        try
-        {
-            await FlushAsync(limit.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (limit.IsCancellationRequested)
-        {
-            // StopAsync reports what this write left behind.
-        }
-    }
-
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        await using var timer = _timeProvider.CreateTimer(
-            _ => _flushRequests.Writer.TryWrite(true), state: null, FlushInterval, FlushInterval);
-        try
-        {
-            await foreach (var _ in _flushRequests.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+        _buffer = new BufferedBatchWriter<LayerUsageRecord>(
+            writer.WriteAsync,
+            new BufferedBatchWriterOptions
             {
-                await FlushAsync(stoppingToken).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                BufferCapacity = BufferCapacity,
+                EarlyFlushCount = EarlyFlushCount,
+                BatchSize = BatchSize,
+                FlushInterval = FlushInterval,
+                GiveUpAfter = GiveUpAfter,
+                ShutdownWriteLimit = LayerUsageShutdown.Limit,
+            },
+            timeProvider)
         {
-            // StopAsync writes the batch this flush left behind.
-        }
-    }
-
-    // Stops after a batch that is not full: samples that arrive during a write wait for the next flush
-    // rather than each becoming a small transaction.
-    internal async Task FlushAsync(CancellationToken cancellationToken)
-    {
-        bool mayHoldMore;
-        do
-        {
-            if (!TryFillBatch() || !await TryStoreBatchAsync(cancellationToken).ConfigureAwait(false))
+            Callbacks = new BufferedBatchWriterCallbacks
             {
-                return;
+                OnBatchFailed = (count, ex) => LogStoreFailed(_logger, count, ex),
+                OnDroppedToLog = total => LogDropped(_logger, total),
+                OnUnconfirmedAtStop = count => LogUnconfirmedAtStop(_logger, count),
             }
-
-            mayHoldMore = _batch.Count == BatchSize;
-            _batch.Clear();
-            _batchFirstFailedAt = null;
-            _storeIsFailing = false;
-        }
-        while (mayHoldMore);
+        };
     }
 
-    private bool TryFillBatch()
+    internal long DroppedCount => _buffer.DroppedCount;
+
+    internal TimeSpan ShutdownWriteLimit
     {
-        while (_batch.Count < BatchSize && _buffer.Reader.TryRead(out var record))
-        {
-            _batch.Add(record);
-        }
-
-        return _batch.Count > 0;
+        get => _buffer.ShutdownWriteLimit;
+        set => _buffer.ShutdownWriteLimit = value;
     }
 
-    // True when the batch is finished with, stored or given up; false keeps it for the next flush.
-    private async Task<bool> TryStoreBatchAsync(CancellationToken cancellationToken)
-    {
-        LayerUsageRecord[] batch = [.. _batch];
-        try
-        {
-            await _writer.WriteAsync(batch, cancellationToken).ConfigureAwait(false);
-            return true;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            return GiveUpWhenFailingTooLong(batch.Length, ex);
-        }
-    }
+    public void Record(LayerUsageRecord record) => _buffer.Enqueue(record);
 
-    private bool GiveUpWhenFailingTooLong(int batchLength, Exception exception)
-    {
-        var now = _timeProvider.GetTimestamp();
-        if (_batchFirstFailedAt is not { } firstFailedAt)
-        {
-            _batchFirstFailedAt = now;
-            _storeIsFailing = true;
-            LogStoreFailed(_logger, batchLength, exception);
-            return false;
-        }
+    public override Task StopAsync(CancellationToken cancellationToken)
+        => _buffer.StopAndFlushAsync(base.StopAsync, cancellationToken);
 
-        if (_timeProvider.GetElapsedTime(firstFailedAt, now) < GiveUpAfter)
-        {
-            return false;
-        }
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+        => _buffer.RunAsync(stoppingToken);
 
-        CountDropped(batchLength);
-        return true;
-    }
-
-    private void CountDropped(int count)
-    {
-        if (_dropped.AddAndGetTotalToLog(count) is { } total)
-        {
-            LogDropped(_logger, total);
-        }
-    }
+    internal Task FlushAsync(CancellationToken cancellationToken)
+        => _buffer.FlushAsync(cancellationToken);
 
     [LoggerMessage(
         EventId = 7350,
