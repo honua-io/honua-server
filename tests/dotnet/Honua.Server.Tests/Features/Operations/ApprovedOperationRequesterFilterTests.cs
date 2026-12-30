@@ -36,42 +36,54 @@ public sealed class ApprovedOperationRequesterFilterTests
         ExportId = "approved",
     };
 
-    [UnitTheory]
-    [InlineData("valid", true)]
-    [InlineData("lost-admin-role", false)]
-    [InlineData("inactive", false)]
-    [InlineData("changed-request", false)]
-    [InlineData("grant-for-another-proposal", false)]
-    [InlineData("credential-of-another-tenant", false)]
-    [InlineData("proposal-of-another-tenant", false)]
-    [InlineData("another-run", false)]
-    [InlineData("another-operation", false)]
-    [InlineData("finished", false)]
-    [InlineData("changed-plan", false)]
-    public async Task InvokeAsync_ApprovedCredential_RunsOnlyTheApprovedRequestAsItsRequester(string scenario, bool runs)
+    [UnitTest]
+    public async Task InvokeAsync_ApprovedCredential_RunsTheApprovedRequestAsItsRequester()
     {
-        using var services = Services(scenario);
-        var context = Context(services, scenario);
+        using var services = Services("valid");
+        var context = Context(services, "valid");
         var credential = context.User;
         ClaimsPrincipal? ranAs = null;
 
-        var result = await InvokeAsync(context, scenario, invocation =>
+        await InvokeAsync(context, "valid", invocation =>
         {
             ranAs = invocation.HttpContext.User;
             return ValueTask.FromResult<object?>(null);
         });
 
-        (ranAs is not null).Should().Be(runs);
-        context.User.Should().BeSameAs(credential, "the requester's rights end with the handler");
-        if (ranAs is null)
-        {
-            result.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
-            return;
-        }
-
-        ranAs.IsInRole("admin").Should().BeTrue();
+        ranAs.Should().NotBeNull();
+        ranAs!.IsInRole("admin").Should().BeTrue();
         ranAs.IsInRole(AdminApiKeyPermission.ApprovedOperationRole).Should().BeFalse();
         JobOwnershipSecurity.ResolveOwner(ranAs).Should().Be(Requester, "the export job belongs to the requester");
+        context.User.Should().BeSameAs(credential, "the requester's rights end with the handler");
+    }
+
+    [UnitTheory]
+    [InlineData("lost-admin-role")]
+    [InlineData("inactive")]
+    [InlineData("changed-request")]
+    [InlineData("grant-for-another-proposal")]
+    [InlineData("credential-of-another-tenant")]
+    [InlineData("proposal-of-another-tenant")]
+    [InlineData("another-run")]
+    [InlineData("another-operation")]
+    [InlineData("finished")]
+    [InlineData("changed-plan")]
+    public async Task InvokeAsync_NotTheApprovedRequestOrRequester_IsRefused(string scenario)
+    {
+        using var services = Services(scenario);
+        var context = Context(services, scenario);
+        var credential = context.User;
+        var ran = false;
+
+        var result = await InvokeAsync(context, scenario, _ =>
+        {
+            ran = true;
+            return ValueTask.FromResult<object?>(null);
+        });
+
+        ran.Should().BeFalse();
+        result.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        context.User.Should().BeSameAs(credential);
     }
 
     [UnitTest]

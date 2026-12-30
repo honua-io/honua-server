@@ -94,13 +94,13 @@ public sealed partial class AgentProposalReplayIntegrationTests
     }
 
     [IntegrationTheory]
-    [InlineData("viewer", true)]
-    [InlineData("admin", false)]
+    [InlineData("lost the administrator role")]
+    [InlineData("deactivated")]
     [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
     [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
     [Endpoint("POST /api/v1/admin/exports")]
-    public async Task Export_SignedInRequesterNoLongerAnActiveAdministrator_IsNotRun(string role, bool isActive)
+    public async Task Export_SignedInRequesterNoLongerAnActiveAdministrator_IsNotRun(string change)
     {
         var exportId = NewExportId();
         using var agent = await CreateCallerAsync("oidc-admin-mcp");
@@ -113,8 +113,8 @@ public sealed partial class AgentProposalReplayIntegrationTests
             ExternalIssuer = Issuer,
             DisplayName = "Former administrator",
             ProvisioningSource = "oidc",
-            Roles = [role],
-            IsActive = isActive,
+            Roles = [change == "deactivated" ? "admin" : "viewer"],
+            IsActive = change != "deactivated",
         });
         using var response = await _approver.ApproveAsync(proposalId);
 
