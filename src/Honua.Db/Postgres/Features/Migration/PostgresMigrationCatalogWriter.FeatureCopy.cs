@@ -30,6 +30,11 @@ internal sealed partial class PostgresMigrationCatalogWriter
         }
 
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        if (await IsPublishedAsLayerAsync(transaction, request, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         await using var command = new NpgsqlCommand(
             $"""
             DELETE FROM {_quotedMetadataSchema}.migration_feature_copies
@@ -41,6 +46,30 @@ internal sealed partial class PostgresMigrationCatalogWriter
         AddCopyIdentityParameters(command, request);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // A publish whose commit outcome was unknown, or a concurrent import, may have put the copy into service. A publish
+    // locks its source table before the publish lock, so taking both in that order cannot deadlock with it, and holding
+    // them keeps the answer true until the drop.
+    private async Task<bool> IsPublishedAsLayerAsync(
+        NpgsqlTransaction transaction, MigrationFeatureCopyRequest request, CancellationToken cancellationToken)
+    {
+        await using (var lockTable = new NpgsqlCommand(
+            $"LOCK TABLE {TargetIdentifier(request)} IN ACCESS EXCLUSIVE MODE;", transaction.Connection, transaction))
+        {
+            await lockTable.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        var layersTable = $"{_quotedMetadataSchema}.layers";
+        await new LayerPublishLock(layersTable, request.TargetSchema, request.TargetTable)
+            .AcquireAsync(transaction, cancellationToken)
+            .ConfigureAwait(false);
+        await using var published = new NpgsqlCommand(
+            $"SELECT EXISTS (SELECT 1 FROM {layersTable} WHERE table_schema = @targetSchema AND table_name = @targetTable);",
+            transaction.Connection,
+            transaction);
+        AddCopyIdentityParameters(published, request);
+        return await published.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
     private static string TargetIdentifier(MigrationFeatureCopyRequest request)

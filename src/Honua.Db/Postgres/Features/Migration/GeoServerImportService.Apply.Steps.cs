@@ -215,6 +215,11 @@ internal sealed partial class GeoServerImportService
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.Conflict)
         {
+            if (ex.LayerId is null)
+            {
+                await DiscardFreshCopyIfNeededAsync(step, freshCopyRequest, cancellationToken).ConfigureAwait(false);
+            }
+
             return await HandleLayerPublishingConflictAsync(
                     new LayerPublishConflict
                     {
@@ -230,9 +235,9 @@ internal sealed partial class GeoServerImportService
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.NotFound)
         {
-            return CreateUnpublishedLayerResult(
-                step,
-                "The source table was not found in the target Honua database; data-copy apply is not implemented by this slice.");
+            Log.ApplyStepFailed(_logger, $"layer-publish:{ex.ErrorKind}", step.SourceId, ex);
+            await DiscardFreshCopyIfNeededAsync(step, freshCopyRequest, cancellationToken).ConfigureAwait(false);
+            return CreateUnpublishedLayerResult(step, DescribeMissingResource($"{publishSchema}.{publishTable}", copyOutcome));
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.Validation)
         {

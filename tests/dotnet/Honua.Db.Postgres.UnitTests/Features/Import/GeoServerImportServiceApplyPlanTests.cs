@@ -20,6 +20,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -413,7 +414,8 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
     private static GeoServerImportService CreateService(
         HttpMessageHandler handler,
         ILayerPublishingService? layerPublishingService = null,
-        IMigrationCatalogWriter? catalogWriter = null)
+        IMigrationCatalogWriter? catalogWriter = null,
+        ILogger<GeoServerImportService>? logger = null)
     {
         var httpClient = new HttpClient(handler);
         var restClient = new GeoServerRestClient(
@@ -442,7 +444,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
             restClient,
             connectionProvider.Object,
             crsRegistry.Object,
-            NullLogger<GeoServerImportService>.Instance,
+            logger ?? NullLogger<GeoServerImportService>.Instance,
             layerPublishingService: layerPublishingService,
             catalogWriter: catalogWriter);
     }

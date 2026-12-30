@@ -1,18 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Net;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
-using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
-using Honua.Core.Features.Migration.Services;
-using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Migration;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
@@ -51,12 +46,48 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         var publisher = CreateFailingPublisher(cause);
         var catalogWriter = new RecordingMigrationCatalogWriter { FeatureCopyStatus = MigrationFeatureCopyStatus.Copied };
 
-        var result = await CreateLoggedService(fixture, new LoggedServiceDependencies(publisher, catalogWriter, logger))
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, catalogWriter, logger)
             .ImportConfigurationAsync(OpsApplyRequest(fixture));
 
         LayerOutcomes(result).Should().Equal(("layer:ops:roads", "failed", null));
         catalogWriter.DiscardedCopies.Should().BeEquivalentTo(catalogWriter.FeatureCopyRequests);
         AssertApplyStepFailedLogged(logger, expectedOperationToken, cause);
+    }
+
+    [Fact]
+    public async Task ImportConfigurationAsync_DependencyNotFoundAfterFreshCopy_LogsCauseAndDiscardsCopy()
+    {
+        var fixture = LoadFixture("CatalogApplySlice");
+        var cause = new LayerPublishingException(LayerPublishingErrorKind.NotFound, "The requested resource was not found.");
+        var logger = CreateEnabledImportLogger();
+        var catalogWriter = new RecordingMigrationCatalogWriter { FeatureCopyStatus = MigrationFeatureCopyStatus.Copied };
+
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), CreateFailingPublisher(cause), catalogWriter, logger)
+            .ImportConfigurationAsync(OpsApplyRequest(fixture));
+
+        LayerOutcomes(result).Should().Equal(("layer:ops:roads", "manual-review", null));
+        result.ApplyExecution!.StepResults.Single(static step => step.SourceId == "layer:ops:roads")
+            .Message.Should().Contain("depends on was not found");
+        catalogWriter.DiscardedCopies.Should().BeEquivalentTo(catalogWriter.FeatureCopyRequests);
+        AssertApplyStepFailedLogged(logger, "layer-publish:NotFound", cause);
+    }
+
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData(240, 0)]
+    public async Task ImportConfigurationAsync_PublishConflictAfterFreshCopy_DiscardsOnlyACopyNoLayerUses(
+        int? existingLayerId, int discardedCopies)
+    {
+        var fixture = LoadFixture("CatalogApplySlice");
+        var publisher = CreateFailingPublisher(
+            new LayerPublishingException(LayerPublishingErrorKind.Conflict, "The publication conflicts.", existingLayerId));
+        var catalogWriter = new RecordingMigrationCatalogWriter { FeatureCopyStatus = MigrationFeatureCopyStatus.Copied };
+
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, catalogWriter)
+            .ImportConfigurationAsync(OpsApplyRequest(fixture));
+
+        LayerOutcomes(result).Should().Equal(("layer:ops:roads", "manual-review", null));
+        catalogWriter.DiscardedCopies.Should().BeEquivalentTo(catalogWriter.FeatureCopyRequests.Take(discardedCopies));
     }
 
     [Fact]
@@ -68,7 +99,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         var publisher = CreateFailingPublisher(cause);
         var catalogWriter = new RecordingMigrationCatalogWriter { FeatureCopyStatus = MigrationFeatureCopyStatus.AlreadyApplied };
 
-        var result = await CreateLoggedService(fixture, new LoggedServiceDependencies(publisher, catalogWriter, logger))
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, catalogWriter, logger)
             .ImportConfigurationAsync(OpsApplyRequest(fixture));
 
         LayerOutcomes(result).Should().Equal(("layer:ops:roads", "failed", null));
@@ -85,7 +116,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         var publisher = CreateConflictLinkFailurePublisher(linkFailure);
         var catalogWriter = new RecordingMigrationCatalogWriter { FeatureCopyStatus = MigrationFeatureCopyStatus.SourceMissing };
 
-        var result = await CreateLoggedService(fixture, new LoggedServiceDependencies(publisher, catalogWriter, logger))
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, catalogWriter, logger)
             .ImportConfigurationAsync(OpsApplyRequest(fixture));
 
         LayerOutcomes(result).Should().Equal(("layer:ops:roads", "failed", null));
@@ -145,40 +176,4 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
             args[2]!.ToString()!.Contains(expectedOperationToken, StringComparison.Ordinal) &&
             ReferenceEquals(args[3], expectedException));
     }
-
-    private static GeoServerImportService CreateLoggedService(
-        FixtureScenario fixture,
-        LoggedServiceDependencies dependencies)
-    {
-        var httpClient = new HttpClient(new FixtureHttpHandler(fixture.Responses));
-        var restClient = new GeoServerRestClient(
-            httpClient,
-            NullLogger<GeoServerRestClient>.Instance,
-            (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
-        var connectionProvider = Substitute.For<IDatabaseConnectionProvider>();
-        connectionProvider.GetConnectionString().Returns("Host=localhost;Database=honua");
-        var crsRegistry = Substitute.For<ICrsRegistry>();
-#pragma warning disable CA2012 // NSubstitute records the setup call; each invocation receives a fresh ValueTask.
-        crsRegistry.ResolveBySridAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo => ValueTask.FromResult<CrsDefinition?>(callInfo.Arg<int>() switch
-            {
-                3857 => new CrsDefinition("http://www.opengis.net/def/crs/EPSG/0/3857", 3857, AxisOrder.EastNorth, false),
-                4326 => new CrsDefinition("http://www.opengis.net/def/crs/EPSG/0/4326", 4326, AxisOrder.EastNorth, true),
-                _ => null
-            }));
-#pragma warning restore CA2012
-
-        return new GeoServerImportService(
-            restClient,
-            connectionProvider,
-            crsRegistry,
-            dependencies.Logger,
-            layerPublishingService: dependencies.Publisher,
-            catalogWriter: dependencies.CatalogWriter);
-    }
-
-    private sealed record LoggedServiceDependencies(
-        ILayerPublishingService Publisher,
-        IMigrationCatalogWriter CatalogWriter,
-        ILogger<GeoServerImportService> Logger);
 }
