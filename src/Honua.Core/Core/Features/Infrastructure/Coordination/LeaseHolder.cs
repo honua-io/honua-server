@@ -4,13 +4,15 @@
 namespace Honua.Core.Features.Infrastructure.Coordination;
 
 // One owner's hold on one lease. A store failure counts as a lost lease: the holder cannot prove
-// it still owns the lease, so work guarded by LeaseLostToken stops and the next attempt retries.
+// it still owns the lease, so work guarded by LeaseLostToken stops. The lease may still belong to
+// this holder in the store, so the next TryAcquireOrExtendAsync renews it before competing to acquire.
 public sealed class LeaseHolder(ILeaseStore leases, string leaseKey, TimeSpan leaseDuration) : IDisposable
 {
     private readonly LeaseClaim _claim = new(leaseKey, Guid.NewGuid().ToString("N"));
     private readonly object _stateLock = new();
     private LossSignal _signal = new();
     private volatile bool _hasLease;
+    private volatile bool _mayHoldLease;
     private bool _disposed;
 
     public bool HasLease => _hasLease;
@@ -30,11 +32,14 @@ public sealed class LeaseHolder(ILeaseStore leases, string leaseKey, TimeSpan le
     public Task<bool> TryAcquireOrExtendAsync(CancellationToken cancellationToken = default)
         => HasLease
             ? RenewOnlyAsync(cancellationToken)
-            : TryAcquireAsync(cancellationToken);
+            : _mayHoldLease
+                ? TryRecoverOrAcquireAsync(cancellationToken)
+                : TryAcquireAsync(cancellationToken);
 
     public async Task<bool> TryAcquireAsync(CancellationToken cancellationToken = default)
     {
         bool held;
+        var storeFailed = false;
         try
         {
             held = await leases.TryAcquireAsync(_claim, leaseDuration, cancellationToken).ConfigureAwait(false);
@@ -43,14 +48,17 @@ public sealed class LeaseHolder(ILeaseStore leases, string leaseKey, TimeSpan le
             && (storeFailure is not OperationCanceledException || !cancellationToken.IsCancellationRequested))
         {
             held = false;
+            storeFailed = true;
         }
 
         if (held)
         {
+            _mayHoldLease = false;
             MarkAcquired();
         }
         else
         {
+            _mayHoldLease = storeFailed;
             MarkLost();
         }
 
@@ -78,14 +86,41 @@ public sealed class LeaseHolder(ILeaseStore leases, string leaseKey, TimeSpan le
 
         if (held)
         {
+            _mayHoldLease = false;
             MarkAcquired();
         }
         else
         {
+            _mayHoldLease = true;
             MarkLost();
         }
 
         return held;
+    }
+
+    private async Task<bool> TryRecoverOrAcquireAsync(CancellationToken cancellationToken)
+    {
+        bool renewed;
+        try
+        {
+            renewed = await leases.RenewAsync(_claim, leaseDuration, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException
+            && (storeFailure is not OperationCanceledException || !cancellationToken.IsCancellationRequested))
+        {
+            MarkLost();
+            return false;
+        }
+
+        if (renewed)
+        {
+            _mayHoldLease = false;
+            MarkAcquired();
+            return true;
+        }
+
+        _mayHoldLease = false;
+        return await TryAcquireAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task MaintainAsync(TimeSpan renewalInterval, CancellationToken cancellationToken)
@@ -109,6 +144,7 @@ public sealed class LeaseHolder(ILeaseStore leases, string leaseKey, TimeSpan le
         }
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException)
         {
+            _mayHoldLease = true;
             MarkLost();
         }
     }
@@ -117,9 +153,10 @@ public sealed class LeaseHolder(ILeaseStore leases, string leaseKey, TimeSpan le
     {
         try
         {
-            if (HasLease)
+            if (HasLease || _mayHoldLease)
             {
                 await leases.ReleaseAsync(_claim).ConfigureAwait(false);
+                _mayHoldLease = false;
             }
         }
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException)
@@ -144,6 +181,7 @@ public sealed class LeaseHolder(ILeaseStore leases, string leaseKey, TimeSpan le
 
             _disposed = true;
             _hasLease = false;
+            _mayHoldLease = false;
             _signal.Retired = true;
             if (!_signal.Cancelling)
             {

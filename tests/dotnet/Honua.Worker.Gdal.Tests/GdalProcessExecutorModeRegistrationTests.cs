@@ -132,6 +132,7 @@ public sealed class GdalProcessExecutorModeRegistrationTests
             "raster.reproject",
             "conversion.raster-reproject",
             "conversion.raster-format",
+            "import.raster-staged",
             // Raster statistics.
             "raster.statistics",
             "raster.histogram",

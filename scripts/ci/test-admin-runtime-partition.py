@@ -14,7 +14,8 @@ SPEC.loader.exec_module(MODULE)
 CONFIG = json.loads((ROOT / '.github/ci-shards.json').read_text())
 EVIDENCE = json.loads((ROOT / 'eng/ci/fixtures/shard-capacity/admin-runtime.json').read_text())
 ORIGINAL = EVIDENCE['originalShard']
-NAMES = ('Server Features Admin Runtime Operations', 'Server Features Admin Layer Publishing')
+NAMES = ('Server Features Admin Runtime Operations', 'Server Features Admin Layer Publishing',
+         'Server Features Admin Layer Publishing 2')
 CHILDREN = [next(s for s in CONFIG['shards'] if s['name'] == n) for n in NAMES]
 PROJECT = 'tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj'
 METHODS = MODULE.selection_pool(MODULE.enumerate_test_classes(), PROJECT)
