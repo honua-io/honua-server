@@ -414,23 +414,39 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
     private static GeoServerImportService CreateService(
         HttpMessageHandler handler,
         ILayerPublishingService? layerPublishingService = null,
-        IMigrationCatalogWriter? catalogWriter = null,
-        ILogger<GeoServerImportService>? logger = null)
+        IMigrationCatalogWriter? catalogWriter = null)
+        => CreateService(handler, new ApplyServiceParts(layerPublishingService, catalogWriter, NullLogger<GeoServerImportService>.Instance));
+
+    private static GeoServerImportService CreateService(HttpMessageHandler handler, ApplyServiceParts parts)
     {
-        var httpClient = new HttpClient(handler);
         var restClient = new GeoServerRestClient(
-            httpClient,
+            new HttpClient(handler),
             NullLogger<GeoServerRestClient>.Instance,
             (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
-        var connectionProvider = new Mock<IDatabaseConnectionProvider>(MockBehavior.Strict);
-        var crsRegistry = new Mock<ICrsRegistry>(MockBehavior.Strict);
+        return new GeoServerImportService(
+            restClient,
+            CreateConnectionProvider(isUsed: parts.Publisher != null || parts.CatalogWriter != null),
+            CreateCrsRegistry(),
+            parts.Logger,
+            layerPublishingService: parts.Publisher,
+            catalogWriter: parts.CatalogWriter);
+    }
 
-        if (layerPublishingService != null || catalogWriter != null)
+    private static IDatabaseConnectionProvider CreateConnectionProvider(bool isUsed)
+    {
+        var connectionProvider = new Mock<IDatabaseConnectionProvider>(MockBehavior.Strict);
+        if (isUsed)
         {
             connectionProvider.Setup(provider => provider.GetConnectionString())
                 .Returns("Host=localhost;Database=honua");
         }
 
+        return connectionProvider.Object;
+    }
+
+    private static ICrsRegistry CreateCrsRegistry()
+    {
+        var crsRegistry = new Mock<ICrsRegistry>(MockBehavior.Strict);
         crsRegistry.Setup(registry => registry.ResolveBySridAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .Returns((int srid, CancellationToken _) => new ValueTask<CrsDefinition?>(
                 srid switch
@@ -439,15 +455,13 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
                     4326 => new CrsDefinition("http://www.opengis.net/def/crs/EPSG/0/4326", 4326, AxisOrder.EastNorth, true),
                     _ => null
                 }));
-
-        return new GeoServerImportService(
-            restClient,
-            connectionProvider.Object,
-            crsRegistry.Object,
-            logger ?? NullLogger<GeoServerImportService>.Instance,
-            layerPublishingService: layerPublishingService,
-            catalogWriter: catalogWriter);
+        return crsRegistry.Object;
     }
+
+    private sealed record ApplyServiceParts(
+        ILayerPublishingService? Publisher,
+        IMigrationCatalogWriter? CatalogWriter,
+        ILogger<GeoServerImportService> Logger);
 
     private sealed record FixtureScenario(string ServiceUrl, IReadOnlyDictionary<string, string> Responses);
 

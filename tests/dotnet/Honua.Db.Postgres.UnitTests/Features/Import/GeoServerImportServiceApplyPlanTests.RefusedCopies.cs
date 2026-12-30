@@ -46,7 +46,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         var publisher = CreateFailingPublisher(cause);
         var catalogWriter = new RecordingMigrationCatalogWriter { FeatureCopyStatus = MigrationFeatureCopyStatus.Copied };
 
-        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, catalogWriter, logger)
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), new ApplyServiceParts(publisher, catalogWriter, logger))
             .ImportConfigurationAsync(OpsApplyRequest(fixture));
 
         LayerOutcomes(result).Should().Equal(("layer:ops:roads", "failed", null));
@@ -62,7 +62,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         var logger = CreateEnabledImportLogger();
         var catalogWriter = new RecordingMigrationCatalogWriter { FeatureCopyStatus = MigrationFeatureCopyStatus.Copied };
 
-        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), CreateFailingPublisher(cause), catalogWriter, logger)
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), new ApplyServiceParts(CreateFailingPublisher(cause), catalogWriter, logger))
             .ImportConfigurationAsync(OpsApplyRequest(fixture));
 
         LayerOutcomes(result).Should().Equal(("layer:ops:roads", "manual-review", null));
@@ -99,7 +99,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         var publisher = CreateFailingPublisher(cause);
         var catalogWriter = new RecordingMigrationCatalogWriter { FeatureCopyStatus = MigrationFeatureCopyStatus.AlreadyApplied };
 
-        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, catalogWriter, logger)
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), new ApplyServiceParts(publisher, catalogWriter, logger))
             .ImportConfigurationAsync(OpsApplyRequest(fixture));
 
         LayerOutcomes(result).Should().Equal(("layer:ops:roads", "failed", null));
@@ -116,7 +116,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         var publisher = CreateConflictLinkFailurePublisher(linkFailure);
         var catalogWriter = new RecordingMigrationCatalogWriter { FeatureCopyStatus = MigrationFeatureCopyStatus.SourceMissing };
 
-        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, catalogWriter, logger)
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), new ApplyServiceParts(publisher, catalogWriter, logger))
             .ImportConfigurationAsync(OpsApplyRequest(fixture));
 
         LayerOutcomes(result).Should().Equal(("layer:ops:roads", "failed", null));

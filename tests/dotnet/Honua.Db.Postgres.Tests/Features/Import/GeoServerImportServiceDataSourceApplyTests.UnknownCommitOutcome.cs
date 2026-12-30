@@ -38,12 +38,7 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
             }
             finally
             {
-                await fixture.ApplyGlobalSeedSqlAsync($"""
-                    DELETE FROM honua.layers WHERE table_schema = 'honua_data' AND table_name = '{publishedTable}';
-                    DELETE FROM honua.migration_feature_copies WHERE source_schema = '{schemaName}';
-                    DELETE FROM honua.migration_data_sources WHERE source_id = 'datastore:ops:pg';
-                    DROP TABLE IF EXISTS honua_data."{(publishedTable.Length == 0 ? "never_published" : publishedTable)}";
-                    """);
+                await DeletePublishedImportAsync(schemaName, publishedTable);
                 await fixture.DropSchemaAsync(schemaName);
             }
 
@@ -58,6 +53,14 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
                 throw new FeatureEditCommitOutcomeUnknownException(new IOException("The connection closed before the commit reply."));
             }
         }
+
+        private Task DeletePublishedImportAsync(string sourceSchema, string publishedTable)
+            => fixture.ApplyGlobalSeedSqlAsync($"""
+                DELETE FROM honua.layers WHERE table_schema = 'honua_data' AND table_name = '{publishedTable}';
+                DELETE FROM honua.migration_feature_copies WHERE source_schema = '{sourceSchema}';
+                DELETE FROM honua.migration_data_sources WHERE source_id = 'datastore:ops:pg';
+                DROP TABLE IF EXISTS honua_data."{(publishedTable.Length == 0 ? "never_published" : publishedTable)}";
+                """);
 
         private async Task<long> CountPublishedRowsAsync(string table)
         {
