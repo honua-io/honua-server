@@ -52,17 +52,17 @@ internal static class ParquetFooter
     }
 
     public static IReadOnlyList<ThriftCompactStruct> RowGroups(ThriftCompactStruct metadata)
-        => [.. metadata.ListField(FileRowGroups).Cast<ThriftCompactStruct>()];
+        => metadata.StructListField(FileRowGroups);
 
-    public static IReadOnlyList<object> Columns(ThriftCompactStruct rowGroup) => rowGroup.ListField(RowGroupColumns);
+    public static IReadOnlyList<ThriftCompactStruct> Columns(ThriftCompactStruct rowGroup) => rowGroup.StructListField(RowGroupColumns);
 
     public static ThriftCompactStruct ColumnMetadata(ThriftCompactStruct rowGroup, string columnName)
     {
-        foreach (ThriftCompactStruct chunk in Columns(rowGroup))
+        foreach (var chunk in Columns(rowGroup))
         {
             var metadata = chunk.StructField(ColumnChunkMetadata);
             var path = metadata.ListField(ColumnPathInSchema);
-            if (path.Count == 1 && Encoding.UTF8.GetString((byte[])path[0]) == columnName)
+            if (path.Count == 1 && path[0] is byte[] name && Encoding.UTF8.GetString(name) == columnName)
             {
                 return metadata;
             }
