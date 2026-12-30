@@ -209,9 +209,12 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
             Options.Create(new CacheOptions()));
 
         var handler = new FeatureServerQueryHandler(deps, NullLogger<FeatureServerQueryHandler>.Instance);
+        var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
+        graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(snapshot);
         var services = new ServiceCollection()
             .AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator())
             .AddSingleton(Options.Create(new RbacOptions()))
+            .AddSingleton(graphProvider)
             .BuildServiceProvider();
         var context = new DefaultHttpContext { RequestServices = services, Response = { Body = new MemoryStream() } };
         return (handler, context);
@@ -229,6 +232,7 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
         var graph = new TestMetadataV2GraphBuilder()
             .AddService("svc-1", ServiceId, protocols: ["FeatureServer"], accessPolicy: allowAnonymous)
             .AddResource("res-1", "census", fields: fields, accessPolicy: allowAnonymous)
+            .AddStorageBinding("bind-1", "res-1", "census", storageLayerId: 1)
             .AddPublication("pub-1", "svc-1", "res-1", layerIndex: LayerId)
             .Build();
         return new MetadataV2GraphSnapshot(graph, "\"etag\"", DateTimeOffset.UtcNow);
