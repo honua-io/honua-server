@@ -12,6 +12,8 @@ namespace Honua.Architecture.Tests.FeatureCatalog;
 [Trait("Category", "Architecture")]
 public sealed class FeatureCatalogDriftTests
 {
+    private static readonly Lazy<FeatureCatalog> FreshCatalog = new(FeatureCatalogGenerator.Generate);
+
     [ArchitectureTest]
     public void EveryEndpointRegistryRoute_HasACatalogEntry()
     {
@@ -229,6 +231,50 @@ public sealed class FeatureCatalogDriftTests
     }
 
     [ArchitectureTest]
+    public void GeneratedCatalog_SessionStreamingAndDownloadRoutes_CarryTheirOwningCapability()
+    {
+        AssertGeneratedCapabilities(new()
+        {
+            ["GET /api/v1/auth/session"] = "identity.oidc",
+            ["GET /api/v1/admin/streaming/features/sessions"] = "streaming.feature-subscriptions",
+            ["DELETE /api/v1/admin/streaming/features/sessions/{sessionId}"] = "streaming.feature-subscriptions",
+            ["POST /api/v1/admin/streaming/conformance/reset"] = "streaming.feature-subscriptions",
+            ["GET /api/v1/attachments/downloads/{token}"] = "serve.geoservices-featureserver",
+        });
+
+        FreshCatalog.Value.Entries
+            .Single(entry => entry.Route == "/api/v1/admin/streaming/conformance/reset")
+            .Maturity.Should().Be(FeatureCatalogGenerator.MaturityExperimental);
+    }
+
+    [ArchitectureTest]
+    public void GeneratedCatalog_OgcFeaturesAnalyticsRoutes_CarryTheirEnforcedEntitlement()
+    {
+        const string collection = "POST /ogc/features/collections/{collectionId}";
+        AssertGeneratedCapabilities(new()
+        {
+            [collection + "/buffer-aggregate"] = "analytics.buffer-aggregate",
+            [collection + "/clusters"] = "analytics.clustering",
+            [collection + "/density"] = "analytics.density",
+            [collection + "/spatial-join"] = "analytics.spatial-join",
+        });
+    }
+
+    [ArchitectureTest]
+    public void GeneratedCatalog_AliasOfAnotherStandard_KeepsTheCapabilityThatHostsIt()
+    {
+        const string service = "GET /rest/services/{serviceId}";
+        AssertGeneratedCapabilities(new()
+        {
+            [service + "/MapServer/WMS"] = "serve.geoservices-mapserver",
+            [service + "/MapServer/WMTS"] = "serve.geoservices-mapserver",
+            [service + "/MapServer/WMTS/{**restPath}"] = "serve.geoservices-mapserver",
+            [service + "/ImageServer/WCS"] = "serve.geoservices-imageserver",
+            ["GET /tiles/{layerId}/h3/{z}/{x}/{y}.mvt"] = "analytics.h3",
+        });
+    }
+
+    [ArchitectureTest]
     public void EveryEntrySecurityTests_AreSubsetOfProvingTests_AndExcludePermissiveNameMatches()
     {
         var entries = LoadCommittedCatalog().Entries;
@@ -260,6 +306,12 @@ public sealed class FeatureCatalogDriftTests
             + "a difference means the catalog was hand-edited or an endpoint/test changed "
             + "without regenerating. Run scripts/ci/generate-feature-catalog.sh and commit the result.");
     }
+
+    private static void AssertGeneratedCapabilities(Dictionary<string, string> expected)
+        => FreshCatalog.Value.Entries
+            .Where(entry => expected.ContainsKey(EndpointKey.Format(entry.Method, entry.Route)))
+            .ToDictionary(entry => EndpointKey.Format(entry.Method, entry.Route), entry => entry.Capability)
+            .Should().BeEquivalentTo(expected);
 
     private static FeatureCatalog LoadCommittedCatalog()
     {

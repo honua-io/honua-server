@@ -10,7 +10,7 @@ internal sealed class ProofLedgerProjection
 {
     private readonly IReadOnlyList<ProofLedgerSurface> _surfaces;
 
-    private ProofLedgerProjection(IReadOnlyList<ProofLedgerSurface> surfaces) => _surfaces = surfaces;
+    internal ProofLedgerProjection(IReadOnlyList<ProofLedgerSurface> surfaces) => _surfaces = surfaces;
 
     public static ProofLedgerProjection Load()
     {
