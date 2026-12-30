@@ -284,10 +284,22 @@
                 "tif",
                 "image/tiff",
                 "png",
-                "image/png"
+                "image/png",
+                "covjson",
+                "coveragejson",
+                "json",
+                "application/prs.coverage+json"
               ]
             },
-            "description": "Coverage encoding. Defaults to GeoTIFF when no explicit format or Accept header is supplied."
+            "description": "Coverage encoding. Single-raster collections default to GeoTIFF (or PNG when negotiated); Zarr-backed collections default to CoverageJSON (application/prs.coverage+json) and also accept GeoTIFF."
+          },
+          {
+            "name": "datetime",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Temporal instant or interval in RFC 3339 format (for example 2026-01-01T00:00:00Z or start/end) for Zarr-backed coverages that declare a time axis."
           },
           {
             "name": "subset",
@@ -295,7 +307,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Named spatial trims, e.g. Lon(-123:-121),Lat(37:39), in either order. Lon/Lat use CRS84; x/y use storage CRS. Repeated subset parameters are supported. Cannot be combined with bbox. Single-raster coverages support finite trim intervals; Zarr retains its dimension-index subset contract."
+            "description": "Named spatial trims, e.g. Lon(-123:-121),Lat(37:39), in either order. Lon/Lat use CRS84; x/y use storage CRS. Repeated subset parameters are supported. Cannot be combined with bbox. Single-raster coverages support finite trim intervals and single-value slices; Zarr-backed coverages support coordinate-based spatial and CF coordinate-axis subsets as well as grid-index subsets on axes without coordinates."
           },
           {
             "name": "scaleSize",
@@ -340,6 +352,11 @@
                 "schema": {
                   "type": "string",
                   "format": "binary"
+                }
+              },
+              "application/prs.coverage+json": {
+                "schema": {
+                  "type": "object"
                 }
               }
             }
@@ -546,11 +563,23 @@
           "domain": {
             "type": "object"
           },
+          "domainset": {
+            "type": "object",
+            "description": "OGC Coverages domainset grid description with generalGrid axes and resolution."
+          },
+          "rangetype": {
+            "type": "object",
+            "description": "OGC Coverages rangetype field metadata."
+          },
           "defaultFields": {
             "type": "array",
             "items": {
               "type": "string"
             }
+          },
+          "geozarr": {
+            "type": "object",
+            "description": "GeoZarr projection, spatial dimensions, and multiresolution metadata for Zarr-backed coverage collections."
           }
         }
       },

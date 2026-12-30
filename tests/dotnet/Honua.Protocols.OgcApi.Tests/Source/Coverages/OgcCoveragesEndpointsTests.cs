@@ -754,6 +754,52 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
             });
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /ogc/coverages/openapi.json")]
+    public async Task Coverages_OpenApiSpec_AdvertisesZarrCoverageJsonDatetimeAndCollectionMetadata()
+    {
+        using var response = await _fixture.Client.GetAsync("/ogc/coverages/openapi.json");
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+
+        using var document = JsonDocument.Parse(body);
+        var coverageGet = document.RootElement
+            .GetProperty("paths")
+            .GetProperty("/collections/{collectionId}/coverage")
+            .GetProperty("get");
+        var parameters = coverageGet.GetProperty("parameters").EnumerateArray().ToArray();
+
+        parameters.Should().Contain(param =>
+            param.TryGetProperty("name", out var name) && name.GetString() == "datetime");
+
+        var formatParam = parameters.Single(param =>
+            param.TryGetProperty("name", out var name) && name.GetString() == "f");
+        var formatValues = formatParam.GetProperty("schema").GetProperty("enum").EnumerateArray()
+            .Select(item => item.GetString())
+            .ToArray();
+        formatValues.Should().Contain(["covjson", "coveragejson", "json", "application/prs.coverage+json"]);
+
+        var subsetDescription = parameters
+            .Single(param => param.TryGetProperty("name", out var name) && name.GetString() == "subset")
+            .GetProperty("description")
+            .GetString();
+        subsetDescription.Should().NotContain("dimension-index subset contract");
+        subsetDescription.Should().Contain("coordinate");
+
+        var okContent = coverageGet.GetProperty("responses").GetProperty("200").GetProperty("content");
+        okContent.TryGetProperty("application/prs.coverage+json", out _).Should().BeTrue();
+
+        var collectionProperties = document.RootElement
+            .GetProperty("components")
+            .GetProperty("schemas")
+            .GetProperty("CoverageCollection")
+            .GetProperty("properties");
+        collectionProperties.TryGetProperty("domainset", out _).Should().BeTrue();
+        collectionProperties.TryGetProperty("rangetype", out _).Should().BeTrue();
+        collectionProperties.TryGetProperty("geozarr", out _).Should().BeTrue();
+    }
+
     private static RasterInfo CreateRasterInfo()
         => new()
         {

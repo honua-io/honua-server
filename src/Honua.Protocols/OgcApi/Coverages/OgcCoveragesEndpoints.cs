@@ -7,6 +7,7 @@ using Honua.Infrastructure.Models;
 using Honua.Infrastructure.SharedCaching;
 using Honua.Protocols.Ogc.Api.Coverages.Handlers;
 using Honua.Protocols.Ogc.Api.Coverages.Models;
+using Honua.Protocols.Ogc.Api.Coverages.Services;
 using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Ogc.Api.Coverages;
@@ -142,9 +143,10 @@ public static class OgcCoveragesEndpoints
             .WithDisplayName("Coverages API Collection Coverage")
             .WithName("GetCoverageCollectionCoverage")
             .WithSummary("Get coverage data for an OGC API - Coverages collection")
-            .WithDescription("Returns the selected coverage as GeoTIFF by default or PNG when negotiated.")
+            .WithDescription("Returns the selected coverage as GeoTIFF or PNG for single-raster collections, or CoverageJSON by default (and GeoTIFF when negotiated) for Zarr-backed collections.")
             .Produces(StatusCodes.Status200OK, contentType: GeoTiffContentType)
             .Produces(StatusCodes.Status200OK, contentType: MediaTypes.Png)
+            .Produces(StatusCodes.Status200OK, contentType: ZarrCoverageService.CoverageJsonContentType)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status406NotAcceptable)
