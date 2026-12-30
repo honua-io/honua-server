@@ -150,7 +150,7 @@ internal static class GeometryValueParser
                 ? geometry
                 : null;
         }
-        catch (Exception ex) when (ex is NetTopologySuite.IO.ParseException or ArgumentException or FormatException or OverflowException or AssertionFailedException or IndexOutOfRangeException)
+        catch (Exception ex) when (ex is NetTopologySuite.IO.ParseException or ArgumentException or FormatException or OverflowException or AssertionFailedException)
         {
             return null;
         }

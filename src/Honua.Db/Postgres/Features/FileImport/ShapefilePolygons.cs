@@ -39,13 +39,27 @@ internal static class ShapefilePolygons
             && AntimeridianCutter.CrossesAntimeridian(feature.Geometry);
         try
         {
-            return crosses ? RebuildUnwrapped(feature, sourceRings()) : Rebuild(feature, sourceRings());
+            var rings = sourceRings();
+            if (!HasOnlyFiniteCoordinates(feature.Geometry, rings))
+            {
+                return new RejectedSourceRow(
+                    feature.Attributes,
+                    ImportRowCategories.InvalidGeometry,
+                    "the shape has a coordinate that is NaN or infinite");
+            }
+
+            return crosses ? RebuildUnwrapped(feature, rings) : Rebuild(feature, rings);
         }
         catch (RingNestingLimitException ex)
         {
             return new RejectedSourceRow(feature.Attributes, ImportRowCategories.GeometryTooLarge, ex.Message);
         }
     }
+
+    // A ring cannot be left out: without its hole or its shell the shape would cover other ground.
+    // The rings carry no M, so the library's reading is checked too.
+    private static bool HasOnlyFiniteCoordinates(NtsGeometry read, IReadOnlyList<Coordinate[]> rings)
+        => FiniteCoordinateValidator.HasOnlyFiniteCoordinates(read) && rings.All(HasOnlyFiniteCoordinates);
 
     private enum RingWinding
     {
@@ -86,16 +100,6 @@ internal static class ShapefilePolygons
 
     private static IFeature Rebuild(IFeature feature, IReadOnlyList<Coordinate[]> rings)
     {
-        // A ring cannot be left out: without its hole or its shell the shape would cover other ground.
-        // The rings carry no M, so the library's reading is checked too.
-        if (!FiniteCoordinateValidator.HasOnlyFiniteCoordinates(feature.Geometry) || !rings.All(HasOnlyFiniteCoordinates))
-        {
-            return new RejectedSourceRow(
-                feature.Attributes,
-                ImportRowCategories.InvalidGeometry,
-                "the shape has a coordinate that is NaN or infinite");
-        }
-
         var read = feature.Geometry;
         var (assembled, asWritten) = rings.Count > 0 ? Assemble(rings, read, RingWinding.Standard) : (read, false);
         if (assembled.IsEmpty)
