@@ -96,9 +96,7 @@ public sealed class ODataAtomicBatchCumulativePatchTests
         """;
 
         var responses = await ExecuteAtomicBatchResponsesAsync((reader, writer, graphProvider), batchJson);
-        responses.Should().HaveCount(2);
-        responses.Should().OnlyContain(response =>
-            response.GetProperty("status").GetInt32() == 200 || response.GetProperty("status").GetInt32() == 204);
+        AssertBothSucceeded(responses);
         writer.CapturedBatch.Should().NotBeNull();
         writer.CapturedBatch!.Value.Updates[1].Attributes.Should().BeEquivalentTo(
             new Dictionary<string, object?> { ["status"] = "closed", ["note"] = "c" });
@@ -135,15 +133,20 @@ public sealed class ODataAtomicBatchCumulativePatchTests
         """;
 
         var responses = await ExecuteAtomicBatchResponsesAsync((reader, writer, graphProvider), batchJson);
-        responses.Should().HaveCount(2);
-        responses.Should().OnlyContain(response =>
-            response.GetProperty("status").GetInt32() == 200 || response.GetProperty("status").GetInt32() == 204);
+        AssertBothSucceeded(responses);
         writer.CapturedBatch.Should().NotBeNull();
         var updates = writer.CapturedBatch!.Value.Updates;
         updates[1].Attributes.Should().BeEquivalentTo(
             new Dictionary<string, object?> { ["status"] = "closed", ["note"] = "a" });
         updates[1].PreserveOmittedMaskedAttributes.Should().BeFalse();
         updates[1].PreservedAttributeNames.Should().Equal("objectid");
+    }
+
+    private static void AssertBothSucceeded(JsonElement[] responses)
+    {
+        responses.Should().HaveCount(2);
+        responses.Should().OnlyContain(response =>
+            response.GetProperty("status").GetInt32() == 200 || response.GetProperty("status").GetInt32() == 204);
     }
 
     private static Feature CreateTicketFeature(string status, string note)
