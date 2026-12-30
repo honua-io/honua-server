@@ -209,7 +209,8 @@ public sealed class WfsLegacyEndpointsTests
         cityQuery.OrderBy!.Value.Should().ContainSingle(clause => clause.Field == "population" && !clause.Ascending);
         cityQuery.OutputSrid.Should().Be(3857);
         (parkQuery.SqlFilter?.Sql).Should().Be("title = 'Diamond Head'");
-        parkQuery.OrderBy.Should().BeNull();
+        parkQuery.OrderBy!.Value.Should().ContainSingle("a query without SortBy keeps the default key order")
+            .Which.Field.Should().Be("objectid");
         parkQuery.OutputSrid.Should().Be(4326);
     }
 
