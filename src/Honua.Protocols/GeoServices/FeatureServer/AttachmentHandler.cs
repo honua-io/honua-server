@@ -103,13 +103,13 @@ internal static partial class AttachmentHandler
         {
             throw;
         }
-        // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
-        // 500 rather than letting an unmapped provider/store exception crash the request.
+        // Intentional catch-all request-handling boundary: maps retryable outages to 503 and
+        // returns a GeoServices-format 500 for unexpected provider/store failures.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             var featureId = featureIds.Count > 0 ? featureIds[0] : 0;
             LogQueryAttachmentsError(logger, layerId, featureId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to query attachments");
+            return CreateStorageFailure(context, ex, "Failed to query attachments");
         }
     }
 
@@ -141,12 +141,12 @@ internal static partial class AttachmentHandler
         {
             throw;
         }
-        // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
-        // 500 rather than letting an unmapped provider/store exception crash the request.
+        // Intentional catch-all request-handling boundary: maps retryable outages to 503 and
+        // returns a GeoServices-format 500 for unexpected provider/store failures.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LogQueryAttachmentsError(logger, layerId, featureId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to query attachments");
+            return CreateStorageFailure(context, ex, "Failed to query attachments");
         }
     }
 
@@ -256,13 +256,13 @@ internal static partial class AttachmentHandler
         {
             throw;
         }
-        // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
-        // 500 rather than letting an unmapped provider/store exception crash the request.
+        // Intentional catch-all request-handling boundary: maps retryable outages to 503 and
+        // returns a GeoServices-format 500 for unexpected provider/store failures.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             var safeFileName = FileUploadSecurity.SanitizeFileName(file.FileName);
             LogAddAttachmentError(logger, layerId, featureId, safeFileName, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to add attachment");
+            return CreateStorageFailure(context, ex, "Failed to add attachment");
         }
     }
 
@@ -378,12 +378,12 @@ internal static partial class AttachmentHandler
         {
             throw;
         }
-        // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
-        // 500 rather than letting an unmapped provider/store exception crash the request.
+        // Intentional catch-all request-handling boundary: maps retryable outages to 503 and
+        // returns a GeoServices-format 500 for unexpected provider/store failures.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LogUpdateAttachmentError(logger, layerId, featureId, attachmentId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to update attachment");
+            return CreateStorageFailure(context, ex, "Failed to update attachment");
         }
     }
 
@@ -468,12 +468,12 @@ internal static partial class AttachmentHandler
         {
             throw;
         }
-        // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
-        // 500 rather than letting an unmapped provider/store exception crash the request.
+        // Intentional catch-all request-handling boundary: maps retryable outages to 503 and
+        // returns a GeoServices-format 500 for unexpected provider/store failures.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LogDeleteAttachmentsError(logger, layerId, featureId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to delete attachments");
+            return CreateStorageFailure(context, ex, "Failed to delete attachments");
         }
     }
 
@@ -525,14 +525,19 @@ internal static partial class AttachmentHandler
         {
             throw;
         }
-        // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
-        // 500 rather than letting an unmapped provider/store exception crash the request.
+        // Intentional catch-all request-handling boundary: maps retryable outages to 503 and
+        // returns a GeoServices-format 500 for unexpected provider/store failures.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LogDownloadAttachmentError(logger, layerId, featureId, attachmentId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to download attachment");
+            return CreateStorageFailure(context, ex, "Failed to download attachment");
         }
     }
+
+    private static IResult CreateStorageFailure(HttpContext context, Exception exception, string fallbackDetail)
+        => ExceptionMapper.IsRetryableServiceUnavailable(exception)
+            ? StandardErrorHelpers.CreateFromException(context, exception)
+            : StandardErrorHelpers.CreateInternalServerError(context, fallbackDetail);
 
     private static bool IsKeywordsTooLong(string? keywords) => keywords?.Length > MaxKeywordsLength;
 

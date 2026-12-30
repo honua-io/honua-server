@@ -46,7 +46,9 @@ internal sealed class AwsS3RangeReader : BoundedCloudRangeReader
 
         try
         {
-            return await _client.GetObjectAsync(request, cancellationToken).ConfigureAwait(false);
+            return await AwsS3TransientErrors.ExecuteAsync(
+                () => _client.GetObjectAsync(request, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
         }
         catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed)
         {
@@ -62,7 +64,9 @@ internal sealed class AwsS3RangeReader : BoundedCloudRangeReader
     {
         try
         {
-            var metadata = await _client.GetObjectMetadataAsync(bucket, key, cancellationToken).ConfigureAwait(false);
+            var metadata = await AwsS3TransientErrors.ExecuteAsync(
+                () => _client.GetObjectMetadataAsync(bucket, key, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
             return metadata.ContentLength;
         }
         catch (AmazonS3Exception ex) when (IsNotFound(ex))
@@ -79,7 +83,9 @@ internal sealed class AwsS3RangeReader : BoundedCloudRangeReader
         GetObjectMetadataResponse metadata;
         try
         {
-            metadata = await _client.GetObjectMetadataAsync(bucket, key, cancellationToken).ConfigureAwait(false);
+            metadata = await AwsS3TransientErrors.ExecuteAsync(
+                () => _client.GetObjectMetadataAsync(bucket, key, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
         }
         catch (AmazonS3Exception ex) when (IsNotFound(ex))
         {

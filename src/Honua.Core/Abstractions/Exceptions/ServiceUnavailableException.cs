@@ -26,4 +26,10 @@ public sealed class ServiceUnavailableException : InvalidOperationException
         : base(message, innerException)
     {
     }
+
+    public ServiceUnavailableException(string message, int retryAfterSeconds, Exception innerException)
+        : base(message, innerException)
+    {
+        RetryAfterSeconds = retryAfterSeconds;
+    }
 }
