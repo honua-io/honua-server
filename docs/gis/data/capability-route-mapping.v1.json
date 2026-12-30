@@ -498,13 +498,6 @@
     },
     {
       "family": "MVT + TileJSON + PMTiles",
-      "routeContains": [
-        "/h3/"
-      ],
-      "capability": "analytics.h3"
-    },
-    {
-      "family": "MVT + TileJSON + PMTiles",
       "capability": "serve.vector-tiles"
     },
     {
