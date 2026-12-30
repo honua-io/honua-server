@@ -63,7 +63,7 @@ def bind_registration(before: list, after: list, coverage: dict, job: dict) -> d
         raise ValueError("Derived registration does not identify its source coverage")
     source = safe_key(coverage["objectKey"])
     root = safe_key(registration["rootPath"])
-    if root != source.rsplit(".", 1)[0] + ".zarr":
+    if root != f"{source}.honua-reg-{coverage['id']}.zarr":
         raise ValueError("Derived root is not the production conversion's source-bound prefix")
     if registration.get("id") is None:
         raise ValueError("Derived registration has no server identity")

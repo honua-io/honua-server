@@ -78,12 +78,6 @@ def main():
         command("docker", "cp", str(source), container + ":/tmp/cng-derived-input.nc")
         command(*COMPOSE, "exec", "-T", "localstack", "awslocal", "s3api", "put-object", "--bucket", BUCKET,
                 "--key", source_key, "--body", "/tmp/cng-derived-input.nc")
-        # Public read applies only to this ephemeral output prefix. No real AWS
-        # credentials/infrastructure or product authorization claim is involved.
-        policy = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": "*",
-                  "Action": "s3:GetObject", "Resource": f"arn:aws:s3:::{BUCKET}/{prefix}/canonical.zarr/*"}]}
-        command(*COMPOSE, "exec", "-T", "localstack", "awslocal", "s3api", "put-bucket-policy",
-                "--bucket", BUCKET, "--policy", json.dumps(policy))
         receipt["before"] = api("/api/v1/admin/zarr-stores?layerId=1000")
         if receipt["before"]:
             raise ValueError("Fixture layer already has a Zarr registration")
@@ -91,6 +85,13 @@ def main():
                                    {"layerId": 1000, "name": "CNG derived " + nonce, "format": "NetCdf4",
                                     "provider": "AwsS3", "bucket": BUCKET, "objectKey": source_key,
                                     "variables": ["temperature"]}, 201)
+        # Public read applies only to this ephemeral output prefix. No real AWS
+        # credentials/infrastructure or product authorization claim is involved.
+        derived_root = f"{source_key}.honua-reg-{receipt['coverage']['id']}.zarr"
+        policy = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": "*",
+                  "Action": "s3:GetObject", "Resource": f"arn:aws:s3:::{BUCKET}/{derived_root}/*"}]}
+        command(*COMPOSE, "exec", "-T", "localstack", "awslocal", "s3api", "put-bucket-policy",
+                "--bucket", BUCKET, "--policy", json.dumps(policy))
         submitted = api(f"/api/v1/admin/multidim-coverages/{receipt['coverage']['id']}/refresh", "POST", expected=202)
         job_id = submitted["jobId"]
         if submitted["statusUrl"] != f"/api/v1/admin/multidim-coverages/jobs/{job_id}" or not job_id or "/" in job_id:

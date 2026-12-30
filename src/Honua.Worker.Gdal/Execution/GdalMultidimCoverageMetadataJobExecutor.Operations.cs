@@ -52,6 +52,8 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
 
         public required string ObjectKey { get; init; }
 
+        public string? RegistrationId { get; init; }
+
         public string? LocalStorageRoot { get; init; }
 
         public required string VsiPath { get; init; }
@@ -282,28 +284,76 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
             return (null, string.Empty, new ZarrConversionError(code, MultidimensionalCoverageProblemCodes.DescribeSafeDetail(code)));
         }
 
-        string? zarrRootPath = DeriveZarrRootPath(stage.ObjectKey);
+        var normalizedObjectKey = stage.ObjectKey.TrimStart('/').TrimEnd('/');
+        var zarrRootPath = DeriveZarrRootPath(normalizedObjectKey, stage.RegistrationId);
         var vsiOut = GdalVsiPath.Build(stage.Provider, stage.Bucket, zarrRootPath, stage.LocalStorageRoot);
         if (PathsOverlapOrMatch(stage.VsiPath, vsiOut))
         {
             Log.ZarrConvertFailed(logger, stage.OperationId, "refused Zarr conversion targeting the source path");
-            var code = MultidimensionalCoverageProblemCodes.DerivedZarrFailed;
-            return (null, stage.VsiPath.TrimEnd('/'), new ZarrConversionError(code, MultidimensionalCoverageProblemCodes.DescribeSafeDetail(code)));
+            return ZarrFailure(stage.VsiPath.TrimEnd('/'), MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
         }
 
         using var derivedStoreScope = GdalRemoteInputScope.Trust(vsiOut);
+        var ownershipRequest = CreateOwnershipRequest(stage, vsiOut, normalizedObjectKey);
+        return await ConvertVerifiedDestinationAsync(stage, ownershipRequest, zarrRootPath, toolCancellation).ConfigureAwait(false);
+    }
+
+    private async Task<(string? ZarrRootPath, string VsiOut, ZarrConversionError? ZarrError)> ConvertVerifiedDestinationAsync(
+        ConvertStageRequest stage,
+        GdalDerivedZarrOwnership.OwnershipRequest ownershipRequest,
+        string zarrRootPath,
+        CancellationToken toolCancellation)
+    {
+        var vsiOut = ownershipRequest.DestinationPath;
+        var (ownershipStatus, ownershipReason) = await GdalDerivedZarrOwnership
+            .CheckAsync(ownershipRequest, toolCancellation).ConfigureAwait(false);
+        if (ownershipStatus is not (DerivedZarrOwnershipStatus.Absent or DerivedZarrOwnershipStatus.Owned))
+        {
+            Log.ZarrConvertFailed(logger, stage.OperationId, ownershipReason ?? "refused Zarr conversion over unowned destination");
+            return ZarrFailure(vsiOut, ownershipStatus == DerivedZarrOwnershipStatus.TimedOut
+                ? MultidimensionalCoverageProblemCodes.ScanTimeout
+                : MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
+        }
+
         var convertResult = await RunConvertAsync(CreateConvertRequest(stage, vsiOut), toolCancellation).ConfigureAwait(false);
         if (convertResult is not { Succeeded: true })
         {
             LogZarrConvertFailure(stage, convertResult);
-            var code = convertResult is null
+            return ZarrFailure(vsiOut, convertResult is null
                 ? MultidimensionalCoverageProblemCodes.ScanTimeout
-                : MultidimensionalCoverageProblemCodes.DerivedZarrFailed;
-            return (null, vsiOut, new ZarrConversionError(code, MultidimensionalCoverageProblemCodes.DescribeSafeDetail(code)));
+                : MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
+        }
+
+        var markerOutcome = await GdalDerivedZarrOwnership
+            .WriteMarkerAsync(ownershipRequest, toolCancellation).ConfigureAwait(false);
+        if (markerOutcome.Status != DerivedZarrMarkerWriteStatus.Written)
+        {
+            Log.ZarrConvertFailed(logger, stage.OperationId, markerOutcome.Reason ?? "failed to write derived Zarr ownership marker");
+            return ZarrFailure(vsiOut, markerOutcome.Status == DerivedZarrMarkerWriteStatus.TimedOut
+                ? MultidimensionalCoverageProblemCodes.ScanTimeout
+                : MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
         }
 
         return (zarrRootPath, vsiOut, null);
     }
+
+    private static (string? ZarrRootPath, string VsiOut, ZarrConversionError? ZarrError) ZarrFailure(string vsiOut, string code)
+        => (null, vsiOut, new ZarrConversionError(code, MultidimensionalCoverageProblemCodes.DescribeSafeDetail(code)));
+
+    private GdalDerivedZarrOwnership.OwnershipRequest CreateOwnershipRequest(
+        ConvertStageRequest stage,
+        string vsiOut,
+        string normalizedObjectKey) => new()
+    {
+        Runner = runner,
+        Context = stage.Context,
+        DestinationPath = vsiOut,
+        SourceObjectKey = normalizedObjectKey,
+        RegistrationId = stage.RegistrationId,
+        Workspace = stage.Workspace,
+        IsRemote = IsRemoteVsi(vsiOut),
+        JobCancellation = stage.JobCancellation,
+    };
 
     private ConvertRequest CreateConvertRequest(ConvertStageRequest stage, string vsiOut) => new()
     {
