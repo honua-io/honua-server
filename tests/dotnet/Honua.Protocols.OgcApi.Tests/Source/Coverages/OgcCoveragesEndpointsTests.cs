@@ -9,6 +9,7 @@ using FluentAssertions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Shared.Models;
+using Honua.Db.Postgres.Features.Raster;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -263,6 +264,7 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
 
         var clip = _exportQueries.Single().ClipRegion!.Value;
         clip.Srid.Should().Be(4326);
+        clip.WholeCells.Should().BeTrue();
         var (width, height, count) = await ClipProjectedRasterInPostgisAsync(utmRaster, clip);
         if (constrainedAxis == "Lon")
         {
@@ -316,15 +318,11 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         var transform = raster.GeoTransform!;
         await using var connection = await _fixture.Postgres.DataSource.OpenConnectionAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            WITH clipped AS (
-                SELECT ST_Clip(
-                    ST_AddBand(
-                        ST_MakeEmptyRaster(@width, @height, @ulx, @uly, @sx, @sy, 0, 0, @srid),
-                        '32BF'::text, 7, -9999),
-                    ST_Envelope(ST_Transform(ST_GeomFromWKB(@clip, @clipSrid), @srid)),
-                    TRUE) AS rast
-            )
+        var trimmedRaster = RasterWholeCellTrimSql.Trim(
+            "ST_AddBand(ST_MakeEmptyRaster(@width, @height, @ulx, @uly, @sx, @sy, 0, 0, @srid), '32BF'::text, 7, -9999)",
+            "ST_Transform(ST_GeomFromWKB(@clip, @clipSrid), @srid)");
+        command.CommandText = $"""
+            WITH clipped AS (SELECT {trimmedRaster} AS rast)
             SELECT ST_Width(rast), ST_Height(rast), ST_Count(rast) FROM clipped
             """;
         command.Parameters.AddWithValue("width", raster.Width);
