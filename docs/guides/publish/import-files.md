@@ -283,6 +283,15 @@ and listed in the import report. Unsupported or heterogeneous source systems mus
 resolved or split before importing. Existing callers that explicitly send a target retain
 that choice.
 
+An edge that spans more than 180° of longitude is read as the shorter path across the ±180°
+antimeridian. A shape that crosses it is split there, and is checked for validity after the split.
+The result carries a warning, and the import report counts these rows under `antimeridian-split`.
+To keep an edge that goes the long way round, add vertices along it. In GeoParquet with planar
+edges, such an edge is not read as the shorter path.
+
+In a Web Mercator shapefile, File Geodatabase or GeoServices JSON file, the holes of a polygon that
+crosses the antimeridian can be lost. Export such data in longitude and latitude (EPSG:4326).
+
 The Admin preview includes `coordinateSystem` with detected-source provenance, an optional
 registry name, the effective source and planned storage SRID, and whether an override is
 required. The authenticated read-only coordinate-system lookup,

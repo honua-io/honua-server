@@ -136,6 +136,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/apt-update-retry.test.py "${PYTHON_BIN}" scripts/ci/apt-update-retry.test.py
   run_fixture scripts/ci/fixtures/validate-advisory-runner.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-advisory-runner.py
   run_fixture scripts/ci/fixtures/validate-heavy-runners.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-heavy-runners.py
+  run_fixture scripts/ci/fixtures/validate-runner-budget.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-runner-budget.py
   run_fixture scripts/ci/fixtures/validate-heavy-shard-placement.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-heavy-shard-placement.py
   run_fixture scripts/ci/fixtures/validate-full-run-light-placement.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-full-run-light-placement.py
   run_fixture scripts/ci/fixtures/validate-full-run-light-workflow.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-full-run-light-workflow.py
@@ -332,6 +333,7 @@ echo "Validating PR Gate affected-shard selection..."
 if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-affected-shards.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-affected-shards.py
   run_fixture scripts/ci/fixtures/validate-pr-gate-type-ranking.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-pr-gate-type-ranking.py
+  run_fixture scripts/ci/fixtures/validate-source-test-pins.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-source-test-pins.py
 else
   echo "⚠️  Skipping PR Gate affected-shard selection (no working Python 3)."
 fi
@@ -464,7 +466,26 @@ _assert_exact_shards() {
   ' <<< "${descriptor}" >/dev/null
 }
 
+# A change that no shard claims runs these smoke shards only. Shard 6 is left out: with it the
+# defaults fill the PR Gate limit of six shards and leave no place for the owner of a changed test.
+_assert_default_shards() {
+  local name="$1"
+  local changed_files="$2"
+  local descriptor
+
+  descriptor="$(printf '%s\n' "${changed_files}" | scripts/ci/honua-server-targeted-tests.sh --stdin)"
+  echo "${name}: ${descriptor}"
+
+  jq -e '
+    .run_all == false
+    and .reason == "no_path_match"
+    and ((.shards | sort) == [range(1; 6) | "Core and Cloud Contracts \(.)"])
+  ' <<< "${descriptor}" >/dev/null
+}
+
 assert_descriptor() { run_fixture "routing:$1" _assert_descriptor "$@"; }
+
+assert_default_shards() { run_fixture "routing:$1" _assert_default_shards "$@"; }
 
 assert_excludes_shard() { run_fixture "routing:$1" _assert_excludes_shard "$@"; }
 
@@ -658,19 +679,9 @@ assert_descriptor \
   "false" \
   "GeoServices Geometry VectorTile and Versioning"
 
-assert_descriptor \
-  "ci-shards-only" \
-  ".github/ci-shards.json" \
-  "no_path_match" \
-  "false" \
-  "Core and Cloud Contracts"
+assert_default_shards "ci-shards-only" ".github/ci-shards.json"
 
-assert_descriptor \
-  "ci-script-only" \
-  "scripts/ci/honua-server-targeted-tests.sh" \
-  "no_path_match" \
-  "false" \
-  "Core and Cloud Contracts"
+assert_default_shards "ci-script-only" "scripts/ci/honua-server-targeted-tests.sh"
 
 assert_descriptor \
   "feature-server-slice" \
@@ -826,12 +837,7 @@ assert_descriptor \
 # A project add/remove that only touches Honua.sln (no other signal) must NOT
 # run all 40 shards. With Honua.sln removed from infrastructure_paths it falls
 # to the smoke shard via default_shards_when_no_match.
-assert_descriptor \
-  "sln-only-not-run-all" \
-  "Honua.sln" \
-  "no_path_match" \
-  "false" \
-  "Core and Cloud Contracts"
+assert_default_shards "sln-only-not-run-all" "Honua.sln"
 
 # A single GeoServices FeatureServer change targets the FeatureServer shards and
 # must EXCLUDE the unrelated GeoServices ImageServer shard (correctness: do not
@@ -1208,16 +1214,16 @@ assert_excludes_shard \
   "streaming-test-excludes-data-enrichment-sharing" \
   "tests/dotnet/Honua.Server.Tests/Features/Streaming/FeatureStreamSnapshotEndpointsTests.cs" \
   "Server Features Data Enrichment and Capabilities"
-# Root Admin paths retain the Operations owner and both children of the
+# Root Admin paths retain the Operations owner and every child of the
 # measured Runtime/Layer Publishing partition.
 assert_exact_shards \
   "root-admin-test-exact-owner" \
   "tests/dotnet/Honua.Server.Tests/Admin/LayerPublishingIntegrationTests.cs" \
-  '["Server Features Admin Layer Publishing","Server Features Admin Operations Endpoints","Server Features Admin Runtime Operations"]'
+  '["Server Features Admin Layer Publishing","Server Features Admin Layer Publishing 2","Server Features Admin Operations Endpoints","Server Features Admin Runtime Operations"]'
 assert_exact_shards \
   "root-admin-endpoint-test-exact-owner" \
   "tests/dotnet/Honua.Server.Tests/AdminEndpointTests.cs" \
-  '["Server Features Admin Layer Publishing","Server Features Admin Operations Endpoints","Server Features Admin Runtime Operations"]'
+  '["Server Features Admin Layer Publishing","Server Features Admin Layer Publishing 2","Server Features Admin Operations Endpoints","Server Features Admin Runtime Operations"]'
 assert_descriptor \
   "collaboration-source-retains-owner" \
   "src/Honua.Server/Features/Collaboration/FeatureLocks/FeatureLockServices.cs" \
