@@ -223,7 +223,7 @@ internal sealed class GeometryService : IGeometryService
 
         try
         {
-            var geometry = NewWktReader().Read(wkt);
+            var geometry = NewWktReader().ReadGeometry(wkt);
             ValidateInputGeometryComplexity(geometry);
             if (geometry == null)
             {

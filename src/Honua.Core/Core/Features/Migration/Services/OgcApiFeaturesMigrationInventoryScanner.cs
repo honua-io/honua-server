@@ -86,7 +86,7 @@ public static class OgcApiFeaturesMigrationInventoryScanner
                 Title = displayName,
                 Description = snapshot.Description,
                 IsDefault = true,
-                Compatibility = BuildContainerCompatibility(resources, orderedDependencies)
+                Compatibility = BuildContainerCompatibility(resources, orderedDependencies, snapshot.ScanWarnings)
             }
         };
 
@@ -115,7 +115,7 @@ public static class OgcApiFeaturesMigrationInventoryScanner
                 AccessConfirmed = true,
                 Notes = ["Authentication posture is outside this core inventory-planning slice."]
             },
-            ScanCompleteness = BuildCompleteness(resources, orderedDependencies),
+            ScanCompleteness = BuildCompleteness(resources, orderedDependencies, snapshot),
             Summary = MigrationInventoryHelpers.BuildSummary(containers, orderedResources, [], orderedDependencies),
             OverallCompatibility = overallCompatibility,
             Containers = containers,
@@ -435,13 +435,15 @@ public static class OgcApiFeaturesMigrationInventoryScanner
 
     private static MigrationInventoryCompleteness BuildCompleteness(
         MigrationInventoryResource[] resources,
-        MigrationExternalDependency[] dependencies)
+        MigrationExternalDependency[] dependencies,
+        OgcApiFeaturesMigrationSourceSnapshot snapshot)
     {
-        var warnings = resources.SelectMany(static resource => resource.Compatibility.Warnings)
+        var warnings = snapshot.ScanWarnings
+            .Concat(resources.SelectMany(static resource => resource.Compatibility.Warnings))
             .Concat(dependencies.SelectMany(static dependency => dependency.Compatibility.Warnings))
             .ToArray();
-        var missingArtifacts = resources
-            .SelectMany(static resource => BuildMissingArtifacts(resource))
+        var missingArtifacts = snapshot.MissingArtifacts
+            .Concat(resources.SelectMany(static resource => BuildMissingArtifacts(resource)))
             .ToArray();
         var status = resources.Length == 0 || resources.Any(static resource => resource.Compatibility.Level == "incompatible")
             ? "partial"
@@ -473,19 +475,33 @@ public static class OgcApiFeaturesMigrationInventoryScanner
 
     private static MigrationCompatibilityAssessment BuildContainerCompatibility(
         MigrationInventoryResource[] resources,
-        MigrationExternalDependency[] dependencies)
+        MigrationExternalDependency[] dependencies,
+        string[] scanWarnings)
     {
         if (resources.Length == 0)
         {
             return MigrationInventoryHelpers.Partial(
-                "OGC API Features landing page was captured, but no collections were discovered.",
+                scanWarnings.Length > 0
+                    ? "OGC API Features scan did not finish discovering collections."
+                    : "OGC API Features landing page was captured, but no collections were discovered.",
+                warnings: scanWarnings,
                 manualSteps: ["Confirm the collections endpoint is reachable and returns at least one collection."],
                 code: OgcApiFeaturesImportCompatibilityCodes.ManualReview);
         }
 
+        var assessments = resources.Select(static resource => resource.Compatibility)
+            .Concat(dependencies.Select(static dependency => dependency.Compatibility));
+        if (scanWarnings.Length > 0)
+        {
+            assessments = assessments.Append(MigrationInventoryHelpers.Partial(
+                "OGC API Features scan did not inspect every collection.",
+                warnings: scanWarnings,
+                manualSteps: ["Rerun the scan with a higher collection limit or timeout to inspect remaining collections."],
+                code: OgcApiFeaturesImportCompatibilityCodes.ManualReview));
+        }
+
         return MigrationInventoryHelpers.Aggregate(
-            resources.Select(static resource => resource.Compatibility)
-                .Concat(dependencies.Select(static dependency => dependency.Compatibility)),
+            assessments,
             "No OGC API Features collections were discovered.");
     }
 
