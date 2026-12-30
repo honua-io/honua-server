@@ -214,6 +214,7 @@ internal sealed partial class StreamingFileImportService
                         directBatchAttempted |= directGuard is not null;
                         var (imported, failed) = await InsertBatchAsync(connection, new ImportBatchRequest
                         {
+                            JobId = jobId,
                             SchemaName = targetSchema,
                             TableName = loadTableName,
                             Features = batch,
@@ -273,6 +274,7 @@ internal sealed partial class StreamingFileImportService
                     directBatchAttempted |= directGuard is not null;
                     var (imported, failed) = await InsertBatchAsync(connection, new ImportBatchRequest
                     {
+                        JobId = jobId,
                         SchemaName = targetSchema,
                         TableName = loadTableName,
                         Features = batch,

@@ -31,6 +31,7 @@ internal sealed partial class StreamingFileImportService
 {
     private sealed record ImportBatchRequest
     {
+        public string? JobId { get; init; }
         public required string SchemaName { get; init; }
         public required string TableName { get; init; }
         public required List<IFeature> Features { get; init; }
@@ -148,6 +149,7 @@ internal sealed partial class StreamingFileImportService
             }
             catch (Exception ex) when (_limits.ContinueOnError && IsRowLevelWriteFailure(ex))
             {
+                ImportLog.BatchInsertFallback(_logger, ex, batch.JobId ?? string.Empty, batch.TableName);
                 if (useSavepoints)
                 {
                     await TryRollbackSavepointAsync(transaction!, "import_batch_fast");

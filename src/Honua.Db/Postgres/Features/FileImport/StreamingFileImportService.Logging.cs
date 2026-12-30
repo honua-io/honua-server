@@ -167,6 +167,12 @@ internal sealed partial class StreamingFileImportService
         public static partial void TransactionRollbackFailed(ILogger logger, Exception exception);
 
         [LoggerMessage(
+            EventId = 7451,
+            Level = LogLevel.Warning,
+            Message = "Batch insert failed for {JobId} table={TableName}; falling back to row-by-row insert")]
+        public static partial void BatchInsertFallback(ILogger logger, Exception exception, string jobId, string tableName);
+
+        [LoggerMessage(
             EventId = 7452,
             Level = LogLevel.Warning,
             Message = "Best-effort rollback of import savepoint {SavepointName} failed after an earlier error")]
