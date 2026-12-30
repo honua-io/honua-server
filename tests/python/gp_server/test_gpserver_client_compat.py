@@ -65,14 +65,6 @@ class GPServerClient:
         )
 
 
-def _assert_gsr_error(response: httpx.Response, expected_code: int) -> dict[str, Any]:
-    data = response.json()
-    assert data["error"]["code"] == expected_code
-    assert data["error"]["message"]
-    assert isinstance(data["error"].get("details"), list)
-    return data
-
-
 @pytest.mark.integration
 @pytest.mark.gpserver
 def test_gpserver_python_client_metadata_workflow(
@@ -101,28 +93,16 @@ def test_gpserver_python_client_submit_and_poll_workflow(
     client = GPServerClient(http_client, test_service_id)
 
     submit = client.submit_buffer_job()
-    assert submit.status_code in (200, 503)
+    assert submit.status_code == 200, submit.text
     submit_data = submit.json()
-
-    # PA-070/PA-117 (#2418): job-store unavailability is now signalled as
-    # HTTP 200 + {"error":{"code":503}} rather than a 503 status, so branch on
-    # the body error member instead of the HTTP status.
-    if submit.status_code == 503 or "error" in submit_data:
-        error = _assert_gsr_error(submit, 503)
-        details = " ".join(error["error"].get("details") or [])
-        # Assert the stable machine-readable marker, not prose: the human wording
-        # changed once already ("durable storage" -> "job store") and red-failed
-        # trunk (matrix 2026-08-29) while behavior was correct.
-        assert "dependency-unavailable" in details
-        assert "missingDependency: system-database" in details
-        return
-
+    assert "error" not in submit_data, submit_data
     assert submit_data["jobId"]
     assert submit_data["jobStatus"] in ACCEPTED_SUBMIT_JOB_STATUSES
 
     status = client.job_status(submit_data["jobId"])
-    assert status.status_code == 200
+    assert status.status_code == 200, status.text
     status_data = status.json()
+    assert "error" not in status_data, status_data
     assert status_data["jobId"] == submit_data["jobId"]
     assert status_data["jobStatus"].startswith("esriJob")
 
@@ -136,9 +116,7 @@ def test_gpserver_python_client_missing_job_uses_gsr_error_shape(
 
     response = client.missing_job_status()
 
-    # PA-070/PA-117 (#2418): the missing-job error is now HTTP 200 +
-    # {"error":{"code":404|503}} (or a legacy 404/503 status).
-    assert_geoservices_error(response, body_codes={404, 503})
+    assert_geoservices_error(response, body_codes={404})
     data = response.json()
     assert data["error"]["message"]
     assert isinstance(data["error"].get("details"), list)

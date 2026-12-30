@@ -7,10 +7,40 @@ Tests for MVT (vector tile) endpoint.
 Endpoint: GET /tiles/{layerId}/{z}/{x}/{y}.mvt
 """
 
+from collections.abc import Mapping
+
 import pytest
 import httpx
 
 from shared.geoservices import assert_geoservices_error
+
+
+def _has_non_negative_max_age(directives: set[str]) -> bool:
+    for directive in directives:
+        if directive.startswith("max-age="):
+            return directive.removeprefix("max-age=").isdigit()
+    return False
+
+
+def _assert_valid_tile_cache_headers(headers: Mapping[str, str]) -> None:
+    cache_control = headers.get("cache-control", "")
+    assert cache_control.strip(), "Expected Cache-Control header on MVT tile response"
+    directives = {
+        part.strip().lower() for part in cache_control.split(",") if part.strip()
+    }
+    has_contradiction = "public" in directives and (
+        "private" in directives or "no-store" in directives
+    )
+    assert not has_contradiction, f"Contradictory Cache-Control: {cache_control!r}"
+    is_public_cacheable = "public" in directives and _has_non_negative_max_age(directives)
+    is_private_guarded = "private" in directives and (
+        "no-store" in directives or _has_non_negative_max_age(directives)
+    )
+    assert is_public_cacheable or is_private_guarded, (
+        f"Unexpected Cache-Control directives: {cache_control!r}"
+    )
+    etag = headers.get("etag", "")
+    assert etag.strip(), "Expected non-blank ETag header on MVT tile response"
 
 
 class TestMvtTiles:
@@ -21,29 +51,29 @@ class TestMvtTiles:
     def test_mvt_tile_returns_200(
         self, http_client: httpx.Client, test_layer_id: int
     ):
-        """MVT tile request should return 200 or 204."""
-        # Use a common tile coordinate (world overview at low zoom)
+        """Populated world overview tile must return 200 with non-empty bytes."""
         response = http_client.get(f"/tiles/{test_layer_id}/0/0/0.mvt")
-        # 200 = tile with data, 204 = empty tile
-        assert response.status_code in [200, 204]
+        assert response.status_code == 200, response.text
+        assert len(response.content) > 0
 
     @pytest.mark.integration
     @pytest.mark.featureserver
     def test_mvt_tile_content_type(
         self, http_client: httpx.Client, test_layer_id: int
     ):
-        """MVT tile should have correct content type."""
+        """Populated MVT tile must return 200 with an MVT content type."""
         response = http_client.get(f"/tiles/{test_layer_id}/0/0/0.mvt")
-        assert response.status_code in (200, 204), response.text
+        assert response.status_code == 200, response.text
 
-        if response.status_code == 200:
-            content_type = response.headers.get("content-type", "")
-            # MVT content types
-            assert any(ct in content_type for ct in [
+        content_type = response.headers.get("content-type", "")
+        assert any(
+            ct in content_type
+            for ct in (
                 "application/vnd.mapbox-vector-tile",
                 "application/x-protobuf",
                 "application/octet-stream",
-            ]), content_type
+            )
+        ), content_type
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -112,24 +142,30 @@ class TestMvtTiles:
     def test_mvt_tile_with_where_clause(
         self, http_client: httpx.Client, test_layer_id: int
     ):
-        """MVT tile with WHERE filter parameter."""
-        response = http_client.get(
-            f"/tiles/{test_layer_id}/0/0/0.mvt",
-            params={"where": "1=1"},
+        """MVT tile WHERE filter narrows the tile payload and empties unmatched tiles."""
+        tile_path = f"/tiles/{test_layer_id}/0/0/0.mvt"
+        unfiltered = http_client.get(tile_path, params={"where": "1=1"})
+        assert unfiltered.status_code == 200, unfiltered.text
+        assert len(unfiltered.content) > 0
+
+        selective = http_client.get(tile_path, params={"where": "name = 'alpha'"})
+        assert selective.status_code == 200, selective.text
+        assert 0 < len(selective.content) < len(unfiltered.content)
+
+        empty = http_client.get(
+            tile_path, params={"where": "name = '__nonexistent_mvt_feature__'"}
         )
-        assert response.status_code in [200, 204]
+        assert empty.status_code == 204, empty.text
 
     @pytest.mark.integration
     @pytest.mark.featureserver
     def test_mvt_tile_cache_headers(
         self, http_client: httpx.Client, test_layer_id: int
     ):
-        """MVT tiles should have cache control headers."""
+        """Populated MVT tile must return 200 with valid cache headers."""
         response = http_client.get(f"/tiles/{test_layer_id}/0/0/0.mvt")
-
-        # Cache headers (cache-control/etag/expires) are recommended but not
-        # required, so this test only checks that the response succeeds.
-        assert response.status_code in [200, 204]
+        assert response.status_code == 200, response.text
+        _assert_valid_tile_cache_headers(response.headers)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
