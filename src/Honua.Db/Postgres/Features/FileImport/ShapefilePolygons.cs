@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Geometries;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Features;
@@ -17,10 +18,11 @@ namespace Honua.Db.Postgres.Features.FileImport;
 // shell that covers it, a hole whose interior overlaps a shell stays with that shell, and a counter-clockwise ring outside every
 // shell is a shell written the wrong way round. The library's own reading is kept when valid, since a misassigned
 // hole always leaves it invalid. A valid assembly is stored as read; anything else is repaired by
-// the geometry fixer, the same structure rule the rest of file import uses, and reported as repaired.
+// the geometry fixer, the same structure rule the rest of file import uses, and reported as repaired. A shape that
+// crosses the antimeridian the short way is assembled in unwrapped longitudes, where its shells cover their holes.
 internal static class ShapefilePolygons
 {
-    public static IFeature Normalize(IFeature feature, Func<IReadOnlyList<Coordinate[]>> sourceRings)
+    public static IFeature Normalize(IFeature feature, Func<IReadOnlyList<Coordinate[]>> sourceRings, int? sourceSrid = null)
     {
         if (feature.Geometry is not (Polygon or MultiPolygon) || feature.Geometry.IsEmpty)
         {
@@ -33,9 +35,11 @@ internal static class ShapefilePolygons
             return feature;
         }
 
+        var crosses = sourceSrid is { } srid && GeographicSridClassifier.IsGeographicSrid(srid)
+            && AntimeridianCutter.CrossesAntimeridian(feature.Geometry);
         try
         {
-            return Rebuild(feature, sourceRings());
+            return crosses ? RebuildUnwrapped(feature, sourceRings()) : Rebuild(feature, sourceRings());
         }
         catch (RingNestingLimitException ex)
         {
@@ -48,6 +52,37 @@ internal static class ShapefilePolygons
         Standard,
         Inverted
     }
+
+    private static IFeature RebuildUnwrapped(IFeature feature, IReadOnlyList<Coordinate[]> rings)
+    {
+        var unwrapped = AntimeridianCutter.UnwrapRings(rings);
+        var (written, asWritten) = Assemble(rings, feature.Geometry, RingWinding.Standard);
+        if (asWritten && (written.IsValid || (HasHoleInLongPolygon(written) && !FitsWithoutChange(unwrapped, feature.Geometry))))
+        {
+            return Rebuild(feature, rings);
+        }
+
+        var rebuilt = Rebuild(feature, unwrapped);
+        if (rebuilt.Geometry is { } geometry)
+        {
+            if (rebuilt is RepairedSourceGeometryFeature repaired)
+            {
+                repaired.CrossesAntimeridian = StreamingFileImportService.StraddlesAntimeridian(geometry.EnvelopeInternal);
+            }
+
+            AntimeridianCutter.WrapLongitudes(geometry);
+        }
+
+        return rebuilt;
+    }
+
+    private static bool FitsWithoutChange(IReadOnlyList<Coordinate[]> rings, NtsGeometry read)
+        => Assemble(rings, read, RingWinding.Standard).AsWritten;
+
+    private static bool HasHoleInLongPolygon(NtsGeometry written)
+        => Enumerable.Range(0, written.NumGeometries).Select(index => (Polygon)written.GetGeometryN(index))
+            .Any(static polygon => polygon.NumInteriorRings > 0
+                && AntimeridianCutter.HolesLieWithinShell(polygon) && AntimeridianCutter.CrossesAntimeridian(polygon));
 
     private static IFeature Rebuild(IFeature feature, IReadOnlyList<Coordinate[]> rings)
     {
@@ -193,6 +228,9 @@ internal static class ShapefilePolygons
 internal sealed class RepairedSourceGeometryFeature(NtsGeometry geometry, IAttributesTable attributes) : IFeature
 {
     public NtsGeometry? Geometry { get; set; } = geometry;
+
+    // The repair can already part the shape at the antimeridian, so the cut that follows adds no part.
+    public bool CrossesAntimeridian { get; set; }
 
     public Envelope? BoundingBox { get; set; }
 
