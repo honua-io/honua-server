@@ -62,20 +62,36 @@ public static partial class MetadataCompatibilityAnalyzer
     public static MetadataCompatibilityReport CreateDisallowedTargetReport(
         MetadataReleasePackage package,
         string targetEnvironment,
-        DateTimeOffset generatedAt,
-        int scriptCount = 0)
+        (DateTimeOffset GeneratedAt, int ScriptCount) reportContext)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentNullException.ThrowIfNull(targetEnvironment);
 
         var normalizedTarget = targetEnvironment.Trim();
+        var finding = BuildDisallowedTargetFinding(package, normalizedTarget);
+        return BuildReport(
+            package,
+            normalizedTarget,
+            targetRevision: null,
+            targetEtag: null,
+            reportContext.GeneratedAt,
+            [finding],
+            Array.Empty<MetadataAffectedDependent>(),
+            Array.Empty<MetadataDataScriptEntry>(),
+            reportContext.ScriptCount);
+    }
+
+    private static MetadataCompatibilityFinding BuildDisallowedTargetFinding(
+        MetadataReleasePackage package,
+        string normalizedTarget)
+    {
         var allowedTargets = package.TargetEnvironments is { Count: > 0 }
             ? string.Join(", ", package.TargetEnvironments)
             : "<none>";
         var affectedId = string.IsNullOrWhiteSpace(package.Metadata.Id)
             ? package.PackageId.ToString("D")
             : package.Metadata.Id;
-        var finding = Finding(
+        return Finding(
             MetadataCompatibilityCode.TargetEnvironmentNotAllowed,
             MetadataCompatibilityFindingSeverity.Error,
             MetadataCompatibilityFindingKind.State,
@@ -88,17 +104,6 @@ public static partial class MetadataCompatibilityAnalyzer
             Value("targetEnvironment", normalizedTarget),
             MetadataCompatibilityRequiredAction.ManualReview,
             MetadataCompatibilityCoverageState.Uncovered);
-
-        return BuildReport(
-            package,
-            normalizedTarget,
-            targetRevision: null,
-            targetEtag: null,
-            generatedAt,
-            [finding],
-            Array.Empty<MetadataAffectedDependent>(),
-            Array.Empty<MetadataDataScriptEntry>(),
-            scriptCount);
     }
 
     public static MetadataCompatibilityReport Analyze(

@@ -107,41 +107,29 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
             (BuildPackage() with { Metadata = new MetadataV2ObjectMetadata { Id = "pkg.parcels", Name = "   " } }, "ReleasePackage.Metadata.Name"),
             (BuildPackage() with { SourceEnvironment = null! }, "ReleasePackage.SourceEnvironment"),
             (BuildPackage() with { Entries = [null!] }, "ReleasePackage.Entries"),
-            (
-                BuildPackage() with
-                {
-                    Entries =
-                    [
-                        new MetadataReleaseEntry
-                        {
-                            SemanticId = null!,
-                            ArtifactKind = MetadataSemanticArtifactKind.Resource,
-                            DesiredMetadataRevision = 41,
-                        },
-                    ],
-                },
-                "semanticId"),
-            (
-                BuildPackage() with
-                {
-                    Entries =
-                    [
-                        new MetadataReleaseEntry
-                        {
-                            SemanticId = "field.parcels.apn",
-                            ArtifactKind = MetadataSemanticArtifactKind.Field,
-                            DesiredMetadataRevision = 41,
-                            SourceField = new MetadataBoundFieldSummary
-                            {
-                                SemanticId = "field.parcels.apn",
-                                ParentResourceId = null!,
-                                FieldName = "apn",
-                            },
-                        },
-                    ],
-                },
-                "parentResourceId"),
+            (BuildPackage() with { Entries = [EntryWithNullSemanticId()] }, "semanticId"),
+            (BuildPackage() with { Entries = [EntryWithNullSourceFieldParent()] }, "parentResourceId"),
         ];
+
+    private static MetadataReleaseEntry EntryWithNullSemanticId() => new()
+    {
+        SemanticId = null!,
+        ArtifactKind = MetadataSemanticArtifactKind.Resource,
+        DesiredMetadataRevision = 41,
+    };
+
+    private static MetadataReleaseEntry EntryWithNullSourceFieldParent() => new()
+    {
+        SemanticId = "field.parcels.apn",
+        ArtifactKind = MetadataSemanticArtifactKind.Field,
+        DesiredMetadataRevision = 41,
+        SourceField = new MetadataBoundFieldSummary
+        {
+            SemanticId = "field.parcels.apn",
+            ParentResourceId = null!,
+            FieldName = "apn",
+        },
+    };
 
     [UnitTest]
     public async Task PrevalidateAsync_WithTargetEnvironmentNotInPackageTargets_ReturnsBlockedReport()
