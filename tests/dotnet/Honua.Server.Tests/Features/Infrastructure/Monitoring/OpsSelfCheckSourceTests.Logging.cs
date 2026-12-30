@@ -4,6 +4,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Honua.Core.Features.Alerts.Abstractions;
+using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Infrastructure.Monitoring;
@@ -148,7 +149,7 @@ public sealed partial class OpsSelfCheckSourceTests
 
     private sealed class FailingAlertDeliverySelfCheck(Exception failure) : IAlertDeliverySelfCheck
     {
-        public AlertChannelType ChannelType => AlertChannelType.Sns;
+        public AlertChannelType ChannelType => AlertChannelType.Webhook;
 
         public Task<AlertSinkSelfCheckResult> CheckAsync(CancellationToken cancellationToken = default)
             => Task.FromException<AlertSinkSelfCheckResult>(failure);
@@ -156,7 +157,7 @@ public sealed partial class OpsSelfCheckSourceTests
 
     private sealed class HangingAlertDeliverySelfCheck : IAlertDeliverySelfCheck
     {
-        public AlertChannelType ChannelType => AlertChannelType.Sns;
+        public AlertChannelType ChannelType => AlertChannelType.Webhook;
 
         public async Task<AlertSinkSelfCheckResult> CheckAsync(CancellationToken cancellationToken = default)
         {
