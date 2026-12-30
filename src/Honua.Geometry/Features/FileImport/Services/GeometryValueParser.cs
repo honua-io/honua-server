@@ -145,12 +145,12 @@ internal static class GeometryValueParser
         try
         {
             BoundedGeometryNestingGuard.EnsureWktNestingDepth(wkt, "WKT geometry");
-            var geometry = wktReader.Read(wkt);
+            var geometry = wktReader.ReadGeometry(wkt);
             return geometry is not null && FiniteCoordinateValidator.HasOnlyFiniteCoordinates(geometry)
                 ? geometry
                 : null;
         }
-        catch (Exception ex) when (ex is NetTopologySuite.IO.ParseException or ArgumentException or FormatException or OverflowException or AssertionFailedException or IndexOutOfRangeException)
+        catch (Exception ex) when (ex is NetTopologySuite.IO.ParseException or ArgumentException or FormatException or OverflowException or AssertionFailedException)
         {
             return null;
         }
