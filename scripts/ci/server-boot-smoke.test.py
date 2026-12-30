@@ -2,6 +2,7 @@
 """Exercise the real smoke script with mocked external processes."""
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,8 @@ SCRIPT = Path(__file__).with_name("server-boot-smoke.sh").resolve()
 
 DOCKER = r'''#!/usr/bin/env bash
 case "$1" in
-  image|run|rm) exit 0 ;;
+  run) echo "$*" > "$MOCK_ROOT/docker-run"; exit 0 ;;
+  image|rm) exit 0 ;;
   inspect) echo true; exit 0 ;;
   logs) echo 'PostgreSQL init process complete; ready for start up.'; exit 0 ;;
   exec)
@@ -30,7 +32,7 @@ exit 1
 
 
 class BootSmokeReadinessTests(unittest.TestCase):
-    def run_smoke(self, ready_after):
+    def run_smoke(self, ready_after, **settings):
         # The never-ready case kills the probe loop mid-probe; a mock docker
         # exec can still write its counter while the directory is removed.
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
@@ -58,8 +60,10 @@ class BootSmokeReadinessTests(unittest.TestCase):
                                HONUA_PR_GATE_POSTGRES_PORT="0",
                                HONUA_SERVER_BOOT_SMOKE_LOG=str(root / "server.log"),
                                HONUA_SERVER_BOOT_SMOKE_DB_LOG=str(root / "db.log"))
+            environment = {name: value for name, value in (environment | settings).items() if value is not None}
             result = subprocess.run(["bash", str(SCRIPT)], env=environment,
                                     capture_output=True, text=True, timeout=5)
+            self.docker_run = (root / "docker-run").read_text() if (root / "docker-run").exists() else ""
             return result, int((root / "probes").read_text()), (root / "server-started").exists()
 
     def test_interrupted_probe_preserves_last_completed_count(self):
@@ -91,6 +95,21 @@ class BootSmokeReadinessTests(unittest.TestCase):
         self.assertFalse(started)
         self.assertIn("PostGIS sidecar did not expose", result.stderr)
         self.assertIn("PostGIS sidecar log", result.stderr)
+
+    def test_ci_run_passes_while_another_gate_holds_the_usual_ports(self):
+        for port in (5000, 5432):
+            listener = socket.socket()
+            self.addCleanup(listener.close)
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                listener.bind(("127.0.0.1", port))
+                listener.listen()
+            except OSError:
+                pass  # The port is in use already, which is what this test needs.
+        result, _, _ = self.run_smoke(1, CI="true", HONUA_SERVER_BOOT_SMOKE_PORT=None, HONUA_PR_GATE_POSTGRES_PORT=None)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertRegex(self.docker_run, r"--publish 127\.0\.0\.1:\d+:5432 ")
+        self.assertNotIn(":5432:5432", self.docker_run)
 
     def test_immediate_readiness_needs_one_probe(self):
         result, probes, started = self.run_smoke(1)
