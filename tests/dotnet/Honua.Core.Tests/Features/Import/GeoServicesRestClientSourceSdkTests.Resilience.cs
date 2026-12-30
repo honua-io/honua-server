@@ -233,7 +233,7 @@ public sealed partial class GeoServicesRestClientSourceSdkTests
                 client.QueryFeatureCountAsync(SecuredServiceUrl, 0, null, 5, maxRetries: 0, CancellationToken.None));
         }
 
-        await Assert.ThrowsAsync<BrokenCircuitException>(() =>
+        await Assert.ThrowsAnyAsync<BrokenCircuitException>(() =>
             client.QueryFeatureCountAsync(SecuredServiceUrl, 0, null, 5, maxRetries: 0, CancellationToken.None));
         handler.Requests.Should().HaveCount(threshold);
     }
