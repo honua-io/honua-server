@@ -46,27 +46,33 @@ def _http_error(code: int, body: bytes) -> urllib.error.HTTPError:
     )
 
 
-def _run_nb_sch01(read_items_side_effect) -> ObservationRecorder:
-    observed = ObservationRecorder()
+def _run_nb_sch01(
+    read_items_side_effect,
+    observed: ObservationRecorder | None = None,
+) -> ObservationRecorder:
+    recorder = observed if observed is not None else ObservationRecorder()
     with patch.object(test_ogc_features, "read_items", side_effect=read_items_side_effect):
         test_ogc_features.test_nb_sch01_declared_queryable_reaches_the_client(
             "http://controlled.invalid/ogc/features/collections/0/items",
-            observed,
+            recorder,
         )
-    return observed
+    return recorder
 
 
-def _run_nb_wfs_bbx01(swapped_effect) -> ObservationRecorder:
-    observed = ObservationRecorder()
+def _run_nb_wfs_bbx01(
+    swapped_effect,
+    observed: ObservationRecorder | None = None,
+) -> ObservationRecorder:
+    recorder = observed if observed is not None else ObservationRecorder()
     lat_lon_frame = _FakeFrame(["name", "geometry"], test_wfs.fixture.SUBSET_BBOX_FEATURE_COUNT)
     with patch.object(test_wfs, "read_get_feature", return_value=lat_lon_frame), patch.object(
         test_wfs, "read_get_feature_page", side_effect=swapped_effect
     ):
         test_wfs.test_nb_wfs_bbx01_bbox_axis_order(
             "http://controlled.invalid/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=honua:test_layer",
-            observed,
+            recorder,
         )
-    return observed
+    return recorder
 
 
 def test_nb_sch01_rejects_empty_cql2_filter_result() -> None:
@@ -76,11 +82,8 @@ def test_nb_sch01_rejects_empty_cql2_filter_result() -> None:
         _FakeFrame(["name", "eo:cloud_cover", "geometry"], 0),
         _FakeFrame(["name", "eo:cloud_cover", "geometry"], 1),
     ]
-    with patch.object(test_ogc_features, "read_items", side_effect=responses), pytest.raises(AssertionError):
-        test_ogc_features.test_nb_sch01_declared_queryable_reaches_the_client(
-            "http://controlled.invalid/ogc/features/collections/0/items",
-            observed,
-        )
+    with pytest.raises(AssertionError):
+        _run_nb_sch01(responses, observed)
     assert observed.records == []
 
 
@@ -91,11 +94,8 @@ def test_nb_sch01_rejects_properties_http_error_on_passing_path() -> None:
         _FakeFrame(["name", "eo:cloud_cover", "geometry"], 3),
         _http_error(400, b'{"detail": "invalid property"}'),
     ]
-    with patch.object(test_ogc_features, "read_items", side_effect=responses), pytest.raises(urllib.error.HTTPError):
-        test_ogc_features.test_nb_sch01_declared_queryable_reaches_the_client(
-            "http://controlled.invalid/ogc/features/collections/0/items",
-            observed,
-        )
+    with pytest.raises(urllib.error.HTTPError):
+        _run_nb_sch01(responses, observed)
     assert observed.records == []
 
 
@@ -106,11 +106,8 @@ def test_nb_sch01_rejects_properties_response_missing_queryable() -> None:
         _FakeFrame(["name", "eo:cloud_cover", "geometry"], 3),
         _FakeFrame(["name", "geometry"], 1),
     ]
-    with patch.object(test_ogc_features, "read_items", side_effect=responses), pytest.raises(AssertionError):
-        test_ogc_features.test_nb_sch01_declared_queryable_reaches_the_client(
-            "http://controlled.invalid/ogc/features/collections/0/items",
-            observed,
-        )
+    with pytest.raises(AssertionError):
+        _run_nb_sch01(responses, observed)
     assert observed.records == []
 
 
@@ -121,11 +118,8 @@ def test_nb_sch01_records_fail_when_queryable_missing_and_properties_rejected() 
         _FakeFrame(["name", "geometry"], 3),
         _http_error(400, b'{"detail": "invalid property"}'),
     ]
-    with patch.object(test_ogc_features, "read_items", side_effect=responses), pytest.raises(pytest.fail.Exception):
-        test_ogc_features.test_nb_sch01_declared_queryable_reaches_the_client(
-            "http://controlled.invalid/ogc/features/collections/0/items",
-            observed,
-        )
+    with pytest.raises(pytest.fail.Exception):
+        _run_nb_sch01(responses, observed)
     assert len(observed.records) == 1
     assert observed.records[0][0][:2] == ("NB-GPD-SCH-01", "fail")
     assert "HTTP 400" in str(observed.records[0][1]["notes"])
@@ -152,14 +146,8 @@ def test_nb_sch01_passes_when_queryable_is_readable_filterable_and_selectable() 
 )
 def test_nb_wfs_bbx01_rejects_non_400_or_non_ows_errors(code: int, body: bytes) -> None:
     observed = ObservationRecorder()
-    lat_lon_frame = _FakeFrame(["name", "geometry"], test_wfs.fixture.SUBSET_BBOX_FEATURE_COUNT)
-    with patch.object(test_wfs, "read_get_feature", return_value=lat_lon_frame), patch.object(
-        test_wfs, "read_get_feature_page", side_effect=_http_error(code, body)
-    ), pytest.raises(AssertionError):
-        test_wfs.test_nb_wfs_bbx01_bbox_axis_order(
-            "http://controlled.invalid/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=honua:test_layer",
-            observed,
-        )
+    with pytest.raises(AssertionError):
+        _run_nb_wfs_bbx01(_http_error(code, body), observed)
     assert observed.records == []
 
 

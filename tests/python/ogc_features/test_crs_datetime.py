@@ -8,6 +8,8 @@ Tests for CRS and datetime handling on OGC API Features items.
 import pytest
 import httpx
 
+from conftest import assert_geojson_feature_collection
+
 
 CRS84 = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
 EPSG4326 = "http://www.opengis.net/def/crs/EPSG/0/4326"
@@ -25,16 +27,6 @@ SPATIAL_FEATURE_NAMES = frozenset({
 ALL_FEATURE_NAMES = SPATIAL_FEATURE_NAMES | {"lambda"}
 JAN_3_TO_5_FEATURE_NAMES = frozenset({"gamma", "delta", "epsilon"})
 JAN_10_FEATURE_NAMES = frozenset({"lambda"})
-
-
-def _parse_feature_collection(response: httpx.Response) -> list[dict]:
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert isinstance(body, dict), f"Expected JSON object, got {type(body).__name__}"
-    assert body.get("type") == "FeatureCollection", f"Unexpected payload type: {body.get('type')!r}"
-    features = body.get("features")
-    assert isinstance(features, list), f"Expected features list, got {type(features).__name__}"
-    return features
 
 
 def _feature_names(features: list[dict]) -> set[str]:
@@ -72,7 +64,7 @@ class TestCrsAndDatetime:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"datetime": "2024-01-10T12:00:00Z"},
         )
-        features = _parse_feature_collection(response)
+        features = assert_geojson_feature_collection(response)["features"]
         assert len(features) == len(JAN_10_FEATURE_NAMES)
         assert _feature_names(features) == JAN_10_FEATURE_NAMES
 
@@ -83,7 +75,7 @@ class TestCrsAndDatetime:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"datetime": "2024-01-03T00:00:00Z/2024-01-05T23:59:59Z"},
         )
-        subset_features = _parse_feature_collection(subset_response)
+        subset_features = assert_geojson_feature_collection(subset_response)["features"]
         assert len(subset_features) == len(JAN_3_TO_5_FEATURE_NAMES)
         assert _feature_names(subset_features) == JAN_3_TO_5_FEATURE_NAMES
 
@@ -91,7 +83,7 @@ class TestCrsAndDatetime:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"datetime": "2024-01-01T00:00:00Z/2024-01-31T23:59:59Z"},
         )
-        full_features = _parse_feature_collection(full_response)
+        full_features = assert_geojson_feature_collection(full_response)["features"]
         assert len(full_features) == len(ALL_FEATURE_NAMES)
         assert _feature_names(full_features) == ALL_FEATURE_NAMES
 
@@ -128,7 +120,7 @@ class TestCrsAndDatetime:
                 "filter-crs": EPSG4326,
             },
         )
-        features = _parse_feature_collection(response)
+        features = assert_geojson_feature_collection(response)["features"]
         assert len(features) == len(SPATIAL_FEATURE_NAMES)
         assert _feature_names(features) == SPATIAL_FEATURE_NAMES
 
@@ -139,7 +131,7 @@ class TestCrsAndDatetime:
                 "filter-crs": EPSG4326,
             },
         )
-        swapped_features = _parse_feature_collection(swapped_response)
+        swapped_features = assert_geojson_feature_collection(swapped_response)["features"]
         assert swapped_features == [], f"Swapped lon/lat filter unexpectedly matched: {swapped_features}"
 
     @pytest.mark.integration
@@ -155,7 +147,7 @@ class TestCrsAndDatetime:
                 "bbox-crs": EPSG4326,
             },
         )
-        features = _parse_feature_collection(response)
+        features = assert_geojson_feature_collection(response)["features"]
         spatial_names = {
             feature["properties"]["name"]
             for feature in features
