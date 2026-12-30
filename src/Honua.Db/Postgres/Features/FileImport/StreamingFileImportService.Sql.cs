@@ -91,7 +91,7 @@ internal sealed partial class StreamingFileImportService
 
     private sealed record TypedColumnPromotion(string Schema, string Table, List<ImportTypedColumn> Columns)
     {
-        public ImportAddedColumns.AppendedTable? Appended { get; init; }
+        public ImportAddedColumns.TableBeforeImport? Appended { get; init; }
     }
 
     // Columns are added and marked for publishing in one transaction; the backfill after it is resumable.
@@ -328,7 +328,7 @@ internal sealed partial class StreamingFileImportService
             var previousType = expectedIdentity is null ? null : await ReadImportedGeometryTypeAsync(
                 connection, transaction, schemaName, tableName, cancellationToken);
             IReadOnlyList<GeometryFamilyViews.Detached> familyViews = [];
-            ImportAddedColumns.AppendedTable? replacedTable = null;
+            ImportAddedColumns.TableBeforeImport? replacedTable = null;
             // Only create-only promotes a uniquely named table; replace keeps the shared swap,
             // including when its target does not exist yet.
             if (promotion.LoadMode == ImportLoadMode.CreateValidated)
