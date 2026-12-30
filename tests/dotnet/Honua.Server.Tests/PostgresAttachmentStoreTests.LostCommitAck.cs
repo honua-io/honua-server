@@ -93,7 +93,7 @@ public partial class PostgresAttachmentStoreTests
         {
             Host = IPAddress.Loopback.ToString(),
             Port = proxyPort,
-            SslMode = SslMode.Disable,
+            SslMode = Npgsql.SslMode.Disable,
             Pooling = false
         };
         return NpgsqlDataSource.Create(builder.ConnectionString);
@@ -132,6 +132,8 @@ public partial class PostgresAttachmentStoreTests
             }
             catch (OperationCanceledException)
             {
+                _shutdown.Dispose();
+                return;
             }
 
             _shutdown.Dispose();
@@ -172,6 +174,7 @@ public partial class PostgresAttachmentStoreTests
             }
             catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
             {
+                return;
             }
         }
 
@@ -183,6 +186,7 @@ public partial class PostgresAttachmentStoreTests
             }
             catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
             {
+                return;
             }
         }
 
