@@ -109,7 +109,7 @@ Existing enforcement verified on `origin/trunk`:
 Known gaps addressed via shrink-only ratchets (without breaking trunk while migrating):
 - Architecture rules that scan moved namespaces (`DependencyRulesTests.cs`, `VerticalSliceIsolationTests.cs`) or missing directories (`InfrastructureProtocolBackEdgeRatchetTests.cs`) must assert non-empty match sets rather than passing vacuously.
 - `route-authorization-allowlist.txt` currently excludes 817 routes from `AuthorizedRouteAnonymousDenialMatrixTests.cs` and is ratcheted downward.
-- `.github/ci-shards.json` (193 shards, 32 partitions) must converge on zero unmapped or double-mapped test files.
+- `.github/ci-shards.json` (200 shards, 32 partitions) must converge on zero unmapped or double-mapped test files.
 - Additional test-safety rules, unmapped-file ratchets, and silent-skip checks roll out through `Honua.Architecture.Tests` and CI post-steps using shrink-only baselines for pre-existing debt and hard failure on new violations.
 
 ## Consequences
