@@ -4,6 +4,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Protocols.GeoServices;
 using Honua.Protocols.GeoServices.MapServer.Models;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -67,7 +68,7 @@ public sealed class MapServerExportTilesJobEndpointTests
             {
                 using var response = await fixture.Client.GetAsync(
                     $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/estimateExportTilesSize?f=json" +
-                    $"&storageFormatType=esriMapCacheStorageModeCompactV2{storageFormat}" +
+                    $"&storageFormatType={ExportTilesRequestParser.CompactV2StorageMode}{storageFormat}" +
                     "&exportExtent=-180,-85,180,85&exportExtentSR=4326&levels=0,1&maxTiles=1000");
                 var content = await response.Content.ReadAsStringAsync();
                 var estimate = JsonSerializer.Deserialize(content, MapServerJsonContext.Default.ExportTilesEstimateResponse);

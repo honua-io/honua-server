@@ -79,7 +79,7 @@ internal static class ExportTilesRequestParser
                     TilePackage = tilePackage,
                     StorageFormat = "zip",
                     ContentType = "application/zip",
-                    Error = "storageFormat 'tpkx'/'compact' (Esri compact bundle cache) is not supported. Use storageFormat=tpk for an exploded tile package or storageFormat=zip for a flat archive."
+                    Error = "storageFormat 'tpkx'/'compact' (compact bundle cache) is not supported. Use storageFormat=tpk for an exploded tile package or storageFormat=zip for a flat archive."
                 },
             _ => new()
             {
