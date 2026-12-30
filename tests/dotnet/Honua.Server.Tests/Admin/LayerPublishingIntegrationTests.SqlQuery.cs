@@ -125,7 +125,6 @@ public sealed partial class LayerPublishingIntegrationTests
             var sqlLayer = await PublishSqlQueryIntoWebMercatorServiceAsync(baseTable, queryTable);
             AssertSqlQueryLayerSrids(sqlLayer, expectedStorageSrid: 4326, expectedPublishedSrid: 3857);
             await AssertWebMercatorSqlQueryOutputAndBboxAsync(sqlLayer.ServiceLayerIndex!.Value);
-            await AssertUnknownSridSqlQueryRejectedAsync();
         }
         finally
         {
@@ -133,6 +132,45 @@ public sealed partial class LayerPublishingIntegrationTests
                 $"DROP TABLE IF EXISTS public.{queryTable}; DROP TABLE IF EXISTS public.{baseTable};");
         }
     }
+
+    [IntegrationTheory]
+    [InlineData("", null, "Unable to determine the SRID")]
+    [InlineData("(1, ST_MakePoint(1, 2))", 4326, "without an SRID")]
+    [InlineData("(1, NULL), (2, ST_SetSRID(ST_MakePoint(1, 2), 4326)), (3, ST_MakePoint(1, 2))", 4326, "without an SRID")]
+    [InlineData("(1, ST_SetSRID(ST_MakePoint(1, 2), 4326)), (2, ST_SetSRID(ST_MakePoint(1, 2), 3857))", 4326, "more than one SRID")]
+    [Protocol(TestProtocols.Admin)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    public async Task PublishSqlQueryLayer_GeometriesWithoutOneKnownSrid_IsRefused(string rows, int? requestedSrid, string reason)
+    {
+        var table = $"sqlq_srids_{Guid.NewGuid():N}";
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"CREATE TABLE public.{table} (id integer PRIMARY KEY, geom geometry);"
+            + (rows.Length == 0 ? string.Empty : $"INSERT INTO public.{table} VALUES {rows};"));
+        try
+        {
+            var (status, payload) = await PostPublishLayerAsync(SqlQueryGeometryRequest(table, requestedSrid));
+
+            status.Should().Be(HttpStatusCode.BadRequest, payload);
+            payload.Should().Contain(reason);
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table};");
+        }
+    }
+
+    private PublishLayerRequest SqlQueryGeometryRequest(string table, int? srid) => new()
+    {
+        LayerName = $"SqlSrids_{table}",
+        ServiceName = _serviceName,
+        PrimaryKey = "id",
+        GeometryColumn = "geom",
+        GeometryType = "Point",
+        Srid = srid,
+        StorageMode = "source",
+        Enabled = true,
+        SqlQuery = new MetadataV2SqlQueryBinding { Sql = $"SELECT id, geom FROM public.{table}" }
+    };
 
     private async Task SeedBaseWebMercatorAndSqlQueryTablesAsync(string baseTable, string queryTable)
     {
@@ -209,33 +247,6 @@ public sealed partial class LayerPublishingIntegrationTests
             .Select(static feature => feature.GetProperty("attributes").GetProperty("name").GetString()!)
             .ToArray();
         names.Should().Equal(["Honolulu"]);
-    }
-
-    private async Task AssertUnknownSridSqlQueryRejectedAsync()
-    {
-        var unknownSridTable = $"sqlq_nosrid_{Guid.NewGuid():N}";
-        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
-            $"CREATE TABLE public.{unknownSridTable} (id integer PRIMARY KEY, geom geometry(Point, 0) NOT NULL);");
-        try
-        {
-            var (status, payload) = await PostPublishLayerAsync(new PublishLayerRequest
-            {
-                LayerName = $"SqlUnknownSrid_{unknownSridTable}",
-                ServiceName = _serviceName,
-                PrimaryKey = "id",
-                GeometryColumn = "geom",
-                GeometryType = "Point",
-                StorageMode = "source",
-                Enabled = true,
-                SqlQuery = new MetadataV2SqlQueryBinding { Sql = $"SELECT id, geom FROM public.{unknownSridTable}" }
-            });
-            status.Should().Be(HttpStatusCode.BadRequest, payload);
-            payload.Should().Contain("SRID");
-        }
-        finally
-        {
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{unknownSridTable};");
-        }
     }
 
     private Task SeedSqlQueryCitiesTableAsync(string table) => _fixture.Postgres.ExecuteDdlUnderLockAsync($"""

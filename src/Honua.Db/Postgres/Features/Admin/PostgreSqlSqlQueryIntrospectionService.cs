@@ -35,6 +35,7 @@ internal sealed record SqlQueryIntrospectionResult
 internal static class PostgreSqlSqlQueryIntrospectionService
 {
     private const string IntrospectionAlias = "__honua_introspect";
+    private const int SridSampleRows = 1000;
 
     internal static async Task<SqlQueryIntrospectionResult> IntrospectAsync(
         NpgsqlConnection connection,
@@ -150,24 +151,45 @@ internal static class PostgreSqlSqlQueryIntrospectionService
         return MapColumns(schema);
     }
 
+    // Returns null when no sampled row has a geometry. The reader compares and transforms the geometry as the query
+    // returns it, so rows without an SRID, or with different ones, can be published but not read.
     private static async Task<int?> ReadGeometrySridAsync(
         NpgsqlTransaction transaction,
         (CompiledSqlQuery Compiled, ResolvedSqlQueryParameters Resolved, string GeometryColumnName) input,
         CancellationToken cancellationToken)
     {
-        var quotedColumn = SqlIdentifier.QuoteIdentifier(input.GeometryColumnName);
-        var sql = new StringBuilder("SELECT NULLIF(ST_SRID(")
-            .Append(IntrospectionAlias).Append('.').Append(quotedColumn).Append("::geometry), 0)::int FROM (");
+        var geometry = $"{IntrospectionAlias}.{SqlIdentifier.QuoteIdentifier(input.GeometryColumnName)}";
+        var sql = new StringBuilder($"SELECT min(srid), max(srid) FROM (SELECT ST_SRID({geometry}::geometry)::int AS srid FROM (");
         var parameterValues = AppendCompiledSubquery(sql, input.Compiled, input.Resolved);
-        sql.Append(") AS ").Append(IntrospectionAlias)
-            .Append(" WHERE ").Append(IntrospectionAlias).Append('.').Append(quotedColumn)
-            .Append(" IS NOT NULL LIMIT 1");
+        sql.Append($") AS {IntrospectionAlias} LIMIT {SridSampleRows}) AS sampled");
         var commandText = sql.ToString();
         PostgresSqlSafety.ValidateReadOnlySingleStatement(commandText);
 
         await using var command = CreateCommandWithParameters(transaction, commandText, parameterValues);
-        var scalar = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return scalar is int srid and > 0 ? srid : null;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (await reader.IsDBNullAsync(0, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return RequireOneSrid(reader.GetInt32(0), reader.GetInt32(1));
+    }
+
+    private static int RequireOneSrid(int lowest, int highest)
+    {
+        if (lowest == 0)
+        {
+            throw new LayerPublishingException(
+                LayerPublishingErrorKind.Validation,
+                "The SQL query returns geometries without an SRID. Tag them in the query, for example with ST_SetSRID(geom, 4326).");
+        }
+
+        return lowest == highest
+            ? lowest
+            : throw new LayerPublishingException(
+                LayerPublishingErrorKind.Validation,
+                $"The SQL query returns geometries in more than one SRID, among them {lowest} and {highest}. Return one SRID, for example with ST_Transform.");
     }
 
     private static async Task ApplyOptionalSearchPathAsync(
