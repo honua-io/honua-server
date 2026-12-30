@@ -314,10 +314,20 @@ def cog_serving() -> None:
 # North-up order (ZarrGeoTiffRenderer.MapRows reverses ascending-latitude rows from storage).
 EXPECTED_SST_T0 = [22.0, 23.0, 24.0, 25.0, 18.0, 19.0, 20.0, 21.0,
                    14.0, 15.0, 16.0, 17.0, -9999.0, 11.0, 12.0, 13.0]
+EXPECTED_SST_T0_SW_EDGE = [14.0, 15.0, -9999.0, 11.0]
+MULTIDIM_FILL_VALUE = -9999.0
+MULTIDIM_FLOAT_TOLERANCE = 1e-3
 
 
 def _coverage_geotiff_url(target: str) -> str:
     return target + "/coverage?f=geotiff"
+
+
+def _coverage_sw_edge_subset_url(target: str, geotransform: tuple[float, ...]) -> str:
+    x_low, x_high = sorted((geotransform[0], geotransform[0] + 2 * geotransform[1]))
+    y_low, y_high = sorted((geotransform[3] + 4 * geotransform[5], geotransform[3] + 2 * geotransform[5]))
+    return (f"{target}/coverage?f=geotiff"
+            f"&subset=longitude({x_low:.10g}:{x_high:.10g}),latitude({y_low:.10g}:{y_high:.10g})")
 
 
 def _multidim_auth_probe(headers) -> object:
@@ -338,7 +348,8 @@ def _check_multidim_meta_or_crs(target: str, facet: str, check) -> None:
             payload = gdal.Open(_vsicurl(_coverage_geotiff_url(target)))
             nodata = payload.GetRasterBand(1).GetNoDataValue()
             del payload
-        expect(metadata.get("TITLE") == "Roster Zarr" and nodata == -9999.0, f"metadata={metadata}, nodata={nodata!r}")
+        expect(metadata.get("TITLE") == "Roster Zarr" and nodata == MULTIDIM_FILL_VALUE,
+               f"metadata={metadata}, nodata={nodata!r}")
         check.detail = f"metadata={metadata}; nodata={nodata}"
     else:
         code = srs.GetAuthorityCode(None) if srs else None
@@ -355,19 +366,28 @@ def _open_multidim_positive(target: str, check) -> dict:
         expect(dataset is not None and (dataset.RasterXSize, dataset.RasterYSize) == (4, 4),
                f"expected (4, 4) coverage slice for {target}")
         values = _read_float32_grid(dataset)
+        geotransform = dataset.GetGeoTransform()
         del dataset
-    expect(len(values) == 16 and all(abs(a - e) < 1e-3 for a, e in zip(values, EXPECTED_SST_T0)),
+    expect(len(values) == 16 and all(abs(a - e) < MULTIDIM_FLOAT_TOLERANCE for a, e in zip(values, EXPECTED_SST_T0)),
            f"t0 mismatch: values={values}")
-    opened = {"size": (4, 4), "values": values}
+    opened = {"size": (4, 4), "values": values, "geotransform": geotransform}
     check.detail = f"{opened}"
     return opened
 
 
-def _check_multidim_boundary(values: list[float], check) -> None:
-    # North-up corners: NW (0,0)=22.0, NE (3,0)=25.0, SW (0,3)=-9999.0 (fill), SE (3,3)=13.0.
-    expect(len(values) == 16 and abs(values[0] - 22.0) < 1e-3 and abs(values[3] - 25.0) < 1e-3
-           and values[12] == -9999.0 and abs(values[15] - 13.0) < 1e-3, f"boundary cells mismatch: {values}")
-    check.detail = f"corners: NW={values[0]}, NE={values[3]}, SW={values[12]}, SE={values[15]}"
+def _check_multidim_boundary(target: str, geotransform: tuple[float, ...], check) -> None:
+    subset_url = _coverage_sw_edge_subset_url(target, geotransform)
+    with gdalkit.session(None, **TIMEOUT):
+        dataset = gdal.Open(_vsicurl(subset_url))
+        expect(dataset is not None and (dataset.RasterXSize, dataset.RasterYSize) == (2, 2),
+               f"expected (2, 2) edge subset from {subset_url}")
+        subset_values = _read_float32_grid(dataset)
+        del dataset
+    expect(len(subset_values) == len(EXPECTED_SST_T0_SW_EDGE)
+           and subset_values[2] == MULTIDIM_FILL_VALUE
+           and all(abs(a - e) < MULTIDIM_FLOAT_TOLERANCE for a, e in zip(subset_values, EXPECTED_SST_T0_SW_EDGE)),
+           f"edge subset mismatch: values={subset_values}")
+    check.detail = f"edge subset {subset_url} -> (2, 2) values={subset_values}"
 
 
 def multidim() -> None:
@@ -395,7 +415,7 @@ def multidim() -> None:
             else:
                 expect(opened, "not exercisable: the datacube coverage was not served (see the positive check)")
                 if facet == "boundary":
-                    _check_multidim_boundary(opened["values"], c)
+                    _check_multidim_boundary(target, opened["geotransform"], c)
                 elif facet == "media-schema":
                     status, headers, body = _http_probe(_coverage_geotiff_url(target))
                     ct = headers.get("content-type", "").lower()
