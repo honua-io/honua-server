@@ -121,21 +121,44 @@ public sealed partial class AgentProposalReplayIntegrationTests
         var exportId = NewExportId();
         using var agent = ApiKeyClient(await CreateKeyAsync(ReaderAgent));
         await using var scope = _fixture.Services.CreateAsyncScope();
+        await ApproveAndAssertAcceptedAsync(await SubmitMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId)));
+        (await WaitForExportAsync(exportId)).Should().Be(ExportResponse.Ready);
+        var file = await ParquetRouteAsync(exportId);
         var policyId = await RestrictAgentsAsync(scope.ServiceProvider, restriction);
         try
         {
-            await ApproveAndAssertAcceptedAsync(await SubmitMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId)));
-            (await WaitForExportAsync(exportId)).Should().Be(ExportResponse.Ready);
-            var file = await ParquetRouteAsync(exportId);
-
             (await StatusOfAsync(agent, file)).Should().Be(HttpStatusCode.Forbidden, "the files hold what the rule keeps from the requester");
-
-            await RemoveRestrictionAsync(scope.ServiceProvider, (restriction, policyId));
-            (await StatusOfAsync(agent, file)).Should().Be(HttpStatusCode.OK, "nothing is kept from the requester now");
         }
         finally
         {
             await RemoveRestrictionAsync(scope.ServiceProvider, (restriction, policyId));
+        }
+
+        (await StatusOfAsync(agent, file)).Should().Be(HttpStatusCode.OK, "nothing is kept from the requester now");
+    }
+
+    // The export job runs without a caller, so a row rule on the Layer leaves it no rows to write.
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/exports")]
+    public async Task Export_LayerWithARowRule_FailsWithoutWritingFiles()
+    {
+        var exportId = NewExportId();
+        using var agent = ApiKeyClient(await CreateKeyAsync(ReaderAgent));
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var policyId = await RestrictAgentsAsync(scope.ServiceProvider, "rows");
+        try
+        {
+            await ApproveAndAssertAcceptedAsync(await SubmitMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId)));
+
+            (await WaitForExportAsync(exportId)).Should().Contain("at least one feature");
+            var export = (await FindExportAsync(exportId))!.Value;
+            (export.TryGetProperty("currentVersion", out var version) ? version.GetString() : null).Should().BeNull();
+        }
+        finally
+        {
+            await RemoveRestrictionAsync(scope.ServiceProvider, ("rows", policyId));
         }
     }
 
