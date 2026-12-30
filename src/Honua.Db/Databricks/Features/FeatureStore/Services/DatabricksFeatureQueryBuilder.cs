@@ -672,10 +672,10 @@ internal static class DatabricksFeatureQueryBuilder
         double d => (d.ToString("R", CultureInfo.InvariantCulture), "DOUBLE"),
         float f => (f.ToString("R", CultureInfo.InvariantCulture), "DOUBLE"),
         decimal m => (m.ToString(CultureInfo.InvariantCulture), "DECIMAL(38,18)"),
-        DateTimeOffset dto => (dto.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), "TIMESTAMP"),
-        DateTime dt => (dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), "TIMESTAMP"),
+        DateTimeOffset dto => (dto.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.FFFFFF", CultureInfo.InvariantCulture), "TIMESTAMP"),
+        DateTime dt => (dt.ToString("yyyy-MM-dd HH:mm:ss.FFFFFF", CultureInfo.InvariantCulture), "TIMESTAMP"),
         DateOnly date => (date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "DATE"),
-        TimeOnly time => (time.ToString("HH:mm:ss", CultureInfo.InvariantCulture), "STRING"),
+        TimeOnly time => (time.ToString("HH:mm:ss.FFFFFF", CultureInfo.InvariantCulture), "STRING"),
         IFormattable formattable => (formattable.ToString(null, CultureInfo.InvariantCulture), "STRING"),
         _ => (value.ToString(), "STRING"),
     };
