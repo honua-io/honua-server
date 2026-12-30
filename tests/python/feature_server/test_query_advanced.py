@@ -15,7 +15,6 @@ Covers additional query parameters:
 from __future__ import annotations
 
 import json
-import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -23,16 +22,19 @@ import httpx
 
 from shared.geoservices import assert_geoservices_error
 
+from ._polygon_centroid_layer import (
+    CENTROID_EXPECTED_X,
+    CENTROID_EXPECTED_Y,
+    PolygonCentroidLayer,
+)
+
 if TYPE_CHECKING:
     from shared.postgis import TestDataBuilder
 
-CENTROID_POLYGON_WKT = (
-    "POLYGON((-122.4194 37.7749, -122.4094 37.7749, "
-    "-122.4094 37.7849, -122.4194 37.7849, -122.4194 37.7749))"
-)
-CENTROID_EXPECTED_X = -122.4144
-CENTROID_EXPECTED_Y = 37.7799
-METADATA_POLL_TIMEOUT_SECONDS = 10.0
+SEEDED_EXTENT_XMIN = -122.4194
+SEEDED_EXTENT_YMIN = 37.7749
+SEEDED_EXTENT_XMAX = -122.3794
+SEEDED_EXTENT_YMAX = 37.8149
 
 
 def assert_query_features(response: httpx.Response) -> dict:
@@ -52,110 +54,21 @@ def _iter_gsr_coordinates(geometry: dict) -> list[tuple[float, float]]:
     return [(pt[0], pt[1]) for part in parts for pt in part]
 
 
-class _PolygonCentroidLayer:
-    def __init__(self, test_data: TestDataBuilder, service_id: str, layer_id: int) -> None:
-        self._fixture = test_data.fixture
-        self._schema = test_data.schema
-        self._service_id = service_id
-        self._layer_id = layer_id
-
-    @property
-    def layer_url(self) -> str:
-        return f"/rest/services/{self._service_id}/FeatureServer/{self._layer_id}"
-
-    def seed(self) -> None:
-        with self._fixture.get_connection(self._schema) as conn:
-            self._insert_catalog_rows(conn)
-            self._insert_polygon_row(conn)
-            conn.commit()
-        self._fixture.seed_metadata_v2_snapshot(schema=self._schema)
-
-    def cleanup(self) -> None:
-        with self._fixture.get_connection(self._schema) as conn:
-            conn.execute("DELETE FROM honua.features WHERE layer_id = %s;", (self._layer_id,))
-            conn.execute(
-                "DELETE FROM honua.service_layers WHERE service_name = %s AND layer_id = %s;",
-                (self._service_id, self._layer_id),
-            )
-            conn.execute("DELETE FROM honua.layer_fields WHERE layer_id = %s;", (self._layer_id,))
-            conn.execute("DELETE FROM honua.layers WHERE layer_id = %s;", (self._layer_id,))
-            conn.commit()
-        self._fixture.seed_metadata_v2_snapshot(schema=self._schema)
-
-    def wait_until_present(self, http_client: httpx.Client) -> None:
-        self._poll_layer_visibility(http_client, lambda present: present, "present")
-
-    def wait_until_absent(self, http_client: httpx.Client) -> None:
-        self._poll_layer_visibility(http_client, lambda present: not present, "absent")
-
-    def _insert_catalog_rows(self, conn) -> None:
-        conn.execute(
-            """
-            INSERT INTO honua.layers (
-                layer_id, layer_name, description, table_schema, table_name,
-                geometry_type, srid, extent, temporal_column, default_visibility
-            )
-            VALUES (
-                %s, 'Polygon Centroid Test Layer', 'Polygon layer for returnCentroid test',
-                'honua', 'features', 'Polygon', 4326,
-                ST_MakeEnvelope(-180, -90, 180, 90, 4326), 'created_at', true
-            )
-            ON CONFLICT (layer_id) DO NOTHING;
-            """,
-            (self._layer_id,),
-        )
-        conn.execute(
-            """
-            INSERT INTO honua.layer_fields (
-                layer_id, field_name, field_type, field_order, max_length, nullable, default_value, description
-            )
-            VALUES
-                (%s, 'objectid', 'Integer', 0, NULL, false, NULL, 'Object ID'),
-                (%s, 'name', 'String', 1, 255, true, NULL, 'Name'),
-                (%s, 'geometry', 'Geometry', 2, NULL, true, NULL, 'Geometry')
-            ON CONFLICT (layer_id, field_name) DO NOTHING;
-            """,
-            (self._layer_id, self._layer_id, self._layer_id),
-        )
-        conn.execute(
-            """
-            INSERT INTO honua.service_layers (service_name, layer_id, layer_order)
-            VALUES (%s, %s, 1)
-            ON CONFLICT (service_name, layer_id) DO NOTHING;
-            """,
-            (self._service_id, self._layer_id),
-        )
-
-    def _insert_polygon_row(self, conn) -> None:
-        conn.execute(
-            """
-            INSERT INTO honua.features (layer_id, geometry, attributes)
-            VALUES (%s, ST_SetSRID(ST_GeomFromText(%s), 4326), %s::jsonb);
-            """,
-            (self._layer_id, CENTROID_POLYGON_WKT, json.dumps({"name": "centroid_polygon"})),
-        )
-
-    def _poll_layer_visibility(self, http_client: httpx.Client, predicate, label: str) -> None:
-        deadline = time.monotonic() + METADATA_POLL_TIMEOUT_SECONDS
-        while True:
-            resp = http_client.get(self.layer_url, params={"f": "json"})
-            if predicate(resp.status_code == 200 and "error" not in resp.json()):
-                return
-            if time.monotonic() >= deadline:
-                raise AssertionError(
-                    f"Timed out waiting for layer {self._layer_id} to be {label}: {resp.text[:200]}"
-                )
-            time.sleep(0.2)
-
-
 @pytest.fixture
-def polygon_centroid_layer(test_data: TestDataBuilder, test_service_id: str, test_layer_id: int):
-    layer = _PolygonCentroidLayer(test_data, test_service_id, test_layer_id + 500)
+def polygon_centroid_layer(
+    http_client: httpx.Client,
+    test_data: TestDataBuilder,
+    test_service_id: str,
+    test_layer_id: int,
+):
+    layer = PolygonCentroidLayer(test_data, test_service_id, test_layer_id + 500)
     layer.seed()
+    layer.wait_until_present(http_client)
     try:
         yield layer
     finally:
         layer.cleanup()
+        layer.wait_until_absent(http_client)
 
 
 class TestQueryOrderBy:
@@ -355,29 +268,24 @@ class TestQuerySpecialOutputs:
     def test_query_return_centroid(
         self,
         http_client: httpx.Client,
-        polygon_centroid_layer: _PolygonCentroidLayer,
+        polygon_centroid_layer: PolygonCentroidLayer,
     ):
         """Query a polygon layer with returnCentroid=true and verify centroid coordinates."""
-        try:
-            polygon_centroid_layer.wait_until_present(http_client)
-            response = http_client.get(
-                f"{polygon_centroid_layer.layer_url}/query",
-                params={
-                    "where": "1=1",
-                    "returnGeometry": "true",
-                    "returnCentroid": "true",
-                    "f": "json",
-                },
-            )
-            data = assert_query_features(response)
-            assert len(data["features"]) == 1, data
-            centroid = data["features"][0].get("centroid")
-            assert isinstance(centroid, dict), data["features"][0]
-            assert centroid.get("x") == pytest.approx(CENTROID_EXPECTED_X, abs=1e-4), centroid
-            assert centroid.get("y") == pytest.approx(CENTROID_EXPECTED_Y, abs=1e-4), centroid
-        finally:
-            polygon_centroid_layer.cleanup()
-            polygon_centroid_layer.wait_until_absent(http_client)
+        response = http_client.get(
+            f"{polygon_centroid_layer.layer_url}/query",
+            params={
+                "where": "1=1",
+                "returnGeometry": "true",
+                "returnCentroid": "true",
+                "f": "json",
+            },
+        )
+        data = assert_query_features(response)
+        assert len(data["features"]) == 1, data
+        centroid = data["features"][0].get("centroid")
+        assert isinstance(centroid, dict), data["features"][0]
+        assert centroid.get("x") == pytest.approx(CENTROID_EXPECTED_X, abs=1e-4), centroid
+        assert centroid.get("y") == pytest.approx(CENTROID_EXPECTED_Y, abs=1e-4), centroid
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -402,8 +310,10 @@ class TestQuerySpecialOutputs:
         for bound in ("xmin", "ymin", "xmax", "ymax"):
             value = extent.get(bound)
             assert isinstance(value, (int, float)) and not isinstance(value, bool), extent
-        assert extent["xmin"] < extent["xmax"], extent
-        assert extent["ymin"] < extent["ymax"], extent
+        assert extent["xmin"] == pytest.approx(SEEDED_EXTENT_XMIN, abs=1e-4), extent
+        assert extent["ymin"] == pytest.approx(SEEDED_EXTENT_YMIN, abs=1e-4), extent
+        assert extent["xmax"] == pytest.approx(SEEDED_EXTENT_XMAX, abs=1e-4), extent
+        assert extent["ymax"] == pytest.approx(SEEDED_EXTENT_YMAX, abs=1e-4), extent
 
     @pytest.mark.integration
     @pytest.mark.featureserver

@@ -19,7 +19,11 @@ import pytest
 import httpx
 
 from shared.geometry import GeometryGenerator
-from shared.geoservices import assert_geoservices_error, assert_geoservices_feature_set
+from shared.geoservices import (
+    assert_geoservices_error,
+    assert_geoservices_feature_set,
+    extract_object_id,
+)
 
 
 def _assert_edit_results_succeeded(data: dict, key: str, expected_count: int) -> list[dict]:
@@ -29,14 +33,6 @@ def _assert_edit_results_succeeded(data: dict, key: str, expected_count: int) ->
     for entry in results:
         assert isinstance(entry, dict) and entry.get("success") is True, results
     return results
-
-
-def _extract_object_id(attributes: dict) -> int:
-    for key in ("OBJECTID", "objectid", "id"):
-        value = attributes.get(key)
-        if value is not None:
-            return value
-    raise AssertionError(f"Feature attributes missing object ID: {attributes}")
 
 
 def _assert_object_ids_absent(
@@ -66,7 +62,7 @@ def _assert_persisted_names(
     )
     data = assert_geoservices_feature_set(response)
     persisted = {
-        _extract_object_id(feature["attributes"]): feature["attributes"].get("name")
+        extract_object_id(feature["attributes"]): feature["attributes"].get("name")
         for feature in data["features"]
     }
     expected = {oid: name for oid, name in expected_names.items() if name is not None}

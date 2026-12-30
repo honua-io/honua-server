@@ -27,7 +27,7 @@ def test_add_null_geometry_fails_when_server_rejects_insert() -> None:
     )
     with pytest.raises(AssertionError):
         test_geometry_types.TestGeometryTypes().test_add_null_geometry(
-            client, "svc", 1000, GeometryGenerator()
+            client, "svc", 1000
         )
 
 
@@ -37,7 +37,7 @@ def test_add_null_geometry_passes_when_insert_succeeds_and_stores_null() -> None
         get_responses=[FakeHttpResponse(200, {"features": [{"attributes": {"objectid": 5}, "geometry": None}]})],
     )
     test_geometry_types.TestGeometryTypes().test_add_null_geometry(
-        client, "svc", 1000, GeometryGenerator()
+        client, "svc", 1000
     )
 
 

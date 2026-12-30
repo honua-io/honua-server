@@ -209,10 +209,8 @@ class TestGeometryTypes:
         http_client: httpx.Client,
         test_service_id: str,
         test_layer_id: int,
-        geometry_generator: GeometryGenerator,
     ):
         """Add and retrieve a feature with null geometry."""
-        del geometry_generator
         adds = [
             {
                 "geometry": None,

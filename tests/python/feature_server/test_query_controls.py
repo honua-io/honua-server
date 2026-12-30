@@ -11,6 +11,7 @@ from shared.geometry import GeometryGenerator
 
 from . import test_query, test_query_advanced, test_query_matrix
 from ._control_http_client import FakeHttpClient, FakeHttpResponse
+from ._polygon_centroid_layer import PolygonCentroidLayer
 
 
 @pytest.fixture(autouse=True)
@@ -123,16 +124,19 @@ def test_out_sr_tests_reject_missing_sr_and_unprojected_coords() -> None:
 def test_special_outputs_reject_missing_requested_keys() -> None:
     special = test_query_advanced.TestQuerySpecialOutputs()
     with pytest.raises(AssertionError):
-        special.test_query_return_extent_only(FakeHttpClient(get_responses=[FakeHttpResponse(200, {"features": []})]), "svc", 1000)
+        special.test_query_return_extent_only(FakeHttpClient(get_responses=[FakeHttpResponse(200, {"count": 10})]), "svc", 1000)
+    declared_world_extent = {"extent": {"xmin": -180.0, "ymin": -90.0, "xmax": 180.0, "ymax": 90.0}}
+    with pytest.raises(AssertionError):
+        special.test_query_return_extent_only(FakeHttpClient(get_responses=[FakeHttpResponse(200, declared_world_extent)]), "svc", 1000)
+    seeded_extent = {"extent": {"xmin": -122.4194, "ymin": 37.7749, "xmax": -122.3794, "ymax": 37.8149}}
+    special.test_query_return_extent_only(FakeHttpClient(get_responses=[FakeHttpResponse(200, seeded_extent)]), "svc", 1000)
     with pytest.raises(AssertionError):
         special.test_query_return_ids_only(FakeHttpClient(get_responses=[FakeHttpResponse(200, {"objectIdFieldName": "objectid"})]), "svc", 1000)
 
-    layer = test_query_advanced._PolygonCentroidLayer(_FakeTestData(), "svc", 1500)
+    layer = PolygonCentroidLayer(_FakeTestData(), "svc", 1500)
     centroid_client = FakeHttpClient(
         get_responses=[
-            FakeHttpResponse(200, {"id": 1500, "geometryType": "esriGeometryPolygon"}),
             FakeHttpResponse(200, {"features": [{"attributes": {"name": "centroid_polygon"}, "geometry": {"rings": []}}]}),
-            FakeHttpResponse(200, {"error": {"code": 404}}),
         ]
     )
     with pytest.raises(AssertionError):

@@ -22,15 +22,11 @@ import httpx
 import pytest
 from shapely.geometry import shape
 from shared.geometry import GeometryGenerator
-from shared.geoservices import assert_geoservices_error, assert_geoservices_feature_set
-
-
-def _extract_object_id(attributes: dict) -> int:
-    for key in ("OBJECTID", "objectid", "id"):
-        value = attributes.get(key)
-        if value is not None:
-            return value
-    raise AssertionError(f"Feature attributes missing object ID: {attributes}")
+from shared.geoservices import (
+    assert_geoservices_error,
+    assert_geoservices_feature_set,
+    extract_object_id,
+)
 
 
 class TestQueryBasic:
@@ -46,7 +42,7 @@ class TestQueryBasic:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "f": "json"},
         )
-        assert response.status_code == 200
+        assert_geoservices_feature_set(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -58,7 +54,7 @@ class TestQueryBasic:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             data={"where": "1=1", "f": "json"},
         )
-        assert response.status_code == 200
+        assert_geoservices_feature_set(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -70,9 +66,7 @@ class TestQueryBasic:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "f": "json"},
         )
-        data = response.json()
-        assert "features" in data
-        assert isinstance(data["features"], list)
+        assert_geoservices_feature_set(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -84,8 +78,9 @@ class TestQueryBasic:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "f": "json", "resultRecordCount": 10},
         )
-        data = response.json()
-        features = data.get("features", [])
+        data = assert_geoservices_feature_set(response)
+        features = data["features"]
+        assert features, data
 
         for feature in features:
             assert "attributes" in feature
@@ -323,7 +318,7 @@ class TestQuerySpatial:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        assert_geoservices_feature_set(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -348,7 +343,7 @@ class TestQuerySpatial:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        assert_geoservices_feature_set(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -373,7 +368,7 @@ class TestQuerySpatial:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        assert_geoservices_feature_set(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -413,7 +408,7 @@ class TestQuerySpatial:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        assert_geoservices_feature_set(response)
 
 
 class TestQueryOutput:
@@ -529,8 +524,8 @@ class TestQueryPagination:
 
         assert len(page1["features"]) == 2, page1
         assert len(page2["features"]) == 2, page2
-        page1_ids = {_extract_object_id(f.get("attributes", {})) for f in page1["features"]}
-        page2_ids = {_extract_object_id(f.get("attributes", {})) for f in page2["features"]}
+        page1_ids = {extract_object_id(f.get("attributes", {})) for f in page1["features"]}
+        page2_ids = {extract_object_id(f.get("attributes", {})) for f in page2["features"]}
         assert len(page1_ids) == 2 and len(page2_ids) == 2, (page1_ids, page2_ids)
         assert page1_ids.isdisjoint(page2_ids), (page1_ids, page2_ids)
 
