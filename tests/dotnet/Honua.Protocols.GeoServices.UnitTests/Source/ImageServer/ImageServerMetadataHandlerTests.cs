@@ -430,7 +430,8 @@ public class ImageServerMetadataHandlerTests
 
         var jsonResult = result.Should().BeOfType<JsonHttpResult<ImageServerServiceInfo>>().Which;
         jsonResult.Value!.SpatialReference.Wkid.Should().Be(4326);
-        jsonResult.Value.FullExtent.SpatialReference.Wkid.Should().Be(4326);
+        jsonResult.Value.FullExtent.Should().NotBeNull();
+        jsonResult.Value.FullExtent!.SpatialReference.Wkid.Should().Be(4326);
     }
 
     [UnitTheory]
