@@ -133,8 +133,9 @@ public sealed class MvtTileCacheTests
     {
         var (storage, _) = CreateFakeStorage();
         var logger = Substitute.For<ILogger>();
-        using var services = CreateServices(
-            storage, configure: collection => AddFailingChangeTracker(collection, logger));
+        var collection = CreateServiceCollection(storage);
+        AddFailingChangeTracker(collection, logger);
+        using var services = collection.BuildServiceProvider();
 
         var plan = await MvtTileCache.TryPlanAsync(
             new DefaultHttpContext { RequestServices = services },
@@ -361,8 +362,19 @@ public sealed class MvtTileCacheTests
     private static ServiceProvider CreateServices(
         ICloudFileStorage storage,
         IRowLevelSecurityFilterSource? rlsSource = null,
-        IReadOnlyDictionary<string, JsonElement>? bindingOptions = null,
-        Action<IServiceCollection>? configure = null)
+        IReadOnlyDictionary<string, JsonElement>? bindingOptions = null)
+    {
+        var services = CreateServiceCollection(storage, bindingOptions);
+        if (rlsSource is not null)
+        {
+            services.AddSingleton(rlsSource);
+        }
+        return services.BuildServiceProvider();
+    }
+
+    private static ServiceCollection CreateServiceCollection(
+        ICloudFileStorage storage,
+        IReadOnlyDictionary<string, JsonElement>? bindingOptions = null)
     {
         var graphProvider = new TestMetadataV2GraphBuilder()
             .AddResource("res-1", "parcels", MetadataV2ObjectType.FeatureDataset)
@@ -375,12 +387,7 @@ public sealed class MvtTileCacheTests
         services.AddSingleton(storage);
         services.AddSingleton(Options.Create(new CloudStorageOptions { Enabled = true }));
         services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
-        if (rlsSource is not null)
-        {
-            services.AddSingleton(rlsSource);
-        }
-        configure?.Invoke(services);
-        return services.BuildServiceProvider();
+        return services;
     }
 
     internal static (ICloudFileStorage Storage, ConcurrentDictionary<string, (byte[] Data, string ContentType)> Objects) CreateFakeStorage()
