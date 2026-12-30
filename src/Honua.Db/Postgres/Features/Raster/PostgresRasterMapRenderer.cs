@@ -215,7 +215,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
                 }
             }
 
-            return ResolveDisplayStretch(stats, hasRasterWithoutStatistics);
+            return ResolveDisplayStretch(stats, hasRasterWithoutStatistics ? MapDisplayStretch.Unknown : MapDisplayStretch.ByteRange);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
         {
@@ -223,7 +223,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
         }
     }
 
-    private static MapDisplayStretch ResolveDisplayStretch(List<RasterStatistics> stats, bool hasRasterWithoutStatistics)
+    private static MapDisplayStretch ResolveDisplayStretch(List<RasterStatistics> stats, MapDisplayStretch withoutStretch)
     {
         if (stats.Count == 0)
         {
@@ -232,12 +232,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
 
         var bounds = DefaultDisplayStretch.Resolve(
             stats.Count > DefaultDisplayStretch.ColorBands ? stats[..DefaultDisplayStretch.ColorBands] : stats);
-        if (bounds is { Count: > 0 })
-        {
-            return MapDisplayStretch.Stretched(bounds);
-        }
-
-        return hasRasterWithoutStatistics ? MapDisplayStretch.Unknown : MapDisplayStretch.ByteRange;
+        return bounds is { Count: > 0 } ? MapDisplayStretch.Stretched(bounds) : withoutStretch;
     }
 
     private static bool IsRasterStorageUnavailable(PostgresException exception)
