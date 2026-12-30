@@ -137,13 +137,13 @@ public sealed class FeatureDataAccessEditReceiptTests
         var unexpected = CreateSerializationFailureException();
 
         var failed = FeatureDataAccess.CreateFailedOperationResult(
-            unexpected, new FeatureDataAccess.EditOperationFailureContext("Update", LayerId: 7, ObjectId: 42), logger);
+            unexpected, new FeatureDataAccess.EditOperationFailureContext("Update", LayerId: 17, ObjectId: 42), logger);
 
         failed.IsSuccess.Should().BeFalse();
         logger.Entries.Should().ContainSingle(entry =>
             entry.Level >= LogLevel.Warning
             && entry.Exception == unexpected
-            && entry.Message.Contains("7", StringComparison.Ordinal)
+            && entry.Message.Contains("layer 17", StringComparison.Ordinal)
             && entry.Message.Contains("42", StringComparison.Ordinal)
             && entry.Message.Contains("Update", StringComparison.Ordinal)
             && entry.Message.Contains(PostgresErrorCodes.SerializationFailure, StringComparison.Ordinal));
@@ -151,11 +151,11 @@ public sealed class FeatureDataAccessEditReceiptTests
         logger.Clear();
 
         FeatureDataAccess.CreateFailedOperationResult(
-            new ResourceNotFoundException("missing"), new FeatureDataAccess.EditOperationFailureContext("Delete", LayerId: 7, ObjectId: 99), logger);
+            new ResourceNotFoundException("missing"), new FeatureDataAccess.EditOperationFailureContext("Delete", LayerId: 17, ObjectId: 99), logger);
         FeatureDataAccess.CreateFailedOperationResult(
-            new ResourceConflictException("conflict"), new FeatureDataAccess.EditOperationFailureContext("Update", LayerId: 7, ObjectId: 99), logger);
+            new ResourceConflictException("conflict"), new FeatureDataAccess.EditOperationFailureContext("Update", LayerId: 17, ObjectId: 99), logger);
         FeatureDataAccess.CreateFailedOperationResult(
-            new RowSecurityWriteCheckFailedException("rls"), new FeatureDataAccess.EditOperationFailureContext("Update", LayerId: 7, ObjectId: 99), logger);
+            new RowSecurityWriteCheckFailedException(99), new FeatureDataAccess.EditOperationFailureContext("Update", LayerId: 17, ObjectId: 99), logger);
 
         logger.Entries.Should().NotContain(entry => entry.Level >= LogLevel.Warning);
     }
