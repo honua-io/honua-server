@@ -407,8 +407,9 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
                 payloadContent);
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            document.RootElement.TryGetProperty("error", out _).Should().BeFalse();
+            var body = await response.Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(body);
+            document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
             document.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
             reader.LastH3Query.Should().NotBeNull();
             reader.LastH3Query!.Value.Resolution.Should().Be(7);
@@ -441,8 +442,9 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
                 payloadContent);
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            document.RootElement.TryGetProperty("error", out _).Should().BeFalse();
+            var body = await response.Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(body);
+            document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
             reader.LastH3Query.Should().NotBeNull();
             reader.LastH3Query!.Value.Resolution.Should().Be(7);
         }
@@ -743,7 +745,8 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
         {
             LastFeatureQuery = query;
             LastH3Query = h3Query;
-            if (h3Query.SummaryDefinitions.GetValueOrDefault().Any(summary => summary.Kind == SpatialAggregationSummaryKind.Histogram && (!summary.HistogramMin.HasValue || !summary.HistogramMax.HasValue)))
+            if (h3Query.SummaryDefinitions is { IsDefaultOrEmpty: false } summaryDefinitions
+                && summaryDefinitions.Any(summary => summary.Kind == SpatialAggregationSummaryKind.Histogram && (!summary.HistogramMin.HasValue || !summary.HistogramMax.HasValue)))
             {
                 throw new InvalidOperationException("Histogram cell summaries must have finite bounds before query execution.");
             }
@@ -761,8 +764,9 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
 
         private string BuildCellHistogramJson(H3AggregationQuery h3Query)
         {
-            var histogramSummary = h3Query.SummaryDefinitions.GetValueOrDefault()
-                .FirstOrDefault(summary => summary.Kind == SpatialAggregationSummaryKind.Histogram);
+            var histogramSummary = h3Query.SummaryDefinitions is { IsDefaultOrEmpty: false } summaryDefinitions
+                ? summaryDefinitions.FirstOrDefault(summary => summary.Kind == SpatialAggregationSummaryKind.Histogram)
+                : null;
             return histogramSummary is { HistogramMin: { } hMin, HistogramMax: { } hMax } && hMin.CompareTo(hMax) == 0
                 ? string.Format(CultureInfo.InvariantCulture, "{{\"kind\":\"histogram\",\"buckets\":[{{\"min\":{0},\"max\":{1},\"count\":{2},\"includeMin\":true,\"includeMax\":true}}]}}", hMin, hMax, _cellCount)
                 : "{\"kind\":\"histogram\",\"buckets\":[{\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}";
