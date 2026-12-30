@@ -773,6 +773,11 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             throw new ArgumentException("LIKE ... ESCAPE requires a value, a pattern, and an escape character.");
         }
 
+        if (GetExactTemporalFieldType(function.Arguments[0], context) is not null)
+        {
+            throw new ArgumentException("Exact temporal fields do not support LIKE comparisons.");
+        }
+
         var value = function.Arguments[0] is GeometryLiteral
             ? TranslateGeometryExpression(function.Arguments[0], context)
             : TranslateExpression(function.Arguments[0], context);

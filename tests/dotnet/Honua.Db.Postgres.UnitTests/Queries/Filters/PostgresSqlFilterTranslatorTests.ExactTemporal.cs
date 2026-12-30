@@ -47,6 +47,8 @@ public partial class PostgresSqlFilterTranslatorTests
     [InlineData("NOW")]
     [InlineData("CURRENT_TIMESTAMP")]
     [InlineData("CURRENT_DATE")]
+    [InlineData("MINDATETIME")]
+    [InlineData("MAXDATETIME")]
     public void Translate_TimestampOffsetComparedToTemporalFunction_ConvertsBothOrdersAndInListToEpochSeconds(string functionName)
     {
         var resource = CreateResource() with { SchemaFields = [Field("ts_offset_col", MetadataV2FieldType.TimestampOffset)] };
@@ -58,6 +60,125 @@ public partial class PostgresSqlFilterTranslatorTests
         leftExact.Sql.Split(" > ")[1].Should().StartWith("EXTRACT(EPOCH FROM (").And.EndWith("::timestamptz)");
         rightExact.Sql.Split(" < ")[0].Should().StartWith("EXTRACT(EPOCH FROM (").And.EndWith("::timestamptz)");
         inList.Sql.Should().Contain(" IN (EXTRACT(EPOCH FROM (");
+    }
+
+    [Theory]
+    [InlineData("DATE")]
+    [InlineData("TIMESTAMP")]
+    public void Translate_TimestampOffsetComparedToTemporalCastOrDateFunction_ConvertsToEpochSeconds(string targetType)
+    {
+        var resource = CreateResource() with
+        {
+            SchemaFields = [Field("ts_offset_col", MetadataV2FieldType.TimestampOffset), Field("dt_col", MetadataV2FieldType.DateTime)],
+        };
+        var translator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
+        var castCall = new FunctionCall("CAST", [new PropertyReference("dt_col"), new Literal(targetType, LiteralType.Text)]);
+        var dateFn = new FunctionCall("DATE", [new PropertyReference("dt_col")]);
+        var castResult = translator.Translate(new BinaryExpression(new PropertyReference("ts_offset_col"), BinaryOperator.GreaterThan, castCall), resource);
+        var dateFnResult = translator.Translate(new BinaryExpression(dateFn, BinaryOperator.LessThan, new PropertyReference("ts_offset_col")), resource);
+        castResult.Sql.Split(" > ")[1].Should().StartWith("EXTRACT(EPOCH FROM (").And.EndWith("::timestamptz)");
+        dateFnResult.Sql.Split(" < ")[0].Should().StartWith("EXTRACT(EPOCH FROM (").And.EndWith("::timestamptz)");
+    }
+
+    [Fact]
+    public void Translate_TimestampOffsetComparedToLiteralPlusInterval_ConvertsBothOrdersAndInListToEpochSeconds()
+    {
+        var resource = CreateResource() with { SchemaFields = [Field("ts_offset_col", MetadataV2FieldType.TimestampOffset)] };
+        var translator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
+        var shifted = new BinaryExpression(
+            new Literal(new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), LiteralType.DateTime),
+            BinaryOperator.Add,
+            new FunctionCall("INTERVAL", [new Literal(1L, LiteralType.Number), new Literal("DAY", LiteralType.Text)]));
+        var leftExact = translator.Translate(new BinaryExpression(new PropertyReference("ts_offset_col"), BinaryOperator.GreaterThan, shifted), resource);
+        var rightExact = translator.Translate(new BinaryExpression(shifted, BinaryOperator.LessThan, new PropertyReference("ts_offset_col")), resource);
+        var inList = translator.Translate(new BinaryExpression(new PropertyReference("ts_offset_col"), BinaryOperator.In, new ValueList([shifted])), resource);
+        leftExact.Sql.Split(" > ")[1].Should().StartWith("EXTRACT(EPOCH FROM ((").And.EndWith("::timestamptz)");
+        rightExact.Sql.Split(" < ")[0].Should().StartWith("EXTRACT(EPOCH FROM ((").And.EndWith("::timestamptz)");
+        inList.Sql.Should().Contain(" IN (EXTRACT(EPOCH FROM ((");
+    }
+
+    [Fact]
+    public void Translate_TimestampOffsetSubtractTemporalLiteralOrProperty_SkipsExactTemporalRewriting()
+    {
+        var resource = CreateResource() with
+        {
+            SchemaFields = [Field("ts_offset_col", MetadataV2FieldType.TimestampOffset), Field("other_ts", MetadataV2FieldType.TimestampOffset)],
+        };
+        var translator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
+        var litSub = translator.Translate(
+            new BinaryExpression(
+                new PropertyReference("ts_offset_col"),
+                BinaryOperator.Subtract,
+                new Literal(new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), LiteralType.DateTime)),
+            resource);
+        var propSub = translator.Translate(
+            new BinaryExpression(new PropertyReference("ts_offset_col"), BinaryOperator.Subtract, new PropertyReference("other_ts")),
+            resource);
+        litSub.Sql.Should().NotContain("regexp_replace(").And.Contain("::timestamptz - ");
+        propSub.Sql.Should().NotContain("regexp_replace(").And.Contain("::timestamptz - ");
+    }
+
+    [Fact]
+    public void Translate_TimeComparedToTimeFunctionsAndLiteralPlusInterval_ConvertsBothOrdersAndInListToEpochSeconds()
+    {
+        var resource = CreateResource() with
+        {
+            SchemaFields = [Field("time_col", MetadataV2FieldType.Time), Field("dt_col", MetadataV2FieldType.DateTime)],
+        };
+        var translator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
+        var interval = new FunctionCall("INTERVAL", [new Literal(1L, LiteralType.Number), new Literal("HOUR", LiteralType.Text)]);
+        FilterExpression[] timeExpressions =
+        [
+            new FunctionCall("CURRENT_TIME", []),
+            new FunctionCall("TIME", [new PropertyReference("dt_col")]),
+            new FunctionCall("CAST", [new Literal("12:30:00", LiteralType.Text), new Literal("TIME", LiteralType.Text)]),
+            new BinaryExpression(new Literal(new TimeOnly(12, 0), LiteralType.Text), BinaryOperator.Add, interval),
+            new BinaryExpression(new PropertyReference("time_col"), BinaryOperator.Add, interval),
+        ];
+
+        foreach (var expr in timeExpressions)
+        {
+            var left = translator.Translate(new BinaryExpression(new PropertyReference("time_col"), BinaryOperator.GreaterThan, expr), resource);
+            var right = translator.Translate(new BinaryExpression(expr, BinaryOperator.LessThan, new PropertyReference("time_col")), resource);
+            var inList = translator.Translate(new BinaryExpression(new PropertyReference("time_col"), BinaryOperator.In, new ValueList([expr])), resource);
+            left.Sql.Split(" > ")[1].Should().StartWith("EXTRACT(EPOCH FROM (").And.EndWith("::time)");
+            right.Sql.Split(" < ")[0].Should().StartWith("EXTRACT(EPOCH FROM (").And.EndWith("::time)");
+            inList.Sql.Should().Contain(" IN (EXTRACT(EPOCH FROM (");
+        }
+    }
+
+    [Fact]
+    public void Translate_TimestampOffsetComparedToCurrentTimeOrLikeEscapeOrDateDiff_ThrowsArgumentException()
+    {
+        var resource = CreateResource() with
+        {
+            SchemaFields =
+            [
+                Field("ts_offset_col", MetadataV2FieldType.TimestampOffset),
+                Field("date_a", MetadataV2FieldType.Date),
+                Field("date_b", MetadataV2FieldType.Date),
+            ],
+        };
+        var translator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
+        var vsCurrentTime = () => translator.Translate(
+            new BinaryExpression(new PropertyReference("ts_offset_col"), BinaryOperator.GreaterThan, new FunctionCall("CURRENT_TIME", [])),
+            resource);
+        var likeEscape = () => translator.Translate(
+            new FunctionCall("LIKE_ESCAPE", [new PropertyReference("ts_offset_col"), new Literal("2026%", LiteralType.Text), new Literal("!", LiteralType.Text)]),
+            resource);
+        var notLikeEscape = () => translator.Translate(
+            new FunctionCall("NOT_LIKE_ESCAPE", [new PropertyReference("ts_offset_col"), new Literal("2026%", LiteralType.Text), new Literal("!", LiteralType.Text)]),
+            resource);
+        var plusDateDiff = () => translator.Translate(
+            new BinaryExpression(
+                new PropertyReference("ts_offset_col"),
+                BinaryOperator.Add,
+                new BinaryExpression(new PropertyReference("date_a"), BinaryOperator.Subtract, new PropertyReference("date_b"))),
+            resource);
+        vsCurrentTime.Should().Throw<ArgumentException>();
+        likeEscape.Should().Throw<ArgumentException>();
+        notLikeEscape.Should().Throw<ArgumentException>();
+        plusDateDiff.Should().Throw<ArgumentException>();
     }
 
     [Fact]

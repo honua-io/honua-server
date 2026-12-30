@@ -106,18 +106,18 @@ internal partial class PostgresSqlFilterTranslator
 
     private string TranslateOppositeTimeOperand(FilterExpression operand, FilterTranslationContext context)
     {
-        if (IsTimeArithmeticExpression(operand, context))
-        {
-            return $"EXTRACT(EPOCH FROM ({TranslateExpression(operand, context)})::time)";
-        }
-
         if (IsTimestampOrDateExpression(operand, context))
         {
             throw new ArgumentException("Time-only fields cannot be compared with date or timestamp expressions.");
         }
 
-        return operand is Literal { Value: not null } literal
-            ? TranslateExactLiteral(MetadataV2FieldType.Time, literal)
+        if (operand is Literal { Value: not null } literal)
+        {
+            return TranslateExactLiteral(MetadataV2FieldType.Time, literal);
+        }
+
+        return IsTimeOnlyExpression(operand, context)
+            ? $"EXTRACT(EPOCH FROM ({TranslateExpression(operand, context)})::time)"
             : TranslateExpression(operand, context);
     }
 
@@ -128,13 +128,13 @@ internal partial class PostgresSqlFilterTranslator
             throw new ArgumentException("Time-only fields cannot be compared with date or timestamp expressions.");
         }
 
-        if (IsTimestampOrDateExpression(operand, context))
+        if (operand is Literal { Value: not null } literal)
         {
-            return $"EXTRACT(EPOCH FROM ({TranslateExpression(operand, context)})::timestamptz)";
+            return TranslateExactLiteral(MetadataV2FieldType.TimestampOffset, literal);
         }
 
-        return operand is Literal { Value: not null } literal
-            ? TranslateExactLiteral(MetadataV2FieldType.TimestampOffset, literal)
+        return IsTimestampOrDateExpression(operand, context)
+            ? $"EXTRACT(EPOCH FROM ({TranslateExpression(operand, context)})::timestamptz)"
             : TranslateExpression(operand, context);
     }
 
@@ -184,8 +184,11 @@ internal partial class PostgresSqlFilterTranslator
         {
             PropertyReference property => context.TryGetField(property.PropertyName)?.Type is
                 MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.TimestampOffset,
+            Literal { Type: LiteralType.Date or LiteralType.DateTime, Value: not null } => true,
+            Literal { Value: DateTimeOffset or DateTime or DateOnly } => true,
             FunctionCall function => function.FunctionName.ToUpperInvariant() is
-                "NOW" or "CURRENT_TIMESTAMP" or "CURRENT_DATE" or "DATE" or "MINDATETIME" or "MAXDATETIME",
+                "NOW" or "CURRENT_TIMESTAMP" or "CURRENT_DATE" or "DATE" or "MINDATETIME" or "MAXDATETIME"
+                || GetCastBaseType(function) is "DATE" or "TIMESTAMP",
             BinaryExpression { Operator: BinaryOperator.Add } add =>
                 (IsTimestampOrDateExpression(add.Left, context) && IsIntervalExpression(add.Right, context))
                 || (IsIntervalExpression(add.Left, context) && IsTimestampOrDateExpression(add.Right, context)),
@@ -195,13 +198,12 @@ internal partial class PostgresSqlFilterTranslator
         };
 
     private static bool IsTimeOnlyExpression(FilterExpression expression, FilterTranslationContext context)
-        => expression is PropertyReference property
-            ? context.TryGetField(property.PropertyName)?.Type == MetadataV2FieldType.Time
-            : IsTimeArithmeticExpression(expression, context);
-
-    private static bool IsTimeArithmeticExpression(FilterExpression expression, FilterTranslationContext context)
         => expression switch
         {
+            PropertyReference property => context.TryGetField(property.PropertyName)?.Type == MetadataV2FieldType.Time,
+            Literal { Value: TimeOnly } => true,
+            FunctionCall function => function.FunctionName.ToUpperInvariant() is "CURRENT_TIME" or "TIME"
+                || GetCastBaseType(function) == "TIME",
             BinaryExpression { Operator: BinaryOperator.Add } add =>
                 (IsTimeOnlyExpression(add.Left, context) && IsIntervalExpression(add.Right, context))
                 || (IsIntervalExpression(add.Left, context) && IsTimeOnlyExpression(add.Right, context)),
@@ -210,15 +212,34 @@ internal partial class PostgresSqlFilterTranslator
             _ => false
         };
 
+    private static bool IsDateOnlyExpression(FilterExpression expression, FilterTranslationContext context)
+        => expression switch
+        {
+            PropertyReference property => context.TryGetField(property.PropertyName)?.Type == MetadataV2FieldType.Date,
+            Literal { Type: LiteralType.Date, Value: not null } or Literal { Value: DateOnly } => true,
+            FunctionCall function => function.FunctionName.ToUpperInvariant() is "CURRENT_DATE" or "DATE"
+                || GetCastBaseType(function) == "DATE",
+            _ => false
+        };
+
     private static bool IsIntervalExpression(FilterExpression expression, FilterTranslationContext context)
         => expression switch
         {
             FunctionCall function => string.Equals(function.FunctionName, "INTERVAL", StringComparison.OrdinalIgnoreCase),
             BinaryExpression { Operator: BinaryOperator.Subtract } sub =>
-                (IsTimestampOrDateExpression(sub.Left, context) && IsTimestampOrDateExpression(sub.Right, context))
+                (IsTimestampOrDateExpression(sub.Left, context)
+                    && IsTimestampOrDateExpression(sub.Right, context)
+                    && !(IsDateOnlyExpression(sub.Left, context) && IsDateOnlyExpression(sub.Right, context)))
                 || (IsTimeOnlyExpression(sub.Left, context) && IsTimeOnlyExpression(sub.Right, context)),
             _ => false
         };
+
+    private static string? GetCastBaseType(FunctionCall function)
+        => string.Equals(function.FunctionName, "CAST", StringComparison.OrdinalIgnoreCase)
+            && function.Arguments.Count == 2
+            && function.Arguments[1] is Literal { Type: LiteralType.Text, Value: string raw }
+            ? SplitCastType(raw.Trim('\'', '"').ToUpperInvariant()).BaseType
+            : null;
 
     private static bool IsCompatibleSubtractOperand(
         MetadataV2FieldType exactType,
