@@ -125,4 +125,38 @@ public sealed class LambdaAotDockerfileTests
             renderSource.Should().NotContain("SKTypeface.Default");
         }
     }
+
+    [ArchitectureTest]
+    public void ChiseledRootfsStage_AppendsManagedDatabaseCaBundleMatchingDockerfileAot()
+    {
+        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var lambdaStage = ExtractChiseledRootfsStage(
+            File.ReadAllText(ArchitectureTestHelpers.CombinePath(repositoryRoot, "docker", "Dockerfile.lambda.aot")));
+        var aotStage = ExtractChiseledRootfsStage(
+            File.ReadAllText(ArchitectureTestHelpers.CombinePath(repositoryRoot, "docker", "Dockerfile.aot")));
+
+        const string expectedUrl = "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem";
+        const string expectedPin = "90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b  /tmp/rds-ca.pem";
+        const string expectedTarget = "/rootfs/etc/ssl/certs/ca-certificates.crt";
+
+        foreach (var stage in new[] { aotStage, lambdaStage })
+        {
+            stage.Should().Contain("SHELL [\"/bin/bash\", \"-o\", \"pipefail\", \"-c\"]");
+            stage.Should().Contain(expectedUrl);
+            stage.Should().Contain(expectedPin);
+            stage.Should().Contain("sha256sum -c -");
+            stage.Should().Contain(expectedTarget);
+        }
+    }
+
+    private static string ExtractChiseledRootfsStage(string dockerfile)
+    {
+        const string stageHeader = "FROM ${DOTNET_SDK_IMAGE} AS chiseled-rootfs";
+        const string nextStageHeader = "\nFROM scratch AS chiseled-base";
+        var start = dockerfile.IndexOf(stageHeader, StringComparison.Ordinal);
+        var end = dockerfile.IndexOf(nextStageHeader, start, StringComparison.Ordinal);
+        start.Should().BeGreaterThanOrEqualTo(0);
+        end.Should().BeGreaterThan(start);
+        return dockerfile[start..end];
+    }
 }
