@@ -10,7 +10,7 @@ using Honua.Db.Postgres.Queries.Filters;
 namespace Honua.Db.Postgres.Tests.Queries.Filters;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public class PostgresSqlFilterTranslatorTests
+public partial class PostgresSqlFilterTranslatorTests
 {
     private readonly PostgresSqlFilterTranslator _translator = new();
     private readonly MetadataV2Object _resource;
