@@ -1825,6 +1825,7 @@ internal static partial class FeatureServerEndpoints
             return await TryReadDeleteFeaturesFormAsync(request, queryValidator, cancellationToken);
         }
 
+        // Clients that put every selection parameter in the query string post no body and no Content-Type.
         if (request.ContentLength is null or 0 && string.IsNullOrEmpty(request.ContentType))
         {
             return (new ApplyEditsRequest(), null, null, null);
@@ -1864,7 +1865,7 @@ internal static partial class FeatureServerEndpoints
         Dictionary<string, StringValues>? filter = null;
         foreach (var key in DeleteFilterParameterKeys)
         {
-            if (!root.TryGetProperty(key, out var element))
+            if (!FeatureServerJsonMembers.TryGetIgnoringCase(root, key, out var element))
             {
                 continue;
             }
@@ -2080,17 +2081,17 @@ internal static partial class FeatureServerEndpoints
 
     private static void ReadJsonTextOptions(JsonElement root, ApplyEditsRequest request)
     {
-        if (root.TryGetProperty("f", out var formatElement) && formatElement.ValueKind == JsonValueKind.String)
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "f", out var formatElement) && formatElement.ValueKind == JsonValueKind.String)
         {
             request.F = formatElement.GetString();
         }
 
-        if (root.TryGetProperty("gdbVersion", out var gdbVersionElement) && gdbVersionElement.ValueKind == JsonValueKind.String)
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "gdbVersion", out var gdbVersionElement) && gdbVersionElement.ValueKind == JsonValueKind.String)
         {
             request.GdbVersion = gdbVersionElement.GetString();
         }
 
-        if (root.TryGetProperty("attachments", out var attachmentsElement) && !IsEmptyEditPayload(attachmentsElement.GetRawText()))
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "attachments", out var attachmentsElement) && !IsEmptyEditPayload(attachmentsElement.GetRawText()))
         {
             request.Attachments = [attachmentsElement.GetRawText()];
         }
@@ -2100,7 +2101,7 @@ internal static partial class FeatureServerEndpoints
 
     private static void ReadJsonInputSpatialReference(JsonElement root, ApplyEditsRequest request)
     {
-        if (root.TryGetProperty("inSR", out var inSrElement) && inSrElement.ValueKind != JsonValueKind.Null)
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "inSR", out var inSrElement) && inSrElement.ValueKind != JsonValueKind.Null)
         {
             request.InSr = inSrElement.ValueKind == JsonValueKind.String ? inSrElement.GetString() : inSrElement.GetRawText();
         }
@@ -2113,7 +2114,7 @@ internal static partial class FeatureServerEndpoints
     {
         error = null;
 
-        if (root.TryGetProperty("rollbackOnFailure", out var rollbackElement))
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "rollbackOnFailure", out var rollbackElement))
         {
             request.RollbackOnFailureExplicitlySet = true;
             if (!TryParseBooleanElement(rollbackElement, out var rollbackOnFailure))
@@ -2125,7 +2126,7 @@ internal static partial class FeatureServerEndpoints
             request.RollbackOnFailure = rollbackOnFailure;
         }
 
-        if (root.TryGetProperty("useGlobalIds", out var globalIdsElement))
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "useGlobalIds", out var globalIdsElement))
         {
             if (!TryParseBooleanElement(globalIdsElement, out var useGlobalIds))
             {
@@ -2136,7 +2137,7 @@ internal static partial class FeatureServerEndpoints
             request.UseGlobalIds = useGlobalIds;
         }
 
-        if (root.TryGetProperty("returnEditMoment", out var editMomentElement))
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "returnEditMoment", out var editMomentElement))
         {
             if (!TryParseBooleanElement(editMomentElement, out var returnEditMoment))
             {
@@ -2150,7 +2151,7 @@ internal static partial class FeatureServerEndpoints
         ReadJsonTextOptions(root, request);
 
         // Unsupported GSR controls: read them so a non-default value is rejected, not dropped.
-        if (root.TryGetProperty("async", out var asyncElement))
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "async", out var asyncElement))
         {
             if (!TryParseBooleanElement(asyncElement, out var isAsync))
             {
@@ -2161,7 +2162,7 @@ internal static partial class FeatureServerEndpoints
             request.Async = isAsync;
         }
 
-        if (root.TryGetProperty("useUniqueIds", out var uniqueIdsElement))
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "useUniqueIds", out var uniqueIdsElement))
         {
             if (!TryParseBooleanElement(uniqueIdsElement, out var useUniqueIds))
             {
@@ -2172,22 +2173,22 @@ internal static partial class FeatureServerEndpoints
             request.UseUniqueIds = useUniqueIds;
         }
 
-        if (root.TryGetProperty("editsUploadId", out var uploadIdElement) && uploadIdElement.ValueKind != JsonValueKind.Null)
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "editsUploadId", out var uploadIdElement) && uploadIdElement.ValueKind != JsonValueKind.Null)
         {
             request.EditsUploadId = uploadIdElement.ToString();
         }
 
-        if (root.TryGetProperty("editsUploadFormat", out var uploadFormatElement) && uploadFormatElement.ValueKind != JsonValueKind.Null)
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "editsUploadFormat", out var uploadFormatElement) && uploadFormatElement.ValueKind != JsonValueKind.Null)
         {
             request.EditsUploadFormat = uploadFormatElement.ToString();
         }
 
-        if (root.TryGetProperty("assetMaps", out var assetMapsElement) && !IsEmptyEditPayload(assetMapsElement.GetRawText()))
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "assetMaps", out var assetMapsElement) && !IsEmptyEditPayload(assetMapsElement.GetRawText()))
         {
             request.AssetMaps = [assetMapsElement.GetRawText()];
         }
 
-        if (root.TryGetProperty("datumTransformation", out var datumElement) && !IsEmptyEditPayload(datumElement.GetRawText()))
+        if (FeatureServerJsonMembers.TryGetIgnoringCase(root, "datumTransformation", out var datumElement) && !IsEmptyEditPayload(datumElement.GetRawText()))
         {
             request.DatumTransformation = datumElement.GetRawText();
         }
@@ -2236,7 +2237,7 @@ internal static partial class FeatureServerEndpoints
         features = null;
         error = null;
 
-        if (!root.TryGetProperty(key, out var element))
+        if (!FeatureServerJsonMembers.TryGetIgnoringCase(root, key, out var element))
         {
             return true;
         }
@@ -2351,7 +2352,7 @@ internal static partial class FeatureServerEndpoints
         deletes = null;
         error = null;
 
-        if (!root.TryGetProperty(key, out var element) || element.ValueKind == JsonValueKind.Null)
+        if (!FeatureServerJsonMembers.TryGetIgnoringCase(root, key, out var element) || element.ValueKind == JsonValueKind.Null)
         {
             return true;
         }

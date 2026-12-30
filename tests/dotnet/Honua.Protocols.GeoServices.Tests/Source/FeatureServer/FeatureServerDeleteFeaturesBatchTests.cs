@@ -149,7 +149,7 @@ public sealed class FeatureServerDeleteFeaturesBatchTests : IAsyncLifetime
         var ids = await InsertCategorizedFeaturesAsync(2, expiredCategory);
         var mutatedId = ids[0];
         var remainingId = ids[1];
-        _beforeWrite.ArmOnce(ct => UpdateFeatureCategoryAsync(mutatedId, "active", ct));
+        _beforeWrite.ArmOnce(ct => UpdateFeatureAttributeAsync(mutatedId, ("category", "active"), ct));
 
         using var response = await PostDeleteByWhereClauseAsync($"category = '{expiredCategory}'");
 
@@ -175,7 +175,7 @@ public sealed class FeatureServerDeleteFeaturesBatchTests : IAsyncLifetime
         var ids = await InsertCategorizedFeaturesAsync(3, expiredCategory);
         var mutatedId = ids[2];
         var expectedDeleted = new[] { ids[0], ids[1] };
-        _beforeWrite.ArmOnce(ct => UpdateFeatureCategoryAsync(mutatedId, "active", ct));
+        _beforeWrite.ArmOnce(ct => UpdateFeatureAttributeAsync(mutatedId, ("category", "active"), ct));
 
         using var response = await PostDeleteByWhereClauseAsync($"category = '{expiredCategory}'");
 
@@ -190,6 +190,62 @@ public sealed class FeatureServerDeleteFeaturesBatchTests : IAsyncLifetime
         deletedIds.Should().BeEquivalentTo(expectedDeleted);
         (await CountFeaturesAsync([mutatedId])).Should().Be(1);
         (await CountFeaturesAsync(expectedDeleted)).Should().Be(0);
+    }
+
+    [IntegrationTheory]
+    [InlineData("\"objectids\": [<first>]", 1)]
+    [InlineData("\"Geometry\": {\"xmin\":0,\"ymin\":0,\"xmax\":1,\"ymax\":1}, \"geometryType\": \"esriGeometryEnvelope\"", 2)]
+    [Operation(Operations.Delete)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/deleteFeatures")]
+    public async Task DeleteFeatures_JsonBodyWithMiscasedNarrowingKey_KeepsRowsOutsideTheSelection(string narrowing, int expectedRemaining)
+    {
+        var category = $"miscased-{Guid.NewGuid():N}";
+        var ids = await InsertCategorizedFeaturesAsync(2, category);
+        var member = narrowing.Replace("<first>", ids[0].ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        using var response = await PostDeleteJsonAsync($$"""{ "where": "category = '{{category}}'", {{member}}, "f": "json" }""");
+
+        var body = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.GetProperty("success").GetBoolean().Should().BeTrue(body);
+        (await CountFeaturesAsync(ids)).Should().Be(expectedRemaining);
+        (await CountFeaturesAsync([ids[1]])).Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Delete)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/deleteFeatures")]
+    public async Task DeleteFeatures_JsonBodyRepeatingAParameterInAnotherCase_Returns400AndDeletesNothing()
+    {
+        var ids = await InsertFeaturesAsync(2);
+
+        using var response = await PostDeleteJsonAsync($$"""{ "objectIds": [{{ids[0]}}], "objectids": [{{ids[1]}}], "f": "json" }""");
+
+        await response.AssertGeoServicesErrorAsync(400);
+        (await CountFeaturesAsync(ids)).Should().Be(2);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Delete)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/deleteFeatures")]
+    public async Task DeleteFeatures_MatchingRowChangesOnEveryAttempt_Returns409AndDeletesNothing()
+    {
+        var category = $"contended-{Guid.NewGuid():N}";
+        var ids = await InsertCategorizedFeaturesAsync(1, category);
+        _beforeWrite.ArmEveryTime(ct => UpdateFeatureAttributeAsync(ids[0], ("name", Guid.NewGuid().ToString("N")), ct));
+
+        using var response = await PostDeleteByWhereClauseAsync($"category = '{category}'");
+
+        await response.AssertGeoServicesErrorAsync(409);
+        (await CountFeaturesAsync(ids)).Should().Be(1);
+    }
+
+    private async Task<HttpResponseMessage> PostDeleteJsonAsync(string payload)
+    {
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        return await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/deleteFeatures",
+            content);
     }
 
     private async Task<HttpResponseMessage> PostDeleteByWhereAsync(IReadOnlyList<long> ids, string? idempotencyKey = null)
@@ -265,20 +321,21 @@ public sealed class FeatureServerDeleteFeaturesBatchTests : IAsyncLifetime
         return [.. ids];
     }
 
-    private async Task UpdateFeatureCategoryAsync(long objectId, string category, CancellationToken cancellationToken)
+    private async Task UpdateFeatureAttributeAsync(long objectId, (string Name, string Value) attribute, CancellationToken cancellationToken)
     {
         var schema = _fixture.CurrentSchema ?? throw new InvalidOperationException("Schema was not initialized.");
         await using var connection = await _fixture.Postgres.GetConnectionAsync(schema);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             UPDATE features
-            SET attributes = jsonb_set(attributes, '{category}', to_jsonb(@category::text)),
+            SET attributes = jsonb_set(attributes, ARRAY[@name], to_jsonb(@value::text)),
                 updated_at = NOW()
             WHERE layer_id = @layerId AND objectid = @objectId;
             """;
         command.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
         command.Parameters.AddWithValue("objectId", objectId);
-        command.Parameters.AddWithValue("category", category);
+        command.Parameters.AddWithValue("name", attribute.Name);
+        command.Parameters.AddWithValue("value", attribute.Value);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -301,12 +358,17 @@ public sealed class FeatureServerDeleteFeaturesBatchTests : IAsyncLifetime
     private sealed class WriteInterceptionHook
     {
         private Func<CancellationToken, Task>? _callback;
+        private Func<CancellationToken, Task>? _repeatingCallback;
 
         public void ArmOnce(Func<CancellationToken, Task> callback)
             => Interlocked.Exchange(ref _callback, callback);
 
+        public void ArmEveryTime(Func<CancellationToken, Task> callback)
+            => Volatile.Write(ref _repeatingCallback, callback);
+
         public Task RunIfArmedAsync(CancellationToken cancellationToken)
-            => Interlocked.Exchange(ref _callback, null)?.Invoke(cancellationToken) ?? Task.CompletedTask;
+            => (Interlocked.Exchange(ref _callback, null) ?? Volatile.Read(ref _repeatingCallback))?.Invoke(cancellationToken)
+                ?? Task.CompletedTask;
     }
 
     private sealed class SwitchableFailureWriter(

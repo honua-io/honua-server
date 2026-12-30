@@ -173,9 +173,9 @@ internal static partial class FeatureServerEndpoints
             ImmutableArray<FeatureEditPrecondition> preconditions,
             int offset,
             int length)
-            => !preconditions.IsDefaultOrEmpty && offset + length <= preconditions.Length
-                ? ImmutableArray.Create(preconditions.AsSpan(offset, length))
-                : default;
+            => preconditions.IsDefaultOrEmpty
+                ? default
+                : ImmutableArray.Create(preconditions.AsSpan(offset, length));
 
         private ApplyEditsRequest BatchRequest(object[] batch, ImmutableArray<FeatureEditPrecondition> preconditions)
             => new()

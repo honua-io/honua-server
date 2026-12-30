@@ -10,6 +10,22 @@ namespace Honua.Protocols.GeoServices.FeatureServer;
 // is reported as invalid input rather than escaping as a server error.
 internal static class FeatureServerJsonMembers
 {
+    // Form and query parameters ignore case, so a JSON body carrying the same parameters does too.
+    public static bool TryGetIgnoringCase(JsonElement parent, string member, out JsonElement value)
+    {
+        foreach (var property in parent.EnumerateObject())
+        {
+            if (property.Name.Equals(member, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
     public static string? ReadString(JsonElement parent, string member)
         => parent.TryGetProperty(member, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()

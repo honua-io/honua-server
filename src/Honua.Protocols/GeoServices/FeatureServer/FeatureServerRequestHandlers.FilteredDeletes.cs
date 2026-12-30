@@ -302,6 +302,13 @@ internal static partial class FeatureServerEndpoints
             .Select(static property => property.Name)
             .Where(static name => !name.Equals("callback", StringComparison.OrdinalIgnoreCase))
             .ToArray();
+        var repeated = keys.GroupBy(static name => name, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault(static group => group.Skip(1).Any());
+        if (repeated is not null)
+        {
+            return $"Parameter '{repeated.Key}' is given more than once.";
+        }
+
         return QueryParameterValidationHelpers.GetValidationError(
             queryValidator,
             keys,
