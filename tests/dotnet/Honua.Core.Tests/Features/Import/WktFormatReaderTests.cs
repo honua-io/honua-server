@@ -203,6 +203,17 @@ public sealed class WktFormatReaderTests
         features[3].Geometry.Coordinate.X.Should().Be(5);
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("LINESTRING(\uFFFD0 0, 1 1)")]
+    [InlineData("POINT(1 \u0662)")]
+    public async Task ReadStreamingAsync_CharacterOutsideLatin1_SkipsOnlyThatRecord(string damaged)
+    {
+        var features = await ReadAllAsync($"{damaged}\nPOINT (5 6)");
+
+        features.Should().ContainSingle().Which.Geometry.Coordinate.X.Should().Be(5);
+    }
+
     private static async Task<List<IFeature>> ReadAllAsync(string content)
     {
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));

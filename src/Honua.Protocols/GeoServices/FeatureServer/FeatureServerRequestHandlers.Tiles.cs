@@ -83,7 +83,7 @@ internal static partial class FeatureServerEndpoints
         var storageLayerId = snapshot.ResolveStorageLayerId(publication)
             ?? snapshot.ResolveStorageLayerId(resource)
             ?? publication.LayerIndex;
-        if (storageLayerId is null)
+        if (storageLayerId is null || TileFeatureProviderResolver.NumberLeadsToAnotherDataset(snapshot, publication, resource))
         {
             // /tiles is not a GSR protocol surface: a real 404, not
             // the GeoServices 200-envelope that path-based classification would otherwise apply.
