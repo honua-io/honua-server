@@ -4,6 +4,7 @@
 using DbUp.Engine;
 using DbUp.Engine.Transactions;
 using Honua.Db.Postgres.Features.Infrastructure.Migrations;
+using Honua.TestKit;
 
 namespace Honua.Db.Postgres.Tests.Features.Infrastructure;
 
@@ -90,5 +91,25 @@ public sealed class HonuaResidentTableScriptProviderTests
             "CREATE INDEX IF NOT EXISTS ix ON $HonuaSchema$.feature_changes (event_id);");
 
         Assert.Same(script, Render(script));
+    }
+
+    [Fact]
+    public void Render_CoreManifestRbacRoleTombstonesMigration_BindsRbacRolesToHonua()
+    {
+        const string scriptName = "Honua.Server.Migrations.107_AddRbacRoleTombstones.sql";
+        using var stream = typeof(TemplateMigrationManifest).Assembly.GetManifestResourceStream(scriptName);
+        Assert.NotNull(stream);
+        using var reader = new StreamReader(stream!);
+        var script = new SqlScript(scriptName, reader.ReadToEnd());
+
+        var rendered = new HonuaResidentTableScriptProvider(
+            Unused.Instance,
+            TemplateMigrationManifest.Manifest.ResidentTables).Render(script).Contents;
+
+        Assert.Contains("to_regclass('honua.rbac_roles')", rendered, StringComparison.Ordinal);
+        Assert.Contains("ALTER TABLE honua.rbac_roles", rendered, StringComparison.Ordinal);
+        Assert.Contains("ON honua.rbac_roles (name)", rendered, StringComparison.Ordinal);
+        Assert.Contains("COMMENT ON COLUMN honua.rbac_roles.deleted_at", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("$HonuaSchema$.rbac_roles", rendered, StringComparison.Ordinal);
     }
 }
