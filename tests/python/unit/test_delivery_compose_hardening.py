@@ -211,6 +211,7 @@ class DeliveryComposeHardeningTests(unittest.TestCase):
             ],
         }
         with patch.object(mod.subprocess, "run") as run:
+            run.return_value.returncode = 0
             run.return_value.stdout = json.dumps(payload)
             self.assertEqual(mod.image_labels("image@digest", mod.VERSION_LABEL), {"2026.1.0-rc.2"})
 
