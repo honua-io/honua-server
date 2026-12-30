@@ -24,7 +24,7 @@ honua_isolate_test_compose "$CITE_COMPOSE_FILE"
 CITE_RESULTS_DIR="${HONUA_CITE_WFS20_RESULTS_DIR:-cite-wfs20-results}"
 HONUA_CITE_WFS20_RESULTS_DIR="$CITE_RESULTS_DIR"
 export HONUA_CITE_WFS20_RESULTS_DIR
-CITE_TIMEOUT=1800  # 30 minutes timeout
+CITE_TIMEOUT="${CITE_TIMEOUT:-1800}"
 HEALTHCHECK_TIMEOUT=300  # 5 minutes
 HONUA_CITE_WFS20_SERVER_PORT="${HONUA_CITE_WFS20_SERVER_PORT:-8090}"
 HONUA_BASE_URL="http://localhost:${HONUA_CITE_WFS20_SERVER_PORT}"
@@ -283,16 +283,17 @@ CITE_RUNNER_EXIT_CODE=0
 
 # Run the CITE test runner container
 if [[ "$VERBOSE" == "true" ]]; then
-    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" up --no-deps --abort-on-container-exit --exit-code-from cite-runner cite-runner || CITE_RUNNER_EXIT_CODE=$?
+    timeout "$CITE_TIMEOUT" $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" up --no-deps --abort-on-container-exit --exit-code-from cite-runner cite-runner || CITE_RUNNER_EXIT_CODE=$?
 else
-    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" up --no-deps --abort-on-container-exit --exit-code-from cite-runner cite-runner > /dev/null 2>&1 || CITE_RUNNER_EXIT_CODE=$?
+    timeout "$CITE_TIMEOUT" $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" up --no-deps --abort-on-container-exit --exit-code-from cite-runner cite-runner > /dev/null 2>&1 || CITE_RUNNER_EXIT_CODE=$?
 fi
 
 TEST_END_TIME=$(date +%s)
 TEST_DURATION=$((TEST_END_TIME - TEST_START_TIME))
-if [[ $TEST_DURATION -gt $CITE_TIMEOUT ]]; then
-    echo -e "${RED}❌ CITE tests exceeded ${CITE_TIMEOUT} seconds${NC}"
+if [[ $CITE_RUNNER_EXIT_CODE -eq 124 || $TEST_DURATION -gt $CITE_TIMEOUT ]]; then
+    echo -e "${RED}CITE tests exceeded ${CITE_TIMEOUT} seconds${NC}"
     CITE_RUNNER_EXIT_CODE=124
+    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" stop cite-runner >/dev/null 2>&1 || true
 fi
 
 echo -e "${GREEN}✅ CITE test execution completed${NC}"

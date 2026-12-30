@@ -174,6 +174,7 @@ internal sealed partial class StreamingFileImportService
                     CsvDiagnostics = csvGeometryDiagnostics,
                     WktDiagnostics = wktGeometryDiagnostics,
                     Shapefile = shapefileScratch,
+                    SourceSrid = sourceSrid,
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
                 var readable = columnNames.Publish(unreadableFeatures.Readable(featureStream, cancellationToken), cancellationToken);

@@ -18,6 +18,13 @@ from derived_zarr import has_derived_binding, observe_array
 from derived_fsspec import observe_fsspec
 from producer_run import DISPATCH_ENV, producer_run
 from cng_receipts import Candidate, ReceiptRun, load_requirements, with_receipt
+from cog_metadata import (
+    field_value as _field,
+    gdal_cog_metadata as _gdal_cog_metadata,
+    normalize_crs as _normalize_crs,
+    rasterio_cog_metadata as _rasterio_cog_metadata,
+    rio_cogeo_metadata as _rio_cogeo_metadata,
+)
 from flatgeobuf_readback import read_flatgeobuf
 
 CLIENTS = {
@@ -210,6 +217,15 @@ def _budget_profile(
     }
 
 
+_COG_METADATA_KEYS = [
+    "crs", "dimensions", "band_count", "nodata", "overview_count", "bounds",
+]
+_COG_EXPECTED_METADATA = {
+    "crs": "EPSG:3857", "dimensions": [256, 256], "band_count": 1,
+    "nodata": -9999.0, "overview_count": 0,
+    "bounds": [-20037508.342789244, 0.0, 0.0, 20037508.342789244],
+}
+
 FORMAT_BUDGET_PROFILES = {
     "3d-tiles": _budget_profile(
         max_requests=64,
@@ -239,20 +255,23 @@ FORMAT_BUDGET_PROFILES = {
         max_transferred_bytes=16_777_216,
         max_full_object_downloads=0,
         min_range_requests=1,
-        required_metadata=[
-            "crs", "dimensions", "band_count", "nodata", "overview_count",
-            "bounds", "samples", "pixel_mismatches",
-        ],
+        required_metadata=[*_COG_METADATA_KEYS, "samples", "pixel_mismatches"],
         expected_metadata={
-            "crs": "EPSG:3857", "dimensions": [256, 256], "band_count": 1,
-            "nodata": -9999.0, "overview_count": 0,
-            "bounds": [-20037508.342789244, 0.0, 0.0, 20037508.342789244],
+            **_COG_EXPECTED_METADATA,
             "samples": {
                 "0,0": 0.0, "0,255": 255.0, "255,0": 130560.0,
                 "255,255": 130815.0, "3,7": -9999.0,
             },
             "pixel_mismatches": 0,
         },
+    ),
+    "cog-metadata": _budget_profile(
+        max_requests=32,
+        max_transferred_bytes=16_777_216,
+        max_full_object_downloads=0,
+        min_range_requests=1,
+        required_metadata=list(_COG_METADATA_KEYS),
+        expected_metadata=dict(_COG_EXPECTED_METADATA),
     ),
     "flatgeobuf": _budget_profile(
         max_requests=8,
@@ -392,10 +411,10 @@ GOVERNED_ASSIGNMENTS = {
         "3d-tiles-1.1", "format.3d-tiles", "3d-tiles"),
     ("cog", "dataset-read", "GDAL"): _assignment(
         "3.8.4", "gdal-cog", ("positive", "metadata", "crs-axis"),
-        "cog-1.0", "format.cog", "cog"),
+        "cog-1.0", "format.cog", "cog-metadata"),
     ("cog", "structure-validate", "rio-cogeo"): _assignment(
         "7.0.2", "rio-cogeo", ("positive", "metadata", "range-efficiency"),
-        "cog-1.0", "format.cog", "cog"),
+        "cog-1.0", "format.cog", "cog-metadata"),
     ("cog", "window-read", "Rasterio"): _assignment(
         "1.5.1", "rasterio-cog", ("positive", "metadata", "crs-axis", "range-efficiency"),
         "cog-1.0", "format.cog", "cog"),
@@ -524,12 +543,26 @@ FAILURE_IDENTITIES = {
     "validate_flatgeobuf": ("flatgeobuf", "feature-read", "Pyogrio"),
     "validate_pmtiles": ("pmtiles", "archive-read", "pmtiles"),
     "validate_cog": ("cog", "window-read", "Rasterio"),
-    "validate_hdf5_netcdf": ("hdf5-netcdf", "metadata-statistics", "h5py"),
+    "validate_hdf5_netcdf": ("hdf5-netcdf", "dataset-read", "h5py"),
     "validate_zarr": ("zarr", "multidimensional-subset", "xarray"),
     "validate_honua_zarr_subset": ("zarr", "subset-transcode", "xarray"),
-    "validate_stac": ("stac", "collection-discovery", "PySTAC-Client"),
-    "validate_javascript": ("cloud-native", "javascript-client-validation", "Node.js"),
+    "validate_javascript": ("flatgeobuf", "feature-read", "flatgeobuf-js"),
 }
+
+DIAGNOSTIC_FAILURE_IDENTITIES = {
+    "validate_native_results": ("pmtiles", "archive-verify", "go-pmtiles"),
+    "validate_stac": ("stac", "collection-discovery", "PySTAC-Client"),
+}
+
+
+def _failure_identity(validator_name: str) -> tuple[str, str, str]:
+    return FAILURE_IDENTITIES.get(validator_name) or DIAGNOSTIC_FAILURE_IDENTITIES.get(
+        validator_name, ("diagnostic", validator_name, validator_name)
+    )
+
+
+def _is_governed(observation: dict) -> bool:
+    return (observation["surface"], observation["operation"], observation["canonical_client"]) in GOVERNED_ASSIGNMENTS
 
 
 def _collect(observations: list[dict], validator, path, args: argparse.Namespace, transform=None) -> None:
@@ -539,10 +572,11 @@ def _collect(observations: list[dict], validator, path, args: argparse.Namespace
         results = validator(path, args)
         observations.extend(transform(results) if transform else results)
     except Exception as exc:  # evidence must retain the failed cell and continue
-        surface, operation, client = FAILURE_IDENTITIES[validator.__name__]
+        surface, operation, client = _failure_identity(validator.__name__)
+        assignment = GOVERNED_ASSIGNMENTS.get((surface, operation, client))
+        version = CLIENTS.get(client) or (assignment.version if assignment else "unknown")
         failure = _observation(
-            surface, operation, client, validator.__name__, started, args,
-            CLIENTS.get(client, "unknown"),
+            surface, operation, client, validator.__name__, started, args, version,
         )
         failure["result"] = "fail"
         detail = f"{type(exc).__name__}: {exc}"
@@ -654,6 +688,16 @@ def _digest_evidence(*roots: Path) -> str:
     return f"sha256:{digest.hexdigest()}"
 
 
+def _ungoverned_failure(observation: dict) -> dict:
+    failure = {
+        **observation, "governed": False, "hard_gated": False,
+        "evidence_digest": None, "evidence_receipt": None,
+        "facet_results": None, "evidence_uri": None,
+    }
+    _apply_producer_attribution(failure)
+    return failure
+
+
 def _normalize_observations(observations: list[dict], args: argparse.Namespace) -> list[dict]:
     normalized = []
     for observation in observations:
@@ -662,14 +706,19 @@ def _normalize_observations(observations: list[dict], args: argparse.Namespace) 
             observation["canonical_client"],
         )
         assignment = GOVERNED_ASSIGNMENTS.get(identity)
+        if assignment is None and observation.get("result") == "fail":
+            normalized.append(_ungoverned_failure(observation))
+            continue
         if assignment is None:
             continue
         if observation["client_version"] != assignment.version:
-            observation["result"] = "fail"
-            observation["failure_reason"] = (
+            mismatch = (
                 f"Observed client version {observation['client_version']} does not match "
                 f"governed version {assignment.version}"
             )
+            prior = observation.get("failure_reason") if observation["result"] == "fail" else None
+            observation["failure_reason"] = f"{prior}; {mismatch}" if prior else mismatch
+            observation["result"] = "fail"
         observation["client_lane"] = assignment.lane
         observation["scenario_facets"] = list(assignment.facets)
         observation["contract_revision"] = assignment.contract_revision
@@ -1057,22 +1106,6 @@ def _pmtiles_tile_type(raw) -> str:
     return {0: "unknown", 1: "mvt", 2: "png", 3: "jpeg", 4: "webp", 5: "avif"}.get(raw, str(raw))
 
 
-def _normalize_crs(raw) -> str | None:
-    """Renders a PROJJSON / pyproj / string CRS as the profile's ``AUTHORITY:CODE``."""
-    if raw is None:
-        return None
-    if isinstance(raw, str):
-        return raw
-    to_string = getattr(raw, "to_string", None)
-    if callable(to_string):
-        return to_string()
-    if isinstance(raw, dict):
-        authority = raw.get("id") or {}
-        if authority.get("authority") and authority.get("code") is not None:
-            return f"{authority['authority']}:{authority['code']}"
-    return str(raw)
-
-
 def _expected_transcoded_tile():
     """
     Recomputes the tile Honua must have transcoded, from the fixture's declared formula.
@@ -1091,66 +1124,40 @@ def _expected_transcoded_tile():
 
 
 def validate_cog(path: Path, args: argparse.Namespace) -> list[dict]:
-    """
-    Validates the COG **Honua transcoded**, not the fixture a third party wrote.
-
-    #4398: this cell used to open `canonical.cog.tif` — `rio_cogeo.cog_translate`
-    output — so rasterio, rio-cogeo and GDAL were validating Python's own file and no
-    Honua code was in the loop. `path` is now `honua.cog.tif`, produced by
-    `CogMetadataExtractor` + `TileDecompressor` + `CogTiffTileEncoder` reading the
-    third-party fixture over counted HTTP range requests.
-    """
-    import numpy
-    import rasterio
-    from rio_cogeo.cogeo import cog_validate
+    from rio_cogeo.cogeo import cog_info, cog_validate
 
     observations: list[dict] = []
-
-    metadata_seen: dict[str, Any] = {}
+    rasterio_seen: dict[str, Any] = {}
+    rio_cogeo_seen: dict[str, Any] = {}
+    gdal_seen: dict[str, Any] = {}
     transfer = _consumer_transfer(args, "cog")
 
     def rasterio_check() -> None:
-        expected = _expected_transcoded_tile()
-        with rasterio.open(path) as dataset:
-            if dataset.driver != "GTiff" or dataset.crs is None or dataset.count < 1:
-                raise ValueError("Rasterio did not recover a georeferenced COG")
-            pixels = dataset.read(1)
-            bounds = dataset.bounds
-            metadata_seen.update({
-                "crs": _normalize_crs(dataset.crs),
-                "dimensions": [dataset.width, dataset.height],
-                "band_count": dataset.count,
-                "nodata": dataset.nodata,
-                "overview_count": len(dataset.overviews(1)),
-                "bounds": [bounds.left, bounds.bottom, bounds.right, bounds.top],
-            })
-        if pixels.shape != expected.shape:
-            raise ValueError(
-                f"Honua transcoded a {pixels.shape} tile, expected {expected.shape}")
-        metadata_seen["pixel_mismatches"] = int(numpy.count_nonzero(pixels != expected))
-        metadata_seen["samples"] = {
-            f"{row},{col}": float(pixels[row, col])
-            for row, col in ((0, 0), (0, 255), (255, 0), (255, 255), (3, 7))
-        }
+        rasterio_seen.update(_rasterio_cog_metadata(path, _expected_transcoded_tile()))
 
     def rio_cogeo_check() -> None:
         valid, errors, _warnings = cog_validate(path, strict=True)
         if not valid:
             raise ValueError(f"rio-cogeo validation failed: {errors}")
+        info = cog_info(path, strict=True)
+        if _field(info, "COG") is False:
+            raise ValueError(f"rio-cogeo info validation failed: {_field(info, 'COG_errors')}")
+        rio_cogeo_seen.update(_rio_cogeo_metadata(info))
 
     def gdal_check() -> str:
-        _run("gdalinfo", "-json", str(path))
+        completed = _run("gdalinfo", "-json", str(path))
+        gdal_seen.update(_gdal_cog_metadata(json.loads(completed.stdout)))
         return _command_version("GDAL", "gdalinfo", "--version")
 
     _collect_client(
         observations, "cog", "window-read", "Rasterio", "rasterio-cog", args, rasterio_check,
-        observed_metadata=metadata_seen, observed_transfer=transfer)
+        observed_metadata=rasterio_seen, observed_transfer=transfer)
     _collect_client(
         observations, "cog", "structure-validate", "rio-cogeo", "rio-cogeo", args, rio_cogeo_check,
-        observed_metadata=metadata_seen, observed_transfer=transfer)
+        observed_metadata=rio_cogeo_seen, observed_transfer=transfer)
     _collect_client(
         observations, "cog", "dataset-read", "GDAL", "gdal-cog", args, gdal_check,
-        observed_metadata=metadata_seen)
+        observed_metadata=gdal_seen)
     return observations
 
 
@@ -1627,18 +1634,25 @@ def _cell_name(observation: dict) -> str:
 
 def _scope_disposition(observations: list[dict]) -> str:
     """States exactly which governed cells this run could and could not certify."""
-    passed = sum(observation["result"] == "pass" for observation in observations)
-    total = len(observations)
+    governed = [row for row in observations if _is_governed(row)]
+    ungoverned_failures = sorted(
+        _cell_name(row) for row in observations
+        if not _is_governed(row) and row["result"] == "fail"
+    )
+    passed = sum(observation["result"] == "pass" for observation in governed)
+    total = len(governed)
     third_party = sorted(
-        _cell_name(observation) for observation in observations
+        _cell_name(observation) for observation in governed
         if not observation.get("honua_in_loop")
     )
-    not_run = sum(observation.get("executed", True) is False for observation in observations)
-    if passed == total and total:
+    not_run = sum(observation.get("executed", True) is False for observation in governed)
+    if passed == total and total and not ungoverned_failures:
         return f"All {total} governed CNG observations met their declared budget profile."
     detail = f"{passed} of {total} governed CNG observations met their declared budget profile."
     if not_run:
         detail += f" {not_run} governed cell(s) did not execute in this run."
+    if ungoverned_failures:
+        detail += " Ungoverned validator failures: " + ", ".join(ungoverned_failures) + "."
     if third_party:
         detail += (
             " The "
@@ -1702,6 +1716,7 @@ def main() -> int:
     _collect(observations, validate_javascript, args.artifacts, args)
     observations = _append_unexecuted_cells(_normalize_observations(observations, args), args)
     observations = _attach_receipts(observations, args)
+    governed_observations = [row for row in observations if _is_governed(row)]
     fragment = {
         "schema": "honua.protocol-certification-fragment/v1",
         "producer": "honua-server-cng",
@@ -1724,11 +1739,11 @@ def main() -> int:
         # can never carry result=pass.
         "producer_attribution": {
             "honua_in_loop": sorted(
-                _cell_name(observation) for observation in observations
+                _cell_name(observation) for observation in governed_observations
                 if observation.get("honua_in_loop")
             ),
             "third_party_fixture": sorted(
-                _cell_name(observation) for observation in observations
+                _cell_name(observation) for observation in governed_observations
                 if not observation.get("honua_in_loop")
             ),
         },
@@ -1737,12 +1752,12 @@ def main() -> int:
         # one that never ran; this states both, and counts only passes as passes.
         "cell_receipt": {
             "governed_cells": len(GOVERNED_ASSIGNMENTS),
-            "executed": sum(observation.get("executed", False) for observation in observations),
-            "passed": sum(observation["result"] == "pass" for observation in observations),
+            "executed": sum(observation.get("executed", False) for observation in governed_observations),
+            "passed": sum(observation["result"] == "pass" for observation in governed_observations),
             "not_run": sorted(
                 "/".join((observation["surface"], observation["operation"],
                           observation["canonical_client"]))
-                for observation in observations if not observation.get("executed", False)
+                for observation in governed_observations if not observation.get("executed", False)
             ),
         },
         "observations": observations,
