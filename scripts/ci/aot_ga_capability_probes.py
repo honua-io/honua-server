@@ -100,19 +100,27 @@ GA_CAPABILITY_FIXTURE_EXCEPTIONS: dict[str, str] = {
 }
 
 
-def _check_typed_member(
-    member: str, member_type: type, *, allow_empty: bool = False
-) -> Callable[[str, bytes], Verdict]:
+def _check_nonempty_member(member: str, member_type: type) -> Callable[[str, bytes], Verdict]:
     def check(_content_type: str, body: bytes) -> Verdict:
         try:
-            parsed = parse_json_object(body)
+            value = parse_json_object(body).get(member)
         except ValueError as exc:
             return False, str(exc)
-        value = parsed.get(member)
+        if not isinstance(value, member_type) or not value:
+            return False, f"missing or empty {member!r} {member_type.__name__}"
+        return True, "ok"
+
+    return check
+
+
+def _check_present_member(member: str, member_type: type) -> Callable[[str, bytes], Verdict]:
+    def check(_content_type: str, body: bytes) -> Verdict:
+        try:
+            value = parse_json_object(body).get(member)
+        except ValueError as exc:
+            return False, str(exc)
         if not isinstance(value, member_type):
             return False, f"missing or invalid {member!r} {member_type.__name__}"
-        if not allow_empty and not value:
-            return False, f"empty {member!r} {member_type.__name__}"
         return True, "ok"
 
     return check
@@ -183,36 +191,36 @@ def _check_admin_connections(_content_type: str, body: bytes) -> Verdict:
 
 
 GA_CAPABILITY_VALIDATORS: dict[str, Callable[[str, bytes], Verdict]] = {
-    "capability_manifest": _check_typed_member("capabilities", list),
+    "capability_manifest": _check_nonempty_member("capabilities", list),
     "admin_connections": _check_admin_connections,
-    "services_directory": _check_typed_member("services", list),
-    "geometry_service_info": _check_typed_member("serviceDescription", str),
-    "styles_list": _check_typed_member("styles", list),
-    "sharing_root": _check_typed_member("isPortal", bool, allow_empty=True),
-    "colormaps_list": _check_typed_member("colormaps", list),
-    "tilejson_document": _check_typed_member("tilejson", str),
-    "vectortileserver_info": _check_typed_member("tiles", list),
-    "temporal_extent": _check_typed_member("startTimeField", str),
-    "print_service_info": _check_typed_member("parameters", list),
-    "portal_token": _check_typed_member("token", str),
-    "geocode_service_info": _check_typed_member("serviceDescription", str),
-    "geocode_candidates": _check_typed_member("candidates", list),
-    "geocode_reverse": _check_typed_member("address", dict),
-    "geocode_batch": _check_typed_member("locations", list),
+    "services_directory": _check_nonempty_member("services", list),
+    "geometry_service_info": _check_nonempty_member("serviceDescription", str),
+    "styles_list": _check_nonempty_member("styles", list),
+    "sharing_root": _check_present_member("isPortal", bool),
+    "colormaps_list": _check_nonempty_member("colormaps", list),
+    "tilejson_document": _check_nonempty_member("tilejson", str),
+    "vectortileserver_info": _check_nonempty_member("tiles", list),
+    "temporal_extent": _check_nonempty_member("startTimeField", str),
+    "print_service_info": _check_nonempty_member("parameters", list),
+    "portal_token": _check_nonempty_member("token", str),
+    "geocode_service_info": _check_nonempty_member("serviceDescription", str),
+    "geocode_candidates": _check_nonempty_member("candidates", list),
+    "geocode_reverse": _check_nonempty_member("address", dict),
+    "geocode_batch": _check_nonempty_member("locations", list),
     "analytics_feature_collection": _check_analytics_feature_collection,
     "apply_edits_result": _check_apply_edits,
-    "enrichment_catalog": _check_typed_member("datasets", list, allow_empty=True),
+    "enrichment_catalog": _check_present_member("datasets", list),
     "saml_metadata_xml": _check_saml_metadata,
-    "scim_config": _check_typed_member("schemas", list),
-    "routing_solve": _check_typed_member("routes", dict),
-    "generated_renderer": _check_typed_member("symbol", dict),
-    "date_bins": _check_typed_member("fields", list),
+    "scim_config": _check_nonempty_member("schemas", list),
+    "routing_solve": _check_nonempty_member("routes", dict),
+    "generated_renderer": _check_nonempty_member("symbol", dict),
+    "date_bins": _check_nonempty_member("fields", list),
     "spec_apply_sse": _check_spec_apply_sse,
     "spec_validate": _check_spec_validate,
-    "analysis_content": _check_typed_member("items", list, allow_empty=True),
+    "analysis_content": _check_present_member("items", list),
     "json_array": _check_json_array,
-    "import_formats": _check_typed_member("supportedExtensions", list),
-    "import_jobs": _check_typed_member("jobs", list, allow_empty=True),
-    "metrics_health": _check_typed_member("status", str),
-    "temporal_capabilities": _check_typed_member("cursorKind", str),
+    "import_formats": _check_nonempty_member("supportedExtensions", list),
+    "import_jobs": _check_present_member("jobs", list),
+    "metrics_health": _check_nonempty_member("status", str),
+    "temporal_capabilities": _check_nonempty_member("cursorKind", str),
 }
