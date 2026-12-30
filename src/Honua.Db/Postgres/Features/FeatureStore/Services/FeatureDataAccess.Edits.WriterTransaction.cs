@@ -21,17 +21,39 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 internal sealed partial class FeatureDataAccess
 {
-    private sealed class PostgresFeatureWriterTransaction(
+    internal sealed class PostgresFeatureWriterTransaction(
         FeatureDataAccess owner,
         DbConnection connection,
-        NpgsqlTransaction transaction) : IFeatureWriterTransaction
+        DbTransaction transaction) : IFeatureWriterTransaction
     {
         private readonly FeatureDataAccess _owner = owner;
         private readonly DbConnection _connectionLease = connection;
-        private readonly NpgsqlConnection _connection = connection.RequireNpgsqlConnection();
-        private readonly NpgsqlTransaction _transaction = transaction;
+        private readonly NpgsqlConnection? _connection = transaction is NpgsqlTransaction
+            ? connection.RequireNpgsqlConnection()
+            : null;
+        private readonly DbTransaction _transaction = transaction;
         private bool _completed;
         private bool _disposed;
+
+        private NpgsqlConnection RequireNpgsqlConnection()
+            => _connection ?? _connectionLease.RequireNpgsqlConnection();
+
+        private NpgsqlTransaction RequireNpgsqlTransaction()
+            => _transaction as NpgsqlTransaction
+                ?? throw new InvalidOperationException("Feature writer operations require an NpgsqlTransaction.");
+
+        private void DiscardStagedBlobs()
+        {
+            if (_transaction is NpgsqlTransaction npgsqlTransaction)
+            {
+                _owner.DiscardPendingAttachmentBlobs(npgsqlTransaction);
+            }
+        }
+
+        private Task FlushStagedBlobsAsync()
+            => _transaction is NpgsqlTransaction npgsqlTransaction
+                ? _owner.FlushPendingAttachmentBlobsAsync(npgsqlTransaction)
+                : Task.CompletedTask;
 
         public Task<FeatureEditResult> ApplyEditsAsync(
             int layerId,
@@ -43,8 +65,8 @@ internal sealed partial class FeatureDataAccess
             return _owner.ApplyEditsWithinTransactionAsync(
                 layerId,
                 editBatch,
-                _connection,
-                _transaction,
+                RequireNpgsqlConnection(),
+                RequireNpgsqlTransaction(),
                 cancellationToken);
         }
 
@@ -70,7 +92,7 @@ internal sealed partial class FeatureDataAccess
             }
 
             var inserted = await PostgresGrpcApplyEditsReceipt.TryWriteAsync(
-                _connection, _transaction, _owner._grpcEditReceiptTable,
+                RequireNpgsqlConnection(), RequireNpgsqlTransaction(), _owner._grpcEditReceiptTable,
                 receipt.Scope, receipt.Payload, receipt.ExpiresAt.ToUniversalTime(),
                 _owner._queryTimeoutSeconds, cancellationToken).ConfigureAwait(false);
             if (!inserted)
@@ -100,7 +122,7 @@ internal sealed partial class FeatureDataAccess
             {
                 await CommitEditTransactionAsync(_transaction, cancellationToken).ConfigureAwait(false);
                 _completed = true;
-                await _owner.FlushPendingAttachmentBlobsAsync(_transaction).ConfigureAwait(false);
+                await FlushStagedBlobsAsync().ConfigureAwait(false);
                 return FeatureWriterTransactionCommitOutcome.Committed;
             }
             catch (FeatureEditCommitOutcomeUnknownException)
@@ -109,8 +131,16 @@ internal sealed partial class FeatureDataAccess
                 // mask the explicit unknown outcome (or imply that the writes were undone).
                 // Do not delete blobs: a rolled-back commit would still reference them.
                 _completed = true;
-                _owner.DiscardPendingAttachmentBlobs(_transaction);
+                DiscardStagedBlobs();
                 return FeatureWriterTransactionCommitOutcome.Unknown;
+            }
+            catch (PostgresException)
+            {
+                // CommitEditTransactionAsync only rethrows confirmed server rejections,
+                // for which PostgreSQL has already rolled back and completed the transaction.
+                _completed = true;
+                DiscardStagedBlobs();
+                throw;
             }
         }
 
@@ -122,8 +152,16 @@ internal sealed partial class FeatureDataAccess
                 return;
             }
 
-            _owner.DiscardPendingAttachmentBlobs(_transaction);
-            await _transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            DiscardStagedBlobs();
+            try
+            {
+                await _transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("has completed", StringComparison.Ordinal))
+            {
+                // The provider has already completed the transaction; nothing remains to roll back.
+            }
+
             _completed = true;
         }
 
