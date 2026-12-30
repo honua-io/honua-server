@@ -66,7 +66,7 @@ DELIBERATE_DIFFERENCES = {
     (WORKFLOW_SOURCE, 'Revalidate exact-head review before success'): (HOSTED_JOB, '5388866613d4'),
     (WORKFLOW_SOURCE, 'actions/checkout'): (HOSTED_JOB, '728eabd6c513'),
     (WORKFLOW_SOURCE, 'Free disk space'): (HOSTED_JOB, 'a74fa6add455'),
-    (WORKFLOW_SOURCE, 'Setup .NET'): (HOSTED_JOB, '05781708ffbd'),
+    (WORKFLOW_SOURCE, 'Setup .NET'): (HOSTED_JOB, 'b490d6b70ce3'),
     (WORKFLOW_SOURCE, 'Classify validated generated-only diff'):
         ('only skips checks for the automated generated-file pull request', '23bd407697ca'),
     (WORKFLOW_SOURCE, 'Load validated flaky-test quarantine'):
