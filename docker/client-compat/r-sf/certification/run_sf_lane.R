@@ -1495,7 +1495,7 @@ ext_aut_02 <- function(ctx) {
 
 ext_aut_03 <- function(ctx) {
   previous <- Sys.getenv("GDAL_HTTP_HEADERS", NA_character_)
-  Sys.setenv(GDAL_HTTP_HEADERS = paste0(ADMIN_API_KEY_HEADER, ": ", ADMIN_API_KEY))
+  Sys.setenv(GDAL_HTTP_HEADERS = paste0(ADMIN_API_KEY_HEADER, ": ", lane_admin_api_key()))
   on.exit({
     if (is.na(previous)) Sys.unsetenv("GDAL_HTTP_HEADERS") else Sys.setenv(GDAL_HTTP_HEADERS = previous)
   }, add = TRUE)
@@ -1505,8 +1505,9 @@ ext_aut_03 <- function(ctx) {
   case_verdict(
     expected %in% names,
     sprintf(paste0("GDAL_HTTP_HEADERS carried '%s: <admin key>' through sf::st_layers() on the %s DSN: ",
-                   "%d layer(s) listed and the certification target '%s' is %s. Proves the credential ",
-                   "path works through the sf/GDAL stack, not just httr."),
+                   "%d layer(s) listed and the certification target '%s' is %s. Confirms setting ",
+                   "GDAL_HTTP_HEADERS does not break anonymous layer discovery through sf/GDAL; ",
+                   "credential enforcement is covered by NB-RSF-AUT-01 and NB-RSF-AUT-02."),
             ADMIN_API_KEY_HEADER, ctx$driver, length(names), expected,
             if (expected %in% names) "present" else "MISSING"),
     measured_count = length(names)
