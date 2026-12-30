@@ -183,10 +183,14 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
             "honua.slice.dimensions",
             string.Join(',', request.Selections.Select(static selection => selection.Dimension)));
 
-        var planResult = PlanSlice(
-            metadata,
-            request,
-            new SlicePlanTarget(nativeReadBounds, unclippedNativeBounds, variable, datetime, verticalIndex));
+        var planResult = PlanSlice(metadata, request, new SlicePlanTarget
+        {
+            NativeReadBounds = nativeReadBounds,
+            UnclippedNativeBounds = unclippedNativeBounds,
+            Variable = variable,
+            Datetime = datetime,
+            VerticalIndex = verticalIndex,
+        });
         if (planResult.Plan is not { } slice)
         {
             var planError = planResult.Error;
@@ -505,12 +509,18 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
             YMax = Math.Min(bounds.YMax, extent.YMax),
         };
 
-    private readonly record struct SlicePlanTarget(
-        RasterExtent NativeReadBounds,
-        RasterExtent UnclippedNativeBounds,
-        string? Variable,
-        (DateTimeOffset? Start, DateTimeOffset? End)? Datetime,
-        int? VerticalIndex);
+    private readonly record struct SlicePlanTarget
+    {
+        public required RasterExtent NativeReadBounds { get; init; }
+
+        public required RasterExtent UnclippedNativeBounds { get; init; }
+
+        public string? Variable { get; init; }
+
+        public (DateTimeOffset? Start, DateTimeOffset? End)? Datetime { get; init; }
+
+        public int? VerticalIndex { get; init; }
+    }
 
     private static ZarrTileSlicePlanResult PlanSlice(
         ZarrStoreMetadata metadata,
