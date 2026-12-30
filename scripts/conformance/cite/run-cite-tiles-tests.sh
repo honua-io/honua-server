@@ -19,7 +19,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/cite-result-gate.sh"
 honua_isolate_test_compose "$CITE_COMPOSE_FILE"
 CITE_RESULTS_DIR="cite-tiles-results"
 CITE_RESULTS_CONTAINER_DIR="/root/te_base/users/cite/logs"
-CITE_TIMEOUT=1800  # 30 minutes timeout
+CITE_TIMEOUT="${CITE_TIMEOUT:-1800}"
 HONUA_HEALTHCHECK_TIMEOUT=300  # 5 minutes
 POSTGRES_HEALTHCHECK_TIMEOUT=120  # 2 minutes
 HONUA_CITE_TILES_SERVER_PORT="${HONUA_CITE_TILES_SERVER_PORT:-8093}"
@@ -345,7 +345,7 @@ test_run_started_epoch=$(date +%s)
 # Start the CITE runner with test profile
 run_cite_runner() {
     $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" rm -f -s cite-runner >/dev/null 2>&1 || true
-    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner
+    timeout "$CITE_TIMEOUT" $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner
 }
 
 CITE_RUNNER_EXIT_CODE=0
@@ -360,6 +360,12 @@ while true; do
         attempt_exit=$?
     fi
 
+    if [[ $attempt_exit -eq 124 ]]; then
+        CITE_RUNNER_EXIT_CODE=124
+        cite_handle_runner_timeout
+        break
+    fi
+
     if [[ $runner_attempt -ge $max_runner_attempts ]]; then
         echo -e "${RED}CITE runner failed after ${runner_attempt} attempt(s) (exit ${attempt_exit})${NC}"
         CITE_RUNNER_EXIT_CODE="$attempt_exit"
@@ -370,10 +376,6 @@ while true; do
     runner_attempt=$((runner_attempt + 1))
     sleep 10
 done
-
-# Wait for tests to complete
-echo -e "${YELLOW}Waiting for CITE tests to complete...${NC}"
-cite_wait_for_runner
 
 # Copy results from Docker volume
 echo -e "${YELLOW}Extracting CITE test results...${NC}"

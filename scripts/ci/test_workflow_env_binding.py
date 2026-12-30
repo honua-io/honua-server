@@ -40,6 +40,18 @@ class WorkflowEnvBindingTests(unittest.TestCase):
                     for token in forbidden:
                         self.assertNotIn(token, run)
 
+    def test_release_proof_run_names_carry_the_image_and_the_commit(self) -> None:
+        # The release verdict finds a proof, failed ones too, by these values in the run name.
+        required = {
+            "rc2-rigor-producers.yml": ("inputs.server_digest", "inputs.server_sha", "inputs.platform_lock_digest"),
+            "release-bundle.yml": ("github.sha",),
+        }
+        for name, values in required.items():
+            run_name = load_workflow(name).get("run-name", "")
+            for value in values:
+                with self.subTest(workflow=name, value=value):
+                    self.assertIn(f"${{{{ {value} }}}}", run_name)
+
     def test_release_bundle_binds_inputs_outputs_and_scopes_token(self) -> None:
         wf = load_workflow("release-bundle.yml")
         self.assertNotIn("GH_TOKEN", wf.get("env") or {})
