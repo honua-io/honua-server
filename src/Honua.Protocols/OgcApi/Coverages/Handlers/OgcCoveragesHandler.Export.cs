@@ -170,17 +170,7 @@ internal sealed partial class OgcCoveragesHandler
         CancellationToken cancellationToken)
     {
         var (raster, storageSrid, clip) = input;
-        if (raster.Extent is not { } extent || extent.Srid.GetValueOrDefault(storageSrid) != storageSrid ||
-            raster.Width <= 0 || raster.Height <= 0 ||
-            // codeql[cs/equality-on-floats]: exact zero shear means an axis-aligned grid; a tolerance would serve a rotated grid as north-up
-            (raster.GeoTransform is { Length: >= 6 } transform && (transform[2] != 0 || transform[4] != 0)))
-        {
-            return null;
-        }
-
-        var nativeWidth = extent.XMax - extent.XMin;
-        var nativeHeight = extent.YMax - extent.YMin;
-        if (!IsFinitePositive(nativeWidth) || !IsFinitePositive(nativeHeight))
+        if (!HasAxisAlignedNativeGrid(raster, storageSrid))
         {
             return null;
         }
@@ -204,10 +194,18 @@ internal sealed partial class OgcCoveragesHandler
             maxHeight = Math.Max(maxHeight, part.Value.Height);
         }
 
-        return double.IsFinite(totalWidth) && double.IsFinite(maxHeight)
-            ? (totalWidth, maxHeight)
-            : null;
+        return double.IsFinite(totalWidth) && double.IsFinite(maxHeight) ? (totalWidth, maxHeight) : null;
     }
+
+    private static bool HasAxisAlignedNativeGrid(RasterInfo raster, int storageSrid)
+        => raster.Extent is { } extent &&
+           extent.Srid.GetValueOrDefault(storageSrid) == storageSrid &&
+           raster.Width > 0 &&
+           raster.Height > 0 &&
+           IsFinitePositive(extent.XMax - extent.XMin) &&
+           IsFinitePositive(extent.YMax - extent.YMin) &&
+           // codeql[cs/equality-on-floats]: exact zero shear means an axis-aligned grid; a tolerance would serve a rotated grid as north-up
+           (raster.GeoTransform is not { Length: >= 6 } transform || (transform[2] == 0 && transform[4] == 0));
 
     private async ValueTask<(double Width, double Height)?> EstimateGeometryGridPartAsync(
         (RasterInfo Raster, int StorageSrid, int ClipSrid) target,

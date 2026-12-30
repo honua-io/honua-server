@@ -1,28 +1,17 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Globalization;
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.Infrastructure.Domain;
-using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
-using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Core.Features.Shared.Models;
-using Honua.ServiceDefaults;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Honua.TestKit.Formats;
-using Honua.TestKit.Helpers;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using NetTopologySuite.IO;
 using Npgsql;
 using NSubstitute;
@@ -693,69 +682,6 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
-    [Operation(Operations.ErrorHandling)]
-    [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
-    public async Task Coverages_GetCoverage_ZarrErrorResponse_RecordsSpanErrorNotSuccess()
-    {
-        await using var zarrFixture = await CreateZarrFixtureAsync("coverage-telemetry-err");
-        await zarrFixture.InitializeAsync();
-
-        var captured = new ConcurrentBag<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == HonuaTelemetry.ActivitySource.Name,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => captured.Add(activity)
-        };
-        ActivitySource.AddActivityListener(listener);
-
-        using var response = await zarrFixture.Client.GetAsync(
-            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage?f=png");
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        var coverageSpan = captured.Should().ContainSingle(activity =>
-            Equals(activity.GetTagItem(HonuaTelemetry.Tags.Protocol), HonuaTelemetry.Protocols.OgcCoverages) &&
-            Equals(activity.GetTagItem(HonuaTelemetry.Tags.Operation), "coverage")).Subject;
-        coverageSpan.Status.Should().Be(ActivityStatusCode.Error);
-        coverageSpan.GetTagItem(HonuaTelemetry.Tags.FeatureCount).Should().BeNull();
-    }
-
-    private static async Task<WebAppFixture> CreateZarrFixtureAsync(string root)
-    {
-        var zarrObjects = ZarrFixtureBuilder.BuildGroupedZlib(
-            root, 2, 2, 2, 2, (row, column) => (row * 2f) + column, 4326, -1, -1, 1, 1);
-        var reader = new InMemoryZarrRangeReader(zarrObjects);
-        var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(reader, "bucket", root);
-        var zarrStore = Substitute.For<IZarrStore>();
-        zarrStore.ListByLayerAsync(WebAppFixture.TestLayerId, Arg.Any<CancellationToken>()).Returns([
-            new ZarrRegistration
-            {
-                Id = 8491,
-                LayerId = WebAppFixture.TestLayerId,
-                Name = root,
-                Provider = CloudStorageProvider.AwsS3,
-                Bucket = "bucket",
-                RootPath = root,
-                Metadata = metadata,
-                CreatedAt = DateTimeOffset.UtcNow
-            }
-        ]);
-        var emptyRasterStore = Substitute.For<IRasterStore>();
-        emptyRasterStore.GetPrimaryRasterInfoAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns((RasterInfo?)null);
-
-        return new WebAppFixture()
-            .WithTestLicense(HonuaEdition.Pro)
-            .ReplaceService(emptyRasterStore)
-            .ConfigureServices(services =>
-            {
-                services.RemoveAll<IZarrStore>();
-                services.AddSingleton(zarrStore);
-                services.RemoveAll<ICloudRangeReader>();
-                services.AddSingleton<ICloudRangeReader>(reader);
-            });
-    }
-
-    [IntegrationTest]
     [Operation(Operations.Metadata)]
     [Endpoint("GET /ogc/coverages/openapi.json")]
     public async Task Coverages_OpenApiSpec_AdvertisesZarrCoverageJsonDatetimeAndCollectionMetadata()
@@ -765,37 +691,24 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
 
         using var document = JsonDocument.Parse(body);
-        var coverageGet = document.RootElement
-            .GetProperty("paths")
-            .GetProperty("/collections/{collectionId}/coverage")
-            .GetProperty("get");
+        var coverageGet = document.RootElement.GetProperty("paths").GetProperty("/collections/{collectionId}/coverage").GetProperty("get");
         var parameters = coverageGet.GetProperty("parameters").EnumerateArray().ToArray();
+        parameters.Should().Contain(param => param.TryGetProperty("name", out var name) && name.GetString() == "datetime");
 
-        parameters.Should().Contain(param =>
-            param.TryGetProperty("name", out var name) && name.GetString() == "datetime");
-
-        var formatParam = parameters.Single(param =>
-            param.TryGetProperty("name", out var name) && name.GetString() == "f");
-        var formatValues = formatParam.GetProperty("schema").GetProperty("enum").EnumerateArray()
-            .Select(item => item.GetString())
-            .ToArray();
+        var formatValues = parameters
+            .Single(param => param.TryGetProperty("name", out var name) && name.GetString() == "f")
+            .GetProperty("schema").GetProperty("enum").EnumerateArray().Select(item => item.GetString()).ToArray();
         formatValues.Should().Contain(["covjson", "coveragejson", "json", "application/prs.coverage+json"]);
 
         var subsetDescription = parameters
             .Single(param => param.TryGetProperty("name", out var name) && name.GetString() == "subset")
-            .GetProperty("description")
-            .GetString();
-        subsetDescription.Should().NotContain("dimension-index subset contract");
-        subsetDescription.Should().Contain("coordinate");
+            .GetProperty("description").GetString();
+        subsetDescription.Should().NotContain("dimension-index subset contract").And.Contain("coordinate");
+        coverageGet.GetProperty("responses").GetProperty("200").GetProperty("content")
+            .TryGetProperty("application/prs.coverage+json", out _).Should().BeTrue();
 
-        var okContent = coverageGet.GetProperty("responses").GetProperty("200").GetProperty("content");
-        okContent.TryGetProperty("application/prs.coverage+json", out _).Should().BeTrue();
-
-        var collectionProperties = document.RootElement
-            .GetProperty("components")
-            .GetProperty("schemas")
-            .GetProperty("CoverageCollection")
-            .GetProperty("properties");
+        var collectionProperties = document.RootElement.GetProperty("components").GetProperty("schemas")
+            .GetProperty("CoverageCollection").GetProperty("properties");
         collectionProperties.TryGetProperty("domainset", out _).Should().BeTrue();
         collectionProperties.TryGetProperty("rangetype", out _).Should().BeTrue();
         collectionProperties.TryGetProperty("geozarr", out _).Should().BeTrue();

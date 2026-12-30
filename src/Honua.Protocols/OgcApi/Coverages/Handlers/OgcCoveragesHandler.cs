@@ -443,7 +443,13 @@ internal sealed partial class OgcCoveragesHandler
                 .ConfigureAwait(false);
             var querySelection = BuildCoverageQuery(
                 context,
-                new CoverageQueryInput(f, resolution.Raster!.Value, storageSrid, supportedCrs));
+                new CoverageQueryInput
+                {
+                    Format = f,
+                    Raster = resolution.Raster!.Value,
+                    StorageSrid = storageSrid,
+                    SupportedCrs = supportedCrs
+                });
             if (!querySelection.Success)
             {
                 OgcCoveragesLog.ValidationFailed(_logger, collectionId, querySelection.Error);
@@ -959,33 +965,41 @@ internal sealed partial class OgcCoveragesHandler
         return null;
     }
 
-    private readonly record struct CoverageQueryInput(
-        string? Format,
-        RasterInfo Raster,
-        int StorageSrid,
-        IReadOnlyDictionary<string, CrsDefinition> SupportedCrs);
+    private sealed class CoverageQueryInput
+    {
+        public string? Format { get; init; }
+        public required RasterInfo Raster { get; init; }
+        public required int StorageSrid { get; init; }
+        public required IReadOnlyDictionary<string, CrsDefinition> SupportedCrs { get; init; }
+    }
 
-    private readonly record struct CoverageQueryResult(
-        bool Success,
-        RasterQuery Query,
-        CoverageFormat Format,
-        CrsDefinition? OutputCrs,
-        int? SelectedBandCount,
-        OgcCoverageSpatialSubset.Bounds? SpatialSubset,
-        string Error,
-        bool NotAcceptable);
+    private sealed class CoverageQueryResult
+    {
+        public bool Success { get; init; }
+        public RasterQuery Query { get; init; }
+        public CoverageFormat Format { get; init; }
+        public CrsDefinition? OutputCrs { get; init; }
+        public int? SelectedBandCount { get; init; }
+        public OgcCoverageSpatialSubset.Bounds? SpatialSubset { get; init; }
+        public string Error { get; init; } = string.Empty;
+        public bool NotAcceptable { get; init; }
+
+        public static CoverageQueryResult BadRequest(string error) => new() { Error = error };
+
+        public static CoverageQueryResult Unacceptable(string error) => new() { Error = error, NotAcceptable = true };
+    }
 
     private static CoverageQueryResult BuildCoverageQuery(HttpContext context, CoverageQueryInput input)
     {
         if (!TryResolveCoverageFormat(input.Format, context, out var negotiatedFormat, out var error, out var notAcceptable))
         {
-            return new CoverageQueryResult(false, default, default, null, null, null, error, notAcceptable);
+            return notAcceptable ? CoverageQueryResult.Unacceptable(error) : CoverageQueryResult.BadRequest(error);
         }
 
         var query = new RasterQuery { OutputFormat = negotiatedFormat.Format };
         if (!TryApplyBbox(context, input.SupportedCrs, ref query, out error))
         {
-            return new CoverageQueryResult(false, default, default, null, null, null, error, false);
+            return CoverageQueryResult.BadRequest(error);
         }
 
         OgcCoverageSpatialSubset.Bounds? spatialSubset = null;
@@ -993,7 +1007,7 @@ internal sealed partial class OgcCoveragesHandler
         {
             if (!OgcCoverageSpatialSubset.TryParse(subsets, input.Raster, input.StorageSrid, out var subset, out error))
             {
-                return new CoverageQueryResult(false, default, default, null, null, null, error, false);
+                return CoverageQueryResult.BadRequest(error);
             }
 
             spatialSubset = subset;
@@ -1004,10 +1018,18 @@ internal sealed partial class OgcCoveragesHandler
         if (!TryApplyOutputCrs(context, input.SupportedCrs, ref query, out var outputCrs, out error) ||
             !TryApplyProperties(context, input.Raster, ref query, out var selectedBandCount, out error))
         {
-            return new CoverageQueryResult(false, default, default, null, null, null, error, false);
+            return CoverageQueryResult.BadRequest(error);
         }
 
-        return new CoverageQueryResult(true, query, negotiatedFormat, outputCrs, selectedBandCount, spatialSubset, string.Empty, false);
+        return new CoverageQueryResult
+        {
+            Success = true,
+            Query = query,
+            Format = negotiatedFormat,
+            OutputCrs = outputCrs,
+            SelectedBandCount = selectedBandCount,
+            SpatialSubset = spatialSubset
+        };
     }
 
     private static bool TryResolveCoverageFormat(
