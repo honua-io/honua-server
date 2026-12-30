@@ -162,7 +162,7 @@ when the PostGIS feature store is configured.
 | GET | `/ogc/maps/collections/{collectionId}/map/tiles`, `.../map/tiles/{tileMatrixSetId}` | Map tileset metadata. |
 | GET | `/ogc/maps/map` | Dataset map (multi-collection via `collections=`). |
 
-Key parameters: `bbox`, `bbox-crs`, `crs`, `width`/`height` (1–4096, default 256), `f` (`png`, `jpeg`, `tiff` — `tiff` is supported for raster collections only; vector collections support `png` and `jpeg`, returning `404` on `/map` and `400` on `/styles/{styleId}/map` when `tiff` is requested), `transparent` (default true), `bgcolor` (`0xRRGGBB`), `datetime`, `quality`.
+Key parameters: `bbox`, `bbox-crs`, `crs`, `width`/`height` (1–4096, default 256), `f` (`png`, `jpeg`, `tiff` — `tiff` is supported for raster collections only; vector collections support `png` and `jpeg`, returning `404` on `/map` and `400` on `/styles/{styleId}/map` when `tiff` is requested), `transparent` (default true), `bgcolor` (`0xRRGGBB`), `datetime`, `quality` (applies to JPEG and 8-bit TIFF outputs; ignored for TIFF outputs with non-8-bit bands).
 
 Map rendering and map tileset metadata observe the end-to-end `Limits__Connections__RequestTimeout` budget. An expired budget cancels metadata lookup and rendering through the shared request token and returns the existing HTTP 408 timeout response. Once the rendered image starts to send, the budget no longer applies, so a slow client still receives the whole image. Client disconnects also propagate cancellation.
 

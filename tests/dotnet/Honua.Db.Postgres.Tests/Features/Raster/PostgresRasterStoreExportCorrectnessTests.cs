@@ -14,7 +14,7 @@ using NetTopologySuite.IO;
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
 [Collection("Database")]
-public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fixture)
+public sealed partial class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fixture)
 {
     private const int LayerId = 9015;
 

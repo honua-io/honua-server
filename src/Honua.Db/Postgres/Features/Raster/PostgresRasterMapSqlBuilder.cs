@@ -160,18 +160,57 @@ internal static class PostgresRasterMapSqlBuilder
             : $"ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, {sridExpr})";
 
     private static string TransformEnvelope(string envelopeExpr, string sourceSridExpr, string targetSridExpr)
-        => $"""
+    {
+        var mercatorSrid = RasterWebMercatorSql.TileSrid.ToString(CultureInfo.InvariantCulture);
+        var geoSrids = DatumTransformSql.GeographicSridListLiteral;
+        var mercatorClip = DatumTransformSql.BuildWebMercatorClipEnvelope(4326);
+        var segmentize = "ST_Segmentize(clipped, GREATEST(ST_XMax(clipped) - ST_XMin(clipped), ST_YMax(clipped) - ST_YMin(clipped), 1e-9) / 64.0)";
+        var sourceSegmentize = "ST_Segmentize(a.env, GREATEST(ST_XMax(a.env) - ST_XMin(a.env), ST_YMax(a.env) - ST_YMin(a.env), 1e-9) / 64.0)";
+        var areaOfUseLookup = BuildAreaOfUseBoxSql("a.dst_srid", mercatorSrid, geoSrids);
+        return $"""
             (SELECT CASE WHEN src_srid = dst_srid THEN env
                          WHEN ST_IsEmpty(clipped) THEN ST_SetSRID('POLYGON EMPTY'::geometry, dst_srid)
-                         ELSE ST_Envelope(ST_Transform(ST_Segmentize(clipped, GREATEST(ST_XMax(clipped) - ST_XMin(clipped), ST_YMax(clipped) - ST_YMin(clipped), 1e-9) / 64.0), dst_srid))
+                         WHEN should_segmentize THEN ST_Envelope(ST_Transform({segmentize}, dst_srid))
+                         ELSE ST_Envelope(ST_Transform(clipped, dst_srid))
                     END
-             FROM (SELECT env, src_srid, dst_srid,
-                          CASE WHEN dst_srid = {RasterWebMercatorSql.TileSrid.ToString(CultureInfo.InvariantCulture)} AND src_srid IN ({DatumTransformSql.GeographicSridListLiteral})
-                               THEN ST_CollectionExtract(ST_Intersection(env, ST_SetSRID({DatumTransformSql.BuildWebMercatorClipEnvelope(4326)}, src_srid)), 3)
-                               ELSE env
-                          END AS clipped
-                   FROM (SELECT {envelopeExpr} AS env, {sourceSridExpr} AS src_srid, {targetSridExpr} AS dst_srid) a) b)
+             FROM (SELECT a.env, a.src_srid, a.dst_srid,
+                          CASE WHEN a.dst_srid = {mercatorSrid} AND a.src_srid IN ({geoSrids})
+                               THEN ST_CollectionExtract(ST_Intersection(a.env, ST_SetSRID({mercatorClip}, a.src_srid)), 3)
+                               WHEN aou.box IS NOT NULL AND a.src_srid IN ({geoSrids})
+                               THEN ST_CollectionExtract(ST_Intersection(a.env, ST_SetSRID(aou.box, a.src_srid)), 3)
+                               WHEN aou.box IS NOT NULL
+                               THEN ST_CollectionExtract(ST_Intersection(ST_Transform({sourceSegmentize}, 4326), ST_SetSRID(aou.box, 4326)), 3)
+                               ELSE a.env
+                          END AS clipped,
+                          (a.dst_srid = {mercatorSrid} OR a.dst_srid IN ({geoSrids}) OR aou.box IS NOT NULL) AS should_segmentize
+                   FROM (SELECT {envelopeExpr} AS env, {sourceSridExpr} AS src_srid, {targetSridExpr} AS dst_srid) a
+                   LEFT JOIN LATERAL ({areaOfUseLookup}) aou ON true) b)
             """;
+    }
+
+    private static string BuildAreaOfUseBoxSql(string dstSridExpr, string mercatorSrid, string geoSrids)
+    {
+        var margin = DatumTransformSql.AreaOfUseMarginDegrees.ToString(CultureInfo.InvariantCulture);
+        var polar = DatumTransformSql.PolarLatitudeLimit.ToString(CultureInfo.InvariantCulture);
+        return "SELECT ST_MakeEnvelope("
+            + $"CASE WHEN u.w > u.e OR u.e - u.w + 2 * {margin} >= 360 THEN -180 ELSE GREATEST(u.w - {margin}, -180) END, "
+            + $"GREATEST(u.s - {margin}, LEAST(u.s, -{polar})), "
+            + $"CASE WHEN u.w > u.e OR u.e - u.w + 2 * {margin} >= 360 THEN 180 ELSE LEAST(u.e + {margin}, 180) END, "
+            + $"LEAST(u.n + {margin}, GREATEST(u.n, {polar}))) AS box "
+            + "FROM (SELECT "
+            + "(xpath('/table/row/w/text()', x.doc))[1]::text::float8 AS w, "
+            + "(xpath('/table/row/s/text()', x.doc))[1]::text::float8 AS s, "
+            + "(xpath('/table/row/e/text()', x.doc))[1]::text::float8 AS e, "
+            + "(xpath('/table/row/n/text()', x.doc))[1]::text::float8 AS n "
+            + "FROM (SELECT query_to_xml("
+            + "'SELECT ST_X(p.point_sw) AS w, ST_Y(p.point_sw) AS s, ST_X(p.point_ne) AS e, ST_Y(p.point_ne) AS n "
+            + "FROM spatial_ref_sys r CROSS JOIN LATERAL postgis_srs(r.auth_name::text, r.auth_srid::text) p "
+            + "WHERE r.srid = ' || (" + dstSridExpr + ")::integer || ' AND r.auth_name IS NOT NULL "
+            + "AND p.point_sw IS NOT NULL AND p.point_ne IS NOT NULL LIMIT 1', false, false, '') AS doc "
+            + $"WHERE a.src_srid <> {dstSridExpr} AND {dstSridExpr} <> {mercatorSrid} "
+            + $"AND {dstSridExpr} NOT IN ({geoSrids}) AND to_regproc('postgis_srs') IS NOT NULL) x) u "
+            + "WHERE u.w IS NOT NULL";
+    }
 
     // Edge cells only partly inside the bbox still reach the frame.
     private static string ExpandedByOneCell(string geometry, string alias)
