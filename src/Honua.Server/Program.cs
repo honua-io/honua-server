@@ -1806,6 +1806,9 @@ app.MapHonuaSurfaceEndpoints(new ServerSurfaceRouteOptions
     OfflineSyncEnabled = offlineSyncEnabled
 });
 
+// Ensure TMPDIR (e.g. /tmp/honua over an empty /tmp tmpfs mount) and temporary storage exist before the first request.
+Honua.Infrastructure.Services.TemporaryDirectories.PrepareAtStartup(app.Services);
+
 app.Run();
 
 // Composition Root: RegisterInfrastructureServices, ConfigureLimits, ConfigureTileOptions,

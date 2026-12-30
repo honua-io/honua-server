@@ -172,7 +172,7 @@ public sealed class FileGdbReaderFidelityTests
     public async Task ReadStreamingAsync_SourceLayerNamed_ReadsOnlyThatFeatureClass()
     {
         using var gdb = ExtractedGdb.Open();
-        var features = await FileGdbReader.ReadStreamingAsync(gdb.Path, "POINT", CancellationToken.None).ToListAsync();
+        var features = await FileGdbReader.ReadStreamingAsync(gdb.Path, new("POINT"), CancellationToken.None).ToListAsync();
 
         features.Where(feature => feature.Geometry is not null).Should().NotBeEmpty()
             .And.OnlyContain(feature => feature.Geometry is Point);
@@ -260,7 +260,7 @@ public sealed class FileGdbReaderFidelityTests
     private static async Task<List<IFeature>> ReadAllAsync(string gdbPath, string? sourceLayer)
     {
         var features = new List<IFeature>();
-        await foreach (var feature in FileGdbReader.ReadStreamingAsync(gdbPath, sourceLayer, CancellationToken.None))
+        await foreach (var feature in FileGdbReader.ReadStreamingAsync(gdbPath, new(sourceLayer), CancellationToken.None))
         {
             features.Add(feature);
         }
