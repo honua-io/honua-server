@@ -171,7 +171,7 @@ internal static partial class PMTilesProxyEndpoints
         };
     }
 
-    private static IResult WriteUnsatisfiable(HttpContext context, long totalSize)
+    private static StatusCodeHttpResult WriteUnsatisfiable(HttpContext context, long totalSize)
     {
         context.Response.Headers[HeaderNames.ContentRange] = $"bytes */{totalSize}";
         return TypedResults.StatusCode(StatusCodes.Status416RangeNotSatisfiable);

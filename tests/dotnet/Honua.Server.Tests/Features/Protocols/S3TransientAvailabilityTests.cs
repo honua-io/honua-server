@@ -28,6 +28,7 @@ using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.FileStorage;
+using Honua.Infrastructure.Security;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Server.Features.Protocols.Cog;
 using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
@@ -157,13 +158,13 @@ public sealed class S3TransientAvailabilityTests
         var unavailable = new ServiceUnavailableException("Object storage is temporarily unavailable.", retryAfterSeconds: 5);
         store.ListAsync(1, 10, Arg.Any<CancellationToken>()).Returns([]);
         store.GetAsync(1, 10, 4, Arg.Any<CancellationToken>())
-            .Returns(Attachment.Create(4, 10, 1, "old.txt", "text/plain", 3, DateTimeOffset.UtcNow, "old-key"));
+            .Returns(Attachment.Create(4, 10, 1, "old.txt", "text/plain", 3, DateTime.UtcNow, "old-key"));
         store.UploadAsync(1, 10, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Stream>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<Attachment>(unavailable));
         store.ReplaceAsync(1, 10, 4, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Stream>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<Attachment>(unavailable));
         store.DownloadAsync(1, 10, 4, Arg.Any<CancellationToken>())
-            .Returns(Task.FromException<(Attachment, Stream)?>(unavailable));
+            .Returns(Task.FromException<AttachmentContent?>(unavailable));
 
         var limits = new AttachmentLimits();
         var security = new FileUploadSecurityOptions();
@@ -193,7 +194,7 @@ public sealed class S3TransientAvailabilityTests
         doc.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(StatusCodes.Status503ServiceUnavailable);
     }
 
-    private static IFormFile CreateTextFile()
+    private static FormFile CreateTextFile()
     {
         var bytes = Encoding.UTF8.GetBytes("hello");
         return new FormFile(new MemoryStream(bytes), 0, bytes.Length, "attachment", "note.txt")
@@ -223,7 +224,7 @@ public sealed class S3TransientAvailabilityTests
             .AddResource("res-cog-1", "cog-raster", MetadataV2ObjectType.RasterDataset)
             .AddStorageBinding("bind-cog-1", "res-cog-1", "rasters:1", storageLayerId: 1)
             .AddService("svc-cog-1", "cog-service", protocols: [ServiceProtocols.ImageServer])
-            .AddPublication("pub-cog-1", "svc-cog-1", "res-cog-1", layerIndex: 1, storageBindingId: "bind-cog-1", publicationType: "ImageLayer")
+            .AddPublication("pub-cog-1", "svc-cog-1", "res-cog-1", layerIndex: 1, storageBindingId: "bind-cog-1", publicationType: MetadataV2LayerType.EsriImageLayer)
             .BuildProvider();
 
         var authorizer = Substitute.For<ILayerAccessAuthorizer>();
