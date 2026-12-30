@@ -235,7 +235,8 @@ public sealed class FeatureServerQueryAttachmentsFilterTests : IClassFixture<Fea
             parameterizedMatch.AttachmentInfos![0].Name.Should().Be("notes.txt");
 
             var unmatched = await QueryForFeatureAsync(uploadFeatureId, "attachmentTypes=image/jpeg");
-            unmatched.AttachmentGroups.Should().BeEmpty();
+            unmatched.AttachmentInfos.Should().BeEmpty();
+            unmatched.AttachmentGroups.Should().ContainSingle().Which.AttachmentInfos.Should().BeEmpty();
         }
         finally
         {
