@@ -1010,6 +1010,9 @@ PROTOCOL_CLIENT_LANES = {
     "src/Honua.Protocols/OgcClassic/Wmts/RoutedClientLane.cs": {"owslib", "pyqgis"},
     "src/Honua.Protocols/OgcApi/Features/RoutedClientLane.cs": {"gdal", "owslib"},
     "src/Honua.Protocols/Stac/RoutedClientLane.cs": {"pystac"},
+    "src/Honua.Server/Features/Protocols/Elevation/RoutedClientLane.cs": {"cesium", "openlayers"},
+    "src/Honua.Server/Features/Protocols/Terrain/RoutedClientLane.cs": {"cesium", "openlayers"},
+    "src/Honua.Hosting/Features/Validation/LayerValidationHelpers.cs": {"cesium", "openlayers"},
 }
 
 

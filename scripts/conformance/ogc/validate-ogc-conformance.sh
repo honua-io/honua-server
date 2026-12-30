@@ -135,6 +135,30 @@ else
         ["http://www.opengis.net/spec/ogcapi-features-2/1.0/conf/crs"]="Coordinate Reference Systems by Reference"
     )
 
+    declare -A UNVALIDATED_ALLOWLIST=(
+        ["http://www.opengis.net/spec/ogcapi-features-3/1.0/conf/queryables"]=1
+        ["http://www.opengis.net/spec/ogcapi-features-3/1.0/conf/filter"]=1
+        ["http://www.opengis.net/spec/ogcapi-features-3/1.0/conf/features-filter"]=1
+        ["http://www.opengis.net/spec/cql2/1.0/conf/basic-cql2"]=1
+        ["http://www.opengis.net/spec/cql2/1.0/conf/cql2-text"]=1
+        ["http://www.opengis.net/spec/cql2/1.0/conf/cql2-json"]=1
+        ["http://www.opengis.net/spec/cql2/1.0/conf/basic-spatial-functions"]=1
+        ["http://www.opengis.net/spec/cql2/1.0/conf/basic-spatial-functions-plus"]=1
+        ["http://www.opengis.net/spec/cql2/1.0/conf/spatial-functions"]=1
+        ["http://www.opengis.net/spec/ogcapi-features-4/1.0/conf/create-replace-delete"]=1
+        ["http://www.opengis.net/spec/ogcapi-features-4/1.0/conf/update"]=1
+        ["http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/core"]=1
+        ["http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/landing-page"]=1
+        ["http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/json"]=1
+        ["http://www.opengis.net/spec/ogcapi-common-1/1.0/conf/html"]=1
+        ["http://www.opengis.net/spec/ogcapi-common-2/1.0/conf/collections"]=1
+        ["http://honua.dev/spec/ogcapi-features/1.0/conf/ids-parameter"]=1
+        ["http://honua.dev/spec/ogcapi-features/1.0/conf/properties-parameter"]=1
+        ["http://honua.dev/spec/ogcapi-features/1.0/conf/batch-operations"]=1
+        ["http://honua.dev/spec/ogcapi-features/1.0/conf/adhoc-query"]=1
+        ["http://honua.dev/spec/ogcapi-features/1.0/conf/cql2-s-dwithin"]=1
+    )
+
     resolve_group() {
         local desired="$1"
         if [[ -n "${GROUP_FAILED[$desired]:-}" ]]; then
@@ -155,12 +179,24 @@ else
     for conformance in "${CONFORMANCE_CLASSES[@]}"; do
         mapped_group="${CLASS_TO_GROUP[$conformance]:-}"
         if [[ -z "$mapped_group" ]]; then
-            echo "Conformance class ${conformance} is not validated by this CITE suite; skipping." >&2
+            if [[ -n "${UNVALIDATED_ALLOWLIST[$conformance]:-}" ]]; then
+                echo "Conformance class ${conformance} is allowlisted (validated outside this CITE suite)." >&2
+                continue
+            fi
+            echo "Conformance class ${conformance} is unknown (not mapped to a CITE group or allowlisted)." >&2
+            failures=1
             continue
         fi
 
         if ! group_name=$(resolve_group "$mapped_group"); then
             echo "Conformance class ${conformance} advertised but no test group results were recorded for ${mapped_group}." >&2
+            failures=1
+            continue
+        fi
+
+        group_passed="${GROUP_PASSED[$group_name]:-0}"
+        if ! [[ "$group_passed" =~ ^[0-9]+$ ]] || (( group_passed <= 0 )); then
+            echo "Conformance class ${conformance} advertised but zero tests passed (group: ${group_name})." >&2
             failures=1
             continue
         fi
