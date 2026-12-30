@@ -28,6 +28,7 @@ public sealed class SymlinkSwapTool : IGeoprocessingTool
     }
 }
 
+[Collection("ProbeTool")]
 public sealed class SandboxHardeningTests
 {
     private const string ValidSha = "0123456789abcdef0123456789abcdef01234567";
@@ -54,8 +55,7 @@ public sealed class SandboxHardeningTests
                 return new ProcessResult(0, "ok", "");
             });
 
-            ProbeTool.ObservedEnv = env;
-            ProbeTool.ArtifactToWrite = null;
+            ProbeTool.Reset(env);
             env["CUSTOMCODE_ENTRYPOINT"] = $"TestAsm::{typeof(ProbeTool).FullName}";
 
             var exit = await new Harness(options).RunAsync(env);
