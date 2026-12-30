@@ -253,34 +253,19 @@ internal sealed partial class FeatureDataAccess
                     var feature = operation.Feature
                         ?? throw new InvalidOperationException("Ordered update operation is missing the feature payload.");
 
-                    FeatureMutationOutboxScope.Current?.BeginRowAttempt?.Invoke("update");
-                    try
-                    {
-                        var updated = await ApplyBatchUpdateAsync(feature,
-                            new(new(connection, transaction, new(_tableName, layerId, (null, feature.Id))),
-                                (writeCheck, OwnerEditGuard.Find(ownerGuards, feature.Id)), preconditions), cancellationToken).ConfigureAwait(false);
-                        var updatedResult = EditOperationResult.Success(
-                            updated.Value.Id,
-                            feature.Attributes.GetValueOrDefault("globalId")?.ToString());
-                        updateResults.Add(updatedResult with { OperationEvidence = updated.Evidence });
-                        return true;
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (FeatureEditPreconditionFailedException ex)
-                    {
-                        updateResults.Add(EditOperationResult.PreconditionFailed(feature.Id) with { PreconditionFailureFeature = ex.CurrentFeature });
-                        return false;
-                    }
-                    // Intentionally broad: per-operation failure in an ordered batch; sanitize via
-                    // GetSafeEditOperationError and let the rest of the batch continue.
-                    catch (Exception ex) when (ex is not OutOfMemoryException)
-                    {
-                        updateResults.Add(CreateFailedOperationResult(ex, "Update", feature.Id));
-                        return false;
-                    }
+                    return await ApplyOrderedUpdateAsync(
+                        feature,
+                        new OrderedUpdateContext
+                        {
+                            LayerId = layerId,
+                            Connection = connection,
+                            Transaction = transaction,
+                            Preconditions = preconditions,
+                            WriteCheck = writeCheck,
+                            OwnerGuards = ownerGuards,
+                            UpdateResults = updateResults,
+                        },
+                        cancellationToken).ConfigureAwait(false);
                 }
 
             case FeatureEditOperationKind.Delete:
@@ -352,6 +337,52 @@ internal sealed partial class FeatureDataAccess
 
             default:
                 throw new InvalidOperationException($"Unsupported ordered edit operation kind '{operation.Kind}'.");
+        }
+    }
+
+    private readonly struct OrderedUpdateContext
+    {
+        public required int LayerId { get; init; }
+        public required NpgsqlConnection Connection { get; init; }
+        public NpgsqlTransaction? Transaction { get; init; }
+        public Dictionary<long, FeatureEditPrecondition>? Preconditions { get; init; }
+        public SqlFragment? WriteCheck { get; init; }
+        public ImmutableArray<OwnerEditGuard> OwnerGuards { get; init; }
+        public required ImmutableArray<EditOperationResult>.Builder UpdateResults { get; init; }
+    }
+
+    private async Task<bool> ApplyOrderedUpdateAsync(
+        Feature feature,
+        OrderedUpdateContext context,
+        CancellationToken cancellationToken)
+    {
+        FeatureMutationOutboxScope.Current?.BeginRowAttempt?.Invoke("update");
+        try
+        {
+            var updated = await ApplyBatchUpdateAsync(
+                feature,
+                new(new(context.Connection, context.Transaction, new(_tableName, context.LayerId, (null, feature.Id))),
+                    (context.WriteCheck, OwnerEditGuard.Find(context.OwnerGuards, feature.Id)), context.Preconditions),
+                cancellationToken).ConfigureAwait(false);
+            var updatedResult = EditOperationResult.Success(
+                updated.Value.Id,
+                feature.Attributes.GetValueOrDefault("globalId")?.ToString());
+            context.UpdateResults.Add(updatedResult with { OperationEvidence = updated.Evidence });
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (FeatureEditPreconditionFailedException ex)
+        {
+            context.UpdateResults.Add(EditOperationResult.PreconditionFailed(feature.Id) with { PreconditionFailureFeature = ex.CurrentFeature });
+            return false;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            context.UpdateResults.Add(CreateFailedOperationResult(ex, "Update", feature.Id));
+            return false;
         }
     }
 }
