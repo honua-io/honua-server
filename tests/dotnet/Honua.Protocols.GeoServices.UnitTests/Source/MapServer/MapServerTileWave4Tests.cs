@@ -9,11 +9,13 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Middleware;
 using Honua.Protocols.GeoServices.MapServer;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.MapServer;
@@ -129,17 +131,22 @@ public sealed class MapServerTileWave4Tests
         var options = new CloudStorageOptions { Enabled = true };
         var trackerA = Tracker(10);
         var trackerB = Tracker(99);
-        var scopeA = MapServerEndpoints.FormatTileScopePartitionKey("tenant_a", "tenant_a");
-        var scopeB = MapServerEndpoints.FormatTileScopePartitionKey("tenant_b", "tenant_b");
+        var scopeA = new TileGenerationRequest(storage, options, trackerA)
+        {
+            TimeProvider = clock,
+            ScopeKey = MapServerEndpoints.FormatTileScopePartitionKey("tenant_a", "tenant_a"),
+            Logger = NullLogger.Instance
+        };
+        var scopeB = scopeA with { ScopeKey = MapServerEndpoints.FormatTileScopePartitionKey("tenant_b", "tenant_b") };
 
-        var firstA = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
-            storage, options, trackerA, clock, CancellationToken.None, scopeA);
-        var firstB = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
-            storage, options, trackerB, clock, CancellationToken.None, scopeB);
-        var cachedA = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
-            storage, options, trackerB, clock, CancellationToken.None, scopeA);
-        var cachedB = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
-            storage, options, trackerA, clock, CancellationToken.None, scopeB);
+        var firstA = await CloudTileGenerationCache.ResolveAsync(
+            scopeA with { ChangeTracker = trackerA }, CancellationToken.None);
+        var firstB = await CloudTileGenerationCache.ResolveAsync(
+            scopeB with { ChangeTracker = trackerB }, CancellationToken.None);
+        var cachedA = await CloudTileGenerationCache.ResolveAsync(
+            scopeA with { ChangeTracker = trackerB }, CancellationToken.None);
+        var cachedB = await CloudTileGenerationCache.ResolveAsync(
+            scopeB with { ChangeTracker = trackerA }, CancellationToken.None);
 
         firstA.Should().Be(10);
         firstB.Should().Be(99);

@@ -24,6 +24,7 @@ using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -55,6 +56,22 @@ public sealed class TileSeedCachePersistenceTests
         await provider.Received(1).GetMvtTileAsync(
             41, 0, 0, 0, Arg.Any<FeatureQuery?>(), Arg.Any<TileOptions>(),
             Arg.Any<TileLimits>(), Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task ExecuteAsync_SeedWhileChangeTrackerFails_LogsWarningAndCompletes()
+    {
+        var (storage, _) = CreateFakeStorage();
+        var logger = Substitute.For<ILogger>();
+        using var services = BuildServices(
+            CreateTileProvider(SampleMvt),
+            storage,
+            new TileStorageScenario { Configure = collection => MvtTileCacheTests.AddFailingChangeTracker(collection, logger) });
+
+        var result = await ExecuteOperationAsync(services, "seed");
+
+        result.Status.Should().Be(OperationStatus.Completed, result.ErrorMessage);
+        MvtTileCacheTests.CountGenerationReadWarnings(logger).Should().Be(1);
     }
 
     [UnitTest]
@@ -296,6 +313,8 @@ public sealed class TileSeedCachePersistenceTests
 
         // Set for a layer read from a customer's table through a data connection.
         public string? ConnectionId { get; init; }
+
+        public Action<IServiceCollection>? Configure { get; init; }
     }
 
     private static ServiceProvider BuildServices(
@@ -334,6 +353,7 @@ public sealed class TileSeedCachePersistenceTests
         services.AddSingleton(new FeatureProviderQueryRouter(connections, new FeatureDataProviderRegistry([dataProvider])));
         services.AddSingleton(storage);
         services.AddSingleton(Options.Create(new CloudStorageOptions { Enabled = scenario.CacheEnabled }));
+        scenario.Configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 

@@ -9,6 +9,7 @@ using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
 using Honua.ServiceDefaults;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Infrastructure.Caching;
 
@@ -19,7 +20,17 @@ internal readonly record struct TileGenerationRequest(
 {
     public TimeProvider? TimeProvider { get; init; }
     public string? ScopeKey { get; init; }
-    public ILogger? Logger { get; init; }
+    public required ILogger Logger { get; init; }
+
+    public static TileGenerationRequest FromServices(
+        IServiceProvider services,
+        ICloudFileStorage? storage,
+        CloudStorageOptions? storageOptions)
+        => new(storage, storageOptions, services.GetService<IChangeTracker>())
+        {
+            Logger = services.GetService<ILoggerFactory>()?.CreateLogger(typeof(CloudTileGenerationCache))
+                ?? NullLogger.Instance
+        };
 }
 
 internal static partial class CloudTileGenerationCache
@@ -80,10 +91,7 @@ internal static partial class CloudTileGenerationCache
             if (shouldReport)
             {
                 HonuaTelemetry.RecordException(Activity.Current, ex);
-                if (request.Logger is { } logger)
-                {
-                    Log.GenerationReadFailed(logger, scopeKey, held, ex);
-                }
+                Log.GenerationReadFailed(request.Logger, scopeKey, held, ex);
             }
 
             return held;

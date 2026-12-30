@@ -24,8 +24,10 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace Honua.Server.Tests.Features.Admin.TileOperations;
 
@@ -125,6 +127,45 @@ public sealed class MvtTileCacheTests
         var seededKey = TileOperationExecutionCore.BuildSeededMvtObjectKey(null, CreateSeededParts(plan!.KeyParts, null));
         plan.ObjectKey.Should().Be(seededKey);
     }
+
+    [UnitTest]
+    public async Task TryPlanAsync_ChangeTrackerFails_LogsWarningThroughTheHostLogger()
+    {
+        var (storage, _) = CreateFakeStorage();
+        var logger = Substitute.For<ILogger>();
+        using var services = CreateServices(
+            storage, configure: collection => AddFailingChangeTracker(collection, logger));
+
+        var plan = await MvtTileCache.TryPlanAsync(
+            new DefaultHttpContext { RequestServices = services },
+            new MvtTileCachePlanRequest { StorageLayerId = 41, ResourceId = "res-1", X = 1, Y = 3, Z = 2, Query = null },
+            CancellationToken.None);
+
+        plan.Should().NotBeNull();
+        plan!.KeyParts.Generation.Should().Be(0);
+        CountGenerationReadWarnings(logger).Should().Be(1);
+    }
+
+    // Observations are process-wide, so each outage gets a schema no other test reads.
+    internal static void AddFailingChangeTracker(IServiceCollection services, ILogger logger)
+    {
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var loggerFactory = Substitute.For<ILoggerFactory>();
+        loggerFactory.CreateLogger(Arg.Any<string>()).Returns(logger);
+        var tracker = Substitute.For<IChangeTracker>();
+        tracker.GetCurrentGenerationAsync(Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("change tracker unreachable"));
+        var schema = Substitute.For<ISchemaContext>();
+        schema.CurrentSchema.Returns($"outage_{Guid.NewGuid():N}");
+        services.AddSingleton(loggerFactory);
+        services.AddSingleton(tracker);
+        services.AddSingleton(schema);
+    }
+
+    internal static int CountGenerationReadWarnings(ILogger logger)
+        => logger.ReceivedCalls().Count(static call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log)
+            && call.GetArguments() is [LogLevel.Warning, EventId { Id: 1151 }, ..]);
 
     [UnitTest]
     public async Task ExecuteAsync_RlsParameterWithoutExactTextForm_DrawsFreshAndNeverStores()
@@ -320,7 +361,8 @@ public sealed class MvtTileCacheTests
     private static ServiceProvider CreateServices(
         ICloudFileStorage storage,
         IRowLevelSecurityFilterSource? rlsSource = null,
-        IReadOnlyDictionary<string, JsonElement>? bindingOptions = null)
+        IReadOnlyDictionary<string, JsonElement>? bindingOptions = null,
+        Action<IServiceCollection>? configure = null)
     {
         var graphProvider = new TestMetadataV2GraphBuilder()
             .AddResource("res-1", "parcels", MetadataV2ObjectType.FeatureDataset)
@@ -337,6 +379,7 @@ public sealed class MvtTileCacheTests
         {
             services.AddSingleton(rlsSource);
         }
+        configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 

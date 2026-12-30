@@ -63,24 +63,25 @@ public sealed class CloudTileGenerationCacheTelemetryTests
 
     [UnitTest]
     [Operation(Operations.Tile)]
-    public async Task ResolveAsync_RepeatedFailures_RateLimitsWarningToFreshnessWindow()
+    public async Task ResolveAsync_ConcurrentFailuresInOneWindow_LogsOneWarningPerWindow()
     {
         CloudTileGenerationCache.ResetForTests();
         _scopeKey = CloudTileCache.FormatScopeKey("tenant-b", "public");
-        var failingTracker = CreateFailingTracker();
-
         (await ResolveAsync(CreateTracker(7L))).Should().Be(7L);
 
         _clock.Now = _clock.Now.AddSeconds(3);
-        (await ResolveAsync(failingTracker)).Should().Be(7L);
-        GetWarningLogCalls().Should().HaveCount(1);
+        var pendingRead = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stalledTracker = Substitute.For<IChangeTracker>();
+        stalledTracker.GetCurrentGenerationAsync(Arg.Any<CancellationToken>()).Returns(pendingRead.Task);
+        var concurrentReads = new[] { ResolveAsync(stalledTracker), ResolveAsync(stalledTracker) };
+        pendingRead.SetException(new InvalidOperationException("change tracker unreachable"));
 
-        _clock.Now = _clock.Now.AddSeconds(1);
-        (await ResolveAsync(failingTracker)).Should().Be(7L);
+        (await Task.WhenAll(concurrentReads)).Should().Equal(7L, 7L);
+        await stalledTracker.Received(2).GetCurrentGenerationAsync(Arg.Any<CancellationToken>());
         GetWarningLogCalls().Should().HaveCount(1);
 
         _clock.Now = _clock.Now.AddSeconds(2);
-        (await ResolveAsync(failingTracker)).Should().Be(7L);
+        (await ResolveAsync(CreateFailingTracker())).Should().Be(7L);
         GetWarningLogCalls().Should().HaveCount(2);
     }
 
