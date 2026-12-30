@@ -163,8 +163,8 @@ internal sealed class OperateEventsTool(ILogger<OperateEventsTool> logger) : IMc
         Title = "Operate events",
         Description =
             "Read-only deterministic fused Operate timeline query. Mirrors the admin operate-events GET "
-            + "surface and supports bounded pageSize plus kind, correlationId, operationId, releaseId, "
-            + "and time-range filters.",
+            + "surface and supports bounded pageSize, cursor, plus kind, correlationId, operationId, "
+            + "releaseId, and time-range filters.",
         InputSchema = McpOpsObservabilitySchemas.OperateEventsInputSchema,
         OutputSchema = McpOpsObservabilitySchemas.OperateEventsOutputSchema,
         Annotations = McpToolAnnotationSets.ReadOnly("Operate events")

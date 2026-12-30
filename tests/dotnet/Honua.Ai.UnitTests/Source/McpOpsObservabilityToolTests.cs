@@ -139,8 +139,10 @@ public sealed class McpOpsObservabilityToolTests
             McpJsonContext.Default.McpOperateEventsArgument);
         serialized.TryGetProperty("cursor", out var cursor).Should().BeTrue();
         cursor.GetString().Should().Be("cursor-1");
-        tool.Describe().InputSchema.GetProperty("properties").TryGetProperty("cursor", out _).Should().BeTrue();
-        tool.Describe().OutputSchema!.Value.GetProperty("properties").TryGetProperty("nextCursor", out _).Should().BeTrue();
+        var descriptor = tool.Describe();
+        descriptor.Description.Should().Contain("cursor");
+        descriptor.InputSchema.GetProperty("properties").TryGetProperty("cursor", out _).Should().BeTrue();
+        descriptor.OutputSchema!.Value.GetProperty("properties").TryGetProperty("nextCursor", out _).Should().BeTrue();
     }
 
     [UnitTest]

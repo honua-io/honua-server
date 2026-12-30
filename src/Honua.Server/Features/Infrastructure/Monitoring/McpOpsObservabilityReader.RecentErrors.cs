@@ -58,7 +58,7 @@ internal sealed partial class McpOpsObservabilityReader
             GeneratedAt = DateTimeOffset.UtcNow,
             Errors = errors.Items,
             SlowQueries = slowQueries.Items,
-            PartialResult = hasSourceErrors || truncated,
+            PartialResult = hasSourceErrors,
             SourceErrors = hasSourceErrors ? sourceErrors : null,
             EvidencePosture = BuildEventPosture(
                 EvidencePostureVocabulary.SourceIds.OpsRecentErrors,
@@ -108,7 +108,7 @@ internal sealed partial class McpOpsObservabilityReader
         (Dictionary<string, string> SourceErrors, CancellationToken CancellationToken) call)
     {
         var local = sources.Buffer?.Snapshot() ?? [];
-        var bufferFull = sources.Buffer is not null && local.Count >= sources.Buffer.Capacity;
+        var bufferFull = sources.Buffer is { Capacity: > 0 } && local.Count >= sources.Buffer.Capacity;
         if (sources.Store is null)
         {
             return (local, bufferFull);
@@ -119,7 +119,7 @@ internal sealed partial class McpOpsObservabilityReader
             var persisted = await sources.Store.ListRecentErrorsAsync(limit, call.CancellationToken)
                 .ConfigureAwait(false);
             var merged = SharedRecentServerEventWriter.MergeErrors(
-                local, persisted, Math.Max(limit, sources.Buffer?.Capacity ?? limit));
+                local, persisted, local.Count + persisted.Count);
             return (merged, persisted.Count >= limit);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)

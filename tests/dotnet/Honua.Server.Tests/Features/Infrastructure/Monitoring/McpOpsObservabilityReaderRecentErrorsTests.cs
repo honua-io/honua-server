@@ -127,7 +127,7 @@ public sealed class McpOpsObservabilityReaderRecentErrorsTests
             CancellationToken.None);
 
         result.GetProperty("errors").GetArrayLength().Should().Be(0);
-        result.GetProperty("partialResult").GetBoolean().Should().BeTrue();
+        result.GetProperty("partialResult").GetBoolean().Should().BeFalse();
         result.GetProperty("evidencePosture").GetProperty("status").GetString().Should().Be("partial");
         var source = result.GetProperty("evidencePosture").GetProperty("sources")[0];
         source.GetProperty("completeness").GetString().Should().Be("partial");
@@ -152,7 +152,7 @@ public sealed class McpOpsObservabilityReaderRecentErrorsTests
             CancellationToken.None);
 
         result.GetProperty("slowQueries").GetArrayLength().Should().Be(0);
-        result.GetProperty("partialResult").GetBoolean().Should().BeTrue();
+        result.GetProperty("partialResult").GetBoolean().Should().BeFalse();
         result.GetProperty("evidencePosture").GetProperty("status").GetString().Should().Be("partial");
         var source = result.GetProperty("evidencePosture").GetProperty("sources")[0];
         source.GetProperty("coverage").GetProperty("hasMore").GetBoolean().Should().BeTrue();
@@ -176,7 +176,7 @@ public sealed class McpOpsObservabilityReaderRecentErrorsTests
             CancellationToken.None);
 
         result.GetProperty("errors").GetArrayLength().Should().Be(2);
-        result.GetProperty("partialResult").GetBoolean().Should().BeTrue();
+        result.GetProperty("partialResult").GetBoolean().Should().BeFalse();
         result.GetProperty("evidencePosture").GetProperty("status").GetString().Should().Be("partial");
         var source = result.GetProperty("evidencePosture").GetProperty("sources")[0];
         source.GetProperty("coverage").GetProperty("hasMore").GetBoolean().Should().BeTrue();
@@ -206,9 +206,112 @@ public sealed class McpOpsObservabilityReaderRecentErrorsTests
         source.GetProperty("coverage").GetProperty("truncated").GetBoolean().Should().BeFalse();
     }
 
-    private static RecentServerErrorRecord[] CreatePersistedErrors(string service, int count)
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ListRecentErrors_FilteredWithUnflushedBufferAndSubLimitStore_PreservesOldestStoredMatch()
     {
+        var buffer = new RecentErrorBuffer(Options.Create(new RecentErrorBufferOptions { Capacity = 50 }));
+        for (var i = 0; i < 50; i++)
+        {
+            RecordBufferError(buffer, ("parcels", "0", $"local-{i}"), ("unflushed error", null));
+        }
+
         var now = DateTimeOffset.UtcNow;
+        var persisted = CreatePersistedErrors("parcels", 189, now.AddMinutes(-1))
+            .Concat(CreatePersistedErrors("roads", 1, now.AddMinutes(-2)))
+            .ToArray();
+        var store = Substitute.For<IRecentServerObservabilityStore>();
+        store.ListRecentErrorsAsync(200, Arg.Any<CancellationToken>()).Returns(persisted);
+        using var services = new ServiceCollection().AddSingleton(buffer).AddSingleton(store).BuildServiceProvider();
+        var reader = CreateReader(CreateAuthorization(AuthorizationResult.Success()), services);
+
+        var result = await reader.ListRecentErrorsAsync(
+            CreatePrincipal(),
+            new McpOpsRecentErrorsArgument { Kind = "errors", Service = "roads", PageSize = 10 },
+            CancellationToken.None);
+
+        result.GetProperty("errors").EnumerateArray().Single()
+            .GetProperty("service").GetString().Should().Be("roads");
+        result.GetProperty("partialResult").GetBoolean().Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ListRecentErrors_UnfilteredWithUnflushedBufferExceedingPageSize_ReportsTruncatedPartialPosture()
+    {
+        var buffer = new RecentErrorBuffer(Options.Create(new RecentErrorBufferOptions { Capacity = 50 }));
+        for (var i = 0; i < 10; i++)
+        {
+            RecordBufferError(buffer, ("parcels", "0", $"local-{i}"), ("unflushed error", null));
+        }
+
+        var store = Substitute.For<IRecentServerObservabilityStore>();
+        store.ListRecentErrorsAsync(50, Arg.Any<CancellationToken>())
+            .Returns(CreatePersistedErrors("parcels", 45, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        using var services = new ServiceCollection().AddSingleton(buffer).AddSingleton(store).BuildServiceProvider();
+        var reader = CreateReader(CreateAuthorization(AuthorizationResult.Success()), services);
+
+        var result = await reader.ListRecentErrorsAsync(
+            CreatePrincipal(),
+            new McpOpsRecentErrorsArgument { Kind = "errors", PageSize = 50 },
+            CancellationToken.None);
+
+        result.GetProperty("errors").GetArrayLength().Should().Be(50);
+        result.GetProperty("partialResult").GetBoolean().Should().BeFalse();
+        result.GetProperty("evidencePosture").GetProperty("status").GetString().Should().Be("partial");
+        var source = result.GetProperty("evidencePosture").GetProperty("sources")[0];
+        source.GetProperty("coverage").GetProperty("hasMore").GetBoolean().Should().BeTrue();
+        source.GetProperty("coverage").GetProperty("truncated").GetBoolean().Should().BeTrue();
+        source.GetProperty("reasonCodes").EnumerateArray().Select(e => e.GetString()).Should().Contain("truncated");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ListRecentErrors_WithDisabledBufferAndNoStore_RemainsComplete()
+    {
+        var buffer = new RecentErrorBuffer(Options.Create(new RecentErrorBufferOptions { Capacity = 0 }));
+        using var services = new ServiceCollection().AddSingleton(buffer).BuildServiceProvider();
+        var reader = CreateReader(CreateAuthorization(AuthorizationResult.Success()), services);
+
+        var result = await reader.ListRecentErrorsAsync(
+            CreatePrincipal(),
+            new McpOpsRecentErrorsArgument { Kind = "errors" },
+            CancellationToken.None);
+
+        result.GetProperty("errors").GetArrayLength().Should().Be(0);
+        result.GetProperty("partialResult").GetBoolean().Should().BeFalse();
+        result.GetProperty("evidencePosture").GetProperty("status").GetString().Should().Be("complete");
+        var source = result.GetProperty("evidencePosture").GetProperty("sources")[0];
+        source.GetProperty("coverage").GetProperty("hasMore").GetBoolean().Should().BeFalse();
+        source.GetProperty("coverage").GetProperty("truncated").GetBoolean().Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ListRecentErrors_WithFullBufferAndNoStore_ReportsTruncatedPartialPosture()
+    {
+        var buffer = new RecentErrorBuffer(Options.Create(new RecentErrorBufferOptions { Capacity = 2 }));
+        RecordBufferError(buffer, ("parcels", "0", "local-1"), ("err-1", null));
+        RecordBufferError(buffer, ("parcels", "0", "local-2"), ("err-2", null));
+        using var services = new ServiceCollection().AddSingleton(buffer).BuildServiceProvider();
+        var reader = CreateReader(CreateAuthorization(AuthorizationResult.Success()), services);
+
+        var result = await reader.ListRecentErrorsAsync(
+            CreatePrincipal(),
+            new McpOpsRecentErrorsArgument { Kind = "errors" },
+            CancellationToken.None);
+
+        result.GetProperty("errors").GetArrayLength().Should().Be(2);
+        result.GetProperty("partialResult").GetBoolean().Should().BeFalse();
+        result.GetProperty("evidencePosture").GetProperty("status").GetString().Should().Be("partial");
+        var source = result.GetProperty("evidencePosture").GetProperty("sources")[0];
+        source.GetProperty("coverage").GetProperty("hasMore").GetBoolean().Should().BeTrue();
+        source.GetProperty("coverage").GetProperty("truncated").GetBoolean().Should().BeTrue();
+    }
+
+    private static RecentServerErrorRecord[] CreatePersistedErrors(string service, int count, DateTimeOffset? newestAt = null)
+    {
+        var now = newestAt ?? DateTimeOffset.UtcNow;
         return Enumerable.Range(0, count)
             .Select(index => new RecentServerErrorRecord
             {
