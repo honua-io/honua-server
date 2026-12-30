@@ -452,6 +452,124 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.QueryH3)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
+    public async Task QueryH3Post_SummariesWithExactCellPageFit_ReportsCompleteWithoutDegradedWarning()
+    {
+        var reader = new SpatialAggregationSummaryFeatureReader(returnedCellCount: 2);
+        var fixture = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ReplaceService<IH3CapabilityChecker>(new AlwaysAvailableH3Checker())
+            .ReplaceService<IFeatureReader>(reader);
+        await fixture.InitializeAsync();
+        try
+        {
+            var payload = JsonSerializer.Serialize(new
+            {
+                resolution = 7,
+                summaries = new object[]
+                {
+                    new { id = "featureCount", kind = "count", title = "Features" }
+                },
+                include = new { cells = true, totals = true },
+                page = new { limit = 2 },
+                f = "json"
+            });
+
+            using var payloadContent = new StringContent(payload, Encoding.UTF8, "application/json");
+            var response = await fixture.Client.PostAsync(
+                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryH3",
+                payloadContent);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var root = document.RootElement;
+            root.GetProperty("cells").GetArrayLength().Should().Be(2);
+            reader.LastH3Query!.Value.MaxCells.Should().Be(3);
+            var progressive = root.GetProperty("metadata").GetProperty("progressive");
+            progressive.GetProperty("status").GetString().Should().Be("complete");
+            progressive.TryGetProperty("refinement", out _).Should().BeFalse();
+            root.TryGetProperty("page", out _).Should().BeFalse();
+            root.TryGetProperty("degraded", out _).Should().BeFalse();
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryH3)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
+    public async Task QueryH3Post_SummariesWithUnknownGroupByField_ReturnsBadRequest()
+    {
+        var fixture = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ReplaceService<IH3CapabilityChecker>(new AlwaysAvailableH3Checker())
+            .ReplaceService<IFeatureReader>(new SpatialAggregationSummaryFeatureReader());
+        await fixture.InitializeAsync();
+        try
+        {
+            var payload = JsonSerializer.Serialize(new
+            {
+                resolution = 7,
+                summaries = new object[]
+                {
+                    new { id = "featureCount", kind = "count" }
+                },
+                groupBy = new[] { new { field = "nonexistent_field" } },
+                f = "json"
+            });
+
+            using var payloadContent = new StringContent(payload, Encoding.UTF8, "application/json");
+            var response = await fixture.Client.PostAsync(
+                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryH3",
+                payloadContent);
+
+            await response.AssertGeoServicesErrorAsync(400);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryH3)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
+    public async Task QueryH3Post_SummariesWithNonBooleanFlags_ReturnsBadRequest()
+    {
+        var fixture = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ReplaceService<IH3CapabilityChecker>(new AlwaysAvailableH3Checker())
+            .ReplaceService<IFeatureReader>(new SpatialAggregationSummaryFeatureReader());
+        await fixture.InitializeAsync();
+        try
+        {
+            string[] payloads =
+            [
+                """{"resolution":7,"summaries":[{"id":"featureCount","kind":"count"}],"include":{"cells":"false"},"f":"json"}""",
+                """{"resolution":7,"summaries":[{"id":"valueRanges","kind":"range","field":"rating","ranges":[{"id":"r","min":0,"max":10,"includeMax":"true"}]}],"f":"json"}""",
+                """{"resolution":7,"summaries":[{"id":"byCategory","kind":"category","field":"category","includeOther":"true"}],"f":"json"}"""
+            ];
+
+            foreach (var payload in payloads)
+            {
+                using var payloadContent = new StringContent(payload, Encoding.UTF8, "application/json");
+                var response = await fixture.Client.PostAsync(
+                    $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryH3",
+                    payloadContent);
+
+                await response.AssertGeoServicesErrorAsync(400);
+            }
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
     private sealed class AlwaysAvailableH3Checker : IH3CapabilityChecker
     {
         public Task<bool?> IsH3AvailableAsync(CancellationToken cancellationToken = default)
@@ -462,14 +580,16 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
     {
         private readonly long _totalCount;
         private readonly long _cellCount;
+        private readonly int _returnedCellCount;
 
         public FeatureQuery? LastFeatureQuery { get; private set; }
         public H3AggregationQuery? LastH3Query { get; private set; }
 
-        public SpatialAggregationSummaryFeatureReader(long totalCount = 5L, long cellCount = 3L)
+        public SpatialAggregationSummaryFeatureReader(long totalCount = 5L, long cellCount = 3L, int returnedCellCount = 1)
         {
             _totalCount = totalCount;
             _cellCount = cellCount;
+            _returnedCellCount = returnedCellCount;
         }
 
         public Task<Feature?> GetAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
@@ -569,16 +689,24 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
                 throw new InvalidOperationException("Histogram cell summaries must have finite bounds before query execution.");
             }
 
-            var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            var takeCount = h3Query.MaxCells is > 0
+                ? Math.Min(_returnedCellCount, h3Query.MaxCells.Value)
+                : _returnedCellCount;
+            var rows = ImmutableArray.CreateBuilder<IReadOnlyDictionary<string, object?>>(takeCount);
+            for (var i = 0; i < takeCount; i++)
             {
-                ["cellIndex"] = "8928308280fffff",
-                ["cellGeometry"] = "{\"type\":\"Polygon\",\"coordinates\":[[[-122.5,37.5],[-122.4,37.5],[-122.4,37.6],[-122.5,37.6],[-122.5,37.5]]]}",
-                ["featureCount"] = _cellCount,
-                ["byCategory"] = "{\"kind\":\"category\",\"buckets\":[{\"value\":\"test\",\"count\":3}],\"otherCount\":0,\"nullCount\":0}",
-                ["valueHistogram"] = "{\"kind\":\"histogram\",\"buckets\":[{\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}",
-                ["valueRanges"] = "{\"kind\":\"range\",\"buckets\":[{\"id\":\"low\",\"label\":\"Low\",\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"id\":\"high\",\"label\":\"High\",\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}"
-            };
-            return Task.FromResult(ImmutableArray.Create<IReadOnlyDictionary<string, object?>>(row));
+                rows.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["cellIndex"] = i == 0 ? "8928308280fffff" : $"8928308280fff{i:x2}",
+                    ["cellGeometry"] = "{\"type\":\"Polygon\",\"coordinates\":[[[-122.5,37.5],[-122.4,37.5],[-122.4,37.6],[-122.5,37.6],[-122.5,37.5]]]}",
+                    ["featureCount"] = _cellCount,
+                    ["byCategory"] = "{\"kind\":\"category\",\"buckets\":[{\"value\":\"test\",\"count\":3}],\"otherCount\":0,\"nullCount\":0}",
+                    ["valueHistogram"] = "{\"kind\":\"histogram\",\"buckets\":[{\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}",
+                    ["valueRanges"] = "{\"kind\":\"range\",\"buckets\":[{\"id\":\"low\",\"label\":\"Low\",\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"id\":\"high\",\"label\":\"High\",\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}"
+                });
+            }
+
+            return Task.FromResult(rows.MoveToImmutable());
         }
     }
 }

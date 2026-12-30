@@ -151,7 +151,18 @@ internal static partial class FeatureServerEndpoints
             return new SummaryItemParseResult { Error = bucketError };
         }
 
-        var definition = BuildSummaryDefinition(input, identity, (limit, normalizedBins, min, max, ranges));
+        if (!TryReadOptionalBool(element, "includeOther", out var includeOther))
+        {
+            return new SummaryItemParseResult
+            {
+                Error = CreateSummaryBadRequest(input.Context, "Summary includeOther must be a JSON boolean when supplied.")
+            };
+        }
+
+        var definition = BuildSummaryDefinition(
+            input,
+            identity,
+            (limit, normalizedBins, min, max, ranges, includeOther.GetValueOrDefault()));
         return new SummaryItemParseResult { Definition = definition, BucketSubQueries = bucketSubQueries };
     }
 
@@ -193,9 +204,8 @@ internal static partial class FeatureServerEndpoints
     private static SpatialAggregationSummaryDefinition BuildSummaryDefinition(
         SummaryItemParseInput input,
         SummaryIdentityFields identity,
-        (int? Limit, int? Bins, double? Min, double? Max, ImmutableArray<SpatialAggregationRangeBucketDefinition>? Ranges) options)
+        (int? Limit, int? Bins, double? Min, double? Max, ImmutableArray<SpatialAggregationRangeBucketDefinition>? Ranges, bool IncludeOther) options)
     {
-        var includeOther = TryReadBool(input.Element, "includeOther", out var parsedIncludeOther) && parsedIncludeOther;
         var canonicalField = !string.IsNullOrWhiteSpace(identity.Field)
             ? ResolveSchemaFieldName(input.Resource, identity.Field)
             : identity.Field;
@@ -211,7 +221,7 @@ internal static partial class FeatureServerEndpoints
                     : null,
             Unit = identity.Unit,
             CategoryLimit = Math.Min(options.Limit.GetValueOrDefault(DefaultCategoryLimit), MaxCategoryLimit),
-            IncludeOther = includeOther,
+            IncludeOther = options.IncludeOther,
             CategoryOrderBy = identity.OrderBy,
             HistogramBins = options.Bins,
             HistogramMin = options.Min,
