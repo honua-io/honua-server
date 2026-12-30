@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data;
 using System.Globalization;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -44,7 +45,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 AbandonedLayerCopyMetrics.CopyReclaimed();
                 Log.AbandonedCopyReclaimed(_logger, deleted, rows.FeaturesSchema, rows.LayerId);
             }
-            catch (PostgresException exception)
+            catch (NpgsqlException exception) when (connection.State == ConnectionState.Open)
             {
                 Log.UnpublishedRowsNotDiscarded(_logger, rows.LayerId, exception);
             }

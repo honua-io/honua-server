@@ -195,13 +195,8 @@ public sealed partial class SingleTransactionLayerPublishingTests
         var abandonedLayerId = await SeedCopiedRowsAsync(rowCount: 1);
         var retriedLayerId = await SeedCopiedRowsAsync(rowCount: 1);
         await ExecuteForLayerAsync($"CREATE VIEW \"{_schema}\".{view} AS SELECT 1 AS id", abandonedLayerId);
-        await RecordCopyAsync(abandonedLayerId, WellAbandoned);
-        await RecordCopyAsync(retriedLayerId, TimeSpan.Zero);
-        foreach (var layerId in new[] { abandonedLayerId, retriedLayerId })
-        {
-            await ExecuteForLayerAsync(
-                $"UPDATE honua.unpublished_layer_copies SET view_schema = '{_schema}', view_name = '{view}' WHERE layer_id = @layerId", layerId);
-        }
+        await RecordCopyAsync(abandonedLayerId, WellAbandoned, new() { ViewName = view });
+        await RecordCopyAsync(retriedLayerId, TimeSpan.Zero, new() { ViewName = view });
 
         await publisher.ReclaimAbandonedCopiesAsync(ConnectionString());
         (await CountCopyRecordsAsync(abandonedLayerId)).Should().Be(0);
@@ -280,16 +275,20 @@ public sealed partial class SingleTransactionLayerPublishingTests
         public string? GlobalIdField { get; init; }
 
         public string FeaturesSchema { get; init; } = "honua";
+
+        public string? ViewName { get; init; }
     }
 
     private Task RecordCopyAsync(int layerId, TimeSpan age, CopyStorage? storage = null)
     {
         storage ??= new();
         return ExecuteForLayerAsync($"""
-            INSERT INTO honua.unpublished_layer_copies (layer_id, features_schema, global_id_field, copied_at)
-            VALUES (@layerId, '{storage.FeaturesSchema}', {(storage.GlobalIdField is null ? "NULL" : $"'{storage.GlobalIdField}'")}, now() - interval '{age.TotalSeconds} seconds');
+            INSERT INTO honua.unpublished_layer_copies (layer_id, features_schema, global_id_field, view_schema, view_name, copied_at)
+            VALUES (@layerId, '{storage.FeaturesSchema}', {TextOrNull(storage.GlobalIdField)}, {TextOrNull(storage.ViewName is null ? null : _schema)}, {TextOrNull(storage.ViewName)}, now() - interval '{age.TotalSeconds} seconds');
             """, layerId);
     }
+
+    private static string TextOrNull(string? value) => value is null ? "NULL" : $"'{value}'";
 
     private Task CreateGlobalIdIndexAsync(int layerId)
         => ExecuteForLayerAsync($"""
