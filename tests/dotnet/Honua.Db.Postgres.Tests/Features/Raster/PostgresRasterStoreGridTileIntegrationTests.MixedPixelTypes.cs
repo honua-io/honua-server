@@ -30,8 +30,9 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
         try
         {
             await CreateSchemaAsync(schemaName);
-            var ids = await SeedMixed8And16BitPairAsync(schemaName, insertOrder);
-            await AssertBothMosaicTileOverloadsPreserve16BitAsync(schemaName, ids, strategy);
+            var ids = await SeedMixed8And16BitPairAsync(
+                schemaName, new MixedPixelSeed(insertOrder, EightBitValue: 200, SixteenBitValue: 1000));
+            await AssertStretchedMixedMosaicDoesNotClamp16BitAsync(schemaName, ids, strategy);
         }
         finally
         {
@@ -39,7 +40,57 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
         }
     }
 
-    private async Task AssertBothMosaicTileOverloadsPreserve16BitAsync(
+    [IntegrationTheory]
+    [InlineData(RasterMergeStrategy.Average, MixedPixelTypeOrder.EightBitFirst)]
+    [InlineData(RasterMergeStrategy.Max, MixedPixelTypeOrder.EightBitFirst)]
+    [InlineData(RasterMergeStrategy.Min, MixedPixelTypeOrder.EightBitFirst)]
+    public async Task GetMosaicImageTileAsync_InRangeMixed8BitAnd16Bit_Retains16BitBandPixelType(
+        RasterMergeStrategy strategy,
+        MixedPixelTypeOrder insertOrder)
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreGridTileIntegrationTests));
+        try
+        {
+            await CreateSchemaAsync(schemaName);
+            var ids = await SeedMixed8And16BitPairAsync(
+                schemaName, new MixedPixelSeed(insertOrder, EightBitValue: 10, SixteenBitValue: 200));
+            var (windowTile, requestTile) = await FetchBothMosaicTileOverloadsAsync(schemaName, ids, strategy);
+            var expectedOverlap = strategy switch
+            {
+                RasterMergeStrategy.Average => 105.0,
+                RasterMergeStrategy.Max => 200.0,
+                RasterMergeStrategy.Min => 10.0,
+                _ => throw new ArgumentOutOfRangeException(nameof(strategy))
+            };
+
+            await AssertUnstretchedMixedMosaicTileAsync(schemaName, windowTile.Data, expectedOverlap);
+            await AssertUnstretchedMixedMosaicTileAsync(schemaName, requestTile.Data, expectedOverlap);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private async Task AssertStretchedMixedMosaicDoesNotClamp16BitAsync(
+        string schemaName,
+        long[] ids,
+        RasterMergeStrategy strategy)
+    {
+        var (windowTile, requestTile) = await FetchBothMosaicTileOverloadsAsync(schemaName, ids, strategy);
+        var overlapRange = strategy switch
+        {
+            RasterMergeStrategy.Average => new ValueRange(127.0, 128.0),
+            RasterMergeStrategy.Max => new ValueRange(255.0, 255.0),
+            RasterMergeStrategy.Min => new ValueRange(0.0, 0.0),
+            _ => throw new ArgumentOutOfRangeException(nameof(strategy))
+        };
+
+        await AssertStretchedMixedMosaicTileAsync(schemaName, windowTile.Data, overlapRange);
+        await AssertStretchedMixedMosaicTileAsync(schemaName, requestTile.Data, overlapRange);
+    }
+
+    private async Task<(RasterResult WindowTile, RasterResult RequestTile)> FetchBothMosaicTileOverloadsAsync(
         string schemaName,
         long[] ids,
         RasterMergeStrategy strategy)
@@ -67,31 +118,26 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
                 Format = RasterFormat.TIFF,
             })
             ?? throw new InvalidOperationException("Expected mixed-type mosaic request tile.");
-        var expectedOverlap = strategy switch
-        {
-            RasterMergeStrategy.Average => 600.0,
-            RasterMergeStrategy.Max => 1000.0,
-            RasterMergeStrategy.Min => 200.0,
-            _ => throw new ArgumentOutOfRangeException(nameof(strategy))
-        };
-
-        await AssertMixedMosaicTileAsync(schemaName, windowTile.Data, expectedOverlap);
-        await AssertMixedMosaicTileAsync(schemaName, requestTile.Data, expectedOverlap);
+        return (windowTile, requestTile);
     }
 
-    private async Task<long[]> SeedMixed8And16BitPairAsync(string schemaName, MixedPixelTypeOrder insertOrder)
+    private readonly record struct MixedPixelSeed(MixedPixelTypeOrder InsertOrder, int EightBitValue, int SixteenBitValue);
+
+    private readonly record struct ValueRange(double Min, double Max);
+
+    private async Task<long[]> SeedMixed8And16BitPairAsync(string schemaName, MixedPixelSeed seed)
     {
-        var eightBitFirst = insertOrder == MixedPixelTypeOrder.EightBitFirst;
+        var eightBitFirst = seed.InsertOrder == MixedPixelTypeOrder.EightBitFirst;
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             WITH inputs AS (
                 SELECT ST_AddBand(
                            ST_MakeEmptyRaster(1, 1, 0, 1, 1, -1, 0, 0, 4326),
-                           '8BUI'::text, 200, NULL) AS eight_bit,
+                           '8BUI'::text, @eightBitValue, NULL) AS eight_bit,
                        ST_AddBand(
                            ST_MakeEmptyRaster(2, 1, 0, 1, 1, -1, 0, 0, 4326),
-                           '16BUI'::text, 1000, NULL) AS sixteen_bit
+                           '16BUI'::text, @sixteenBitValue, NULL) AS sixteen_bit
             )
             SELECT insert_raster_data(
                 @layerId,
@@ -107,6 +153,8 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("eightBitFirst", eightBitFirst);
+        command.Parameters.AddWithValue("eightBitValue", seed.EightBitValue);
+        command.Parameters.AddWithValue("sixteenBitValue", seed.SixteenBitValue);
 
         var ids = new List<long>(2);
         await using var reader = await command.ExecuteReaderAsync();
@@ -118,7 +166,33 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
         return ids.ToArray();
     }
 
-    private async Task AssertMixedMosaicTileAsync(string schemaName, byte[] tileData, double expectedOverlap)
+    private async Task AssertStretchedMixedMosaicTileAsync(
+        string schemaName,
+        byte[] tileData,
+        ValueRange overlapRange)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH actual AS (SELECT ST_FromGDALRaster(@data) AS rast)
+            SELECT ST_Value(rast, 1, 1, 1),
+                   ST_Value(rast, 1, 2, 1)
+            FROM actual;
+            """;
+        command.Parameters.AddWithValue("data", tileData);
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        reader.GetDouble(0).Should().BeInRange(
+            overlapRange.Min,
+            overlapRange.Max,
+            "merged 16BUI values must not be clamped to 8BUI before display stretch");
+        reader.GetDouble(1).Should().BeApproximately(
+            255.0,
+            1e-6,
+            "non-overlapping 16BUI pixels must stretch to 255 rather than clamping to 255/1000");
+    }
+
+    private async Task AssertUnstretchedMixedMosaicTileAsync(string schemaName, byte[] tileData, double expectedOverlap)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
@@ -134,6 +208,6 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
         (await reader.ReadAsync()).Should().BeTrue();
         reader.GetString(0).Should().Be("16BUI", "mixed 8BUI/16BUI mosaic tiles must retain the widest pixel type");
         reader.GetDouble(1).Should().BeApproximately(expectedOverlap, 1e-6);
-        reader.GetDouble(2).Should().BeApproximately(1000.0, 1e-6, "non-overlapping 16BUI pixels must not be clamped to 8BUI");
+        reader.GetDouble(2).Should().BeApproximately(200.0, 1e-6);
     }
 }

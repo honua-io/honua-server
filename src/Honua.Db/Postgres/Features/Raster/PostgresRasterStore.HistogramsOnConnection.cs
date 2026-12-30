@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using Honua.Core.Features.Raster.Domain;
@@ -186,6 +187,7 @@ internal sealed partial class PostgresRasterStore
         catch (PostgresException ex) when (!cancellationToken.IsCancellationRequested && IsUniformOrEmptyHistogramFailure(ex))
         {
             PostgresRasterLog.HistogramFailed(_logger, ex, query.LogTarget.LayerId, query.LogTarget.RasterId, query.Band);
+            await EnsureConnectionOpenAsync(connection, cancellationToken).ConfigureAwait(false);
             return new RasterHistogram
             {
                 Band = query.Band,
@@ -194,6 +196,17 @@ internal sealed partial class PostgresRasterStore
                 Max = 0,
                 Counts = Array.Empty<long>()
             };
+        }
+    }
+
+    // Npgsql treats SQLSTATE class XX (InternalError, raised by PostGIS C functions such as
+    // RASTER_histogram) as connection-breaking; reopen before reusing the connection for fallback
+    // or subsequent band reads.
+    private static async Task EnsureConnectionOpenAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        if (connection.State != ConnectionState.Open)
+        {
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 

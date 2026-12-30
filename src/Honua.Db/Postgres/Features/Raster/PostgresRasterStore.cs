@@ -3960,6 +3960,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 counts.Clear();
                 min = double.NaN;
                 max = double.NaN;
+                await EnsureConnectionOpenAsync(connection, cancellationToken).ConfigureAwait(false);
             }
 
             results.Add(new RasterHistogram
@@ -4100,6 +4101,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         catch (PostgresException ex) when (!cancellationToken.IsCancellationRequested && IsUniformOrEmptyHistogramFailure(ex))
         {
             PostgresRasterLog.HistogramBatchFallback(_logger, ex, layerId, rasterId);
+            await EnsureConnectionOpenAsync(connection, cancellationToken).ConfigureAwait(false);
             return null;
         }
     }
