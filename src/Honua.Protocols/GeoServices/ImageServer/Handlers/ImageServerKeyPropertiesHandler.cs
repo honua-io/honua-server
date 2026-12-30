@@ -124,7 +124,7 @@ internal sealed class ImageServerKeyPropertiesHandler
             BandDefinitionKeyword = string.Empty,
             DataType = ImageServerPixelTypes.ToServicePixelType(raster.PixelType) ?? "U8",
             BandCount = raster.BandCount,
-            NoDataValue = raster.NoDataValue,
+            NoDataValue = raster.NoDataValue is { } noData && double.IsFinite(noData) ? noData : null,
         };
     }
 
