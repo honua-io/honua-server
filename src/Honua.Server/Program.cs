@@ -760,8 +760,13 @@ if (!builder.Environment.IsDevelopment())
         options => options.FailClosed = true);
 }
 
-builder.Services.AddSingleton<Honua.Core.Features.Guardrails.Abstractions.IGuardrailLadder,
-    Honua.Core.Features.Guardrails.DefaultGuardrailLadder>();
+builder.Services.AddSingleton<Honua.Core.Features.Guardrails.Abstractions.IGuardrailLadder>(sp =>
+    new Honua.Core.Features.Guardrails.DefaultGuardrailLadder(
+        sp.GetRequiredService<Honua.Core.Features.Licensing.Abstractions.ILicenseEntitlementService>(),
+        sp.GetRequiredService<IOptions<Honua.Core.Features.Guardrails.GuardrailLadderOptions>>(),
+        new Honua.Core.Features.Guardrails.GuardrailLadderServices(
+            sp.GetService<Honua.Core.Features.Guardrails.Abstractions.IOpsActionGuardrailCatalog>(),
+            sp.GetService<ILogger<Honua.Core.Features.Guardrails.DefaultGuardrailLadder>>())));
 
 // Register configuration documentation service for self-documenting admin endpoint
 // Admin startup connectivity diagnostics require the shared secret provider even when
