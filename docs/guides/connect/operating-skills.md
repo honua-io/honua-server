@@ -63,7 +63,7 @@ Honua also advertises `io.modelcontextprotocol/skills` through MCP
 using `resources/read`. MCP serves the skills that work on any install:
 `honua-services`, `honua-exports`, `honua-ops`, and `honua-wildfire-burn-impact`. `honua-install`
 and `honua-tuning` drive a Compose install, so they ship only in the
-quickstart package, as do the Compose pages of `honua-ops`. Served files are embedded from the canonical `skills/`
+quickstart package. Served files are embedded from the canonical `skills/`
 directory at build time, with the same bytes as the quickstart package.
 The legacy MCP revision does not advertise the extension.
 
