@@ -84,14 +84,18 @@ public sealed class OgcFeaturesDagSourceOriginTests
         using var client = new HttpClient(handler, disposeHandler: false);
         var reader = new OgcFeaturesDagSource(client, NullLogger<OgcFeaturesDagSource>.Instance);
 
-        await foreach (var _ in reader.ReadAsync(new DagSourceRequest
+        var features = new List<DagSourceFeature>();
+        await foreach (var feature in reader.ReadAsync(new DagSourceRequest
         {
             ServiceUrl = "https://maps.example.com/ogc?map=parcels.map&api_key=abc%2B1",
             CollectionId = "parcels",
             PageSize = 50,
         }))
         {
+            features.Add(feature);
         }
+
+        features.Should().BeEmpty();
 
         var requestUri = new Uri(handler.Requests.Should().ContainSingle().Subject.Uri);
         requestUri.AbsolutePath.Should().Be("/ogc/collections/parcels/items");
