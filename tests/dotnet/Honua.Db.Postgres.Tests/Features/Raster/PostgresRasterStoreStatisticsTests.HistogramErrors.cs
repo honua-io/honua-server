@@ -4,6 +4,7 @@
 using System.Data.Common;
 using FluentAssertions;
 using Honua.Db.Postgres.Features.Raster;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;

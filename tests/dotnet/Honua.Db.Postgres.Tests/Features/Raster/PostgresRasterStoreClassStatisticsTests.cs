@@ -151,7 +151,7 @@ public sealed class PostgresRasterStoreClassStatisticsTests(PostgresFixture fixt
 
             duplicate.Bands.Should().Equal(1, 1);
             duplicate.Pixels.Should().HaveCount(4);
-            duplicate.Pixels.Should().OnlyContain(p => p.Length == 2 && p[0] == p[1] && p[0] > 0);
+            duplicate.Pixels.Should().OnlyContain(p => p.Length == 2 && Math.Abs(p[0] - p[1]) < 1e-9 && p[0] > 0);
             var duplicateSignature = RasterClassStatisticsCalculator.Compute(1, "dup", duplicate);
             duplicateSignature.Mean[0].Should().BeApproximately(2.5, 1e-9);
             duplicateSignature.Mean[1].Should().BeApproximately(2.5, 1e-9);
@@ -164,7 +164,8 @@ public sealed class PostgresRasterStoreClassStatisticsTests(PostgresFixture fixt
 
             reordered.Bands.Should().Equal(2, 1, 2);
             reordered.Pixels.Should().HaveCount(4);
-            reordered.Pixels.Should().OnlyContain(p => p.Length == 3 && p[0] == p[2] && p[0] == p[1] * 2.0);
+            reordered.Pixels.Should().OnlyContain(p =>
+                p.Length == 3 && Math.Abs(p[0] - p[2]) < 1e-9 && Math.Abs(p[0] - (p[1] * 2.0)) < 1e-9);
         }
         finally
         {
