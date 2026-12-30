@@ -356,16 +356,16 @@ internal static class ZarrEndpoints
             return refreshed;
         }
 
-        var primary = refreshed.Arrays.FirstOrDefault(array =>
-            string.Equals(array.Name, refreshed.PrimaryVariable, StringComparison.Ordinal))
-            ?? refreshed.Arrays.FirstOrDefault();
+        var primary = FindPrimaryArray(refreshed);
         if (primary is null)
         {
             return refreshed;
         }
 
         var axes = MergeMatchingDerivedAxes(previous.Axes, refreshed.Axes, primary);
-        var preserveGeoreferencing = refreshed.Srid <= 0 && previous.Srid > 0;
+        var spatialXDim = refreshed.SpatialXDimension ?? MatchExistingDimension(primary, previous.SpatialXDimension);
+        var spatialYDim = refreshed.SpatialYDimension ?? MatchExistingDimension(primary, previous.SpatialYDimension);
+        var preserveGeoreferencing = ShouldPreserveGeoreferencing(previous, refreshed, (primary, spatialXDim, spatialYDim));
         var temporalDim = refreshed.TemporalDimension ?? MatchExistingDimension(primary, previous.TemporalDimension);
         var temporal = refreshed.Temporal ?? MatchTemporalExtent(previous.Temporal, primary, temporalDim);
 
@@ -373,13 +373,78 @@ internal static class ZarrEndpoints
         {
             Srid = preserveGeoreferencing ? previous.Srid : refreshed.Srid,
             Extent = preserveGeoreferencing ? previous.Extent : refreshed.Extent,
-            SpatialXDimension = refreshed.SpatialXDimension ?? MatchExistingDimension(primary, previous.SpatialXDimension),
-            SpatialYDimension = refreshed.SpatialYDimension ?? MatchExistingDimension(primary, previous.SpatialYDimension),
+            SpatialXDimension = spatialXDim,
+            SpatialYDimension = spatialYDim,
             TemporalDimension = temporalDim,
             Temporal = temporal,
             Axes = axes,
             YAxisAscending = preserveGeoreferencing ? previous.YAxisAscending : refreshed.YAxisAscending,
         };
+    }
+
+    private static ZarrArrayMetadata? FindPrimaryArray(ZarrStoreMetadata metadata)
+        => metadata.Arrays.FirstOrDefault(array =>
+            string.Equals(array.Name, metadata.PrimaryVariable, StringComparison.Ordinal))
+            ?? metadata.Arrays.FirstOrDefault();
+
+    private static bool ShouldPreserveGeoreferencing(
+        ZarrStoreMetadata previous,
+        ZarrStoreMetadata refreshed,
+        (ZarrArrayMetadata Primary, string? XDim, string? YDim) target)
+    {
+        if (refreshed.Srid > 0 || previous.Srid <= 0 || !IsUnsetOrPixelFallbackExtent(refreshed.Extent, target.Primary))
+        {
+            return false;
+        }
+
+        var previousPrimary = FindPrimaryArray(previous);
+        if (previousPrimary is null)
+        {
+            return false;
+        }
+
+        var previousSize = TryResolveSpatialSize(previousPrimary, previous.SpatialXDimension, previous.SpatialYDimension);
+        var currentSize = TryResolveSpatialSize(target.Primary, target.XDim, target.YDim);
+        return previousSize is { } prev && currentSize is { } curr && prev == curr;
+    }
+
+    private static bool IsUnsetOrPixelFallbackExtent(RasterExtent extent, ZarrArrayMetadata primary)
+    {
+        if (extent.Srid is > 0)
+        {
+            return false;
+        }
+
+        if (extent.XMax <= extent.XMin || extent.YMax <= extent.YMin)
+        {
+            return true;
+        }
+
+        var fallbackWidth = primary.Shape.Length >= 1 ? primary.Shape[^1] : 0;
+        var fallbackHeight = primary.Shape.Length >= 2 ? primary.Shape[^2] : 0;
+        return extent.XMin == 0d && extent.YMin == 0d && extent.XMax == fallbackWidth && extent.YMax == fallbackHeight;
+    }
+
+    private static (int Width, int Height)? TryResolveSpatialSize(
+        ZarrArrayMetadata primary,
+        string? xDimName,
+        string? yDimName)
+    {
+        var xIndex = FindDimensionIndex(primary, xDimName);
+        var yIndex = FindDimensionIndex(primary, yDimName);
+        if (xIndex < 0 && primary.Shape.Length >= 1)
+        {
+            xIndex = primary.Shape.Length - 1;
+        }
+
+        if (yIndex < 0 && primary.Shape.Length >= 2)
+        {
+            yIndex = primary.Shape.Length - 2;
+        }
+
+        return xIndex >= 0 && yIndex >= 0 && xIndex < primary.Shape.Length && yIndex < primary.Shape.Length
+            ? (primary.Shape[xIndex], primary.Shape[yIndex])
+            : null;
     }
 
     private static ZarrAxis[] MergeMatchingDerivedAxes(
@@ -424,12 +489,14 @@ internal static class ZarrEndpoints
         }
 
         var dimIndex = FindDimensionIndex(primary, temporalDimension);
-        if (dimIndex >= 0 && dimIndex < primary.Shape.Length && previous.StepCount > 0 && primary.Shape[dimIndex] != previous.StepCount)
+        if (dimIndex < 0 || dimIndex >= primary.Shape.Length)
         {
             return null;
         }
 
-        return dimIndex >= 0 || temporalDimension is null ? previous : null;
+        return previous.StepCount > 0 && primary.Shape[dimIndex] != previous.StepCount
+            ? null
+            : previous;
     }
 
     private static int FindDimensionIndex(ZarrArrayMetadata primary, string? dimensionName)

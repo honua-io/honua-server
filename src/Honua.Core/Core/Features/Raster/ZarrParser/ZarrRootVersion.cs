@@ -16,7 +16,8 @@ public readonly record struct ZarrStoreRoot(string Bucket, string RootPath);
 // unconsolidated v2 stores whose static .zgroup never changes on array rewrites.
 public static class ZarrRootVersion
 {
-    private const int MaxDiscoveredPaths = 64;
+    // Matches the reader's multiscale limit (32 levels x 64 variables + 32 level roots).
+    private const int MaxDiscoveredPaths = 2080;
     private static readonly string[] ConsolidatedRootKeys = ["zarr.json", ".zmetadata"];
 
     private readonly record struct StoreReadContext(ICloudRangeReader Reader, ZarrStoreRoot Root);
@@ -137,17 +138,12 @@ public static class ZarrRootVersion
 
         foreach (var item in layout.EnumerateArray())
         {
-            if (target.Paths.Count >= MaxDiscoveredPaths)
-            {
-                break;
-            }
-
             if (TryReadSafeAssetName(item) is not { } asset)
             {
                 continue;
             }
 
-            target.Paths.Add(asset);
+            AddDiscoveredPath(target.Paths, asset);
             await AddChildGroupVariablesAsync(context, (asset, target.Paths), cancellationToken).ConfigureAwait(false);
         }
     }
@@ -197,16 +193,21 @@ public static class ZarrRootVersion
 
         foreach (var entry in variables.EnumerateArray())
         {
-            if (paths.Count >= MaxDiscoveredPaths)
-            {
-                break;
-            }
-
             if (TryReadSafeVariableName(entry) is { } name)
             {
-                paths.Add(prefix is null ? name : prefix + "/" + name);
+                AddDiscoveredPath(paths, prefix is null ? name : prefix + "/" + name);
             }
         }
+    }
+
+    private static void AddDiscoveredPath(SortedSet<string> paths, string path)
+    {
+        if (!paths.Contains(path) && paths.Count >= MaxDiscoveredPaths)
+        {
+            throw new InvalidDataException($"Unconsolidated Zarr v2 store exposes more than {MaxDiscoveredPaths} paths.");
+        }
+
+        paths.Add(path);
     }
 
     private static string? TryReadSafeVariableName(JsonElement entry)

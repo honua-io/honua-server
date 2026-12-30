@@ -363,6 +363,78 @@ public sealed class MultidimCoverageScanJobTests
         result.Problem.ZarrReasonCode.Should().Be(ZarrSupportMatrix.UnsupportedCodec);
     }
 
+    [UnitTest]
+    public async Task RegisterDerivedZarrAsync_SupersededMetadataWrite_BuildsReferenceFromWinningCatalogRow()
+    {
+        var registration = RegistrationWithMetadata();
+        var winningMetadata = new ZarrStoreMetadata(
+            ZarrFormatVersion.V3,
+            4326,
+            new RasterExtent { XMin = -156.5, YMin = 20.4, XMax = -156.0, YMax = 20.9, Srid = 4326 },
+            [],
+            PrimaryVariable: "winning_var",
+            SpatialXDimension: "longitude",
+            SpatialYDimension: "latitude",
+            TemporalDimension: null);
+        var winningRow = ExistingDerivedZarr(registration) with
+        {
+            RootVersion = "zarr.json#WINNING",
+            Metadata = winningMetadata,
+        };
+        var store = new StubZarrStore([ExistingDerivedZarr(registration)])
+        {
+            UpdateSucceeds = false,
+            AfterSuperseded = winningRow,
+        };
+
+        var result = await MultidimCoverageScanJob.RegisterDerivedZarrAsync(
+            new DerivedZarrRegistrationContext
+            {
+                ZarrStore = store,
+                ZarrMetadataReader = new ZarrMetadataExtractor(),
+                RangeReaders = [BuildConsolidatedZarrReader(registration.Provider)],
+                Registration = registration,
+                ZarrRootPath = "maui/sst.zarr",
+                SourceMetadata = registration.Metadata,
+                Logger = NullLogger.Instance,
+            },
+            CancellationToken.None);
+
+        result.Problem.Should().BeNull();
+        result.Reference.Should().NotBeNull();
+        result.Reference!.RootVersion.Should().Be("zarr.json#WINNING");
+        result.Reference.ZarrFormat.Should().Be("v3");
+        result.Reference.PrimaryVariable.Should().Be("winning_var");
+    }
+
+    [UnitTest]
+    public async Task RegisterDerivedZarrAsync_DeletedDuringRefresh_ReturnsDerivedZarrFailedProblem()
+    {
+        var registration = RegistrationWithMetadata();
+        var store = new StubZarrStore([ExistingDerivedZarr(registration)])
+        {
+            UpdateSucceeds = false,
+            DeletedOnSupersededRead = true,
+        };
+
+        var result = await MultidimCoverageScanJob.RegisterDerivedZarrAsync(
+            new DerivedZarrRegistrationContext
+            {
+                ZarrStore = store,
+                ZarrMetadataReader = new ZarrMetadataExtractor(),
+                RangeReaders = [BuildConsolidatedZarrReader(registration.Provider)],
+                Registration = registration,
+                ZarrRootPath = "maui/sst.zarr",
+                SourceMetadata = registration.Metadata,
+                Logger = NullLogger.Instance,
+            },
+            CancellationToken.None);
+
+        result.Reference.Should().BeNull();
+        result.Problem.Should().NotBeNull();
+        result.Problem!.Code.Should().Be(MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
+    }
+
     private static ICloudRangeReader BuildUnsupportedCodecZarrReader(CloudStorageProvider provider)
     {
         var bytes = Encoding.UTF8.GetBytes("""
@@ -428,11 +500,28 @@ public sealed class MultidimCoverageScanJobTests
 
     private sealed class StubZarrStore(ZarrRegistration[] initial) : IZarrStore
     {
+        private bool _superseded;
+
         public int RegisterCalls { get; private set; }
+        public bool UpdateSucceeds { get; init; } = true;
+        public ZarrRegistration? AfterSuperseded { get; init; }
+        public bool DeletedOnSupersededRead { get; init; }
         public List<(long Id, ZarrStoreMetadata Metadata)> Updated { get; } = [];
 
         public Task<ZarrRegistration?> GetAsync(long id, CancellationToken cancellationToken = default)
-            => Task.FromResult(initial.FirstOrDefault(r => r.Id == id));
+        {
+            if (_superseded && DeletedOnSupersededRead)
+            {
+                return Task.FromResult<ZarrRegistration?>(null);
+            }
+
+            if (_superseded && AfterSuperseded is not null && AfterSuperseded.Id == id)
+            {
+                return Task.FromResult<ZarrRegistration?>(AfterSuperseded);
+            }
+
+            return Task.FromResult(initial.FirstOrDefault(r => r.Id == id));
+        }
 
         public Task<ZarrRegistration> RegisterAsync(ZarrRegistrationRequest request, CancellationToken cancellationToken = default)
         {
@@ -455,6 +544,12 @@ public sealed class MultidimCoverageScanJobTests
         public Task<bool> UpdateMetadataAsync(ZarrMetadataUpdate update, CancellationToken cancellationToken = default)
         {
             Updated.Add((update.RegistrationId, update.Metadata));
+            if (!UpdateSucceeds)
+            {
+                _superseded = true;
+                return Task.FromResult(false);
+            }
+
             return Task.FromResult(true);
         }
 

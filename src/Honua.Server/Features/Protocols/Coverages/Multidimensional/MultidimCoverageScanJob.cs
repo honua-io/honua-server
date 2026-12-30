@@ -358,10 +358,22 @@ internal static class MultidimCoverageScanJob
         }
 
         var expectedRootVersion = rootVersion ?? zarr.RootVersion;
-        await input.ZarrStore
+        var applied = await input.ZarrStore
             .UpdateMetadataAsync(new ZarrMetadataUpdate(zarr.Id, metadata, expectedRootVersion), cancellationToken)
             .ConfigureAwait(false);
-        return (metadata, rootVersion);
+        if (applied)
+        {
+            return (metadata, rootVersion);
+        }
+
+        var current = await input.ZarrStore.GetAsync(zarr.Id, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"Zarr registration {zarr.Id} does not exist.");
+        if (current.Metadata is not null)
+        {
+            return (current.Metadata, current.RootVersion);
+        }
+
+        throw new InvalidOperationException($"Zarr registration {zarr.Id} metadata refresh was superseded.");
     }
 
     internal static MultidimensionalCoverageProblem BuildDerivedZarrExceptionProblem(Exception ex)

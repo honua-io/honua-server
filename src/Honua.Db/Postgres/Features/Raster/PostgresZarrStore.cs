@@ -187,6 +187,8 @@ internal sealed class PostgresZarrStore : IZarrStore
         string? rootVersion,
         CancellationToken cancellationToken = default)
     {
+        // scan_provenance retains the pre-invalidation metadata copy so a retry after a failed
+        // rescan can still preserve derived axes and georeferencing; UpdateMetadataAsync clears it.
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand($"""
             UPDATE {_tableName}

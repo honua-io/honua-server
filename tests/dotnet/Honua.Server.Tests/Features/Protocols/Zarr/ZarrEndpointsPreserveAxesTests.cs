@@ -67,6 +67,44 @@ public sealed class ZarrEndpointsPreserveAxesTests
     }
 
     [UnitTest]
+    public void PreserveDerivedAxes_RewrittenSpatialShapeOrExplicitExtentOrRemovedTime_DoesNotCarryStaleFields()
+    {
+        var levelAxis = new ZarrAxis("level", 3, [100d, 500d, 1000d], 100d, 1000d, "hPa");
+        var temporal = new TemporalExtent(
+            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero),
+            2);
+        var previous = EnrichedDerivedMetadata(levelAxis, temporal);
+
+        var resizedArray = new ZarrArrayMetadata(
+            "temp", ZarrFormatVersion.V2, "temp", [2, 3, 200, 300], [2, 3, 200, 300],
+            "<f4", "C", null, null, ["time", "level", "lat", "lon"], ZarrChunkKeyEncoding.V2);
+        var resized = RawUngeoreferencedMetadata() with
+        {
+            Arrays = [resizedArray],
+            Extent = new RasterExtent { XMin = 0d, YMin = 0d, XMax = 300d, YMax = 200d, Srid = 0 },
+        };
+        var afterResize = ZarrEndpoints.PreserveDerivedAxes(previous, resized);
+        afterResize.Srid.Should().Be(0);
+        afterResize.Extent.Should().Be(resized.Extent);
+        afterResize.YAxisAscending.Should().BeFalse();
+
+        var declaredExtent = new RasterExtent { XMin = -10d, YMin = -20d, XMax = 10d, YMax = 20d, Srid = 0 };
+        var withDeclaredExtentNoCrs = RawUngeoreferencedMetadata() with { Extent = declaredExtent };
+        var afterDeclaredExtent = ZarrEndpoints.PreserveDerivedAxes(previous, withDeclaredExtentNoCrs);
+        afterDeclaredExtent.Srid.Should().Be(0);
+        afterDeclaredExtent.Extent.Should().Be(declaredExtent);
+
+        var noTimeArray = new ZarrArrayMetadata(
+            "temp", ZarrFormatVersion.V2, "temp", [3, 2, 2], [3, 2, 2],
+            "<f4", "C", null, null, ["level", "lat", "lon"], ZarrChunkKeyEncoding.V2);
+        var withoutTime = RawUngeoreferencedMetadata() with { Arrays = [noTimeArray] };
+        var afterRemovingTime = ZarrEndpoints.PreserveDerivedAxes(previous, withoutTime);
+        afterRemovingTime.TemporalDimension.Should().BeNull();
+        afterRemovingTime.Temporal.Should().BeNull();
+    }
+
+    [UnitTest]
     public async Task RescanAsync_FailedRefreshAfterRootChangeFollowedByRetry_RetainsDerivedAxesAndGeoreferencing()
     {
         var store = new InMemoryZarrStore();
