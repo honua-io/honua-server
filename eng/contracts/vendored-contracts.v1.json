@@ -13,6 +13,10 @@
         {
           "sourceSha": "5c844454e7170727d8f7adb1eb7db655a75f5519",
           "scope": "deploy_operations.result.schema.json, platform_release_status.result.schema.json, and matching fixtures"
+        },
+        {
+          "sourceSha": "573ce663f7a6474ec775855b214a4b2bbf071bc0",
+          "scope": "alert_events.result.schema.json and its result fixture"
         }
       ],
       "pinnedAt": "2026-12-21",
@@ -24,7 +28,7 @@
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/README.md",
           "owner": "honua-server",
-          "sha256": "1a33fd77554e41a37ef2b9ac827e7be194aec1d9871ae378cd828ea7169aedac"
+          "sha256": "dc50c0a3be16f992ca716d81ddd9f0d50c0b4235cec8850c0ababa70495ac437"
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/artifact/artifact-reference-wire-kind.json",
