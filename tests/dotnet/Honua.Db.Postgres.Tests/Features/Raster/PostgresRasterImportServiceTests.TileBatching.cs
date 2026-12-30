@@ -55,7 +55,7 @@ public sealed partial class PostgresRasterImportServiceTests
     public async Task ImportAsync_CumulativeTileCapAndOutOfRangeZooms_StopsBeforeCapAndWarns()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterImportServiceTests));
-        var filePath = await CreateRegionalGeoTiffFileAsync(new GeoBounds(0.01, 7.0, 0.01, 7.0));
+        var filePath = await CreateRegionalGeoTiffFileAsync(new GeoBounds { MinLon = 0.01, MaxLon = 7.0, MinLat = 0.01, MaxLat = 7.0 });
         await using var timedDataSource = CreateTimedDataSource(statementTimeoutMs: 180000);
         try
         {
@@ -140,7 +140,13 @@ public sealed partial class PostgresRasterImportServiceTests
         return filePath;
     }
 
-    private readonly record struct GeoBounds(double MinLon, double MaxLon, double MinLat, double MaxLat);
+    private readonly record struct GeoBounds
+    {
+        public required double MinLon { get; init; }
+        public required double MaxLon { get; init; }
+        public required double MinLat { get; init; }
+        public required double MaxLat { get; init; }
+    }
 
     private async Task<string> CreateRegionalGeoTiffFileAsync(GeoBounds bounds)
     {

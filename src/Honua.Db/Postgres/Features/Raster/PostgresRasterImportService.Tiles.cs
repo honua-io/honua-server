@@ -21,10 +21,21 @@ internal sealed partial class PostgresRasterImportService
 
     private enum ZoomSkipReason { None, ExceededCap, OutOfRange }
 
-    private readonly record struct TileEnvelopePart(double XMin, double YMin, double XMax, double YMax);
-    private readonly record struct TileBounds(long MinX, long MaxX, long MinY, long MaxY)
+    private readonly record struct TileEnvelopePart
     {
-        public static TileBounds Empty => new(1, 0, 1, 0);
+        public required double XMin { get; init; }
+        public required double YMin { get; init; }
+        public required double XMax { get; init; }
+        public required double YMax { get; init; }
+    }
+
+    private readonly record struct TileBounds
+    {
+        public static TileBounds Empty => new() { MinX = 1, MaxX = 0, MinY = 1, MaxY = 0 };
+        public required long MinX { get; init; }
+        public required long MaxX { get; init; }
+        public required long MinY { get; init; }
+        public required long MaxY { get; init; }
     }
 
     private readonly record struct ZoomLevelOutcome(int Inserted, ZoomSkipReason SkipReason);
@@ -44,23 +55,22 @@ internal sealed partial class PostgresRasterImportService
         public required List<string> Warnings { get; init; }
     }
 
-    private readonly record struct ZoomLevelWork(
-        int Zoom,
-        List<TileEnvelopePart> EnvelopeParts,
-        IReadOnlyList<StretchBounds>? StretchBounds,
-        int TotalTiles);
+    private readonly record struct ZoomLevelWork
+    {
+        public required int Zoom { get; init; }
+        public required List<TileEnvelopePart> EnvelopeParts { get; init; }
+        public required IReadOnlyList<StretchBounds>? StretchBounds { get; init; }
+        public required int TotalTiles { get; init; }
+    }
 
-    private readonly record struct ZoomBatchWork(
-        int Zoom,
-        List<(int X, int Y)> Tiles,
-        IReadOnlyList<StretchBounds>? StretchBounds);
+    private readonly record struct ZoomBatchWork(int Zoom, List<(int X, int Y)> Tiles, IReadOnlyList<StretchBounds>? StretchBounds);
 
     private async Task<int> GenerateAndStoreTilesAsync(TileGenerationRequest request, CancellationToken cancellationToken)
     {
         var statistics = await LoadBandStatisticsAsync(request, cancellationToken).ConfigureAwait(false);
         var stretchBounds = DefaultDisplayStretch.Resolve([.. statistics]);
         await RasterTileExecution.DisableJitAsync(request.Connection, request.Transaction, cancellationToken).ConfigureAwait(false);
-        var previousTimeoutMs = await RaiseTileGenerationTimeoutAsync(request.Connection, request.Transaction, cancellationToken).ConfigureAwait(false);
+        var previousTimeoutMs = await RaiseTileGenerationTimeoutAsync(request, cancellationToken).ConfigureAwait(false);
         var envelopeParts = await LoadMercatorEnvelopePartsAsync(request, cancellationToken).ConfigureAwait(false);
 
         var totalTiles = 0;
@@ -69,10 +79,8 @@ internal sealed partial class PostgresRasterImportService
         foreach (var zoom in request.ZoomLevels.Distinct().Order())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var outcome = await ProcessZoomLevelAsync(
-                request,
-                new ZoomLevelWork(zoom, envelopeParts, stretchBounds, totalTiles),
-                cancellationToken).ConfigureAwait(false);
+            var work = new ZoomLevelWork { Zoom = zoom, EnvelopeParts = envelopeParts, StretchBounds = stretchBounds, TotalTiles = totalTiles };
+            var outcome = await ProcessZoomLevelAsync(request, work, cancellationToken).ConfigureAwait(false);
             totalTiles += outcome.Inserted;
             if (outcome.SkipReason == ZoomSkipReason.ExceededCap) capSkippedZooms.Add(zoom);
             else if (outcome.SkipReason == ZoomSkipReason.OutOfRange) outOfRangeZooms.Add(zoom);
@@ -80,8 +88,7 @@ internal sealed partial class PostgresRasterImportService
 
         if (previousTimeoutMs is { } restoreMs)
         {
-            await SetStatementTimeoutAsync(
-                request.Connection, request.Transaction, TimeSpan.FromMilliseconds(restoreMs), cancellationToken).ConfigureAwait(false);
+            await SetStatementTimeoutAsync(request, TimeSpan.FromMilliseconds(restoreMs), cancellationToken).ConfigureAwait(false);
         }
 
         AppendTileGenerationWarnings(request.Warnings, capSkippedZooms, outOfRangeZooms);
@@ -114,13 +121,10 @@ internal sealed partial class PostgresRasterImportService
         return statistics;
     }
 
-    private static async Task<long?> RaiseTileGenerationTimeoutAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        CancellationToken cancellationToken)
+    private static async Task<long?> RaiseTileGenerationTimeoutAsync(TileGenerationRequest request, CancellationToken cancellationToken)
     {
-        await using var readCommand = connection.CreateCommand();
-        readCommand.Transaction = transaction;
+        await using var readCommand = request.Connection.CreateCommand();
+        readCommand.Transaction = request.Transaction;
         readCommand.CommandText = "SELECT setting::bigint FROM pg_settings WHERE name = 'statement_timeout'";
         var currentMs = Convert.ToInt64(
             await readCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
@@ -131,18 +135,14 @@ internal sealed partial class PostgresRasterImportService
             return null;
         }
 
-        await SetStatementTimeoutAsync(connection, transaction, TileBatchTimeout, cancellationToken).ConfigureAwait(false);
+        await SetStatementTimeoutAsync(request, TileBatchTimeout, cancellationToken).ConfigureAwait(false);
         return currentMs;
     }
 
-    private static async Task SetStatementTimeoutAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        TimeSpan budget,
-        CancellationToken cancellationToken)
+    private static async Task SetStatementTimeoutAsync(TileGenerationRequest request, TimeSpan budget, CancellationToken cancellationToken)
     {
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction;
+        await using var command = request.Connection.CreateCommand();
+        command.Transaction = request.Transaction;
         command.CommandText = "SELECT set_config('statement_timeout', @limit, true)";
         command.CommandTimeout = TileBatchTimeoutSeconds;
         command.AddParameter("@limit", TransactionStatementBudget.ToSetting(budget));
@@ -162,7 +162,7 @@ internal sealed partial class PostgresRasterImportService
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            var part = new TileEnvelopePart(reader.GetDouble(0), reader.GetDouble(1), reader.GetDouble(2), reader.GetDouble(3));
+            var part = new TileEnvelopePart { XMin = reader.GetDouble(0), YMin = reader.GetDouble(1), XMax = reader.GetDouble(2), YMax = reader.GetDouble(3) };
             if (IsFinite(part)) parts.Add(part);
             else skippedNonFinite = true;
         }
@@ -184,20 +184,10 @@ internal sealed partial class PostgresRasterImportService
             WHERE r.id = @rasterId
             """;
 
-    private async Task<ZoomLevelOutcome> ProcessZoomLevelAsync(
-        TileGenerationRequest request,
-        ZoomLevelWork work,
-        CancellationToken cancellationToken)
+    private async Task<ZoomLevelOutcome> ProcessZoomLevelAsync(TileGenerationRequest request, ZoomLevelWork work, CancellationToken cancellationToken)
     {
-        if (work.Zoom is < 0 or > TileMath.MaxSupportedZoomLevel)
-        {
-            return new ZoomLevelOutcome(0, ZoomSkipReason.OutOfRange);
-        }
-
-        if (work.Zoom == 0)
-        {
-            return await ProcessZoomZeroAsync(request, work, cancellationToken).ConfigureAwait(false);
-        }
+        if (work.Zoom is < 0 or > TileMath.MaxSupportedZoomLevel) return new ZoomLevelOutcome(0, ZoomSkipReason.OutOfRange);
+        if (work.Zoom == 0) return await ProcessZoomZeroAsync(request, work, cancellationToken).ConfigureAwait(false);
 
         var remainingBudget = Math.Max(0, MaxPreGeneratedTiles - work.TotalTiles);
         var tiles = CollectBoundedZoomTiles(work.Zoom, work.EnvelopeParts, remainingBudget);
@@ -210,15 +200,9 @@ internal sealed partial class PostgresRasterImportService
         return new ZoomLevelOutcome(inserted, ZoomSkipReason.None);
     }
 
-    private async Task<ZoomLevelOutcome> ProcessZoomZeroAsync(
-        TileGenerationRequest request,
-        ZoomLevelWork work,
-        CancellationToken cancellationToken)
+    private async Task<ZoomLevelOutcome> ProcessZoomZeroAsync(TileGenerationRequest request, ZoomLevelWork work, CancellationToken cancellationToken)
     {
-        if (work.TotalTiles >= MaxPreGeneratedTiles)
-        {
-            return new ZoomLevelOutcome(0, ZoomSkipReason.ExceededCap);
-        }
+        if (work.TotalTiles >= MaxPreGeneratedTiles) return new ZoomLevelOutcome(0, ZoomSkipReason.ExceededCap);
 
         await using var command = request.Connection.CreateCommand();
         command.Transaction = request.Transaction;
@@ -234,10 +218,7 @@ internal sealed partial class PostgresRasterImportService
         return new ZoomLevelOutcome(inserted, ZoomSkipReason.None);
     }
 
-    private async Task<int> InsertZoomTileBatchesAsync(
-        TileGenerationRequest request,
-        ZoomBatchWork work,
-        CancellationToken cancellationToken)
+    private async Task<int> InsertZoomTileBatchesAsync(TileGenerationRequest request, ZoomBatchWork work, CancellationToken cancellationToken)
     {
         var commandText = BuildTileInsertSql(
             "@zoom, t.x, t.y",
@@ -271,11 +252,7 @@ internal sealed partial class PostgresRasterImportService
         var count = Math.Min(TileBatchSize, tiles.Count - offset);
         var tileXs = new int[count];
         var tileYs = new int[count];
-        for (var i = 0; i < count; i++)
-        {
-            (tileXs[i], tileYs[i]) = tiles[offset + i];
-        }
-
+        for (var i = 0; i < count; i++) (tileXs[i], tileYs[i]) = tiles[offset + i];
         return (tileXs, tileYs);
     }
 
@@ -319,10 +296,7 @@ internal sealed partial class PostgresRasterImportService
         var tiles = new HashSet<(int X, int Y)>();
         foreach (var part in parts)
         {
-            if (!TryAppendPartTiles(tiles, ComputeTileBounds(zoom, part), remainingBudget))
-            {
-                return null;
-            }
+            if (!TryAppendPartTiles(tiles, ComputeTileBounds(zoom, part), remainingBudget)) return null;
         }
 
         var ordered = tiles.ToList();
@@ -336,11 +310,13 @@ internal sealed partial class PostgresRasterImportService
         var tileCountPerAxis = 1L << zoom;
         var halfAxis = 1L << (zoom - 1);
         var tileSize = PostgresRasterStore.WebMercatorWorldSpanMeters / tileCountPerAxis;
-        return new TileBounds(
-            Math.Max(0L, (long)Math.Floor(part.XMin / tileSize) + halfAxis),
-            Math.Min(tileCountPerAxis - 1, (long)Math.Floor(part.XMax / tileSize) + halfAxis),
-            Math.Max(0L, halfAxis - (long)Math.Floor(part.YMax / tileSize) - 1),
-            Math.Min(tileCountPerAxis - 1, halfAxis - (long)Math.Floor(part.YMin / tileSize)));
+        return new TileBounds
+        {
+            MinX = Math.Max(0L, (long)Math.Floor(part.XMin / tileSize) + halfAxis),
+            MaxX = Math.Min(tileCountPerAxis - 1, (long)Math.Floor(part.XMax / tileSize) + halfAxis),
+            MinY = Math.Max(0L, halfAxis - (long)Math.Floor(part.YMax / tileSize) - 1),
+            MaxY = Math.Min(tileCountPerAxis - 1, halfAxis - (long)Math.Floor(part.YMin / tileSize))
+        };
     }
 
     private static bool IsFinite(TileEnvelopePart part)
@@ -356,10 +332,7 @@ internal sealed partial class PostgresRasterImportService
 
         for (var x = (int)bounds.MinX; x <= (int)bounds.MaxX; x++)
         {
-            for (var y = (int)bounds.MinY; y <= (int)bounds.MaxY; y++)
-            {
-                tiles.Add((x, y));
-            }
+            for (var y = (int)bounds.MinY; y <= (int)bounds.MaxY; y++) tiles.Add((x, y));
         }
 
         return tiles.Count <= cap;

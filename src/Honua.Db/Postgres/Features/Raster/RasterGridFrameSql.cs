@@ -78,8 +78,7 @@ internal static class RasterGridFrameSql
                                      WHERE e IS NOT NULL AND NOT ST_IsEmpty(e)) b) c) x) q)
             """;
 
-    // Yields the non-empty Web Mercator envelope bounding boxes of each antimeridian-split part
-    // of envelopeExpression.
+    // Antimeridian-split Web Mercator bounding boxes used to bound tile generation without full-zoom SQL scans.
     internal static string MercatorEnvelopeParts(string envelopeExpression, int sourceSrid)
     {
         var mercatorEnvelope = GeographicSridClassifier.IsGeographicSrid(sourceSrid)
