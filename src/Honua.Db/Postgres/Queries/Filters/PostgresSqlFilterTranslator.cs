@@ -579,6 +579,11 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             return TranslateLikeEscape(function, context, negate: true);
         }
 
+        if (string.Equals(function.FunctionName, "TOTALOFFSETMINUTES", StringComparison.OrdinalIgnoreCase))
+        {
+            return TranslateTotalOffsetMinutes(function, context);
+        }
+
         var args = function.Arguments
             .Select(arg => arg is GeometryLiteral
                 ? TranslateGeometryExpression(arg, context)
@@ -637,7 +642,6 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
                 : throw new ArgumentException("FRACTIONALSECONDS requires one argument"),
             "DATE" => args.Length == 1 ? $"({args[0]})::date" : throw new ArgumentException("DATE requires one argument"),
             "TIME" => args.Length == 1 ? $"({args[0]})::time" : throw new ArgumentException("TIME requires one argument"),
-            "TOTALOFFSETMINUTES" => args.Length == 1 ? $"(EXTRACT(TIMEZONE FROM {args[0]}) / 60)" : throw new ArgumentException("TOTALOFFSETMINUTES requires one argument"),
             "MINDATETIME" => args.Length == 0 ? "'-infinity'::timestamptz" : throw new ArgumentException("MINDATETIME requires no arguments"),
             "MAXDATETIME" => args.Length == 0 ? "'infinity'::timestamptz" : throw new ArgumentException("MAXDATETIME requires no arguments"),
 
@@ -665,7 +669,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
                 ? $"MOD({CastNumeric(args[0])}, {CastNumeric(args[1])})"
                 : throw new ArgumentException("MOD requires two arguments"),
             "CASEI" => $"LOWER({argString})",
-            "ACCENTI" => $"UNACCENT(LOWER({argString}))",
+            "ACCENTI" => $"UNACCENT({argString})",
 
             // Spatial functions per OGC standards
             "ST_AREA" => TranslateSpatialFunction("ST_Area", args, 1),
@@ -704,6 +708,33 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
 
             _ => throw new NotSupportedException($"Function {function.FunctionName}")
         };
+    }
+
+    private string TranslateTotalOffsetMinutes(FunctionCall function, FilterTranslationContext context)
+    {
+        if (function.Arguments.Count != 1)
+        {
+            throw new ArgumentException("TOTALOFFSETMINUTES requires one argument");
+        }
+
+        if (function.Arguments[0] is PropertyReference property && context.TryGetField(property.PropertyName) is { } field)
+        {
+            if (field.Type != MetadataV2FieldType.TimestampOffset || !_useJsonAttributes)
+            {
+                throw new ArgumentException(
+                    $"TOTALOFFSETMINUTES requires a timestamp-with-offset field; '{field.Name}' does not retain an offset.");
+            }
+
+            var text = $"NULLIF({QuoteIdentifier(_attributesColumn)} ->> '{EscapeSqlLiteral(field.Name)}', '')";
+            return $"(CASE WHEN {text} IS NULL THEN NULL WHEN {text} ~ '[Zz]$' THEN 0 " +
+                   $"WHEN {text} ~ '[+-][0-9]{{2}}:[0-9]{{2}}$' THEN " +
+                   $"(CASE WHEN substring({text} from '([+-])[0-9]{{2}}:[0-9]{{2}}$') = '-' THEN -1 ELSE 1 END) * " +
+                   $"(substring({text} from '[+-]([0-9]{{2}}):[0-9]{{2}}$')::integer * 60 + " +
+                   $"substring({text} from '[+-][0-9]{{2}}:([0-9]{{2}})$')::integer) ELSE 0 END)";
+        }
+
+        var operand = TranslateExpression(function.Arguments[0], context);
+        return $"(EXTRACT(TIMEZONE FROM {operand}) / 60)";
     }
 
     // Functions the external source validator admits beyond the core set; null for other names.
