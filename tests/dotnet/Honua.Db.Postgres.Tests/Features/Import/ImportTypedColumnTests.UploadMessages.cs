@@ -113,13 +113,15 @@ public sealed partial class ImportTypedColumnTests
         jobId.Should().NotBeNullOrWhiteSpace();
         logger.Entries.Should().ContainSingle(entry =>
             entry.Level == LogLevel.Warning
-            && entry.Exception is PostgresException { SqlState: PostgresErrorCodes.CheckViolation }
+            && entry.Exception is PostgresException
+            && ((PostgresException)entry.Exception).SqlState == PostgresErrorCodes.CheckViolation
             && entry.Message.Contains(physicalTable, StringComparison.Ordinal)
             && entry.Message.Contains(jobId!, StringComparison.Ordinal));
         logger.Entries.Should().Contain(entry =>
             entry.Level == LogLevel.Debug
             && entry.EventId.Id == 7408
-            && entry.Exception is PostgresException { SqlState: PostgresErrorCodes.CheckViolation });
+            && entry.Exception is PostgresException
+            && ((PostgresException)entry.Exception).SqlState == PostgresErrorCodes.CheckViolation);
     }
 
     private async Task CreateCheckedImportTableAsync(string schema, string physicalTable)
