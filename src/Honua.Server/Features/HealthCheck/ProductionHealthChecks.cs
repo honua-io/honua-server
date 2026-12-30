@@ -19,6 +19,7 @@ internal static class ProductionHealthChecks
 {
     private static readonly string[] DatabaseTags = ["db", "sql", "postgres"];
     private static readonly string[] RasterTags = ["raster", "postgres"];
+    private static readonly string[] SettingsTags = ["settings", "security"];
     private static readonly string[] UploadTags = ["upload", "queue"];
     private static readonly string[] MetricsTags = ["metrics", "monitoring"];
     private static readonly string[] OutboxTags = ["outbox", "events"];
@@ -47,6 +48,11 @@ internal static class ProductionHealthChecks
                 RasterGdalDriversHealthCheck.CheckName,
                 HealthStatus.Degraded,
                 RasterTags);
+
+            healthChecksBuilder.AddCheck<SavedSettingsHealthCheck>(
+                SavedSettingsHealthCheck.CheckName,
+                HealthStatus.Degraded,
+                SettingsTags);
         }
 
         // File upload service health check
