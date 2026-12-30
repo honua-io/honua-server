@@ -258,7 +258,7 @@ public sealed class ImageServerExportTilesCogTests
         var context = CreateContext();
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
-            ["storageFormatType"] = "esriMapCacheStorageModeCompactV2",
+            ["storageFormatType"] = ImageServerExportTilesHandler.CompactV2StorageMode,
             ["exportExtent"] = "-180,-85,180,85",
             ["levels"] = "0,1",
             ["format"] = "png",

@@ -709,7 +709,7 @@ internal sealed class ImageServerExportTilesHandler
     // Asynchronous durable exportTiles (Compact Cache V2 / TPKX)
     // -----------------------------------------------------------------------
 
-    private const string CompactV2StorageMode = "esriMapCacheStorageModeCompactV2";
+    internal const string CompactV2StorageMode = "esriMapCacheStorageModeCompactV2";
 
     private string? ResolveEstimateStorageFormat(
         IReadOnlyDictionary<string, StringValues> values,
