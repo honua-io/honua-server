@@ -33,9 +33,9 @@
         "body": { "type": "string", "description": "The notice text (ops only)." },
         "whatToDo": { "type": "string", "description": "The next step (ops only)." },
         "jobId": { "type": "string", "description": "The job the notice is about." },
-        "operationInstanceId": { "type": "string" },
-        "correlationId": { "type": "string" },
-        "proposalId": { "type": "string" },
+        "operationInstanceId": { "type": "string", "description": "The operation the notice is about." },
+        "correlationId": { "type": "string", "description": "Correlation id of the request or run the notice is about." },
+        "proposalId": { "type": "string", "description": "The proposal the notice is about." },
         "findingId": { "type": "string", "description": "The operations finding the notice is about." },
         "attributes": { "type": "object", "additionalProperties": { "type": "string" }, "description": "What the notice is about, for example importReport." },
         "deliveries": {
@@ -51,7 +51,7 @@
             }
           }
         },
-        "serviceId": { "type": "string" },
+        "serviceId": { "type": "string", "description": "The service of the layer, or on ops notices the part of the server that sent the notice, for example job." },
         "layerId": { "type": "integer", "description": "Absent on ops notices." },
         "objectId": { "type": "integer", "description": "Absent on ops notices." },
         "triggerType": { "type": "string", "description": "Lower-case: enter / exit / dwell / threshold. Absent on ops notices." },
@@ -66,7 +66,12 @@
         "resolvedAt": { "type": "string", "format": "date-time" },
         "resolvedBy": { "type": "string" },
         "resourceRef": { "type": "string", "description": "Source-prefixed deep-link reference, e.g. \"alert/42\"." }
-      }
+      },
+      "if": { "properties": { "source": { "const": "ops" } } },
+      "then": {
+        "not": { "anyOf": [{ "required": ["layerId"] }, { "required": ["objectId"] }, { "required": ["triggerType"] }] }
+      },
+      "else": { "required": ["layerId", "objectId", "triggerType"] }
     }
   }
 }
