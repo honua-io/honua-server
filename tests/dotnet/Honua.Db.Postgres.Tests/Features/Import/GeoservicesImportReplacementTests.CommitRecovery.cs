@@ -80,10 +80,28 @@ public sealed partial class GeoservicesImportReplacementTests
         }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ImportLayerAsync_AutoPublishOverwritePublicationFails_RefreshesPublishedSnapshotOrWarns(bool refreshFails)
+    [Fact]
+    public async Task ImportLayerAsync_AutoPublishOverwritePublicationFails_RefreshesPublishedSnapshot()
+    {
+        var (result, snapshotCodes) = await ImportWithRefusedPublicationAsync(ReadCodesAsync);
+
+        result.DataCommitted.Should().BeTrue();
+        snapshotCodes.Should().Equal("CCC");
+        result.Warnings.Should().NotContain(ImportFailureCodes.PublishedLayerNotRefreshedMessage);
+    }
+
+    [Fact]
+    public async Task ImportLayerAsync_AutoPublishOverwritePublicationAndRefreshFail_WarnsThatLayerIsStale()
+    {
+        var (result, snapshotCodes) = await ImportWithRefusedPublicationAsync(_ => throw new IOException("snapshot unavailable"));
+
+        result.DataCommitted.Should().BeTrue();
+        snapshotCodes.Should().Equal("AAA", "BBB");
+        result.Warnings.Should().Contain(ImportFailureCodes.PublishedLayerNotRefreshedMessage);
+    }
+
+    private async Task<(GeoservicesImportResult Result, string[] SnapshotCodes)> ImportWithRefusedPublicationAsync(
+        Func<string, Task<string[]>> readCodes)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("ImportAutoPublishFailureRefresh");
         try
@@ -91,23 +109,12 @@ public sealed partial class GeoservicesImportReplacementTests
             await SeedPriorTargetAsync(schema);
             using var source = new ReplacementFeatureServerHandler(["CCC"]);
             var (service, tracker) = SnapshotTrackingPublishingProxy.Create(
-                () => refreshFails ? throw new IOException("snapshot unavailable") : ReadCodesAsync(schema),
+                () => readCodes(schema),
                 () => throw new LayerPublishingException(LayerPublishingErrorKind.Validation, "The layer is not publishable."));
 
             var result = await CreateServiceWithPublishing(source, schema, service)
                 .ImportLayerAsync(BuildAutoPublishOverwriteRequest(schema));
-
-            result.DataCommitted.Should().BeTrue();
-            if (refreshFails)
-            {
-                tracker.SnapshotCodes.Should().Equal("AAA", "BBB");
-                result.Warnings.Should().Contain(ImportFailureCodes.PublishedLayerNotRefreshedMessage);
-            }
-            else
-            {
-                tracker.SnapshotCodes.Should().Equal("CCC");
-                result.Warnings.Should().NotContain(ImportFailureCodes.PublishedLayerNotRefreshedMessage);
-            }
+            return (result, tracker.SnapshotCodes);
         }
         finally
         {
