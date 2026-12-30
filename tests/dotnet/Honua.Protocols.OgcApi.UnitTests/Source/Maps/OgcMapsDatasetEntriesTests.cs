@@ -44,4 +44,27 @@ public sealed class OgcMapsDatasetEntriesTests
 
         entries.Select(static entry => entry.Source!.Value.Publication.Metadata.Id).Should().Equal(expected);
     }
+
+    [UnitTheory]
+    [InlineData("features")]
+    [InlineData("raster")]
+    public void EnumerateDatasetEntries_RasterAndFeaturesShareANumber_UsesTheOneListedFirst(string first)
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("features", "roads", MetadataV2ObjectType.FeatureDataset)
+            .AddResource("raster", "roads", MetadataV2ObjectType.RasterDataset)
+            .AddStorageBinding("bind-features", "features", "roads", storageLayerId: 1)
+            .AddStorageBinding("bind-raster", "raster", "rasters", storageLayerId: 1)
+            .AddService("svc", "catalog", protocols: [ServiceProtocols.OgcApiMaps])
+            .AddPublication("pub-features", "svc", "features", layerIndex: 0)
+            .AddPublication("pub-raster", "svc", "raster", layerIndex: 1)
+            .Build();
+        var snapshot = new MetadataV2GraphSnapshot(
+            graph with { StorageBindings = [.. graph.StorageBindings.OrderBy(binding => binding.ResourceId == first ? 0 : 1)] },
+            "etag-1",
+            DateTimeOffset.UtcNow);
+
+        OgcMapsResourceResolver.EnumerateDatasetEntries(snapshot, NullLogger.Instance)
+            .Should().ContainSingle().Which.Resource.Metadata.Id.Should().Be(first);
+    }
 }
