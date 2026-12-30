@@ -12,6 +12,7 @@ using Honua.Core.Features.Rasters.Warp;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Formats;
 using Xunit;
+using RasterResampling = Honua.Core.Features.Raster.Rendering.RasterResampling;
 
 namespace Honua.Core.Tests.Raster.ZarrParser;
 
@@ -236,7 +237,8 @@ public class ZarrTileSlicePlannerTests
         });
 
         result.Error.Should().BeNull();
-        var slice = result.Plan.Should().NotBeNull().And.Subject;
+        result.Plan.Should().NotBeNull();
+        var slice = result.Plan!;
         var request = slice.Plan.Request;
         request.Start[1].Should().Be(1);
         request.Stop[1].Should().Be(5);
