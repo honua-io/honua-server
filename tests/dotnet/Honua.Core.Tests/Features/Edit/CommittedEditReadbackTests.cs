@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.Edit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
 
 namespace Honua.Core.Tests.Features.Edit;
 
@@ -32,7 +33,7 @@ public sealed class CommittedEditReadbackTests
     [UnitTest]
     public async Task ReadOrFallbackAsync_WhenReadThrowsWithLogger_LogsWarningAndReturnsFallback()
     {
-        var logger = new RecordingLogger();
+        var logger = CreateEnabledLogger();
         var failure = new InvalidOperationException("readback failed");
 
         var result = await CommittedEditReadback.ReadOrFallbackAsync<string>(
@@ -41,16 +42,19 @@ public sealed class CommittedEditReadbackTests
             logger);
 
         result.Should().Be("fallback-value");
-        logger.Entries.Should().ContainSingle(entry =>
-            entry.Level == LogLevel.Warning
-            && ReferenceEquals(entry.Exception, failure));
+        logger.Received(1).Log(
+            LogLevel.Warning,
+            Arg.Is<EventId>(id => id.Id == 7634),
+            Arg.Any<object>(),
+            failure,
+            Arg.Any<Func<object, Exception?, string>>());
     }
 
     [UnitTest]
     public async Task ReadOrFallbackAsync_WhenCancelled_ReturnsFallbackWithoutRecordingFailure()
     {
         using var activity = new Activity("edit.readback.cancel").Start();
-        var logger = new RecordingLogger();
+        var logger = CreateEnabledLogger();
 
         var result = await CommittedEditReadback.ReadOrFallbackAsync<string>(
             () => Task.FromException<string>(new OperationCanceledException()),
@@ -60,25 +64,13 @@ public sealed class CommittedEditReadbackTests
         result.Should().Be("fallback-value");
         activity.GetTagItem("honua.edit.readback_failed").Should().BeNull();
         activity.Events.Should().BeEmpty();
-        logger.Entries.Should().BeEmpty();
+        logger.DidNotReceiveWithAnyArgs().Log(default, default, default(object)!, default, default!);
     }
 
-    private sealed class RecordingLogger : ILogger
+    private static ILogger CreateEnabledLogger()
     {
-        public List<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            Entries.Add((logLevel, exception, formatter(state, exception)));
-        }
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        return logger;
     }
 }
