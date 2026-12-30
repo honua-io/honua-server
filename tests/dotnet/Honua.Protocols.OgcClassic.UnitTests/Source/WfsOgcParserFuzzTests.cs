@@ -53,12 +53,12 @@ public sealed class WfsOgcParserFuzzTests
 
     [UnitTest]
     public void WfsXsdLexicalValues_ChangedValues_AreReadOrRefused()
-        => Fuzz(20260419, LexicalValue, ValSeeds, static text =>
+        => Fuzz(LexicalValue, (20260419, ValSeeds), static text =>
             Array.FindAll(Fields, field => WfsXsdLexicalValues.Parse(field, text) is not null).Length > 0);
 
     [UnitTest]
     public void SplitBbox_ChangedBoxes_AreReadOrRefused()
-        => Fuzz(20260430, Bbox, BboxSeeds, static text =>
+        => Fuzz(Bbox, (20260430, BboxSeeds), static text =>
         {
             _ = Wfs20Handler.SplitBbox(text);
             return true;
@@ -66,7 +66,7 @@ public sealed class WfsOgcParserFuzzTests
 
     [UnitTest]
     public void WfsDeclaredEncoding_ChangedExtension_IsReadOrRefused()
-        => Fuzz(20260501, DeclaredEncoding, WfsJsonSeeds, static text =>
+        => Fuzz(DeclaredEncoding, (20260501, WfsJsonSeeds), static text =>
         {
             _ = WfsDeclaredEncoding.Read(ResourceWithExtension("wfs", text));
             return true;
@@ -75,13 +75,13 @@ public sealed class WfsOgcParserFuzzTests
     [UnitTest]
     public void OgcClassicDeclaredDimensions_ChangedExtension_IsReadOrRefused()
     {
-        Fuzz(20260502, WmsDimensions, DimJsonSeeds, static text =>
+        Fuzz(WmsDimensions, (20260502, DimJsonSeeds), static text =>
         {
             var resource = ResourceWithExtension("wms", text);
             _ = OgcClassicDeclaredDimensions.HasWmsTimeDimension(resource);
             return OgcClassicDeclaredDimensions.ReadWmsDimensions(resource).Length > 0;
         });
-        Fuzz(20260503, WmtsDimensions, DimJsonSeeds, static text =>
+        Fuzz(WmtsDimensions, (20260503, DimJsonSeeds), static text =>
         {
             var resource = ResourceWithExtension("wmts", text);
             _ = OgcClassicDeclaredDimensions.IsWmtsQueryable(resource);
@@ -99,13 +99,13 @@ public sealed class WfsOgcParserFuzzTests
         };
     }
 
-    private static void Fuzz(int randomSeed, FuzzTarget target, string[] seeds, Func<string, bool> parse)
+    private static void Fuzz(FuzzTarget target, (int RandomSeed, string[] Texts) seeds, Func<string, bool> parse)
     {
-        var mutator = new FuzzMutator(new Random(randomSeed), Tokens, Alphabet);
+        var mutator = new FuzzMutator(new Random(seeds.RandomSeed), Tokens, Alphabet);
         var findings = new FuzzFindings();
         findings.Repeat(Iterations, i =>
         {
-            var text = mutator.Next(seeds, i);
+            var text = mutator.Next(seeds.Texts, i);
             findings.Check(target, text, () => parse(text));
         });
 

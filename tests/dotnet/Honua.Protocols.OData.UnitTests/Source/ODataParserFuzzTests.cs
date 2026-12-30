@@ -88,7 +88,7 @@ public sealed class ODataParserFuzzTests
 
     [UnitTest]
     public void ODataComputeService_ChangedExpressions_NeverGiveANonFiniteValue()
-        => Fuzz(20260423, Compute, ComputeSeeds, (findings, text) =>
+        => Fuzz(Compute, (20260423, ComputeSeeds), (findings, text) =>
         {
             if (!ODataComputeService.TryParse(text, out var expressions, out _))
             {
@@ -106,24 +106,24 @@ public sealed class ODataParserFuzzTests
 
     [UnitTest]
     public void ODataPathParser_ChangedPaths_AreReadOrRefused()
-        => Fuzz(20260424, Path, PathSeeds, static text => ODataPathParser.TryParse(text, out _, out _));
+        => Fuzz(Path, (20260424, PathSeeds), static text => ODataPathParser.TryParse(text, out _, out _));
 
     [UnitTest]
     public void ODataSearchService_ChangedExpressions_AreReadOrRefused()
-        => Fuzz(20260425, Search, SearchSeeds, static text => ODataSearchService.ParseSearchExpression(text) is not null);
+        => Fuzz(Search, (20260425, SearchSeeds), static text => ODataSearchService.ParseSearchExpression(text) is not null);
 
     [UnitTest]
     public void ODataSkipTokenService_ChangedTokens_AreReadOrRefused()
     {
         var scope = new ODataSkipTokenScope(null, "disc", null);
         string[] seeds = [ODataSkipTokenService.EncodeKeyset(12, scope), ODataSkipTokenService.Encode(40, null, null, "disc"), "0", "-1", "abc", "==", "k"];
-        Fuzz(20260426, KeysetToken, seeds, text => ODataSkipTokenService.DecodeKeyset(text, scope) is not null);
-        Fuzz(20260427, OffsetToken, seeds, static text => ODataSkipTokenService.TryDecode(text, null, null, "disc", out _, out _));
+        Fuzz(KeysetToken, (20260426, seeds), text => ODataSkipTokenService.DecodeKeyset(text, scope) is not null);
+        Fuzz(OffsetToken, (20260427, seeds), static text => ODataSkipTokenService.TryDecode(text, null, null, "disc", out _, out _));
     }
 
     [UnitTest]
     public void ODataTokenizer_ChangedLists_AreSplitWithoutFailing()
-        => Fuzz(20260428, Tokenizer, TokenizerSeeds, static text =>
+        => Fuzz(Tokenizer, (20260428, TokenizerSeeds), static text =>
         {
             _ = ODataParsingUtilities.HasEmptyCommaSeparatedToken(text);
             _ = ODataParsingUtilities.TryParseOptionalInt(text, "$top", out _, out _);
@@ -133,7 +133,7 @@ public sealed class ODataParserFuzzTests
 
     [UnitTest]
     public void ODataDecimalText_ChangedNumbers_KeepTheirValueAsText()
-        => Fuzz(20260429, DecimalText, DecSeeds, static (findings, text) =>
+        => Fuzz(DecimalText, (20260429, DecSeeds), static (findings, text) =>
         {
             var parsed = ODataDecimalText.Parse(text);
             if (parsed is not null && ODataDecimalText.Parse(parsed.ToString())?.CompareTo(parsed) != 0)
@@ -144,16 +144,16 @@ public sealed class ODataParserFuzzTests
             return parsed is not null;
         });
 
-    private static void Fuzz(int randomSeed, FuzzTarget target, string[] seeds, Func<string, bool> parse)
-        => Fuzz(randomSeed, target, seeds, (_, text) => parse(text));
+    private static void Fuzz(FuzzTarget target, (int RandomSeed, string[] Texts) seeds, Func<string, bool> parse)
+        => Fuzz(target, seeds, (_, text) => parse(text));
 
-    private static void Fuzz(int randomSeed, FuzzTarget target, string[] seeds, Func<FuzzFindings, string, bool> parse)
+    private static void Fuzz(FuzzTarget target, (int RandomSeed, string[] Texts) seeds, Func<FuzzFindings, string, bool> parse)
     {
-        var mutator = new FuzzMutator(new Random(randomSeed), Tokens, Alphabet);
+        var mutator = new FuzzMutator(new Random(seeds.RandomSeed), Tokens, Alphabet);
         var findings = new FuzzFindings();
         findings.Repeat(Iterations, i =>
         {
-            var text = mutator.Next(seeds, i);
+            var text = mutator.Next(seeds.Texts, i);
             findings.Check(target, text, () => parse(findings, text));
         });
 

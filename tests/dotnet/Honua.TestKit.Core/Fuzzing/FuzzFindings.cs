@@ -15,7 +15,8 @@ public sealed class FuzzFindings
     private const int MaxRecorded = 20;
     private const int MaxSampleLength = 120;
     private readonly Dictionary<string, string> _items = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, bool> _acceptedByTarget = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _tried = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _accepted = new(StringComparer.Ordinal);
     private int _iteration;
 
     // Runs one probe for each iteration number.
@@ -43,9 +44,13 @@ public sealed class FuzzFindings
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(parse);
+        _tried.Add(target.Name);
         try
         {
-            RecordOutcome(target, parse());
+            if (parse())
+            {
+                _accepted.Add(target.Name);
+            }
         }
         catch (Exception ex)
         {
@@ -58,9 +63,13 @@ public sealed class FuzzFindings
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(parse);
+        _tried.Add(target.Name);
         try
         {
-            RecordOutcome(target, await parse());
+            if (await parse())
+            {
+                _accepted.Add(target.Name);
+            }
         }
         catch (Exception ex)
         {
@@ -83,7 +92,7 @@ public sealed class FuzzFindings
     public void AssertEmpty()
     {
         _items.Should().BeEmpty(string.Join("\n", _items.Select(item => $"{item.Key}: {item.Value}")));
-        _acceptedByTarget.Where(target => !target.Value).Select(target => target.Key)
+        _tried.Except(_accepted, StringComparer.Ordinal)
             .Should().BeEmpty("a target that accepts no input is not tested past its first refusal");
     }
 
@@ -103,12 +112,8 @@ public sealed class FuzzFindings
         return null;
     }
 
-    private void RecordOutcome(FuzzTarget target, bool accepted)
-        => _acceptedByTarget[target.Name] = accepted || _acceptedByTarget.GetValueOrDefault(target.Name);
-
     private void RecordFailure(FuzzTarget target, string input, Exception exception)
     {
-        RecordOutcome(target, accepted: false);
         var bug = Array.Exists(target.Refusals, refusal => refusal.IsInstanceOfType(exception))
             ? FindHiddenBug(exception)
             : exception;
