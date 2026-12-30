@@ -9,8 +9,9 @@ Commands:
                 plus every lane whose own or shared sources the change touches
   client-lanes  print the comma-separated client_lane values of the named lanes
   shard-results write each protocol shard's client-lane outcomes from staged evidence
-  check         fail when compose.yml, the manifest and .github/ci-shards.json disagree:
-                a lane missing from the nightly is a failure, not a silent gap
+  check         fail when compose.yml, the manifest, .github/ci-shards.json and
+                expected-pairs.json disagree: a lane missing from the nightly or
+                expected-pairs.json is a failure, not a silent gap
 """
 
 from __future__ import annotations
@@ -20,11 +21,13 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "docker/client-compat/lanes.json"
 COMPOSE = ROOT / "docker/client-compat/compose.yml"
 SHARDS = ROOT / ".github/ci-shards.json"
+EXPECTED_PAIRS = ROOT / "tests/baselines/client-compat/expected-pairs.json"
 MATRIX_PROFILE = "matrix"
 LANES_PER_JOB = 6
 SERVICE = re.compile(r"^  (?P<name>[a-z0-9-]+):\n(?P<body>(?:    .*\n|\n)*)", re.MULTILINE)
@@ -59,13 +62,21 @@ def shard_client_lanes(shards: dict) -> dict[str, list[str]]:
     return {shard["name"]: shard["client_lanes"] for shard in shards["shards"] if shard.get("client_lanes")}
 
 
-def problems(lanes: dict[str, dict], compose_text: str, shards: dict) -> list[str]:
+class LaneCheckInputs(NamedTuple):
+    compose_text: str
+    shards: dict
+    expected_pairs: list[dict]
+
+
+def load_expected_pairs(path: Path = EXPECTED_PAIRS) -> list[dict]:
+    pairs = json.loads(path.read_text(encoding="utf-8")).get("expected_pairs")
+    if not isinstance(pairs, list):
+        raise ValueError(f"{path}: expected_pairs must be a list")
+    return pairs
+
+
+def _lane_entry_problems(lanes: dict[str, dict]) -> list[str]:
     found = []
-    services = compose_matrix_services(compose_text)
-    for service in sorted(services - set(lanes)):
-        found.append(f"compose service '{service}' has the matrix profile but is not in lanes.json, so the nightly skips it")
-    for lane in sorted(set(lanes) - services):
-        found.append(f"lanes.json lane '{lane}' has no compose service with the matrix profile")
     for lane, entry in sorted(lanes.items()):
         if not isinstance(entry.get("client_lane"), str) or not entry["client_lane"]:
             found.append(f"lane '{lane}' has no client_lane")
@@ -77,10 +88,42 @@ def problems(lanes: dict[str, dict], compose_text: str, shards: dict) -> list[st
     client_lanes = list(client_lane_of(lanes).values())
     if len(client_lanes) != len(set(client_lanes)):
         found.append("two lanes share a client_lane; envelopes would be attributed to the wrong lane")
-    for shard, shard_lanes in sorted(shard_client_lanes(shards).items()):
-        for lane in shard_lanes:
-            if lane not in lanes:
-                found.append(f"shard '{shard}' names client lane '{lane}', which lanes.json does not define")
+    return found
+
+
+def _shard_lane_problems(lanes: dict[str, dict], shards: dict) -> list[str]:
+    return [
+        f"shard '{shard}' names client lane '{lane}', which lanes.json does not define"
+        for shard, shard_lanes in sorted(shard_client_lanes(shards).items())
+        for lane in shard_lanes
+        if lane not in lanes
+    ]
+
+
+def _expected_pair_problems(lanes: dict[str, dict], expected_pairs: list[dict]) -> list[str]:
+    covered = {
+        entry["client_lane"]
+        for entry in expected_pairs
+        if isinstance(entry, dict) and isinstance(entry.get("client_lane"), str) and entry["client_lane"]
+    }
+    found = []
+    for lane, entry in sorted(lanes.items()):
+        client_lane = entry.get("client_lane")
+        if isinstance(client_lane, str) and client_lane and client_lane not in covered:
+            found.append(f"lane '{lane}' (client_lane '{client_lane}') has no entries in expected-pairs.json")
+    return found
+
+
+def problems(lanes: dict[str, dict], inputs: LaneCheckInputs) -> list[str]:
+    found = []
+    services = compose_matrix_services(inputs.compose_text)
+    for service in sorted(services - set(lanes)):
+        found.append(f"compose service '{service}' has the matrix profile but is not in lanes.json, so the nightly skips it")
+    for lane in sorted(set(lanes) - services):
+        found.append(f"lanes.json lane '{lane}' has no compose service with the matrix profile")
+    found.extend(_lane_entry_problems(lanes))
+    found.extend(_shard_lane_problems(lanes, inputs.shards))
+    found.extend(_expected_pair_problems(lanes, inputs.expected_pairs))
     return found
 
 
@@ -188,7 +231,12 @@ def write_shard_results(args: argparse.Namespace, lanes: dict[str, dict]) -> int
 
 
 def check(args: argparse.Namespace, lanes: dict[str, dict]) -> int:
-    found = problems(lanes, COMPOSE.read_text(encoding="utf-8"), json.loads(SHARDS.read_text(encoding="utf-8")))
+    inputs = LaneCheckInputs(
+        compose_text=COMPOSE.read_text(encoding="utf-8"),
+        shards=json.loads(SHARDS.read_text(encoding="utf-8")),
+        expected_pairs=load_expected_pairs(),
+    )
+    found = problems(lanes, inputs)
     for problem in found:
         print(f"::error::{problem}", file=sys.stderr)
     return 1 if found else 0

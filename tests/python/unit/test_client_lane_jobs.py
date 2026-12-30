@@ -164,6 +164,80 @@ class WorkflowTests(unittest.TestCase):
                                  capture_output=True, text=True, check=True).stdout
         self.assertEqual(sorted(client_lanes.load_lanes()), json.loads(printed))
 
+    def test_client_interop_nightly_sparse_checkout_includes_expected_pairs(self) -> None:
+        nightly = (ROOT / ".github/workflows/client-interop-nightly.yml").read_text(encoding="utf-8")
+        self.assertIn("tests/baselines/client-compat/expected-pairs.json", nightly)
+
+
+class ExpectedPairsContractTests(unittest.TestCase):
+    def test_client_lanes_check_rejects_lane_missing_from_expected_pairs(self) -> None:
+        lanes = {
+            "gdal": {"client_lane": "cli", "skip_allowance": 0, "paths": ["docker/client-compat/gdal/"]},
+            "leaflet-gsr": {
+                "client_lane": "js-leaflet-gsr",
+                "skip_allowance": 0,
+                "paths": ["docker/client-compat/leaflet-gsr/"],
+            },
+        }
+        compose_text = (
+            "services:\n"
+            '  gdal:\n    profiles: ["matrix", "gdal"]\n'
+            '  leaflet-gsr:\n    profiles: ["matrix", "leaflet-gsr"]\n'
+        )
+        shards = {"shards": [{"name": "geoservices", "client_lanes": ["gdal", "leaflet-gsr"]}]}
+        expected_pairs = [{"client_lane": "cli", "protocol": "featureserver"}]
+        inputs = client_lanes.LaneCheckInputs(compose_text=compose_text, shards=shards, expected_pairs=expected_pairs)
+        found = client_lanes.problems(lanes, inputs)
+        self.assertTrue(
+            any("leaflet-gsr" in msg and "js-leaflet-gsr" in msg for msg in found),
+            f"expected missing-expected-pairs problem for leaflet-gsr, got: {found}",
+        )
+
+    def test_client_lanes_check_cli_succeeds_for_repository_manifest(self) -> None:
+        result = subprocess.run(
+            ["python3", str(ROOT / "scripts/client-compat/client_lanes.py"), "check"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_diff_baselines_strict_rejects_leaflet_gsr_when_mapserver_is_dropped(self) -> None:
+        envelope = {
+            "schema_version": "1.0",
+            "client_lane": "js-leaflet-gsr",
+            "protocol": "featureserver",
+            "client_version": "test",
+            "results": [{"test_case_id": "CONN-01", "status": "pass"}],
+            "summary": {"passed": 1, "failed": 0, "skipped": 0},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            current = root / "current/leaflet-gsr"
+            current.mkdir(parents=True)
+            (current / "run-js-leaflet-gsr-featureserver.cert.json").write_text(
+                json.dumps(envelope), encoding="utf-8"
+            )
+            result = subprocess.run(
+                [
+                    "python3",
+                    str(ROOT / "scripts/client-compat/diff-baselines.py"),
+                    "--baselines",
+                    str(ROOT / "tests/baselines/client-compat"),
+                    "--current",
+                    str(root / "current"),
+                    "--gap-report",
+                    str(root / "gap.md"),
+                    "--client-lanes",
+                    "js-leaflet-gsr",
+                    "--allow-missing-baselines",
+                    "--strict",
+                ],
+                capture_output=True,
+                text=True,
+            )
+        self.assertNotEqual(0, result.returncode, "dropping mapserver envelope must fail strict gate")
+        self.assertIn("js-leaflet-gsr/mapserver", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
