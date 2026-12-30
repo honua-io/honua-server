@@ -766,7 +766,7 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
         {
             var histogramSummary = h3Query.SummaryDefinitions is { IsDefaultOrEmpty: false } summaryDefinitions
                 ? summaryDefinitions.FirstOrDefault(summary => summary.Kind == SpatialAggregationSummaryKind.Histogram)
-                : null;
+                : default;
             return histogramSummary is { HistogramMin: { } hMin, HistogramMax: { } hMax } && hMin.CompareTo(hMax) == 0
                 ? string.Format(CultureInfo.InvariantCulture, "{{\"kind\":\"histogram\",\"buckets\":[{{\"min\":{0},\"max\":{1},\"count\":{2},\"includeMin\":true,\"includeMax\":true}}]}}", hMin, hMax, _cellCount)
                 : "{\"kind\":\"histogram\",\"buckets\":[{\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}";
