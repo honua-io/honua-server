@@ -301,7 +301,7 @@ public sealed class MultidimCoverageScanJobTests
         enriched.Axes.Should().ContainSingle();
         var levelAxis = enriched.Axes[0];
         levelAxis.Name.Should().Be("level");
-        levelAxis.Units.Should().Be("hPa");
+        levelAxis.Unit.Should().Be("hPa");
         levelAxis.Coordinates.Should().Equal(1000, 850, 500);
         ZarrDimensionSliceResolver.TryResolveSliceIndex(enriched, "level", 850, out var index, out var error)
             .Should().BeTrue(error);
