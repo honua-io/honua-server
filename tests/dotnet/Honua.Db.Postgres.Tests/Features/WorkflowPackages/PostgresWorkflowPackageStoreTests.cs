@@ -6,6 +6,7 @@ using System.Data.Common;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Orchestration.Domain;
+using Honua.Core.Features.WorkflowPackages.Abstractions;
 using Honua.Core.Features.WorkflowPackages.Domain;
 using Honua.Db.Postgres.Features.WorkflowPackages;
 using Honua.TestKit;
@@ -199,6 +200,71 @@ public sealed class PostgresWorkflowPackageStoreTests(PostgresFixture fixture)
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    [IntegrationTest]
+    public async Task IncompleteDraftGraph_InPostgres_CanBeOpenedListedAndCorrected()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("wf_pkg_incomplete");
+        try
+        {
+            await ApplyMigrationAsync(schema);
+            var store = new PostgresWorkflowPackageStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
+            await store.SavePackageAsync(IncompleteSamplePackage("pkg-incomplete"));
+            await InsertRawLegacyIncompletePackageAsync(schema, "pkg-legacy-omitted");
+
+            var opened = (await store.GetPackageAsync("pkg-incomplete"))!;
+            opened.Graph.Nodes.Should().ContainSingle(static node => node.NodeId == "draft-node" && node.NodeTypeId == string.Empty);
+            opened.Graph.Edges.Should().ContainSingle(static edge => edge.SourceNodeId == "draft-node" && edge.TargetNodeId == string.Empty);
+            opened.Graph.Schedule!.CronExpression.Should().BeEmpty();
+
+            var legacy = (await store.GetPackageAsync("pkg-legacy-omitted"))!;
+            legacy.Graph.Nodes.Should().ContainSingle(static node => node.NodeId == "n1" && node.NodeTypeId == string.Empty);
+            (await store.ListPackagesAsync()).Select(static p => p.PackageId).Should().Contain(["pkg-incomplete", "pkg-legacy-omitted"]);
+
+            var corrected = await store.TryUpdatePackageAsync(new WorkflowPackageUpdateRequest
+            {
+                Package = legacy with
+                {
+                    Graph = SamplePackage("pkg-legacy-omitted").Graph,
+                    UpdatedAt = legacy.UpdatedAt.AddMinutes(1)
+                },
+                ExpectedUpdatedAt = legacy.UpdatedAt
+            });
+            corrected.Should().NotBeNull();
+            corrected!.Graph.Nodes.Should().ContainSingle(static node => node.NodeTypeId == "process:geometry.area");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static WorkflowPackage IncompleteSamplePackage(string packageId)
+        => SamplePackage(packageId) with
+        {
+            Graph = new WorkflowGraph
+            {
+                Nodes = [new WorkflowNode { NodeId = "draft-node", NodeTypeId = null! }],
+                Edges = [new WorkflowEdge { SourceNodeId = "draft-node", TargetNodeId = null! }],
+                Schedule = new WorkflowSchedule { CronExpression = null!, Enabled = false }
+            }
+        };
+
+    private async Task InsertRawLegacyIncompletePackageAsync(string schema, string packageId)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schema);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $$"""
+            INSERT INTO "{{schema}}".workflow_packages (
+                package_id, name, graph_json, created_at, updated_at, metadata_json)
+            VALUES (
+                @package_id, @name, @graph_json::jsonb, now(), now(), '{}'::jsonb)
+            """;
+        command.Parameters.AddWithValue("package_id", packageId);
+        command.Parameters.AddWithValue("name", "Legacy incomplete draft");
+        command.Parameters.AddWithValue("graph_json", """{"nodes":[{"nodeId":"n1"}],"edges":[{"sourceNodeId":"n1"}],"schedule":{"enabled":true}}""");
+        await command.ExecuteNonQueryAsync();
     }
 
     private async Task ApplyMigrationAsync(string schema)

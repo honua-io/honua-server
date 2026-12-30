@@ -27,7 +27,7 @@ internal sealed class PostgresAgentAuthorityStore(PostgresConfigurationDocuments
         ArgumentNullException.ThrowIfNull(ceiling);
         if (!ceiling.IsValid())
             throw new ArgumentException("Invalid agent authority ceiling.", nameof(ceiling));
-        await _store.MutateAsync(Key(ceiling.TenantId, ceiling.PrincipalId), _ => ceiling, cancellationToken).ConfigureAwait(false);
+        await _store.ReplaceAsync(Key(ceiling.TenantId, ceiling.PrincipalId), ceiling, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<bool> DeleteAsync(string? tenantId, string principalId, CancellationToken cancellationToken = default)
