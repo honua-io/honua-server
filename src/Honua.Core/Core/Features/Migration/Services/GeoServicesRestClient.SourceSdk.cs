@@ -97,10 +97,13 @@ internal sealed partial class GeoServicesRestClient
         public MintedTokenSource Source { get; init; }
     }
 
-    private readonly record struct TokenMintRequest(
-        string TokenUrl,
-        int TimeoutSeconds,
-        GeoservicesCredentialDescriptor Credentials);
+    private readonly record struct TokenMintRequest
+    {
+        public required string TokenUrl { get; init; }
+        public required string CacheKey { get; init; }
+        public int TimeoutSeconds { get; init; }
+        public required GeoservicesCredentialDescriptor Credentials { get; init; }
+    }
 
     private readonly record struct CachedGeoServicesToken(string Token, DateTimeOffset ExpiresAt);
 
@@ -109,7 +112,7 @@ internal sealed partial class GeoServicesRestClient
         Func<GeoservicesCredentialDescriptor?, CancellationToken, Task<T>> execute,
         CancellationToken cancellationToken)
     {
-        var prepared = await PrepareCredentialsWithCacheInfoAsync(target, target.Credentials, cancellationToken).ConfigureAwait(false);
+        var prepared = await PrepareCredentialsWithCacheInfoAsync(target, cancellationToken).ConfigureAwait(false);
         try
         {
             return await execute(prepared.Effective, cancellationToken).ConfigureAwait(false);
@@ -131,7 +134,7 @@ internal sealed partial class GeoServicesRestClient
         Func<GeoservicesCredentialDescriptor?, CancellationToken, Task<T>> execute,
         CancellationToken cancellationToken)
     {
-        var refreshed = await PrepareCredentialsWithCacheInfoAsync(target, target.Credentials, cancellationToken).ConfigureAwait(false);
+        var refreshed = await PrepareCredentialsWithCacheInfoAsync(target, cancellationToken).ConfigureAwait(false);
         try
         {
             return await execute(refreshed.Effective, cancellationToken).ConfigureAwait(false);
@@ -157,46 +160,11 @@ internal sealed partial class GeoServicesRestClient
         }
     }
 
-    private Exception EvictIfAuthenticationFailure(
-        Exception exception,
-        GeoservicesCredentialDescriptor? credentials)
-    {
-        if (exception is GeoServicesAuthenticationException authEx)
-        {
-            EvictMatchingMintedToken(credentials, authEx);
-        }
-
-        return exception;
-    }
-
-    private void EvictMatchingMintedToken(GeoservicesCredentialDescriptor? credentials, GeoServicesAuthenticationException exception)
-    {
-        if (exception.UpstreamStatusCode is not (498 or 401 or 403) ||
-            string.IsNullOrWhiteSpace(credentials?.AccessToken))
-        {
-            return;
-        }
-
-        foreach (var entry in _mintedTokens)
-        {
-            if (string.Equals(entry.Value.Token, credentials.AccessToken, StringComparison.Ordinal))
-            {
-                _mintedTokens.TryRemove(entry);
-            }
-        }
-    }
-
-    private async Task<GeoservicesCredentialDescriptor?> PrepareCredentialsAsync(
-        TokenMintTarget target,
-        GeoservicesCredentialDescriptor? credentials,
-        CancellationToken cancellationToken)
-        => (await PrepareCredentialsWithCacheInfoAsync(target, credentials, cancellationToken).ConfigureAwait(false)).Effective;
-
     private async Task<PreparedCredentials> PrepareCredentialsWithCacheInfoAsync(
         TokenMintTarget target,
-        GeoservicesCredentialDescriptor? credentials,
         CancellationToken cancellationToken)
     {
+        var credentials = target.Credentials;
         if (credentials is null ||
             credentials.GetNormalizedMode() != GeoservicesAuthenticationModes.GeneratedToken ||
             !string.IsNullOrWhiteSpace(credentials.AccessToken))
@@ -221,8 +189,11 @@ internal sealed partial class GeoServicesRestClient
             };
         }
 
-        return await MintAndCacheTokenAsync(target, new TokenMintRequest(tokenUrl, target.TimeoutSeconds, credentials), cancellationToken)
-            .ConfigureAwait(false);
+        var mintRequest = new TokenMintRequest
+        {
+            TokenUrl = tokenUrl, CacheKey = cacheKey, TimeoutSeconds = target.TimeoutSeconds, Credentials = credentials
+        };
+        return await MintAndCacheTokenAsync(target, mintRequest, cancellationToken).ConfigureAwait(false);
     }
 
     private static void ValidateTokenMintCredentials(GeoservicesCredentialDescriptor credentials)
@@ -246,12 +217,11 @@ internal sealed partial class GeoServicesRestClient
         var minted = await policy
             .ExecuteAsync(ct => MintGeoServicesTokenAsync(mintRequest, ct), cancellationToken)
             .ConfigureAwait(false);
-        var cacheKey = ComputeTokenCacheKey(mintRequest.TokenUrl, mintRequest.Credentials);
-        StoreMintedToken(cacheKey, minted, DateTimeOffset.UtcNow);
+        StoreMintedToken(mintRequest.CacheKey, minted, DateTimeOffset.UtcNow);
         return new PreparedCredentials
         {
             Effective = WithMintedToken(mintRequest.Credentials, minted.Token),
-            CacheKey = cacheKey,
+            CacheKey = mintRequest.CacheKey,
             CachedToken = minted,
             Source = MintedTokenSource.Fresh
         };
@@ -540,7 +510,8 @@ internal sealed partial class GeoServicesRestClient
             && (exception.StatusCode is not { } status || IsRetryableStatus(status));
 
     private static bool IsRetryableStatus(HttpStatusCode status)
-        => (int)status >= 500 || status == HttpStatusCode.TooManyRequests;
+        => (int)status >= 500
+            || status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests;
 
     private static string GetSourceFailureMessage(Exception? exception) => exception switch
     {
@@ -566,7 +537,7 @@ internal sealed partial class GeoServicesRestClient
                     : $"Migration source response exceeded the {tooLarge.MaxResponseBytes}-byte limit.");
 
             case HonuaFeatureServerException { GeoServicesErrorCode: { } errorCode } envelope:
-                return EvictIfAuthenticationFailure(CreateGeoServicesResponseException(
+                return CreateGeoServicesResponseException(
                     new GeoServicesSourceError
                     {
                         Code = errorCode,
@@ -576,7 +547,7 @@ internal sealed partial class GeoServicesRestClient
                         Details = envelope.Details is { Count: > 0 } details ? [.. details] : null
                     },
                     resourceUrl,
-                    credentials), credentials);
+                    credentials);
 
             case HonuaFeatureServerException { StatusCode: HttpStatusCode.OK }:
                 return new InvalidOperationException("Failed to deserialize response");
@@ -585,7 +556,7 @@ internal sealed partial class GeoServicesRestClient
                 var statusCode = (int)transport.StatusCode;
                 if (statusCode is 401 or 403 or 498 or 499)
                 {
-                    return EvictIfAuthenticationFailure(CreateAuthenticationException(statusCode, resourceUrl, credentials), credentials);
+                    return CreateAuthenticationException(statusCode, resourceUrl, credentials);
                 }
 
                 return new HttpRequestException(

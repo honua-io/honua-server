@@ -166,7 +166,7 @@ public sealed partial class GeoServicesRestClientSourceSdkTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task DownloadAttachmentAsync_Upstream498OnCachedToken_EvictsTokenSoNextCallRemints()
+    public async Task DownloadAttachmentAsync_Upstream498OnCachedToken_EvictsRemintsOnceAndSucceeds()
     {
         var mintCount = 0;
         var payload = new byte[] { 1, 2, 3, 4 };
@@ -181,9 +181,6 @@ public sealed partial class GeoServicesRestClientSourceSdkTests
         var credentials = GeneratedTokenCredentials();
 
         await client.QueryFeatureCountAsync(SecuredServiceUrl, 0, null, 5, 0, CancellationToken.None, credentials);
-        var expired = await Assert.ThrowsAsync<GeoServicesAuthenticationException>(() =>
-            client.DownloadAttachmentAsync(SecuredServiceUrl, 0, 17, 501, 5, 0, CancellationToken.None, credentials));
-        expired.UpstreamStatusCode.Should().Be(498);
 
         await using var download = await client.DownloadAttachmentAsync(
             SecuredServiceUrl, 0, 17, 501, 5, 0, CancellationToken.None, credentials);
@@ -191,6 +188,26 @@ public sealed partial class GeoServicesRestClientSourceSdkTests
         await download.Content.CopyToAsync(buffer);
         buffer.ToArray().Should().Equal(payload);
         mintCount.Should().Be(2);
+        handler.Requests
+            .Where(static r => r.Uri.AbsolutePath.Contains("/attachments/", StringComparison.Ordinal))
+            .Select(static r => r.GeoServicesAuthorization)
+            .Should().Equal("Bearer minted-1", "Bearer minted-2");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task QueryFeatureCountAsync_Upstream408Then200_RetriesOnceAndSucceeds()
+    {
+        var handler = new ScriptedHandler(request => request.Attempt == 1
+            ? Json("""{"error":{"code":408,"message":"request timeout"}}""", HttpStatusCode.RequestTimeout)
+            : Json("""{"count":42}"""));
+        var client = CreateClient(handler);
+
+        var count = await client.QueryFeatureCountAsync(
+            SecuredServiceUrl, 0, null, 10, maxRetries: 1, CancellationToken.None);
+
+        count.Should().Be(42);
+        handler.Requests.Should().HaveCount(2);
     }
 
     [Trait("Tier", "Fast")]
