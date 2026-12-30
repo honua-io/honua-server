@@ -55,6 +55,18 @@ public sealed class ProjectedCrsSignatureTests
         unknown.Matches(unknown).Should().BeFalse("an unknown datum cannot be verified, not even against itself");
     }
 
+    [Theory]
+    [InlineData("PRIMEM[\"Greenwich\",0,", "PRIMEM[\"Greenwich\",NaN,")]
+    [InlineData("PRIMEM[\"Greenwich\",0,", "PRIMEM[\"Greenwich\",east,")]
+    [InlineData("6378137,", "1e400,")]
+    [InlineData("central_meridian\",-74", "central_meridian\",NaN")]
+    public void UnreadableOrNonFiniteNumber_HasNoSignature(string written, string damaged)
+    {
+        Epsg2263SrText.Should().Contain(written);
+
+        ProjectedCrsSignature.TryCreate(Epsg2263SrText.Replace(written, damaged)).Should().BeNull();
+    }
+
     [Fact]
     public void ShiftedFalseEasting_DoesNotMatch()
     {

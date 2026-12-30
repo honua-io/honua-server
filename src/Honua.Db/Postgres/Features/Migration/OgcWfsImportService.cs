@@ -1152,11 +1152,13 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         _ => ImportTargetDependencies.IsFailure(ex) ? ImportTargetDependencies.Code : null
     };
 
-    private static string ToSafeFailureReason(Exception ex)
+    internal static string ToSafeFailureReason(Exception ex)
         => ex switch
         {
             ImportTableOwnershipException or WfsTargetTableTakenException or WfsPublishedContractException => ex.Message,
             PostgresException { SqlState: PostgresErrorCodes.DependentObjectsStillExist } => ImportTargetDependencies.Message,
+            PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable } =>
+                "Another import or publish is currently using the target table; retry after it finishes.",
             HttpRequestException => "WFS endpoint could not be reached or returned an unsupported response.",
             TaskCanceledException => "WFS request timed out.",
             JsonException => "WFS response could not be parsed.",

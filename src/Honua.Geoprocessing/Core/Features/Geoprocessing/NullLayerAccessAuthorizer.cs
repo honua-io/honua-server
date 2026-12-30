@@ -24,6 +24,13 @@ internal sealed class NullLayerAccessAuthorizer : ILayerAccessAuthorizer
         CancellationToken cancellationToken = default)
         => Task.FromResult(AccessDecision.Allowed());
 
+    public Task<AccessDecision> AuthorizeRasterLayerAsync(
+        ClaimsPrincipal principal,
+        int layerId,
+        AuthorizationOperation operation,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(AccessDecision.Allowed());
+
     public Task<AccessDecision> AuthorizePublicationAsync(
         ClaimsPrincipal principal,
         Honua.Core.Features.Metadata.Domain.V2.MetadataV2Layer publication,
