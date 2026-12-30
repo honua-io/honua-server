@@ -1084,11 +1084,17 @@ public static class Fes20Parser
             }
             catch (FormatException ex)
             {
-                throw new Fes20ParseException($"Cannot parse literal value '{value}' as {typeHint}: {ex.Message}", ex);
+                throw new Fes20ParseException(
+                    $"Cannot parse literal value '{value}' as {typeHint}: {ex.Message}",
+                    $"Invalid literal value for type '{DescribeName(typeHint)}'.",
+                    ex);
             }
             catch (OverflowException ex)
             {
-                throw new Fes20ParseException($"Literal value '{value}' overflows type {typeHint}: {ex.Message}", ex);
+                throw new Fes20ParseException(
+                    $"Literal value '{value}' overflows type {typeHint}: {ex.Message}",
+                    $"Literal value overflows type '{DescribeName(typeHint)}'.",
+                    ex);
             }
         }
 

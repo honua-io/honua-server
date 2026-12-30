@@ -996,6 +996,21 @@ public sealed class Fes20ParserTests
         hugeInt.Should().BeOfType<BinaryExpression>().Which.Right.Should().Be(new Literal(99999999999999999999m, LiteralType.Number));
     }
 
+    [UnitTheory]
+    [InlineData("xs:boolean", "yes")]
+    [InlineData("xs:integer", "not_a_number")]
+    [InlineData("xs:int", "3000000000")]
+    public void ParseFilter_InvalidTypedLiterals_ThrowReportableParseException(string typeHint, string rawValue)
+    {
+        var filterXml = $"""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>v</fes:ValueReference><fes:Literal type="{typeHint}">{rawValue}</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""";
+
+        var act = () => Fes20Parser.ParseFilter(filterXml);
+
+        act.Should().Throw<Fes20ParseException>()
+            .Which.ClientReason.Should().NotBeNullOrWhiteSpace()
+            .And.Contain(typeHint);
+    }
+
     private static LineString ParseLine(string gmlLineString)
         => ParseGeometry($"""
             <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
