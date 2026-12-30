@@ -222,6 +222,7 @@ internal static class CollectionsEndpoints
             var editableByPublicationId = await CollectionEditability.ResolveMapAsync(
                 context, visiblePublications, cancellationToken).ConfigureAwait(false);
 
+            var listedCount = visiblePublications.Count;
             var result = await CollectionsCacheHelper.FormatCollectionsResponseAsync(
                 context,
                 outputFormat,
@@ -229,21 +230,26 @@ internal static class CollectionsEndpoints
                 {
                     CacheKey = CollectionsCacheHelper.BuildCollectionsKey(
                         snapshot, context, new OgcCollectionsKeyScope(visiblePublications, editableByPublicationId)),
-                    BuildAsync = () => BuildCollectionsPayloadAsync(new CollectionsBuildArgs
+                    BuildAsync = async () =>
                     {
-                        Request = request,
-                        BaseUrl = baseUrl,
-                        OutputFormat = outputFormat,
-                        VisiblePublications = visiblePublications,
-                        EditableByPublicationId = editableByPublicationId,
-                        Snapshot = snapshot,
-                        FeatureReader = featureReader,
-                        CrsRegistry = crsRegistry,
-                        CoordinateTransformService = coordinateTransformService,
-                        CancellationToken = cancellationToken
-                    })
+                        var payload = await BuildCollectionsPayloadAsync(new CollectionsBuildArgs
+                        {
+                            Request = request,
+                            BaseUrl = baseUrl,
+                            OutputFormat = outputFormat,
+                            VisiblePublications = visiblePublications,
+                            EditableByPublicationId = editableByPublicationId,
+                            Snapshot = snapshot,
+                            FeatureReader = featureReader,
+                            CrsRegistry = crsRegistry,
+                            CoordinateTransformService = coordinateTransformService,
+                            CancellationToken = cancellationToken
+                        }).ConfigureAwait(false);
+                        listedCount = payload.CollectionList.Length;
+                        return payload;
+                    }
                 }).ConfigureAwait(false);
-            OgcFeaturesLog.CollectionsReturned(logger, visiblePublications.Count);
+            OgcFeaturesLog.CollectionsReturned(logger, listedCount);
             return result;
         }
         catch (OperationCanceledException)
