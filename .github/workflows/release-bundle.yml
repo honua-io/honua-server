@@ -549,7 +549,7 @@ jobs:
   promote:
     name: Promote (publish SDKs + retag image)
     needs: [release-context, rc-image, sdk-cut, aggregate]
-    if: ${{ !cancelled() && needs.release-context.result == 'success' && needs.rc-image.result == 'success' && needs.sdk-cut.result == 'success' && needs.aggregate.result == 'success' && needs.release-context.outputs.candidate == 'true' && github.event.inputs.promote == 'true' && needs.aggregate.outputs.verdict == 'pass' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !cancelled() && needs.release-context.result == 'success' && needs.rc-image.result == 'success' && needs.sdk-cut.result == 'success' && needs.aggregate.result == 'success' && needs.release-context.outputs.candidate == 'true' && github.event.inputs.promote == 'true' && needs.aggregate.outputs.verdict == 'pass' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     environment: release-promote

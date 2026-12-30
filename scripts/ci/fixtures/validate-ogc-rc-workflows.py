@@ -199,7 +199,8 @@ class OgcReleaseCandidateTests(unittest.TestCase):
                 target = job.get("uses", "")
                 if target == "./.github/workflows/cite-conformance-common.yml":
                     runners.append(job["with"]["runner-script"])
-                elif target.startswith("./.github/workflows/"):
+                    continue
+                if target.startswith("./.github/workflows/"):
                     collect(target.split("/")[-1])
         collect("ogc-rc-conformance.yml")
         self.assertEqual(len(runners), len(set(runners)), f"Duplicate RC CITE runners: {runners}")
