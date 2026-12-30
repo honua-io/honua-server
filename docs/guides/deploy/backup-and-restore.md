@@ -315,7 +315,7 @@ recovered; restore the matching file-storage backup instead.
   - Server settings (`runtime-server-settings`): save them again. Until then the public catalog is closed, and the record limit goes back to the configured maximum, which can be higher than the one you saved. Send every field you use: a field you leave out goes back to its default, and the public catalog stays closed.
   - Browser origins (`runtime-cors`): save them again. Until then every browser origin is refused.
   - Agent limits (`agent-authority-ceiling`): save the limit of each agent again until the check clears; the key is a hash, so it does not name the agent. Until then no agent operation that checks a limit works.
-  - Identity providers (`oidc-provider`): create the provider again, then delete the one the message names (`DELETE /api/v1/admin/oidc/providers/<key>`). A license for one provider refuses the second, so delete first there. Until then nobody can sign in through that provider; it still counts as configured.
+  - Identity providers (`oidc-provider`): create the provider again, then delete the one the message names (`DELETE /api/v1/admin/oidc/providers/<key>`). A license for one provider refuses the second, so delete first there. Do both steps together, while no users are on the server. Until then nobody can sign in through that provider; it still counts as configured.
   - Rate-limit policies (`rate-limit-policy`): delete the one the message names (`DELETE /api/v1/admin/rate-limits/<key>`), then create it again. While any one is unreadable, no policy applies: requests are held only to the global limit, which can be higher than the policy allowed.
   - Any other kind: delete its row, `DELETE FROM honua.configuration_documents WHERE kind = '<kind>' AND key = '<key>';`, then save the setting again. If administrators must sign in with a client certificate and `client-certificate-trust` is unreadable, the whole admin API refuses them, so use this SQL.
 - **The server does not start and names `the persisted key ring`** — with a managed key ring, startup checks every encrypted row before it serves requests. A damaged row in another table, such as tokens, operation secrets or jobs, also stops it; the SQL below does not find those. For saved settings there are two cases:
@@ -332,7 +332,7 @@ recovered; restore the matching file-storage backup instead.
 
     Restore the full dump if you can. Otherwise delete those rows, in this order, start the server, and save each `current` setting again. Deleting a setting through the API is not enough, because its history keeps the damaged copy.
 
-    A deleted setting counts as never saved, so keep users and public traffic away until you have saved the lost ones. Without server settings the public catalog is open. Without its limit, an agent can read, and its changes wait for approval. Without saved browser origins, the ones in the configuration apply.
+    A deleted setting counts as never saved, so keep users and public traffic away until you have saved the lost ones. Without server settings the public catalog is open. Without its limit, an agent can read, and its changes wait for approval. Without saved browser origins, the ones in the configuration apply. Check client-certificate trust, including revocations and disabled profiles, before you let users in.
 
     ```sql
     DELETE FROM honua.configuration_documents
