@@ -66,6 +66,7 @@ internal sealed class GetJobResultsTool : IMcpTool
             "appId": { "type": ["string", "null"] },
             "assumptions": { "type": "array", "items": { "type": "string" } },
             "provenance": { "type": "object" },
+            "answerProvenance": { "type": "object" },
             "errors": { "type": "array" }
           }
         }

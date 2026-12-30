@@ -155,6 +155,13 @@ a `Failed` job has no `storageLayerId`. Two concurrent publications of the same 
 can both be accepted; one completes and the other ends `Failed` with the conflict.
 Do not treat acceptance as publication completion.
 
+If the server stops during a publication, rows that were already copied can stay behind
+without a layer. The server removes them about an hour later and logs how many rows it
+removed. The `honua_abandoned_layer_copies_reclaimed_total` metric counts these removals.
+You can publish the table again at once; the removal does not touch the new layer. In the
+rare case that a publication continues after its rows were removed, it ends with a
+conflict and no layer. Publish the table again.
+
 Accepted work uses its own publication budget, sized to the source row count at
 200 µs per row (never below `LayerPublishing__MaterializationTimeoutSeconds`, at
 most `LayerPublishing__AsyncMaterializationTimeoutCeilingSeconds`), and survives a
