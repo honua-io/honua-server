@@ -101,20 +101,41 @@ internal static class McpToolProvenanceRecorder
         scope.RecordLayer(BuildLayerReference(context.Snapshot, context.Layer, context.ServiceLayerIndex));
 
         var servicePath = SanitizeServicePath(context.Snapshot.Graph, context.Layer.Service);
-        var queryParams = new List<KeyValuePair<string, string?>>
-        {
-            new("f", "json"),
-            new("includeRowCount", context.IncludeRowCount ? "true" : "false"),
-        };
-
+        var layerSegment = context.ServiceLayerIndex.ToString(CultureInfo.InvariantCulture);
+        var payloadDigest = McpCanonicalDigest.Compute(payload);
         scope.RecordRequest(new McpReplayableRequestInput
         {
             Protocol = "geoservices-rest",
             Method = "GET",
-            Path = $"{servicePath}/FeatureServer/{context.ServiceLayerIndex.ToString(CultureInfo.InvariantCulture)}",
-            QueryParameters = queryParams,
-            ResponseSha256 = McpCanonicalDigest.Compute(payload),
+            Path = $"{servicePath}/FeatureServer/{layerSegment}",
+            QueryParameters = [new KeyValuePair<string, string?>("f", "json")],
+            ResponseSha256 = payloadDigest,
         });
+
+        if (context.IncludeRowCount)
+        {
+            scope.RecordRequest(BuildDescribeCountRequest(servicePath, layerSegment, payloadDigest));
+        }
+    }
+
+    private static McpReplayableRequestInput BuildDescribeCountRequest(
+        string servicePath,
+        string layerSegment,
+        string payloadDigest)
+    {
+        return new McpReplayableRequestInput
+        {
+            Protocol = "geoservices-rest",
+            Method = "GET",
+            Path = $"{servicePath}/FeatureServer/{layerSegment}/query",
+            QueryParameters =
+            [
+                new KeyValuePair<string, string?>("f", "json"),
+                new KeyValuePair<string, string?>("returnCountOnly", "true"),
+                new KeyValuePair<string, string?>("where", "1=1"),
+            ],
+            ResponseSha256 = payloadDigest,
+        };
     }
 
     public static void RecordRenderMap(
@@ -173,6 +194,7 @@ internal static class McpToolProvenanceRecorder
     [
         new("bbox", string.Join(',', context.Bbox.Select(static v => v.ToString("R", CultureInfo.InvariantCulture)))),
         new("bboxSR", context.BboxSrid.ToString(CultureInfo.InvariantCulture)),
+        new("f", "image"),
         new("format", "png"),
         new("layers", "show:" + string.Join(',', layerRefs)),
         new("size", string.Create(CultureInfo.InvariantCulture, $"{context.Width},{context.Height}")),
@@ -252,20 +274,19 @@ internal static class McpToolProvenanceRecorder
 
     private static List<KeyValuePair<string, string?>> BuildQueryParams(QueryProvenanceContext context)
     {
+        var whereClause = string.IsNullOrWhiteSpace(context.Argument.Where)
+            ? "1=1"
+            : context.Argument.Where.Trim();
         var parameters = new List<KeyValuePair<string, string?>>
         {
-            new("f", "geojson"),
+            new("f", context.ReturnCountOnly ? "json" : "geojson"),
             new("outSR", context.OutSrid.ToString(CultureInfo.InvariantCulture)),
             new("resultOffset", context.Offset.ToString(CultureInfo.InvariantCulture)),
             new("resultRecordCount", context.Limit.ToString(CultureInfo.InvariantCulture)),
             new("returnCountOnly", context.ReturnCountOnly ? "true" : "false"),
             new("returnGeometry", context.ReturnGeometry ? "true" : "false"),
+            new("where", whereClause),
         };
-
-        if (!string.IsNullOrWhiteSpace(context.Argument.Where))
-        {
-            parameters.Add(new("where", context.Argument.Where.Trim()));
-        }
 
         if (context.Argument.OutFields is { Count: > 0 } outFields)
         {
@@ -275,7 +296,9 @@ internal static class McpToolProvenanceRecorder
         if (context.Argument.Bbox is { Count: 4 } bbox)
         {
             parameters.Add(new("geometry", string.Join(',', bbox.Select(static v => v.ToString("R", CultureInfo.InvariantCulture)))));
+            parameters.Add(new("geometryType", "esriGeometryEnvelope"));
             parameters.Add(new("inSR", (context.Argument.BboxSrid ?? 4326).ToString(CultureInfo.InvariantCulture)));
+            parameters.Add(new("spatialRel", "esriSpatialRelIntersects"));
         }
 
         return parameters;
@@ -324,9 +347,7 @@ internal static class McpToolProvenanceRecorder
                 continue;
             }
 
-            var digest = !string.IsNullOrWhiteSpace(artifact.ReferenceSha256)
-                ? McpCanonicalDigest.Prefix + artifact.ReferenceSha256.ToLowerInvariant()
-                : McpCanonicalDigest.ComputeText(artifact.ArtifactId);
+            var digest = NormalizeArtifactDigest(artifact);
 
             artifacts.Add(new McpGeoprocessingArtifactDigest
             {
@@ -337,6 +358,19 @@ internal static class McpToolProvenanceRecorder
         }
 
         return artifacts;
+    }
+
+    private static string NormalizeArtifactDigest(McpArtifactRef artifact)
+    {
+        if (string.IsNullOrWhiteSpace(artifact.ReferenceSha256))
+        {
+            return McpCanonicalDigest.ComputeText(artifact.ArtifactId);
+        }
+
+        var normalized = artifact.ReferenceSha256.Trim().ToLowerInvariant();
+        return normalized.StartsWith(McpCanonicalDigest.Prefix, StringComparison.Ordinal)
+            ? normalized
+            : McpCanonicalDigest.Prefix + normalized;
     }
 
     private static string? NormalizeJobStatus(GeoprocessingWorkflowStatus status) => status switch
