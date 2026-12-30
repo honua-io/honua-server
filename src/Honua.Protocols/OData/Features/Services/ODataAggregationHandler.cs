@@ -106,7 +106,7 @@ internal sealed partial class ODataAggregationHandler
             aggregatedValues = ApplyAggregation(
                 result.Items.Select(feature => WithCanonicalDecimals(feature, decimalInputs)),
                 terminal,
-                (hiddenFields, resolvedPublicLayerId));
+                (hiddenFields, resolvedPublicLayerId, resource));
         }
 
         return new ODataAggregationResult
@@ -367,9 +367,9 @@ internal sealed partial class ODataAggregationHandler
     private static object[] ApplyAggregation(
         IEnumerable<Feature> features,
         ParsedAggregation aggregation,
-        (IReadOnlySet<string> HiddenFields, int PublicLayerId) options)
+        (IReadOnlySet<string> HiddenFields, int PublicLayerId, MetadataV2Object Resource) options)
     {
-        var (hiddenFields, publicLayerId) = options;
+        var (hiddenFields, publicLayerId, resource) = options;
         var aggregates = aggregation.Aggregates ?? ImmutableArray<AggregateExpression>.Empty;
         switch (aggregation.Type)
         {
@@ -395,7 +395,7 @@ internal sealed partial class ODataAggregationHandler
                 return features.Select(f => (object)FeatureToDictionary(f, publicLayerId, hiddenFields)).ToArray();
 
             case AggregationType.Compute:
-                return ApplyCompute(features.ToList(), aggregation.FilterExpression ?? "", (hiddenFields, publicLayerId));
+                return ApplyCompute(features.ToList(), aggregation.FilterExpression ?? "", (hiddenFields, publicLayerId, resource));
 
             default:
                 throw new ArgumentException($"Unsupported aggregation type: {aggregation.Type}");
@@ -462,9 +462,9 @@ internal sealed partial class ODataAggregationHandler
     private static object[] ApplyCompute(
         List<Feature> features,
         string computeExpression,
-        (IReadOnlySet<string> HiddenFields, int PublicLayerId) options)
+        (IReadOnlySet<string> HiddenFields, int PublicLayerId, MetadataV2Object Resource) options)
     {
-        var expressions = ODataApplyFieldRules.ParseComputeOrThrow(computeExpression);
+        var expressions = ODataApplyFieldRules.ValidateCompute(computeExpression, options.Resource);
 
         return features.Select(f =>
         {

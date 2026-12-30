@@ -292,6 +292,27 @@ public sealed class ODataApplyPipelineTests
             new ODataAggregationRequest(1, resource, "compute(population plus 2 as x)") { BaseUrl = "https://example.test", PublicLayerId = 1 },
             CancellationToken.None));
         Assert.Contains("population plus 2 as x", processError.Message, StringComparison.Ordinal);
+
+        var collideError = await Assert.ThrowsAsync<ValidationException>(() => handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(1, resource, "compute(population div 1000 as Population)") { BaseUrl = "https://example.test", PublicLayerId = 1 },
+            CancellationToken.None));
+        Assert.Contains("Population", collideError.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("aggregate(geometry with count as n)", "geometry")]
+    [InlineData("groupby((geometry))", "geometry")]
+    [InlineData("aggregate(Geometry with countdistinct as n)", "Geometry")]
+    public void Validate_GeometryPseudoField_ThrowsUnknownField(string apply, string field)
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "population", Type = MetadataV2FieldType.Integer }]
+        };
+        var parsed = ODataAggregationHandler.ParseApplyExpression(apply);
+
+        var error = Assert.Throws<ValidationException>(() => ODataApplyFieldRules.Validate(parsed, resource));
+        Assert.Contains($"Unknown field '{field}'", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -299,6 +320,10 @@ public sealed class ODataApplyPipelineTests
     [InlineData("groupby((state),aggregate(population with sum as STATE))", "STATE")]
     [InlineData("aggregate(population with sum as X,area with sum as X)", "X")]
     [InlineData("compute(population add 1 as dup,population mul 2 as dup)", "dup")]
+    [InlineData("compute(population div 1000 as Population)", "Population")]
+    [InlineData("compute(population add 1 as objectid)", "objectid")]
+    [InlineData("compute(population add 1 as LayerId)", "LayerId")]
+    [InlineData("compute(population add 1 as geometry)", "geometry")]
     public void Validate_DuplicateOrCollidingApplyAliases_ThrowsValidationException(string apply, string alias)
     {
         var resource = new MetadataV2Object

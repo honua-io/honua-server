@@ -11,11 +11,10 @@ using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
 
-// Checks the fields and functions an $apply aggregate or groupby names against the caller-visible
-// schema, so a bad request is refused with the cause named instead of aggregating to a wrong value.
+// Checks the fields, functions, compute syntax, and aliases named in $apply against the
+// caller-visible schema so invalid requests are refused with the cause named.
 internal static class ODataApplyFieldRules
 {
-    private const string GeometryPseudoField = "geometry";
     internal const string LayerIdPseudoField = "layerid";
 
     private static readonly FrozenSet<string> _numericFunctions =
@@ -28,7 +27,7 @@ internal static class ODataApplyFieldRules
     {
         if (aggregation.Type == AggregationType.Compute)
         {
-            _ = ParseComputeOrThrow(aggregation.FilterExpression);
+            _ = ValidateCompute(aggregation.FilterExpression, resource);
             return;
         }
 
@@ -67,6 +66,19 @@ internal static class ODataApplyFieldRules
         }
 
         return outputNames;
+    }
+
+    internal static ImmutableArray<ODataComputeExpression> ValidateCompute(
+        string? computeExpression,
+        MetadataV2Object resource)
+    {
+        var expressions = ParseComputeOrThrow(computeExpression);
+        if (ODataComputeService.ValidateAliasesAgainstResource(expressions, resource) is { } aliasError)
+        {
+            throw new ValidationException(aliasError);
+        }
+
+        return expressions;
     }
 
     internal static ImmutableArray<ODataComputeExpression> ParseComputeOrThrow(string? computeExpression)
@@ -109,7 +121,6 @@ internal static class ODataApplyFieldRules
 
     private static bool FieldExists(MetadataV2Object resource, string field)
         => IsNumericPseudoField(field)
-            || field.Equals(GeometryPseudoField, StringComparison.OrdinalIgnoreCase)
             || resource.FindVisibleSchemaField(field) is not null;
 
     private static bool IsNumericField(MetadataV2Object resource, string field)
