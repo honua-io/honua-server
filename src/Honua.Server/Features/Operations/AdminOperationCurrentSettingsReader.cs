@@ -63,21 +63,21 @@ internal static partial class AdminOperationCurrentSettingsReader
                 context.RequestAborted)
             .ConfigureAwait(false);
 
-        var headerLines = ExtractHeaderLines(storedDiff);
-        var settingsRequest = StripRouteTokens(target.Request, target.GetDefinition.Path);
-        var changeContext = currentValues is not null
-            ? new AdminOperationChangeContext { CurrentValues = currentValues }
-            : new AdminOperationChangeContext { CurrentValuesUnavailable = true };
+        return [.. ExtractHeaderLines(storedDiff), .. BuildComparisonLines(target, currentValues)];
+    }
+
+    private static IEnumerable<string> BuildComparisonLines(EnrichmentTarget target, Dictionary<string, string?>? currentValues)
+    {
         var writer = new ReviewContentWriter();
-        var comparisonLines = AdminOperationChangeComparison.BuildLines(
+        return AdminOperationChangeComparison.BuildLines(
             new AdminOperationChangeComparisonRequest
             {
                 Descriptor = target.SetDescriptor,
-                Request = settingsRequest,
-                Context = changeContext,
+                Request = StripRouteTokens(target.Request, target.GetDefinition.Path),
+                Context = new AdminOperationChangeContext { CurrentValues = currentValues, CurrentValuesUnavailable = currentValues is null },
                 FormatValue = (name, value, schema) => ShowWithoutCredentials(writer, name, AdminOperationReview.DisplayValue(name, value, schema)),
-            });
-        return [.. headerLines, .. comparisonLines.Select(ReviewText.Escape)];
+            })
+            .Select(ReviewText.Escape);
     }
 
     private static string ShowWithoutCredentials(ReviewContentWriter writer, string name, string value)
