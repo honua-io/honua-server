@@ -65,9 +65,12 @@ python3 scripts/ci/fixtures/validate_mcp_answer_provenance.py
    `honua.mcp-answer-provenance/v1` envelope (`answerProvenance`) for layer
    reads (`honua_query_features`, `honua_describe_layer`, `honua_render_map`)
    and geoprocessing results (`honua_get_job_results`).
-2. `InMemoryMcpProvenanceReceiptStore` persists caller-scoped receipts
-   resolvable via `honua://receipts/{receiptId}` with tenant and actor/admin
-   isolation.
+2. `PostgresMcpProvenanceReceiptStore` (table `mcp_provenance_receipts`,
+   registered by `AddPostgresSharedState` with `IExpiredRowSweep` TTL cleanup)
+   persists caller-scoped receipts across server instances and restarts for
+   their 30-day TTL, resolvable via `honua://receipts/{receiptId}` with tenant
+   and actor/admin isolation; hosts without a system database fall back to
+   `InMemoryMcpProvenanceReceiptStore`.
 3. The schema is pinned in the conformance schema index at
    `tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/index.json`
    (`common/answer-provenance.schema.json`, verified byte-identical to

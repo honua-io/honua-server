@@ -18,6 +18,7 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Mcp.Provenance;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Security;
+using Honua.TestKit;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -216,7 +217,9 @@ public sealed partial class McpAnswerProvenanceHttpReplayTests
         return JsonDocument.Parse(payload);
     }
 
-    private HttpClient CreateClient(TestCaller caller) => _fixture.CreateClient(client =>
+    private HttpClient CreateClient(TestCaller caller) => CreateClient(_fixture, caller);
+
+    private static HttpClient CreateClient(WebAppFixture fixture, TestCaller caller) => fixture.CreateClient(client =>
     {
         client.DefaultRequestHeaders.Add(ProvenanceAuthHandler.UserHeader, caller.Subject);
         client.DefaultRequestHeaders.Add(ProvenanceAuthHandler.TenantHeader, caller.TenantId);

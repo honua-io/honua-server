@@ -29,7 +29,9 @@ public sealed partial class McpAnswerProvenanceHttpReplayTests : IAsyncLifetime
         CandidateCutAt = DateTimeOffset.Parse("2026-12-26T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture),
     };
 
-    private readonly WebAppFixture _fixture = new WebAppFixture()
+    private readonly WebAppFixture _fixture = CreateHostFixture();
+
+    private static WebAppFixture CreateHostFixture() => new WebAppFixture()
         .ConfigureWebHost(builder =>
         {
             builder.UseSetting("HONUA_DEV_AUTH", "false");
@@ -185,5 +187,45 @@ public sealed partial class McpAnswerProvenanceHttpReplayTests : IAsyncLifetime
         failedEnv.Geoprocessing!.JobId.Should().Be(FailedJobId);
         failedEnv.Geoprocessing.Status.Should().Be("failed");
         failedEnv.Geoprocessing.Artifacts.Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_query_features")]
+    [Endpoint("POST /mcp resources/read honua://receipts/{receiptId}")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    [InterfaceOperation(TestProtocols.Mcp, "resources/read")]
+    public async Task ProvenanceReceipt_IssuedByOneHost_IsReadableFromSecondHostSharingPostgres()
+    {
+        using var aliceOnHostA = CreateClient(new TestCaller("alice", "public", ReaderRole));
+        const string featureArgs = """{"serviceId":"test","serviceLayerIndex":0,"limit":5,"returnGeometry":false}""";
+        var response = await CallMcpToolAsync(aliceOnHostA, QueryFeaturesTool.ToolName, featureArgs);
+        var envelope = ValidateEnvelopeAgainstSchema(response);
+
+        var hostB = CreateHostFixture()
+            .UseDatabaseOf(_fixture.Postgres)
+            .ShareSchemaWith(_fixture);
+        try
+        {
+            await hostB.InitializeAsync();
+            using var aliceOnHostB = CreateClient(hostB, new TestCaller("alice", "public", ReaderRole));
+            using var bobOnHostB = CreateClient(hostB, new TestCaller("bob", "public", ReaderRole));
+            using var otherTenantOnHostB = CreateClient(hostB, new TestCaller("alice", "tenant-b", ReaderRole));
+            using var adminOnHostB = CreateClient(hostB, new TestCaller("admin-a", "public", $"{ReaderRole},admin"));
+
+            await AssertReceiptAccessControlAsync(
+                new ReceiptAccessClients
+                {
+                    Owner = aliceOnHostB,
+                    SameTenantPeer = bobOnHostB,
+                    CrossTenantCaller = otherTenantOnHostB,
+                    SameTenantAdmin = adminOnHostB,
+                },
+                envelope);
+        }
+        finally
+        {
+            await hostB.DisposeAsync();
+        }
     }
 }
