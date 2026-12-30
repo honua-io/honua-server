@@ -80,32 +80,20 @@ public sealed class ImageServerProjectAndSensorRegressionTests
     }
 
     [UnitTheory]
-    [InlineData(
-        """["NaN",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
-        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
-        """[0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
-        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""")]
-    [InlineData(
-        """["Infinity",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
-        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
-        """[0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
-        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""")]
-    [InlineData(
-        """[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
-        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
-        "\"Infinity 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\"",
-        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""")]
-    [InlineData(
-        """[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
-        """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
-        """[0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
-        "\"-Infinity 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\"")]
-    public void TryReadRpc_NonFiniteCoefficients_ReturnsNull(
-        string sampNum,
-        string sampDen,
-        string lineNum,
-        string lineDen)
+    [InlineData("sampNumCoeff", """["NaN",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""")]
+    [InlineData("sampNumCoeff", """["Infinity",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""")]
+    [InlineData("lineNumCoeff", "\"Infinity 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\"")]
+    [InlineData("lineDenCoeff", "\"-Infinity 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\"")]
+    public void TryReadRpc_NonFiniteCoefficients_ReturnsNull(string badFieldName, string badFieldValue)
     {
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["sampNumCoeff"] = """[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+            ["sampDenCoeff"] = """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+            ["lineNumCoeff"] = """[0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+            ["lineDenCoeff"] = """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+            [badFieldName] = badFieldValue,
+        };
         var metadata = new RasterSensorMetadata
         {
             RasterDataId = 1,
@@ -113,10 +101,10 @@ public sealed class ImageServerProjectAndSensorRegressionTests
             {
                 "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
                 "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
-                "sampNumCoeff": {{sampNum}},
-                "sampDenCoeff": {{sampDen}},
-                "lineNumCoeff": {{lineNum}},
-                "lineDenCoeff": {{lineDen}}
+                "sampNumCoeff": {{fields["sampNumCoeff"]}},
+                "sampDenCoeff": {{fields["sampDenCoeff"]}},
+                "lineNumCoeff": {{fields["lineNumCoeff"]}},
+                "lineDenCoeff": {{fields["lineDenCoeff"]}}
             }
             """,
         };
