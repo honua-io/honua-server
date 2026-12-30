@@ -98,20 +98,41 @@ public static partial class FeatureAttributeValidator
                 ? $"Field '{field.Name}' value is outside the allowed range."
                 : null;
         }
-        if (ReadDouble(value) is not { } numeric)
+        var numeric = field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.TimestampOffset
+            ? ReadTemporalRangeValue(field.Type, value)
+            : ReadDouble(value);
+        if (numeric is not { } resolved)
         {
             // Non-numeric value against a numeric range — type validation
             // already covers the canonical-type case; let it pass.
             return null;
         }
-        if (ReadRangeBound(domain.Range[0]) is not { } min ||
-            ReadRangeBound(domain.Range[1]) is not { } max)
+        if (ReadRangeBound(field.Type, domain.Range[0]) is not { } min ||
+            ReadRangeBound(field.Type, domain.Range[1]) is not { } max)
         {
             return null;
         }
-        if (numeric < min || numeric > max)
+        if (resolved < min || resolved > max)
         {
-            return $"Field '{field.Name}' value {numeric} is outside the allowed range [{min}, {max}].";
+            return $"Field '{field.Name}' value {resolved} is outside the allowed range [{min}, {max}].";
+        }
+        return null;
+    }
+
+    private static double? ReadTemporalRangeValue(MetadataV2FieldType fieldType, object value)
+        => ReadDouble(value) ?? TryReadTemporalEpochMilliseconds(fieldType, value);
+
+    private static double? ReadRangeBound(MetadataV2FieldType fieldType, JsonElement bound)
+    {
+        if (ReadRangeBound(bound) is { } numeric)
+        {
+            return numeric;
+        }
+        if (fieldType is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.TimestampOffset &&
+            bound.ValueKind == JsonValueKind.String &&
+            bound.GetString() is { } text)
+        {
+            return TryReadTemporalEpochMilliseconds(fieldType, text);
         }
         return null;
     }

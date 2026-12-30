@@ -37,6 +37,7 @@ public static partial class FeatureAttributeValidator
         {
             MetadataV2FieldType.DateTime => TryCanonicalizeDateTime(value, profile),
             MetadataV2FieldType.Date => TryCanonicalizeDate(value, profile),
+            MetadataV2FieldType.Time => TryCanonicalizeTime(value),
             _ => null
         };
     }
@@ -160,25 +161,67 @@ public static partial class FeatureAttributeValidator
         return BitConverter.DoubleToInt64Bits(residual + 0d) == 0L;
     }
 
+    private static double? TryReadTemporalEpochMilliseconds(MetadataV2FieldType fieldType, object value)
+    {
+        return value switch
+        {
+            DateTimeOffset offset => offset.ToUnixTimeMilliseconds(),
+            DateTime dateTime => ToUtcOffset(dateTime).ToUnixTimeMilliseconds(),
+            DateOnly dateOnly => new DateTimeOffset(dateOnly.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)).ToUnixTimeMilliseconds(),
+            string text when fieldType == MetadataV2FieldType.Date &&
+                DateOnly.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate) =>
+                new DateTimeOffset(parsedDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)).ToUnixTimeMilliseconds(),
+            string text when DateTimeOffset.TryParse(
+                text,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var parsedOffset) => parsedOffset.ToUnixTimeMilliseconds(),
+            _ => null
+        };
+    }
+
+    private static string? TryCanonicalizeTime(object value)
+    {
+        if (value is TimeOnly timeOnly)
+        {
+            return ExactAttributeValues.FormatTime(timeOnly);
+        }
+        if (value is TimeSpan timeSpan && IsTimeOfDay(timeSpan))
+        {
+            return ExactAttributeValues.FormatTime(TimeOnly.FromTimeSpan(timeSpan));
+        }
+        if (value is string stringValue && ParseTimeString(stringValue) is { } parsedTime)
+        {
+            return ExactAttributeValues.FormatTime(parsedTime);
+        }
+        return null;
+    }
+
     private static string? ValidateTimeValue(string fieldName, object value)
     {
-        if (value is TimeOnly || value is TimeSpan)
+        if (value is TimeOnly)
         {
             return null;
         }
+        if (value is TimeSpan timeSpan)
+        {
+            return IsTimeOfDay(timeSpan)
+                ? null
+                : $"Field '{fieldName}' must be a valid time value.";
+        }
         if (value is string stringValue)
         {
-            if (TimeOnly.TryParse(stringValue, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
-            {
-                return null;
-            }
-            if (TimeSpan.TryParse(stringValue, CultureInfo.InvariantCulture, out _))
-            {
-                return null;
-            }
-            return $"Field '{fieldName}' must be a valid time string.";
+            return ParseTimeString(stringValue) is not null
+                ? null
+                : $"Field '{fieldName}' must be a valid time string.";
         }
         return $"Field '{fieldName}' must be a valid time value.";
     }
+
+    private static bool IsTimeOfDay(TimeSpan value)
+        => value >= TimeSpan.Zero && value < TimeSpan.FromDays(1);
+
+    private static TimeOnly? ParseTimeString(string value)
+        => TimeOnly.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? time : null;
 
 }

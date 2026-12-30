@@ -121,7 +121,7 @@ public static partial class FeatureAttributeValidator
             {
                 normalizedValue = booleanValue;
             }
-            if (field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date &&
+            if (field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.Time &&
                 TryCanonicalizeTemporalValue(field.Type, normalizedValue, _options.Profile) is { } canonicalTemporal)
             {
                 normalizedValue = canonicalTemporal;
