@@ -660,6 +660,12 @@ public sealed class FeatureServerAppendTests
         FeatureServerEndpoints.FindUnsupportedAppendControl(
                 new Dictionary<string, StringValues> { ["skipUpdates"] = "false" })
             .Should().BeNull();
+        FeatureServerEndpoints.FindUnsupportedAppendControl(
+                new Dictionary<string, StringValues> { ["skipInserts"] = "true" })
+            .Should().Be("skipInserts");
+        FeatureServerEndpoints.FindUnsupportedAppendControl(
+                new Dictionary<string, StringValues> { ["skipInserts"] = "false" })
+            .Should().BeNull();
     }
 
     [UnitTheory]
