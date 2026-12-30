@@ -44,4 +44,53 @@ public sealed class WorkflowGraphJsonNullMapTests
         graph.Nodes[0].Parameters.Should().Equal(new Dictionary<string, string> { ["p"] = "1" });
         graph.Nodes[0].Metadata.Should().Equal(new Dictionary<string, string> { ["m"] = "2" });
     }
+
+    [UnitTheory]
+    [InlineData("""{}""")]
+    [InlineData("""{"nodes":null}""")]
+    [InlineData("""{"nodes":[{"nodeId":"n1","nodeTypeId":null}]}""")]
+    [InlineData("""{"nodes":[{"nodeId":"n1"}]}""")]
+    [InlineData("""{"nodes":[{"nodeId":null,"nodeTypeId":"process:geometry.area"}]}""")]
+    [InlineData("""{"nodes":[],"edges":[{"sourceNodeId":"n1","targetNodeId":null}]}""")]
+    [InlineData("""{"nodes":[],"edges":[{"sourceNodeId":"n1"}]}""")]
+    [InlineData("""{"nodes":[],"schedule":{"cronExpression":null}}""")]
+    [InlineData("""{"nodes":[],"schedule":{"enabled":true}}""")]
+    public void IncompleteDraftGraphs_RoundTripAndHashCleanly(string json)
+    {
+        var graph = JsonSerializer.Deserialize(json, WorkflowPackagesJsonContext.Default.WorkflowGraph)!;
+
+        graph.Nodes.Should().NotBeNull();
+        graph.Edges.Should().NotBeNull();
+        foreach (var node in graph.Nodes)
+        {
+            node.NodeId.Should().NotBeNull();
+            node.NodeTypeId.Should().NotBeNull();
+        }
+
+        foreach (var edge in graph.Edges)
+        {
+            edge.SourceNodeId.Should().NotBeNull();
+            edge.TargetNodeId.Should().NotBeNull();
+        }
+        if (graph.Schedule is { } schedule)
+        {
+            schedule.CronExpression.Should().NotBeNull();
+        }
+
+        var written = JsonSerializer.Serialize(graph, WorkflowPackagesJsonContext.Default.WorkflowGraph);
+        var reread = JsonSerializer.Deserialize(written, WorkflowPackagesJsonContext.Default.WorkflowGraph)!;
+        WorkflowPackageGraphHasher.Compute(reread).Should().HaveLength(64);
+    }
+
+    [UnitTest]
+    public void GraphHasher_WithNullEntriesInLegacyGraph_DoesNotThrow()
+    {
+        var graph = new WorkflowGraph
+        {
+            Nodes = [null!, new WorkflowNode { NodeId = "a", NodeTypeId = "process:geometry.area" }],
+            Edges = [null!, new WorkflowEdge { SourceNodeId = "a", TargetNodeId = "b" }]
+        };
+
+        WorkflowPackageGraphHasher.Compute(graph).Should().HaveLength(64);
+    }
 }
