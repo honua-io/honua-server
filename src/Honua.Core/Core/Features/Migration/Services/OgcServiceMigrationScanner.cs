@@ -797,24 +797,32 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     private static OgcCoverageCrsMetadata[] ReadWcsCoverageCrs(XElement coverageElement)
     {
         var values = new List<OgcCoverageCrsMetadata>();
-        AddWcsPrimaryNativeCrs(values, coverageElement);
+        var primaryNativeCrs = AddWcsPrimaryNativeCrs(values, coverageElement);
 
         foreach (var crsElement in Descendants(coverageElement, "SupportedCRS")
                      .Concat(Descendants(coverageElement, "supportedCRS"))
                      .Concat(Descendants(coverageElement, "nativeCRS")))
         {
             var value = crsElement.Value.Trim();
-            if (!string.IsNullOrWhiteSpace(value))
+            if (string.IsNullOrWhiteSpace(value))
             {
-                values.Add(new OgcCoverageCrsMetadata
-                {
-                    Role = crsElement.Name.LocalName.Contains("native", StringComparison.OrdinalIgnoreCase) ? "native" : "supported",
-                    Crs = value
-                });
+                continue;
             }
+
+            var isNativeElement = crsElement.Name.LocalName.Contains("native", StringComparison.OrdinalIgnoreCase);
+            if (isNativeElement && primaryNativeCrs is not null && AreEquivalentCrs(value, primaryNativeCrs))
+            {
+                continue;
+            }
+
+            values.Add(new OgcCoverageCrsMetadata
+            {
+                Role = isNativeElement && primaryNativeCrs is null ? "native" : "supported",
+                Crs = value
+            });
         }
 
-        values.AddRange(ReadWcs10SupportedCrs(coverageElement));
+        values.AddRange(ReadWcs10SupportedCrs(coverageElement, primaryNativeCrs));
 
         return values
             .GroupBy(static item => $"{item.Role}\u001f{item.Crs}", StringComparer.Ordinal)
@@ -829,8 +837,9 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         OgcCoverageCrsMetadata[] crs)
     {
         var gridCrs = ReadWcsGridCrs(coverageElement);
+        var declaredNativeCrs = ReadWcsDeclaredNativeCrs(coverageElement);
         var primaryCrs = ResolvePrimaryWcsCrs(crs);
-        var envelope = SelectWcsEnvelope(coverageElement, gridCrs)
+        var envelope = SelectWcsEnvelope(coverageElement, gridCrs, declaredNativeCrs)
             ?? SelectLonLatFallbackEnvelope(coverageElement, primaryCrs);
         var gridLabels = Descendants(coverageElement, "axisLabels")
             .Concat(Descendants(coverageElement, "axisName"))
@@ -838,7 +847,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var bounds = ReadWcsEnvelopeBounds(envelope);
-        var resolutions = ShouldEmitWcsGridResolutions(envelope, gridCrs, primaryCrs)
+        var resolutions = ShouldEmitWcsGridResolutions(envelope, coverageElement, primaryCrs)
             ? ReadWcsGridResolutions(coverageElement)
             : [];
         var envelopeLabels = ResolveWcsEnvelopeLabels(envelope, gridLabels, bounds);

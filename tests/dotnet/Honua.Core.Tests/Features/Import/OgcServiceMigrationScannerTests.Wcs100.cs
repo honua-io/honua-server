@@ -12,19 +12,7 @@ public sealed partial class OgcServiceMigrationScannerTests
     [UnitTest]
     public async Task ScanSourceAsync_Wcs100DescribeCoverage_ExtractsFormatsBoundsAxesAndResolution()
     {
-        using var httpClient = new HttpClient(new DelegateHttpHandler(request =>
-            CreateOkResponse(request.RequestUri!.Query.Contains("DescribeCoverage", StringComparison.OrdinalIgnoreCase)
-                ? Wcs100DescribeCoverage
-                : Wcs100Capabilities)));
-        var scanner = CreateStubScanner(httpClient);
-
-        var artifact = await scanner.ScanSourceAsync(new OgcServiceScanRequest
-        {
-            ServiceType = "WCS",
-            ServiceUrl = "https://example.com/geoserver/wcs",
-            Version = "1.0.0",
-            TimeoutSeconds = 10
-        });
+        var artifact = await ScanWcs100Async(Wcs100DescribeCoverage);
 
         artifact.ScanCompleteness.Status.Should().Be("complete");
         var resource = artifact.Resources.Should().ContainSingle(r => r.Name == "coverage_0").Subject;
@@ -34,7 +22,7 @@ public sealed partial class OgcServiceMigrationScannerTests
         artifact.ExternalDependencies.Should().Contain(d =>
             d.Kind == "coverage-output-format" && d.Name == "GeoTIFF" && d.DependencyType == "geotiff");
 
-        var axes = artifact.ExternalDependencies.Where(d => d.Kind == "coverage-axis").ToArray();
+        var axes = GetCoverageAxes(artifact);
         AssertAxisBounds(axes, "x", ("200000", "300000"));
         AssertAxisBounds(axes, "y", ("3760000", "3870000"));
         axes.Single(a => a.Name == "x").Metadata["resolution"].Should().Be("100");
@@ -44,24 +32,13 @@ public sealed partial class OgcServiceMigrationScannerTests
     [UnitTest]
     public async Task ScanSourceAsync_Wcs100DescribeCoverageWithNativeFormatOnlyAndFractionalOffset_ExtractsFormatAndResolution()
     {
-        using var httpClient = new HttpClient(new DelegateHttpHandler(request =>
-            CreateOkResponse(request.RequestUri!.Query.Contains("DescribeCoverage", StringComparison.OrdinalIgnoreCase)
-                ? Wcs100FractionalDescribeCoverage
-                : Wcs100Capabilities)));
-        var scanner = CreateStubScanner(httpClient);
-
-        var artifact = await scanner.ScanSourceAsync(new OgcServiceScanRequest
-        {
-            ServiceType = "WCS",
-            ServiceUrl = "https://example.com/geoserver/wcs",
-            Version = "1.0.0",
-            TimeoutSeconds = 10
-        });
+        var artifact = await ScanWcs100Async(Wcs100FractionalDescribeCoverage);
 
         artifact.ScanCompleteness.Status.Should().Be("complete");
-        var resource = artifact.Resources.Should().ContainSingle(r => r.Name == "coverage_0").Subject;
-        resource.Compatibility.Code.Should().Be(OgcCoverageMigrationCompatibilityCodes.GeoTiffSupported);
-        var axes = artifact.ExternalDependencies.Where(d => d.Kind == "coverage-axis").ToArray();
+        artifact.Resources.Should().ContainSingle(r => r.Name == "coverage_0")
+            .Which.Compatibility.Code.Should().Be(OgcCoverageMigrationCompatibilityCodes.GeoTiffSupported);
+
+        var axes = GetCoverageAxes(artifact);
         AssertAxisBounds(axes, "Long", ("-120.5", "-119.5"));
         AssertAxisBounds(axes, "Lat", ("34.0", "35.0"));
         axes.Single(a => a.Name == "Long").Metadata["resolution"].Should().Be("0.25");
@@ -71,60 +48,156 @@ public sealed partial class OgcServiceMigrationScannerTests
     [UnitTest]
     public async Task ScanSourceAsync_Wcs100DescribeCoverageWithMultipleEnvelopes_SelectsEnvelopeMatchingGridCrs()
     {
-        using var httpClient = new HttpClient(new DelegateHttpHandler(request =>
-            CreateOkResponse(request.RequestUri!.Query.Contains("DescribeCoverage", StringComparison.OrdinalIgnoreCase)
-                ? Wcs100TwoEnvelopeDescribeCoverage
-                : Wcs100Capabilities)));
-        var scanner = CreateStubScanner(httpClient);
+        var xml = BuildTwoEnvelopeWcs100DescribeCoverage(
+            gridSrsAttribute: """ srsName="EPSG:32611" """,
+            supportedCrsXml: "<wcs:nativeCRSs>EPSG:32611</wcs:nativeCRSs><wcs:requestResponseCRSs>EPSG:4326 EPSG:32611</wcs:requestResponseCRSs>");
 
-        var artifact = await scanner.ScanSourceAsync(new OgcServiceScanRequest
-        {
-            ServiceType = "WCS",
-            ServiceUrl = "https://example.com/geoserver/wcs",
-            Version = "1.0.0",
-            TimeoutSeconds = 10
-        });
+        var artifact = await ScanWcs100Async(xml);
 
-        var resource = artifact.Resources.Should().ContainSingle(r => r.Name == "coverage_0").Subject;
-        resource.SpatialReferences.Where(sr => sr.Role == "native")
-            .Should().ContainSingle().Which.Srid.Should().Be(32611);
-
-        var axes = artifact.ExternalDependencies.Where(d => d.Kind == "coverage-axis").ToArray();
-        AssertAxisBounds(axes, "x", ("200000", "300000"));
-        AssertAxisBounds(axes, "y", ("3760000", "3870000"));
-        axes.Single(a => a.Name == "x").Metadata["resolution"].Should().Be("30");
-        axes.Single(a => a.Name == "y").Metadata["resolution"].Should().Be("30");
+        AssertUtmZone11CoverageBoundsAndResolution(artifact, "30");
     }
 
     [UnitTest]
     public async Task ScanSourceAsync_Wcs100ProjectedCoverageWithOnlyLonLatEnvelope_LeavesBoundsAndResolutionEmpty()
     {
+        var artifact = await ScanWcs100Async(Wcs100ProjectedLonLatOnlyDescribeCoverage);
+
+        artifact.Resources.Should().ContainSingle(r => r.Name == "coverage_0")
+            .Which.SpatialReferences.Where(sr => sr.Role == "native")
+            .Should().ContainSingle().Which.Srid.Should().Be(32611);
+        AssertEmptyAxisBoundsAndResolution(GetCoverageAxes(artifact), ["x", "y"]);
+    }
+
+    [UnitTest]
+    public async Task ScanSourceAsync_Wcs100TwoEnvelopesWithoutGridSrsName_SelectsEnvelopeMatchingNativeCrs()
+    {
+        var xml = BuildTwoEnvelopeWcs100DescribeCoverage(
+            gridSrsAttribute: string.Empty,
+            supportedCrsXml: "<wcs:nativeCRSs>EPSG:32611</wcs:nativeCRSs><wcs:requestResponseCRSs>EPSG:4326 EPSG:32611</wcs:requestResponseCRSs>");
+
+        var artifact = await ScanWcs100Async(xml);
+
+        AssertUtmZone11CoverageBoundsAndResolution(artifact, "30");
+    }
+
+    [UnitTest]
+    public async Task ScanSourceAsync_Wcs100TwoEnvelopesWithoutGridSrsOrNativeCrs_LeavesBoundsAndResolutionEmpty()
+    {
+        var xml = BuildTwoEnvelopeWcs100DescribeCoverage(
+            gridSrsAttribute: string.Empty,
+            supportedCrsXml: string.Empty);
+
+        var artifact = await ScanWcs100Async(xml);
+
+        AssertEmptyAxisBoundsAndResolution(GetCoverageAxes(artifact), ["x", "y"]);
+    }
+
+    [UnitTest]
+    public async Task ScanSourceAsync_Wcs100EarlierSortingNativeCrsAndVersionedUrnGrid_KeepsGridEnvelopeCrsAsOnlyNative()
+    {
+        var xml = BuildTwoEnvelopeWcs100DescribeCoverage(
+            gridSrsAttribute: """ srsName="urn:ogc:def:crs:EPSG:6.9:32611" """,
+            supportedCrsXml: "<wcs:nativeCRSs>EPSG:26911 EPSG:32611</wcs:nativeCRSs><wcs:requestResponseCRSs>EPSG:26911 EPSG:32611</wcs:requestResponseCRSs>");
+
+        var artifact = await ScanWcs100Async(xml);
+
+        var resource = artifact.Resources.Should().ContainSingle(r => r.Name == "coverage_0").Subject;
+        resource.SpatialReferences.Should().Contain(sr => sr.Role == "supported" && sr.Srid == 26911);
+        AssertUtmZone11CoverageBoundsAndResolution(artifact, "30");
+    }
+
+    [UnitTest]
+    public async Task ScanSourceAsync_Wcs100GeographicLonLatEnvelopeWithLatLongGridAxes_MapsLongitudeToLongAndLatitudeToLat()
+    {
+        var artifact = await ScanWcs100Async(Wcs100GeographicLonLatFallbackDescribeCoverage);
+
+        var axes = GetCoverageAxes(artifact);
+        AssertAxisBounds(axes, "Long", ("-120.5", "-119.5"));
+        AssertAxisBounds(axes, "Lat", ("34.0", "35.0"));
+        axes.Single(a => a.Name == "Lat").Metadata["resolution"].Should().Be("0.5");
+        axes.Single(a => a.Name == "Long").Metadata["resolution"].Should().Be("0.25");
+    }
+
+    private static async Task<MigrationSourceInventoryArtifact> ScanWcs100Async(string describeCoverageXml)
+    {
         using var httpClient = new HttpClient(new DelegateHttpHandler(request =>
             CreateOkResponse(request.RequestUri!.Query.Contains("DescribeCoverage", StringComparison.OrdinalIgnoreCase)
-                ? Wcs100ProjectedLonLatOnlyDescribeCoverage
+                ? describeCoverageXml
                 : Wcs100Capabilities)));
         var scanner = CreateStubScanner(httpClient);
-
-        var artifact = await scanner.ScanSourceAsync(new OgcServiceScanRequest
+        return await scanner.ScanSourceAsync(new OgcServiceScanRequest
         {
             ServiceType = "WCS",
             ServiceUrl = "https://example.com/geoserver/wcs",
             Version = "1.0.0",
             TimeoutSeconds = 10
         });
+    }
 
+    private static MigrationExternalDependency[] GetCoverageAxes(MigrationSourceInventoryArtifact artifact)
+        => artifact.ExternalDependencies.Where(d => d.Kind == "coverage-axis").ToArray();
+
+    private static void AssertUtmZone11CoverageBoundsAndResolution(
+        MigrationSourceInventoryArtifact artifact,
+        string expectedResolution)
+    {
         var resource = artifact.Resources.Should().ContainSingle(r => r.Name == "coverage_0").Subject;
         resource.SpatialReferences.Where(sr => sr.Role == "native")
             .Should().ContainSingle().Which.Srid.Should().Be(32611);
 
-        var axes = artifact.ExternalDependencies.Where(d => d.Kind == "coverage-axis").ToArray();
-        axes.Select(a => a.Name).Should().BeEquivalentTo(["x", "y"]);
+        var axes = GetCoverageAxes(artifact);
+        AssertAxisBounds(axes, "x", ("200000", "300000"));
+        AssertAxisBounds(axes, "y", ("3760000", "3870000"));
+        axes.Single(a => a.Name == "x").Metadata["resolution"].Should().Be(expectedResolution);
+        axes.Single(a => a.Name == "y").Metadata["resolution"].Should().Be(expectedResolution);
+    }
+
+    private static void AssertEmptyAxisBoundsAndResolution(
+        MigrationExternalDependency[] axes,
+        string[] expectedAxisNames)
+    {
+        axes.Select(a => a.Name).Should().BeEquivalentTo(expectedAxisNames);
         foreach (var axis in axes)
         {
             axis.Metadata.Should().NotContainKey("lowerBound");
             axis.Metadata.Should().NotContainKey("upperBound");
             axis.Metadata.Should().NotContainKey("resolution");
         }
+    }
+
+    private static string BuildTwoEnvelopeWcs100DescribeCoverage(string gridSrsAttribute, string supportedCrsXml)
+    {
+        var supportedCrsBlock = string.IsNullOrEmpty(supportedCrsXml)
+            ? string.Empty
+            : $"<wcs:supportedCRSs>{supportedCrsXml}</wcs:supportedCRSs>";
+        return $"""
+            <wcs:CoverageDescription xmlns:wcs="http://www.opengis.net/wcs" xmlns:gml="http://www.opengis.net/gml" version="1.0.0">
+              <wcs:CoverageOffering>
+                <wcs:name>coverage_0</wcs:name>
+                <wcs:label>Multi-Envelope Elevation</wcs:label>
+                <wcs:domainSet>
+                  <wcs:spatialDomain>
+                    <gml:Envelope srsName="EPSG:4326">
+                      <gml:pos>-120.5 34.0</gml:pos>
+                      <gml:pos>-119.5 35.0</gml:pos>
+                    </gml:Envelope>
+                    <gml:Envelope srsName="EPSG:32611">
+                      <gml:pos>200000 3760000</gml:pos>
+                      <gml:pos>300000 3870000</gml:pos>
+                    </gml:Envelope>
+                    <gml:RectifiedGrid dimension="2"{gridSrsAttribute}>
+                      <gml:axisName>x</gml:axisName>
+                      <gml:axisName>y</gml:axisName>
+                      <gml:offsetVector>30 0</gml:offsetVector>
+                      <gml:offsetVector>0 -30</gml:offsetVector>
+                    </gml:RectifiedGrid>
+                  </wcs:spatialDomain>
+                </wcs:domainSet>
+                {supportedCrsBlock}
+                <wcs:supportedFormats nativeFormat="GeoTIFF" />
+              </wcs:CoverageOffering>
+            </wcs:CoverageDescription>
+            """;
     }
 
     private const string Wcs100Capabilities = """
@@ -195,38 +268,6 @@ public sealed partial class OgcServiceMigrationScannerTests
         </wcs:CoverageDescription>
         """;
 
-    private const string Wcs100TwoEnvelopeDescribeCoverage = """
-        <wcs:CoverageDescription xmlns:wcs="http://www.opengis.net/wcs" xmlns:gml="http://www.opengis.net/gml" version="1.0.0">
-          <wcs:CoverageOffering>
-            <wcs:name>coverage_0</wcs:name>
-            <wcs:label>Multi-Envelope Elevation</wcs:label>
-            <wcs:domainSet>
-              <wcs:spatialDomain>
-                <gml:Envelope srsName="EPSG:4326">
-                  <gml:pos>-120.5 34.0</gml:pos>
-                  <gml:pos>-119.5 35.0</gml:pos>
-                </gml:Envelope>
-                <gml:Envelope srsName="EPSG:32611">
-                  <gml:pos>200000 3760000</gml:pos>
-                  <gml:pos>300000 3870000</gml:pos>
-                </gml:Envelope>
-                <gml:RectifiedGrid dimension="2" srsName="EPSG:32611">
-                  <gml:axisName>x</gml:axisName>
-                  <gml:axisName>y</gml:axisName>
-                  <gml:offsetVector>30 0</gml:offsetVector>
-                  <gml:offsetVector>0 -30</gml:offsetVector>
-                </gml:RectifiedGrid>
-              </wcs:spatialDomain>
-            </wcs:domainSet>
-            <wcs:supportedCRSs>
-              <wcs:nativeCRSs>EPSG:32611</wcs:nativeCRSs>
-              <wcs:requestResponseCRSs>EPSG:4326 EPSG:32611</wcs:requestResponseCRSs>
-            </wcs:supportedCRSs>
-            <wcs:supportedFormats nativeFormat="GeoTIFF" />
-          </wcs:CoverageOffering>
-        </wcs:CoverageDescription>
-        """;
-
     private const string Wcs100ProjectedLonLatOnlyDescribeCoverage = """
         <wcs:CoverageDescription xmlns:wcs="http://www.opengis.net/wcs" xmlns:gml="http://www.opengis.net/gml" version="1.0.0">
           <wcs:CoverageOffering>
@@ -246,9 +287,32 @@ public sealed partial class OgcServiceMigrationScannerTests
                 </gml:RectifiedGrid>
               </wcs:spatialDomain>
             </wcs:domainSet>
-            <wcs:supportedCRSs>
-              <wcs:requestResponseCRSs>EPSG:32611</wcs:requestResponseCRSs>
-            </wcs:supportedCRSs>
+            <wcs:supportedCRSs><wcs:requestResponseCRSs>EPSG:32611</wcs:requestResponseCRSs></wcs:supportedCRSs>
+            <wcs:supportedFormats nativeFormat="GeoTIFF" />
+          </wcs:CoverageOffering>
+        </wcs:CoverageDescription>
+        """;
+
+    private const string Wcs100GeographicLonLatFallbackDescribeCoverage = """
+        <wcs:CoverageDescription xmlns:wcs="http://www.opengis.net/wcs" xmlns:gml="http://www.opengis.net/gml" version="1.0.0">
+          <wcs:CoverageOffering>
+            <wcs:name>coverage_0</wcs:name>
+            <wcs:label>Geographic LonLat Fallback</wcs:label>
+            <wcs:lonLatEnvelope srsName="urn:ogc:def:crs:OGC:1.3:CRS84">
+              <gml:pos>-120.5 34.0</gml:pos>
+              <gml:pos>-119.5 35.0</gml:pos>
+            </wcs:lonLatEnvelope>
+            <wcs:domainSet>
+              <wcs:spatialDomain>
+                <gml:RectifiedGrid dimension="2" srsName="EPSG:4326">
+                  <gml:axisName>Lat</gml:axisName>
+                  <gml:axisName>Long</gml:axisName>
+                  <gml:offsetVector>0 0.5</gml:offsetVector>
+                  <gml:offsetVector>0.25 0</gml:offsetVector>
+                </gml:RectifiedGrid>
+              </wcs:spatialDomain>
+            </wcs:domainSet>
+            <wcs:supportedCRSs><wcs:nativeCRSs>EPSG:4326</wcs:nativeCRSs></wcs:supportedCRSs>
             <wcs:supportedFormats nativeFormat="GeoTIFF" />
           </wcs:CoverageOffering>
         </wcs:CoverageDescription>

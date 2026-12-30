@@ -2,18 +2,16 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.Migration.Services;
 
 public sealed partial class OgcServiceMigrationScanner
 {
     private static readonly string[] FallbackSpatialAxisNames = ["x", "y", "z"];
-
-    [GeneratedRegex(@"EPSG(?::+|/\d+/|/)(\d+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex EpsgCodeSuffixRegex();
+    private static readonly string[] FallbackLonLatAxisNames = ["lon", "lat", "z"];
 
     private static string? TrimOrNull(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -21,10 +19,31 @@ public sealed partial class OgcServiceMigrationScanner
     private static string? ReadWcsGridCrs(XElement coverageElement)
         => TrimOrNull(Descendants(coverageElement, "RectifiedGrid").FirstOrDefault()?.Attribute("srsName")?.Value);
 
-    private static void AddWcsPrimaryNativeCrs(List<OgcCoverageCrsMetadata> values, XElement coverageElement)
+    private static string[] ReadWcsDeclaredNativeCrs(XElement coverageElement)
+    {
+        var values = new List<string>();
+        foreach (var element in Descendants(coverageElement, "nativeCRS"))
+        {
+            var value = TrimOrNull(element.Value);
+            if (value is not null)
+            {
+                values.Add(value);
+            }
+        }
+
+        foreach (var element in Descendants(coverageElement, "nativeCRSs"))
+        {
+            values.AddRange(SplitTokens(element.Value));
+        }
+
+        return values.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static string? AddWcsPrimaryNativeCrs(List<OgcCoverageCrsMetadata> values, XElement coverageElement)
     {
         var gridCrs = ReadWcsGridCrs(coverageElement);
-        var envelope = SelectWcsEnvelope(coverageElement, gridCrs);
+        var declaredNativeCrs = ReadWcsDeclaredNativeCrs(coverageElement);
+        var envelope = SelectWcsEnvelope(coverageElement, gridCrs, declaredNativeCrs);
         var envelopeCrs = TrimOrNull(envelope?.Attribute("srsName")?.Value);
         if (envelope is not null && envelopeCrs is not null)
         {
@@ -34,7 +53,7 @@ public sealed partial class OgcServiceMigrationScanner
                 Crs = envelopeCrs,
                 AxisLabels = SplitTokens(envelope.Attribute("axisLabels")?.Value)
             });
-            return;
+            return envelopeCrs;
         }
 
         if (gridCrs is not null)
@@ -44,10 +63,13 @@ public sealed partial class OgcServiceMigrationScanner
                 Role = "native",
                 Crs = gridCrs
             });
+            return gridCrs;
         }
+
+        return null;
     }
 
-    private static XElement? SelectWcsEnvelope(XElement coverageElement, string? gridCrs)
+    private static XElement? SelectWcsEnvelope(XElement coverageElement, string? gridCrs, string[] declaredNativeCrs)
     {
         var envelopes = Descendants(coverageElement, "Envelope")
             .Concat(Descendants(coverageElement, "EnvelopeWithTimePeriod"))
@@ -64,7 +86,41 @@ public sealed partial class OgcServiceMigrationScanner
                 .MaxBy(static element => element.Attribute("axisLabels") is not null);
         }
 
-        return envelopes.MaxBy(static element => element.Attribute("axisLabels") is not null);
+        return SelectWcsEnvelopeWithoutGridCrs(envelopes, declaredNativeCrs);
+    }
+
+    private static XElement? SelectWcsEnvelopeWithoutGridCrs(XElement[] envelopes, string[] declaredNativeCrs)
+    {
+        if (envelopes.Length == 1)
+        {
+            var singleSrs = TrimOrNull(envelopes[0].Attribute("srsName")?.Value);
+            return declaredNativeCrs.Length == 0 ||
+                   singleSrs is null ||
+                   declaredNativeCrs.Any(native => AreEquivalentCrs(singleSrs, native))
+                ? envelopes[0]
+                : null;
+        }
+
+        if (declaredNativeCrs.Length == 0)
+        {
+            return null;
+        }
+
+        var matching = envelopes
+            .Where(envelope => declaredNativeCrs.Any(native => AreEquivalentCrs(envelope.Attribute("srsName")?.Value, native)))
+            .ToArray();
+        if (matching.Length == 0)
+        {
+            return null;
+        }
+
+        var firstSrs = TrimOrNull(matching[0].Attribute("srsName")?.Value);
+        if (matching.Any(envelope => !AreEquivalentCrs(envelope.Attribute("srsName")?.Value, firstSrs)))
+        {
+            return null;
+        }
+
+        return matching.MaxBy(static element => element.Attribute("axisLabels") is not null);
     }
 
     private static XElement? SelectLonLatFallbackEnvelope(XElement coverageElement, string? primaryCrs)
@@ -76,24 +132,39 @@ public sealed partial class OgcServiceMigrationScanner
         => crs.FirstOrDefault(static item => string.Equals(item.Role, "native", StringComparison.OrdinalIgnoreCase))?.Crs
            ?? crs.FirstOrDefault()?.Crs;
 
-    private static bool ShouldEmitWcsGridResolutions(XElement? envelope, string? gridCrs, string? primaryCrs)
+    private static bool ShouldEmitWcsGridResolutions(XElement? envelope, XElement coverageElement, string? primaryCrs)
     {
         if (envelope is null)
         {
             return false;
         }
 
+        var gridCrs = ReadWcsGridCrs(coverageElement);
+        var declaredNativeCrs = ReadWcsDeclaredNativeCrs(coverageElement);
         if (string.Equals(envelope.Name.LocalName, "lonLatEnvelope", StringComparison.OrdinalIgnoreCase))
         {
-            return gridCrs is null ? IsLonLatCrs(primaryCrs) : IsLonLatCrs(gridCrs);
+            if (gridCrs is not null)
+            {
+                return IsLonLatCrs(gridCrs);
+            }
+
+            return declaredNativeCrs.Length > 0
+                ? declaredNativeCrs.All(IsLonLatCrs)
+                : IsLonLatCrs(primaryCrs);
         }
 
-        if (gridCrs is null)
+        var envelopeCrs = TrimOrNull(envelope.Attribute("srsName")?.Value);
+        if (gridCrs is not null)
+        {
+            return AreEquivalentCrs(gridCrs, envelopeCrs);
+        }
+
+        if (envelopeCrs is null || declaredNativeCrs.Length == 0)
         {
             return true;
         }
 
-        return AreEquivalentCrs(gridCrs, envelope.Attribute("srsName")?.Value);
+        return declaredNativeCrs.All(native => AreEquivalentCrs(native, envelopeCrs));
     }
 
     private static bool AreEquivalentCrs(string? left, string? right)
@@ -110,40 +181,20 @@ public sealed partial class OgcServiceMigrationScanner
             return true;
         }
 
-        if (IsCrs84(trimmedLeft) && IsCrs84(trimmedRight))
+        if (CrsIdentifier.IsCrs84(trimmedLeft) && CrsIdentifier.IsCrs84(trimmedRight))
         {
             return true;
         }
 
-        var leftCode = TryExtractEpsgCode(trimmedLeft);
-        return leftCode is not null && leftCode == TryExtractEpsgCode(trimmedRight);
+        return CrsIdentifier.TryParseEpsgCode(trimmedLeft, out var leftCode) &&
+               CrsIdentifier.TryParseEpsgCode(trimmedRight, out var rightCode) &&
+               leftCode == rightCode;
     }
 
     private static bool IsLonLatCrs(string? crs)
     {
         var trimmed = TrimOrNull(crs);
-        if (trimmed is null)
-        {
-            return false;
-        }
-
-        return IsCrs84(trimmed) || TryExtractEpsgCode(trimmed) == 4326;
-    }
-
-    private static bool IsCrs84(string crs)
-        => crs.Contains("CRS84", StringComparison.OrdinalIgnoreCase);
-
-    private static int? TryExtractEpsgCode(string crs)
-    {
-        var match = EpsgCodeSuffixRegex().Match(crs);
-        if (!match.Success)
-        {
-            return null;
-        }
-
-        return int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var code) && code > 0
-            ? code
-            : null;
+        return trimmed is not null && (CrsIdentifier.IsCrs84(trimmed) || CrsIdentifier.IsWgs84(trimmed));
     }
 
     private static string[] ResolveWcsEnvelopeLabels(
@@ -157,16 +208,31 @@ public sealed partial class OgcServiceMigrationScanner
             return envelopeLabels;
         }
 
+        var isLonLatEnvelope = envelope is not null &&
+            string.Equals(envelope.Name.LocalName, "lonLatEnvelope", StringComparison.OrdinalIgnoreCase);
         if (gridLabels.Length == bounds.Lower.Length)
         {
+            if (isLonLatEnvelope &&
+                gridLabels.Length >= 2 &&
+                string.Equals(NormalizeAxisType(gridLabels[0]), "y", StringComparison.Ordinal) &&
+                string.Equals(NormalizeAxisType(gridLabels[1]), "x", StringComparison.Ordinal))
+            {
+                var reordered = (string[])gridLabels.Clone();
+                (reordered[0], reordered[1]) = (reordered[1], reordered[0]);
+                return reordered;
+            }
+
             return gridLabels;
         }
 
-        return gridLabels.Length == 0 &&
-               bounds.Lower.Length is 2 or 3 &&
-               bounds.Upper.Length == bounds.Lower.Length
-            ? FallbackSpatialAxisNames[..bounds.Lower.Length]
-            : [];
+        if (gridLabels.Length == 0 &&
+            bounds.Lower.Length is 2 or 3 &&
+            bounds.Upper.Length == bounds.Lower.Length)
+        {
+            return (isLonLatEnvelope ? FallbackLonLatAxisNames : FallbackSpatialAxisNames)[..bounds.Lower.Length];
+        }
+
+        return [];
     }
 
     private static (string[] Lower, string[] Upper) ReadWcsEnvelopeBounds(XElement? envelope)
@@ -235,20 +301,25 @@ public sealed partial class OgcServiceMigrationScanner
         return magnitude.ToString("G15", CultureInfo.InvariantCulture);
     }
 
-    private static IEnumerable<OgcCoverageCrsMetadata> ReadWcs10SupportedCrs(XElement coverageElement)
+    private static IEnumerable<OgcCoverageCrsMetadata> ReadWcs10SupportedCrs(
+        XElement coverageElement,
+        string? primaryNativeCrs)
     {
         foreach (var element in Descendants(coverageElement, "nativeCRSs")
                      .Concat(Descendants(coverageElement, "requestResponseCRSs"))
                      .Concat(Descendants(coverageElement, "responseCRSs")))
         {
-            var role = element.Name.LocalName.Contains("native", StringComparison.OrdinalIgnoreCase)
-                ? "native"
-                : "supported";
+            var isNativeElement = element.Name.LocalName.Contains("native", StringComparison.OrdinalIgnoreCase);
             foreach (var token in SplitTokens(element.Value))
             {
+                if (isNativeElement && primaryNativeCrs is not null && AreEquivalentCrs(token, primaryNativeCrs))
+                {
+                    continue;
+                }
+
                 yield return new OgcCoverageCrsMetadata
                 {
-                    Role = role,
+                    Role = isNativeElement && primaryNativeCrs is null ? "native" : "supported",
                     Crs = token
                 };
             }
