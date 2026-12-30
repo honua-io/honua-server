@@ -11,14 +11,14 @@ namespace Honua.Protocols.Ogc.Api.Coverages.Handlers;
 
 internal static class OgcCoverageSpatialSubset
 {
-    internal readonly record struct Bounds(double MinX, double MinY, double MaxX, double MaxY, int Srid);
+    internal sealed record Bounds(double MinX, double MinY, double MaxX, double MaxY, int Srid);
 
     internal readonly record struct ResolveRequest(
         RasterInfo Raster,
         int StorageSrid,
         ICoordinateTransformService TransformService);
 
-    internal readonly record struct ParseOutcome(Bounds? Bounds, string? Error);
+    internal sealed record ParseOutcome(Bounds? Bounds, string? Error);
 
     private enum OmittedGeographicAxis
     {
@@ -132,7 +132,7 @@ internal static class OgcCoverageSpatialSubset
 
     internal static bool TryParse(StringValues values, RasterInfo raster, int storageSrid, out Bounds bounds, out string error)
     {
-        bounds = default;
+        bounds = default!;
         error = "subset must contain finite spatial slices or trims such as Lon(west:east),Lat(south:north) or x(min:max),y(min:max).";
         (double Low, double High)? x = null;
         (double Low, double High)? y = null;
@@ -242,9 +242,9 @@ internal static class OgcCoverageSpatialSubset
         // ST_Clip selects pixel centers. Select the native grid cell containing
         // the slice ordinate instead of passing a zero-area geometry to export.
         var expanded = ExpandSlices(bounds, raster, storageSrid);
-        return expanded.HasValue
-            ? (expanded.Value, string.Empty)
-            : (default, "Spatial slices require an axis-aligned native grid and an ordinate within its extent. Use native x/y axes when the storage CRS is projected.");
+        return expanded is not null
+            ? (expanded, string.Empty)
+            : (default!, "Spatial slices require an axis-aligned native grid and an ordinate within its extent. Use native x/y axes when the storage CRS is projected.");
     }
 
     private static Bounds? ExpandSlices(Bounds bounds, RasterInfo raster, int storageSrid)
