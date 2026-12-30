@@ -211,11 +211,13 @@ public sealed class SourceExecutorTests
         features[1].Attributes.GetOptionalValue("name").Should().Be("beta");
     }
 
-    [UnitTest]
-    public async Task CsvSource_InvalidWkt_EmitsWarning()
+    [UnitTheory]
+    [InlineData("NOT A GEOMETRY")]
+    [InlineData("POINT (1 2)\ufffd")]
+    public async Task CsvSource_InvalidWkt_EmitsWarning(string wkt)
     {
         var executor = new CsvSourceExecutor(Options());
-        const string inline = "id,wkt\n1,\"NOT A GEOMETRY\"\n2,\"POINT (1 2)\"\n";
+        var inline = $"id,wkt\n1,\"{wkt}\"\n2,\"POINT (1 2)\"\n";
 
         var result = await ExecuteAsync(
             executor, CsvSourceExecutor.HandledProcessId, ("inline", inline), ("srid", "4326"));
