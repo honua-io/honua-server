@@ -127,10 +127,10 @@
       "sources": [
         "docs/guides/deploy/examples/prometheus-alerts.yml"
       ],
-      "why": "runbook_url for the upload-queue alerts. The Imports table covers rejected uploads, queue limits, and imports that never progress because no job runner executes them. Retargeted from /operations/runbook#file-upload-problems (#3592).",
+      "why": "runbook_url for the staged-upload alerts. The Imports table covers rejected uploads, queue limits, and imports that never progress because no job runner executes them. Retargeted from /operations/runbook#file-upload-problems (#3592).",
       "alerts": [
-        "HonuaUploadQueueDepthHigh",
-        "HonuaUploadQueueFull"
+        "HonuaStagedUploadLimitRejectionsHigh",
+        "HonuaStagedUploadFailuresHigh"
       ]
     },
     {
