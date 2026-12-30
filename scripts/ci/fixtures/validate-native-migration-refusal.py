@@ -19,6 +19,7 @@ for code, logs, dumps, oom in (
     (1, positive, [], True), (0, positive, [], False),
     (1, positive + " Now listening on: http://localhost", [], False),
     (1, positive + " Unhandled exception.", [], False),
+    (1, positive + ' {"@l":"Fatal","EventKind":"server.unhandled_error"}', [], False),
 ):
     try:
         module.validate(code, logs, dumps, oom)
