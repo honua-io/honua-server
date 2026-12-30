@@ -394,6 +394,36 @@ class QuickstartTests(unittest.TestCase):
         self.assertRegex(expected, r"^ghcr\.io/honua-io/honua-server@sha256:[a-f0-9]{64}$")
         self.assertEqual(expected, postgres["build"]["args"]["BASE_IMAGE"])
 
+    def test_env_docker_example_honua_keys_are_forwarded(self):
+        console_only = {"HONUA_CONSOLE_PORT", "HONUA_CONSOLE_REPLICAS"}
+        mapped_names = {
+            "HONUA_STORAGE_PROVIDER": "FileStorage__Provider",
+            "HONUA_CONTRACT_APPLY_POLICY": "Database__MigrationSafety__ContractApplyPolicy",
+            "HONUA_DEV_CORS_ORIGIN": "Cors__AllowedOrigins__0",
+            "HONUA_DEV_ADMIN_CORS_ORIGIN": "Cors__AllowedOrigins__1",
+        }
+        example_keys = re.findall(r"(?m)^([A-Za-z_][A-Za-z0-9_]*)=", (ROOT / ".env.docker.example").read_text())
+        honua_keys = [key for key in example_keys if key not in console_only]
+        sentinels = {key: f"sentinel-{index}" for index, key in enumerate(honua_keys)}
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env.docker"
+            env_file.write_text("\n".join(f"{key}={value}" for key, value in sentinels.items()) + "\n")
+            initialize(env_file)
+            clean_env = {k: v for k, v in os.environ.items() if k not in sentinels}
+            with patch.dict(os.environ, clean_env, clear=True):
+                environment = self.render(env_file)["honua"]["environment"]
+        for key, value in sentinels.items():
+            target = mapped_names.get(key, key)
+            self.assertEqual(value, environment.get(target), f"{key} was not forwarded to honua.environment.{target}")
+
+    def test_honua_healthcheck_probes_readiness(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env"
+            initialize(env_file)
+            healthcheck = self.render(env_file)["honua"]["healthcheck"]
+        self.assertEqual(["CMD", "/app/honua-healthcheck", "--ready"], healthcheck["test"])
+        self.assertEqual("30s", healthcheck.get("start_period"))
+
 
 if __name__ == "__main__":
     unittest.main()
