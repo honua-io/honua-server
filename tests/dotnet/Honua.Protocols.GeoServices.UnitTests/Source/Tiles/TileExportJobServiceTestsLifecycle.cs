@@ -14,6 +14,7 @@ using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Infrastructure.Authentication;
 using Microsoft.Extensions.DependencyInjection;
@@ -273,37 +274,53 @@ public sealed partial class TileExportJobServiceTests
             c.Type == JobSecurityContextClaimTypes.ActiveSchema && c.Value == "tenant_schema_a");
     }
 
-    [UnitTest]
+    [UnitTheory]
     [Operation(Operations.Export)]
-    public async Task GetResult_CallerLostRasterSourceAccess_ThrowsForbiddenBeforeMintingUrl()
+    [InlineData("raster")]
+    [InlineData("features")]
+    public async Task GetResult_RestrictedRasterSharesItsNumberWithReadableFeatures_IsForbidden(string firstDataset)
     {
         var store = new InMemoryExecutionJobStore();
         var storage = Substitute.For<ICloudFileStorage>();
-        var authorizer = Substitute.For<ILayerAccessAuthorizer>();
-        authorizer.AuthorizeLayerAsync(Arg.Any<ClaimsPrincipal>(), 7, AuthorizationOperation.Export, Arg.Any<CancellationToken>())
-            .Returns(AccessDecision.Forbidden("revoked"));
-        var service = new TileExportJobService(new TileExportJobServiceDependencies
-        {
-            TimeProvider = TimeProvider.System,
-            StorageOptions = StorageOptions(),
-            Logger = NullLogger<TileExportJobService>.Instance,
-            JobStore = store,
-            JobQueue = new InMemoryJobQueue(),
-            Storage = storage,
-            LayerAccessAuthorizer = authorizer,
-        });
-        var plan = CreatePlan() with
-        {
-            SourceKind = TileExportSourceKind.Raster,
-            ResourceId = "7",
-            Source = new TileExportRasterSourceDescriptor(42, "7", "First", null, "fp-1"),
-        };
-        var job = await service.SubmitAsync(plan, null, null, Principal(Owner), default);
+        var service = CreateRasterService(store, storage, InOrder(firstDataset, rasterRole: "owner", featureRole: "reader"));
+        var plan = CreateRasterPlan();
+        var reader = Principal(Owner, "reader");
+        var job = await service.SubmitAsync(plan, null, null, reader, default);
         await MarkSucceededAsync(store, job.OperationId, "artifact-key");
 
-        await FluentActions.Awaiting(() => service.GetResultAsync(job.OperationId, ScopeFor(plan), Principal(Owner), default))
+        await FluentActions.Awaiting(() => service.GetResultAsync(job.OperationId, ScopeFor(plan), reader, default))
             .Should().ThrowAsync<TileExportForbiddenException>();
         await storage.DidNotReceive().GetPresignedUrlAsync(Arg.Any<string>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Export)]
+    [InlineData("raster")]
+    [InlineData("features")]
+    public async Task GetResult_ReadableRasterSharesItsNumberWithRestrictedFeatures_MintsUrl(string firstDataset)
+    {
+        var store = new InMemoryExecutionJobStore();
+        var storage = Substitute.For<ICloudFileStorage>();
+        storage.GetMetadataAsync("artifact-key", Arg.Any<CancellationToken>())
+            .Returns(StoredArtifact("artifact-key", DateTimeOffset.UtcNow.AddHours(1), 2048));
+        storage.GetPresignedUrlAsync("artifact-key", Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns("https://signed.example/raster-artifact");
+        var service = CreateRasterService(store, storage, InOrder(firstDataset, rasterRole: "reader", featureRole: "owner"));
+        var plan = CreateRasterPlan();
+        var reader = Principal(Owner, "reader");
+        var job = await service.SubmitAsync(plan, null, null, reader, default);
+        await MarkSucceededAsync(store, job.OperationId, "artifact-key");
+
+        var result = await service.GetResultAsync(job.OperationId, ScopeFor(plan), reader, default);
+
+        result.DownloadUrl.Should().Be("https://signed.example/raster-artifact");
+    }
+
+    private static (string Dataset, MetadataV2ObjectType Type, string ReaderRole)[] InOrder(string firstDataset, string rasterRole, string featureRole)
+    {
+        var raster = ("raster", MetadataV2ObjectType.RasterDataset, rasterRole);
+        var features = ("features", MetadataV2ObjectType.FeatureDataset, featureRole);
+        return firstDataset == raster.Item1 ? [raster, features] : [features, raster];
     }
 
     [UnitTest]
@@ -360,6 +377,45 @@ public sealed partial class TileExportJobServiceTests
         await FluentActions.Awaiting(() => service.GetResultAsync(job.OperationId, ScopeFor(plan), Principal(Owner), default))
             .Should().ThrowAsync<TileExportForbiddenException>();
         await storage.DidNotReceive().GetPresignedUrlAsync(Arg.Any<string>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>());
+    }
+
+    private static TileExportJobPlan CreateRasterPlan()
+        => CreatePlan() with
+        {
+            SourceKind = TileExportSourceKind.Raster,
+            ResourceId = "7",
+            Source = new TileExportRasterSourceDescriptor(42, "7", "First", null, "fp-1"),
+        };
+
+    // A raster and a feature dataset that share storage layer number 7, bound in the given order.
+    private static TileExportJobService CreateRasterService(
+        InMemoryExecutionJobStore store,
+        ICloudFileStorage storage,
+        params (string Dataset, MetadataV2ObjectType Type, string ReaderRole)[] datasets)
+    {
+        var graph = new TestMetadataV2GraphBuilder();
+        foreach (var (dataset, type, readerRole) in datasets)
+        {
+            graph.AddResource(dataset, dataset, type, accessPolicy: new AccessPolicy { AllowedRoles = [readerRole] })
+                .AddStorageBinding($"binding-{dataset}", dataset, dataset, storageLayerId: 7);
+        }
+
+        var services = new ServiceCollection()
+            .AddSingleton<IMetadataV2GraphProvider>(graph.BuildProvider())
+            .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
+            .BuildServiceProvider();
+        return new TileExportJobService(new TileExportJobServiceDependencies
+        {
+            TimeProvider = TimeProvider.System,
+            StorageOptions = StorageOptions(),
+            Logger = NullLogger<TileExportJobService>.Instance,
+            JobStore = store,
+            JobQueue = new InMemoryJobQueue(),
+            Storage = storage,
+            LayerAccessAuthorizer = new LayerAccessAuthorizer(
+                new HttpContextAccessor { HttpContext = new DefaultHttpContext { RequestServices = services } },
+                services.GetRequiredService<IServiceScopeFactory>()),
+        });
     }
 
     private static TileExportJobService CreateAuthorizedMapService(
