@@ -75,7 +75,7 @@ public sealed partial class AgentProposalReplayIntegrationTests : IAsyncLifetime
         HumanApprovalHttpClient.ConfigureKestrel(_fixture, _identity)
             .ConfigureWebHost(ConfigureIdentity)
             .ConfigureServices(ConfigureReplayServices)
-            .ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IAccessPolicyEvaluator>(_layerAccess)));
+            .ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton(_layerAccess.Evaluator)));
         await _fixture.InitializeAsync();
         await _fixture.Postgres.DataSource.ClearJobSubstrateAsync();
         _proposals = _fixture.Services.GetRequiredService<IOperationProposalStore>();
