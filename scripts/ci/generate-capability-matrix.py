@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+EXPECTED_PAIRS_PATH = REPO_ROOT / "tests" / "baselines" / "client-compat" / "expected-pairs.json"
 COMPATIBILITY_MATRIX = REPO_ROOT / "docs" / "gis" / "data" / "compatibility-matrix.v1.json"
 CAPABILITY_PROJECTION = REPO_ROOT / "docs" / "gis" / "data" / "capability-projection.v1.json"
 FRESHNESS_MAX_AGE_DAYS = 14
@@ -523,6 +524,26 @@ def _validate_ga_interop(capability: dict, freshness_meta: dict) -> list[str]:
     return errors
 
 
+def _validate_required_interop_coverage(capabilities: list) -> list[str]:
+    """Every pair the client lanes must prove has to reach the matrix as a required cell."""
+    gated = {
+        (cell.get("clientLane"), cell.get("protocol"))
+        for capability in capabilities
+        if isinstance(capability, dict)
+        for cell in capability.get("interop") or []
+        if cell.get("required")
+    }
+    expected = {
+        (row["client_lane"], row["protocol"])
+        for row in load_json(EXPECTED_PAIRS_PATH)["expected_pairs"]
+        if not row.get("nightly_only")
+    }
+    return [
+        f"required interop pair {lane}/{protocol} is not a required cell of any capability"
+        for lane, protocol in sorted(expected - gated)
+    ]
+
+
 def _validate_ga_certification_summary(capability: dict) -> list[str]:
     key = capability["key"]
     errors: list[str] = []
@@ -577,6 +598,7 @@ def validate_release_evidence(matrix: dict) -> list[str]:
     freshness_meta = matrix.get("evidenceFreshness") or {}
     capabilities_by_key = {row["key"]: row for row in capabilities if isinstance(row, dict) and row.get("key")}
     errors = _validate_manifest_projection(matrix, capabilities_by_key)
+    errors.extend(_validate_required_interop_coverage(capabilities))
     ga_caps = [
         row for row in capabilities
         if isinstance(row, dict)

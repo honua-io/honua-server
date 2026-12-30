@@ -189,6 +189,12 @@ def _index_crosswalk_expectations(
     required_interop: frozenset[tuple[str, str]],
 ) -> dict[str, dict[str, list[str]]]:
     crosswalks = keys_doc.get("crosswalks", {})
+    unmapped = required_interop - {(row["clientLane"], row["protocol"]) for row in crosswalks.get("interop", [])}
+    if unmapped:
+        raise RuntimeError(
+            "Required client/protocol pairs in expected-pairs.json without a crosswalks.interop row in "
+            f"capability-keys.v1.json: {', '.join(sorted('/'.join(pair) for pair in unmapped))}"
+        )
     by_key: dict[str, dict[str, list[str]]] = {}
     for cap_key, suites in CAPABILITY_TO_CITE_SUITES.items():
         by_key.setdefault(cap_key, {"cite": [], "parity": [], "required_interop": []})["cite"].extend(suites)
