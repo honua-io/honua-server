@@ -22,18 +22,21 @@ internal static class PostgresRasterMapSqlBuilder
     private static readonly FrozenSet<string> _allowedOutputFormats =
         new[] { "GTiff", "PNG", "JPEG" }.ToFrozenSet(StringComparer.Ordinal);
 
-    internal static MapRenderSql BuildRenderSql(
-        MapRenderTables tables,
-        int[] layerIds,
-        MapRenderRequest request)
-        => BuildRenderSql(tables, layerIds, (request, null));
+    internal static MapRenderSql BuildRenderSql(MapRenderTables tables, int[] layerIds, MapRenderRequest request)
+        => BuildRenderSql(tables, layerIds, (request, MapDisplayStretch.Unknown));
 
     internal static MapRenderSql BuildRenderSql(
         MapRenderTables tables,
         int[] layerIds,
         (MapRenderRequest Request, IReadOnlyList<StretchBounds>? StretchBounds) render)
+        => BuildRenderSql(tables, layerIds, (render.Request, render.StretchBounds is { Count: > 0 } ? MapDisplayStretch.Stretched(render.StretchBounds) : MapDisplayStretch.Unknown));
+
+    internal static MapRenderSql BuildRenderSql(
+        MapRenderTables tables,
+        int[] layerIds,
+        (MapRenderRequest Request, MapDisplayStretch DisplayStretch) render)
     {
-        var (request, stretchBounds) = render;
+        var (request, displayStretch) = render;
         var formatName = request.Format.ToGdalDriverName();
         if (!_allowedOutputFormats.Contains(formatName))
         {
@@ -59,7 +62,7 @@ internal static class PostgresRasterMapSqlBuilder
                 ? BuildMultiLayerUnframedOutputCtes()
                 : BuildSingleLayerUnframedOutputCtes();
         var gdalOptionsExpr = AppendGdalOptionParameters(formatName, request, parameters);
-        var sql = FormatRenderSql(tables.RasterData, (timeAndWindowCtes, outputCtes), (formatName, gdalOptionsExpr, stretchBounds));
+        var sql = FormatRenderSql(tables.RasterData, (timeAndWindowCtes, outputCtes), (formatName, gdalOptionsExpr, displayStretch));
 
         return new MapRenderSql(sql, parameters, effectiveOutputSrid);
     }
@@ -67,7 +70,7 @@ internal static class PostgresRasterMapSqlBuilder
     private static string FormatRenderSql(
         string rasterDataTable,
         (string TimeAndWindowCtes, string OutputCtes) ctes,
-        (string FormatName, string GdalOptionsExpr, IReadOnlyList<StretchBounds>? StretchBounds) encoding)
+        (string FormatName, string GdalOptionsExpr, MapDisplayStretch DisplayStretch) encoding)
         => $$"""
             WITH requested_layers AS (
                 SELECT layer_id, MIN(layer_order) AS layer_order
@@ -91,7 +94,7 @@ internal static class PostgresRasterMapSqlBuilder
             ),
             {{ctes.TimeAndWindowCtes}},
             {{ctes.OutputCtes}}
-            SELECT ST_AsGDALRaster({{FormatEncodedRasterExpression(encoding.FormatName, encoding.StretchBounds)}}, '{{encoding.FormatName}}', {{encoding.GdalOptionsExpr}}) AS data,
+            SELECT ST_AsGDALRaster({{FormatEncodedRasterExpression(encoding.FormatName, encoding.DisplayStretch)}}, '{{encoding.FormatName}}', {{encoding.GdalOptionsExpr}}) AS data,
                    ST_SRID(rast) AS srid,
                    ST_XMin(ST_Envelope(rast)) AS xmin,
                    ST_YMin(ST_Envelope(rast)) AS ymin,
@@ -101,7 +104,7 @@ internal static class PostgresRasterMapSqlBuilder
             WHERE rast IS NOT NULL
             """;
 
-    private static string FormatEncodedRasterExpression(string formatName, IReadOnlyList<StretchBounds>? stretchBounds)
+    private static string FormatEncodedRasterExpression(string formatName, MapDisplayStretch displayStretch)
     {
         if (formatName is not ("PNG" or "JPEG"))
         {
@@ -111,12 +114,15 @@ internal static class PostgresRasterMapSqlBuilder
         var format = formatName == "PNG" ? RasterFormat.PNG : RasterFormat.JPEG;
         var alpha = format == RasterFormat.PNG ? RecordedAlphaSql.For("filtered", "TRUE").FourthBand : RecordedAlphaSql.None.FourthBand;
         var selected = PostgresRasterStore.SelectDisplayBands("rast", alpha);
-        return stretchBounds is { Count: > 0 }
+        return displayStretch.Bounds is { Count: > 0 } stretchBounds
             ? PostgresRasterStore.BuildStretchedDisplayExpression(selected, stretchBounds, format)
-            : $"(WITH map_display AS MATERIALIZED (SELECT {selected} AS rast) SELECT CASE ST_NumBands(map_display.rast) "
-                + $"WHEN 1 THEN {PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", 1, format)} "
-                + $"WHEN 2 THEN {PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", 2, format)} "
-                + $"ELSE {PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", DefaultDisplayStretch.ColorBands, format)} END FROM map_display)";
+            : !displayStretch.HasStatistics
+                ? selected
+                : $"(WITH map_display AS MATERIALIZED (SELECT {selected} AS rast) "
+                    + "SELECT CASE WHEN ST_NumBands(map_display.rast) IN (1, 2) "
+                    + $"THEN {PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", 1, format)} "
+                    + $"ELSE {PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", DefaultDisplayStretch.ColorBands, format)} "
+                    + "END FROM map_display)";
     }
 
     // The window CTEs read the rows of `filtered`: each raster's header and the blocks it needs.

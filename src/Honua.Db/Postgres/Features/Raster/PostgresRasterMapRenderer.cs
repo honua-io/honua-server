@@ -13,6 +13,15 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
+internal readonly record struct MapDisplayStretch(bool HasStatistics, IReadOnlyList<StretchBounds>? Bounds)
+{
+    internal static MapDisplayStretch Unknown => new(false, null);
+
+    internal static MapDisplayStretch ByteRange => new(true, null);
+
+    internal static MapDisplayStretch Stretched(IReadOnlyList<StretchBounds> bounds) => new(true, bounds);
+}
+
 internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
 {
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
@@ -70,10 +79,10 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
         }
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var stretchBounds = request.Format is RasterFormat.PNG or RasterFormat.JPEG
-            ? await ReadDisplayStretchBoundsAsync(connection, layerIds, cancellationToken).ConfigureAwait(false)
-            : null;
-        var renderSql = PostgresRasterMapSqlBuilder.BuildRenderSql(_tables, layerIds, (request, stretchBounds));
+        var displayStretch = request.Format is RasterFormat.PNG or RasterFormat.JPEG
+            ? await ReadDisplayStretchAsync(connection, layerIds, cancellationToken).ConfigureAwait(false)
+            : MapDisplayStretch.Unknown;
+        var renderSql = PostgresRasterMapSqlBuilder.BuildRenderSql(_tables, layerIds, (request, displayStretch));
         await using var command = connection.CreateCommand();
         command.CommandText = renderSql.CommandText;
         foreach (var (name, value) in renderSql.Parameters)
@@ -169,7 +178,7 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
         ORDER BY rs.band_number
         """;
 
-    private async Task<IReadOnlyList<StretchBounds>?> ReadDisplayStretchBoundsAsync(
+    private async Task<MapDisplayStretch> ReadDisplayStretchAsync(
         DbConnection connection,
         int[] layerIds,
         CancellationToken cancellationToken)
@@ -192,14 +201,16 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
 
             if (stats.Count == 0)
             {
-                return null;
+                return MapDisplayStretch.Unknown;
             }
 
-            return DefaultDisplayStretch.Resolve(stats.Count > DefaultDisplayStretch.ColorBands ? stats[..DefaultDisplayStretch.ColorBands] : stats);
+            var bounds = DefaultDisplayStretch.Resolve(
+                stats.Count > DefaultDisplayStretch.ColorBands ? stats[..DefaultDisplayStretch.ColorBands] : stats);
+            return bounds is { Count: > 0 } ? MapDisplayStretch.Stretched(bounds) : MapDisplayStretch.ByteRange;
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
         {
-            return null;
+            return MapDisplayStretch.Unknown;
         }
     }
 

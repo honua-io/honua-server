@@ -84,9 +84,10 @@ internal sealed partial class PostgresRasterStore
         var withAlpha = colorBands == DefaultDisplayStretch.ColorBands
             ? $"CASE WHEN ST_NumBands(u.rast) = 4 THEN ST_AddBand({bytes}, {BuildByteAlphaExpression("u.rast", 4)}) ELSE {bytes} END"
             : bytes;
+        var maskedColorBands = colorBands == 2 ? 1 : colorBands;
         var maskedBranch = format == RasterFormat.PNG
             ? $"WHEN ST_BandPixelType(u.rast, 1) IN ('8BSI', '16BSI', '32BSI', '32BF', '64BF') "
-                + $"AND ST_BandNoDataValue(u.rast, 1) IS NOT NULL THEN {BuildMaskedByteDisplayExpression("u.rast", colorBands)} "
+                + $"AND ST_BandNoDataValue(u.rast, 1) IS NOT NULL THEN {BuildMaskedByteDisplayExpression("u.rast", maskedColorBands)} "
             : string.Empty;
         return $"(WITH u AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
             + $"SELECT CASE WHEN ST_BandPixelType(u.rast, 1) = '16BUI' THEN {withAlpha} {maskedBranch}ELSE u.rast END FROM u)";
