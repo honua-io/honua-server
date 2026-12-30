@@ -77,7 +77,7 @@ public sealed class FileGdbUnsetOrdinateTests
                 root);
 
             var features = await FileGdbReader
-                .ReadStreamingAsync(Path.Join(root, "sample.gdb"), sourceLayer: null, CancellationToken.None)
+                .ReadStreamingAsync(Path.Join(root, "sample.gdb"), new(Name: null), CancellationToken.None)
                 .ToListAsync();
 
             var vertices = features.Should().ContainSingle().Which.Geometry.Coordinates;
