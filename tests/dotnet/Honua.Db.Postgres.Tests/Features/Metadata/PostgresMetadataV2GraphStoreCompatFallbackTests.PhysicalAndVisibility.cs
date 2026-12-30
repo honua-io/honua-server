@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.Metadata;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 
 namespace Honua.Db.Postgres.Tests.Features.Metadata;
