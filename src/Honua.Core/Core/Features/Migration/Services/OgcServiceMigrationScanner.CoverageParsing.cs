@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Honua.Core.Features.Migration.Domain;
 
@@ -10,6 +11,140 @@ namespace Honua.Core.Features.Migration.Services;
 public sealed partial class OgcServiceMigrationScanner
 {
     private static readonly string[] FallbackSpatialAxisNames = ["x", "y", "z"];
+
+    [GeneratedRegex(@"EPSG(?::+|/\d+/|/)(\d+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EpsgCodeSuffixRegex();
+
+    private static string? TrimOrNull(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string? ReadWcsGridCrs(XElement coverageElement)
+        => TrimOrNull(Descendants(coverageElement, "RectifiedGrid").FirstOrDefault()?.Attribute("srsName")?.Value);
+
+    private static void AddWcsPrimaryNativeCrs(List<OgcCoverageCrsMetadata> values, XElement coverageElement)
+    {
+        var gridCrs = ReadWcsGridCrs(coverageElement);
+        var envelope = SelectWcsEnvelope(coverageElement, gridCrs);
+        var envelopeCrs = TrimOrNull(envelope?.Attribute("srsName")?.Value);
+        if (envelope is not null && envelopeCrs is not null)
+        {
+            values.Add(new OgcCoverageCrsMetadata
+            {
+                Role = "native",
+                Crs = envelopeCrs,
+                AxisLabels = SplitTokens(envelope.Attribute("axisLabels")?.Value)
+            });
+            return;
+        }
+
+        if (gridCrs is not null)
+        {
+            values.Add(new OgcCoverageCrsMetadata
+            {
+                Role = "native",
+                Crs = gridCrs
+            });
+        }
+    }
+
+    private static XElement? SelectWcsEnvelope(XElement coverageElement, string? gridCrs)
+    {
+        var envelopes = Descendants(coverageElement, "Envelope")
+            .Concat(Descendants(coverageElement, "EnvelopeWithTimePeriod"))
+            .ToArray();
+        if (envelopes.Length == 0)
+        {
+            return null;
+        }
+
+        if (gridCrs is not null)
+        {
+            return envelopes
+                .Where(envelope => AreEquivalentCrs(envelope.Attribute("srsName")?.Value, gridCrs))
+                .MaxBy(static element => element.Attribute("axisLabels") is not null);
+        }
+
+        return envelopes.MaxBy(static element => element.Attribute("axisLabels") is not null);
+    }
+
+    private static XElement? SelectLonLatFallbackEnvelope(XElement coverageElement, string? primaryCrs)
+        => IsLonLatCrs(primaryCrs)
+            ? Descendants(coverageElement, "lonLatEnvelope").FirstOrDefault()
+            : null;
+
+    private static string? ResolvePrimaryWcsCrs(OgcCoverageCrsMetadata[] crs)
+        => crs.FirstOrDefault(static item => string.Equals(item.Role, "native", StringComparison.OrdinalIgnoreCase))?.Crs
+           ?? crs.FirstOrDefault()?.Crs;
+
+    private static bool ShouldEmitWcsGridResolutions(XElement? envelope, string? gridCrs, string? primaryCrs)
+    {
+        if (envelope is null)
+        {
+            return false;
+        }
+
+        if (string.Equals(envelope.Name.LocalName, "lonLatEnvelope", StringComparison.OrdinalIgnoreCase))
+        {
+            return gridCrs is null ? IsLonLatCrs(primaryCrs) : IsLonLatCrs(gridCrs);
+        }
+
+        if (gridCrs is null)
+        {
+            return true;
+        }
+
+        return AreEquivalentCrs(gridCrs, envelope.Attribute("srsName")?.Value);
+    }
+
+    private static bool AreEquivalentCrs(string? left, string? right)
+    {
+        var trimmedLeft = TrimOrNull(left);
+        var trimmedRight = TrimOrNull(right);
+        if (trimmedLeft is null || trimmedRight is null)
+        {
+            return false;
+        }
+
+        if (string.Equals(trimmedLeft, trimmedRight, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (IsCrs84(trimmedLeft) && IsCrs84(trimmedRight))
+        {
+            return true;
+        }
+
+        var leftCode = TryExtractEpsgCode(trimmedLeft);
+        return leftCode is not null && leftCode == TryExtractEpsgCode(trimmedRight);
+    }
+
+    private static bool IsLonLatCrs(string? crs)
+    {
+        var trimmed = TrimOrNull(crs);
+        if (trimmed is null)
+        {
+            return false;
+        }
+
+        return IsCrs84(trimmed) || TryExtractEpsgCode(trimmed) == 4326;
+    }
+
+    private static bool IsCrs84(string crs)
+        => crs.Contains("CRS84", StringComparison.OrdinalIgnoreCase);
+
+    private static int? TryExtractEpsgCode(string crs)
+    {
+        var match = EpsgCodeSuffixRegex().Match(crs);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        return int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var code) && code > 0
+            ? code
+            : null;
+    }
 
     private static string[] ResolveWcsEnvelopeLabels(
         XElement? envelope,

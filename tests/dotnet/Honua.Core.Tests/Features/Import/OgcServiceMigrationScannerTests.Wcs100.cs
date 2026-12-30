@@ -68,6 +68,65 @@ public sealed partial class OgcServiceMigrationScannerTests
         axes.Single(a => a.Name == "Lat").Metadata["resolution"].Should().Be("0.5");
     }
 
+    [UnitTest]
+    public async Task ScanSourceAsync_Wcs100DescribeCoverageWithMultipleEnvelopes_SelectsEnvelopeMatchingGridCrs()
+    {
+        using var httpClient = new HttpClient(new DelegateHttpHandler(request =>
+            CreateOkResponse(request.RequestUri!.Query.Contains("DescribeCoverage", StringComparison.OrdinalIgnoreCase)
+                ? Wcs100TwoEnvelopeDescribeCoverage
+                : Wcs100Capabilities)));
+        var scanner = CreateStubScanner(httpClient);
+
+        var artifact = await scanner.ScanSourceAsync(new OgcServiceScanRequest
+        {
+            ServiceType = "WCS",
+            ServiceUrl = "https://example.com/geoserver/wcs",
+            Version = "1.0.0",
+            TimeoutSeconds = 10
+        });
+
+        var resource = artifact.Resources.Should().ContainSingle(r => r.Name == "coverage_0").Subject;
+        resource.SpatialReferences.Where(sr => sr.Role == "native")
+            .Should().ContainSingle().Which.Srid.Should().Be(32611);
+
+        var axes = artifact.ExternalDependencies.Where(d => d.Kind == "coverage-axis").ToArray();
+        AssertAxisBounds(axes, "x", ("200000", "300000"));
+        AssertAxisBounds(axes, "y", ("3760000", "3870000"));
+        axes.Single(a => a.Name == "x").Metadata["resolution"].Should().Be("30");
+        axes.Single(a => a.Name == "y").Metadata["resolution"].Should().Be("30");
+    }
+
+    [UnitTest]
+    public async Task ScanSourceAsync_Wcs100ProjectedCoverageWithOnlyLonLatEnvelope_LeavesBoundsAndResolutionEmpty()
+    {
+        using var httpClient = new HttpClient(new DelegateHttpHandler(request =>
+            CreateOkResponse(request.RequestUri!.Query.Contains("DescribeCoverage", StringComparison.OrdinalIgnoreCase)
+                ? Wcs100ProjectedLonLatOnlyDescribeCoverage
+                : Wcs100Capabilities)));
+        var scanner = CreateStubScanner(httpClient);
+
+        var artifact = await scanner.ScanSourceAsync(new OgcServiceScanRequest
+        {
+            ServiceType = "WCS",
+            ServiceUrl = "https://example.com/geoserver/wcs",
+            Version = "1.0.0",
+            TimeoutSeconds = 10
+        });
+
+        var resource = artifact.Resources.Should().ContainSingle(r => r.Name == "coverage_0").Subject;
+        resource.SpatialReferences.Where(sr => sr.Role == "native")
+            .Should().ContainSingle().Which.Srid.Should().Be(32611);
+
+        var axes = artifact.ExternalDependencies.Where(d => d.Kind == "coverage-axis").ToArray();
+        axes.Select(a => a.Name).Should().BeEquivalentTo(["x", "y"]);
+        foreach (var axis in axes)
+        {
+            axis.Metadata.Should().NotContainKey("lowerBound");
+            axis.Metadata.Should().NotContainKey("upperBound");
+            axis.Metadata.Should().NotContainKey("resolution");
+        }
+    }
+
     private const string Wcs100Capabilities = """
         <wcs:WCS_Capabilities xmlns:wcs="http://www.opengis.net/wcs" version="1.0.0">
           <wcs:Service><wcs:name>Honua WCS 1.0.0</wcs:name><wcs:label>Honua WCS 1.0.0</wcs:label></wcs:Service>
@@ -131,6 +190,65 @@ public sealed partial class OgcServiceMigrationScannerTests
                 </gml:RectifiedGrid>
               </wcs:spatialDomain>
             </wcs:domainSet>
+            <wcs:supportedFormats nativeFormat="GeoTIFF" />
+          </wcs:CoverageOffering>
+        </wcs:CoverageDescription>
+        """;
+
+    private const string Wcs100TwoEnvelopeDescribeCoverage = """
+        <wcs:CoverageDescription xmlns:wcs="http://www.opengis.net/wcs" xmlns:gml="http://www.opengis.net/gml" version="1.0.0">
+          <wcs:CoverageOffering>
+            <wcs:name>coverage_0</wcs:name>
+            <wcs:label>Multi-Envelope Elevation</wcs:label>
+            <wcs:domainSet>
+              <wcs:spatialDomain>
+                <gml:Envelope srsName="EPSG:4326">
+                  <gml:pos>-120.5 34.0</gml:pos>
+                  <gml:pos>-119.5 35.0</gml:pos>
+                </gml:Envelope>
+                <gml:Envelope srsName="EPSG:32611">
+                  <gml:pos>200000 3760000</gml:pos>
+                  <gml:pos>300000 3870000</gml:pos>
+                </gml:Envelope>
+                <gml:RectifiedGrid dimension="2" srsName="EPSG:32611">
+                  <gml:axisName>x</gml:axisName>
+                  <gml:axisName>y</gml:axisName>
+                  <gml:offsetVector>30 0</gml:offsetVector>
+                  <gml:offsetVector>0 -30</gml:offsetVector>
+                </gml:RectifiedGrid>
+              </wcs:spatialDomain>
+            </wcs:domainSet>
+            <wcs:supportedCRSs>
+              <wcs:nativeCRSs>EPSG:32611</wcs:nativeCRSs>
+              <wcs:requestResponseCRSs>EPSG:4326 EPSG:32611</wcs:requestResponseCRSs>
+            </wcs:supportedCRSs>
+            <wcs:supportedFormats nativeFormat="GeoTIFF" />
+          </wcs:CoverageOffering>
+        </wcs:CoverageDescription>
+        """;
+
+    private const string Wcs100ProjectedLonLatOnlyDescribeCoverage = """
+        <wcs:CoverageDescription xmlns:wcs="http://www.opengis.net/wcs" xmlns:gml="http://www.opengis.net/gml" version="1.0.0">
+          <wcs:CoverageOffering>
+            <wcs:name>coverage_0</wcs:name>
+            <wcs:label>Projected LonLat Only</wcs:label>
+            <wcs:lonLatEnvelope srsName="urn:ogc:def:crs:OGC:1.3:CRS84">
+              <gml:pos>-120.5 34.0</gml:pos>
+              <gml:pos>-119.5 35.0</gml:pos>
+            </wcs:lonLatEnvelope>
+            <wcs:domainSet>
+              <wcs:spatialDomain>
+                <gml:RectifiedGrid dimension="2" srsName="EPSG:32611">
+                  <gml:axisName>x</gml:axisName>
+                  <gml:axisName>y</gml:axisName>
+                  <gml:offsetVector>30 0</gml:offsetVector>
+                  <gml:offsetVector>0 -30</gml:offsetVector>
+                </gml:RectifiedGrid>
+              </wcs:spatialDomain>
+            </wcs:domainSet>
+            <wcs:supportedCRSs>
+              <wcs:requestResponseCRSs>EPSG:32611</wcs:requestResponseCRSs>
+            </wcs:supportedCRSs>
             <wcs:supportedFormats nativeFormat="GeoTIFF" />
           </wcs:CoverageOffering>
         </wcs:CoverageDescription>
