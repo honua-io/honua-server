@@ -53,7 +53,7 @@ public sealed class CloudTileGenerationCacheTelemetryTests
         activity!.Status.Should().Be(ActivityStatusCode.Error);
         activity.Events.Should().Contain(e =>
             e.Name == "exception" &&
-            e.Tags.Any(t => t.Key == "exception.type" && string.Equals(t.Value?.ToString(), typeof(InvalidOperationException).FullName, StringComparison.Ordinal)));
+            e.Tags.Any(t => t.Key == "exception.type" && t.Value != null && string.Equals(t.Value.ToString(), typeof(InvalidOperationException).FullName, StringComparison.Ordinal)));
 
         var warningCall = Assert.Single(GetWarningLogCalls());
         var args = warningCall.GetArguments();
@@ -94,7 +94,7 @@ public sealed class CloudTileGenerationCacheTelemetryTests
             },
             CancellationToken.None);
 
-    private IReadOnlyList<NSubstitute.Core.ICall> GetWarningLogCalls()
+    private NSubstitute.Core.ICall[] GetWarningLogCalls()
         => _logger.ReceivedCalls()
             .Where(static call => call.GetMethodInfo().Name == nameof(ILogger.Log))
             .Where(static call => call.GetArguments()[0] is LogLevel.Warning)
