@@ -176,15 +176,21 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
     private BatchComputeObservation ObserveTrackedExecution(ExecutionJobRecord job, ProcessExecution execution)
     {
         var snapshot = execution.Snapshot();
-        if (snapshot.Status.IsTerminal())
-        {
-            execution.MarkObserved();
-            RetainUnobservedOutcome(
-                job.OperationId,
-                new TerminalOutcome(snapshot.Status, snapshot.Message, DateTimeOffset.UtcNow));
-            EvictExecution(job.OperationId, execution);
-        }
+        return snapshot.Status.IsTerminal()
+            ? CompleteTerminalObservation(job, execution, snapshot)
+            : CreateObservation(job, snapshot.Status, snapshot.Message);
+    }
 
+    private BatchComputeObservation CompleteTerminalObservation(
+        ExecutionJobRecord job,
+        ProcessExecution execution,
+        (ExecutionJobStatus Status, string? Message) snapshot)
+    {
+        execution.MarkObserved();
+        RetainUnobservedOutcome(
+            job.OperationId,
+            new TerminalOutcome(snapshot.Status, snapshot.Message, DateTimeOffset.UtcNow));
+        EvictExecution(job.OperationId, execution);
         return CreateObservation(job, snapshot.Status, snapshot.Message);
     }
 
@@ -231,18 +237,13 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
 
         if (_executions.TryGetValue(job.OperationId, out var execution))
         {
-            execution.RequestCancel();
-            var snapshot = execution.Snapshot();
-            var status = snapshot.Status == ExecutionJobStatus.Running
-                ? ExecutionJobStatus.Cancelled
-                : snapshot.Status;
-            return Task.FromResult(new BatchComputeObservation
-            {
-                Status = status,
-                ProviderOperationId = job.ProviderOperationId,
-                PercentComplete = job.PercentComplete,
-                Message = "Local process cancellation requested."
-            });
+            return Task.FromResult(CancelTrackedExecution(job, execution));
+        }
+
+        if (!IsPendingMarker(job.ProviderOperationId)
+            && _unobservedOutcomes.TryGetValue(job.OperationId, out var preservedOutcome))
+        {
+            return Task.FromResult(CreateObservation(job, preservedOutcome.Status, preservedOutcome.Message));
         }
 
         // Pending (never launched) or lost — nothing to kill; treat as cancelled.
@@ -254,6 +255,30 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
                 ? "Local process was cancelled before it acquired a pool slot."
                 : "Local process was not tracked; treating cancellation as completed."
         });
+    }
+
+    private BatchComputeObservation CancelTrackedExecution(ExecutionJobRecord job, ProcessExecution execution)
+    {
+        var snapshot = execution.Snapshot();
+        if (snapshot.Status.IsTerminal())
+        {
+            return CompleteTerminalObservation(job, execution, snapshot);
+        }
+
+        execution.RequestCancel();
+        snapshot = execution.Snapshot();
+        if (snapshot.Status.IsTerminal())
+        {
+            return CompleteTerminalObservation(job, execution, snapshot);
+        }
+
+        return new BatchComputeObservation
+        {
+            Status = ExecutionJobStatus.Cancelled,
+            ProviderOperationId = job.ProviderOperationId,
+            PercentComplete = job.PercentComplete,
+            Message = "Local process cancellation requested."
+        };
     }
 
     private BatchComputeObservation TryLaunchPending(ExecutionJobRecord job)
