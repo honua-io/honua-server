@@ -49,6 +49,8 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         _hostAddressResolver = hostAddressResolver ?? MigrationPinnedDns.SystemHostAddressResolver;
     }
 
+    internal TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
     public static PinnedDnsHandlerOptions PinnedDnsOptions { get; }
         = MigrationPinnedDns.ToHandlerOptions(PinnedDnsClient);
 
@@ -74,10 +76,17 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
 
             try
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds <= 0 ? 60 : request.TimeoutSeconds));
+                var timeoutSpan = TimeSpan.FromSeconds(request.TimeoutSeconds <= 0 ? 60 : request.TimeoutSeconds);
+                using var timeoutCts = new CancellationTokenSource(timeoutSpan, TimeProvider);
+                using var scanCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+                var budget = new ScanBudget
+                {
+                    ScanToken = scanCts.Token,
+                    TimeoutToken = timeoutCts.Token,
+                    CallerToken = cancellationToken
+                };
 
-                var snapshot = await BuildSnapshotAsync(serviceUri, request, timeout.Token).ConfigureAwait(false);
+                var snapshot = await BuildSnapshotAsync(serviceUri, request, budget).ConfigureAwait(false);
                 var artifact = OgcApiFeaturesMigrationInventoryScanner.BuildInventory(snapshot);
                 return artifact with
                 {
@@ -96,7 +105,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException ||
-                                   ex is TaskCanceledException && !cancellationToken.IsCancellationRequested)
+                                   ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
             if (_logger.IsEnabled(LogLevel.Warning))
             {
@@ -110,45 +119,53 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
     private async Task<OgcApiFeaturesMigrationSourceSnapshot> BuildSnapshotAsync(
         Uri serviceUri,
         OgcApiFeaturesScanRequest request,
-        CancellationToken cancellationToken)
+        ScanBudget budget)
     {
-        using var landingDocument = await GetJsonDocumentAsync(serviceUri, cancellationToken).ConfigureAwait(false);
+        using var landingDocument = await GetJsonDocumentAsync(serviceUri, budget.ScanToken).ConfigureAwait(false);
         var landing = landingDocument.RootElement;
         var landingLinks = ReadLinks(landing).ToArray();
-        var baseUrl = MigrationSourceUrls.ToSafeSourceUrl(serviceUri);
-        var collectionsUri = FindLinkUri(landingLinks, serviceUri, static link => IsRel(link, "data") || LinkLooksLikeCollections(link))
-            ?? MigrationSourceUrls.AppendPath(serviceUri, "collections");
-        var conformanceUri = FindLinkUri(landingLinks, serviceUri, static link => IsRel(link, "conformance"))
-            ?? MigrationSourceUrls.AppendPath(serviceUri, "conformance");
-        var sourceCrs = ReadCrsDeclarations(landing, "source").ToArray();
+        var (collectionsUri, conformanceUri) = ResolveLandingEndpoints(landingLinks, serviceUri);
+        var issues = new ScanIssueAccumulator();
 
-        var conformanceClasses = await TryReadConformanceClassesAsync(conformanceUri, cancellationToken).ConfigureAwait(false);
-        var collections = await ReadCollectionsAsync(
-                collectionsUri,
-                serviceUri,
-                request,
-                cancellationToken)
-            .ConfigureAwait(false);
+        var conformanceClasses = await TryReadConformanceClassesAsync(conformanceUri, budget, issues).ConfigureAwait(false);
+        var listRequest = new CollectionListScanRequest { CollectionsUri = collectionsUri, ServiceUri = serviceUri, Request = request, Budget = budget };
+        var collections = await ReadCollectionsAsync(listRequest, issues).ConfigureAwait(false);
 
         return new OgcApiFeaturesMigrationSourceSnapshot
         {
-            BaseUrl = baseUrl,
+            BaseUrl = MigrationSourceUrls.ToSafeSourceUrl(serviceUri),
             Title = ReadString(landing, "title"),
             Description = ReadString(landing, "description"),
             Version = ReadString(landing, "version") ?? ReadString(landing, "apiVersion"),
             LandingPageLinks = landingLinks,
             ConformanceClasses = conformanceClasses,
             Collections = collections,
-            CrsDeclarations = sourceCrs,
-            VendorExtensions = ReadVendorExtensions(landing)
+            CrsDeclarations = ReadCrsDeclarations(landing, "source").ToArray(),
+            VendorExtensions = ReadVendorExtensions(landing),
+            ScanWarnings = issues.Warnings.ToArray(),
+            MissingArtifacts = issues.MissingArtifacts.ToArray()
         };
     }
 
-    private async Task<string[]> TryReadConformanceClassesAsync(Uri conformanceUri, CancellationToken cancellationToken)
+    private static (Uri CollectionsUri, Uri ConformanceUri) ResolveLandingEndpoints(
+        OgcApiFeaturesLink[] landingLinks,
+        Uri serviceUri)
+    {
+        var collectionsUri = FindLinkUri(landingLinks, serviceUri, static link => IsRel(link, "data") || LinkLooksLikeCollections(link))
+            ?? MigrationSourceUrls.AppendPath(serviceUri, "collections");
+        var conformanceUri = FindLinkUri(landingLinks, serviceUri, static link => IsRel(link, "conformance"))
+            ?? MigrationSourceUrls.AppendPath(serviceUri, "conformance");
+        return (collectionsUri, conformanceUri);
+    }
+
+    private async Task<string[]> TryReadConformanceClassesAsync(
+        Uri conformanceUri,
+        ScanBudget budget,
+        ScanIssueAccumulator issues)
     {
         try
         {
-            using var document = await GetJsonDocumentAsync(conformanceUri, cancellationToken).ConfigureAwait(false);
+            using var document = await GetJsonDocumentAsync(conformanceUri, budget.ScanToken).ConfigureAwait(false);
             if (!document.RootElement.TryGetProperty("conformsTo", out var conformsTo) ||
                 conformsTo.ValueKind != JsonValueKind.Array)
             {
@@ -164,8 +181,13 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
                 .ToArray();
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException ||
-                                   ex is TaskCanceledException && !cancellationToken.IsCancellationRequested)
+                                   ex is OperationCanceledException && !budget.ScanToken.IsCancellationRequested)
         {
+            if (ex is OperationCanceledException)
+            {
+                issues.AddTimeout("conformance", "OGC API Features conformance request timed out.");
+            }
+
             var conformanceUrl = MigrationSourceUrls.ToSafeSourceUrl(conformanceUri);
             if (_logger.IsEnabled(LogLevel.Debug))
             {
@@ -176,71 +198,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         }
     }
 
-    private async Task<OgcApiFeaturesCollectionSnapshot[]> ReadCollectionsAsync(
-        Uri collectionsUri,
-        Uri serviceUri,
-        OgcApiFeaturesScanRequest request,
-        CancellationToken cancellationToken)
-    {
-        using var document = await GetJsonDocumentAsync(collectionsUri, cancellationToken).ConfigureAwait(false);
-        if (!document.RootElement.TryGetProperty("collections", out var collectionsElement) ||
-            collectionsElement.ValueKind != JsonValueKind.Array)
-        {
-            return [];
-        }
-
-        var maxCollections = request.MaxCollections <= 0 ? 100 : request.MaxCollections;
-        var sharedCrs = ReadStringArray(document.RootElement, "crs");
-        var collections = new List<OgcApiFeaturesCollectionSnapshot>();
-
-        foreach (var collectionElement in collectionsElement.EnumerateArray().Take(maxCollections))
-        {
-            var id = ReadString(collectionElement, "id");
-            if (string.IsNullOrWhiteSpace(id))
-            {
-                continue;
-            }
-
-            collections.Add(await ReadCollectionAsync(
-                    BuildCollectionRequest(collectionElement, id, new CollectionScanScope(serviceUri, request, sharedCrs)),
-                    cancellationToken)
-                .ConfigureAwait(false));
-        }
-
-        return collections
-            .OrderBy(static collection => collection.Id, StringComparer.Ordinal)
-            .ToArray();
-    }
-
-    private readonly record struct CollectionScanScope(
-        Uri ServiceUri,
-        OgcApiFeaturesScanRequest ScanRequest,
-        IReadOnlyList<string> SharedCrs);
-
-    private static CollectionReadRequest BuildCollectionRequest(
-        JsonElement element,
-        string id,
-        CollectionScanScope scope) => new()
-        {
-            Element = element,
-            Id = id,
-            ServiceUri = scope.ServiceUri,
-            ScanRequest = scope.ScanRequest,
-            SharedCrs = scope.SharedCrs
-        };
-
-    private readonly record struct CollectionReadRequest
-    {
-        public required JsonElement Element { get; init; }
-        public required string Id { get; init; }
-        public required Uri ServiceUri { get; init; }
-        public required OgcApiFeaturesScanRequest ScanRequest { get; init; }
-        public required IReadOnlyList<string> SharedCrs { get; init; }
-    }
-
-    private async Task<OgcApiFeaturesCollectionSnapshot> ReadCollectionAsync(
-        CollectionReadRequest input,
-        CancellationToken cancellationToken)
+    private async Task<OgcApiFeaturesCollectionSnapshot> ReadCollectionAsync(CollectionReadRequest input)
     {
         var links = ReadLinks(input.Element).ToArray();
         var itemEncodings = links
@@ -249,8 +207,8 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
             .Where(static type => !string.IsNullOrWhiteSpace(type))
             .Select(static type => type!)
             .ToArray();
-        var fields = await ReadCollectionFieldsAsync(links, input.ServiceUri, cancellationToken).ConfigureAwait(false);
-        var itemsProbe = await ProbeItemsAsync(input.Id, links, input.ServiceUri, input.ScanRequest, cancellationToken).ConfigureAwait(false);
+        var fields = await ReadCollectionFieldsAsync(links, input).ConfigureAwait(false);
+        var itemsProbe = await ProbeItemsAsync(links, input).ConfigureAwait(false);
 
         return new OgcApiFeaturesCollectionSnapshot
         {
@@ -270,32 +228,27 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
 
     private async Task<MigrationInventoryField[]> ReadCollectionFieldsAsync(
         OgcApiFeaturesLink[] links,
-        Uri baseUri,
-        CancellationToken cancellationToken)
+        CollectionReadRequest input)
     {
-        var fieldDocuments = links
-            .Where(static link => IsRel(link, "queryables") ||
-                                  IsRel(link, "http://www.opengis.net/def/rel/ogc/1.0/queryables") ||
-                                  IsRel(link, "describedby") ||
-                                  IsRel(link, "schema") ||
-                                  IsRel(link, "http://www.opengis.net/def/rel/ogc/1.0/schema"))
-            .Select(link => MigrationSourceUrls.ResolveUri(link.Href, baseUri))
-            .Where(static uri => uri != null)
-            .Select(static uri => uri!)
-            .DistinctBy(static uri => uri.ToString(), StringComparer.Ordinal)
-            .ToArray();
-
+        var fieldDocuments = ResolveFieldDocumentUris(links, input.ServiceUri);
         var fields = new List<MigrationInventoryField>();
         foreach (var uri in fieldDocuments)
         {
             try
             {
-                using var document = await GetJsonDocumentAsync(uri, cancellationToken).ConfigureAwait(false);
+                using var document = await GetJsonDocumentAsync(uri, input.Budget.ScanToken).ConfigureAwait(false);
                 fields.AddRange(ReadFields(document.RootElement));
             }
             catch (Exception ex) when (ex is HttpRequestException or JsonException ||
-                                       ex is TaskCanceledException && !cancellationToken.IsCancellationRequested)
+                                       ex is OperationCanceledException && !input.Budget.ScanToken.IsCancellationRequested)
             {
+                if (ex is OperationCanceledException)
+                {
+                    input.Issues.AddTimeout(
+                        $"schema:{input.Id}",
+                        $"Timed out reading schema/queryables document for collection '{input.Id}'.");
+                }
+
                 var documentUrl = MigrationSourceUrls.ToSafeSourceUrl(uri);
                 if (_logger.IsEnabled(LogLevel.Debug))
                 {
@@ -311,20 +264,30 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
             .ToArray();
     }
 
+    private static Uri[] ResolveFieldDocumentUris(OgcApiFeaturesLink[] links, Uri serviceUri)
+        => links
+            .Where(static link => IsRel(link, "queryables") ||
+                                  IsRel(link, "http://www.opengis.net/def/rel/ogc/1.0/queryables") ||
+                                  IsRel(link, "describedby") ||
+                                  IsRel(link, "schema") ||
+                                  IsRel(link, "http://www.opengis.net/def/rel/ogc/1.0/schema"))
+            .Select(link => MigrationSourceUrls.ResolveUri(link.Href, serviceUri))
+            .Where(static uri => uri != null)
+            .Select(static uri => uri!)
+            .DistinctBy(static uri => uri.ToString(), StringComparer.Ordinal)
+            .ToArray();
+
     private async Task<ItemsProbeResult> ProbeItemsAsync(
-        string collectionId,
         OgcApiFeaturesLink[] links,
-        Uri baseUri,
-        OgcApiFeaturesScanRequest request,
-        CancellationToken cancellationToken)
+        CollectionReadRequest input)
     {
-        var itemsUri = FindLinkUri(links, baseUri, static link => IsRel(link, "items") || LinkLooksLikeItems(link))
-            ?? MigrationSourceUrls.AppendPath(baseUri, $"collections/{Uri.EscapeDataString(collectionId)}/items");
-        itemsUri = AddMissingQueryParameter(itemsUri, "limit", Math.Max(request.ItemsProbeLimit, 1).ToString(CultureInfo.InvariantCulture));
+        var itemsUri = FindLinkUri(links, input.ServiceUri, static link => IsRel(link, "items") || LinkLooksLikeItems(link))
+            ?? MigrationSourceUrls.AppendPath(input.ServiceUri, $"collections/{Uri.EscapeDataString(input.Id)}/items");
+        itemsUri = AddMissingQueryParameter(itemsUri, "limit", Math.Max(input.ScanRequest.ItemsProbeLimit, 1).ToString(CultureInfo.InvariantCulture));
 
         try
         {
-            using var document = await GetJsonDocumentAsync(itemsUri, cancellationToken).ConfigureAwait(false);
+            using var document = await GetJsonDocumentAsync(itemsUri, input.Budget.ScanToken).ConfigureAwait(false);
             var root = document.RootElement;
             var paginationLinks = ReadLinks(root)
                 .Where(static link => IsRel(link, "next") || IsRel(link, "prev") || IsRel(link, "previous"))
@@ -336,8 +299,15 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
             return new ItemsProbeResult(featureCount, geometryType, paginationLinks, encodings);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException ||
-                                   ex is TaskCanceledException && !cancellationToken.IsCancellationRequested)
+                                   ex is OperationCanceledException && !input.Budget.ScanToken.IsCancellationRequested)
         {
+            if (ex is OperationCanceledException)
+            {
+                input.Issues.AddTimeout(
+                    $"items:{input.Id}",
+                    $"Timed out probing items for collection '{input.Id}'.");
+            }
+
             var itemsUrl = MigrationSourceUrls.ToSafeSourceUrl(itemsUri);
             if (_logger.IsEnabled(LogLevel.Debug))
             {
@@ -717,7 +687,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
     private static string ToSafeScanFailureReason(Exception exception)
         => exception switch
         {
-            TaskCanceledException => "OGC API Features scan timed out.",
+            OperationCanceledException => "OGC API Features scan timed out.",
             HttpRequestException => "OGC API Features endpoint could not be reached or returned an unsupported response.",
             JsonException => "OGC API Features metadata could not be parsed as JSON.",
             _ => "OGC API Features metadata could not be scanned."
