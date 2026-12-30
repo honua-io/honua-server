@@ -271,13 +271,7 @@ internal sealed partial class GeoservicesLayerPublicationService
     {
         public IReadOnlyList<int> LayerIds { get; init; } = [];
 
-        public string? ImportSource { get; init; }
-
-        public IReadOnlyDictionary<long, long>? ReplacedSourceObjectIds { get; init; }
-
-        public IImportedAttachmentStore? ImportedAttachmentStore { get; init; }
-
-        public List<string>? Warnings { get; init; }
+        public AttachmentRemapContext? Attachments { get; init; }
     }
 
     // Every Layer whose rows were committed is purged, including those committed before a later Layer failed.
@@ -302,7 +296,7 @@ internal sealed partial class GeoservicesLayerPublicationService
             .ConfigureAwait(false);
     }
 
-    private readonly record struct AttachmentRemapContext(
+    internal sealed record AttachmentRemapContext(
         string ImportSource,
         IReadOnlyDictionary<long, long> SourceObjectIds,
         IImportedAttachmentStore Store)
@@ -314,23 +308,14 @@ internal sealed partial class GeoservicesLayerPublicationService
     // refresh of that layer does not change them.
     private async Task RemapReplacedTableAttachmentsAsync(ReplacedTable replaced, CancellationToken cancellationToken)
     {
-        if (replaced.ImportedAttachmentStore is null
-            || replaced.ReplacedSourceObjectIds is null
-            || string.IsNullOrWhiteSpace(replaced.ImportSource))
+        if (replaced.Attachments is not { } attachments)
         {
             return;
         }
 
-        var context = new AttachmentRemapContext(
-            replaced.ImportSource,
-            replaced.ReplacedSourceObjectIds,
-            replaced.ImportedAttachmentStore)
-        {
-            Warnings = replaced.Warnings
-        };
         foreach (var layerId in replaced.LayerIds)
         {
-            await RemapReplacedLayerAttachmentsAsync(layerId, context, cancellationToken)
+            await RemapReplacedLayerAttachmentsAsync(layerId, attachments, cancellationToken)
                 .ConfigureAwait(false);
         }
     }
@@ -392,6 +377,7 @@ internal sealed partial class GeoservicesLayerPublicationService
         }
     }
 
+    // Credentials are deliberately excluded; source identity survives token rotation.
     internal static string ComputeAttachmentImportSource(GeoservicesImportRequest request)
     {
         var serviceUri = new UriBuilder(request.ServiceUrl)

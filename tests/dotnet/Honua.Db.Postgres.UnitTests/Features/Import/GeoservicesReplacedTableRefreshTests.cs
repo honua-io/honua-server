@@ -32,10 +32,7 @@ public sealed class GeoservicesReplacedTableRefreshTests
         var refresh = () => publication.RefreshLayersOfReplacedTableAsync(new("Host=unused", "honua_data", "parcels")
         {
             LayerIds = [committedLayerId, failedLayerId],
-            ImportSource = "source-hash",
-            ReplacedSourceObjectIds = objectIds,
-            ImportedAttachmentStore = attachments,
-            Warnings = [],
+            Attachments = new("source-hash", objectIds, attachments) { Warnings = [] },
         });
 
         await refresh.Should().ThrowAsync<GeoservicesImportAbortedException>();

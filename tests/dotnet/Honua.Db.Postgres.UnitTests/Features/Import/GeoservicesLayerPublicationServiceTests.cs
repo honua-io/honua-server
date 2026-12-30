@@ -400,6 +400,7 @@ public sealed class GeoservicesLayerPublicationServiceTests
         warnings.Should().BeEmpty();
         store.LayerId.Should().Be(rewritten.StorageLayerId);
         store.SourceObjectIds.Should().BeEquivalentTo(sourceObjectIds);
+        store.ImportSource.Should().Be(GeoservicesLayerPublicationService.ComputeAttachmentImportSource(ReplaceRequest()));
         publishing.Verify(service => service.ListPublishedLayersAsync(
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         publishing.VerifyAll();

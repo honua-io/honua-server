@@ -426,10 +426,12 @@ internal sealed partial class GeoservicesImportService
                     new(_connectionProvider.GetConnectionString(), targetSchema, request.TableName)
                     {
                         LayerIds = replacedLayerIds,
-                        ImportSource = GeoservicesLayerPublicationService.ComputeAttachmentImportSource(request),
-                        ReplacedSourceObjectIds = objectIdMap,
-                        ImportedAttachmentStore = _attachmentStore as IImportedAttachmentStore,
-                        Warnings = warnings
+                        Attachments = _attachmentStore is IImportedAttachmentStore importedAttachments
+                            ? new(GeoservicesLayerPublicationService.ComputeAttachmentImportSource(request), objectIdMap, importedAttachments)
+                            {
+                                Warnings = warnings
+                            }
+                            : null
                     });
             }
 
