@@ -33,6 +33,7 @@ from .conftest import (
     strip_crs_brackets,
     web_mercator,
 )
+from .transport import record_ogc_api_transport
 
 pytestmark = pytest.mark.owslib_client
 
@@ -87,18 +88,10 @@ def test_conn01_landing_page(features: Features, oaf_collector: CertificationEvi
 
 
 @pytest.mark.cert("CERT-CONN-02")
-def test_conn02_transport(base_url: str, oaf_collector: CertificationEvidenceCollector) -> None:
-    assert base_url.startswith("http://") or base_url.startswith("https://")
-    scheme = base_url.split("://", 1)[0]
-    oaf_collector.record(
-        "CERT-CONN-02", "pass" if scheme == "https" else "not-applicable",
-        notes=(
-            "Transport verified as plain http on the compose client-compat network, "
-            "which terminates no TLS. TLS handshake behaviour is exercised in the "
-            "release tier, where the same lane runs against the HTTPS candidate."
-        ),
-        evidence_ref=base_url,
-    )
+def test_conn02_transport(
+    base_url: str, features: Features, oaf_collector: CertificationEvidenceCollector
+) -> None:
+    record_ogc_api_transport(base_url, features, oaf_collector)
 
 
 # ---------------------------------------------------------------------------

@@ -5,6 +5,9 @@ namespace Honua.Core.Features.Tiles.PMTiles;
 
 public static class HilbertCurve
 {
+    // Sum of 4^i for i=0..26 is (4^27 - 1) / 3 = 6004799503160661, so valid 0-indexed tile IDs stop at 6004799503160660.
+    private const ulong MaxTileId = 6004799503160660UL;
+
     public static ulong XYZToTileId(int z, int x, int y)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(z);
@@ -29,6 +32,8 @@ public static class HilbertCurve
 
     public static (int Z, int X, int Y) TileIdToXYZ(ulong tileId)
     {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(tileId, MaxTileId);
+
         if (tileId == 0)
         {
             return (0, 0, 0);

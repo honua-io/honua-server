@@ -25,6 +25,7 @@ The facts above come from the server's capability registry and capability matrix
 
 ## Documented in
 
+- [3D in Honua](../../guides/3d-in-honua.md)
 - [3D Tiles and scenes](../../reference/protocols/3d-tiles-and-scenes.md)
 
 ## Availability
