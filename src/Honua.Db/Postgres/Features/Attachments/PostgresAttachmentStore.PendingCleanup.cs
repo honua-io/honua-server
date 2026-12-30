@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Attachments.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -10,6 +11,8 @@ namespace Honua.Db.Postgres.Features.Attachments;
 
 internal sealed partial class PostgresAttachmentStore
 {
+    private const string CleanupRetryDelaySql = "interval '5 minutes'";
+
     private string CleanupRetriesTable => SchemaSearchPath.QualifyTable("attachment_cleanup_retries", _canonicalSchema);
 
     private async Task<List<(string Path, long FeatureId)>> ReadPendingCleanupAsync(
@@ -38,7 +41,7 @@ internal sealed partial class PostgresAttachmentStore
     {
         await using var command = new NpgsqlCommand($"""
             INSERT INTO {CleanupRetriesTable} (cleanup_authority, storage_path, next_attempt_at)
-            VALUES ($1, $2, clock_timestamp() + interval '5 minutes')
+            VALUES ($1, $2, clock_timestamp() + {CleanupRetryDelaySql})
             ON CONFLICT (cleanup_authority, storage_path) DO UPDATE SET next_attempt_at = EXCLUDED.next_attempt_at
             """, connection);
         command.Parameters.AddWithValue(authority);
@@ -141,13 +144,39 @@ internal sealed partial class PostgresAttachmentStore
         public required Exception Failure { get; init; }
     }
 
+    private readonly record struct PendingCleanup
+    {
+        public required string StoragePath { get; init; }
+        public required int LayerId { get; init; }
+        public required long FeatureId { get; init; }
+        public required AttachmentOrphanKind OrphanKind { get; init; }
+        public required string FailureSummary { get; init; }
+    }
+
     private readonly record struct CleanupContext(
         NpgsqlConnection Connection,
         (string Attachments, string Cleanup) Tables,
         CancellationToken Token);
 
+    // A lost connection does not stop the server from committing the write, so only failures
+    // reported after the statement was rejected prove that the object is unreferenced.
+    private static bool IsWriteDefinitelyUncommitted(Exception writeFailure)
+        => writeFailure is PostgresException { InvariantSeverity: "ERROR" }
+            or ResourceNotFoundException
+            or ValidationException;
+
     private async Task QueueFailedUploadCleanupAsync(FailedUploadCleanup cleanup)
     {
+        var failureSummary = $"{cleanup.Operation} ({cleanup.Failure.GetType().Name})";
+        var pending = new PendingCleanup
+        {
+            StoragePath = cleanup.StoragePath,
+            LayerId = cleanup.LayerId,
+            FeatureId = cleanup.FeatureId,
+            OrphanKind = AttachmentOrphanKind.ObjectWithoutMetadata,
+            FailureSummary = $"{failureSummary} and compensating delete failed"
+        };
+        var failedStep = "cleanup queueing";
         using var timeout = new CancellationTokenSource(CompensationCleanupTimeout);
         try
         {
@@ -155,57 +184,56 @@ internal sealed partial class PostgresAttachmentStore
                 .OpenNpgsqlConnectionAsync(timeout.Token).ConfigureAwait(false);
             var tables = await ResolveTablesAsync(connection, null, true, timeout.Token).ConfigureAwait(false);
             var context = new CleanupContext(connection, tables, timeout.Token);
-            await EnqueuePendingCleanupAsync(context, cleanup).ConfigureAwait(false);
-            await TryDrainSingleCleanupAsync(context, cleanup).ConfigureAwait(false);
+            await EnqueueDelayedCleanupAsync(context, pending).ConfigureAwait(false);
+            failedStep = "queued cleanup";
+            if (IsWriteDefinitelyUncommitted(cleanup.Failure))
+            {
+                await TryDrainCleanupAsync(context, pending).ConfigureAwait(false);
+            }
         }
         catch (Exception cleanupException) when (cleanupException is not OutOfMemoryException)
         {
             AttachmentLog.AttachmentCleanupFailed(_logger, cleanupException, cleanup.StoragePath);
-            await RecordOrphanAsync(
-                cleanup.StoragePath,
-                cleanup.LayerId,
-                cleanup.FeatureId,
-                AttachmentOrphanKind.ObjectWithoutMetadata,
-                $"{cleanup.Operation} ({cleanup.Failure.GetType().Name}) and cleanup queueing failed ({cleanupException.Message})")
-                .ConfigureAwait(false);
+            await RecordOrphanAsync(cleanup.StoragePath, cleanup.LayerId, cleanup.FeatureId, pending.OrphanKind,
+                $"{failureSummary} and {failedStep} failed ({cleanupException.GetType().Name})").ConfigureAwait(false);
         }
     }
 
-    private static async Task EnqueuePendingCleanupAsync(CleanupContext context, FailedUploadCleanup cleanup)
+    private async Task EnqueueDelayedCleanupAsync(CleanupContext context, PendingCleanup pending)
     {
         await using var queue = new NpgsqlCommand($"""
-            INSERT INTO {context.Tables.Cleanup} (storage_path, layer_id, feature_id)
-            VALUES ($1, $2, $3) ON CONFLICT (storage_path) DO NOTHING
+            WITH queued AS (
+                INSERT INTO {context.Tables.Cleanup} (storage_path, layer_id, feature_id)
+                VALUES ($1, $2, $3) ON CONFLICT (storage_path) DO NOTHING
+            )
+            INSERT INTO {CleanupRetriesTable} (cleanup_authority, storage_path, next_attempt_at)
+            VALUES ($4, $1, clock_timestamp() + {CleanupRetryDelaySql})
+            ON CONFLICT (cleanup_authority, storage_path) DO UPDATE SET next_attempt_at = EXCLUDED.next_attempt_at
             """, context.Connection);
-        queue.Parameters.AddWithValue(cleanup.StoragePath);
-        queue.Parameters.AddWithValue(cleanup.LayerId);
-        queue.Parameters.AddWithValue(cleanup.FeatureId);
+        queue.Parameters.AddWithValue(pending.StoragePath);
+        queue.Parameters.AddWithValue(pending.LayerId);
+        queue.Parameters.AddWithValue(pending.FeatureId);
+        queue.Parameters.AddWithValue(context.Tables.Cleanup);
         await queue.ExecuteNonQueryAsync(context.Token).ConfigureAwait(false);
     }
 
-    private async Task TryDrainSingleCleanupAsync(CleanupContext context, FailedUploadCleanup cleanup)
+    private async Task TryDrainCleanupAsync(CleanupContext context, PendingCleanup pending)
     {
         try
         {
-            var isReferenced = await IsStoragePathReferencedAsync(context, cleanup.StoragePath).ConfigureAwait(false);
-            if (!isReferenced)
+            if (!await IsStoragePathReferencedAsync(context, pending.StoragePath).ConfigureAwait(false))
             {
-                await DeleteUnreferencedBlobAsync(cleanup.StoragePath, context.Token).ConfigureAwait(false);
+                await DeleteUnreferencedBlobAsync(pending.StoragePath, context.Token).ConfigureAwait(false);
             }
 
-            await RemovePendingCleanupAsync(context, cleanup.StoragePath).ConfigureAwait(false);
+            await RemovePendingCleanupAsync(context, pending.StoragePath).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            AttachmentLog.AttachmentCleanupFailed(_logger, ex, cleanup.StoragePath);
-            await ScheduleCleanupRetryAsync(context.Connection, context.Tables.Cleanup, cleanup.StoragePath).ConfigureAwait(false);
-            await RecordOrphanAsync(
-                cleanup.StoragePath,
-                cleanup.LayerId,
-                cleanup.FeatureId,
-                AttachmentOrphanKind.ObjectWithoutMetadata,
-                $"{cleanup.Operation} ({cleanup.Failure.GetType().Name}) and compensating delete failed ({ex.Message})")
-                .ConfigureAwait(false);
+            AttachmentLog.AttachmentCleanupFailed(_logger, ex, pending.StoragePath);
+            await ScheduleCleanupRetryAsync(context.Connection, context.Tables.Cleanup, pending.StoragePath).ConfigureAwait(false);
+            await RecordOrphanAsync(pending.StoragePath, pending.LayerId, pending.FeatureId, pending.OrphanKind,
+                $"{pending.FailureSummary} ({ex.GetType().Name})").ConfigureAwait(false);
         }
     }
 
