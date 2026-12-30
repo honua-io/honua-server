@@ -93,7 +93,9 @@ internal sealed class SourceBackedRelationshipStore(
             EnforcedMaskedFields = destinationValidationMasks
         });
         return await QueryReadersAsync(originReader.Reader, destinationReader.Reader, layerId, query, cancellationToken,
-            originMasks, destinationMasks, SelectJoin(destinationReader.IsPostgres, destination.Resource, query)).ConfigureAwait(false);
+            originMasks, destinationMasks, destinationReader.IsPostgres
+                ? SelectPostgresJoin(destination.Resource, query.DestinationForeignKeyField)
+                : RelationshipJoin.CanonicalWhere).ConfigureAwait(false);
     }
 
     internal enum RelationshipJoin
@@ -103,15 +105,10 @@ internal sealed class SourceBackedRelationshipStore(
         PostgresNumeric,
     }
 
-    private static RelationshipJoin SelectJoin(bool isPostgres, MetadataV2Object destination, RelatedQuery query)
+    private static RelationshipJoin SelectPostgresJoin(MetadataV2Object destination, string? keyField)
     {
-        if (!isPostgres)
-        {
-            return RelationshipJoin.CanonicalWhere;
-        }
-
         var key = destination.SchemaFields.FirstOrDefault(field =>
-            field.Name.Equals(query.DestinationForeignKeyField, StringComparison.OrdinalIgnoreCase));
+            field.Name.Equals(keyField, StringComparison.OrdinalIgnoreCase));
         return key is not null && FeatureFigureRules.IsNumeric(key.Type)
             ? RelationshipJoin.PostgresNumeric
             : RelationshipJoin.PostgresText;
@@ -227,8 +224,8 @@ internal sealed class SourceBackedRelationshipStore(
         var literalsByKey = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var origin in origins.Items)
         {
-            if (!TryKey(origin, query.OriginForeignKeyField, out var key, out var value) ||
-                !TryNormalizeKey(ref key, joinKind))
+            if (!TryKey(origin, query.OriginForeignKeyField, out var originKey, out var value) ||
+                NormalizeKey(originKey, joinKind) is not { } key)
             {
                 continue;
             }
@@ -283,8 +280,8 @@ internal sealed class SourceBackedRelationshipStore(
         var joinFieldToRemove = removeJoinField ? query.DestinationForeignKeyField : null;
         foreach (var child in children.Items)
         {
-            if (!TryKey(child, query.DestinationForeignKeyField, out var key, out _) ||
-                !TryNormalizeKey(ref key, joinKind) ||
+            if (!TryKey(child, query.DestinationForeignKeyField, out var childKey, out _) ||
+                NormalizeKey(childKey, joinKind) is not { } key ||
                 !idsByKey.TryGetValue(key, out var ids))
             {
                 continue;
@@ -344,16 +341,16 @@ internal sealed class SourceBackedRelationshipStore(
 
     // Numeric columns keep their scale in text (5.00) but reach the attributes as 5, so both sides
     // of a numeric join use one spelling. A key that is not a number cannot match a numeric column.
-    private static bool TryNormalizeKey(ref string key, RelationshipJoin joinKind)
+    private static string? NormalizeKey(string key, RelationshipJoin joinKind)
     {
         if (joinKind != RelationshipJoin.PostgresNumeric)
         {
-            return true;
+            return key;
         }
 
         if (!double.TryParse(key, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
         {
-            return false;
+            return null;
         }
 
         if (key.Contains('E', StringComparison.OrdinalIgnoreCase) &&
@@ -364,10 +361,10 @@ internal sealed class SourceBackedRelationshipStore(
 
         if (key.Contains('.', StringComparison.Ordinal) && !key.Contains('E', StringComparison.OrdinalIgnoreCase))
         {
-            key = number == 0 ? "0" : key.TrimEnd('0').TrimEnd('.');
+            return number == 0 ? "0" : key.TrimEnd('0').TrimEnd('.');
         }
 
-        return true;
+        return key;
     }
 
     private sealed record BoundResource(MetadataV2Object Resource, MetadataV2StorageBinding Binding, FeatureStorageMapping Mapping);
