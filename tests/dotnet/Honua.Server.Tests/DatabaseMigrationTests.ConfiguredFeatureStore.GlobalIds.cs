@@ -63,10 +63,27 @@ public sealed partial class DatabaseMigrationTests
         await ScalarAsync(connection, $"""DROP INDEX IF EXISTS "{legacySchema}"."{indexName}";""");
         if (legacyTable == "public.features")
         {
-            await ScalarAsync(connection,
-                "CREATE VIEW honua.features AS SELECT 1 AS layer_id, jsonb_build_object() AS attributes;");
+            await CreateUnrelatedHonuaFeaturesAsync(connection);
         }
 
+        await UpgradeToConfiguredSchemaAsync();
+
+        var (fnSchema, fnDef) = await ReadGlobalIdSyncFunctionAsync(connection);
+        fnDef.Should().Contain("custom_registry.features");
+        fnDef.Should().NotContain("honua.features");
+        await AssertGlobalIdIndexExistsAsync(connection, indexName);
+
+        await ScalarAsync(connection, $"""DROP INDEX custom_registry."{indexName}";""");
+        if (legacyTable != "public.features")
+        {
+            await CreateUnrelatedHonuaFeaturesAsync(connection);
+        }
+        await ScalarAsync(connection, $"SET search_path TO public; SELECT \"{fnSchema}\".sync_metadata_global_id_indexes();");
+        await AssertGlobalIdIndexExistsAsync(connection, indexName);
+    }
+
+    private async Task UpgradeToConfiguredSchemaAsync()
+    {
         var configuration = ConfiguredRegistryConfiguration();
         var guard = new PostgresCoreSchemaGuard(ServerCoreSchemaMigrations.Manifest, configuration);
         var plan = await new PostgresDatabaseMigrationRunner(guard, ServerCoreSchemaMigrations.Manifest,
@@ -77,21 +94,11 @@ public sealed partial class DatabaseMigrationTests
             configuration: configuration).RunMigrationsAsync(_connectionString, typeof(Program).Assembly);
 
         upgrade.Successful.Should().BeTrue(upgrade.Error?.ToString() ?? upgrade.ErrorMessage);
-
-        var (fnSchema, fnDef) = await ReadGlobalIdSyncFunctionAsync(connection);
-        fnDef.Should().Contain("custom_registry.features");
-        fnDef.Should().NotContain("honua.features");
-        await AssertGlobalIdIndexExistsAsync(connection, "custom_registry", 1, "globalid");
-
-        await ScalarAsync(connection, $"""DROP INDEX custom_registry."{indexName}";""");
-        if (legacyTable != "public.features")
-        {
-            await ScalarAsync(connection,
-                "CREATE VIEW honua.features AS SELECT 1 AS layer_id, jsonb_build_object() AS attributes;");
-        }
-        await ScalarAsync(connection, $"SET search_path TO public; SELECT \"{fnSchema}\".sync_metadata_global_id_indexes();");
-        await AssertGlobalIdIndexExistsAsync(connection, "custom_registry", 1, "globalid");
     }
+
+    private static Task<object?> CreateUnrelatedHonuaFeaturesAsync(Npgsql.NpgsqlConnection connection)
+        => ScalarAsync(connection,
+            "CREATE VIEW honua.features AS SELECT 1 AS layer_id, jsonb_build_object() AS attributes;");
 
     private static Task<object?> SeedGlobalIdSnapshotAsync(Npgsql.NpgsqlConnection connection)
         => ScalarAsync(connection, $"""
@@ -123,14 +130,9 @@ public sealed partial class DatabaseMigrationTests
         => (string)(await ScalarAsync(connection,
             $"SELECT 'idx_features_gid_' || md5('{layerId}:{fieldName}');"))!;
 
-    private static async Task AssertGlobalIdIndexExistsAsync(
-        Npgsql.NpgsqlConnection connection, string schema, int layerId, string fieldName)
-    {
-        var indexName = await GlobalIdIndexNameAsync(connection, layerId, fieldName);
-        var count = (long)(await ScalarAsync(connection, $"""
+    private static async Task AssertGlobalIdIndexExistsAsync(Npgsql.NpgsqlConnection connection, string indexName)
+        => (await ScalarAsync(connection, $"""
             SELECT count(*) FROM pg_indexes
-            WHERE schemaname = '{schema}' AND tablename = 'features' AND indexname = '{indexName}';
-            """) ?? 0L);
-        count.Should().Be(1L, $"expected unique global-ID index {indexName} on {schema}.features");
-    }
+            WHERE schemaname = 'custom_registry' AND tablename = 'features' AND indexname = '{indexName}';
+            """)).Should().Be(1L, $"expected unique global-ID index {indexName} on custom_registry.features");
 }
