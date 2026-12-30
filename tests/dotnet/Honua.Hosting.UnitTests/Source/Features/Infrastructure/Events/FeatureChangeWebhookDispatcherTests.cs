@@ -197,6 +197,33 @@ public sealed partial class FeatureChangeWebhookDispatcherTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task ExecuteAsync_WhenOneLeaseRenewalFails_RecoversAndDeliversLaterEvents()
+    {
+        var leases = new InMemoryLeaseStore();
+        var events = new ListFeatureChangeEventStore(CreateEvent(1));
+        var stores = new DispatcherStores(events, leases);
+        stores.Cursors.Seed(CursorName, 0);
+        using var handler = new CountingHandler();
+        using var httpClient = new HttpClient(handler, disposeHandler: false);
+        using var dispatcher = CreateDispatcher(stores, CreateHttpClientFactory(httpClient));
+
+        using var cts = new CancellationTokenSource();
+        var executeTask = InvokeExecuteAsync(dispatcher, cts.Token);
+
+        await WaitForConditionAsync(() => stores.Cursors.Read(CursorName) == 1L, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(20));
+        leases.FailNextRenewal();
+        events.Append(CreateEvent(2));
+
+        await WaitForConditionAsync(() => stores.Cursors.Read(CursorName) == 2L, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(20));
+
+        Assert.Equal(2L, stores.Cursors.Read(CursorName));
+        Assert.Equal(2, handler.SendCount);
+
+        await CancelAndAwaitDispatcherShutdownAsync(cts, executeTask);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task ExecuteAsync_WhenReceiverRejectsAnEvent_SkipsAndLogsItAndDeliversLaterEvents()
     {
         var logger = Substitute.For<ILogger<FeatureChangeWebhookDispatcher>>();
@@ -466,12 +493,18 @@ public sealed partial class FeatureChangeWebhookDispatcherTests
 
     private sealed class ListFeatureChangeEventStore(params FeatureChangeEvent[] events) : IFeatureChangeEventStore
     {
+        private readonly ConcurrentQueue<FeatureChangeEvent> _events = new(events);
         private readonly ConcurrentQueue<long> _queriedCursors = new();
 
         public IReadOnlyCollection<long> QueriedCursors => _queriedCursors.ToArray();
 
+        public void Append(FeatureChangeEvent featureEvent) => _events.Enqueue(featureEvent);
+
         public Task<long> GetCurrentCursorAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult(events.Length == 0 ? 0L : events.Max(featureEvent => featureEvent.Cursor));
+        {
+            var snapshot = _events.ToArray();
+            return Task.FromResult(snapshot.Length == 0 ? 0L : snapshot.Max(static featureEvent => featureEvent.Cursor));
+        }
 
         public Task<IReadOnlyList<FeatureChangeEvent>> QueryAsync(
             FeatureChangeEventQuery query,
@@ -480,8 +513,8 @@ public sealed partial class FeatureChangeWebhookDispatcherTests
             var after = query.Cursor ?? 0;
             _queriedCursors.Enqueue(after);
             return Task.FromResult<IReadOnlyList<FeatureChangeEvent>>(
-                events.Where(featureEvent => featureEvent.Cursor > after)
-                    .OrderBy(featureEvent => featureEvent.Cursor)
+                _events.Where(featureEvent => featureEvent.Cursor > after)
+                    .OrderBy(static featureEvent => featureEvent.Cursor)
                     .Take(query.Limit)
                     .ToArray());
         }
@@ -508,10 +541,13 @@ public sealed partial class FeatureChangeWebhookDispatcherTests
     {
         private readonly ConcurrentDictionary<string, string> _owners = new(StringComparer.Ordinal);
         private int _acquireAttempts;
+        private int _failNextRenewal;
 
         public int AcquireAttempts => Volatile.Read(ref _acquireAttempts);
 
         public void HoldForOtherOwner(string leaseKey) => _owners[leaseKey] = "other-owner";
+
+        public void FailNextRenewal() => Interlocked.Exchange(ref _failNextRenewal, 1);
 
         public Task<bool> TryAcquireAsync(LeaseClaim claim, TimeSpan duration, CancellationToken cancellationToken = default)
         {
@@ -520,7 +556,14 @@ public sealed partial class FeatureChangeWebhookDispatcherTests
         }
 
         public Task<bool> RenewAsync(LeaseClaim claim, TimeSpan duration, CancellationToken cancellationToken = default)
-            => Task.FromResult(_owners.TryGetValue(claim.LeaseKey, out var owner) && owner == claim.OwnerId);
+        {
+            if (Interlocked.Exchange(ref _failNextRenewal, 0) == 1)
+            {
+                throw new IOException("Transient lease renewal failure.");
+            }
+
+            return Task.FromResult(_owners.TryGetValue(claim.LeaseKey, out var owner) && owner == claim.OwnerId);
+        }
 
         public Task ReleaseAsync(LeaseClaim claim, CancellationToken cancellationToken = default)
         {

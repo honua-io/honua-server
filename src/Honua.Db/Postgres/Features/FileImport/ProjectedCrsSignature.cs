@@ -168,8 +168,10 @@ internal sealed record CrsDatum(string? EpsgCode, (double SemiMajorAxis, double 
         var code = authority?.Text(0)?.Equals("EPSG", StringComparison.OrdinalIgnoreCase) == true
             ? authority.Text(1)
             : _esriDatumCodes.GetValueOrDefault(datum.Text(0) ?? string.Empty);
-        var primeMeridian = geographic!.Child("PRIMEM")?.Number(1) ?? 0;
-        return new CrsDatum(code, (semiMajor.Value, inverseFlattening.Value), primeMeridian);
+        var primeMeridian = geographic!.Child("PRIMEM") is { } declared ? declared.Number(1) : 0;
+        return primeMeridian is { } longitude
+            ? new CrsDatum(code, (semiMajor.Value, inverseFlattening.Value), longitude)
+            : null;
     }
 
     // Both datum codes must be known and agree. Datums that share an ellipsoid differ by metres to hundreds of
