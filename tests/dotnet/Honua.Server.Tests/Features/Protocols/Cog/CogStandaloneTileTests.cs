@@ -247,16 +247,19 @@ public sealed class CogStandaloneTileTests
     private static CogTileEndpointService CreateEndpointService(
         ICogStore store,
         CogTileResolver resolver,
-        (IMetadataV2GraphProvider Graph, ILayerAccessAuthorizer Authorizer) access) => new(new CogTileEndpointDependencies
+        (IMetadataV2GraphProvider Graph, ILayerAccessAuthorizer Authorizer) access)
     {
-        Store = store,
-        Resolver = resolver,
-        GraphProvider = access.Graph,
-        LayerAccessAuthorizer = access.Authorizer,
-        ProblemWriter = new CogUnsupportedProblemWriter(
-            new NativeGeoprocessingWorkers(new RuntimeProfileAvailability(Substitute.For<IExecutionJobDefinitionRegistry>()))),
-        TileMatrixSets = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions())),
-    });
+        return new CogTileEndpointService(new CogTileEndpointDependencies
+        {
+            Store = store,
+            Resolver = resolver,
+            GraphProvider = access.Graph,
+            LayerAccessAuthorizer = access.Authorizer,
+            ProblemWriter = new CogUnsupportedProblemWriter(
+                new NativeGeoprocessingWorkers(new RuntimeProfileAvailability(Substitute.For<IExecutionJobDefinitionRegistry>()))),
+            TileMatrixSets = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions())),
+        });
+    }
 
     private static (IMetadataV2GraphProvider Graph, ILayerAccessAuthorizer Authorizer) CreatePublicAuthorizedGraph()
     {
