@@ -26,6 +26,10 @@ Honua exposes layers and features as an OData v4 service at `/odata`, so BI tool
 
 A batch part may name its resource relative to the service root, by absolute path, or by an absolute address on this service.
 
+Each request in an atomicity group needs its own id. A group that repeats an id is refused with 400 before any of its writes run. In a multipart batch, the id is the part's `Content-ID`.
+
+A batch part that returns a binary format, such as `$format=parquet`, carries its `Content-Type` header. A multipart batch returns the raw bytes. A JSON batch returns `body` as a base64url string (RFC 4648 section 5, without padding).
+
 An ETag in the body of an OData 4.01 request (`@odata.etag`) is a condition like `If-Match`. A PUT that leaves out a required field is refused with 400. Other annotations in a request body are ignored.
 
 Connection-bound publications use their configured provider for reads, including $search, $apply, and entity-by-key lookups. OData writes to connection-bound or secondary providers return HTTP 501 ProviderWriteNotSupported, including batch changesets, until binding-aware writes are supported. Managed layers retain CRUD support.

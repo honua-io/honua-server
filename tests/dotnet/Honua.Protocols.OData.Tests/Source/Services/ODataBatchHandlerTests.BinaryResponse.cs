@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Text;
 using System.Collections.Immutable;
 using System.Text;
 using FluentAssertions;
@@ -68,12 +69,12 @@ public sealed partial class ODataBatchHandlerTests
         item.Headers.Should().NotBeNull();
         item.Headers!["Content-Type"].Should().Be(ODataUtilityService.ParquetContentType);
 
-        var decodedBytes = Convert.FromBase64String(item.Body.Should().BeOfType<string>().Subject);
+        var decodedBytes = Base64Url.DecodeFromChars(item.Body.Should().BeOfType<string>().Subject);
         decodedBytes.Length.Should().BeGreaterThan(8);
         Encoding.ASCII.GetString(decodedBytes[..4]).Should().Be("PAR1");
         Encoding.ASCII.GetString(decodedBytes[^4..]).Should().Be("PAR1");
 
-        var multipartBytes = new ODataMultipartBatchResponseWriter("4.01").WriteBytes(response, "batch_boundary");
+        var multipartBytes = new ODataMultipartBatchResponseWriter("4.01").Write(response, "batch_boundary");
         var multipartAscii = Encoding.Latin1.GetString(multipartBytes);
         multipartAscii.Should().Contain($"Content-Type: {ODataUtilityService.ParquetContentType}\r\n");
         multipartAscii.Should().NotContain("Content-Type: application/json\r\n");

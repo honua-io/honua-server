@@ -19,10 +19,7 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private int _changeSetCount;
 
-    public string Write(ODataBatchResponse response, string boundary)
-        => Utf8NoBom.GetString(WriteBytes(response, boundary));
-
-    public byte[] WriteBytes(ODataBatchResponse response, string boundary)
+    public byte[] Write(ODataBatchResponse response, string boundary)
     {
         using var stream = new MemoryStream();
         var items = response.Responses;

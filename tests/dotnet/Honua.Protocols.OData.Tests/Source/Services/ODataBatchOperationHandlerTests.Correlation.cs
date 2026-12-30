@@ -4,50 +4,16 @@
 using System.Reflection;
 using System.Text;
 using FluentAssertions;
-using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Infrastructure.Events;
 using Honua.Protocols.OData;
 using Honua.Protocols.OData.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.OData.Services;
 
 public sealed partial class ODataBatchOperationHandlerTests
 {
-    [UnitTest]
-    [Operation(Operations.ODataBatch)]
-    public async Task BatchSideEffects_WhenMutationSharesIdWithEarlierGet_InvalidatesStorageLayerAndPublishesEvent()
-    {
-        var (sut, context, outputCacheStore, _, publisher) = CreateSut();
-        var request = new ODataBatchRequest
-        {
-            Requests =
-            [
-                new ODataBatchRequestItem { Id = "2", Method = "GET", Url = "Layers(1)/Features" },
-                new ODataBatchRequestItem { Id = "2", Method = "DELETE", Url = "Features(LayerId=1,ObjectId=10)" }
-            ]
-        };
-        var response = new ODataBatchResponse
-        {
-            Responses =
-            [
-                new ODataBatchResponseItem { Id = "2", Status = 200 },
-                new ODataBatchResponseItem { Id = "2", Status = 204, StorageLayerId = 7 }
-            ]
-        };
-
-        await InvokeInvalidateCacheAsync(sut, context, request, response);
-        await InvokePublishFeatureEventsAsync(sut, context, request, response);
-
-        await outputCacheStore.Received().EvictByTagAsync("layer:7", Arg.Any<CancellationToken>());
-        await publisher.Received(1).PublishAsync(
-            Arg.Is<FeatureChangeEventRequest>(e => e.LayerId == 1 && e.ObjectId == 10L && e.Operation == "delete"),
-            Arg.Any<CancellationToken>());
-    }
-
     [UnitTest]
     [Operation(Operations.ODataBatch)]
     public async Task ParseMultipartBatchRequestAsync_FallbackIdAvoidsExplicitContentIdCollision()

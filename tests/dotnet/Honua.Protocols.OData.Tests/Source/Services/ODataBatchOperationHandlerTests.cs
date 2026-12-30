@@ -306,7 +306,7 @@ public sealed partial class ODataBatchOperationHandlerTests
             "InvalidateCacheForBatchAsync",
             BindingFlags.Instance | BindingFlags.NonPublic);
 
-        var task = (Task)method!.Invoke(sut, [context, batchRequest, response, CancellationToken.None])!;
+        var task = (Task)method!.Invoke(sut, [context, PairWithRequests(batchRequest, response), CancellationToken.None])!;
         await task;
     }
 
@@ -320,9 +320,17 @@ public sealed partial class ODataBatchOperationHandlerTests
             "PublishBatchFeatureEventsAsync",
             BindingFlags.Instance | BindingFlags.NonPublic);
 
-        var task = (Task)method!.Invoke(sut, [context, batchRequest, response, CancellationToken.None])!;
+        var task = (Task)method!.Invoke(sut, [context, PairWithRequests(batchRequest, response), CancellationToken.None])!;
         await task;
     }
+
+    private static ODataBatchResponse PairWithRequests(ODataBatchRequest batchRequest, ODataBatchResponse response)
+        => new()
+        {
+            Responses = [.. response.Responses.Zip(
+                batchRequest.Requests,
+                static (item, request) => item with { ResolvedRequest = request })]
+        };
 
     private static (
         ODataBatchOperationHandler Sut,

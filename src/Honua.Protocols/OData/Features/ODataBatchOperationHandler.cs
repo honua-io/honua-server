@@ -92,16 +92,14 @@ internal sealed partial class ODataBatchOperationHandler(
 
             // Process the batch
             var handler = new ODataBatchHandler(_batchDependencies, _batchDependencies.ETagService, _logger);
-            var execution = await handler.ProcessBatchWithResolvedRequestsAsync(context, batchRequest, baseUrl, effectiveToken);
-            var response = execution.Response;
-            var resolvedBatchRequest = new ODataBatchRequest { Requests = execution.ResolvedRequests };
+            var response = await handler.ProcessBatchAsync(context, batchRequest, baseUrl, effectiveToken);
 
             // Handle cache invalidation and event publishing for successful mutation responses.
             // These are best-effort post-commit side effects; failures (e.g. a cache or event-store outage) must
             // not turn a fully-committed batch into a 500 response for the client.
             try
             {
-                await InvalidateCacheForBatchAsync(context, resolvedBatchRequest, response, CancellationToken.None);
+                await InvalidateCacheForBatchAsync(context, response, CancellationToken.None);
             }
             // Intentional broad catch: best-effort post-commit cache invalidation; a
             // failure here must not turn an already-committed batch into a 500 for the client.
@@ -112,7 +110,7 @@ internal sealed partial class ODataBatchOperationHandler(
 
             try
             {
-                await PublishBatchFeatureEventsAsync(context, resolvedBatchRequest, response, effectiveToken);
+                await PublishBatchFeatureEventsAsync(context, response, effectiveToken);
             }
             // Intentional broad catch: best-effort post-commit event publish; a broker
             // failure here must not turn an already-committed batch into a 500 for the client.
@@ -128,7 +126,7 @@ internal sealed partial class ODataBatchOperationHandler(
             {
                 var boundary = $"batchresponse_{Guid.NewGuid():N}";
                 var payload = new ODataMultipartBatchResponseWriter(ODataProtocolHeaders.GetResponseVersion(context))
-                    .WriteBytes(response, boundary);
+                    .Write(response, boundary);
                 return Results.Bytes(payload, $"multipart/mixed;boundary={boundary}");
             }
 
@@ -553,21 +551,17 @@ internal sealed partial class ODataBatchOperationHandler(
 
     private async Task PublishBatchFeatureEventsAsync(
         HttpContext context,
-        ODataBatchRequest batchRequest,
         ODataBatchResponse response,
         CancellationToken cancellationToken)
     {
-        var requestsById = ODataBatchHandler.BuildRequestQueueById(batchRequest.Requests);
-
         foreach (var responseItem in response.Responses)
         {
-            var request = responseItem.ResolvedRequest ?? ODataBatchHandler.DequeueRequest(requestsById, responseItem.Id);
             if (responseItem.Status < 200 || responseItem.Status >= 300)
             {
                 continue;
             }
 
-            if (request is null || !IsMutationMethod(request.Method))
+            if (responseItem.ResolvedRequest is not { } request || !IsMutationMethod(request.Method))
             {
                 continue;
             }
@@ -599,25 +593,21 @@ internal sealed partial class ODataBatchOperationHandler(
 
     private async Task InvalidateCacheForBatchAsync(
         HttpContext context,
-        ODataBatchRequest batchRequest,
         ODataBatchResponse response,
         CancellationToken cancellationToken)
     {
-        var requestsById = ODataBatchHandler.BuildRequestQueueById(batchRequest.Requests);
-
         var mutatedStorageLayers = new HashSet<int>();
         var fallbackMutatedLayers = new HashSet<int>();
         var hasSuccessfulMutationWithoutLayerId = false;
 
         foreach (var responseItem in response.Responses)
         {
-            var request = responseItem.ResolvedRequest ?? ODataBatchHandler.DequeueRequest(requestsById, responseItem.Id);
             if (responseItem.Status < 200 || responseItem.Status >= 300)
             {
                 continue;
             }
 
-            if (request is null || !IsMutationMethod(request.Method))
+            if (responseItem.ResolvedRequest is not { } request || !IsMutationMethod(request.Method))
             {
                 continue;
             }

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Text;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Authorization.Domain;
@@ -401,7 +402,7 @@ internal sealed partial class ODataBatchHandler
             return (string.IsNullOrWhiteSpace(textPayload) ? null : textPayload, rawBytes, effectiveContentType);
         }
 
-        return (Convert.ToBase64String(rawBytes), rawBytes, effectiveContentType);
+        return (Base64Url.EncodeToString(rawBytes), rawBytes, effectiveContentType);
     }
 
     private static bool IsJsonResponseContentType(string? contentType)
@@ -424,9 +425,7 @@ internal sealed partial class ODataBatchHandler
         }
 
         var mediaType = contentType.Split(';', 2)[0].Trim();
-        return mediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase) ||
-               mediaType.Equals("application/xml", StringComparison.OrdinalIgnoreCase) ||
-               mediaType.EndsWith("+xml", StringComparison.OrdinalIgnoreCase);
+        return mediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase);
     }
 
     private static JsonElement ReadJsonPayload(string payload)

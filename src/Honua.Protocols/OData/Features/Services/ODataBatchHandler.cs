@@ -62,10 +62,6 @@ internal sealed partial class ODataBatchHandler
         public MetadataV2Object? CallerSchema { get; init; }
     }
 
-    internal readonly record struct BatchExecutionResult(
-        ODataBatchResponse Response,
-        ImmutableArray<ODataBatchRequestItem> ResolvedRequests);
-
     private sealed record BatchRun(HttpContext Context, string BaseUrl)
     {
         public bool StopOnError { get; init; }
@@ -75,8 +71,6 @@ internal sealed partial class ODataBatchHandler
         public Dictionary<string, ODataBatchResponseItem> ResponsesById { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, bool> GroupSucceeded { get; } = new(StringComparer.Ordinal);
-
-        public List<ODataBatchRequestItem> ResolvedRequests { get; } = [];
 
         public void Record(ODataBatchResponseItem response)
         {
@@ -93,15 +87,6 @@ internal sealed partial class ODataBatchHandler
     // Both batch formats run requests in request order: a multipart batch requires it, and a JSON
     // batch only lets dependsOn name preceding requests and keeps each atomicity group adjacent.
     public async Task<ODataBatchResponse> ProcessBatchAsync(
-        HttpContext context,
-        ODataBatchRequest batchRequest,
-        string baseUrl,
-        CancellationToken cancellationToken)
-    {
-        return (await ProcessBatchWithResolvedRequestsAsync(context, batchRequest, baseUrl, cancellationToken)).Response;
-    }
-
-    internal async Task<BatchExecutionResult> ProcessBatchWithResolvedRequestsAsync(
         HttpContext context,
         ODataBatchRequest batchRequest,
         string baseUrl,
@@ -124,19 +109,13 @@ internal sealed partial class ODataBatchHandler
             }
         }
 
-        return new BatchExecutionResult(
-            new ODataBatchResponse
-            {
-                Responses = run.Responses.ToArray()
-            },
-            run.ResolvedRequests.ToImmutableArray());
+        return new ODataBatchResponse { Responses = run.Responses.ToArray() };
     }
 
     private async Task<bool> ProcessAtomicSegmentAndRecordAsync(
         BatchRun run, BatchSegment segment, CancellationToken cancellationToken)
     {
-        run.ResolvedRequests.AddRange(segment.Requests);
-        var segmentRequestsById = BuildRequestQueueById(segment.Requests);
+        var requestsById = segment.Requests.ToLookup(static request => request.Id, StringComparer.Ordinal);
         var groupResponses = await ProcessAtomicSegmentAsync(run, segment, cancellationToken);
         var allSucceeded = true;
         foreach (var response in groupResponses)
@@ -149,47 +128,12 @@ internal sealed partial class ODataBatchHandler
             run.Record(response with
             {
                 AtomicityGroup = segment.AtomicityGroup,
-                ResolvedRequest = DequeueRequest(segmentRequestsById, response.Id)
+                ResolvedRequest = requestsById[response.Id].FirstOrDefault()
             });
         }
 
         run.GroupSucceeded[segment.AtomicityGroup!] = allSucceeded;
         return !allSucceeded;
-    }
-
-    internal static Dictionary<string, Queue<ODataBatchRequestItem>> BuildRequestQueueById(
-        ImmutableArray<ODataBatchRequestItem> requests)
-    {
-        var queues = new Dictionary<string, Queue<ODataBatchRequestItem>>(StringComparer.Ordinal);
-        foreach (var request in requests)
-        {
-            if (request.Id is null)
-            {
-                continue;
-            }
-
-            if (!queues.TryGetValue(request.Id, out var queue))
-            {
-                queue = new Queue<ODataBatchRequestItem>();
-                queues[request.Id] = queue;
-            }
-
-            queue.Enqueue(request);
-        }
-
-        return queues;
-    }
-
-    internal static ODataBatchRequestItem? DequeueRequest(
-        Dictionary<string, Queue<ODataBatchRequestItem>> queues,
-        string? requestId)
-    {
-        if (requestId is null || !queues.TryGetValue(requestId, out var queue) || queue.Count == 0)
-        {
-            return null;
-        }
-
-        return queue.Dequeue();
     }
 
     // A group split by other requests is refused whole, before any of its parts run.
@@ -225,6 +169,12 @@ internal sealed partial class ODataBatchHandler
         {
             return [.. segment.Requests.Select(request => CreateErrorResponse(
                 request.Id, 400, "InvalidRequest", $"Requests in atomicity group '{segment.AtomicityGroup}' must be adjacent."))];
+        }
+
+        if (FindDuplicateRequestId(segment.Requests) is { } duplicateId)
+        {
+            return [.. segment.Requests.Select(request => CreateErrorResponse(
+                request.Id, 400, "InvalidRequest", $"Duplicate request id '{duplicateId}'."))];
         }
 
         return HasDependencies(segment.Requests)
@@ -274,11 +224,9 @@ internal sealed partial class ODataBatchHandler
         var (resolvedRequest, errorResponse) = ValidateOrderedRequest(run, request);
         if (errorResponse is not null)
         {
-            run.ResolvedRequests.Add(request);
             return errorResponse with { ResolvedRequest = request };
         }
 
-        run.ResolvedRequests.Add(resolvedRequest);
         var response = await ProcessSingleRequestAsync(run.Context, resolvedRequest, run.BaseUrl, cancellationToken);
         return response with { ResolvedRequest = resolvedRequest };
     }

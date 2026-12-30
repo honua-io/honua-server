@@ -12,6 +12,10 @@ internal sealed partial class ODataBatchHandler
     private static bool HasDependencies(ImmutableArray<ODataBatchRequestItem> requests)
         => requests.Any(r => r.DependsOn is { Length: > 0 });
 
+    private static string? FindDuplicateRequestId(ImmutableArray<ODataBatchRequestItem> requests)
+        => requests.GroupBy(static request => request.Id, StringComparer.Ordinal)
+            .FirstOrDefault(static group => group.Count() > 1)?.Key;
+
     private static List<ODataBatchResponseItem> CreateAtomicDependencyErrors(
         ImmutableArray<ODataBatchRequestItem> requests)
     {
