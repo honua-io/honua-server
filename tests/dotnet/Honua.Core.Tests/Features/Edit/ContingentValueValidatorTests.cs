@@ -192,4 +192,55 @@ public sealed class ContingentValueValidatorTests
         ContingentValueValidator.Validate(resource, Attributes(("amount", "12345678901234567890.12"))).IsValid.Should().BeTrue();
         ContingentValueValidator.Validate(resource, Attributes(("amount", "12345678901234567890.13"))).IsValid.Should().BeFalse();
     }
+
+    [UnitTest]
+    public void Validate_CaseSensitiveDeserializedValuesDictionary_MatchesFieldNamesCaseInsensitively()
+    {
+        const string json = """
+        {
+          "name": "statusGroup",
+          "restrictive": true,
+          "fields": ["Status"],
+          "contingentValues": [
+            {
+              "id": 1,
+              "values": {
+                "status": { "type": "code", "code": "active" }
+              }
+            }
+          ]
+        }
+        """;
+
+        var deserializedGroup = JsonSerializer.Deserialize(json, MetadataV2JsonContext.Default.MetadataV2ContingentValueGroup)!;
+        var resource = ResourceWithGroup(deserializedGroup);
+
+        ContingentValueValidator.Validate(resource, Attributes(("Status", "active"))).IsValid.Should().BeTrue();
+        ContingentValueValidator.Validate(resource, Attributes(("Status", "invalid"))).IsValid.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void Validate_NullFieldConstraintEntry_FailsClosedInsteadOfWildcarding()
+    {
+        const string json = """
+        {
+          "name": "statusGroup",
+          "restrictive": true,
+          "fields": ["Status"],
+          "contingentValues": [
+            {
+              "id": 1,
+              "values": {
+                "status": null
+              }
+            }
+          ]
+        }
+        """;
+
+        var deserializedGroup = JsonSerializer.Deserialize(json, MetadataV2JsonContext.Default.MetadataV2ContingentValueGroup)!;
+        var resource = ResourceWithGroup(deserializedGroup);
+
+        ContingentValueValidator.Validate(resource, Attributes(("Status", "anything"))).IsValid.Should().BeFalse();
+    }
 }

@@ -8,6 +8,7 @@ public sealed class LimitsOptionsValidator : OptionsValidator<LimitsOptions>
         ValidateDataAnnotations(options.GeoParquet, failures, "GeoParquet");
         ValidateGeoParquetLimits(options.GeoParquet, failures);
         ValidateDataAnnotations(options.Geometry, failures, "Geometry");
+        ValidateDataAnnotations(options.Validation, failures, "Validation");
         ValidateDataAnnotations(options.Edits, failures, "Edits");
         ValidateDataAnnotations(options.Attachments, failures, "Attachments");
         ValidateDataAnnotations(options.Tiles, failures, "Tiles");

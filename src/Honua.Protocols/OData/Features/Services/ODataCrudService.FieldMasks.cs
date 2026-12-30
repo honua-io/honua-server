@@ -61,7 +61,7 @@ internal sealed partial class ODataCrudService
         var layerId = request.LayerId;
         var createdId = readback.CreatedId;
         var reloaded = await CommittedEditReadback.ReadOrFallbackAsync(
-            () => request.Reader.GetAsync(request.StorageLayerId, createdId, cancellationToken), null).ConfigureAwait(false);
+            () => request.Reader.GetAsync(request.StorageLayerId, createdId, cancellationToken), null, _logger).ConfigureAwait(false);
 
         var locationHeader = $"{request.BaseUrl}/odata/Features(LayerId={layerId},ObjectId={createdId})";
         if (reloaded is not { } createdFeature)

@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Protocols.OData.Services;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Xunit;
 using static Honua.Protocols.OData.Tests.Services.ODataCrudServiceFixture;
@@ -57,6 +58,33 @@ public sealed class ODataCrudServiceWriteAcknowledgementTests
     [UnitTest]
     public Task UpdateFeatureAsync_WhenTheCommittedRowReadBackThrows_AcknowledgesTheUpdate()
         => AssertUpdateAcknowledgedWhenReadBackFailsAsync(static () => throw new OperationCanceledException());
+
+    [UnitTest]
+    public async Task UpdateFeatureAsync_WhenCommittedRowReadBackFails_LogsWarningAndAcknowledgesUpdate()
+    {
+        var writer = SucceedingUpdateWriter();
+        var stored = Feature.Create(ObjectId, null, ImmutableDictionary<string, object?>.Empty.Add("name", "north"));
+        var failure = new InvalidOperationException("post-commit readback query failed");
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(Arg.Any<int>(), ObjectId, Arg.Any<CancellationToken>())
+            .Returns(_ => writer.AppliedBatch is null ? Task.FromResult<Feature?>(stored) : Task.FromException<Feature?>(failure));
+        var logger = Substitute.For<ILogger<ODataCrudLog>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var service = CreateCommittedServiceWithLogger(reader, writer, logger);
+
+        var result = await service.UpdateFeatureAsync(
+            new ODataUpdateRequest(LayerId, ObjectId, Payload(new Dictionary<string, object?> { ["name"] = "south" }),
+                "https://example.test", null, null, LayerId, false, CreateNamedResource(), reader), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.StatusCode.Should().Be(200);
+        logger.Received(1).Log(
+            LogLevel.Warning,
+            Arg.Is<EventId>(id => id.Id == 7634),
+            Arg.Any<object>(),
+            failure,
+            Arg.Any<Func<object, Exception?, string>>());
+    }
 
     [UnitTest]
     public async Task DeleteFeatureAsync_WhenRowSecurityRejectsTheRow_ReturnsForbidden()
