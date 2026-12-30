@@ -175,9 +175,10 @@ internal sealed partial class ODataBatchHandler
             return (null, CreateErrorResponse(item.Request.Id, 400, "InvalidRequest", "Invalid request data."));
         }
 
+        var candidate = edit.IsPatch ? MergePatchedCreateFeature(edit.Current, updated) : updated;
         var createValidation = await BuildValidatedEditBatchAsync(
             item.Layer.Resource,
-            CreateEditRequestFromFeature(ODataOperation.Create, updated),
+            CreateEditRequestFromFeature(ODataOperation.Create, candidate),
             rollbackOnFailure: true,
             cancellationToken).ConfigureAwait(false);
         if (createValidation.ErrorMessage != null ||
@@ -189,6 +190,17 @@ internal sealed partial class ODataBatchHandler
         }
 
         return (createValidation.Batch.Value.Creates[0], null);
+    }
+
+    private static Feature MergePatchedCreateFeature(Feature current, Feature patch)
+    {
+        var merged = new Dictionary<string, object?>(current.Attributes, StringComparer.OrdinalIgnoreCase);
+        foreach (var kvp in patch.Attributes)
+        {
+            merged[kvp.Key] = kvp.Value;
+        }
+
+        return Feature.Create(patch.Id, patch.Geometry, merged.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase));
     }
 
     private async Task<(bool Handled, ODataBatchResponseItem? Error)> TryHandleAtomicRequestPrefixAsync(

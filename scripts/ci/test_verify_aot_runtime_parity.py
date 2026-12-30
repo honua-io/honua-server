@@ -9,8 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -18,12 +17,8 @@ CI_DIR = str(Path(__file__).resolve().parent)
 if CI_DIR not in sys.path:
     sys.path.insert(0, CI_DIR)
 
-from feature_response_samples import (  # noqa: E402
-    GEOSERVICES_ERROR,
-    MAP_IMAGE,
-    feature_query_sample,
-    single_feature_collection,
-)
+from aot_parity_fake_server import FakeServerState, make_handler  # noqa: E402
+
 
 def _load_module():
     path = Path(__file__).with_name("verify-aot-runtime-parity.py")
@@ -33,170 +28,6 @@ def _load_module():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
-
-
-ODATA_ENTITY = json.dumps({
-    "ObjectId": 1,
-    "Geometry": {"type": "Point", "coordinates": [-122.4194, 37.7749]},
-    **json.loads(single_feature_collection()[1])["features"][0]["properties"],
-}).encode()
-
-
-@dataclass
-class FakeServerState:
-    """Mutable fault-injection switches for the fake Honua HTTP server."""
-
-    corrupt_png: bool = False
-    fail_odata_500: bool = False
-    leak_reflection_in_error: bool = False
-    mcp_sse_response: bool = False
-    error_body_marker: str | None = None
-    callback_error_code: int = 400
-    error_in_conditional_body: bool = False
-    mcp_tools_need_key: str | None = None
-    mcp_tool: dict[str, object] = field(default_factory=lambda: {"name": "list_layers", "inputSchema": {"type": "object"}})
-    keyed_paths: list[str] = field(default_factory=list)
-
-
-def _make_handler(state: FakeServerState):
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: object) -> None:
-            return
-
-        def do_GET(self) -> None:
-            if_none_match = self.headers.get("If-None-Match")
-            self._record_key()
-            self._reply(_route_get(self.path, state, if_none_match))
-
-        def do_POST(self) -> None:
-            length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(length) if length > 0 else b""
-            ctype = self.headers.get("Content-Type", "")
-            self._record_key()
-            request = PostRequest(self.path, ctype, raw, self.headers.get("X-API-Key"))
-            status, out_ctype, body = _route_post(request, state)
-            self._reply((status, out_ctype, body, None))
-
-        def _record_key(self) -> None:
-            if self.headers.get("X-API-Key"):
-                state.keyed_paths.append(self.path)
-
-        def _reply(self, response: tuple[int, str, bytes, str | None]) -> None:
-            status, ctype, body, etag = response
-            self.send_response(status)
-            self.send_header("Content-Type", ctype)
-            if etag:
-                self.send_header("ETag", etag)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    return Handler
-
-
-def _conditional_answer(state: FakeServerState, served: tuple[str, bytes]) -> tuple[str, bytes]:
-    return GEOSERVICES_ERROR if state.error_in_conditional_body else served
-
-
-def _route_conditional(
-    path: str, state: FakeServerState, if_none_match: str | None
-) -> tuple[int, str, bytes, str | None] | None:
-    if path.startswith("/ogc/features/collections/1000/items"):
-        etag = 'W/"ogc-1000-v1"'
-        if if_none_match == etag:
-            return 304, "application/geo+json", b"", etag
-        return 200, *_conditional_answer(state, single_feature_collection()), etag
-    if path == "/odata/Layers(1000)/Features(1)":
-        etag = '"odata-1000-1"'
-        if if_none_match == etag:
-            return 304, "application/json", b"", etag
-        return 200, *_conditional_answer(state, ("application/json", ODATA_ENTITY)), etag
-    return None
-
-
-def _route_get(
-    path: str, state: FakeServerState, if_none_match: str | None = None
-) -> tuple[int, str, bytes, str | None]:
-    conditional = _route_conditional(path, state, if_none_match)
-    if conditional is not None:
-        return conditional
-    static_ok = {
-        "/healthz/live": ("text/plain", b"Healthy"),
-        "/healthz/ready": ("text/plain", b"Ready"),
-        "/openapi.json": ("application/json", b'{"openapi":"3.0.3","paths":{"/":{}}}'),
-        "/ogc/features/conformance": ("application/json", b'{"conformsTo":["core"]}'),
-        "/ogc/features/collections": ("application/json", b'{"collections":[{"id":"1000"}]}'),
-        "/ogc/tiles/tileMatrixSets": ("application/json", b'{"tileMatrixSets":[{"id":"WebMercatorQuad"}]}'),
-        "/ogc/maps": ("application/json", b'{"links":[{"rel":"self"}]}'),
-        "/ogc/coverages": ("application/json", b'{"links":[{"rel":"self"}]}'),
-    }
-    if state.error_body_marker and state.error_body_marker in path:
-        return 200, *GEOSERVICES_ERROR, None
-    if path in static_ok:
-        ctype, body = static_ok[path]
-        return 200, ctype, body, None
-    if path == "/odata":
-        return (500, "application/json", b'{"error":"internal"}', None) if state.fail_odata_500 else (200, "application/json", b'{"value":[{"name":"Layers"}]}', None)
-    if path == "/sharing/rest/oauth2/callback":
-        body = json.dumps({"error": {"code": state.callback_error_code, "message": "missing code"}}).encode()
-        return 200, "application/json", body, None
-    if path == "/stac/search?bbox=invalid":
-        return 400, "application/json", b'{"title":"Bad Request","status":400}', None
-    status, ctype, body = _route_get_extended(path, state)
-    return status, ctype, body, None
-
-
-def _route_get_extended(path: str, state: FakeServerState) -> tuple[int, str, bytes]:
-    if "/FeatureServer/" in path:
-        return _route_featureserver(path)
-    if "/MapServer/export" in path:
-        body = b"NOT_A_PNG_PAYLOAD" if state.corrupt_png else MAP_IMAGE[1]
-        return 200, "image/png", body
-    if "/WMS?" in path and "REQUEST=GetMap" in path:
-        return 200, *MAP_IMAGE
-    if "/WMS?" in path or "/WMTS?" in path or "/wcs?" in path or path.startswith("/wfs?"):
-        return 200, "application/xml", b'<wfs:WFS_Capabilities xmlns:wfs="http://www.opengis.net/wfs/2.0"/>'
-    if path == "/api/v1/admin/connections":
-        return 401, "application/json", b'{"title":"Unauthorized","status":401}'
-    if "nonexistent-aot-probe-collection" in path:
-        if state.leak_reflection_in_error:
-            msg = b'{"error":"System.NotSupportedException: JsonSerializerIsReflectionEnabledByDefault"}'
-            return 404, "application/json", msg
-        return 404, "application/json", b'{"code":"NotFound","description":"missing"}'
-    return 404, "application/json", b'{"error":"not found"}'
-
-
-def _route_featureserver(path: str) -> tuple[int, str, bytes]:
-    return 200, *feature_query_sample(path)
-
-
-@dataclass(frozen=True)
-class PostRequest:
-    """Captured POST request inputs for fake server routing."""
-
-    path: str
-    content_type: str
-    body: bytes
-    api_key: str | None
-
-
-def _route_post(req: PostRequest, state: FakeServerState) -> tuple[int, str, bytes]:
-    if req.path == "/mcp":
-        if "text/plain" in req.content_type:
-            return 415, "application/json", b'{"title":"Unsupported Media Type","status":415}'
-        tools = [] if state.mcp_tools_need_key and req.api_key != state.mcp_tools_need_key else [state.mcp_tool]
-        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"tools": tools}}).encode()
-        if state.mcp_sse_response:
-            sse = b"event: message\ndata: " + payload + b"\n\n"
-            return 200, "text/event-stream", sse
-        return 200, "application/json", payload
-    if req.path == "/stac/search":
-        if "text/plain" in req.content_type:
-            return 415, "application/json", b'{"title":"Unsupported Media Type","status":415}'
-        if req.body.startswith(b"{invalid"):
-            return 400, "application/json", b'{"title":"Bad Request","status":400}'
-        return 200, *single_feature_collection()
-    return 404, "application/json", b'{"error":"not found"}'
 
 
 class VerifyAotRuntimeParityTests(unittest.TestCase):
@@ -211,11 +42,11 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
         self.log_path.write_text('{"@mt":"Application started"}\n', encoding="utf-8")
 
     def _run_suite(self, state: FakeServerState) -> dict[str, object]:
-        cfg = self.mod.ParityConfig(base_url=self._start_server(state), log_file=self.log_path)
+        cfg = self.mod.ParityConfig(base_url=self._start_server(state), log_file=self.log_path, ga_api_key="test-key")
         return self.mod.run_parity_suite(cfg)
 
     def _start_server(self, state: FakeServerState) -> str:
-        server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(state))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
         thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
@@ -227,9 +58,16 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
         base_url = self._start_server(FakeServerState())
         with tempfile.TemporaryDirectory() as tmp:
             scorecard_path = Path(tmp) / "parity.json"
-            code = self.mod.main(
-                ["--base-url", base_url, "--log-file", str(self.log_path), "--scorecard", str(scorecard_path)]
-            )
+            code = self.mod.main([
+                "--base-url",
+                base_url,
+                "--log-file",
+                str(self.log_path),
+                "--api-key",
+                "test-key",
+                "--scorecard",
+                str(scorecard_path),
+            ])
             self.assertEqual(code, 0)
             data = json.loads(scorecard_path.read_text(encoding="utf-8"))
         self.assertEqual(data["schema"], "honua.eval.aot-runtime-parity.v1")
@@ -238,7 +76,7 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
         self.assertEqual(data["summary"]["reflection_error_count"], 0)
         self.assertTrue(data["gates"]["all_probes_passed"])
         self.assertTrue(data["gates"]["zero_reflection_errors"])
-        self.assertGreaterEqual(data["summary"]["total_probes"], 20)
+        self.assertGreaterEqual(data["summary"]["total_probes"], 50)
 
     def test_reflection_error_in_container_log_fails_gate(self) -> None:
         base_url = self._start_server(FakeServerState())
@@ -250,7 +88,7 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
                 "warn: IL3050 dynamic code failure\n",
                 encoding="utf-8",
             )
-            cfg = self.mod.ParityConfig(base_url=base_url, log_file=log_path)
+            cfg = self.mod.ParityConfig(base_url=base_url, log_file=log_path, ga_api_key="test-key")
             scorecard = self.mod.run_parity_suite(cfg)
         self.assertFalse(scorecard["summary"]["passed"])
         self.assertFalse(scorecard["gates"]["zero_reflection_errors"])
@@ -265,7 +103,7 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
 
     def test_http_500_fails_parity_gate(self) -> None:
         base_url = self._start_server(FakeServerState(fail_odata_500=True))
-        code = self.mod.main(["--base-url", base_url, "--log-file", str(self.log_path)])
+        code = self.mod.main(["--base-url", base_url, "--log-file", str(self.log_path), "--api-key", "test-key"])
         self.assertEqual(code, 1)
 
     def test_reflection_leak_in_error_body_is_caught(self) -> None:
@@ -291,19 +129,24 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
                 scorecard = self._run_suite(state)
                 self.assertEqual([p["name"] for p in scorecard["probes"] if not p["passed"]], ["mcp_tools_list"])
 
-    def test_only_the_mcp_probe_signs_in_to_a_container_the_suite_starts(self) -> None:
-        state = FakeServerState(mcp_tools_need_key=self.mod.PARITY_ADMIN_KEY)
+    def test_image_mode_grants_enterprise_and_signs_in_only_mcp_and_ga_probes(self) -> None:
+        state = FakeServerState(mcp_tools_need_key=self.mod.PARITY_ADMIN_KEY, admin_key=self.mod.PARITY_ADMIN_KEY)
         session = mock.Mock(base_url=self._start_server(state))
         with mock.patch.object(self.mod, "start_container_stack", return_value=session) as start, \
                 mock.patch.object(self.mod, "stop_container_stack", return_value="Application started"):
             scorecard = self.mod.run_parity_suite(self.mod.ParityConfig(image="server:candidate"))
-        self.assertIn(f"HONUA_ADMIN_PASSWORD={state.mcp_tools_need_key}", start.call_args.args[2].environment)
+        env = start.call_args.args[2].environment
+        self.assertIn(f"HONUA_ADMIN_PASSWORD={self.mod.PARITY_ADMIN_KEY}", env)
+        self.assertIn("Licensing__DevGrantEdition=Enterprise", env)
         self.assertEqual([p["name"] for p in scorecard["probes"] if not p["passed"]], [])
-        self.assertEqual(state.keyed_paths, ["/mcp"])
+        self.assertIn("/mcp", state.keyed_paths)
+        self.assertIn("/sta/v1.1", state.keyed_paths)
+        self.assertNotIn("/rest/services/cng/FeatureServer/1000/query?where=1%3D1&outFields=*&f=json", state.keyed_paths)
 
     def test_error_body_with_http_200_fails_only_the_affected_probe(self) -> None:
         for marker, probe_name in (
-            ("f=json", "featureserver_json"),
+            ("outFields=*&f=json", "featureserver_json"),
+            ("f=json&bin=", "cap_temporal_histogram"),
             ("f=geojson", "featureserver_geojson"),
             ("f=pbf", "featureserver_pbf"),
             ("f=parquet", "featureserver_parquet"),
@@ -324,7 +167,9 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
     def test_error_body_with_an_etag_fails_the_conditional_probes(self) -> None:
         scorecard = self._run_suite(FakeServerState(error_in_conditional_body=True))
         self.assertEqual(
-            [p["name"] for p in scorecard["probes"] if not p["passed"]], ["ogc_weak_etag_304", "odata_conditional"])
+            [p["name"] for p in scorecard["probes"] if not p["passed"]],
+            ["ogc_weak_etag_304", "odata_conditional"],
+        )
 
     def test_service_exception_report_is_not_a_capabilities_document(self) -> None:
         report = b'<ServiceExceptionReport xmlns="http://www.opengis.net/ogc"/>'
@@ -332,6 +177,39 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
             self.mod.ProbeSpec("wms_130", "ogc_classic", "GET", "/", 200, "capabilities_document"),
             self.mod.HttpReply(200, {"content-type": "text/xml"}, report, 1.0),
         )[0])
+
+    def test_spec_apply_sse_rejects_error_diagnostic_and_failed_nodes(self) -> None:
+        spec = self.mod.ProbeSpec("cap_spec_apply", "ga_capability", "POST", "/v1/spec/apply", 200, "spec_apply_sse")
+        crashed = (
+            b'id: 2\nevent: ApplyCompleted\ndata: {"kind":"ApplyCompleted",'
+            b'"diagnostic":{"code":"spec-apply-unhandled","severity":"Error"},'
+            b'"summary":{"totalNodes":0,"failedNodes":1,"cancelled":false}}\n\n'
+        )
+        error_diagnostic_only = (
+            b'id: 2\nevent: ApplyCompleted\ndata: {"kind":"ApplyCompleted",'
+            b'"diagnostic":{"code":"spec-apply-error","severity":"Error"},'
+            b'"summary":{"totalNodes":0,"failedNodes":0,"cancelled":false}}\n\n'
+        )
+        failed_node = (
+            b'id: 2\nevent: ApplyCompleted\ndata: {"kind":"ApplyCompleted",'
+            b'"summary":{"totalNodes":1,"failedNodes":1,"cancelled":false}}\n\n'
+        )
+        cancelled = (
+            b'id: 2\nevent: ApplyCompleted\ndata: {"kind":"ApplyCompleted",'
+            b'"summary":{"totalNodes":0,"failedNodes":0,"cancelled":true}}\n\n'
+        )
+        for label, payload in (
+            ("crashed", crashed),
+            ("error_diagnostic_only", error_diagnostic_only),
+            ("failed_node", failed_node),
+            ("cancelled", cancelled),
+        ):
+            with self.subTest(case=label):
+                passed, _ = self.mod.validate_reply(
+                    spec,
+                    self.mod.HttpReply(200, {"content-type": "text/event-stream"}, payload, 1.0),
+                )
+                self.assertFalse(passed)
 
     def test_unhandled_exception_in_log_is_counted_apart_from_reflection_errors(self) -> None:
         for line in (
