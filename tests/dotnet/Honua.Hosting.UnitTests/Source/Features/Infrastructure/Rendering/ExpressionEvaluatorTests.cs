@@ -1018,9 +1018,12 @@ public class ExpressionEvaluatorTests
             """["to-string", ["interpolate", ["linear"], ["get", "value"], 0, "#ff0000", 100, "#0000ff"]]""");
         var alpha = MapLibreExpressionParser.Parse(
             """["to-string", ["interpolate", ["linear"], ["get", "value"], 0, "#ff000080", 100, "#0000ff80"]]""");
-        ExpressionEvaluator.Evaluate(opaque, Props(("value", 0.0)), _noZoom).Should().Be("rgba(255,0,0,1)");
-        ExpressionEvaluator.EvaluateColor(opaque, Props(("value", 0.0)), _noZoom).Should().Be(new SKColor(255, 0, 0, 255));
-        ExpressionEvaluator.EvaluateColor(alpha, Props(("value", 0.0)), _noZoom).Should().Be(new SKColor(255, 0, 0, 128));
+        var concat = MapLibreExpressionParser.Parse(
+            """["concat", ["interpolate", ["linear"], ["get", "value"], 0, "#ff000080", 100, "#0000ff80"]]""");
+        ExpressionEvaluator.Evaluate(opaque, Props(("value", 50.0)), _noZoom).Should().Be("rgba(128,0,128,1)");
+        ExpressionEvaluator.EvaluateColor(opaque, Props(("value", 50.0)), _noZoom).Should().Be(new SKColor(128, 0, 128, 255));
+        ExpressionEvaluator.EvaluateColor(alpha, Props(("value", 50.0)), _noZoom).Should().Be(new SKColor(128, 0, 128, 128));
+        ExpressionEvaluator.EvaluateColor(concat, Props(("value", 100.0)), _noZoom).Should().Be(new SKColor(0, 0, 255, 128));
     }
 
     [UnitTheory]
