@@ -82,7 +82,7 @@ public sealed partial class Wfs20TransactionFieldMaskTests
             })
             .ToArray();
         var graph = bundle.Snapshot.Graph with { Resources = updatedResources };
-        return new MetadataV2GraphSnapshot(graph, bundle.Snapshot.ETag, bundle.Snapshot.LoadedAtUtc);
+        return new MetadataV2GraphSnapshot(graph, bundle.Snapshot.Etag, bundle.Snapshot.LoadedAt);
     }
 
     private static DefaultHttpContext BuildExternalInsertContext(IServiceProvider services)

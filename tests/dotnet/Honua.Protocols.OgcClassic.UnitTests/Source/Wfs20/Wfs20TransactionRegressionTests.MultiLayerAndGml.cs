@@ -158,7 +158,7 @@ public sealed partial class Wfs20TransactionRegressionTests
         logger.Entries.Should().Contain(entry =>
             entry.Level == LogLevel.Error &&
             ReferenceEquals(entry.Exception, dbFailure) &&
-            entry.Message.Contains("2", StringComparison.Ordinal));
+            entry.Message.Contains('2', StringComparison.Ordinal));
     }
 
     private static Wfs20Handler CreateLoggedHandler(
