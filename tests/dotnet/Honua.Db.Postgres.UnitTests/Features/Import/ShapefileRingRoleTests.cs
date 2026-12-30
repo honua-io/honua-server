@@ -4,6 +4,7 @@
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Import.Domain;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -108,6 +109,49 @@ public sealed class ShapefileRingRoleTests
         feature.Should().BeOfType<UnreadableSourceFeature>().Which.Reason.Should().Contain("fewer than 4 points");
     }
 
+    public static TheoryData<string, (double X, double Y)[][]> NonFiniteRings => new()
+    {
+        { "finite shell, NaN hole", [Shell(0, 0, 10), WithBadPoint(Hole(3, 3, 4), double.NaN)] },
+        { "NaN shell, finite hole", [WithBadPoint(Shell(0, 0, 10), double.NaN), Hole(3, 3, 4)] },
+        { "two islands, one NaN", [Shell(0, 0, 10), WithBadPoint(Shell(20, 0, 10), double.NaN)] },
+        { "infinite shell", [WithBadPoint(Shell(0, 0, 10), double.PositiveInfinity)] },
+    };
+
+    [UnitTheory]
+    [Operation(Operations.Import)]
+    [MemberData(nameof(NonFiniteRings))]
+    public async Task ReadShapefile_RingWithANonFiniteCoordinate_RejectsTheWholeRow(string shape, (double X, double Y)[][] rings)
+    {
+        var shapefile = new ShapefileTestFiles { ShapeType = 5 };
+        shapefile.Shapes.Add(ShapefileTestFiles.PolygonRecord(rings));
+        shapefile.Rows.Add(["damaged"]);
+
+        var feature = (await shapefile.ReadFeaturesAsync()).Should().ContainSingle().Subject;
+
+        var rejected = feature.Should().BeOfType<RejectedSourceRow>(shape).Subject;
+        rejected.Category.Should().Be(ImportRowCategories.InvalidGeometry, shape);
+        rejected.Reason.Should().Contain("NaN or infinite", shape);
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Import)]
+    [InlineData(double.PositiveInfinity, 0)]
+    [InlineData(0, double.PositiveInfinity)]
+    public void Normalize_SelfIntersectingShapeWithAnInfiniteZOrM_RejectsTheWholeRow(double z, double m)
+    {
+        Coordinate[] bowtie =
+        [
+            new CoordinateZM(0, 0, z, m), new CoordinateZM(10, 10, 0, 0), new CoordinateZM(10, 0, 0, 0),
+            new CoordinateZM(0, 10, 0, 0), new CoordinateZM(0, 0, z, m)
+        ];
+        var read = new NetTopologySuite.Features.Feature(new GeometryFactory().CreatePolygon(bowtie), new NetTopologySuite.Features.AttributesTable());
+        Coordinate[] ringWithoutZm = [.. bowtie.Select(point => new Coordinate(point.X, point.Y))];
+
+        var feature = ShapefilePolygons.Normalize(read, () => [ringWithoutZm]);
+
+        feature.Should().BeOfType<RejectedSourceRow>().Which.Category.Should().Be(ImportRowCategories.InvalidGeometry);
+    }
+
     [UnitTest]
     [Operation(Operations.Import)]
     public async Task ReadShapefile_LakeWithIslandInEveryRingOrder_MatchesTheGeoJsonReading()
@@ -147,6 +191,9 @@ public sealed class ShapefileRingRoleTests
 
     private static (double X, double Y)[] Shell(double x, double y, double size)
         => [(x, y), (x, y + size), (x + size, y + size), (x + size, y), (x, y)];
+
+    private static (double X, double Y)[] WithBadPoint((double X, double Y)[] ring, double bad)
+        => [ring[0], (bad, ring[1].Y), .. ring[2..]];
 
     private static (double X, double Y)[] Hole(double x, double y, double size)
         => [.. Shell(x, y, size).Reverse()];
