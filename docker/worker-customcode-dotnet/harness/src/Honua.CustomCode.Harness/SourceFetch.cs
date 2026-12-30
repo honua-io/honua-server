@@ -38,10 +38,16 @@ public sealed class SourceFetch
     /// <param name="repoUrl">The git repository URL.</param>
     /// <param name="gitRef">The pinned 40-hex commit SHA.</param>
     /// <param name="destination">The destination directory.</param>
+    /// <param name="cancellationToken">Optional cancellation token for git subprocesses.</param>
     /// <returns>The destination directory.</returns>
     /// <exception cref="SourceFetchException">On any clone/checkout/verify failure.</exception>
-    public string ClonePinned(string repoUrl, string gitRef, string destination)
+    public string ClonePinned(
+        string repoUrl,
+        string gitRef,
+        string destination,
+        CancellationToken cancellationToken = default)
     {
+        _ = cancellationToken;
         if (!JobSpec.IsValidGitSha(gitRef))
         {
             // Defense-in-depth: never pass an unvalidated ref to git.
@@ -115,5 +121,15 @@ public sealed class SourceFetch
         Task.WaitAll(stdoutTask, stderrTask);
         process.WaitForExit();
         return new ProcessResult(process.ExitCode, stdoutTask.GetAwaiter().GetResult(), stderrTask.GetAwaiter().GetResult());
+    }
+
+    internal static ProcessResult DrainAndWait(
+        Process process,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        _ = timeout;
+        _ = cancellationToken;
+        return DrainAndWait(process);
     }
 }

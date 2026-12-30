@@ -306,6 +306,25 @@ public sealed class SandboxHardeningTests
         }
     }
 
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public void ProbeToolConsumers_ShareSingleXunitCollection()
+    {
+        var e2eCollection = ReadXunitCollectionName(typeof(HarnessEndToEndTests));
+        var hardeningCollection = ReadXunitCollectionName(typeof(SandboxHardeningTests));
+
+        e2eCollection.Should().NotBeNullOrWhiteSpace();
+        hardeningCollection.Should().Be(e2eCollection);
+    }
+
+    private static string? ReadXunitCollectionName(Type testClass)
+        => testClass
+            .GetCustomAttributesData()
+            .FirstOrDefault(attr => attr.AttributeType == typeof(CollectionAttribute))
+            ?.ConstructorArguments
+            .FirstOrDefault()
+            .Value as string;
+
     private static bool HasSensitiveEnv(Dictionary<string, string?> env)
         => env.ContainsKey("HONUA_JOB_TOKEN") || env.ContainsKey("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI");
 

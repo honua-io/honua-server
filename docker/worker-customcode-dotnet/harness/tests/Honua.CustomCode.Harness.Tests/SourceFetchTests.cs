@@ -144,4 +144,65 @@ public sealed class SourceFetchTests
         result.StdOut.Length.Should().BeGreaterThan(128 * 1024);
         result.StdErr.Length.Should().BeGreaterThan(128 * 1024);
     }
+
+    [Fact]
+    public void DrainAndWait_StalledProcess_ThrowsOnTimeoutAndKillsProcess()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var process = StartSleepProcess("3");
+        var act = () => SourceFetch.DrainAndWait(process, TimeSpan.FromMilliseconds(150));
+
+        act.Should().Throw<SourceFetchException>().WithMessage("*timed out*");
+        process.HasExited.Should().BeTrue();
+    }
+
+    [Fact]
+    public void DrainAndWait_StalledProcess_ThrowsOnCancellationAndKillsProcess()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var process = StartSleepProcess("3");
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        var act = () => SourceFetch.DrainAndWait(process, TimeSpan.FromSeconds(30), cts.Token);
+
+        act.Should().Throw<OperationCanceledException>();
+        process.HasExited.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ClonePinned_AlreadyCancelledToken_ThrowsBeforeInvokingGit()
+    {
+        var called = false;
+        var fetch = new SourceFetch((_, _) => { called = true; return new ProcessResult(0, "", ""); });
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var dir = Directory.CreateTempSubdirectory("ccnet-fetch-cancel");
+        try
+        {
+            var act = () => fetch.ClonePinned("https://github.com/x/y.git", ValidSha, dir.FullName, cts.Token);
+
+            act.Should().Throw<OperationCanceledException>();
+            called.Should().BeFalse("git must not be invoked after cancellation");
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    private static System.Diagnostics.Process StartSleepProcess(string seconds)
+        => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("sleep", seconds)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        })!;
 }
