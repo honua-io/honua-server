@@ -102,6 +102,37 @@ public sealed partial class AdminResponseContentTests : IAsyncLifetime
         refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
+    [IntegrationTheory]
+    [InlineData("admin:read")]
+    [InlineData("admin:approve")]
+    [Endpoint("POST /api/v1/admin/services/{serviceId}/replicas/{replicaId}/conflicts/{conflictId}/resolve")]
+    public async Task ReplicaConflict_Resolve_IsForAFullAdministratorOnly(string adminGrant)
+    {
+        var (conflicts, conflictId) = await SeedConflictAsync();
+        using var key = await CreateKeyClientAsync(adminGrant);
+
+        using var refusedDefer = await key.PostAsJsonAsync(
+            $"/api/v1/admin/{conflicts}/{conflictId}/resolve",
+            new ReplicaConflictResolutionRequest { Action = "defer" });
+        using var refusedAccept = await key.PostAsJsonAsync(
+            $"/api/v1/admin/{conflicts}/{conflictId}/resolve",
+            new ReplicaConflictResolutionRequest { Action = "acceptClient" });
+
+        refusedDefer.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        refusedAccept.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await refusedDefer.Content.ReadAsStringAsync()).Should().NotContain(RowValue);
+        (await refusedAccept.Content.ReadAsStringAsync()).Should().NotContain(RowValue);
+
+        var stillPending = await _app.GetService<IReplicaConflictRepository>().GetAsync(conflictId);
+        stillPending.Should().NotBeNull();
+        stillPending!.Value.Status.Should().Be(ReplicaConflictStatus.Pending);
+
+        using var allowed = await _admin.PostAsJsonAsync(
+            $"/api/v1/admin/{conflicts}/{conflictId}/resolve",
+            new ReplicaConflictResolutionRequest { Action = "defer" });
+        allowed.StatusCode.Should().Be(HttpStatusCode.OK, await allowed.Content.ReadAsStringAsync());
+    }
+
     [IntegrationTest]
     [Endpoint("GET /api/v1/fieldcollection/changes")]
     public async Task FieldCollectionChanges_AreForAFullAdministratorOnly()
