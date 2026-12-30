@@ -437,6 +437,18 @@ public class MySqlSqlFilterTranslatorTests
         Assert.DoesNotContain("axis-order", result.Sql, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Translate_NestedComparisonPredicate_ParenthesizesInnerComparison()
+    {
+        var inner = new BinaryExpression(new PropertyReference("area"), BinaryOperator.GreaterThan, new Literal(1.0, LiteralType.Number));
+        var flag = new Literal(true, LiteralType.Boolean);
+
+        Assert.Equal("(`area` > @p0) = @p1", _translator.Translate(new BinaryExpression(inner, BinaryOperator.Equal, flag), _resource).Sql);
+        Assert.Equal("@p0 = (`area` > @p1)", _translator.Translate(new BinaryExpression(flag, BinaryOperator.Equal, inner), _resource).Sql);
+        Assert.Equal("(`area` IS NULL) IS NULL", _translator.Translate(new UnaryExpression(UnaryOperator.IsNull, new UnaryExpression(UnaryOperator.IsNull, new PropertyReference("area"))), _resource).Sql);
+        Assert.Equal("(`area` > @p0) IS NOT NULL", _translator.Translate(new UnaryExpression(UnaryOperator.IsNotNull, inner), _resource).Sql);
+    }
+
     private static MetadataV2Object CreateResource(
         string name,
         MetadataV2GeometryType geometryType,
