@@ -76,7 +76,7 @@ public sealed class ZarrTileServiceAuthorizationTests
 
     [UnitTest]
     [Operation(Operations.Query)]
-    public async Task HandleAsync_OtherTenantPrivatePublicationSharingIndex_FailsClosedAndDoesNotReadStore()
+    public async Task HandleAsync_OtherTenantPrivatePublicationSharingIndex_DoesNotBlockTenantStorageLayer()
     {
         var store = Substitute.For<IZarrStore>();
         store.ListByLayerAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<ZarrRegistration>());
@@ -91,18 +91,73 @@ public sealed class ZarrTileServiceAuthorizationTests
         var service = scope.ServiceProvider.GetRequiredService<IZarrTileService>();
         var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
 
-        var result = await service.HandleAsync(context, SharedLayerIndex, "WebMercatorQuad", 0, 0, 0, CancellationToken.None);
+        await service.HandleAsync(context, SharedLayerIndex, "WebMercatorQuad", 0, 0, 0, CancellationToken.None);
+
+        await store.Received(1).ListByLayerAsync(SharedLayerIndex, Arg.Any<CancellationToken>());
+        await authorizer.Received(1).AuthorizePublicationAsync(
+            Arg.Any<ClaimsPrincipal>(),
+            Arg.Is<MetadataV2Layer>(pub => pub.Metadata.Id == PublicPublicationId),
+            Arg.Any<MetadataV2Object>(),
+            Arg.Any<MetadataV2Service?>(),
+            AuthorizationOperation.Query,
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    [Operation(Operations.Query)]
+    public async Task HandleAsync_OtherTenantStorageLayerId_FailsClosedAndDoesNotReadStore()
+    {
+        var store = Substitute.For<IZarrStore>();
+        store.ListByLayerAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<ZarrRegistration>());
+        var authorizer = CreateAuthorizer(allowedPublicationId: null);
+        var tenant = Substitute.For<ITenantContext>();
+        tenant.TenantId.Returns("tenant-a");
+
+        var services = CreateBaseServices(CreateCrossTenantSharedIndexGraph(), authorizer, store);
+        services.AddSingleton(tenant);
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IZarrTileService>();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+
+        var result = await service.HandleAsync(context, 99, "WebMercatorQuad", 0, 0, 0, CancellationToken.None);
         await result.ExecuteAsync(context);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
         await store.DidNotReceive().ListByLayerAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
-        await authorizer.Received(2).AuthorizePublicationAsync(
+        await authorizer.DidNotReceive().AuthorizePublicationAsync(
             Arg.Any<ClaimsPrincipal>(),
             Arg.Any<MetadataV2Layer>(),
             Arg.Any<MetadataV2Object>(),
             Arg.Any<MetadataV2Service?>(),
             AuthorizationOperation.Query,
             Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    [Operation(Operations.Query)]
+    public async Task HandleAsync_ServiceLocalLayerIndexOnly_FailsClosedWithForbiddenAndDoesNotReadStore()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("res-public", "public-raster", MetadataV2ObjectType.RasterDataset)
+            .AddStorageBinding("binding-public", "res-public", "public.zarr", storageLayerId: 77, storageType: MetadataV2StorageType.Zarr)
+            .AddService("svc-public", "public-service")
+            .AddPublication(PublicPublicationId, "svc-public", "res-public", layerIndex: SharedLayerIndex, storageBindingId: "binding-public")
+            .Build();
+        var store = Substitute.For<IZarrStore>();
+        var authorizer = CreateAuthorizer(allowedPublicationId: null);
+        using var provider = BuildServices(graph, authorizer, store);
+        using var scope = provider.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IZarrTileService>();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+
+        var result = await service.HandleAsync(context, SharedLayerIndex, "WebMercatorQuad", 0, 0, 0, CancellationToken.None);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        await store.DidNotReceive().ListByLayerAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
     [UnitTheory]
@@ -146,6 +201,11 @@ public sealed class ZarrTileServiceAuthorizationTests
                 new() { Metadata = new() { Id = "res-a", Name = "a", Tenant = "tenant-a" }, Status = active, Type = MetadataV2ObjectType.RasterDataset },
                 new() { Metadata = new() { Id = "res-b", Name = "b", Tenant = "tenant-b" }, Status = active, Type = MetadataV2ObjectType.RasterDataset }
             ],
+            StorageBindings =
+            [
+                new() { Metadata = new() { Id = "bind-a", Name = "bind-a", Tenant = "tenant-a" }, Status = active, ObjectId = "res-a", StorageLayerId = SharedLayerIndex, StorageType = MetadataV2StorageType.Zarr },
+                new() { Metadata = new() { Id = "bind-b", Name = "bind-b", Tenant = "tenant-b" }, Status = active, ObjectId = "res-b", StorageLayerId = 99, StorageType = MetadataV2StorageType.Zarr }
+            ],
             Services =
             [
                 new() { Metadata = new() { Id = "svc-a", Name = "svc-a", Tenant = "tenant-a" }, Status = active },
@@ -153,8 +213,8 @@ public sealed class ZarrTileServiceAuthorizationTests
             ],
             Publications =
             [
-                new() { Metadata = new() { Id = PublicPublicationId, Tenant = "tenant-a" }, Status = active, ServiceId = "svc-a", ResourceId = "res-a", LayerIndex = SharedLayerIndex },
-                new() { Metadata = new() { Id = PrivatePublicationId, Tenant = "tenant-b" }, Status = active, ServiceId = "svc-b", ResourceId = "res-b", LayerIndex = SharedLayerIndex }
+                new() { Metadata = new() { Id = PublicPublicationId, Tenant = "tenant-a" }, Status = active, ServiceId = "svc-a", ObjectId = "res-a", StorageBindingId = "bind-a", LayerIndex = SharedLayerIndex },
+                new() { Metadata = new() { Id = PrivatePublicationId, Tenant = "tenant-b" }, Status = active, ServiceId = "svc-b", ObjectId = "res-b", StorageBindingId = "bind-b", LayerIndex = SharedLayerIndex }
             ]
         };
     }
@@ -184,11 +244,13 @@ public sealed class ZarrTileServiceAuthorizationTests
     private static MetadataV2Graph CreateSharedIndexGraph()
         => new TestMetadataV2GraphBuilder()
             .AddResource("res-public", "public-raster", MetadataV2ObjectType.RasterDataset)
+            .AddStorageBinding("binding-shared", "res-public", "shared.zarr", storageLayerId: SharedLayerIndex, storageType: MetadataV2StorageType.Zarr)
             .AddResource("res-private", "private-raster", MetadataV2ObjectType.RasterDataset)
+            .AddStorageBinding("binding-private", "res-private", "private.zarr", storageLayerId: SharedLayerIndex, storageType: MetadataV2StorageType.Zarr)
             .AddService("svc-public", "public-service")
             .AddService("svc-private", "private-service")
-            .AddPublication(PublicPublicationId, "svc-public", "res-public", layerIndex: SharedLayerIndex)
-            .AddPublication(PrivatePublicationId, "svc-private", "res-private", layerIndex: SharedLayerIndex)
+            .AddPublication(PublicPublicationId, "svc-public", "res-public", layerIndex: 10, storageBindingId: "binding-shared")
+            .AddPublication(PrivatePublicationId, "svc-private", "res-private", layerIndex: 11, storageBindingId: "binding-private")
             .Build();
 
     private static ServiceCollection CreateBaseServices(MetadataV2Graph graph, ILayerAccessAuthorizer authorizer, IZarrStore store)

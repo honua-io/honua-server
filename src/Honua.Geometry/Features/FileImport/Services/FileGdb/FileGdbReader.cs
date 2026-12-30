@@ -46,7 +46,7 @@ internal static class FileGdbReader
 
     internal static async IAsyncEnumerable<IFeature> ReadStreamingAsync(
         string gdbPath,
-        string? sourceLayer,
+        FileGdbLayerRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gdbPath);
@@ -62,7 +62,8 @@ internal static class FileGdbReader
             yield break;
         }
 
-        await foreach (var feature in ReadLayerStreamingAsync(gdbPath, ResolveImportLayer(discovery, sourceLayer), cancellationToken))
+        var layer = ResolveImportLayer(discovery, request.Name) with { SourceSrid = request.SourceSrid };
+        await foreach (var feature in ReadLayerStreamingAsync(gdbPath, layer, cancellationToken))
         {
             yield return feature;
         }
@@ -126,7 +127,7 @@ internal static class FileGdbReader
             // import service through ICrsDetectionService or an explicit SourceSrid, and a 4326
             // stamp here would silently store projected coordinates as degrees.
             var geometryFactory = new GeometryFactory(new PrecisionModel(), Math.Max(geomDef.Srid, 0));
-            var geomReader = new GdbGeometryReader(geometryFactory, geomDef);
+            var geomReader = new GdbGeometryReader(geometryFactory, geomDef) { SourceSrid = layer.SourceSrid };
 
             // Find the geometry field index.
             var geomFieldIndex = -1;
@@ -429,10 +430,16 @@ internal static class FileGdbReader
             : [$"File Geodatabase tables that could not be read are left out: {ListNames(UnreadableTables)}."];
     }
 
+    // Name is null for the only feature class. SourceSrid is the coordinate system the import uses; the feature class's own when null.
+    internal readonly record struct FileGdbLayerRequest(string? Name, int? SourceSrid = null);
+
     internal readonly record struct FileGdbLayerInfo(
         string Name,
         int RowCount,
         int Srid,
         int FileNumber,
-        string? SpatialReferenceWkt = null);
+        string? SpatialReferenceWkt = null)
+    {
+        public int? SourceSrid { get; init; }
+    }
 }
