@@ -41,11 +41,21 @@ internal static class GeoServicesJsonWkbWriter
             throw new InvalidOperationException("ArcGIS REST geometry must be a JSON object.");
         }
 
-        if (element.TryGetProperty("x", out var xProp) && element.TryGetProperty("y", out var yProp))
+        if (element.TryGetProperty("x", out var xProp))
         {
-            // GeoServices REST represents empty points as {"x":null} or {"x":"NaN"}.
+            // GeoServices REST represents empty points as {"x":null} or {"x":"NaN"} (often without "y").
             // Treat either form as a null geometry (feature retained with attributes).
-            if (!TryReadPointOrdinate(xProp, out var x) || !TryReadPointOrdinate(yProp, out var y))
+            if (!TryReadPointOrdinate(xProp, out var x))
+            {
+                return null;
+            }
+
+            if (!element.TryGetProperty("y", out var yProp))
+            {
+                throw new InvalidOperationException("GeoServices REST point geometry with 'x' is missing 'y'.");
+            }
+
+            if (!TryReadPointOrdinate(yProp, out var y))
             {
                 return null;
             }
@@ -498,10 +508,10 @@ internal static class GeoServicesJsonWkbWriter
 
         var budget = new CandidateBudget(MaxHoleToShellCandidates);
         var (shells, holes) = PartitionShellsAndHoles(cwRings, ccwRings, degenerateRings, budget);
-        var holeAssignments = AssignHolesToShells(shells, holes, budget);
+        var (holeAssignments, orphanShells) = AssignHolesToShells(shells, holes, budget);
 
         // Build one WKB Polygon per shell.
-        var polygonBuffers = new List<byte[]>(shells.Count);
+        var polygonBuffers = new List<byte[]>(shells.Count + orphanShells.Count);
         foreach (var (shellIdx, shellRing, _) in shells)
         {
             holeAssignments.TryGetValue(shellIdx, out var assignedHoles);
@@ -513,6 +523,11 @@ internal static class GeoServicesJsonWkbWriter
             }
 
             polygonBuffers.Add(BuildPolygonWkb(ringBuffers));
+        }
+
+        foreach (var orphanShell in orphanShells)
+        {
+            polygonBuffers.Add(BuildPolygonWkb([orphanShell.WkbBuffer]));
         }
 
         if (polygonBuffers.Count == 1)
@@ -541,29 +556,25 @@ internal static class GeoServicesJsonWkbWriter
         return multiBuffer;
     }
 
-    private static Dictionary<int, List<byte[]>> AssignHolesToShells(
+    private static (Dictionary<int, List<byte[]>> Assignments, List<RingData> OrphanShells) AssignHolesToShells(
         List<(int Index, RingData Ring, double AbsArea)> shells,
         List<(int Index, RingData Ring)> holes,
         CandidateBudget budget)
     {
         var assignments = new Dictionary<int, List<byte[]>>();
+        var orphanShells = new List<RingData>();
         if (holes.Count == 0)
         {
-            return assignments;
+            return (assignments, orphanShells);
         }
 
         var sortedShells = shells.Where(static s => s.AbsArea > 0.0).OrderBy(static s => s.AbsArea).ToList();
-        var fallbackShellIdx = shells.FirstOrDefault(static s => s.AbsArea > 0.0, (-1, default, 0.0)).Index;
         foreach (var (_, holeRing) in holes)
         {
             var assigned = FindContainingShell(holeRing, sortedShells, budget);
             if (assigned < 0)
             {
-                assigned = fallbackShellIdx;
-            }
-
-            if (assigned < 0)
-            {
+                orphanShells.Add(holeRing);
                 continue;
             }
 
@@ -576,7 +587,7 @@ internal static class GeoServicesJsonWkbWriter
             list.Add(holeRing.WkbBuffer);
         }
 
-        return assignments;
+        return (assignments, orphanShells);
     }
 
     private static int FindContainingShell(
