@@ -123,6 +123,26 @@ public sealed class PostgresConsoleStateStoreTests(DatabaseFixtureAdapter databa
     }
 
     [IntegrationTest]
+    public async Task AccessTierDowngradedToPrivateOnTaskB_DisablesEmbedAndRefusesTokenOnTaskA()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var taskA = Shares(harness);
+        var taskB = Shares(harness);
+        await taskA.SetEmbedAsync("map-priv", ConsoleShareAccessTier.PublicLink, true, ConsoleEmbedAudience.Map, "owner");
+        var token = await taskA.MintEmbedTokenAsync(
+            "map-priv", ConsoleShareAccessTier.PublicLink, ConsoleEmbedAudience.Map, TimeSpan.FromMinutes(10), "owner");
+
+        (await taskB.RedeemEmbedTokenAsync(token.Token!))!.ItemId.Should().Be("map-priv");
+
+        await taskB.UpdateAccessTierAsync("map-priv", ConsoleShareAccessTier.Private, "owner");
+        var state = await taskA.GetAsync("map-priv");
+        state!.AccessTier.Should().Be(ConsoleShareAccessTier.Private);
+        state.EmbedEnabled.Should().BeFalse();
+        state.EmbedAudience.Should().BeNull();
+        (await taskA.RedeemEmbedTokenAsync(token.Token!)).Should().BeNull();
+    }
+
+    [IntegrationTest]
     public async Task OpenDataPageSavedOnTaskA_IsServedByTaskBAndAfterRestart()
     {
         await using var harness = await CreateHarnessAsync();
