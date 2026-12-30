@@ -2,15 +2,17 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.GeoServicesSql;
+using Honua.Core.Queries.Filters.OData;
 using Honua.Db.Postgres.Queries.Filters;
 
 namespace Honua.Db.Postgres.Tests.Queries.Filters;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public class PostgresSqlFilterTranslatorTests
+public partial class PostgresSqlFilterTranslatorTests
 {
     private readonly PostgresSqlFilterTranslator _translator = new();
     private readonly MetadataV2Object _resource;
@@ -558,15 +560,17 @@ public class PostgresSqlFilterTranslatorTests
     [Fact]
     public void Translate_SpatialDistance_ContextNotGeographicSweref99_KeepsPlanarFallback()
     {
-        // The narrow geodesic-safe bucket excludes SWEREF99 (4619). Without an explicit IsGeographic
-        // flag, 4619 stays on the planar path; the primary spatial_ref_sys-derived flag still
-        // classifies it correctly.
-        var resource = CreateResource(new MetadataV2SpatialReference
-        {
-            Srid = 4619,
-            Crs = "EPSG:4619",
-            IsGeographic = false,
-        });
+        var context = FilterTranslationContext.FromColumns(
+            [
+                new FilterTranslationContext.ContextField("id", MetadataV2FieldType.Integer, IsGeometry: false, IsPrimaryKey: true),
+                new FilterTranslationContext.ContextField("geom", MetadataV2FieldType.Geometry, IsGeometry: true, IsPrimaryKey: false),
+            ],
+            primaryKeyName: "id",
+            geometryColumnName: "geom",
+            wkid: 4619,
+            geometryType: GeometryType.Point,
+            resourceName: "TestLayer",
+            isGeographic: false);
         var wkb = new byte[] { 1, 2, 3, 4 };
         var geometry = new GeometryLiteral(wkb, 4619, "POINT(1 2)");
         var distance = new Literal(100, LiteralType.Number);
@@ -576,7 +580,7 @@ public class PostgresSqlFilterTranslatorTests
             geometry,
             distance);
 
-        var result = _translator.Translate(spatial, resource);
+        var result = _translator.Translate(spatial, context);
 
         result.Sql.Should().Be("ST_DWithin(\"geom\"::geometry, ST_GeomFromWKB(@p0, @p1), @p2)");
     }
@@ -1563,5 +1567,35 @@ public class PostgresSqlFilterTranslatorTests
         result.Sql.Should().Contain("MOD(");
         result.Sql.Should().Contain("::numeric");
         result.Sql.Should().NotContain(" % ");
+    }
+
+    [Theory]
+    [InlineData(SpatialOperator.DWithin)]
+    [InlineData(SpatialOperator.Beyond)]
+    public void Translate_FesDistanceInMeters_OnSirgas2000LayerWithoutIsGeographicFlag_UsesGeographyMeters(
+        SpatialOperator spatialOperator)
+    {
+        var resource = CreateResource(new MetadataV2SpatialReference
+        {
+            Srid = 4674,
+            Crs = "EPSG:4674",
+            IsGeographic = false,
+        });
+        var wkb = new byte[] { 1, 2, 3, 4 };
+        var geometry = new GeometryLiteral(wkb, 4674, "POINT(-47.9 -15.8)");
+        var spatial = new SpatialDistancePredicate(
+            spatialOperator,
+            new PropertyReference("geom"),
+            geometry,
+            new Literal(1000d, LiteralType.Number))
+        {
+            DistanceInMeters = true,
+        };
+
+        var result = _translator.Translate(spatial, resource);
+
+        result.Sql.Should().Contain("ST_Transform(\"geom\"::geometry, 4326)::geography");
+        result.Sql.Should().NotContain("spatial_ref_sys");
+        result.Parameters.Should().Contain(1000d);
     }
 }

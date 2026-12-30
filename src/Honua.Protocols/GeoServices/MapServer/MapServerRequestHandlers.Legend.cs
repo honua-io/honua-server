@@ -517,7 +517,9 @@ internal static partial class MapServerEndpoints
             return new LayerLegendResult(classifiedEntries ?? [], error);
         }
 
-        var entries = TryBuildAdvertisedClassifiedRendererEntries(layer, options)
+        var entries = (layer.DrawingInfoJson is null
+                ? TryBuildAdvertisedClassifiedRendererEntries(layer, options)
+                : null)
             ?? BuildLegendEntries(styleLayers, layer.GeometryType, options);
         return new LayerLegendResult(entries, null);
     }
