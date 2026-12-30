@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Honua.Infrastructure.Rendering;
 
@@ -46,67 +45,32 @@ internal static partial class MapLibreStyleNormalizer
             return true;
         }
 
-        if (TryValidateHexColor(trimmed))
+        if (trimmed[0] == '#')
         {
-            return true;
+            return CssColorParser.Parse(trimmed) is not null;
         }
 
         return TryValidateColorFunction(trimmed);
     }
 
-    private static bool TryValidateHexColor(string color)
-    {
-        if (color[0] != '#')
-        {
-            return false;
-        }
-
-        var length = color.Length - 1;
-        if (length is not (3 or 4 or 6 or 8))
-        {
-            return false;
-        }
-
-        for (var index = 1; index < color.Length; index++)
-        {
-            if (!Uri.IsHexDigit(color[index]))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     private static bool TryValidateColorFunction(string color)
     {
-        var openParen = color.IndexOf('(');
-        if (openParen <= 0 || color[^1] != ')')
+        if (CssColorParser.ExtractFunctionArguments(color, "rgb") is { } rgbArguments)
         {
-            return false;
+            return TryValidateRgbArguments(rgbArguments);
         }
 
-        var functionName = color[..openParen].Trim();
-        var body = color[(openParen + 1)..^1].Trim();
-        if (body.Length == 0)
+        if (CssColorParser.ExtractFunctionArguments(color, "hsl") is { } hslArguments)
         {
-            return false;
+            return TryValidateHslArguments(hslArguments);
         }
 
-        return functionName.ToLowerInvariant() switch
-        {
-            "rgb" => TryValidateRgbFunction(body, allowAlpha: true),
-            "rgba" => TryValidateRgbFunction(body, allowAlpha: true),
-            "hsl" => TryValidateHslFunction(body, allowAlpha: true),
-            "hsla" => TryValidateHslFunction(body, allowAlpha: true),
-            _ => false
-        };
+        return false;
     }
 
-    private static bool TryValidateRgbFunction(string body, bool allowAlpha)
+    private static bool TryValidateRgbArguments(string[] components)
     {
-        var components = SplitCssFunctionArguments(body);
-        if (components.Length != 3 && !(allowAlpha && components.Length == 4))
+        if (components.Length is not (3 or 4))
         {
             return false;
         }
@@ -117,38 +81,17 @@ internal static partial class MapLibreStyleNormalizer
                (components.Length == 3 || TryValidateAlphaComponent(components[3]));
     }
 
-    private static bool TryValidateHslFunction(string body, bool allowAlpha)
+    private static bool TryValidateHslArguments(string[] components)
     {
-        var components = SplitCssFunctionArguments(body);
-        if (components.Length != 3 && !(allowAlpha && components.Length == 4))
+        if (components.Length is not (3 or 4))
         {
             return false;
         }
 
-        return TryValidateFiniteCssNumber(StripHueUnit(components[0]), out _) &&
+        return CssColorParser.ParseHueDegrees(components[0]) is not null &&
                TryValidatePercentageComponent(components[1]) &&
                TryValidatePercentageComponent(components[2]) &&
                (components.Length == 3 || TryValidateAlphaComponent(components[3]));
-    }
-
-    private static string StripHueUnit(string component)
-    {
-        var trimmed = component.Trim();
-        var matchedUnit = HueUnitSuffixes
-            .FirstOrDefault(unit => trimmed.EndsWith(unit, StringComparison.OrdinalIgnoreCase));
-
-        return matchedUnit is not null ? trimmed[..^matchedUnit.Length] : trimmed;
-    }
-
-    private static string[] SplitCssFunctionArguments(string body)
-    {
-        if (body.Contains(','))
-        {
-            return body.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        }
-
-        return body.Replace("/", " ", StringComparison.Ordinal)
-            .Split(' ', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
     }
 
     private static bool TryValidateRgbComponent(string component)

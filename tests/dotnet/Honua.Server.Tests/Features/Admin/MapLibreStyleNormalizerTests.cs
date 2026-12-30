@@ -4,6 +4,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Rendering;
 using Honua.Server.Features.Styling;
 using Honua.TestKit.Attributes;
 
@@ -185,6 +186,61 @@ public sealed class MapLibreStyleNormalizerTests
 
         normalized.Should().BeFalse();
         error.Should().Contain("source-layer");
+    }
+
+    [UnitTheory]
+    [InlineData("steelblue")]
+    [InlineData("cyan")]
+    [InlineData("#ff000080")]
+    [InlineData("#f008")]
+    [InlineData("rgb(255, 0, 0)")]
+    [InlineData("rgba(255, 0, 0, 0.5)")]
+    [InlineData("rgb(255 0 0 / 0.5)")]
+    [InlineData("rgb(255 0 0 / 50%)")]
+    [InlineData("rgb(100%, 60%, 20%)")]
+    [InlineData("hsl(120, 100%, 50%)")]
+    [InlineData("hsl(120 100% 50%)")]
+    [InlineData("hsl(120deg 100% 50% / 50%)")]
+    [InlineData("hsl(0.5turn 100% 50%)")]
+    public void TryNormalize_ValidCssColor4Literal_MatchesStyleAndRenderingParsers(string color)
+    {
+        var style = ParseJson($$"""{"version":8,"layers":[{"id":"c","type":"circle","paint":{"circle-color":{{JsonSerializer.Serialize(color)}}}}]}""");
+
+        MapLibreStyleNormalizer.TryNormalize(style, _layer, out _, out var error).Should().BeTrue(error);
+        StyleJsonUtilities.TryParseMapLibreColor(color, out _).Should().BeTrue();
+        ExpressionEvaluator.TryParseColor(color, out _).Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("rgb(255 0 0 0.5)")]
+    [InlineData("hsl(120 100% 50% 0.5)")]
+    [InlineData("rgb(255/0/0)")]
+    [InlineData("rgb(255,0,0,)")]
+    [InlineData("rgb(255, 0, 0 / 0.5)")]
+    [InlineData("rgb(50%%, 0%, 0%)")]
+    [InlineData("rgba(255, 0, 0, invalid)")]
+    [InlineData("hsl(120, 100, 50)")]
+    [InlineData("ff0000")]
+    public void TryNormalize_MalformedCssColorLiteral_RejectedByValidatorAndParsers(string color)
+    {
+        var style = ParseJson($$"""{"version":8,"layers":[{"id":"c","type":"circle","paint":{"circle-color":{{JsonSerializer.Serialize(color)}}}}]}""");
+
+        MapLibreStyleNormalizer.TryNormalize(style, _layer, out _, out _).Should().BeFalse();
+        StyleJsonUtilities.TryParseMapLibreColor(color, out _).Should().BeFalse();
+        ExpressionEvaluator.TryParseColor(color, out _).Should().BeFalse();
+    }
+
+    [UnitTheory]
+    [InlineData("rgba(255, 0, 0, 2)", 255)]
+    [InlineData("rgba(255, 0, 0, 1.5)", 255)]
+    [InlineData("rgb(255 0 0 / 150%)", 255)]
+    [InlineData("rgb(255 0 0 / -10%)", 0)]
+    public void TryParseColor_OutOfRangeAlpha_ClampsInStyleAndRenderingParsers(string color, byte expectedAlpha)
+    {
+        StyleJsonUtilities.TryParseMapLibreColor(color, out var styleColor).Should().BeTrue();
+        styleColor.A.Should().Be(expectedAlpha);
+        ExpressionEvaluator.TryParseColor(color, out var renderColor).Should().BeTrue();
+        renderColor.Alpha.Should().Be(expectedAlpha);
     }
 
     private static JsonElement ParseJson(string json)

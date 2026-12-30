@@ -123,7 +123,7 @@ internal static class CssColorParser
             return null;
         }
 
-        if (ParseHueChannel(parts[0]) is not { } hueDegrees
+        if (ParseHueDegrees(parts[0]) is not { } hueDegrees
             || ParsePercentageChannel(parts[1]) is not { } saturation
             || ParsePercentageChannel(parts[2]) is not { } lightness)
         {
@@ -141,7 +141,7 @@ internal static class CssColorParser
         return rgb.WithAlpha(alpha);
     }
 
-    private static string[]? ExtractFunctionArguments(string text, string baseName)
+    public static string[]? ExtractFunctionArguments(string text, string baseName)
     {
         var start = text.IndexOf('(');
         if (start <= 0 || text[^1] != ')' || text.IndexOf(')', start + 1) != text.Length - 1)
@@ -191,7 +191,7 @@ internal static class CssColorParser
             : null;
     }
 
-    private static double? ParseHueChannel(string input)
+    public static double? ParseHueDegrees(string input)
     {
         var trimmed = input.Trim();
         var matchedUnit = HueUnitSuffixes
@@ -199,7 +199,7 @@ internal static class CssColorParser
         var unit = matchedUnit ?? "deg";
         if (matchedUnit is not null)
         {
-            trimmed = trimmed[..^matchedUnit.Length].TrimEnd();
+            trimmed = trimmed[..^matchedUnit.Length];
         }
 
         if (!double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
@@ -244,7 +244,7 @@ internal static class CssColorParser
         var isPercent = trimmed.EndsWith('%');
         if (isPercent)
         {
-            trimmed = trimmed.TrimEnd('%');
+            trimmed = trimmed[..^1];
         }
 
         if (!double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
@@ -286,9 +286,7 @@ internal static class CssColorParser
 
         var scaled = token.Scale == ChannelScale.Percent
             ? (token.Value / 100d) * 255d
-            : token.Value <= 1d
-                ? token.Value * 255d
-                : token.Value;
+            : token.Value * 255d;
         return (byte)Math.Clamp(scaled, 0d, 255d);
     }
 }

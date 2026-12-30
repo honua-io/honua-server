@@ -1004,6 +1004,9 @@ public class ExpressionEvaluatorTests
         { "hsl(0, 100%, 150%)", new SKColor(255, 255, 255, 255) },
         { "hsl(120, -20%, 50%)", new SKColor(128, 128, 128, 255) },
         { "hsl(0, 100%, -20%)", new SKColor(0, 0, 0, 255) },
+        { "rgba(255, 0, 0, 2)", new SKColor(255, 0, 0, 255) },
+        { "rgba(255, 0, 0, -0.5)", new SKColor(255, 0, 0, 0) },
+        { "rgb(255 0 0 / 150%)", new SKColor(255, 0, 0, 255) },
     };
 
     [UnitTheory]
@@ -1025,8 +1028,7 @@ public class ExpressionEvaluatorTests
     [UnitTest]
     public void EvaluateColor_InterpolateWithNamedCssColor_EvaluatesWithoutThrowing()
     {
-        var expr = MapLibreExpressionParser.Parse(
-            """["interpolate", ["linear"], ["get", "value"], 0, "steelblue", 100, "cyan"]""");
+        var expr = MapLibreExpressionParser.Parse("""["interpolate", ["linear"], ["get", "value"], 0, "steelblue", 100, "cyan"]""");
         ExpressionEvaluator.EvaluateColor(expr, Props(("value", 0.0)), _noZoom).Should().Be(new SKColor(70, 130, 180, 255));
         ExpressionEvaluator.EvaluateColor(expr, Props(("value", 100.0)), _noZoom).Should().Be(new SKColor(0, 255, 255, 255));
     }
