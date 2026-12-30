@@ -4,6 +4,7 @@
 using System.Globalization;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
@@ -24,6 +25,7 @@ public sealed partial class SingleTransactionLayerPublishingTests(PostgresFixtur
     private readonly string _environment = $"single_tx_{Guid.NewGuid():N}";
     private readonly string _serviceName = $"single_tx_svc_{Guid.NewGuid():N}";
     private readonly string _otherServiceName = $"single_tx_other_{Guid.NewGuid():N}";
+    private readonly List<int> _seededLayerIds = [];
     private string _schema = null!;
 
     public async Task InitializeAsync()
@@ -55,12 +57,15 @@ public sealed partial class SingleTransactionLayerPublishingTests(PostgresFixtur
             DELETE FROM honua.services WHERE service_name IN (@serviceName, @otherServiceName);
             DELETE FROM honua.metadata_v2_current WHERE environment = @environment;
             DELETE FROM honua.metadata_v2_snapshots WHERE environment = @environment;
+            DELETE FROM honua.features WHERE layer_id = ANY(@seededLayerIds);
+            DELETE FROM honua.unpublished_layer_copies WHERE layer_id = ANY(@seededLayerIds);
             """, command =>
         {
             command.Parameters.AddWithValue("serviceName", _serviceName);
             command.Parameters.AddWithValue("otherServiceName", _otherServiceName);
             command.Parameters.AddWithValue("schema", _schema);
             command.Parameters.AddWithValue("environment", _environment);
+            command.Parameters.AddWithValue("seededLayerIds", _seededLayerIds.ToArray());
         });
         await fixture.DropSchemaAsync(_schema);
     }
@@ -366,7 +371,8 @@ public sealed partial class SingleTransactionLayerPublishingTests(PostgresFixtur
         return (CreatePublisher(graphStore), graphStore);
     }
 
-    private PostgreSqlLayerPublishingService CreatePublisher(IMetadataV2GraphStore graphStore)
+    private PostgreSqlLayerPublishingService CreatePublisher(
+        IMetadataV2GraphStore graphStore, LayerPublishingOptions? publishingOptions = null, ISchemaContext? schemaContext = null)
     {
         var schemaConfiguration = new PostgresSchemaConfiguration("honua", _schema, [_schema, "public"]);
         var discovery = new PostgreSqlTableDiscoveryService(
@@ -379,6 +385,8 @@ public sealed partial class SingleTransactionLayerPublishingTests(PostgresFixtur
             NullLogger<PostgreSqlLayerPublishingService>.Instance,
             metadataSchema: "honua",
             featureStoreConnections: new PostgresRasterMapRendererTests.FixtureConnectionProvider(fixture.DataSource),
+            schemaContext: schemaContext,
+            publishingOptions: publishingOptions,
             schemaConfiguration: schemaConfiguration);
     }
 

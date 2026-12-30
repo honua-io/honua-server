@@ -160,13 +160,12 @@ public sealed partial class OgcTileCacheExportService
     {
         if (!string.IsNullOrWhiteSpace(address.Template))
         {
-            var resolved = address.Template
-                .Replace("{TileMatrixSet}", address.TileMatrixSetIdentifier, StringComparison.Ordinal)
-                .Replace("{TileMatrix}", tile.TileMatrixIdentifier, StringComparison.Ordinal)
-                .Replace("{TileCol}", tile.Column.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-                .Replace("{TileRow}", tile.Row.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-                .Replace("{Style}", address.StyleIdentifier, StringComparison.Ordinal)
-                .Replace("{Layer}", address.LayerIdentifier, StringComparison.Ordinal);
+            var resolved = ReplaceTemplatePlaceholder(address.Template, "TileMatrixSet", address.TileMatrixSetIdentifier);
+            resolved = ReplaceTemplatePlaceholder(resolved, "TileMatrix", tile.TileMatrixIdentifier);
+            resolved = ReplaceTemplatePlaceholder(resolved, "TileCol", tile.Column.ToString(CultureInfo.InvariantCulture));
+            resolved = ReplaceTemplatePlaceholder(resolved, "TileRow", tile.Row.ToString(CultureInfo.InvariantCulture));
+            resolved = ReplaceTemplatePlaceholder(resolved, "Style", address.StyleIdentifier);
+            resolved = ReplaceTemplatePlaceholder(resolved, "Layer", address.LayerIdentifier);
             if (!MigrationSourceUrls.IsSourceRelativeHref(resolved) &&
                 Uri.TryCreate(resolved, UriKind.Absolute, out var templateUri))
             {
@@ -191,5 +190,16 @@ public sealed partial class OgcTileCacheExportService
             });
         var builder = new UriBuilder(address.ServiceUri) { Query = query };
         return builder.Uri;
+    }
+
+    private static string ReplaceTemplatePlaceholder(string template, string placeholderName, string value)
+    {
+        var escaped = Uri.EscapeDataString(value);
+        return template
+            .Replace($"{{{placeholderName}}}", escaped, StringComparison.Ordinal)
+            .Replace($"%7B{placeholderName}%7D", escaped, StringComparison.Ordinal)
+            .Replace($"%7b{placeholderName}%7d", escaped, StringComparison.Ordinal)
+            .Replace($"%7B{placeholderName}%7d", escaped, StringComparison.Ordinal)
+            .Replace($"%7b{placeholderName}%7D", escaped, StringComparison.Ordinal);
     }
 }

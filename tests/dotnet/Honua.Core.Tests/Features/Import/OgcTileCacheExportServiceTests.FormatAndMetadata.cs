@@ -195,7 +195,7 @@ public sealed partial class OgcTileCacheExportServiceTests
         result.Success.Should().BeTrue();
         result.TilesPersisted.Should().Be(1);
         var uri = handler.RequestUris.Should().ContainSingle().Subject;
-        uri.AbsolutePath.Should().Be("/rest/generic/EPSG:3857/EPSG:3857:0/0/0.png");
+        uri.AbsolutePath.Should().Be("/rest/generic/EPSG%3A3857/EPSG%3A3857%3A0/0/0.png");
     }
 
     internal static OgcServiceMigrationScanner CreateTestScanner(HttpClient httpClient)
