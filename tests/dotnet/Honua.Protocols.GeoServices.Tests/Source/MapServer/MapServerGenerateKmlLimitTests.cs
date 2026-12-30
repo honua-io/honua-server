@@ -108,9 +108,13 @@ public sealed class MapServerGenerateKmlLimitTests : IAsyncLifetime
             (2, 212, false, "kml-layer-2"),
         ];
 
+        var mapLayerType = graph.Publications
+            .First(publication => publication.ServiceId == WebAppFixture.TestServiceId && publication.LayerIndex == WebAppFixture.TestLayerId)
+            .PublicationType;
+
         foreach (var spec in specs)
         {
-            AddKmlLayerMetadata((resources, bindings, publications), (serviceId, spec.PublicId, spec.StorageId, spec.DefaultVisible));
+            AddKmlLayerMetadata((resources, bindings, publications), (serviceId, spec.PublicId, spec.StorageId, spec.DefaultVisible, mapLayerType));
             await InsertNamedFeatureAsync(spec.StorageId, spec.FeatureName);
         }
 
@@ -138,7 +142,7 @@ public sealed class MapServerGenerateKmlLimitTests : IAsyncLifetime
 
     private static void AddKmlLayerMetadata(
         (List<MetadataV2Object> Resources, List<MetadataV2StorageBinding> Bindings, List<MetadataV2Layer> Publications) graphLists,
-        (string ServiceId, int PublicId, int StorageId, bool DefaultVisible) spec)
+        (string ServiceId, int PublicId, int StorageId, bool DefaultVisible, MetadataV2LayerType PublicationType) spec)
     {
         var resourceId = $"res-{spec.ServiceId}-{spec.PublicId}";
         var bindingId = $"bind-{spec.ServiceId}-{spec.PublicId}";
@@ -160,7 +164,7 @@ public sealed class MapServerGenerateKmlLimitTests : IAsyncLifetime
             ResourceId = resourceId,
             StorageBindingId = bindingId,
             Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
-            PublicationType = MetadataV2LayerType.EsriMapLayer,
+            PublicationType = spec.PublicationType,
             Identifier = new MetadataV2LayerIdentifier { Value = spec.PublicId.ToString(CultureInfo.InvariantCulture), IsNumeric = true },
         });
     }
