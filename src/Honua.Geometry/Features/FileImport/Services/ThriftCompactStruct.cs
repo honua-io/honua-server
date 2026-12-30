@@ -55,6 +55,10 @@ internal sealed class ThriftCompactStruct
     public IReadOnlyList<object> ListField(short id)
         => (Value(id) as ThriftList ?? throw new InvalidDataException($"Thrift field {id} is not a list.")).Items;
 
+    public IReadOnlyList<ThriftCompactStruct> StructListField(short id)
+        => [.. ListField(id).Select(item => item as ThriftCompactStruct
+            ?? throw new InvalidDataException($"Thrift field {id} is not a list of structs."))];
+
     public string? StringField(short id)
         => _fields.Find(field => field.Id == id) is { Type: Binary, Value: byte[] bytes } ? Encoding.UTF8.GetString(bytes) : null;
 

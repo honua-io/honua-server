@@ -51,9 +51,11 @@ public sealed record WorkflowPackageVersion
 
 public sealed record WorkflowGraph
 {
-    public string SchemaVersion { get; init; } = "workflow-package.v1";
+    public string SchemaVersion { get; init => field = value ?? "workflow-package.v1"; } = "workflow-package.v1";
 
-    public required IReadOnlyList<WorkflowNode> Nodes { get; init; }
+    // Draft graphs may be saved while still incomplete; null or omitted values normalize to empty so
+    // stored JSON with WhenWritingNull always opens and can be corrected later.
+    public IReadOnlyList<WorkflowNode> Nodes { get; init => field = value ?? []; } = [];
 
     public IReadOnlyList<WorkflowEdge> Edges { get; init => field = value ?? []; } = [];
 
@@ -67,9 +69,9 @@ public sealed record WorkflowGraph
 
 public sealed record WorkflowNode : WorkflowStepExecutionOptions
 {
-    public required string NodeId { get; init; }
+    public string NodeId { get; init => field = value ?? string.Empty; } = string.Empty;
 
-    public required string NodeTypeId { get; init; }
+    public string NodeTypeId { get; init => field = value ?? string.Empty; } = string.Empty;
 
     public IReadOnlyDictionary<string, string> Parameters { get; init => field = value ?? new Dictionary<string, string>(); } = new Dictionary<string, string>();
 
@@ -80,9 +82,9 @@ public sealed record WorkflowNode : WorkflowStepExecutionOptions
 
 public sealed record WorkflowEdge
 {
-    public required string SourceNodeId { get; init; }
+    public string SourceNodeId { get; init => field = value ?? string.Empty; } = string.Empty;
 
-    public required string TargetNodeId { get; init; }
+    public string TargetNodeId { get; init => field = value ?? string.Empty; } = string.Empty;
 
     public WorkflowEdgeKind Kind { get; init; } = WorkflowEdgeKind.Data;
 
@@ -93,7 +95,7 @@ public sealed record WorkflowEdge
 
 public sealed record WorkflowSchedule
 {
-    public required string CronExpression { get; init; }
+    public string CronExpression { get; init => field = value ?? string.Empty; } = string.Empty;
 
     public string? TimeZone { get; init; }
 

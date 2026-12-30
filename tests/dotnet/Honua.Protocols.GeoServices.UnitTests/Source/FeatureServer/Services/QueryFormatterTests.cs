@@ -473,6 +473,50 @@ public sealed partial class QueryFormatterTests
         coordinates[2].GetDouble().Should().Be(3);
     }
 
+    [UnitTest]
+    public async Task StreamAsGeoJsonAsync_WithZEnabledLayerAndReturnZFalse_PreservesZOrdinates()
+    {
+        var limitsOptions = Options.Create(new LimitsOptions());
+        var resource = CreatePointLayer() with { Display = new MetadataV2ObjectDisplay { HasZ = true } };
+        var feature = Feature.Create(
+            1,
+            CreateMeasuredPointGeometry(1, 2, 3, 4),
+            ImmutableDictionary<string, object?>.Empty.Add("name", "alpha"));
+
+        var formatter = new QueryFormatter(limitsOptions, new PbfQueryFormatter(limitsOptions), NullLogger<QueryFormatter>.Instance);
+        var (materializedResponse, _) = await formatter.FormatQueryResultAsync(
+            QueryResult<Feature>.Create(1, [feature]), resource, format: "geojson", returnGeometry: true,
+            outputSrid: null, returnZ: false, returnM: false, geometryPrecision: null, maxAllowableOffset: null);
+
+        using var stream = new MemoryStream();
+        var writer = PipeWriter.Create(stream, new StreamPipeWriterOptions(leaveOpen: true));
+        await new StreamingQueryFormatter(limitsOptions).StreamAsGeoJsonAsync(
+            SingleFeatureStream(feature), resource, returnGeometry: true, returnZ: false, returnM: false,
+            geometryPrecision: null, maxAllowableOffset: null, outFields: null, hasMoreResults: false, outputStream: writer);
+        await writer.CompleteAsync();
+
+        var materializedCoords = ReadFirstFeatureCoordinates(
+            JsonSerializer.Serialize(materializedResponse, FeatureServerJsonContext.Default.GeoJsonFeatureSet));
+        var streamedCoords = ReadFirstFeatureCoordinates(System.Text.Encoding.UTF8.GetString(stream.ToArray()));
+
+        materializedCoords.Should().Equal(1, 2, 3);
+        streamedCoords.Should().Equal(1, 2, 3);
+
+        static async IAsyncEnumerable<Feature> SingleFeatureStream(Feature item)
+        {
+            yield return item;
+            await Task.CompletedTask;
+        }
+    }
+
+    private static double[] ReadFirstFeatureCoordinates(string geoJson)
+    {
+        using var document = JsonDocument.Parse(geoJson);
+        return document.RootElement.GetProperty("features")[0]
+            .GetProperty("geometry").GetProperty("coordinates")
+            .EnumerateArray().Select(item => item.GetDouble()).ToArray();
+    }
+
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
     public async Task FormatQueryResultAsync_WithJson_OmitsNullExtentAndFalseDimensionFlags()

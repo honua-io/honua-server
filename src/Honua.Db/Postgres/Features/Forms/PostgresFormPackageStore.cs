@@ -102,13 +102,13 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
             : null;
     }
 
+    // Versions come straight from the request, so one that cannot exist is not found like any other unknown version.
     public async Task<FormPackageVersion?> GetVersionAsync(
         string formId,
         int version,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(formId);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
 
         var sql = SelectVersionSql() + " WHERE form_id = @form_id AND version = @version";
 
@@ -198,7 +198,6 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(formId);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
         ArgumentNullException.ThrowIfNull(package);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedETag);
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
@@ -253,7 +252,6 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(formId);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
         ArgumentNullException.ThrowIfNull(validation);
 
         var validationJson = SerializeValidation(validation);
@@ -289,7 +287,6 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.FormId);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(request.Version);
         ArgumentNullException.ThrowIfNull(request.Validation);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Actor);
 
@@ -358,7 +355,6 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(formId);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(publishedVersion);
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
 
         var source = await GetVersionAsync(formId, publishedVersion, cancellationToken).ConfigureAwait(false);
@@ -405,7 +401,6 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(formId);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(formVersion);
         ArgumentException.ThrowIfNullOrWhiteSpace(actorHash);
         ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
 

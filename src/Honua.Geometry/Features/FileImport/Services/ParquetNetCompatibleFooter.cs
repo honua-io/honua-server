@@ -35,7 +35,7 @@ internal static class ParquetNetCompatibleFooter
         StripGeospatialAnnotations(metadata);
         var annotatedFooter = ParquetFooter.Encode(metadata);
 
-        foreach (ThriftCompactStruct element in metadata.ListField(FileSchema))
+        foreach (var element in metadata.StructListField(FileSchema))
         {
             RemoveValueAnnotations(element);
         }
@@ -51,7 +51,7 @@ internal static class ParquetNetCompatibleFooter
     {
         var (metadata, footerStart) = ParquetFooter.Read(parquet);
         StripGeospatialAnnotations(metadata);
-        foreach (ThriftCompactStruct element in metadata.ListField(FileSchema))
+        foreach (var element in metadata.StructListField(FileSchema))
         {
             editSchemaElement(element);
         }
@@ -62,7 +62,7 @@ internal static class ParquetNetCompatibleFooter
 
     private static void StripGeospatialAnnotations(ThriftCompactStruct metadata)
     {
-        foreach (ThriftCompactStruct element in metadata.ListField(FileSchema))
+        foreach (var element in metadata.StructListField(FileSchema))
         {
             if (HasLogicalType(element, LogicalTypeGeometry) || HasLogicalType(element, LogicalTypeGeography))
             {
@@ -72,7 +72,7 @@ internal static class ParquetNetCompatibleFooter
 
         foreach (var rowGroup in ParquetFooter.RowGroups(metadata))
         {
-            foreach (ThriftCompactStruct chunk in ParquetFooter.Columns(rowGroup))
+            foreach (var chunk in ParquetFooter.Columns(rowGroup))
             {
                 if (chunk.Has(ColumnChunkMetadata))
                 {
