@@ -336,8 +336,9 @@ public sealed partial class FeatureEditGateTests
     {
         var attributes = ImmutableDictionary<string, object?>.Empty.Add("price", price).Add("discount", discount);
 
-        CalculatedTotal("$feature.price - $feature.discount", attributes).Should().Be(expected);
-        CalculatedTotal("$feature.price - $feature.discount", attributes, precision: null, scale: null).Should().Be(expected);
+        CalculatedTotal(DecimalCalculationResource("$feature.price - $feature.discount"), attributes).Should().Be(expected);
+        CalculatedTotal(DecimalCalculationResource("$feature.price - $feature.discount", precision: null, scale: null), attributes)
+            .Should().Be(expected);
     }
 
     [UnitTest]
@@ -345,22 +346,24 @@ public sealed partial class FeatureEditGateTests
     {
         var attributes = ImmutableDictionary<string, object?>.Empty.Add("price", 100.10d).Add("discount", 99.95d);
 
-        CalculatedTotal("$feature.price - $feature.discount", attributes).Should().Be("0.15");
-        CalculatedTotal("$feature.price * 3", attributes.SetItem("price", 9.95f)).Should().Be("29.85");
-        CalculatedTotal("$feature.price", attributes.SetItem("price", (short)7)).Should().Be("7");
+        CalculatedTotal(DecimalCalculationResource("$feature.price - $feature.discount"), attributes).Should().Be("0.15");
+        CalculatedTotal(DecimalCalculationResource("$feature.price * 3"), attributes.SetItem("price", 9.95f)).Should().Be("29.85");
+        CalculatedTotal(DecimalCalculationResource("$feature.price"), attributes.SetItem("price", (short)7)).Should().Be("7");
     }
 
     [UnitTheory]
-    [InlineData("return 1234567890123456;", 18, 0, "1234567890123456")]
-    [InlineData("return 12345678901234.56;", 18, 2, "12345678901234.56")]
-    [InlineData("Round(12345678901234.561, 2)", 18, 2, "12345678901234.56")]
-    [InlineData("Round(10 / 3, 2) * 100", 18, 2, "333")]
-    [InlineData("Abs(-12345678901234.56)", 18, 2, "12345678901234.56")]
-    [InlineData("Floor(1234567890123456.7)", 18, 0, "1234567890123456")]
-    [InlineData("Ceil(1234567890123455.1)", 18, 0, "1234567890123456")]
+    [InlineData("return 1234567890123456;", 0, "1234567890123456")]
+    [InlineData("return 12345678901234.56;", 2, "12345678901234.56")]
+    [InlineData("Round(12345678901234.561, 2)", 2, "12345678901234.56")]
+    [InlineData("Round(10 / 3, 2) * 100", 2, "333")]
+    [InlineData("Abs(-12345678901234.56)", 2, "12345678901234.56")]
+    [InlineData("Floor(1234567890123456.7)", 0, "1234567890123456")]
+    [InlineData("Ceil(1234567890123455.1)", 0, "1234567890123456")]
     public void AttributeRules_DecimalCalculationWithManyDigits_KeepsEveryDigit(
-        string expression, int precision, int scale, string expected)
-        => CalculatedTotal(expression, ImmutableDictionary<string, object?>.Empty, precision, scale).Should().Be(expected);
+        string expression, int scale, string expected)
+        => CalculatedTotal(
+                DecimalCalculationResource(expression, precision: 18, scale), ImmutableDictionary<string, object?>.Empty)
+            .Should().Be(expected);
 
     [UnitTest]
     public void AttributeRules_DecimalCalculationWithExtraDecimalInLongResult_RejectsRow()
@@ -393,13 +396,11 @@ public sealed partial class FeatureEditGateTests
         prepared.Rejections.Should().ContainSingle().Which.Message.Should().Contain("exact value encoded as text");
     }
 
-    private static object? CalculatedTotal(
-        string expression, ImmutableDictionary<string, object?> attributes, int? precision = 8, int? scale = 2)
+    private static object? CalculatedTotal(MetadataV2Object resource, ImmutableDictionary<string, object?> attributes)
     {
         var batch = FeatureEditBatch.Create(creates: [Feature.Create(0, null, attributes)]);
 
-        var prepared = FeatureEditGate.ApplyAttributeRules(
-            new FeatureEditCheck(DecimalCalculationResource(expression, precision, scale), Scope, batch));
+        var prepared = FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(resource, Scope, batch));
 
         prepared.Rejections.Should().BeEmpty();
         return prepared.Batch.Creates.Should().ContainSingle().Which.Attributes["total"];
