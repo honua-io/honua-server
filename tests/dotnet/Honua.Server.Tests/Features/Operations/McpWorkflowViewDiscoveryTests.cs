@@ -15,7 +15,6 @@ namespace Honua.Server.Tests.Features.OperationsToolset;
 [Collection("Database")]
 [Protocol(TestProtocols.Mcp)]
 [Operation(Operations.Query)]
-[Endpoint("POST /mcp")]
 public sealed class McpWorkflowViewDiscoveryTests : IAsyncLifetime
 {
     private const string Tool = "honua_diagnose_job";
@@ -35,6 +34,7 @@ public sealed class McpWorkflowViewDiscoveryTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("POST /mcp")]
     public async Task ListCapabilities_WithoutAView_GivesTheAddressOfTheViewThatListsTheTool()
     {
         (await ToolNamesAsync("/mcp")).Should().NotContain(Tool);
@@ -47,6 +47,7 @@ public sealed class McpWorkflowViewDiscoveryTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("POST /mcp")]
     public async Task Initialize_WithoutAView_NamesEachViewWithItsAddress()
     {
         var instructions = (await InitializeAsync("/mcp")).GetProperty("instructions").GetString()!;
@@ -57,6 +58,7 @@ public sealed class McpWorkflowViewDiscoveryTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("POST /mcp")]
     public async Task CallTool_FailedCallOutsideTheView_NamesTheViewThatListsTheTool()
     {
         var call = new { name = Tool, arguments = new { } };
