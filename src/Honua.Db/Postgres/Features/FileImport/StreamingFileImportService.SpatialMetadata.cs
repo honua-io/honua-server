@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
@@ -90,6 +91,11 @@ internal sealed partial class StreamingFileImportService
         var mode = options.Request.LoadMode;
         var existed = await EnsureTargetAcceptsLoadAsync(
             transaction, new(options.Request, options.Schema, options.Table), cancellationToken);
+        if (existed && mode is (ImportLoadMode.Append or ImportLoadMode.Upsert)
+            && await DiscardAbandonedEmptyTargetAsync(transaction, (options.Schema, options.Table), cancellationToken))
+        {
+            existed = false;
+        }
         ImportedDatasetSpatialMetadata.Identity? identity = null;
         if (existed)
         {
@@ -100,7 +106,7 @@ internal sealed partial class StreamingFileImportService
             new(transaction, new(_schemaConfiguration.MetadataSchema, options.Schema, options.Table)), (options.Request, existed), cancellationToken);
         if (!mode.SwapsInWholeTable())
         {
-            if (!existed)
+            if (!existed && mode != ImportLoadMode.Append)
             {
                 await EnsureTableAsync(connection, options.Schema, options.Table, storageSrid, cancellationToken, transaction);
                 await MarkImportBookkeepingAsync(transaction, (options.Schema, options.Table), cancellationToken);
@@ -110,7 +116,7 @@ internal sealed partial class StreamingFileImportService
                     connection, transaction, _schemaConfiguration.MetadataSchema, options.Schema, options.Table, "geometry",
                     identity.Value, storageSrid, options.CoordinateEpoch, cancellationToken);
             }
-            else
+            else if (existed)
             {
                 var facts = await ImportedDatasetSpatialMetadata.ReadAsync(
                     connection, transaction, _schemaConfiguration.MetadataSchema, options.Schema, options.Table, "geometry",
@@ -130,7 +136,7 @@ internal sealed partial class StreamingFileImportService
         var requestedDatumSelection = ResolveRequestedDatumSelection(options.Request, options.SourceSrid, storageSrid);
         var existingRows = existed ? await CountTargetRowsAsync(connection, (options.Schema, options.Table), cancellationToken) : (long?)null;
         var stagedAppend = mode == ImportLoadMode.Append &&
-            await TargetIsImporterOwnedAsync(connection, options.Schema, options.Table, cancellationToken, transaction);
+            (!existed || await TargetIsImporterOwnedAsync(connection, options.Schema, options.Table, cancellationToken, transaction));
         if (options.Request.CommitParticipant is not null && !mode.SwapsInWholeTable() && !stagedAppend)
         {
             // Keep the direct-mode refusal inside preparation so new schema/facts roll back too.
@@ -270,4 +276,97 @@ internal sealed partial class StreamingFileImportService
         }
     }
 
+    // A first append or upsert killed before its rows committed can leave an empty importer-owned shell with
+    // no published layers, no key, no geometry kind, no promoted user columns, and no committed job
+    // receipts. Discard that abandoned shell so the retry starts fresh. A shell that a view or another object
+    // depends on stays, and the retry loads into it.
+    private async Task<bool> DiscardAbandonedEmptyTargetAsync(
+        NpgsqlTransaction transaction, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        var connection = transaction.Connection!;
+        if (!await TargetIsImporterOwnedAsync(connection, target.Schema, target.Table, cancellationToken, transaction))
+        {
+            return false;
+        }
+
+        if (await ReadImportedGeometryTypeAsync(connection, transaction, target.Schema, target.Table, cancellationToken) is not null)
+        {
+            return false;
+        }
+
+        var published = await PublishedImportLayers.ReadAsync(
+            transaction, new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table), cancellationToken);
+        if (published.Count > 0 || await HasCommittedHistoryOrTypedColumnsAsync(transaction, target, cancellationToken))
+        {
+            return false;
+        }
+
+        // The import lock does not stop other writers. This table lock waits for them, so the check below sees their rows.
+        await ImportTableOwnership.AssertExistingOwnedAsync(connection, target.Schema, target.Table, cancellationToken);
+        var qualified = $"{SqlIdentifier.QuoteIdentifier(target.Schema)}.{SqlIdentifier.QuoteIdentifier(target.Table)}";
+        if (await HasRowsAsync(transaction, qualified, cancellationToken)
+            || !await TryDropWithoutDependentsAsync(transaction, qualified, cancellationToken))
+        {
+            return false;
+        }
+
+        await ImportedDatasetSpatialMetadata.DeleteAsync(
+            transaction, (_schemaConfiguration.MetadataSchema, target.Schema, target.Table), cancellationToken);
+        return true;
+    }
+
+    private static async Task<bool> HasRowsAsync(
+        NpgsqlTransaction transaction, string qualifiedTable, CancellationToken cancellationToken)
+    {
+        await using var hasRows = new NpgsqlCommand(
+            $"SELECT EXISTS (SELECT 1 FROM {qualifiedTable} LIMIT 1)", transaction.Connection, transaction);
+        return await hasRows.ExecuteScalarAsync(cancellationToken) is true;
+    }
+
+    private static async Task<bool> TryDropWithoutDependentsAsync(
+        NpgsqlTransaction transaction, string qualifiedTable, CancellationToken cancellationToken)
+    {
+        const string savepoint = "discard_abandoned_target";
+        await transaction.SaveAsync(savepoint, cancellationToken);
+        try
+        {
+            await DropOwnedTableInTransactionAsync(transaction, qualifiedTable, cancellationToken);
+            return true;
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.DependentObjectsStillExist)
+        {
+            await transaction.RollbackAsync(savepoint, cancellationToken);
+            return false;
+        }
+    }
+
+    private async Task<bool> HasCommittedHistoryOrTypedColumnsAsync(
+        NpgsqlTransaction transaction, (string Schema, string Table) target, CancellationToken cancellationToken)
+    {
+        var registry = ImportedDatasetSpatialMetadata.RegistryTable(_schemaConfiguration.MetadataSchema);
+        await using (var history = new NpgsqlCommand($"""
+            SELECT EXISTS (
+                SELECT 1 FROM {registry}
+                WHERE schema_name = @schema AND table_name = @table AND geometry_column = 'geometry'
+                  AND (key_field IS NOT NULL OR key_fields IS NOT NULL OR COALESCE(cardinality(committed_job_ids), 0) > 0))
+            """, transaction.Connection, transaction))
+        {
+            history.Parameters.AddWithValue("schema", target.Schema);
+            history.Parameters.AddWithValue("table", target.Table);
+            if (await history.ExecuteScalarAsync(cancellationToken) is true)
+            {
+                return true;
+            }
+        }
+
+        await using var userColumns = new NpgsqlCommand("""
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema = @schema AND table_name = @table
+                  AND column_name NOT IN ('id', 'geometry', 'properties', 'created_at'))
+            """, transaction.Connection, transaction);
+        userColumns.Parameters.AddWithValue("schema", target.Schema);
+        userColumns.Parameters.AddWithValue("table", target.Table);
+        return await userColumns.ExecuteScalarAsync(cancellationToken) is true;
+    }
 }

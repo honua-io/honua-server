@@ -64,19 +64,17 @@ public sealed class GdalMultidimPinnedFixtureContractTests
             Options.Create(new AzureBlobOptions()),
             NullLogger<ProcessGdalCommandRunner>.Instance);
 
-        await ExecuteAndVerifyPinnedNetCdfAsync(runner);
+        await ExecuteAndVerifyPinnedNetCdfAsync(_ => runner);
     }
 
     [IntegrationTest]
     [Trait("Category", "RasterExecutionProof")]
     public async Task Execute_PinnedNetCdfFixture_RunsPinnedContainerGdalAndDecodesExactSubset()
     {
-        var runner = GdalProofRuntime.CreateRunner();
-
-        await ExecuteAndVerifyPinnedNetCdfAsync(runner);
+        await ExecuteAndVerifyPinnedNetCdfAsync(GdalProofRuntime.CreateRunner);
     }
 
-    private static async Task ExecuteAndVerifyPinnedNetCdfAsync(IGdalCommandRunner runner)
+    private static async Task ExecuteAndVerifyPinnedNetCdfAsync(Func<string, IGdalCommandRunner> createRunner)
     {
         var scratch = GdalCli.NewScratch("honua-multidim-pinned-contract");
         try
@@ -84,7 +82,7 @@ public sealed class GdalMultidimPinnedFixtureContractTests
             var ncPath = StageFixtureFile(scratch);
             ComputeSha256Hex(ncPath).Should().Be(PinnedNetCdfSha256);
 
-            var artifact = await RunExecutorAsync(runner, scratch);
+            var artifact = await RunExecutorAsync(createRunner(scratch), scratch);
             using var envelope = JsonDocument.Parse(artifact);
             var metadata = MapEnvelope(envelope.RootElement);
             AssertMappedMetadata(metadata);

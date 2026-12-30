@@ -154,7 +154,7 @@ public sealed class RouteAuthorizationInventoryGuardTests : IAsyncLifetime
         var allowList = ReadAllowList();
         reviewed.Should().AllSatisfy(line => allowList.Should().Contain(line,
             "Event-mode routes the runtime inventory cannot see are still listed in {0}", AllowListFileName));
-        Regex.Count(source, @"CheckAuthorization\(").Should().BeGreaterThan(reviewed.Length,
+        Regex.Count(source, @"CheckAuthorizationAsync\(").Should().BeGreaterThan(reviewed.Length,
             "each handler (plus the helper definition) must run the shared-secret token check");
     }
 
