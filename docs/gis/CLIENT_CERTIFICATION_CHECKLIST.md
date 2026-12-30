@@ -227,9 +227,9 @@ to executable native cases, not additional test passes or a new denominator.
 ### Historical operation totals
 | Lane | Client build | Recorded passes | Excluded | Open |
 |---|---|---|---|---|
-| `qgis-ui` | QGIS 3.44.14 LTR | 50 | 31 | 13 |
+| `qgis-ui` | QGIS 3.44.14 LTR | 50 | 29 | 15 |
 | `pyqgis` | QGIS 3.44.14 LTR | 61 | 5 | 28 |
-**111 recorded passes, 36 exclusions, 41 open cells (188 historical cells).**
+**111 recorded passes, 34 exclusions, 43 open cells (188 historical cells).**
 ### Cells
 Historical `closed` totals include `pass`, `n/a-no-client` and `n/a-superseded`.
 Exclusions are not passes; historical passes are not fresh shipping acceptance.
@@ -400,12 +400,12 @@ in `docs/gis/data/client-certification-checklist.v1.json`.
 #### ogc-api-maps 1.0
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| map | n/a-no-client | pass |
+| map | blocked | pass |
 
 #### ogc-api-coverages 1.0
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| coverage | n/a-no-client | pass |
+| coverage | blocked | pass |
 
 #### ogc-api-records 1.0
 | Operation | `qgis-ui` | `pyqgis` |

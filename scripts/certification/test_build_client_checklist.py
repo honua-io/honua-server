@@ -174,6 +174,23 @@ class ExclusionReviewTests(unittest.TestCase):
                 self.assertEqual("blocked", cell["state"])
                 self.assertEqual("pass", cell["previous_pass"]["state"])
                 self.assertTrue(cell["citation"])
+        for protocol, operation in (
+            ("ogc-api-coverages", "coverage"),
+            ("ogc-api-maps", "map"),
+        ):
+            with self.subTest(protocol=protocol, operation=operation, lane="qgis-ui"):
+                row = next(r for r in rows if r["protocol"] == protocol and r["operation"] == operation)
+                cell = row["lanes"]["qgis-ui"]
+                self.assertEqual("blocked", cell["state"])
+                self.assertTrue(cell["citation"].startswith("Exclusion evidence review pending"))
+                self.assertEqual("n/a-no-client", cell["previous_exclusion"]["state"])
+        processes = next(
+            r for r in rows
+            if r["protocol"] == "ogc-api-processes" and r["operation"] == "processes-execute"
+        )["lanes"]["qgis-ui"]
+        self.assertEqual("n/a-no-client", processes["state"])
+        self.assertEqual("n/a-no-client", processes["previous_exclusion"]["state"])
+        self.assertEqual("blocked", processes["previous_review"]["state"])
 
     def test_numeric_sampling_does_not_certify_imageserver_identify(self):
         rows = checklist.build_rows(apply_results=False)

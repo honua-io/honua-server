@@ -498,6 +498,39 @@ def _receipt_result_defects(
     return list(dict.fromkeys(defects))
 
 
+def _requirement_identity(row: dict) -> tuple[str, str, str, str]:
+    return (row["client_lane"], row["surface"], row["client_version"], row["deployment_target"])
+
+
+def _readable_test_ids(envelope: dict) -> set[str] | None:
+    results, extensions = envelope.get("results"), envelope.get("extensions", [])
+    if not isinstance(results, list) or not isinstance(extensions, list):
+        return None
+    observations = [*results, *extensions]
+    if not observations or any(
+        not isinstance(item, dict) or not isinstance(item.get("test_case_id"), str)
+        or not item["test_case_id"].strip()
+        for item in observations
+    ):
+        return None
+    return {item["test_case_id"] for item in observations}
+
+
+def _rejected_claims_cell(
+    envelope: dict, requirement: dict, governed_test_ids: set[str],
+) -> bool:
+    identity = (
+        envelope.get("runner_lane"), envelope.get("protocol"),
+        envelope.get("client_version"), envelope.get("deployment_target"),
+    )
+    if identity != _requirement_identity(requirement):
+        return False
+    claimed_ids = _readable_test_ids(envelope)
+    if claimed_ids is None or not (claimed_ids & governed_test_ids):
+        return True
+    return bool(claimed_ids & set(requirement.get("test_ids") or ()))
+
+
 def _rejected_claim_blockers(
     claiming_rejects: dict[str, list[str]], admitted_names: set[str],
 ) -> list[dict]:
@@ -528,6 +561,9 @@ def verify_release(
     verdicts: list[dict] = []
     admitted, rejected = admit_receipts(requirements, receipts, candidate, full_requirements)
     by_name = dict(receipts)
+    governed_ids: dict[tuple[str, str, str, str], set[str]] = {}
+    for row in admission_requirements(requirements, full_requirements)["requirements"]:
+        governed_ids.setdefault(_requirement_identity(row), set()).update(row.get("test_ids") or ())
 
     for requirement in requirements["requirements"]:
         binding = requirement["receiptBinding"]["denominatorJoin"]
@@ -540,12 +576,10 @@ def verify_release(
                 binding["reason"], "honua-io/honua-release")]))
             continue
 
+        governed_test_ids = governed_ids.get(_requirement_identity(requirement), set())
         claiming_rejects = {
             name: defects for name, defects in rejected.items()
-            if by_name[name].get("runner_lane") == requirement["client_lane"]
-            and by_name[name].get("protocol") == requirement["surface"]
-            and by_name[name].get("client_version") == requirement["client_version"]
-            and by_name[name].get("deployment_target") == requirement["deployment_target"]
+            if _rejected_claims_cell(by_name[name], requirement, governed_test_ids)
         }
 
         matches = [
