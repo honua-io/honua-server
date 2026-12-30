@@ -90,7 +90,7 @@ internal sealed class AnonymousPressureAdmissionMiddleware(RequestDelegate next)
             "map" => PathEndsWithSegment(context, "/map"),
             "layers" => IsODataLayerFeatureRead(context),
             "attachments" => !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method),
-            null => IsRecordsItemsRead(context) || IsSensorThingsEntityRequest(context) || IsVectorTileServerTileRead(context),
+            null => IsVectorTileServerTileRead(context),
             _ => operation.StartsWith("geospatial.v1.", StringComparison.Ordinal),
         };
     }
@@ -121,14 +121,6 @@ internal sealed class AnonymousPressureAdmissionMiddleware(RequestDelegate next)
     private static bool IsODataLayerFeatureRead(HttpContext context)
         => context.Request.Path.StartsWithSegments("/odata", StringComparison.OrdinalIgnoreCase) &&
            context.Request.Path.Value?.Contains("/Features", StringComparison.OrdinalIgnoreCase) == true;
-
-    private static bool IsSensorThingsEntityRequest(HttpContext context)
-        => context.Request.Path.StartsWithSegments("/sta", StringComparison.OrdinalIgnoreCase, out var remaining) &&
-           remaining.Value?.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).Length >= 2;
-
-    private static bool IsRecordsItemsRead(HttpContext context)
-        => context.Request.Path.StartsWithSegments("/ogc/records/collections", StringComparison.OrdinalIgnoreCase) &&
-           context.Request.Path.Value?.Contains("/items", StringComparison.OrdinalIgnoreCase) == true;
 
     private static bool IsClassicOgcOperation(string? operation)
         => operation is "wfs" or "wms" or "wcs" or "wps" ||

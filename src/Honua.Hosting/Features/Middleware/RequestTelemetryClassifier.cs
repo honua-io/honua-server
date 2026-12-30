@@ -124,14 +124,16 @@ internal static partial class RequestTelemetryClassifier
             return additionalProtocol;
         }
 
-        if (value.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
-            value.EndsWith("/wmts", StringComparison.OrdinalIgnoreCase))
+        if ((value.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
+             value.EndsWith("/wmts", StringComparison.OrdinalIgnoreCase)) ||
+            StartsWithPathSegment(value, "/ogc/wmts"))
         {
             return HonuaTelemetry.Protocols.OgcTiles;
         }
 
-        if (value.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
-            value.EndsWith("/wms", StringComparison.OrdinalIgnoreCase))
+        if ((value.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
+             value.EndsWith("/wms", StringComparison.OrdinalIgnoreCase)) ||
+            StartsWithPathSegment(value, "/ogc/wms"))
         {
             return HonuaTelemetry.Protocols.OgcMaps;
         }
@@ -283,6 +285,11 @@ internal static partial class RequestTelemetryClassifier
     // callers that address them by their FeatureServer operation names.
     private static string? ResolveOgcFeaturesAnalyticsOperation(string path)
     {
+        if (path.EndsWith("/h3", StringComparison.OrdinalIgnoreCase))
+        {
+            return "queryH3";
+        }
+
         if (path.Contains("/clusters", StringComparison.OrdinalIgnoreCase))
         {
             return "queryClusters";
@@ -391,14 +398,16 @@ internal static partial class RequestTelemetryClassifier
             return ResolveQueryRequestOperation(context, "wfs");
         }
 
-        if (path.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
-            path.EndsWith("/wmts", StringComparison.OrdinalIgnoreCase))
+        if ((path.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
+             path.EndsWith("/wmts", StringComparison.OrdinalIgnoreCase)) ||
+            StartsWithPathSegment(path, "/ogc/wmts"))
         {
             return ResolveMapServerOgcOperation(context, "wmts");
         }
 
-        if (path.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
-            path.EndsWith("/wms", StringComparison.OrdinalIgnoreCase))
+        if ((path.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
+             path.EndsWith("/wms", StringComparison.OrdinalIgnoreCase)) ||
+            StartsWithPathSegment(path, "/ogc/wms"))
         {
             return ResolveMapServerOgcOperation(context, "wms");
         }

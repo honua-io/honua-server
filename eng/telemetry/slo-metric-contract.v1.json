@@ -54,7 +54,7 @@
   ],
   "selectors": {
     "_comment": "PromQL label-matcher fragments published for out-of-repo consumers. geoservices_protocols is generated from HonuaTelemetry.Protocols.GeoServicesFamily and SloMetricContractTests fails if the two drift. Omitting a member shrinks the denominator and raises the measured error rate, i.e. it fails closed.",
-    "geoservices_protocols": "honua_protocol=~\"FeatureServer|MapServer|ImageServer|VectorTileServer|GPServer|NAServer|GeometryService|PrintingTools|StaticMap\""
+    "geoservices_protocols": "honua_protocol=~\"FeatureServer|MapServer|ImageServer|VectorTileServer|GPServer|NAServer|GeometryService|PrintingTools|StaticMap|GeocodeServer\""
   },
   "slo_ratios": {
     "_comment": "The scope-matched numerator/denominator pairings every consumer must use. A consumer may add target-label matchers (namespace, service, ...) but must not widen the scope.",

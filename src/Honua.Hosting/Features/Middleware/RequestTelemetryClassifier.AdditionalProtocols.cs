@@ -7,11 +7,20 @@ namespace Honua.Infrastructure.Middleware;
 
 internal static partial class RequestTelemetryClassifier
 {
-    private const string OgcEdrProtocol = "OGC-EDR";
-    private const string GeocodeServerProtocol = "GeocodeServer";
+    private const string RoutingRestPathPrefix = "/api/v1/routing";
 
     private static string? ResolveAdditionalProtocol(string value)
     {
+        if (StartsWithPathSegment(value, "/static"))
+        {
+            return HonuaTelemetry.Protocols.StaticMap;
+        }
+
+        if (StartsWithPathSegment(value, "/elevation"))
+        {
+            return HonuaTelemetry.Protocols.Elevation;
+        }
+
         if (StartsWithPathSegment(value, "/sta"))
         {
             return HonuaTelemetry.Protocols.SensorThings;
@@ -19,12 +28,12 @@ internal static partial class RequestTelemetryClassifier
 
         if (StartsWithPathSegment(value, "/edr"))
         {
-            return OgcEdrProtocol;
+            return HonuaTelemetry.Protocols.OgcEdr;
         }
 
         if (ContainsPathSegment(value, "/GeocodeServer"))
         {
-            return GeocodeServerProtocol;
+            return HonuaTelemetry.Protocols.GeocodeServer;
         }
 
         return IsRoutingRestPath(value) ? HonuaTelemetry.Protocols.NAServer : null;
@@ -32,19 +41,34 @@ internal static partial class RequestTelemetryClassifier
 
     private static string? ResolveAdditionalOperation(string path, string method)
     {
+        if (StartsWithPathSegment(path, "/static"))
+        {
+            return "render";
+        }
+
+        if (StartsWithPathSegment(path, "/elevation"))
+        {
+            return ResolveElevationOperation(path);
+        }
+
         if (StartsWithPathSegment(path, "/sta"))
         {
             return ResolveSensorThingsOperation(path, method);
         }
 
-        if (StartsWithPathSegment(path, "/edr"))
-        {
-            return ResolveOgcEdrOperation(path);
-        }
-
         if (ContainsPathSegment(path, "/GeocodeServer"))
         {
             return ResolveGeocodeServerOperation(path);
+        }
+
+        return ResolveAdditionalOgcOperation(path, method);
+    }
+
+    private static string? ResolveAdditionalOgcOperation(string path, string method)
+    {
+        if (StartsWithPathSegment(path, "/edr"))
+        {
+            return ResolveOgcEdrOperation(path);
         }
 
         if (StartsWithPathSegment(path, "/ogc/features") ||
@@ -66,7 +90,8 @@ internal static partial class RequestTelemetryClassifier
     private static bool IsRoutingRestPath(string path)
     {
         var trimmed = path.TrimEnd('/');
-        return trimmed.EndsWith(RoutePathSuffix, StringComparison.OrdinalIgnoreCase) ||
+        return string.Equals(trimmed, RoutingRestPathPrefix, StringComparison.OrdinalIgnoreCase) ||
+               trimmed.EndsWith(RoutePathSuffix, StringComparison.OrdinalIgnoreCase) ||
                trimmed.EndsWith(TravelTimeAreasPathSuffix, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -82,6 +107,42 @@ internal static partial class RequestTelemetryClassifier
         return end == path.Length || path[end] == '/';
     }
 
+    private static string ResolveElevationOperation(string path)
+    {
+        var trimmed = path.TrimEnd('/');
+        if (trimmed.EndsWith("/value", StringComparison.OrdinalIgnoreCase))
+        {
+            return "elevation.value";
+        }
+
+        if (trimmed.EndsWith("/profile", StringComparison.OrdinalIgnoreCase))
+        {
+            return "elevation.profile";
+        }
+
+        if (trimmed.EndsWith("/line-of-sight", StringComparison.OrdinalIgnoreCase))
+        {
+            return "elevation.line-of-sight";
+        }
+
+        if (trimmed.EndsWith("/viewshed", StringComparison.OrdinalIgnoreCase))
+        {
+            return "elevation.viewshed";
+        }
+
+        if (trimmed.EndsWith("/sun-shadow", StringComparison.OrdinalIgnoreCase))
+        {
+            return "elevation.sun-shadow";
+        }
+
+        if (trimmed.EndsWith("/slice", StringComparison.OrdinalIgnoreCase))
+        {
+            return "elevation.slice";
+        }
+
+        return UnknownOperation;
+    }
+
     private static string? ResolveOgcCommonMetadataOperation(string trimmed, string rootPath)
     {
         if (string.Equals(trimmed, rootPath, StringComparison.OrdinalIgnoreCase))
@@ -89,18 +150,18 @@ internal static partial class RequestTelemetryClassifier
             return "landing";
         }
 
-        if (trimmed.EndsWith("/conformance", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(trimmed, $"{rootPath}/conformance", StringComparison.OrdinalIgnoreCase))
         {
             return "conformance";
         }
 
-        if (trimmed.EndsWith("/api", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.EndsWith("/openapi.json", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(trimmed, $"{rootPath}/api", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, $"{rootPath}/openapi.json", StringComparison.OrdinalIgnoreCase))
         {
             return "api";
         }
 
-        return trimmed.EndsWith("/collections", StringComparison.OrdinalIgnoreCase)
+        return string.Equals(trimmed, $"{rootPath}/collections", StringComparison.OrdinalIgnoreCase)
             ? "collections"
             : null;
     }
@@ -108,6 +169,11 @@ internal static partial class RequestTelemetryClassifier
     private static string ResolveOgcFeaturesOperation(string path, string method)
     {
         var trimmed = path.TrimEnd('/');
+        if (string.Equals(trimmed, "/collections", StringComparison.OrdinalIgnoreCase))
+        {
+            return "collections";
+        }
+
         if (ResolveOgcCommonMetadataOperation(trimmed, "/ogc/features") is { } commonOperation)
         {
             return commonOperation;
@@ -118,19 +184,9 @@ internal static partial class RequestTelemetryClassifier
             return "items";
         }
 
-        if (trimmed.Contains("/queryables", StringComparison.OrdinalIgnoreCase))
-        {
-            return "queryables";
-        }
-
         if (trimmed.Contains("/items/batch", StringComparison.OrdinalIgnoreCase))
         {
             return "batch";
-        }
-
-        if (ResolveOgcFeaturesAnalyticsOperation(trimmed) is { } analyticsOperation)
-        {
-            return analyticsOperation;
         }
 
         if (trimmed.Contains("/items/", StringComparison.OrdinalIgnoreCase))
@@ -138,9 +194,27 @@ internal static partial class RequestTelemetryClassifier
             return ResolveFeatureMethodOperation(method, "feature");
         }
 
-        return trimmed.Contains("/items", StringComparison.OrdinalIgnoreCase)
-            ? ResolveFeatureMethodOperation(method, "query")
-            : "collection";
+        if (trimmed.EndsWith("/items", StringComparison.OrdinalIgnoreCase))
+        {
+            return ResolveFeatureMethodOperation(method, "query");
+        }
+
+        return ResolveOgcFeaturesCollectionOperation(trimmed);
+    }
+
+    private static string ResolveOgcFeaturesCollectionOperation(string trimmed)
+    {
+        if (trimmed.EndsWith("/queryables", StringComparison.OrdinalIgnoreCase))
+        {
+            return "queryables";
+        }
+
+        if (trimmed.EndsWith("/agents", StringComparison.OrdinalIgnoreCase))
+        {
+            return "agents";
+        }
+
+        return ResolveOgcFeaturesAnalyticsOperation(trimmed) ?? "collection";
     }
 
     private static string ResolveFeatureMethodOperation(string method, string readOperation)
