@@ -292,7 +292,7 @@ public sealed class GdalInfoCoverageEnricherTests
     [InlineData("360_day")]
     public void Enrich_NonGregorianCfCalendar_LeavesTemporalExtentUnset(string calendar)
     {
-        var netcdfJson = $$"""{"metadata":{"":{"NETCDF_DIM_EXTRA":"{time}","time#units":"days since 2000-01-01 00:00:00","time#calendar":"{{calendar}}","NETCDF_DIM_time_VALUES":"{0,30,60}"}}}""";
+        var netcdfJson = $$$$"""{"metadata":{"":{"NETCDF_DIM_EXTRA":"{time}","time#units":"days since 2000-01-01 00:00:00","time#calendar":"{{{{calendar}}}}","NETCDF_DIM_time_VALUES":"{0,30,60}"}}}""";
         const string bandJson = """{"bands":[{"metadata":{"":{"DIM_time_VALUE":"0","DIM_time_UNIT":"days since 2000-01-01 00:00:00"}}},{"metadata":{"":{"DIM_time_VALUE":"30","DIM_time_UNIT":"days since 2000-01-01 00:00:00"}}}]}""";
         var baseWithCalendar = BaseMetadata() with
         {
