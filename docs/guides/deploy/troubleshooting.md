@@ -77,7 +77,12 @@ workers. A missing, invalid or expired license stops startup before serving
 requests, exits non-zero, and never falls back to Community. Community requires
 no license; `Licensing__Edition=Community` ignores license sources.
 
-These are the exact startup errors:
+Outside the Development environment the server writes a startup refusal as one JSON line. The text is the
+`@mt` value and `EventKind` is `startup.refusal`. An error the server did not expect has
+`EventKind` `server.unhandled_error`, the exception in `@x`, and also exits with code 1; the server writes no
+crash dump for it.
+
+These are the exact license errors:
 
 ```text
 Honua Pro startup refused: license missing. Install a valid Pro license in the configured licensing source and restart. Community fallback is disabled.

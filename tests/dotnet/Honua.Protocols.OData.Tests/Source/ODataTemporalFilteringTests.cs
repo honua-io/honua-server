@@ -52,8 +52,8 @@ public sealed class ODataTemporalFilteringTests : IClassFixture<WebAppFixture>
             response.StatusCode.Should().Be(HttpStatusCode.OK);
 
             var features = await ParseFeaturesAsync(response);
+            ExtractObjectIds(features).Should().BeEquivalentTo([1L], $"Filter: {filterExpression}");
 
-            // All returned features should have matching event_date
             foreach (var eventDate in features.Select(f => ParseAttributes(f).GetProperty("event_date").GetString()))
             {
                 eventDate.Should().NotBeNull($"Filter: {filterExpression}");
@@ -86,11 +86,12 @@ public sealed class ODataTemporalFilteringTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var features = await ParseFeaturesAsync(response);
+        ExtractObjectIds(features).Should().BeEquivalentTo([1L, 2L, 4L]);
 
-        // All returned features should be within the date range
-        foreach (var eventDate in (features.Select(f => ParseAttributes(f).GetProperty("event_date").GetString())).Where(eventDate => eventDate != null).Select(eventDate => eventDate!))
+        foreach (var eventDate in features.Select(f => ParseAttributes(f).GetProperty("event_date").GetString()))
         {
-            var parsedDate = DateTime.Parse(eventDate, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
+            eventDate.Should().NotBeNull("Matched features must have a non-null event_date");
+            var parsedDate = DateTime.Parse(eventDate!, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
             parsedDate.Should().BeOnOrAfter(startDate, "Feature date should be after start date");
             parsedDate.Should().BeOnOrBefore(endDate, "Feature date should be before end date");
         }
@@ -115,11 +116,12 @@ public sealed class ODataTemporalFilteringTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var features = await ParseFeaturesAsync(response);
+        ExtractObjectIds(features).Should().BeEquivalentTo([2L, 4L]);
 
-        // All returned features should have event_date after threshold
-        foreach (var eventDate in (features.Select(f => ParseAttributes(f).GetProperty("event_date").GetString())).Where(eventDate => eventDate != null).Select(eventDate => eventDate!))
+        foreach (var eventDate in features.Select(f => ParseAttributes(f).GetProperty("event_date").GetString()))
         {
-            var parsedDate = DateTime.Parse(eventDate, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
+            eventDate.Should().NotBeNull("Matched features must have a non-null event_date");
+            var parsedDate = DateTime.Parse(eventDate!, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
             parsedDate.Should().BeAfter(thresholdDate, "Feature date should be after threshold");
         }
     }
@@ -143,11 +145,12 @@ public sealed class ODataTemporalFilteringTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var features = await ParseFeaturesAsync(response);
+        ExtractObjectIds(features).Should().BeEquivalentTo([1L, 3L]);
 
-        // All returned features should have event_date before threshold
-        foreach (var eventDate in (features.Select(f => ParseAttributes(f).GetProperty("event_date").GetString())).Where(eventDate => eventDate != null).Select(eventDate => eventDate!))
+        foreach (var eventDate in features.Select(f => ParseAttributes(f).GetProperty("event_date").GetString()))
         {
-            var parsedDate = DateTime.Parse(eventDate, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
+            eventDate.Should().NotBeNull("Matched features must have a non-null event_date");
+            var parsedDate = DateTime.Parse(eventDate!, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
             parsedDate.Should().BeBefore(thresholdDate, "Feature date should be before threshold");
         }
     }
@@ -174,11 +177,12 @@ public sealed class ODataTemporalFilteringTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var features = await ParseFeaturesAsync(response);
+        ExtractObjectIds(features).Should().BeEquivalentTo([1L, 4L]);
 
-        // All returned features should be in one of the two date ranges
-        foreach (var eventDate in (features.Select(f => ParseAttributes(f).GetProperty("event_date").GetString())).Where(eventDate => eventDate != null).Select(eventDate => eventDate!))
+        foreach (var eventDate in features.Select(f => ParseAttributes(f).GetProperty("event_date").GetString()))
         {
-            var parsedDate = DateTime.Parse(eventDate, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
+            eventDate.Should().NotBeNull("Matched features must have a non-null event_date");
+            var parsedDate = DateTime.Parse(eventDate!, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
             var inFirstRange = parsedDate >= startDate1 && parsedDate <= endDate1;
             var inSecondRange = parsedDate >= startDate2 && parsedDate <= endDate2;
             (inFirstRange || inSecondRange).Should().BeTrue($"Feature date {parsedDate} should be in one of the specified ranges");
@@ -202,14 +206,15 @@ public sealed class ODataTemporalFilteringTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var features = await ParseFeaturesAsync(response);
+        ExtractObjectIds(features).Should().BeEquivalentTo([1L]);
 
-        // All returned features should have matching created_date
-        foreach (var dateValue in features.Select(ParseAttributes)
-                     .Where(attributes => attributes.TryGetProperty("created_date", out _))
-                     .Select(attributes => attributes.GetProperty("created_date").GetString())
-                     .OfType<string>())
+        foreach (var feature in features)
         {
-            var parsedDate = DateTime.Parse(dateValue, CultureInfo.InvariantCulture);
+            var attributes = ParseAttributes(feature);
+            attributes.TryGetProperty("created_date", out var dateProperty).Should().BeTrue();
+            var dateValue = dateProperty.GetString();
+            dateValue.Should().NotBeNull("Matched features must have a non-null created_date");
+            var parsedDate = DateTime.Parse(dateValue!, CultureInfo.InvariantCulture);
             parsedDate.Date.Should().Be(testDate.Date, "Date portion should match");
         }
     }
@@ -279,4 +284,7 @@ public sealed class ODataTemporalFilteringTests : IClassFixture<WebAppFixture>
     {
         return ODataTestHelpers.ParseAttributes(feature);
     }
+
+    private static List<long> ExtractObjectIds(List<JsonElement> features)
+        => features.Select(f => f.GetProperty("ObjectId").GetInt64()).ToList();
 }

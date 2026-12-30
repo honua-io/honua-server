@@ -8,6 +8,8 @@ namespace Honua.Core.Tests.Features.Tiles.PMTiles;
 
 public class HilbertCurveTests
 {
+    private const ulong LastTileId = 6004799503160660;
+
     [Trait("Tier", "Fast")]
     [Fact]
     public void XYZToTileId_Zoom0_Returns0()
@@ -71,6 +73,27 @@ public class HilbertCurveTests
                 }
             }
         }
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void TileIdToXYZ_LastTileOfTheDeepestZoom_RoundTrips()
+    {
+        var (z, x, y) = HilbertCurve.TileIdToXYZ(LastTileId);
+
+        z.Should().Be(26);
+        HilbertCurve.XYZToTileId(z, x, y).Should().Be(LastTileId);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(LastTileId + 1)]
+    [InlineData(ulong.MaxValue)]
+    public void TileIdToXYZ_IdPastTheDeepestZoom_Throws(ulong tileId)
+    {
+        var act = () => HilbertCurve.TileIdToXYZ(tileId);
+
+        act.Should().Throw<ArgumentOutOfRangeException>();
     }
 
     [Trait("Tier", "Fast")]

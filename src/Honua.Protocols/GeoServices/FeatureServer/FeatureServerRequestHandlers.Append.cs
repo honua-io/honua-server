@@ -35,6 +35,7 @@ internal static partial class FeatureServerEndpoints
         "updateGeometry",
         "appendFields",
         "truncateExisting",
+        "skipInserts",
         "useGlobalIds"
     ];
 
@@ -99,7 +100,7 @@ internal static partial class FeatureServerEndpoints
     }
 
     private static bool IsAppendControlDefaultNoOp(string canonical, string text)
-        => (canonical is "skipUpdates" or "useGlobalIds" or "truncateExisting"
+        => (canonical is "skipUpdates" or "skipInserts" or "useGlobalIds" or "truncateExisting"
             && IsExplicitAppendFalse(text))
            || (canonical == "updateGeometry" && IsExplicitAppendTrue(text));
 

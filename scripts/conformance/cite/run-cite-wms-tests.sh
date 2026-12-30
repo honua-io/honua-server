@@ -16,7 +16,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/cite-result-gate.sh"
 honua_isolate_test_compose "$CITE_COMPOSE_FILE"
 CITE_RESULTS_DIR="cite-wms-results"
 CITE_RESULTS_CONTAINER_DIR="/root/te_base/users/cite/logs"
-CITE_TIMEOUT=1800
+CITE_TIMEOUT="${CITE_TIMEOUT:-1800}"
 HONUA_HEALTHCHECK_TIMEOUT=300
 POSTGRES_HEALTHCHECK_TIMEOUT=120
 HONUA_CITE_WMS_SERVER_PORT="${HONUA_CITE_WMS_SERVER_PORT:-8097}"
@@ -285,10 +285,8 @@ WMS_RASTER_ELEVATION="$WMS_RASTER_ELEVATION" \
 WMS_VECTOR_ELEVATION="$WMS_VECTOR_ELEVATION" \
 WMS_TIME="$WMS_TIME" \
 WMS_RECOMMENDED="$WMS_RECOMMENDED" \
-    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner || CITE_RUNNER_EXIT_CODE=$?
-
-echo -e "${YELLOW}Waiting for CITE tests to complete...${NC}"
-cite_wait_for_runner
+    timeout "$CITE_TIMEOUT" $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner || CITE_RUNNER_EXIT_CODE=$?
+cite_handle_runner_timeout
 
 echo -e "${YELLOW}Extracting CITE test results...${NC}"
 CITE_RUNNER_CONTAINER=$($COMPOSE_CMD -f "$CITE_COMPOSE_FILE" ps -aq cite-runner 2>/dev/null | tail -n 1 || echo "")
