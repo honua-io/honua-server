@@ -158,7 +158,9 @@ public sealed class PostgresTerrainPngTests
         await service.GetTerrainRgbTileAsync(new TerrainTileRequest { LayerId = 1, Z = 0, X = 0, Y = 0 });
 
         executedSql.Should().HaveCount(2);
-        executedSql[1].Should().Contain("ST_Intersection(COALESCE(w, g), ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
+        executedSql[1].Should().Contain("ST_ClipByBox2D(ST_Envelope(g), ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
+        executedSql[1].Should().Contain("ST_ClipByBox2D(g, ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
+        executedSql[1].Should().NotContain("ST_Intersection(");
         executedSql[1].Should().NotContain("ST_Transform(r.convex_hull, 3857)");
     }
 

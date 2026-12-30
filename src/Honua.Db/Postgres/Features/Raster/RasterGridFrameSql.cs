@@ -58,13 +58,23 @@ internal static class RasterGridFrameSql
     // Projects a raster footprint into targetSrid, splitting at the antimeridian when a densified
     // projected footprint wraps across +-180 degrees and clipping latitudes before Web Mercator transforms.
     internal static string FootprintInCrs(string footprintExpression, string targetSridExpression)
-        => $"""
+    {
+        var mercatorBox = DatumTransformSql.BuildWebMercatorClipEnvelope(4326);
+        var maxLat = DatumTransformSql.WebMercatorMaxLatitudeLiteral;
+        return $"""
             (SELECT CASE
                  WHEN ST_SRID(d) = t THEN d
-                 WHEN t = 3857 THEN ST_Transform(
-                     ST_CollectionExtract(ST_Intersection(COALESCE(w, g), {DatumTransformSql.BuildWebMercatorClipEnvelope(4326)}), 3),
-                     3857)
-                 WHEN t = gs THEN COALESCE(w, g)
+                 WHEN t = 3857 THEN CASE
+                     WHEN w IS NOT NULL THEN ST_Transform(ST_ClipByBox2D(w, {mercatorBox}), 3857)
+                     WHEN ST_XMax(g) - ST_XMin(g) > 180 THEN ST_Transform(ST_ClipByBox2D(ST_Envelope(g), {mercatorBox}), 3857)
+                     WHEN ST_YMin(g) < -{maxLat} OR ST_YMax(g) > {maxLat} THEN ST_Transform(ST_ClipByBox2D(g, {mercatorBox}), 3857)
+                     ELSE ST_Transform(d, 3857)
+                 END
+                 WHEN t = gs THEN CASE
+                     WHEN w IS NOT NULL THEN w
+                     WHEN ST_XMax(g) - ST_XMin(g) > 180 THEN ST_Envelope(g)
+                     ELSE g
+                 END
                  WHEN w IS NULL THEN ST_Transform(d, t)
                  ELSE ST_Transform(w, t)
              END
@@ -78,6 +88,7 @@ internal static class RasterGridFrameSql
                                      FROM (SELECT {footprintExpression} AS e, {targetSridExpression} AS t) a
                                      WHERE e IS NOT NULL AND NOT ST_IsEmpty(e)) b) c) x) q)
             """;
+    }
 
     // Yields distinct (x, y) Web Mercator tile indices intersecting each antimeridian-split part
     // of envelopeExpression at @zoom.

@@ -9,6 +9,7 @@ using Honua.Core.Features.Raster.Domain;
 using Honua.Scene.Terrain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Formats;
 using Honua.TestKit.Infrastructure;
 
 namespace Honua.Server.Tests.Features.Protocols.Terrain;
@@ -224,7 +225,39 @@ public sealed class QuantizedMeshTerrainEndpointTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
-        (await response.Content.ReadAsByteArrayAsync()).Should().NotBeEmpty();
+        var decoded = MiniPngDecoder.Decode(await response.Content.ReadAsByteArrayAsync());
+        var center = decoded.Pixel(decoded.Width / 2, decoded.Height / 2);
+        center.A.Should().Be(255);
+        DecodeTerrainRgbElevation(center).Should().BeApproximately(150.0, 0.1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /terrain/{datasetId}/{z}/{x}/{y}.png")]
+    public async Task GetTerrainRgbTile_WithPoleContainingPolarStereographicDem_ReturnsSampledElevation()
+    {
+        var southPolarSeed = new RasterSeed(
+            Name: "south-polar-3031-dem",
+            Width: 4,
+            Height: 4,
+            UpperLeftX: -3_000_000,
+            UpperLeftY: 3_800_000,
+            ScaleX: 1_500_000,
+            ScaleY: -1_500_000,
+            Value: 225,
+            AcquisitionDate: RasterIntegrationTestData.WestAcquisition,
+            CreatedAt: RasterIntegrationTestData.WestAcquisition,
+            Srid: 3031);
+        await using var heldRasters = await RasterIntegrationTestData.HoldLayerRastersAsync(_fixture, WebAppFixture.TestLayerId, southPolarSeed);
+
+        var response = await _fixture.Client.GetAsync("/terrain/0/0/0/0.png");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        var decoded = MiniPngDecoder.Decode(await response.Content.ReadAsByteArrayAsync());
+        var opaqueElevations = ReadOpaqueTerrainRgbElevations(decoded);
+        opaqueElevations.Should().NotBeEmpty();
+        opaqueElevations.Should().OnlyContain(static elevation => Math.Abs(elevation - 225.0) <= 0.1);
     }
 
     [IntegrationTest]
@@ -290,5 +323,23 @@ public sealed class QuantizedMeshTerrainEndpointTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         response.Content.Headers.ContentEncoding.Should().Contain("gzip");
         return QuantizedMeshTileReader.Read(await response.Content.ReadAsByteArrayAsync());
+    }
+
+    private static double DecodeTerrainRgbElevation((byte R, byte G, byte B, byte A) pixel)
+        => -10000.0 + ((pixel.R * 65536.0) + (pixel.G * 256.0) + pixel.B) * 0.1;
+
+    private static List<double> ReadOpaqueTerrainRgbElevations(MiniPngDecoder.DecodedImage decoded)
+    {
+        var elevations = new List<double>();
+        for (var offset = 0; offset < decoded.Rgba.Length; offset += 4)
+        {
+            if (decoded.Rgba[offset + 3] == 255)
+            {
+                elevations.Add(DecodeTerrainRgbElevation(
+                    (decoded.Rgba[offset], decoded.Rgba[offset + 1], decoded.Rgba[offset + 2], 255)));
+            }
+        }
+
+        return elevations;
     }
 }
