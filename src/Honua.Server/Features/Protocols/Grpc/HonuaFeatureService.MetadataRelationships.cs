@@ -89,13 +89,17 @@ internal sealed partial class HonuaFeatureService
     private static Proto.RelationshipDescriptor ProjectRelationship(MetadataV2Relationship relationship,
         int relatedLayerId, int id)
     {
+        var destinationSide = GeoServicesRelationshipRole.IsDestination(relationship.Role);
+        var (originKey, destinationKey) = destinationSide
+            ? (relationship.DestinationField, relationship.OriginField)
+            : (relationship.OriginField, relationship.DestinationField);
         return new Proto.RelationshipDescriptor
         {
             RelationshipId = id,
             Name = relationship.Name,
             RelatedLayerId = relatedLayerId,
-            OriginKeyField = relationship.OriginField,
-            DestinationKeyField = relationship.DestinationField,
+            OriginKeyField = originKey,
+            DestinationKeyField = destinationKey,
             Description = relationship.Description ?? string.Empty,
             Composite = relationship.Composite,
             Role = relationship.Role.ToLowerInvariant() switch

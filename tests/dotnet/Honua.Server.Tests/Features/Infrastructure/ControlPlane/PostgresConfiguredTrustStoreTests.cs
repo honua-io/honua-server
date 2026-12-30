@@ -3,6 +3,7 @@
 
 using System.Security.Cryptography;
 using FluentAssertions;
+using Honua.Server.Features.Admin;
 using Honua.Server.Features.Infrastructure.Configuration;
 
 using Honua.Infrastructure.Authentication.ClientCertificates;
@@ -64,6 +65,22 @@ public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter dat
         var generation = await harness.CreateConfigurationDocuments().GetGenerationAsync(CancellationToken.None);
         await new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), changed).ListProfilesAsync();
         (await harness.CreateConfigurationDocuments().GetGenerationAsync(CancellationToken.None)).Should().Be(generation);
+    }
+
+    [IntegrationTest]
+    public async Task SignInHints_UnreadableTrustProfile_AreAnsweredWithoutIssuers()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var options = TrustOptions(mappingEnabled: true);
+        var store = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), options);
+        await store.ListProfilesAsync();
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.Table("configuration_documents")} SET payload = '\\x00' WHERE kind = 'client-certificate-trust'");
+
+        var hints = await AdminAuthEndpoints.BuildClientCertificateInfoAsync(options.Value, store, CancellationToken.None);
+
+        hints.AcceptedIssuerThumbprints.Should().BeEmpty();
+        await Assert.ThrowsAsync<CryptographicException>(() => store.ListProfilesAsync());
     }
 
     [IntegrationTest]
@@ -165,7 +182,8 @@ public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter dat
         await using var harness = await CreateHarnessAsync();
         await new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), TrustOptions(mappingEnabled: true)).ListProfilesAsync();
         var table = harness.Table("configuration_documents");
-        var payload = await harness.ScalarAsync<byte[]>($"SELECT payload FROM {table} WHERE kind = 'client-certificate-trust' AND key = 'PARTNER'");
+        var profiles = new ConfigurationCollection<ClientCertificateTrustProfile>("client-certificate-trust", SharedConfigurationJsonContext.Default.ClientCertificateTrustProfile);
+        var readable = (await harness.CreateConfigurationDocuments().FindAsync(profiles, "PARTNER", CancellationToken.None))!;
         await harness.ExecuteAsync($"UPDATE {table} SET payload = @payload WHERE kind = 'client-certificate-trust' AND key = 'PARTNER'",
             new Npgsql.NpgsqlParameter("payload", new byte[] { 0 }));
         var changed = TrustOptions(mappingEnabled: true);
@@ -177,8 +195,8 @@ public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter dat
         await Assert.ThrowsAnyAsync<CryptographicException>(() => whileUnreadable.GetProfileAsync("partner"));
         var manifests = new ConfigurationCollection<ConfiguredTrustManifest>("client-certificate-trust-configured", SharedConfigurationJsonContext.Default.ConfiguredTrustManifest);
         (await harness.CreateConfigurationDocuments().ReadAsync(manifests, CancellationToken.None)).Documents.Single().Value.Revision.Should().Be(1);
-        await harness.ExecuteAsync($"UPDATE {table} SET payload = @payload WHERE kind = 'client-certificate-trust' AND key = 'PARTNER'",
-            new Npgsql.NpgsqlParameter("payload", payload!));
+        (await harness.CreateConfigurationDocuments().WriteAsync(
+            profiles, new("PARTNER", readable.Revision + 1, readable.Value), CancellationToken.None)).Should().BeTrue();
 
         var profile = (await whileUnreadable.GetProfileAsync("partner"))!;
         if (removeProfile) { profile.Enabled.Should().BeFalse(); }
