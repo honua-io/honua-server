@@ -6,6 +6,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Multidimensional.Domain;
 using Honua.Infrastructure.Authentication;
@@ -24,6 +25,9 @@ internal static class ZarrEndpoints
 {
     private const string DuplicateRegistrationMessage =
         "A Zarr store with the same layer, provider, bucket, and root path is already registered.";
+
+    private const string StorageLayerIdRequiredMessage =
+        "Zarr registrations must target a storage layer ID, not a service-local layer index.";
 
     public static void MapZarrEndpoints(
         this IEndpointRouteBuilder endpoints,
@@ -146,12 +150,13 @@ internal static class ZarrEndpoints
     }
 
     private static async Task<IResult> HandleRegister(
+        HttpContext context,
         RegisterZarrRequest request,
         [FromServices] IMetadataV2GraphProvider graphProvider,
-        [FromServices] IZarrStore store,
-        ILogger<ZarrEndpointsLog> logger,
-        CancellationToken cancellationToken)
+        [FromServices] IZarrStore store)
     {
+        var logger = context.RequestServices.GetRequiredService<ILogger<ZarrEndpointsLog>>();
+        var cancellationToken = context.RequestAborted;
         if (request is null)
         {
             return TypedResults.BadRequest("Request body is required.");
@@ -161,9 +166,9 @@ internal static class ZarrEndpoints
             return TypedResults.BadRequest(error);
         }
 
-        if (!await LayerPublicationExistsAsync(graphProvider, request.LayerId, cancellationToken).ConfigureAwait(false))
+        if (await FindLayerProblemAsync(graphProvider, context, request.LayerId).ConfigureAwait(false) is { } layerProblem)
         {
-            return TypedResults.NotFound("Layer not found.");
+            return layerProblem;
         }
 
         ZarrRegistration registration;
@@ -513,14 +518,21 @@ internal static class ZarrEndpoints
         public required ILogger Logger { get; init; }
     }
 
-    private static async Task<bool> LayerPublicationExistsAsync(
+    internal static async Task<IResult?> FindLayerProblemAsync(
         IMetadataV2GraphProvider graphProvider,
-        int layerId,
-        CancellationToken cancellationToken)
+        HttpContext context,
+        int layerId)
     {
-        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        return (snapshot.Index.RoutablePublicationsByStorageLayerId.TryGetValue(layerId, out var byStorage) && !byStorage.IsEmpty)
-            || (snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(layerId, out var byIndex) && !byIndex.IsEmpty);
+        var tenantId = TenantScopeHelpers.ResolveRequestTenantId(context);
+        var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        if (ZarrPublicationScope.HasVisibleStoragePublications(snapshot, layerId, tenantId))
+        {
+            return null;
+        }
+
+        return CogPublicationBinding.IsLayerIndexOnly(snapshot, layerId)
+            ? TypedResults.BadRequest(StorageLayerIdRequiredMessage)
+            : TypedResults.NotFound("Layer not found.");
     }
 
     private static ZarrRegistrationResponse ToResponse(ZarrRegistration registration)

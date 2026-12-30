@@ -68,7 +68,7 @@ public sealed class PreflightRefusalExitTests
             run.Tail);
         run.Output.Should().Contain("malformed-connection-string");
         run.Output.Should().NotContain(SecretPart, "the refusal must not echo the credential");
-        run.Output.Should().NotContain("Unhandled exception", "the refusal must be handled by the entry point");
+        RefusedBootRun.AssertNoUnhandledError(run.Output);
         run.Output.Should().NotContain("Now listening on:", "a refused boot must never start serving");
     }
 }

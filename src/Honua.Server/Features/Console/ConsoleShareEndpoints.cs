@@ -370,7 +370,7 @@ internal static class ConsoleShareEndpoints
         }
     }
 
-    private static async Task<Results<Ok<ApiResponse<ConsoleShareProjection>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, Conflict<ApiResponse<ConsoleShareDependencyClosureResponse>>, ProblemHttpResult>> HandleSetEmbed(
+    private static async Task<Results<Ok<ApiResponse<ConsoleShareProjection>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, Conflict<ApiResponse<ConsoleShareDependencyClosureResponse>>, Conflict<ApiResponse<object>>, ProblemHttpResult>> HandleSetEmbed(
         string id,
         SetEmbedRequest request,
         [FromServices] IConsoleContentStore contentStore,
@@ -403,10 +403,16 @@ internal static class ConsoleShareEndpoints
             // to private on the first share write.
             var effectiveTier = ConsoleShareMapper.ResolveEffectiveTier(currentState, item);
 
-            // Enabling embed exposes the item to an external surface; require the
-            // provenance closure to be shareable at public-link strength.
+            // Enabling embed exposes the item to an external surface; require a non-private
+            // effective tier and a provenance closure shareable at public-link strength.
             if (request.Enabled)
             {
+                if (effectiveTier == ConsoleShareAccessTier.Private)
+                {
+                    return TypedResults.Conflict(ApiResponse<object>.Failure(
+                        "Set the access tier to organization, public-link, or public-indexed before enabling embedding."));
+                }
+
                 var conflicts = await validator.ValidateAsync(id, ConsoleShareAccessTier.PublicLink, MaxClosureDepth, context.RequestAborted).ConfigureAwait(false);
                 if (conflicts.Count > 0)
                 {
@@ -458,14 +464,9 @@ internal static class ConsoleShareEndpoints
     {
         try
         {
-            if (ConsoleRequestValidationHelpers.Validate(request) is { } validationError)
+            if (ValidateMintEmbedRequest(request) is { } validationError)
             {
                 return TypedResults.BadRequest(ApiResponse<object>.Failure(validationError));
-            }
-            if (!ConsoleEnumParser.IsDefined(request.Audience))
-            {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(
-                    $"audience '{(int)request.Audience}' is not a defined Console embed audience."));
             }
 
             var item = await contentStore.GetAsync(id, context.RequestAborted).ConfigureAwait(false);
@@ -473,21 +474,14 @@ internal static class ConsoleShareEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Console content item not found."));
 
             var state = await shareStore.GetAsync(id, context.RequestAborted).ConfigureAwait(false);
-            if (state is null || !state.EmbedEnabled)
+            var effectiveTier = ConsoleShareMapper.ResolveEffectiveTier(state, item);
+            if (ValidateMintEmbedState(state, effectiveTier, request.Audience) is { } stateError)
             {
-                return TypedResults.Conflict(ApiResponse<object>.Failure("Enable embedding before minting an embed token."));
-            }
-            if (state.EmbedAudience != request.Audience)
-            {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(
-                    $"audience must match the enabled embed audience ('{EmbedAudienceName(state.EmbedAudience)}')."));
+                return stateError;
             }
 
             var principalId = ConsolePrincipal.ResolveActorId(context.User);
             var ttl = TimeSpan.FromSeconds(request.TtlSeconds ?? DefaultEmbedTtlSeconds);
-            // State is guaranteed present here (embed must be enabled), so the seed
-            // tier is unused; pass the effective tier for a consistent contract.
-            var effectiveTier = ConsoleShareMapper.ResolveEffectiveTier(state, item);
             var token = await shareStore.MintEmbedTokenAsync(id, effectiveTier, request.Audience, ttl, principalId, context.RequestAborted).ConfigureAwait(false);
             ConsoleShareEndpointsLog.EmbedTokenMinted(logger, id, token.TokenId, request.Audience, principalId);
             return TypedResults.Ok(ApiResponse<ConsoleEmbedToken>.CreateSuccess(token));
@@ -507,6 +501,43 @@ internal static class ConsoleShareEndpoints
                 detail: "An internal error occurred while minting the embed token.",
                 statusCode: StatusCodes.Status500InternalServerError);
         }
+    }
+
+    private static string? ValidateMintEmbedRequest(MintEmbedTokenRequest request)
+    {
+        if (ConsoleRequestValidationHelpers.Validate(request) is { } validationError)
+        {
+            return validationError;
+        }
+
+        return ConsoleEnumParser.IsDefined(request.Audience)
+            ? null
+            : $"audience '{(int)request.Audience}' is not a defined Console embed audience.";
+    }
+
+    private static Results<Ok<ApiResponse<ConsoleEmbedToken>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, Conflict<ApiResponse<object>>, ProblemHttpResult>? ValidateMintEmbedState(
+        ConsoleShareState? state,
+        ConsoleShareAccessTier effectiveTier,
+        ConsoleEmbedAudience audience)
+    {
+        if (effectiveTier == ConsoleShareAccessTier.Private)
+        {
+            return TypedResults.Conflict(ApiResponse<object>.Failure(
+                "Cannot mint an embed token while the item access tier is private."));
+        }
+
+        if (state is null || !state.EmbedEnabled)
+        {
+            return TypedResults.Conflict(ApiResponse<object>.Failure("Enable embedding before minting an embed token."));
+        }
+
+        if (state.EmbedAudience != audience)
+        {
+            return TypedResults.BadRequest(ApiResponse<object>.Failure(
+                $"audience must match the enabled embed audience ('{EmbedAudienceName(state.EmbedAudience)}')."));
+        }
+
+        return null;
     }
 
     private static async Task<ConsoleShareProjection?> BuildProjectionAsync(
