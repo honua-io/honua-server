@@ -80,6 +80,62 @@ public sealed class McpProvenanceContractTests
         act.Should().Throw<ArgumentException>();
     }
 
+    [Theory]
+    [InlineData("f=json&where=")]
+    [InlineData("where=")]
+    public void CreateRequest_CanonicalQueryOverLimit_RecordsDigestInsteadOfTruncatedQuery(string queryPrefix)
+    {
+        var fullQuery = queryPrefix + new string('a', McpReplayableRequestSanitizer.MaxCanonicalQueryLength);
+
+        var request = SerializeRequest(fullQuery);
+
+        request.GetProperty("query_canonical").ValueKind.Should().Be(JsonValueKind.Null);
+        request.GetProperty("query_canonical_sha256").GetString().Should().Be(McpCanonicalDigest.ComputeText(fullQuery));
+    }
+
+    [Fact]
+    public void CreateRequest_CanonicalQueryAtLimit_IsRecordedVerbatim()
+    {
+        const string prefix = "where=";
+        var fullQuery = prefix + new string('a', McpReplayableRequestSanitizer.MaxCanonicalQueryLength - prefix.Length);
+
+        var request = SerializeRequest(fullQuery);
+
+        request.GetProperty("query_canonical").GetString().Should().Be(fullQuery);
+        request.GetProperty("query_canonical_sha256").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Theory]
+    [InlineData("sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "must not carry both")]
+    [InlineData("truncated", "query_canonical_sha256 must be a lowercase sha256 digest")]
+    public void McpProvenanceEnvelopeValidator_InvalidQueryDigest_IsRejected(string queryDigest, string expectedError)
+    {
+        using var payload = JsonDocument.Parse("""{"ok":true}""");
+        const string recordedQuery = "\"query_canonical\":\"limit=10\"";
+        var json = JsonSerializer.Serialize(
+            SampleEnvelope(payload.RootElement),
+            McpProvenanceJsonContext.Default.McpAnswerProvenanceEnvelope);
+        json.Should().Contain(recordedQuery);
+        var withDigest = json.Replace(
+            recordedQuery,
+            $"{recordedQuery},\"query_canonical_sha256\":\"{queryDigest}\"",
+            StringComparison.Ordinal);
+
+        var envelope = JsonSerializer.Deserialize(withDigest, McpProvenanceJsonContext.Default.McpAnswerProvenanceEnvelope);
+
+        McpProvenanceEnvelopeValidator.Validate(envelope!).Should().Contain(error => error.Contains(expectedError));
+    }
+
+    private static JsonElement SerializeRequest(string rawQuery) => JsonSerializer.SerializeToElement(
+        McpReplayableRequestSanitizer.CreateRequest(new McpReplayableRequestInput
+        {
+            Protocol = "geoservices-rest",
+            Method = "GET",
+            Path = "/rest/services/parcels/FeatureServer/0/query",
+            RawQueryString = rawQuery,
+            ResponseSha256 = SampleResponseDigest,
+        }));
+
     [Fact]
     public void McpProvenanceEnvelopeValidator_ValidEnvelope_PassesAndSerializesToV1Contract()
     {

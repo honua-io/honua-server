@@ -93,6 +93,9 @@ public sealed record McpReplayableRequest
     [JsonPropertyName("query_canonical")]
     public string? QueryCanonical { get; init; }
 
+    [JsonPropertyName("query_canonical_sha256")]
+    public string? QueryCanonicalSha256 { get; init; }
+
     [JsonPropertyName("body_sha256")]
     public string? BodySha256 { get; init; }
 

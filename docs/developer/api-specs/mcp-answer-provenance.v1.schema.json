@@ -115,6 +115,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["protocol", "method", "path", "response_sha256"],
+      "not": { "required": ["query_canonical", "query_canonical_sha256"] },
       "properties": {
         "protocol": {
           "type": "string",
@@ -147,7 +148,11 @@
         "query_canonical": {
           "type": "string",
           "maxLength": 4096,
-          "description": "Sorted canonical query string with auth tokens stripped."
+          "description": "Complete sorted canonical query string with auth tokens stripped. Never truncated."
+        },
+        "query_canonical_sha256": {
+          "$ref": "#/$defs/sha256Digest",
+          "description": "Digest of the complete canonical query string, present instead of query_canonical when that string exceeds 4096 characters. The request cannot be replayed from the envelope alone."
         },
         "body_sha256": { "$ref": "#/$defs/sha256Digest" },
         "response_sha256": { "$ref": "#/$defs/sha256Digest" }

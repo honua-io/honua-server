@@ -30,7 +30,7 @@ additive alongside the existing `geospatial-mcp` `ProvenanceRecord` resource
 | `schema` | Constant `"honua.mcp-answer-provenance/v1"`. |
 | `candidate` | Immutable `source_sha` (40-char lowercase hex), `image_digest` (`sha256:<64 hex>`), and optional timezone-aware `candidate_cut_at`. |
 | `layers` | Non-empty array of unique `{ layer_id, version, resource_uri?, source_revision? }` entries. |
-| `executed_requests` | Non-empty array of sanitized replayable protocol requests (`protocol`, `method`, `path`, optional `query_canonical`, optional `body_sha256`, required `response_sha256`). |
+| `executed_requests` | Non-empty array of sanitized replayable protocol requests (`protocol`, `method`, `path`, optional `query_canonical` or `query_canonical_sha256`, optional `body_sha256`, required `response_sha256`). |
 | `result_digest` | Lowercase `sha256:<64 hex>` digest over the canonical serialized tool result payload. |
 | `receipt_id` | Opaque receipt identifier resolvable through the Honua evidence surface. |
 | `executed_at` | Timezone-aware RFC 3339 timestamp (`executed_at >= candidate.candidate_cut_at` when both are present). |
@@ -42,6 +42,11 @@ Optional fields:
 - `geoprocessing`: `{ job_id, status?, artifacts: [{ artifact_id, sha256, bytes? }] }`
   for geoprocessing tool answers and terminal failure receipts.
 - `legacy_provenance_uri`: pointer to `honua://results/<id>/provenance`.
+
+`query_canonical` is always complete. When the canonical query is longer than
+4096 characters it is left out and `query_canonical_sha256` carries the digest
+of the full string, so a reader can tell that the request had parameters that
+the envelope does not list.
 
 ## Security rules
 

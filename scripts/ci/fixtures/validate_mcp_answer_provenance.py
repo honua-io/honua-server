@@ -59,6 +59,15 @@ REQUIRED_TOP_KEYS = {
     "receipt_id",
     "executed_at",
 }
+REQUEST_KEYS = {
+    "protocol",
+    "method",
+    "path",
+    "query_canonical",
+    "query_canonical_sha256",
+    "body_sha256",
+    "response_sha256",
+}
 OPTIONAL_TOP_KEYS = {"evidence_receipt_schema", "geoprocessing", "legacy_provenance_uri"}
 
 
@@ -185,13 +194,21 @@ def _check_query_canonical(query: Any, idx: int) -> None:
             raise ValueError(f"executed_requests[{idx}].query_canonical must not contain credentials ({decoded})")
 
 
+def _check_query_digest(req: dict[str, Any], idx: int) -> None:
+    digest = req["query_canonical_sha256"]
+    if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+        raise ValueError(f"executed_requests[{idx}].query_canonical_sha256 must be a lowercase sha256 digest")
+    if "query_canonical" in req:
+        raise ValueError(f"executed_requests[{idx}] must not carry both query_canonical and query_canonical_sha256")
+
+
 def _validate_requests(requests: Any) -> None:
     if not isinstance(requests, list) or not requests:
         raise ValueError("executed_requests must be a non-empty array")
     for idx, req in enumerate(requests):
         if not isinstance(req, dict):
             raise ValueError(f"executed_requests[{idx}] must be an object")
-        if set(req) - {"protocol", "method", "path", "query_canonical", "body_sha256", "response_sha256"}:
+        if set(req) - REQUEST_KEYS:
             raise ValueError(f"executed_requests[{idx}] has unknown properties")
         if req.get("protocol") not in ALLOWED_PROTOCOLS:
             raise ValueError(f"executed_requests[{idx}].protocol is invalid")
@@ -201,6 +218,8 @@ def _validate_requests(requests: Any) -> None:
             raise ValueError(f"executed_requests[{idx}].path must be a sanitized absolute path without query/fragment")
         if "query_canonical" in req:
             _check_query_canonical(req["query_canonical"], idx)
+        if "query_canonical_sha256" in req:
+            _check_query_digest(req, idx)
         if not isinstance(req.get("response_sha256"), str) or not SHA256_RE.fullmatch(req["response_sha256"]):
             raise ValueError(f"executed_requests[{idx}].response_sha256 must be a lowercase sha256 digest")
         if "body_sha256" in req and (not isinstance(req["body_sha256"], str) or not SHA256_RE.fullmatch(req["body_sha256"])):
@@ -312,6 +331,18 @@ class McpProvenanceContractTests(unittest.TestCase):
             ],
         }
         validate_envelope(env, expected_result_payload=payload)
+
+    def test_query_digest_replaces_an_over_limit_query(self) -> None:
+        env = _sample_envelope({"ok": True})
+        request = env["executed_requests"][0]
+        request["query_canonical_sha256"] = "sha256:" + ("e" * 64)
+        with self.assertRaisesRegex(ValueError, "must not carry both"):
+            validate_envelope(env)
+        del request["query_canonical"]
+        validate_envelope(env)
+        request["query_canonical_sha256"] = "truncated"
+        with self.assertRaisesRegex(ValueError, "query_canonical_sha256"):
+            validate_envelope(env)
 
     def test_rejects_missing_required_fields(self) -> None:
         for field in ("receipt_id", "layers", "executed_requests", "result_digest"):

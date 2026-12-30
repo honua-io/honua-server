@@ -156,6 +156,8 @@ public static partial class McpProvenanceEnvelopeValidator
             ValidateQueryCanonical(request.QueryCanonical, index, errors);
         }
 
+        ValidateQueryDigest(request, index, errors);
+
         if (request.BodySha256 is not null && !Sha256DigestRegex().IsMatch(request.BodySha256))
         {
             errors.Add($"executed_requests[{index}].body_sha256 must be a lowercase sha256 digest.");
@@ -184,6 +186,24 @@ public static partial class McpProvenanceEnvelopeValidator
                 errors.Add($"executed_requests[{index}].query_canonical must not contain credentials.");
                 return;
             }
+        }
+    }
+
+    private static void ValidateQueryDigest(McpReplayableRequest request, int index, List<string> errors)
+    {
+        if (request.QueryCanonicalSha256 is null)
+        {
+            return;
+        }
+
+        if (!Sha256DigestRegex().IsMatch(request.QueryCanonicalSha256))
+        {
+            errors.Add($"executed_requests[{index}].query_canonical_sha256 must be a lowercase sha256 digest.");
+        }
+
+        if (request.QueryCanonical is not null)
+        {
+            errors.Add($"executed_requests[{index}] must not carry both query_canonical and query_canonical_sha256.");
         }
     }
 
