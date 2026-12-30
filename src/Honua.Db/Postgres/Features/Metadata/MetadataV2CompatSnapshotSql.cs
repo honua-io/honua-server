@@ -10,6 +10,13 @@ internal static class MetadataV2CompatSnapshotSql
     internal const string BuildDocumentFromV1Catalog =
         """
             WITH
+            catalog_schema AS (
+                SELECT CASE
+                    WHEN left('__CATALOG_SCHEMA__', 1) = '"'
+                        THEN replace(substring('__CATALOG_SCHEMA__' FROM 2 FOR length('__CATALOG_SCHEMA__') - 2), '""', '"')
+                    ELSE '__CATALOG_SCHEMA__'
+                END AS value
+            ),
             status_doc AS (
                 SELECT jsonb_build_object('lifecycle', 'active', 'state', 'ready') AS value
             ),
@@ -65,9 +72,11 @@ internal static class MetadataV2CompatSnapshotSql
                     -- projection — either fallback produces Postgres 42703
                     -- "column ... does not exist" at query time. (honua-server#1312, #1356.)
                     CASE
-                        WHEN l.table_name = 'features' THEN
+                        WHEN l.table_name = 'features'
+                             AND (NULLIF(l.table_schema, '') IS NULL
+                                  OR lower(l.table_schema) = lower((SELECT value FROM catalog_schema))) THEN
                             COALESCE(l.storage_options, '{}'::jsonb) || jsonb_build_object(
-                                'schemaName', COALESCE(NULLIF(l.table_schema, ''), 'honua'),
+                                'schemaName', COALESCE(NULLIF(l.table_schema, ''), (SELECT value FROM catalog_schema)),
                                 'tableName', l.table_name,
                                 'primaryKeyColumn', COALESCE(NULLIF(l.primary_key_column, ''), 'objectid'),
                                 'attributesColumn', 'attributes',
@@ -296,11 +305,7 @@ internal static class MetadataV2CompatSnapshotSql
                         'resourceId', 'res-image-layer-' || layer_part,
                         'connectionId', NULL,
                         'storageType', 'relational-table',
-                        'locator', CASE
-                            WHEN left('__CATALOG_SCHEMA__', 1) = '"'
-                                THEN replace(substring('__CATALOG_SCHEMA__' FROM 2 FOR length('__CATALOG_SCHEMA__') - 2), '""', '"')
-                            ELSE '__CATALOG_SCHEMA__'
-                        END || '.raster_data',
+                        'locator', (SELECT value FROM catalog_schema) || '.raster_data',
                         'storageLayerId', layer_id,
                         'capabilities', to_jsonb(ARRAY['query', 'filter', 'render', 'tile', 'download']::text[]),
                         'options', '{}'::jsonb,

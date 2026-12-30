@@ -35,7 +35,7 @@ public sealed partial class PostgresMetadataV2GraphStoreFreshDbTests
                 "Test", FixtureBypassDatabaseSchemaGuard.Instance, schema);
             var graph = CreateGlobalIdBinding(schema, bindingKind, ignoredOption);
             var mapping = FeatureStorageMapping.FromMetadata(graph.Resources[0], graph.StorageBindings[0]);
-            mapping.SupportsManagedWrites.Should().BeTrue();
+            mapping.SupportsManagedWritesInSchema(schema).Should().BeTrue();
             mapping.PrimaryKeyColumn.Should().Be("objectid");
             mapping.GeometryColumn.Should().BeNull();
             await store.SaveAsync(graph, expectedEtag: null);

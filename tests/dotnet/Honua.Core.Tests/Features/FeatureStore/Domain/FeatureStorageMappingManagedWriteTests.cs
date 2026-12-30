@@ -138,4 +138,25 @@ public sealed class FeatureStorageMappingManagedWriteTests
         mapping.IsSourceBacked.Should().BeFalse();
         mapping.SupportsManagedWrites.Should().BeTrue();
     }
+
+    [UnitTest]
+    [Operation(Operations.Create)]
+    public void SupportsManagedWrites_SourceBackedFeaturesTableInExternalSchema_IsNotWritable()
+    {
+        var mapping = new FeatureStorageMapping(
+            TableName: "features",
+            SchemaName: "external_schema",
+            AttributesColumn: "attributes",
+            LayerDiscriminatorColumn: "layer_id",
+            LayerDiscriminatorValue: 7,
+            ProviderOptions: new Dictionary<string, string>
+            {
+                [FeatureStorageMapping.SourceBackedOption] = "true"
+            });
+
+        mapping.IsManagedFeatureTable.Should().BeFalse();
+        mapping.SupportsManagedWrites.Should().BeFalse();
+        mapping.IsManagedFeatureTableInSchema("external_schema").Should().BeTrue();
+        mapping.SupportsManagedWritesInSchema("external_schema").Should().BeTrue();
+    }
 }

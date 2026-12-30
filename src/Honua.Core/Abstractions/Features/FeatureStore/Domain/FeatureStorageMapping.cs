@@ -38,17 +38,25 @@ public sealed record FeatureStorageMapping(
         && sourceBacked);
 
     public const string ManagedFeaturesTableName = "features";
+    public const string DefaultManagedFeatureSchema = "honua";
 
     // The shared feature table the server writes, keyed by layer.
-    public bool IsManagedFeatureTable =>
+    public bool IsManagedFeatureTable => IsManagedFeatureTableInSchema(DefaultManagedFeatureSchema);
+
+    public bool IsManagedFeatureTableInSchema(string? managedSchema) =>
         !IsSqlQuery
         && ManagedFeaturesTableName.Equals(TableName, StringComparison.OrdinalIgnoreCase)
         && string.Equals(AttributesColumn, "attributes", StringComparison.OrdinalIgnoreCase)
-        && string.Equals(LayerDiscriminatorColumn, "layer_id", StringComparison.OrdinalIgnoreCase);
+        && string.Equals(LayerDiscriminatorColumn, "layer_id", StringComparison.OrdinalIgnoreCase)
+        && (string.IsNullOrWhiteSpace(SchemaName)
+            || (!string.IsNullOrWhiteSpace(managedSchema)
+                && string.Equals(SchemaName.Trim(), managedSchema.Trim(), StringComparison.OrdinalIgnoreCase)));
 
     // A managed write against a layer published over an arbitrary source table is not readable back, so the protocols must refuse it.
-    public bool SupportsManagedWrites =>
-        !IsSqlQuery && (!IsSourceBacked || (IsManagedFeatureTable && LayerDiscriminatorValue.HasValue));
+    public bool SupportsManagedWrites => SupportsManagedWritesInSchema(DefaultManagedFeatureSchema);
+
+    public bool SupportsManagedWritesInSchema(string? managedSchema) =>
+        !IsSqlQuery && (!IsSourceBacked || (IsManagedFeatureTableInSchema(managedSchema) && LayerDiscriminatorValue.HasValue));
 
     // Read by the server's own store: not published from a customer source and not reached through a data connection.
     public static bool IsServerManagedTable(MetadataV2Object resource, MetadataV2StorageBinding binding)

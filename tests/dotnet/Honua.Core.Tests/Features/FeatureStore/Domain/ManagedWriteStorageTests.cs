@@ -70,6 +70,26 @@ public sealed class ManagedWriteStorageTests
         ManagedWriteStorage.SourceTableOf(snapshot, Publication(snapshot, "p-src")).Should().BeNull();
     }
 
+    [UnitTheory]
+    [Operation(Operations.Create)]
+    [InlineData(null)]
+    [InlineData("managed")]
+    public void SourceTableOf_SourceBackedExternalSchemaFeaturesWithManagedColumns_ReturnsSourceTable(string? connectionId)
+    {
+        var node = JsonNode.Parse(Graph)!;
+        var binding = node["storageBindings"]![0]!;
+        binding["connectionId"] = connectionId is null ? null : JsonValue.Create(connectionId);
+        binding["locator"] = "external_schema.features";
+        binding["options"] = JsonNode.Parse("""
+            {"sourceBacked":true,"schemaName":"external_schema","tableName":"features",
+             "attributesColumn":"attributes","layerDiscriminatorColumn":"layer_id"}
+            """);
+        var snapshot = Snapshot(node);
+
+        ManagedWriteStorage.SourceTableOf(snapshot, Publication(snapshot, "p-src"))
+            .Should().Be("external_schema.features");
+    }
+
     [UnitTest]
     [Operation(Operations.Metadata)]
     public void WithoutUnservableEdits_SourceBackedPublication_KeepsOnlyReadCapabilities()

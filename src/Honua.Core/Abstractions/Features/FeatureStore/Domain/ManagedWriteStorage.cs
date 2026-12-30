@@ -25,6 +25,12 @@ public static class ManagedWriteStorage
     // The table behind the publication when the managed writer cannot serve it, otherwise null. A raster is never written
     // as features.
     public static string? SourceTableOf(MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication)
+        => SourceTableOf(snapshot, publication, FeatureStorageMapping.DefaultManagedFeatureSchema);
+
+    public static string? SourceTableOf(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        string? managedSchema)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(publication);
@@ -35,10 +41,13 @@ public static class ManagedWriteStorage
             return binding?.Locator ?? raster.Metadata.Name;
         }
 
-        return binding is null ? null : ResolveBoundTable(snapshot, binding);
+        return binding is null ? null : ResolveBoundTable(snapshot, binding, managedSchema);
     }
 
-    private static string? ResolveBoundTable(MetadataV2GraphSnapshot snapshot, MetadataV2StorageBinding binding)
+    private static string? ResolveBoundTable(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2StorageBinding binding,
+        string? managedSchema)
     {
         if (binding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView)
             || !snapshot.Index.ResourcesById.TryGetValue(binding.ResourceId, out var resource))
@@ -56,7 +65,9 @@ public static class ManagedWriteStorage
 
             var isManagedConnection = string.IsNullOrWhiteSpace(binding.ConnectionId)
                 || string.Equals(binding.ConnectionId, "managed", StringComparison.OrdinalIgnoreCase);
-            return isManagedConnection && mapping.SupportsManagedWrites ? null : mapping.QualifiedName;
+            return isManagedConnection && mapping.SupportsManagedWritesInSchema(managedSchema)
+                ? null
+                : mapping.QualifiedName;
         }
         catch (InvalidOperationException)
         {
