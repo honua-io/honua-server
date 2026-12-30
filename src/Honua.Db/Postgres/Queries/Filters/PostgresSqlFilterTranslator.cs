@@ -108,8 +108,13 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             return $"POWER({left}, {right})";
         }
 
+        if (binary.Operator == BinaryOperator.Modulo)
+        {
+            return $"MOD({CastNumeric(left)}, {CastNumeric(right)})";
+        }
+
         if (binary.Operator is BinaryOperator.Add or BinaryOperator.Subtract or
-            BinaryOperator.Multiply or BinaryOperator.Divide or BinaryOperator.Modulo)
+            BinaryOperator.Multiply or BinaryOperator.Divide)
         {
             return $"({left} {op} {right})";
         }
