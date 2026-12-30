@@ -792,7 +792,8 @@ public static class Fes20Parser
 
     private static Literal ParseTemporalPosition(string value)
     {
-        if (DateOnly.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
+        var trimmed = value.Trim();
+        if (DateOnly.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
         {
             return new Literal(dateOnly, LiteralType.Date);
         }
