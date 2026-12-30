@@ -48,8 +48,7 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         var (layerId, snapshot, resolved) = await ResolvePinnedLayerAsync(
             services, descriptor, cancellationToken).ConfigureAwait(false);
         var mosaicRule = ParseMosaicRule(descriptor.MosaicRule);
-        var mergeStrategy = mosaicRule.Operation
-            ?? ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, mosaicRule: null);
+        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, mosaicRule);
         var (timestamp, timeStart) = ResolveTimeSelection(descriptor.TimeSelection);
         var cogResolver = await ResolveCogOnlyResolverAsync(
             new CogLayerLookup
@@ -242,9 +241,9 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
                 : new ArgumentException(error, nameof(rawMosaicRule));
         }
 
-        if (rule.Method == MosaicMethod.Unsupported)
+        if (!rule.IsSupportedByTileExport)
         {
-            throw new NotSupportedException("mosaicRule mosaicMethod is not implemented on this service.");
+            throw new NotSupportedException(ImageServerMosaicRule.TileExportUnsupportedMethodMessage);
         }
 
         return rule;

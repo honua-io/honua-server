@@ -562,7 +562,7 @@ internal sealed class ImageServerExportTilesHandler
         }
 
         var mosaicRuleRaw = ImageServerRequestValues.GetString(values, "mosaicRule");
-        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, mosaicRuleRaw);
+        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, parsedMosaicRule);
         if (await ImageServerExportTilesCogSupport.ValidateAsync(
                 new CogExportValidationContext { HttpContext = context, Snapshot = snapshot, Publication = resolvedLayer.Publication, MergeStrategy = mergeStrategy, MosaicRule = mosaicRuleRaw },
                 cancellationToken).ConfigureAwait(false) is { } cogError)
@@ -660,11 +660,11 @@ internal sealed class ImageServerExportTilesHandler
                 : StandardErrorHelpers.CreateBadRequest(context, parseError));
         }
 
-        if (rule.Method == MosaicMethod.Unsupported)
+        if (!rule.IsSupportedByTileExport)
         {
             return (default, StandardErrorHelpers.CreateNotImplemented(
                 context,
-                "mosaicRule mosaicMethod is not implemented on this service."));
+                ImageServerMosaicRule.TileExportUnsupportedMethodMessage));
         }
 
         return (rule, null);
@@ -1091,7 +1091,7 @@ internal sealed class ImageServerExportTilesHandler
                 context, "Compact Cache V2 tile export supports only png or jpeg tile formats."));
         }
 
-        var (_, durableMosaicError) = await ResolveMosaicAndTimeAsync(
+        var (durableMosaic, durableMosaicError) = await ResolveMosaicAndTimeAsync(
             context,
             (currentResource, values),
             cancellationToken).ConfigureAwait(false);
@@ -1146,7 +1146,7 @@ internal sealed class ImageServerExportTilesHandler
         }
 
         var mosaicRuleRaw = ImageServerRequestValues.GetString(values, "mosaicRule");
-        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, mosaicRuleRaw);
+        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, durableMosaic.MosaicRule);
         if (await ImageServerExportTilesCogSupport.ValidateAsync(
                 new CogExportValidationContext { HttpContext = context, Snapshot = snapshot, Publication = resolvedLayer.Publication, MergeStrategy = mergeStrategy, MosaicRule = mosaicRuleRaw },
                 cancellationToken).ConfigureAwait(false) is { } cogError)

@@ -226,6 +226,7 @@ public sealed class ImageServerExportTilesCogTests
     [InlineData("{not-json", StatusCodes.Status400BadRequest)]
     [InlineData("""{"mosaicMethod":"esriMosaicLockRaster"}""", StatusCodes.Status400BadRequest)]
     [InlineData("""{"mosaicMethod":"esriMosaicCenter"}""", StatusCodes.Status501NotImplemented)]
+    [InlineData("""{"mosaicMethod":"esriMosaicSeamline"}""", StatusCodes.Status501NotImplemented)]
     [InlineData("""{"mosaicOperation":"MT_BLEND"}""", StatusCodes.Status501NotImplemented)]
     public async Task ExportTilesAsync_NonCogInvalidOrUnsupportedMosaicRule_RejectsSyncAndDurable(string mosaicRule, int expectedStatus)
     {
@@ -314,31 +315,59 @@ public sealed class ImageServerExportTilesCogTests
         await _rasterStore.DidNotReceiveWithAnyArgs().GetMosaicImageTileAsync(default, default);
     }
 
-    [UnitTest]
+    [UnitTheory]
     [Operation(Operations.Export)]
-    public async Task ProduceAsync_NonCogMultiLockRaster_PreservesLockOrder()
+    [InlineData("""{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[102,101]}""", new long[] { 102, 101 }, RasterMosaicOrdering.LockOrder, null)]
+    [InlineData("""{"mosaicMethod":"esriMosaicNorthwest"}""", new long[] { 101, 102 }, RasterMosaicOrdering.Northwest, null)]
+    [InlineData("""{"mosaicMethod":"esriMosaicNadir"}""", new long[] { 101, 102 }, RasterMosaicOrdering.Nadir, null)]
+    [InlineData("""{"mosaicMethod":"esriMosaicAttribute","sortField":"OBJECTID","ascending":true}""", new long[] { 101, 102 }, RasterMosaicOrdering.Attribute, "id")]
+    public async Task ExportTiles_NonCogOverlappingRasters_CompositesInMosaicRuleOrder(
+        string mosaicRule, long[] expectedRasterIds, RasterMosaicOrdering expectedOrdering, string? expectedSortColumn)
     {
         ConfigureNonCogLockedRasters();
-        _rasterStore.GetMosaicImageTileAsync(Arg.Any<RasterMosaicTileRequest>(), Arg.Any<CancellationToken>())
+        ConfigureArchiveUpload(_ => { });
+        var compositedTiles = new List<RasterMosaicTileRequest>();
+        _rasterStore.GetMosaicImageTileAsync(Arg.Do<RasterMosaicTileRequest>(compositedTiles.Add), Arg.Any<CancellationToken>())
             .Returns(new RasterResult { Data = TinyPng, ContentType = "image/png", Width = 1, Height = 1 });
-        var producer = CreateProducer();
-        var plan = await CreateDurablePlanAsync("""{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[102,101]}""", null);
 
+        var handler = new ImageServerExportTilesHandler(
+            _graphProvider, _rasterStore, NullLogger<ImageServerExportTilesHandler>.Instance, _storage);
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["format"] = "png",
+            ["levels"] = "0",
+            ["exportExtent"] = "-180,-85,180,85",
+            ["mosaicRule"] = mosaicRule,
+        };
+        await handler.ExportTilesAsync(CreateContext(), 1, values, CancellationToken.None);
+        AssertCompositedInOrder(compositedTiles, (expectedRasterIds, expectedOrdering, expectedSortColumn));
+
+        compositedTiles.Clear();
         await using var output = new MemoryStream();
-        await producer.ProduceAsync(plan, output, CancellationToken.None);
+        await CreateProducer().ProduceAsync(await CreateDurablePlanAsync(mosaicRule, null), output, CancellationToken.None);
+        AssertCompositedInOrder(compositedTiles, (expectedRasterIds, expectedOrdering, expectedSortColumn));
+    }
 
-        await _rasterStore.Received().GetMosaicImageTileAsync(
-            Arg.Is<RasterMosaicTileRequest>(req =>
-                req.LayerId == 1
-                && req.RasterIds.SequenceEqual(new long[] { 102, 101 })
-                && req.Ordering == RasterMosaicOrdering.LockOrder),
-            Arg.Any<CancellationToken>());
+    private static void AssertCompositedInOrder(
+        List<RasterMosaicTileRequest> compositedTiles,
+        (long[] RasterIds, RasterMosaicOrdering Ordering, string? SortColumn) expected)
+    {
+        RasterMosaicAttributeSort? expectedSort = expected.SortColumn is { } column ? new(column, Ascending: true) : null;
+        compositedTiles.Should().NotBeEmpty();
+        compositedTiles.Should().AllSatisfy(tile =>
+        {
+            tile.LayerId.Should().Be(1);
+            tile.RasterIds.Should().Equal(expected.RasterIds);
+            tile.Ordering.Should().Be(expected.Ordering);
+            tile.AttributeSort.Should().Be(expectedSort);
+        });
     }
 
     [UnitTheory]
     [Operation(Operations.Export)]
     [InlineData("{not-json", typeof(ArgumentException))]
     [InlineData("""{"mosaicMethod":"esriMosaicCenter"}""", typeof(NotSupportedException))]
+    [InlineData("""{"mosaicMethod":"esriMosaicSeamline"}""", typeof(NotSupportedException))]
     public async Task ProduceAsync_NonCogInvalidOrUnsupportedMosaicRule_Throws(string mosaicRule, Type exceptionType)
     {
         _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(Array.Empty<CogRegistration>());

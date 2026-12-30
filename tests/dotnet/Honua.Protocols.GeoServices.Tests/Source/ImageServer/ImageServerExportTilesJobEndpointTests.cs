@@ -93,6 +93,41 @@ public sealed class ImageServerExportTilesJobEndpointTests
 
     [IntegrationTest]
     [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{id}/ImageServer/exportTiles")]
+    public async Task ExportTiles_InvalidOrUnsupportedMosaicRule_ReturnsErrorEnvelope()
+    {
+        var fixture = await CreateDurableFixtureAsync();
+        try
+        {
+            foreach (var storageFormat in new[] { "", "&storageFormatType=esriMapCacheStorageModeCompactV2" })
+            {
+                foreach (var (mosaicRule, expectedCode) in new[]
+                {
+                    ("{not-json", 400),
+                    ("""{"mosaicMethod":"esriMosaicCenter"}""", 501),
+                    ("""{"mosaicMethod":"esriMosaicSeamline"}""", 501),
+                })
+                {
+                    using var response = await fixture.Client.GetAsync(
+                        $"/rest/services/{TestLayerId}/ImageServer/exportTiles?f=json{storageFormat}" +
+                        "&exportExtent=-180,-85,180,85&exportExtentSR=4326&levels=0,1&format=png&maxTiles=1000" +
+                        $"&mosaicRule={Uri.EscapeDataString(mosaicRule)}");
+
+                    using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                    var error = body.RootElement.GetProperty("error");
+                    error.GetProperty("code").GetInt32().Should().Be(expectedCode);
+                    error.GetRawText().Should().Contain("mosaicRule");
+                }
+            }
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
     [Endpoint("POST /rest/services/{id}/ImageServer/jobs/{jobId}/cancel")]
     [Endpoint("GET /rest/services/{id}/ImageServer/jobs/{jobId}/results/out_service_url")]
     public async Task ExportTiles_CancelAndResult_NumericLayer()
