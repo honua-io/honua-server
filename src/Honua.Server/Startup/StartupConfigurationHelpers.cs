@@ -275,7 +275,7 @@ internal static class StartupConfigurationHelpers
         IConfiguration configuration,
         IHostEnvironment environment)
     {
-        using var loggerFactory = LoggerFactory.Create(static builder => builder.AddConsole());
+        using var loggerFactory = StructuredLoggingConfiguration.CreateBootstrapLoggerFactory();
         var secretResolvers = CreateBootstrapLicenseSecretResolvers(loggerFactory);
         return await FileBackedLicenseService
             .LoadBootstrapSnapshotAsync(

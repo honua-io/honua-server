@@ -9,7 +9,7 @@ Derived mechanically from `docs/gis/data/capability-matrix.v1.json`. Do not hand
 regenerate with `python3 scripts/ci/fixtures/generate_agent_notes.py --write-published`.
 
 - Schema: `honua.agent-note/v1`
-- Source catalog: `docs/gis/data/capability-matrix.v1.json` (`sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861`)
+- Source catalog: `docs/gis/data/capability-matrix.v1.json` (`sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb`)
 - Operation count: 121
 - Machine-readable bundle: `docs/reference/agent-notes/operations.v1.json`
 - Live per-layer notes: `GET /ogc/features/collections/{collectionId}/agents` and `honua://layers/{layerId}/agents`

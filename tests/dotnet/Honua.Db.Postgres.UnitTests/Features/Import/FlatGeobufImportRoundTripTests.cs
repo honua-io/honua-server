@@ -74,32 +74,98 @@ public sealed class FlatGeobufImportRoundTripTests
     [Fact]
     public async Task ReadStreamingAsync_UnknownFeatureCountWithDefaultIndexNodeSize_ReadsFeaturesAfterTheHeader()
     {
-        var header = new Google.FlatBuffers.FlatBufferBuilder(256);
-        header.FinishSizePrefixed(FlatGeobuf.Header.Pack(header, new FlatGeobuf.HeaderT
-        {
-            GeometryType = FlatGeobuf.GeometryType.Point,
-            FeaturesCount = 0,
-            IndexNodeSize = 16
-        }).Value);
-        var feature = new Google.FlatBuffers.FlatBufferBuilder(256);
-        feature.FinishSizePrefixed(FlatGeobuf.Feature.Pack(feature, new FlatGeobuf.FeatureT
-        {
-            Geometry = new FlatGeobuf.GeometryT { Type = FlatGeobuf.GeometryType.Point, Xy = [3.0, 4.0] }
-        }).Value);
-        byte[] payload = [.. FlatGeobuf.Constants.MagicBytes, .. header.SizedByteArray(), .. feature.SizedByteArray()];
+        var payload = Encode(new FlatGeobuf.GeometryT { Type = FlatGeobuf.GeometryType.Point, Xy = [3.0, 4.0] });
 
         var point = (await ReadAsync(payload)).Should().ContainSingle().Which.Geometry.Should().BeOfType<Point>().Subject;
 
         (point.X, point.Y).Should().Be((3.0, 4.0));
     }
 
-    private static byte[] Export(MetadataV2Object resource, HonuaFeature feature)
+    [Theory]
+    [InlineData("POINT EMPTY")]
+    [InlineData("MULTIPOINT (EMPTY, (1 2))")]
+    [InlineData("POLYGON EMPTY")]
+    [InlineData("MULTILINESTRING (EMPTY, (0 0, 1 1))")]
+    public async Task ReadStreamingAsync_HonuaExportWithAnEmptyShape_ReadsEveryFeature(string wkt)
+    {
+        var payload = Export(Resource(), GeometryFeature(1, wkt), GeometryFeature(2, "POINT (3 4)"));
+
+        var features = await ReadAsync(payload);
+
+        features.Should().HaveCount(2);
+        features.Should().ContainSingle(feature => IsPointAt(feature, 3, 4));
+    }
+
+    [Fact]
+    public async Task ReadStreamingAsync_HonuaExportMixingFlatAndZmShapes_ReadsEveryFeature()
+    {
+        var payload = Export(Resource(), GeometryFeature(1, "POINT (1 2)"), GeometryFeature(2, "POINT ZM (3 4 5 6)"));
+
+        var features = await ReadAsync(payload);
+
+        features.Should().HaveCount(2);
+        features.Should().ContainSingle(feature => IsPointAt(feature, 1, 2));
+        var point = features.Should().ContainSingle(feature => IsPointAt(feature, 3, 4)).Which.Geometry;
+        (point.Coordinate.Z, point.Coordinate.M).Should().Be((5, 6));
+    }
+
+    [Theory]
+    [InlineData(new uint[] { 5 })]
+    [InlineData(new uint[] { 4, 2 })]
+    [InlineData(new uint[] { uint.MaxValue })]
+    public async Task ReadStreamingAsync_RingEndOutsideItsVertices_ReportsADamagedGeometry(uint[] ends)
+    {
+        var payload = Encode(new FlatGeobuf.GeometryT
+        {
+            Type = FlatGeobuf.GeometryType.Polygon,
+            Xy = [0, 0, 1, 0, 1, 1, 0, 0],
+            Ends = [.. ends]
+        });
+
+        var act = () => ReadAsync(payload);
+
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*feature 1*ring that ends outside its vertices*");
+    }
+
+    [Fact]
+    public async Task ReadStreamingAsync_WrongSignature_ReportsThatTheFileIsNotFlatGeobuf()
+    {
+        var payload = Encode(new FlatGeobuf.GeometryT { Type = FlatGeobuf.GeometryType.Point, Xy = [3, 4] });
+        payload[0] ^= 0xFF;
+
+        var act = () => ReadAsync(payload);
+
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*not a FlatGeobuf file*");
+    }
+
+    private static bool IsPointAt(IFeature feature, double x, double y)
+        => feature.Geometry is Point { IsEmpty: false } point && (point.X, point.Y) == (x, y);
+
+    // The header declares no feature count, with the default index node size.
+    private static byte[] Encode(FlatGeobuf.GeometryT geometry)
+    {
+        var header = new Google.FlatBuffers.FlatBufferBuilder(256);
+        header.FinishSizePrefixed(FlatGeobuf.Header.Pack(header, new FlatGeobuf.HeaderT
+        {
+            GeometryType = geometry.Type,
+            FeaturesCount = 0,
+            IndexNodeSize = 16
+        }).Value);
+        var feature = new Google.FlatBuffers.FlatBufferBuilder(256);
+        feature.FinishSizePrefixed(FlatGeobuf.Feature.Pack(feature, new FlatGeobuf.FeatureT { Geometry = geometry }).Value);
+        return [.. FlatGeobuf.Constants.MagicBytes, .. header.SizedByteArray(), .. feature.SizedByteArray()];
+    }
+
+    private static HonuaFeature GeometryFeature(int id, string wkt)
+        => HonuaFeature.Create(id, new WKBWriter { HandleOrdinates = Ordinates.XYZM }.Write(new WKTReader().Read(wkt)), ImmutableDictionary<string, object?>.Empty);
+
+    private static byte[] Export(MetadataV2Object resource, params HonuaFeature[] features)
         => FlatGeobufFeatureWriter.Write(
-            [feature],
+            features,
             new FlatGeobufFeatureWriter.ExportOptions
             {
                 Resource = resource,
-                Query = new FeatureQuery(),
+                Query = new FeatureQuery { IncludeZ = true, IncludeM = true },
                 ProjectedFields = resource.SchemaFields,
                 OutputSrid = 4326
             },
