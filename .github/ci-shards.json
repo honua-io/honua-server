@@ -89,6 +89,100 @@
     "ProtocolErrorEnvelopeTests",
     "DatabaseMigrationTests"
   ],
+  "_source_test_pins_comment": "Source files that serve features in other folders, with the test classes that prove them. A shard's `paths` follow folders, so a change to one of these files would otherwise leave those tests out of PR Gate and out of the after-merge run. When a changed file starts with one of `paths`, the shards that run `tests` join the selection on top of the cap and outside pr_time_budget (scripts/ci/shard_run_all_pins.py). A name that no shard runs fails the selector.",
+  "source_test_pins": [
+    {
+      "reason": "The PostgreSQL writer behind every editing protocol.",
+      "paths": [
+        "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.CallerTransaction",
+        "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.Edit",
+        "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.ExpectedAbsence",
+        "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.OperationEvidence",
+        "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.RowSecurityWriteCheck",
+        "src/Honua.Db/Postgres/Features/FeatureStore/Services/FeatureDataAccess.VersionEdits"
+      ],
+      "tests": [
+        "FeatureServerWriteRoundTripTests",
+        "OgcFeaturesWriteRoundTripTests",
+        "Wfs20WriteRoundTripTests",
+        "GrpcWriteRoundTripTests",
+        "ProtocolWriteParityTests",
+        "FeatureServerApplyEditsTransactionalCancellationTests",
+        "FeatureServerApplyEditsConflictCodePostgresTests",
+        "FeatureServerGdbVersionFlowTests",
+        "VersionManagementPostRowsVisibilityTests"
+      ]
+    },
+    {
+      "reason": "Retry keys: every write that accepts one reserves and replays it here.",
+      "paths": [
+        "src/Honua.Core/Abstractions/Features/Edit/Receipts/",
+        "src/Honua.Core/Core/Features/Edit/Receipts/",
+        "src/Honua.Db/Postgres/Features/FeatureStore/Services/PostgresFeatureEditIdempotencyReceipts",
+        "src/Honua.Hosting/Features/Security/HttpWriteIdempotency",
+        "src/Honua.Hosting/Features/Security/IdempotencyCaller",
+        "src/Honua.Server/Features/Infrastructure/SecurityState/PostgresIdempotencyReservationStore"
+      ],
+      "tests": [
+        "FeatureServerApplyEditsIdempotentReplayTests",
+        "FeatureServerUnrecordedAnswerRetryTests",
+        "FeatureServerReplicaSyncTests",
+        "OgcFeaturesIdempotencyTests",
+        "AttachmentEndpointTests",
+        "GrpcApplyEditsCrossNodeIdempotencyTests",
+        "ApplyEditsIdempotencyAcrossNodesTests",
+        "ImportEndpointDisconnectIdempotencyTests",
+        "IdempotentUrlImportEndpointTests",
+        "ImportUrlEndpointTests"
+      ]
+    },
+    {
+      "reason": "The rules that send an agent's admin change to a person.",
+      "paths": [
+        "src/Honua.Server/Features/Admin/AgentApprovalFilter",
+        "src/Honua.Server/Features/Admin/AgentRouteAdmissionMiddleware"
+      ],
+      "tests": [
+        "ProposalEndpointsTests",
+        "AdminMetadataHistoryAndSchemasTests",
+        "AgentProposalReplayIntegrationTests",
+        "AgentRouteAdmissionTests",
+        "ProposalContentAccessTests"
+      ]
+    },
+    {
+      "reason": "The proposals behind the admin API, the capability manifest and the live groups.",
+      "paths": [
+        "src/Honua.Server/Features/ControlPlane/PostgresOperationProposalStore"
+      ],
+      "tests": [
+        "PostgresOperationProposalStoreTests",
+        "ProposalEndpointsTests",
+        "AgentProposalReplayIntegrationTests",
+        "CapabilityManifestEndpointTests",
+        "AdminRealtimeGroupsTests",
+        "AdminAccessProposalRestartTests"
+      ]
+    },
+    {
+      "reason": "The queue and claim loops that run every import, tile export, data export and process job.",
+      "paths": [
+        "src/Honua.Jobs/Features/ControlPlane/JobExecutionService",
+        "src/Honua.Jobs/Features/ControlPlane/PostgresExecutionJobStore",
+        "src/Honua.Jobs/Features/ControlPlane/PostgresJobQueue"
+      ],
+      "tests": [
+        "PostgresJobExecutionResilienceTests",
+        "PostgresJobClaimContentionTests",
+        "GeoservicesImportJobTests",
+        "TileCachePackageImportJobTests",
+        "ExportJobTests",
+        "MapServerExportTilesJobEndpointTests",
+        "GPServerDurableRuntimeTests",
+        "OgcProcessesDurableRuntimeTests"
+      ]
+    }
+  ],
   "_pr_heavy_placement_comment": "PR Gate places an affected shard on the honua-heavy pool only when the slower pool cannot set its producer lane's wall clock (scripts/ci/shard_time_budget.py place_heavy). `heavy_slowdown` is the median heavy/hosted job-duration ratio of the same shard: 1.83 over 27 shards that ran on both pools in 75 green PR Gate runs (21-22 November 2026). A shard goes heavy, shortest first and at most half its lane (the former even-index share), only while dispatch_rank * heavy_slowdown stays within that lane's longest shard; the longest shard always stays hosted. Re-measure when the heavy pool's instance type changes.",
   "pr_heavy_placement": {
     "heavy_slowdown": 1.83
