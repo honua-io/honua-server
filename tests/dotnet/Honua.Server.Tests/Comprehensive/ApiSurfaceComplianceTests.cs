@@ -283,6 +283,7 @@ public class ApiSurfaceComplianceTests : IAsyncLifetime
             client, "/rest/services/test/FeatureServer/0/query", "where");
 
         sqlInjectionResult.AllSafe.Should().BeTrue("SQL injection attempts should be blocked");
+        sqlInjectionResult.AllRejectedAsBadRequest.Should().BeTrue("each payload must be refused as invalid input");
         sqlInjectionResult.Attempts.Should().NotContain(
             a => a.ResponseContent.Contains("Unknown query parameter", StringComparison.OrdinalIgnoreCase),
             "SQL injection payloads must target the allowed where parameter");

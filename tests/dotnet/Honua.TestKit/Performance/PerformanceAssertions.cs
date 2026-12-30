@@ -2,8 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
-using System.Text.Json;
 using FluentAssertions;
+using Honua.TestKit.Infrastructure;
 
 namespace Honua.TestKit.Performance;
 
@@ -123,31 +123,10 @@ public static class PerformanceAssertions
         {
             response.EnsureSuccessStatusCode();
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-            if (ContainsProtocolErrorEnvelope(body))
+            if (GeoServicesErrorEnvelope.IsPresent(body))
             {
                 throw new InvalidOperationException($"HTTP 200 response contained a protocol error envelope: {body}");
             }
-        }
-    }
-
-    private static bool ContainsProtocolErrorEnvelope(string body)
-    {
-        var trimmed = body.AsSpan().TrimStart();
-        if (trimmed.IsEmpty || trimmed[0] != '{')
-        {
-            return false;
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(body);
-            return doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("error", out var errorElement)
-                && errorElement.ValueKind != JsonValueKind.Null;
-        }
-        catch (JsonException)
-        {
-            return false;
         }
     }
 

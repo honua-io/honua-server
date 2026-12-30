@@ -81,6 +81,9 @@ public class TestQualityValidationTests : IAsyncLifetime
             using var response = await client.GetAsync(endpoint);
             response.StatusCode.Should().Be(HttpStatusCode.OK,
                 $"Endpoint {endpoint} should succeed");
+            var content = await response.Content.ReadAsStringAsync();
+            GeoServicesErrorEnvelope.IsPresent(content).Should().BeFalse(
+                $"Endpoint {endpoint} should not report an error inside HTTP 200: {content}");
 
             _output.WriteLine($"✓ Endpoint {endpoint}: {response.StatusCode}");
         }
@@ -218,6 +221,7 @@ public class TestQualityValidationTests : IAsyncLifetime
             client, "/rest/services/test/FeatureServer/0/query", "where");
 
         sqlInjectionResult.AllSafe.Should().BeTrue("All SQL injection attempts should be blocked");
+        sqlInjectionResult.AllRejectedAsBadRequest.Should().BeTrue("each payload must be refused as invalid input");
         sqlInjectionResult.Attempts.Should().NotContain(
             a => a.ResponseContent.Contains("Unknown query parameter", StringComparison.OrdinalIgnoreCase),
             "SQL injection payloads must target the allowed where parameter");

@@ -91,6 +91,18 @@ public sealed class TestKitScenarioHelperTests
     }
 
     [UnitTest]
+    public async Task FuzzUrlParameters_Http200EnvelopeWithCode500_IsInvalidAndCriticalFailure()
+    {
+        using var client = CreateStubClient(HttpStatusCode.OK, """{"error":{"code":500,"message":"Query execution failed"}}""");
+
+        var result = await FuzzTestScenarios.FuzzUrlParameters(
+            client, "/rest/services/test/FeatureServer/0/query", ["where"], iterations: 3);
+
+        result.SuccessfulAttempts.Should().Be(0);
+        result.CriticalFailures.Should().HaveCount(3);
+    }
+
+    [UnitTest]
     public async Task FuzzUrlParameters_HttpRequestException_IsInvalidAndCriticalFailure()
     {
         using var client = CreateThrowingClient(() => new HttpRequestException("connection reset"));
@@ -222,6 +234,56 @@ public sealed class TestKitScenarioHelperTests
             client, "/rest/services/test/FeatureServer/0/query", "where");
 
         result.AllSafe.Should().BeTrue();
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", Tiers.Fast)]
+    [InlineData(HttpStatusCode.OK, """{"error":{"code":400,"message":"Invalid where clause"}}""", true)]
+    [InlineData(HttpStatusCode.BadRequest, "", true)]
+    [InlineData(HttpStatusCode.OK, """{"error":{"code":404,"message":"Layer not found"}}""", false)]
+    [InlineData(HttpStatusCode.TooManyRequests, "", false)]
+    public async Task TestCql2SqlInjection_ClientErrorResponse_ReportsWhetherInputWasRefused(
+        HttpStatusCode statusCode,
+        string body,
+        bool refusedAsBadRequest)
+    {
+        using var client = CreateStubClient(statusCode, body);
+
+        var result = await SecurityTestScenarios.TestCql2SqlInjection(
+            client, "/rest/services/test/FeatureServer/0/query", "where");
+
+        result.AllRejectedAsBadRequest.Should().Be(refusedAsBadRequest);
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", Tiers.Fast)]
+    [InlineData(HttpStatusCode.InternalServerError, "", false)]
+    [InlineData(HttpStatusCode.OK, """{"error":{"code":500,"message":"Query failed"}}""", false)]
+    [InlineData(HttpStatusCode.BadRequest, "", true)]
+    public async Task TestXssVulnerability_HttpResponse_ReportsServerErrorsUnsafe(
+        HttpStatusCode statusCode,
+        string body,
+        bool safe)
+    {
+        using var client = CreateStubClient(statusCode, body);
+
+        var result = await SecurityTestScenarios.TestXssVulnerability(
+            client, "/ogc/features/collections/0/items", "filter");
+
+        result.AllSafe.Should().Be(safe);
+    }
+
+    [UnitTest]
+    public async Task TestXssVulnerability_ThrownException_ReportsUnsafe()
+    {
+        using var client = CreateThrowingClient(() => new HttpRequestException("backend reset"));
+
+        var result = await SecurityTestScenarios.TestXssVulnerability(
+            client, "/ogc/features/collections/0/items", "filter");
+
+        result.AllSafe.Should().BeFalse();
     }
 
     private static HttpClient CreateStubClient(HttpStatusCode statusCode, string body)

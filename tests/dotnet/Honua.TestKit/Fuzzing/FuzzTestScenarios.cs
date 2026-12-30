@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Net;
 using System.Text;
+using Honua.TestKit.Infrastructure;
 using Honua.TestKit.PropertyBased;
 
 namespace Honua.TestKit.Fuzzing;
@@ -46,13 +48,7 @@ public static class FuzzTestScenarios
         {
             var url = $"{target.Endpoint}?{target.ParameterName}={Uri.EscapeDataString(value)}";
             using var response = await target.Client.GetAsync(url).ConfigureAwait(false);
-            results.Add(new FuzzTestAttempt
-            {
-                Input = value,
-                StatusCode = response.StatusCode,
-                ResponseContent = await response.Content.ReadAsStringAsync().ConfigureAwait(false),
-                IsValidResponse = IsValidFuzzResponse(response)
-            });
+            results.Add(await ReadAttemptAsync(value, response).ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -133,13 +129,7 @@ public static class FuzzTestScenarios
                 using var request = new HttpRequestMessage(method, endpoint) { Content = content };
                 using var response = await client.SendAsync(request);
 
-                results.Add(new FuzzTestAttempt
-                {
-                    Input = mutatedJson,
-                    StatusCode = response.StatusCode,
-                    ResponseContent = await response.Content.ReadAsStringAsync(),
-                    IsValidResponse = IsValidFuzzResponse(response)
-                });
+                results.Add(await ReadAttemptAsync(mutatedJson, response).ConfigureAwait(false));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -194,13 +184,7 @@ public static class FuzzTestScenarios
             {
                 using var response = await client.GetAsync(url);
 
-                results.Add(new FuzzTestAttempt
-                {
-                    Input = url,
-                    StatusCode = response.StatusCode,
-                    ResponseContent = await response.Content.ReadAsStringAsync(),
-                    IsValidResponse = IsValidFuzzResponse(response)
-                });
+                results.Add(await ReadAttemptAsync(url, response).ConfigureAwait(false));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -267,13 +251,7 @@ public static class FuzzTestScenarios
 
                 using var response = await client.SendAsync(request);
 
-                results.Add(new FuzzTestAttempt
-                {
-                    Input = string.Join(", ", headerInput),
-                    StatusCode = response.StatusCode,
-                    ResponseContent = await response.Content.ReadAsStringAsync(),
-                    IsValidResponse = IsValidFuzzResponse(response)
-                });
+                results.Add(await ReadAttemptAsync(string.Join(", ", headerInput), response).ConfigureAwait(false));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -420,8 +398,20 @@ public static class FuzzTestScenarios
         };
     }
 
-    private static bool IsValidFuzzResponse(HttpResponseMessage response) =>
-        (int)response.StatusCode < 500;
+    private static async Task<FuzzTestAttempt> ReadAttemptAsync(string input, HttpResponseMessage response)
+    {
+        var content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        return new FuzzTestAttempt
+        {
+            Input = input,
+            StatusCode = response.StatusCode,
+            ResponseContent = content,
+            IsValidResponse = !IsServerError(response.StatusCode, content)
+        };
+    }
+
+    private static bool IsServerError(HttpStatusCode statusCode, string responseContent) =>
+        (int)statusCode >= 500 || GeoServicesErrorEnvelope.ReadCode(responseContent) >= 500;
 }
 
 public class FuzzTestResult
@@ -436,16 +426,15 @@ public class FuzzTestResult
     public double SuccessRate => Iterations > 0 ? (double)SuccessfulAttempts / Iterations : 1.0;
 
     public IEnumerable<FuzzTestAttempt> CriticalFailures =>
-        Attempts.Where(a => !a.IsValidResponse
-            && (a.Exception is not null || (a.StatusCode.HasValue && (int)a.StatusCode.Value >= 500)));
+        Attempts.Where(a => !a.IsValidResponse);
 }
 
-public readonly record struct FuzzQueryOptions(string ParameterName = "filter", int Iterations = 100);
+public sealed record FuzzQueryOptions(string ParameterName = "filter", int Iterations = 100);
 
 public class FuzzTestAttempt
 {
     public string Input { get; init; } = "";
-    public System.Net.HttpStatusCode? StatusCode { get; init; }
+    public HttpStatusCode? StatusCode { get; init; }
     public string ResponseContent { get; init; } = "";
     public Exception? Exception { get; init; }
     public bool IsValidResponse { get; init; }
