@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Frozen;
+using System.Globalization;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Rendering;
+using Honua.Db.Postgres.Features.FeatureStore.Services;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
@@ -153,8 +155,22 @@ internal static class PostgresRasterMapSqlBuilder
 
     private static string BboxGeometry(int? bboxSrid, string sridExpr)
         => bboxSrid is > 0
-            ? $"ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid), {sridExpr})"
+            ? TransformEnvelope("ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid)", "@bboxSrid", sridExpr)
             : $"ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, {sridExpr})";
+
+    private static string TransformEnvelope(string envelopeExpr, string sourceSridExpr, string targetSridExpr)
+        => $"""
+            (SELECT CASE WHEN src_srid = dst_srid THEN env
+                         WHEN ST_IsEmpty(clipped) THEN ST_SetSRID('POLYGON EMPTY'::geometry, dst_srid)
+                         ELSE ST_Envelope(ST_Transform(ST_Segmentize(clipped, GREATEST(ST_XMax(clipped) - ST_XMin(clipped), ST_YMax(clipped) - ST_YMin(clipped), 1e-9) / 64.0), dst_srid))
+                    END
+             FROM (SELECT env, src_srid, dst_srid,
+                          CASE WHEN dst_srid = {RasterWebMercatorSql.TileSrid.ToString(CultureInfo.InvariantCulture)} AND src_srid IN ({DatumTransformSql.GeographicSridListLiteral})
+                               THEN ST_CollectionExtract(ST_Intersection(env, ST_SetSRID({DatumTransformSql.BuildWebMercatorClipEnvelope(4326)}, src_srid)), 3)
+                               ELSE env
+                          END AS clipped
+                   FROM (SELECT {envelopeExpr} AS env, {sourceSridExpr} AS src_srid, {targetSridExpr} AS dst_srid) a) b)
+            """;
 
     // Edge cells only partly inside the bbox still reach the frame.
     private static string ExpandedByOneCell(string geometry, string alias)
@@ -304,36 +320,15 @@ internal static class PostgresRasterMapSqlBuilder
         var hasBboxSrid = bboxSrid is > 0;
         var hasOutputSrid = effectiveOutputSrid is > 0;
         var targetSridExpr = hasOutputSrid ? "@outputSrid" : "ST_SRID(frame_sample.rast)";
+        var sourceSridExpr = hasBboxSrid ? "@bboxSrid" : "ST_SRID(frame_sample.rast)";
+        var envelopeExpr = $"ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, {sourceSridExpr})";
 
-        if (hasBboxSrid && hasOutputSrid && bboxSrid == effectiveOutputSrid)
+        if ((hasBboxSrid && hasOutputSrid && bboxSrid == effectiveOutputSrid) || (!hasBboxSrid && !hasOutputSrid))
         {
-            return ("ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid)", targetSridExpr);
+            return (envelopeExpr, targetSridExpr);
         }
 
-        if (hasBboxSrid && hasOutputSrid)
-        {
-            return ("ST_Envelope(ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid), @outputSrid))", targetSridExpr);
-        }
-
-        if (hasBboxSrid)
-        {
-            return (
-                "CASE WHEN ST_SRID(frame_sample.rast) = @bboxSrid " +
-                "THEN ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid) " +
-                "ELSE ST_Envelope(ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid), ST_SRID(frame_sample.rast))) END",
-                targetSridExpr);
-        }
-
-        if (hasOutputSrid)
-        {
-            return (
-                "CASE WHEN ST_SRID(frame_sample.rast) = @outputSrid " +
-                "THEN ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @outputSrid) " +
-                "ELSE ST_Envelope(ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, ST_SRID(frame_sample.rast)), @outputSrid)) END",
-                targetSridExpr);
-        }
-
-        return ("ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, ST_SRID(frame_sample.rast))", targetSridExpr);
+        return (TransformEnvelope(envelopeExpr, sourceSridExpr, targetSridExpr), targetSridExpr);
     }
 
     private static string BuildSingleLayerUnframedOutputCtes()

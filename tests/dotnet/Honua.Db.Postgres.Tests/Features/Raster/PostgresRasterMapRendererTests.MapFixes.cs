@@ -50,4 +50,78 @@ public sealed partial class PostgresRasterMapRendererTests
             await fixture.DropSchemaAsync(schemaName);
         }
     }
+
+    [IntegrationTest]
+    public async Task RenderCollectionMapAsync_PolarGeographicBboxOverWebMercatorRaster_Succeeds()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterMapRendererTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            await fixture.ExecuteAsync(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"SELECT insert_raster_data({LayerId}, 'mercator-world', ST_AddBand(ST_MakeEmptyRaster(2, 2, 0, 1000000, 500000, -500000, 0, 0, 3857), '8BUI'::text, 150, 0));"),
+                schemaName);
+
+            var result = await CreateRenderer(schemaName).RenderCollectionMapAsync(
+                LayerId,
+                new MapRenderRequest
+                {
+                    BoundingBox = [-180d, -90d, 180d, 90d],
+                    BoundingBoxCrs = 4326,
+                    Crs = null,
+                    Width = 8,
+                    Height = 8,
+                    Format = RasterFormat.PNG
+                });
+
+            result.Data.Should().NotBeEmpty();
+            result.Srid.Should().Be(3857);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task RenderCollectionMapAsync_WideGeographicBboxOverUtmRasterWithExplicitCrs_PreservesSouthernEdgePixels()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterMapRendererTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            await fixture.ExecuteAsync(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"SELECT insert_raster_data({LayerId}, 'utm32n-strip', ST_AddBand(ST_MakeEmptyRaster(260, 160, 240000, 5240000, 2000, -2000, 0, 0, 32632), '8BUI'::text, 200, 0));"),
+                schemaName);
+
+            var result = await CreateRenderer(schemaName).RenderCollectionMapAsync(
+                LayerId,
+                new MapRenderRequest
+                {
+                    BoundingBox = [6d, 45d, 12d, 47d],
+                    BoundingBoxCrs = 4326,
+                    Crs = 4326,
+                    Width = 64,
+                    Height = 64,
+                    Format = RasterFormat.TIFF
+                });
+
+            result.Data.Should().NotBeEmpty();
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT ST_Value(ST_FromGDALRaster(@data), 1, 32, 64)";
+            command.Parameters.AddWithValue("data", result.Data);
+            var southernMidpoint = await command.ExecuteScalarAsync();
+            southernMidpoint.Should().NotBeNull().And.NotBe(DBNull.Value);
+            Convert.ToDouble(southernMidpoint, CultureInfo.InvariantCulture).Should().Be(200d);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
 }
