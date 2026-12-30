@@ -837,6 +837,11 @@ public static class AttributeRuleExpression
                 return op == "==" ? equal : !equal;
             }
 
+            return CompareOrdered(left, right, op);
+        }
+
+        private object? CompareOrdered(object? left, object? right, string op)
+        {
             if (TryParseTemporalInstant(left) is { } lt && TryParseTemporalInstant(right) is { } rt)
             {
                 return EvaluateOrder(lt.CompareTo(rt), op);
@@ -854,12 +859,9 @@ public static class AttributeRuleExpression
                     : EvaluateOrder(l.CompareTo(r), op);
             }
 
-            if (IsTextValue(left) && IsTextValue(right))
-            {
-                return EvaluateOrder(string.CompareOrdinal(AsString(left), AsString(right)), op);
-            }
-
-            return RuntimeFail();
+            return IsTextValue(left) && IsTextValue(right)
+                ? EvaluateOrder(string.CompareOrdinal(AsString(left), AsString(right)), op)
+                : RuntimeFail();
         }
 
         private object? EvaluateOrder(int comparison, string op) => op switch

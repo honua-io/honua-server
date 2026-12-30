@@ -438,17 +438,13 @@ public sealed class AttributeRuleEngineTests
 
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("$feature.max_load >= $feature.min_load", "9", "10", true)]
-    [InlineData("$feature.max_load >= $feature.min_load", "10", "9", false)]
-    [InlineData("$feature.max_load > $feature.min_load", "-10", "-2", true)]
-    [InlineData("$feature.max_load > $feature.min_load", "-2", "-10", false)]
-    [InlineData("$feature.max_load > $feature.min_load", "1000000000000000000.000000001", "1000000000000000000.000000002", true)]
-    [InlineData("$feature.max_load > $feature.min_load", "1000000000000000000.000000002", "1000000000000000000.000000001", false)]
-    public void Apply_ConstraintRule_OrdersCanonicalDecimalTextFieldsNumerically(
+    [InlineData("$feature.max_load >= $feature.min_load", "9", "10")]
+    [InlineData("$feature.max_load > $feature.min_load", "-10", "-2")]
+    [InlineData("$feature.max_load > $feature.min_load", "1000000000000000000.000000001", "1000000000000000000.000000002")]
+    public void Apply_ConstraintRule_AcceptsValidCanonicalDecimalTextOrder(
         string expression,
         string minLoad,
-        string maxLoad,
-        bool expectedValid)
+        string maxLoad)
     {
         var resource = ResourceWithRules(new MetadataV2AttributeRule
         {
@@ -460,11 +456,34 @@ public sealed class AttributeRuleEngineTests
         var attrs = Attributes(("min_load", minLoad), ("max_load", maxLoad));
 
         AttributeRuleExpression.Evaluate(expression, attrs, expectBoolean: true)
-            .Status.Should().Be(expectedValid
-                ? AttributeRuleExpressionStatus.Satisfied
-                : AttributeRuleExpressionStatus.Violated);
+            .Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
         AttributeRuleEngine.Apply(resource, attrs, AttributeRuleEditEvent.Insert)
-            .IsValid.Should().Be(expectedValid);
+            .IsValid.Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("$feature.max_load >= $feature.min_load", "10", "9")]
+    [InlineData("$feature.max_load > $feature.min_load", "-2", "-10")]
+    [InlineData("$feature.max_load > $feature.min_load", "1000000000000000000.000000002", "1000000000000000000.000000001")]
+    public void Apply_ConstraintRule_RejectsViolatedCanonicalDecimalTextOrder(
+        string expression,
+        string minLoad,
+        string maxLoad)
+    {
+        var resource = ResourceWithRules(new MetadataV2AttributeRule
+        {
+            Name = "LoadRange",
+            Type = MetadataV2AttributeRuleType.Constraint,
+            ScriptExpression = expression,
+            ErrorMessage = "Max load must exceed min load"
+        });
+        var attrs = Attributes(("min_load", minLoad), ("max_load", maxLoad));
+
+        AttributeRuleExpression.Evaluate(expression, attrs, expectBoolean: true)
+            .Status.Should().Be(AttributeRuleExpressionStatus.Violated);
+        AttributeRuleEngine.Apply(resource, attrs, AttributeRuleEditEvent.Insert)
+            .IsValid.Should().BeFalse();
     }
 
     [Trait("Tier", "Fast")]
