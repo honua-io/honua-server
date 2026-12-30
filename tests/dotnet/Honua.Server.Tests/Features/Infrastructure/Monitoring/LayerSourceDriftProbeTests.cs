@@ -264,15 +264,17 @@ public sealed class LayerSourceDriftProbeTests
     public async Task ScanAsync_WhenPassTimeLimitCancelsLayerCheck_LogsDebugInsteadOfWarning()
     {
         var logger = new MockLogger<LayerValidationSourceDriftProbe>();
+        async Task<TableInfo?> WaitUntilPassLimitAsync(CancellationToken cancellationToken)
+        {
+            var neverFinishes = Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            _clock.ElapseTimersUpTo(LayerValidationSourceDriftProbe.PassTimeLimit);
+            await neverFinishes;
+            return SourceTable();
+        }
+
         _discovery.DiscoverTableAsync(
                 Arg.Any<DbConnection>(), Arg.Is<TableDiscoveryLookup>(lookup => lookup.Table == "layer_2"), Arg.Any<CancellationToken>())
-            .Returns(async call =>
-            {
-                var neverFinishes = Task.Delay(Timeout.InfiniteTimeSpan, call.Arg<CancellationToken>());
-                _clock.ElapseTimersUpTo(LayerValidationSourceDriftProbe.PassTimeLimit);
-                await neverFinishes;
-                return SourceTable();
-            });
+            .Returns(call => WaitUntilPassLimitAsync(call.Arg<CancellationToken>()));
         var probe = CreateProbe([new(1), new(2)], logger);
 
         var scan = await probe.ScanAsync(CancellationToken.None);
