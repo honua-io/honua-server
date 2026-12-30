@@ -63,13 +63,13 @@ public sealed partial class ImportTypedColumnTests
             await InstallImportFunctionsAsync();
             await CreateCheckedImportTableAsync(schema, physicalTable);
 
-            var logger = new StreamingFileImportStagingTableTests.CapturingImportLogger();
-            var result = await RunBatchFallbackImportAsync(schema, logicalTable, logger);
+            var logs = new CapturedImportLogs();
+            var result = await RunBatchFallbackImportAsync(schema, logicalTable, logs.Logger);
 
             result.Success.Should().BeTrue(result.ErrorMessage);
             result.FeatureCount.Should().Be(1);
             result.FailedFeatureCount.Should().Be(1);
-            AssertBatchFallbackWarningLogged(logger, physicalTable);
+            AssertBatchFallbackWarningLogged(logs, physicalTable);
         }
         finally
         {
@@ -106,18 +106,18 @@ public sealed partial class ImportTypedColumnTests
     }
 
     private static void AssertBatchFallbackWarningLogged(
-        StreamingFileImportStagingTableTests.CapturingImportLogger logger,
+        CapturedImportLogs logs,
         string physicalTable)
     {
-        var jobId = logger.StartedJobId();
+        var jobId = logs.StartedJobId();
         jobId.Should().NotBeNullOrWhiteSpace();
-        logger.Entries.Should().ContainSingle(entry =>
+        logs.Entries.Should().ContainSingle(entry =>
             entry.Level == LogLevel.Warning
             && entry.Exception is PostgresException
             && ((PostgresException)entry.Exception).SqlState == PostgresErrorCodes.CheckViolation
             && entry.Message.Contains(physicalTable, StringComparison.Ordinal)
             && entry.Message.Contains(jobId!, StringComparison.Ordinal));
-        logger.Entries.Should().Contain(entry =>
+        logs.Entries.Should().Contain(entry =>
             entry.Level == LogLevel.Debug
             && entry.EventId.Id == 7408
             && entry.Exception is PostgresException

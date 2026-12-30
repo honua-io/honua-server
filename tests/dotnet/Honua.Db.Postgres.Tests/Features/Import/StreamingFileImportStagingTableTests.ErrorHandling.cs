@@ -1,9 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
-using System.Data;
-using System.Data.Common;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Import.Domain;
@@ -29,11 +26,9 @@ public sealed partial class StreamingFileImportStagingTableTests
             await SeedOverwriteGuardTargetAsync(schema);
             await MarkImporterOwnedAsync(schema, OverwriteGuardPhysicalTable);
 
-            var logger = new CapturingImportLogger();
-            var result = await RunWithCommitParticipantAsync(
+            var (result, logs) = await RunWithCommitParticipantAsync(
                 schema,
                 ImportLoadMode.Replace,
-                logger,
                 async (scope, _) =>
                 {
                     await ((NpgsqlTransaction)scope.Transaction).RollbackAsync(CancellationToken.None);
@@ -42,7 +37,7 @@ public sealed partial class StreamingFileImportStagingTableTests
 
             result.Success.Should().BeFalse();
             result.ErrorCode.Should().Be(ImportValidationErrorCodes.TargetExists);
-            logger.Entries.Should().Contain(entry =>
+            logs.Entries.Should().Contain(entry =>
                 entry.Level == LogLevel.Warning && entry.Exception is InvalidOperationException);
         }
         finally
@@ -61,11 +56,9 @@ public sealed partial class StreamingFileImportStagingTableTests
             await SeedOverwriteGuardTargetAsync(schema);
             await MarkImporterOwnedAsync(schema, OverwriteGuardPhysicalTable);
 
-            var logger = new CapturingImportLogger();
-            var result = await RunWithCommitParticipantAsync(
+            var (result, logs) = await RunWithCommitParticipantAsync(
                 schema,
                 ImportLoadMode.Append,
-                logger,
                 async (scope, _) =>
                 {
                     await ((NpgsqlTransaction)scope.Transaction).DisposeAsync();
@@ -74,7 +67,7 @@ public sealed partial class StreamingFileImportStagingTableTests
 
             result.Success.Should().BeFalse();
             result.ErrorCode.Should().Be(ImportValidationErrorCodes.TargetExists);
-            logger.Entries.Should().Contain(entry =>
+            logs.Entries.Should().Contain(entry =>
                 entry.Level == LogLevel.Warning && entry.Exception is ObjectDisposedException);
         }
         finally
@@ -93,9 +86,9 @@ public sealed partial class StreamingFileImportStagingTableTests
             await SeedOverwriteGuardTargetAsync(schema);
             await InstallDeferredFailureTriggerAsync(schema, OverwriteGuardPhysicalTable);
 
-            var logger = new CapturingImportLogger();
+            var logs = new CapturedImportLogs();
             var provider = new TestConnectionProvider(fixture.DataSource, schema);
-            var service = CreateStreamingServiceWithLogger(provider, schema, logger);
+            var service = CreateStreamingServiceWithLogger(provider, schema, logs.Logger);
             await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(PointGeoJson));
 
             var result = await service.ImportFileAsync(new ImportRequest
@@ -111,7 +104,7 @@ public sealed partial class StreamingFileImportStagingTableTests
 
             result.Success.Should().BeFalse();
             result.ErrorMessage.Should().Contain("SQL state 23514");
-            logger.Entries.Should().Contain(entry =>
+            logs.Entries.Should().Contain(entry =>
                 entry.Level == LogLevel.Warning && entry.Exception is InvalidOperationException);
         }
         finally
@@ -146,16 +139,16 @@ public sealed partial class StreamingFileImportStagingTableTests
         }
     }
 
-    private async Task<ImportResult> RunWithCommitParticipantAsync(
+    private async Task<(ImportResult Result, CapturedImportLogs Logs)> RunWithCommitParticipantAsync(
         string schema,
         ImportLoadMode mode,
-        CapturingImportLogger logger,
         ImportCommitParticipant participant)
     {
+        var logs = new CapturedImportLogs();
         var provider = new TestConnectionProvider(fixture.DataSource, schema);
-        var service = CreateStreamingServiceWithLogger(provider, schema, logger);
+        var service = CreateStreamingServiceWithLogger(provider, schema, logs.Logger);
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(PointGeoJson));
-        return await service.ImportFileAsync(new ImportRequest
+        var result = await service.ImportFileAsync(new ImportRequest
         {
             FileStream = stream,
             FileName = "points.geojson",
@@ -166,20 +159,20 @@ public sealed partial class StreamingFileImportStagingTableTests
             LoadMode = mode,
             CommitParticipant = participant,
         });
+        return (result, logs);
     }
 
     private static StreamingFileImportService CreateStreamingServiceWithLogger(
         IAdoNetDatabaseConnectionProvider provider,
         string schema,
-        ILogger<StreamingFileImportService> logger,
-        ImportLimits? limits = null)
+        ILogger<StreamingFileImportService> logger)
         => new(
             provider,
             new CrsDetectionService(provider, NullLogger<CrsDetectionService>.Instance),
             new TestFileFormatDetectionService(),
             new NoopPerformanceMonitor(),
             logger,
-            limits ?? ImportLimits.Default,
+            ImportLimits.Default,
             schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(schema));
 
     private async Task InstallDeferredFailureTriggerAsync(string schema, string tableName)
@@ -249,9 +242,13 @@ public sealed partial class StreamingFileImportStagingTableTests
     private async Task<ImportResult> ImportWithRoleStatementTimeoutAsync(
         string schema, string roleName, string timeoutSetting)
     {
-        var settings = new NpgsqlConnectionStringBuilder(fixture.ConnectionString) { Pooling = false };
+        var settings = new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
+        {
+            Pooling = false,
+            Options = $"-c role={roleName} -c statement_timeout={timeoutSetting}"
+        };
         await using var dataSource = NpgsqlDataSource.Create(settings.ConnectionString);
-        var provider = new RoleTimeoutConnectionProvider(dataSource, settings.ConnectionString, schema, roleName, timeoutSetting);
+        var provider = new TestConnectionProvider(dataSource, schema);
         var service = CreateStreamingServiceWithLogger(provider, schema, NullLogger<StreamingFileImportService>.Instance);
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(PointGeoJson));
         return await service.ImportFileAsync(new ImportRequest
@@ -272,85 +269,5 @@ public sealed partial class StreamingFileImportStagingTableTests
         await using var command = connection.CreateCommand();
         command.CommandText = $"SELECT COUNT(*)::int FROM \"{schema}\".\"{tableName}\"";
         (await command.ExecuteScalarAsync()).Should().Be(expectedRows);
-    }
-
-    internal sealed record CapturedImportLog(
-        LogLevel Level,
-        EventId EventId,
-        string Message,
-        Exception? Exception,
-        IReadOnlyDictionary<string, string?> Fields);
-
-    internal sealed class CapturingImportLogger : ILogger<StreamingFileImportService>
-    {
-        public ConcurrentQueue<CapturedImportLog> Entries { get; } = new();
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            var fields = new Dictionary<string, string?>(StringComparer.Ordinal);
-            if (state is IEnumerable<KeyValuePair<string, object?>> pairs)
-            {
-                foreach (var pair in pairs)
-                {
-                    fields[pair.Key] = pair.Value?.ToString();
-                }
-            }
-
-            Entries.Enqueue(new CapturedImportLog(logLevel, eventId, formatter(state, exception), exception, fields));
-        }
-
-        public string? StartedJobId()
-            => Entries.FirstOrDefault(entry => entry.EventId.Id == 7400)?.Fields.GetValueOrDefault("JobId");
-    }
-
-    private sealed class RoleTimeoutConnectionProvider(
-        NpgsqlDataSource dataSource,
-        string connectionString,
-        string schemaName,
-        string roleName,
-        string statementTimeout) : IAdoNetDatabaseConnectionProvider
-    {
-        public string GetConnectionString() => connectionString;
-
-        public async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
-        {
-            var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-            await using var command = connection.CreateCommand();
-            command.CommandText = $"""
-                SET ROLE "{roleName}";
-                SET search_path TO "{schemaName}", honua, public;
-                SET statement_timeout = '{statementTimeout}';
-                """;
-            await command.ExecuteNonQueryAsync(cancellationToken);
-            return connection;
-        }
-
-        public async Task<(DbConnection Connection, DbTransaction Transaction)> OpenTransactionAsync(
-            IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
-            CancellationToken cancellationToken = default)
-        {
-            var connection = await OpenConnectionAsync(cancellationToken);
-            var transaction = await connection.BeginTransactionAsync(isolationLevel, cancellationToken);
-            return (connection, transaction);
-        }
-
-        public Task<T> ExecuteWithDeadlockRetryAsync<T>(
-            Func<Task<T>> operation,
-            CancellationToken cancellationToken = default)
-            => operation();
-
-        public Task ExecuteWithDeadlockRetryAsync(
-            Func<Task> operation,
-            CancellationToken cancellationToken = default)
-            => operation();
     }
 }
