@@ -425,10 +425,9 @@ internal static partial class DeployControlEndpoints
     {
         var generatedAt = DateTimeOffset.UtcNow;
         var values = observations.ToArray();
-        var observedAt = values.Length == 0 ? generatedAt : values.Max();
         return EvidencePostureFactory.Build(generatedAt,
             EvidencePostureFactory.Complete(EvidencePostureVocabulary.SourceIds.DeployOperations,
-                EvidencePostureVocabulary.BackendKinds.DurableStore, "workflow-operation-store", observedAt,
+                EvidencePostureVocabulary.BackendKinds.DurableStore, "workflow-operation-store", generatedAt,
                 TimeSpan.FromMinutes(5), new EvidenceSourceCoverage
                 {
                     Page = page,
@@ -436,7 +435,7 @@ internal static partial class DeployControlEndpoints
                     HasMore = hasMore,
                     Truncated = hasMore || isTruncated,
                     ReturnedFrom = values.Length == 0 ? null : values.Min(),
-                    ReturnedTo = values.Length == 0 ? null : observedAt,
+                    ReturnedTo = values.Length == 0 ? null : values.Max(),
                 }));
     }
 
