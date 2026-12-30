@@ -1,9 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using FluentAssertions;
+using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.GeoZarr;
 using Honua.Core.Features.Raster.ZarrParser;
 using Honua.TestKit.Formats;
@@ -140,5 +144,137 @@ public sealed class GeoZarrMultiscaleResolverTests
         discovery.TileMatrixSet.Should().NotBeNull();
         discovery.TileMatrixSet!.Crs.Should().Be("http://www.opengis.net/def/crs/EPSG/0/3857");
         discovery.TileMatrixSet.TileMatrices.Select(static m => m.AssetPath).Should().Equal("2", "1", "0");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task Plan_CoarsestFirstGroupPyramid_SelectsFinestWhenUnscaledAndResolutionAppropriateWhenScaled()
+    {
+        var spec = CreatePyramidSpec("geo/coarsest-first");
+        var objects = BuildCoarsestFirstV2GroupPyramid(spec, "temperature");
+        var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(
+            new InMemoryZarrRangeReader(objects), "bucket", spec.Root);
+
+        metadata.PrimaryVariable.Should().Be("temperature");
+        metadata.Arrays.Single(static a => a.Name == "temperature").RelativePath.Should().Be("r0/temperature");
+
+        var native = PlanVariable(metadata, "temperature", (new ZarrTileBounds(0, 0, 64000, 64000), null));
+        native.MultiscaleAssetPath.Should().Be("r0");
+        native.Plan.Array.Name.Should().Be("temperature");
+        native.Plan.Array.RelativePath.Should().Be("r0/temperature");
+
+        var fine = PlanVariable(metadata, "temperature", (new ZarrTileBounds(0, 48000, 16000, 64000), 16));
+        fine.MultiscaleAssetPath.Should().Be("r0");
+        fine.Plan.Array.RelativePath.Should().Be("r0/temperature");
+
+        var mid = PlanVariable(metadata, "temperature", (new ZarrTileBounds(0, 32000, 32000, 64000), 16));
+        mid.MultiscaleAssetPath.Should().Be("r1");
+        mid.Plan.Array.Name.Should().Be("r1/temperature");
+
+        var coarse = PlanVariable(metadata, "temperature", (new ZarrTileBounds(0, 0, 64000, 64000), 16));
+        coarse.MultiscaleAssetPath.Should().Be("r2");
+        coarse.Plan.Array.Name.Should().Be("r2/temperature");
+
+        var explicitOverview = PlanVariable(metadata, "r2/temperature", (new ZarrTileBounds(0, 0, 64000, 64000), null));
+        explicitOverview.MultiscaleAssetPath.Should().Be("r2");
+        explicitOverview.Plan.Array.Name.Should().Be("r2/temperature");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void SelectForTarget_NonFinestLevelWithBareArrayName_DoesNotHijackLogicalVariable()
+    {
+        var extent = new RasterExtent { XMin = 0, YMin = 0, XMax = 64000, YMax = 64000, Srid = 3857 };
+        var coarseArray = new ZarrArrayMetadata(
+            "temperature", ZarrFormatVersion.V2, "r2/temperature",
+            [16, 16], [16, 16], "<f4", "C", null, double.NaN, ["y", "x"]);
+        var fineArray = new ZarrArrayMetadata(
+            "r0/temperature", ZarrFormatVersion.V2, "r0/temperature",
+            [64, 64], [32, 32], "<f4", "C", null, double.NaN, ["y", "x"]);
+        var metadata = new ZarrStoreMetadata(
+            ZarrFormatVersion.V2, 3857, extent, [coarseArray, fineArray], "temperature", "x", "y", null)
+        {
+            GeoZarr = new GeoZarrConventionsMetadata
+            {
+                Spatial = new GeoZarrSpatialReference { ResolvedSrid = 3857, SpatialDimensions = ["y", "x"] },
+                Multiscales = new GeoZarrMultiscales
+                {
+                    Layout =
+                    [
+                        new GeoZarrMultiscaleLevel { AssetPath = "r2", ResolutionX = 4000.0, ResolutionY = 4000.0, ArrayNames = ["temperature"] },
+                        new GeoZarrMultiscaleLevel { AssetPath = "r0", ResolutionX = 1000.0, ResolutionY = 1000.0, ArrayNames = ["r0/temperature"] },
+                    ],
+                },
+            },
+        };
+
+        var selected = GeoZarrMultiscaleResolver.SelectForTarget(metadata, new GeoZarrResolutionTarget
+        {
+            RequestedVariable = "temperature",
+            Bounds = new ZarrTileBounds(0, 0, 64000, 64000),
+        });
+
+        selected.Should().NotBeNull();
+        selected!.AssetPath.Should().Be("r0");
+        selected.Array.RelativePath.Should().Be("r0/temperature");
+    }
+
+    private static ZarrTileSlicePlan PlanVariable(
+        ZarrStoreMetadata metadata,
+        string variable,
+        (ZarrTileBounds Bounds, int? TargetPixels) target)
+    {
+        var result = ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
+        {
+            Metadata = metadata,
+            Variable = variable,
+            Bounds = target.Bounds,
+            MaxOutputBytes = 4L * 1024L * 1024L,
+            TargetPixelWidth = target.TargetPixels,
+            TargetPixelHeight = target.TargetPixels,
+        });
+        result.Plan.Should().NotBeNull(result.Error);
+        return result.Plan!;
+    }
+
+    private static Dictionary<string, byte[]> BuildCoarsestFirstV2GroupPyramid(
+        GeoZarrFixtureSpec spec,
+        string variableName)
+    {
+        var objects = GeoZarrFixtureBuilder.BuildV2MultiscaleGroupPyramid(spec, variableName);
+        var layout = new List<object>(spec.LevelCount);
+        for (var level = spec.LevelCount - 1; level >= 0; level--)
+        {
+            var factor = 1 << level;
+            var rows = spec.BaseRows / factor;
+            var cols = spec.BaseCols / factor;
+            var resX = (spec.XMax - spec.XMin) / cols;
+            var resY = (spec.YMax - spec.YMin) / rows;
+            var asset = "r" + level.ToString(CultureInfo.InvariantCulture);
+
+            layout.Add(new Dictionary<string, object> { ["asset"] = asset });
+            objects[$"{spec.Root}/{asset}/.zattrs"] = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object>
+            {
+                ["variables"] = new[] { variableName },
+                ["spatial:shape"] = new[] { rows, cols },
+                ["spatial:transform"] = new[] { resX, 0.0, spec.XMin, 0.0, -resY, spec.YMax },
+                ["spatial:bbox"] = new[] { spec.XMin, spec.YMin, spec.XMax, spec.YMax },
+            });
+        }
+
+        objects[spec.Root + "/.zattrs"] = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object>
+        {
+            ["zarr_conventions"] = new object[]
+            {
+                new Dictionary<string, object> { ["uuid"] = GeoZarrConventionIds.ProjUuid, ["name"] = "proj" },
+                new Dictionary<string, object> { ["uuid"] = GeoZarrConventionIds.SpatialUuid, ["name"] = "spatial" },
+                new Dictionary<string, object> { ["uuid"] = GeoZarrConventionIds.MultiscalesUuid, ["name"] = "multiscales" },
+            },
+            ["proj:code"] = $"EPSG:{spec.Srid.ToString(CultureInfo.InvariantCulture)}",
+            ["spatial:dimensions"] = new[] { "y", "x" },
+            ["spatial:bbox"] = new[] { spec.XMin, spec.YMin, spec.XMax, spec.YMax },
+            ["multiscales"] = new Dictionary<string, object> { ["layout"] = layout },
+        });
+        return objects;
     }
 }

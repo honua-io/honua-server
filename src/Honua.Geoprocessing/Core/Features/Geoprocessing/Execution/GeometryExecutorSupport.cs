@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Honua.ControlPlane;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -158,7 +159,8 @@ internal static partial class GeometryExecutorSupport
     public static Geometry ReadBoundedWkt(string wkt, string description)
     {
         BoundedGeometryNestingGuard.EnsureWktNestingDepth(wkt, description);
-        return new WKTReader().Read(wkt);
+        return new WKTReader().ReadGeometry(wkt)
+            ?? throw new ParseException($"{description} could not be parsed.");
     }
 
     public static ValidatedGeometryDecodeResult DecodeWkbAndValidateSrid(byte[] wkbBytes, int srid)

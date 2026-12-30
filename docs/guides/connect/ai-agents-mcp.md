@@ -135,7 +135,7 @@ any other reference before filing a proposal; register that connection in the Co
 
 ### Agent changes need one human approval
 
-Give an agent its own key with the `agent` grant, never the bootstrap admin password or a full-admin key. Every call on `/mcp` is treated as an agent call whatever key it carries, and so is any request made with an `agent`-grant key. For an agent caller:
+Give an agent its own key with the `agent` grant, never the bootstrap admin password or a full-admin key. Every call on `/mcp` is treated as an agent call whatever key it carries, and so is any request made with an `agent`-grant key or with [a credential that was recently used on `/mcp`](#a-key-used-on-mcp-counts-as-an-agent-everywhere). For an agent caller:
 
 - An access-policy change, a change to a published layer's metadata, a staged dataset import or a publish (`honua_admin_services_access_policy_set`, `honua_admin_services_layer_metadata_set`, `honua_op_dataset_stage_import`, `honua_admin_layer_publish`, `honua_publish_service`, or the same operations through `POST /api/v1/operations/{operationId}/submit`) does not execute. It files a proposal and returns `status: "RequiresApproval"` with its `proposalId`. A person approves it in Console **Approvals**; see [approve an agent-proposed change](../secure/approve-agent-changes.md).
 - Running a plan, cancelling a job, ingesting a dataset or a job artifact, and publishing a job result (`honua_execute_plan`, `honua_cancel_job`, `honua_ingest_dataset`, `honua_ingest_job_artifact`, `honua_publish_result`) also file a proposal instead of running, and return `status: "AwaitingApproval"` with a `proposalId` and the next step. Read `honua://proposals/{proposalId}`: once a person approves, the call runs once with exactly the arguments the agent sent, and the proposal's `executionOperationId` (the `jobId` for a plan) or `resourceIds` (the imported table or published layer) carry the outcome. `Rejected`, `Expired` or `Failed` means nothing ran.
@@ -146,7 +146,7 @@ Give an agent its own key with the `agent` grant, never the bootstrap admin pass
 - Changing role definitions or permissions (`POST`/`PUT`/`DELETE /api/v1/admin/roles*`, `PUT /api/v1/admin/roles/{id}/permissions`) or OAuth scopes (`PUT`/`DELETE /api/v1/admin/oauth-scopes*`) directly over admin REST is refused for an agent (`operator.agent.access-grants`). Through MCP (`honua_admin_role_permissions_set` in the `access` view; `honua_admin_role_create`, `honua_admin_role_update`, `honua_admin_role_delete`, `honua_admin_oauth_scope_define`, and `honua_admin_oauth_scope_delete` in the `full` catalog) or `POST /api/v1/operations/{operationId}/submit`, those changes file a proposal for one human approval in Console **Approvals**.
 - Some changes remain refused for an agent and must be made by a person in Console: refreshing a layer directly over admin REST (`operator.agent.layer-state`; no refresh tool is projected onto MCP), OAuth client registration (`POST /api/v1/admin/oauth-clients`, excluded from MCP and refused even from a proposal an agent made), and publishing, republishing or rolling back Console content publications or changing their sharing.
 - The key cannot create, rotate or revoke API keys directly. A key created from a proposal the agent made is an agent key even after a person approves it (`"kind": "standard"` is refused), and the agent cannot rotate a standard key, so it cannot obtain an API key without the `agent` grant.
-- The server recognizes an agent only by the `/mcp` endpoint or an agent key. A person's token, the bootstrap admin password or a standard key used by an agent against the REST API looks like that person, and none of these rules apply. Give an agent only an agent key.
+- An agent that uses a person's token, the bootstrap admin password or a standard key only against the REST API, and never on `/mcp`, looks like that person, and none of these rules apply. Give an agent only an agent key.
 
 This rule is built in and applies whether or not `Operations:Policy` is enabled and whatever the `OperatorApproval` settings are; operator policy rules cannot remove it.
 
@@ -166,6 +166,17 @@ This rule is built in and applies whether or not `Operations:Policy` is enabled 
   }
 }
 ```
+
+#### A key used on `/mcp` counts as an agent everywhere
+
+After a standard key, the bootstrap admin password or a person's token is used on `/mcp`, the server also treats REST requests with that same credential as an agent's:
+
+- It lasts one hour after the last `/mcp` call for a key or the password. For a sign-in token it lasts until the token expires, 24 hours at most.
+- A direct admin change with that credential is refused with `urn:honua:approval-required`. The same change sent through `POST /api/v1/operations/{operationId}/submit` is held as a proposal for a person to approve when the agent rules above ask for it. Reads are not affected.
+- Feature and attachment edits with that credential are refused too, including edits from a desktop client that signs in with the same key.
+- A person signed in to Console in the browser is not affected.
+
+This does not replace an agent key. Give the agent its own agent key, and use a different key for your own scripts. If your script is refused after you used its key on `/mcp`, give the script a new key that is never used there.
 
 ### Verify
 
