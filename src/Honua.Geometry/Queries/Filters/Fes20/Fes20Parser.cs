@@ -355,28 +355,36 @@ public static class Fes20Parser
 
     private static BinaryExpression ParseBetween(XElement element, int defaultSrid)
     {
-        var valueRef = element.Elements().FirstOrDefault(e => e.Name.LocalName == "ValueReference");
-        var lowerBoundary = element.Elements().FirstOrDefault(e => e.Name.LocalName == "LowerBoundary");
-        var upperBoundary = element.Elements().FirstOrDefault(e => e.Name.LocalName == "UpperBoundary");
+        var children = element.Elements().ToArray();
+        var valueRef = FindSingleChild(children, "ValueReference");
+        var lowerBoundary = FindSingleChild(children, "LowerBoundary");
+        var upperBoundary = FindSingleChild(children, "UpperBoundary");
 
-        if (valueRef == null || lowerBoundary == null || upperBoundary == null)
+        if (children.Length != 3 || valueRef is null || lowerBoundary is null || upperBoundary is null)
         {
-            throw Fes20ParseException.Reportable("PropertyIsBetween element must contain ValueReference, LowerBoundary, and UpperBoundary elements");
+            throw Fes20ParseException.Reportable(
+                "PropertyIsBetween element must contain exactly 1 ValueReference, 1 LowerBoundary, and 1 UpperBoundary element");
         }
 
         var property = ParseExpression(valueRef, defaultSrid);
-        var lowerChild = lowerBoundary.Elements().FirstOrDefault()
-            ?? throw Fes20ParseException.Reportable("LowerBoundary element must contain a child element");
-        var upperChild = upperBoundary.Elements().FirstOrDefault()
-            ?? throw Fes20ParseException.Reportable("UpperBoundary element must contain a child element");
-        var lower = ParseExpression(lowerChild, defaultSrid);
-        var upper = ParseExpression(upperChild, defaultSrid);
+        var lower = ParseBoundaryExpression(lowerBoundary, "LowerBoundary", defaultSrid);
+        var upper = ParseBoundaryExpression(upperBoundary, "UpperBoundary", defaultSrid);
 
-        // Convert to: property >= lower AND property <= upper
-        var greaterEqual = new BinaryExpression(property, BinaryOperator.GreaterThanOrEqual, lower);
-        var lessEqual = new BinaryExpression(property, BinaryOperator.LessThanOrEqual, upper);
+        return new BinaryExpression(
+            new BinaryExpression(property, BinaryOperator.GreaterThanOrEqual, lower),
+            BinaryOperator.And,
+            new BinaryExpression(property, BinaryOperator.LessThanOrEqual, upper));
+    }
 
-        return new BinaryExpression(greaterEqual, BinaryOperator.And, lessEqual);
+    private static XElement? FindSingleChild(XElement[] children, string localName)
+        => children.Where(c => c.Name.LocalName == localName).Take(2).ToArray() is [var match] ? match : null;
+
+    private static FilterExpression ParseBoundaryExpression(XElement boundary, string boundaryName, int defaultSrid)
+    {
+        var children = boundary.Elements().ToArray();
+        return children.Length == 1
+            ? ParseExpression(children[0], defaultSrid)
+            : throw Fes20ParseException.Reportable($"{boundaryName} element must contain exactly 1 child element");
     }
 
     private static SpatialPredicate ParseBBox(XElement element, int defaultSrid)

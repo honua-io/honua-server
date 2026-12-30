@@ -951,17 +951,23 @@ public sealed class Fes20ParserTests
     }
 
     [UnitTheory]
-    [InlineData("<fes:PropertyIsEqualTo><fes:ValueReference>status</fes:ValueReference><fes:Literal>closed</fes:Literal></fes:PropertyIsEqualTo><fes:PropertyIsLessThan><fes:ValueReference>year</fes:ValueReference><fes:Literal>2000</fes:Literal></fes:PropertyIsLessThan>")]
-    [InlineData("<fes:ResourceId rid=\"layer.1\"/><fes:PropertyIsEqualTo><fes:ValueReference>status</fes:ValueReference><fes:Literal>closed</fes:Literal></fes:PropertyIsEqualTo>")]
-    [InlineData("<fes:Not><fes:PropertyIsEqualTo><fes:ValueReference>status</fes:ValueReference><fes:Literal>closed</fes:Literal></fes:PropertyIsEqualTo><fes:PropertyIsLessThan><fes:ValueReference>year</fes:ValueReference><fes:Literal>2000</fes:Literal></fes:PropertyIsLessThan></fes:Not>")]
-    [InlineData("<fes:PropertyIsNull><fes:ValueReference>first_name</fes:ValueReference><fes:ValueReference>last_name</fes:ValueReference></fes:PropertyIsNull>")]
-    public void ParseFilter_MultipleChildPredicates_ThrowsReportableParseException(string innerXml)
+    [InlineData("<fes:PropertyIsEqualTo><fes:ValueReference>status</fes:ValueReference><fes:Literal>closed</fes:Literal></fes:PropertyIsEqualTo><fes:PropertyIsLessThan><fes:ValueReference>year</fes:ValueReference><fes:Literal>2000</fes:Literal></fes:PropertyIsLessThan>", "Filter")]
+    [InlineData("<fes:ResourceId rid=\"layer.1\"/><fes:PropertyIsEqualTo><fes:ValueReference>status</fes:ValueReference><fes:Literal>closed</fes:Literal></fes:PropertyIsEqualTo>", "Filter")]
+    [InlineData("<fes:Not><fes:PropertyIsEqualTo><fes:ValueReference>status</fes:ValueReference><fes:Literal>closed</fes:Literal></fes:PropertyIsEqualTo><fes:PropertyIsLessThan><fes:ValueReference>year</fes:ValueReference><fes:Literal>2000</fes:Literal></fes:PropertyIsLessThan></fes:Not>", "Not")]
+    [InlineData("<fes:PropertyIsNull><fes:ValueReference>first_name</fes:ValueReference><fes:ValueReference>last_name</fes:ValueReference></fes:PropertyIsNull>", "PropertyIsNull")]
+    [InlineData("<fes:PropertyIsBetween><fes:ValueReference>year</fes:ValueReference><fes:LowerBoundary><fes:Literal>1990</fes:Literal></fes:LowerBoundary><fes:UpperBoundary><fes:Literal>2000</fes:Literal></fes:UpperBoundary><fes:PropertyIsEqualTo><fes:ValueReference>status</fes:ValueReference><fes:Literal>closed</fes:Literal></fes:PropertyIsEqualTo></fes:PropertyIsBetween>", "PropertyIsBetween")]
+    [InlineData("<fes:PropertyIsBetween><fes:ValueReference>year</fes:ValueReference><fes:LowerBoundary><fes:Literal>1990</fes:Literal></fes:LowerBoundary><fes:LowerBoundary><fes:Literal>1995</fes:Literal></fes:LowerBoundary><fes:UpperBoundary><fes:Literal>2000</fes:Literal></fes:UpperBoundary></fes:PropertyIsBetween>", "PropertyIsBetween")]
+    [InlineData("<fes:PropertyIsBetween><fes:ValueReference>year</fes:ValueReference><fes:LowerBoundary><fes:Literal>1990</fes:Literal><fes:Literal>1995</fes:Literal></fes:LowerBoundary><fes:UpperBoundary><fes:Literal>2000</fes:Literal></fes:UpperBoundary></fes:PropertyIsBetween>", "LowerBoundary")]
+    [InlineData("<fes:PropertyIsBetween><fes:ValueReference>year</fes:ValueReference><fes:LowerBoundary><fes:Literal>1990</fes:Literal></fes:LowerBoundary><fes:UpperBoundary><fes:Literal>2000</fes:Literal><fes:Literal>2010</fes:Literal></fes:UpperBoundary></fes:PropertyIsBetween>", "UpperBoundary")]
+    public void ParseFilter_MultipleChildPredicates_ThrowsReportableParseException(string innerXml, string expectedElement)
     {
         var filterXml = $"<fes:Filter xmlns:fes=\"http://www.opengis.net/fes/2.0\">{innerXml}</fes:Filter>";
 
         var act = () => Fes20Parser.ParseFilter(filterXml);
 
-        act.Should().Throw<Fes20ParseException>().Which.ClientReason.Should().NotBeNullOrWhiteSpace();
+        var reason = act.Should().Throw<Fes20ParseException>().Which.ClientReason;
+        reason.Should().Contain(expectedElement);
+        reason.Should().Contain("exactly 1");
     }
 
     [UnitTest]
