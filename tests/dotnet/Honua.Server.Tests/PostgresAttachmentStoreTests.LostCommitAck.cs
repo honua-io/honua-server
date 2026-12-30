@@ -16,16 +16,22 @@ namespace Honua.Server.Tests;
 
 public partial class PostgresAttachmentStoreTests
 {
-    [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [IntegrationTest]
     [Operation(Operations.AddAttachment)]
-    public async Task UploadAsync_WhenCommitAcknowledgementIsLost_RetainsCommittedObject(bool enforceQuota)
+    public Task UploadAsync_WhenCommitAcknowledgementIsLost_RetainsCommittedObject()
+        => AssertLostAcknowledgementRetainsUploadAsync(limits: null);
+
+    [IntegrationTest]
+    [Operation(Operations.AddAttachment)]
+    public Task UploadAsync_WhenQuotaTransactionAcknowledgementIsLost_RetainsCommittedObject()
+        => AssertLostAcknowledgementRetainsUploadAsync(new AttachmentLimits());
+
+    private async Task AssertLostAcknowledgementRetainsUploadAsync(AttachmentLimits? limits)
     {
         await using var proxy = CreateProxy("INSERT INTO ", ConnectionDropPoint.AfterCommit);
         await using var proxiedDataSource = BuildProxiedDataSource(proxy.Port);
         var storage = CreateDeleteRecordingStorage();
-        var store = CreateAttachmentStore(proxiedDataSource, storage, enforceQuota ? new AttachmentLimits() : null);
+        var store = CreateAttachmentStore(proxiedDataSource, storage, limits);
 
         await using var stream = new MemoryStream("committed add payload"u8.ToArray());
         await Assert.ThrowsAnyAsync<Exception>(() => store.UploadAsync(
