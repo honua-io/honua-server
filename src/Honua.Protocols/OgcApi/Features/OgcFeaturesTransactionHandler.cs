@@ -297,7 +297,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
             }
             context.Response.Headers["Content-Crs"] = $"<{inputCrs.Uri}>";
-            HonuaTelemetry.SetSuccess(activity, response.SuccessCount);
+            RecordBatchOutcome(activity, collectionId, (response, statusCode));
             return Results.Json(response, OgcJsonContext.Default.BatchOperationResponse, statusCode: statusCode);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -326,6 +326,24 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             Log.BatchTransactionFailed(_logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while processing the batch operation.");
+        }
+    }
+
+    private void RecordBatchOutcome(
+        Activity? activity,
+        string collectionId,
+        (BatchOperationResponse Response, int StatusCode) outcome)
+    {
+        if (!outcome.Response.HasErrors)
+        {
+            HonuaTelemetry.SetSuccess(activity, outcome.Response.SuccessCount);
+            return;
+        }
+
+        HonuaTelemetry.SetError(activity);
+        if (outcome.StatusCode >= StatusCodes.Status500InternalServerError)
+        {
+            Log.BatchTransactionFailedStatus(_logger, collectionId, outcome.StatusCode);
         }
     }
 
@@ -609,6 +627,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             var inputCrs = buildResult.InputCrs!.Value;
             var feature = buildResult.Feature
                 ?? throw new InvalidOperationException("Feature build result was missing the feature payload.");
+            if (EditProcessor.DescribeReplaceAttributeRejection(resource, feature.Attributes) is { } missingRequiredError)
+            {
+                return StandardErrorHelpers.CreateBadRequest(context, missingRequiredError);
+            }
 
             try
             {
@@ -639,10 +661,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 {
                     if (updateResult.IsPreconditionFailure)
                     {
-                        return CreateConcurrentUpdateResult(
-                            updateResult.PreconditionFailureFeature,
-                            (ifMatch, ResolveEffectiveIfNoneMatch(context, ifNoneMatch)),
-                            resource);
+                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, (ifMatch, ResolveEffectiveIfNoneMatch(context, ifNoneMatch)), resource);
                     }
 
                     if (IsNotFound(updateResult))
@@ -1438,6 +1457,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
         var feature = buildResult.Feature
             ?? throw new InvalidOperationException("Feature build result was missing the feature payload.");
+        if (EditProcessor.DescribeReplaceAttributeRejection(resource, feature.Attributes) is { } missingRequiredError)
+        {
+            return PreparedBatchValidationResult.Failure(CreateBatchFailure(operation.Id, missingRequiredError, 400));
+        }
         return PreparedBatchValidationResult.Success(new PreparedBatchOperation(
             OperationKind: BatchOperationKind.Update,
             Operation: operation,
@@ -2462,5 +2485,8 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
         [LoggerMessage(EventId = 5233, Level = LogLevel.Warning, Message = "Feature-change publish failed after OGC mutation succeeded for layer {LayerId}, object {ObjectId}.")]
         public static partial void FeatureChangePublishFailed(ILogger logger, int layerId, long objectId, Exception exception);
+
+        [LoggerMessage(EventId = 5234, Level = LogLevel.Error, Message = "OGC batch transaction failed for collection {CollectionId} with status {StatusCode}")]
+        public static partial void BatchTransactionFailedStatus(ILogger logger, string collectionId, int statusCode);
     }
 }

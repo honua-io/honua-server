@@ -8,6 +8,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Events;
 using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Ogc.Api.Features;
@@ -686,6 +687,36 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
 
         using var response = await fixture.Client.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.PreconditionFailed, await response.Content.ReadAsStringAsync());
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("PUT /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task ReplaceFeature_OmittingRequiredAttribute_ReturnsBadRequestAndPreservesStoredValue()
+    {
+        var existingId = await _fixture.InsertFeatureAsync(TestLayerId, "KeepRequired");
+        _fixture.UpdateV2ResourceSchemaField(TestLayerId, new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = false });
+        try
+        {
+            using var content = new StringContent(
+                """{"type":"Feature","geometry":null,"properties":{"category":"park"}}""",
+                Encoding.UTF8,
+                MediaTypes.GeoJson);
+            using var response = await _fixture.Client.PutAsync(
+                $"/ogc/features/collections/{TestLayerId}/items/{existingId}",
+                content);
+
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            body.Should().Contain("name");
+        }
+        finally
+        {
+            _fixture.UpdateV2ResourceSchemaField(TestLayerId, new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = true });
+        }
+
+        using var persisted = await _fixture.Client.GetAsync($"/ogc/features/collections/{TestLayerId}/items/{existingId}");
+        (await persisted.Content.ReadAsStringAsync()).Should().Contain("KeepRequired");
     }
 
     private sealed class ThrowingFeatureChangeEventPublisher : IFeatureChangeEventPublisher
