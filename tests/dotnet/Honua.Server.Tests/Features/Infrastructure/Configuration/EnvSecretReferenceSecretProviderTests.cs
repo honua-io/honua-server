@@ -128,10 +128,11 @@ public sealed class EnvSecretReferenceSecretProviderTests
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero));
         var resolver = Substitute.For<IConnectionSecretResolver>();
         resolver.GetSupportedProviders().Returns(["env", "azure", "aws"]);
-        resolver.ResolveConnectionStringAsync("env:FIRST", Arg.Any<CancellationToken>()).Returns("v1", "v1-refreshed");
+        resolver.ResolveConnectionStringAsync("env:FIRST", Arg.Any<CancellationToken>())
+            .Returns("v1", "v1-refreshed", "v1-after-evict");
         resolver.ResolveConnectionStringAsync("env:SECOND", Arg.Any<CancellationToken>()).Returns("v2");
         resolver.ResolveConnectionStringAsync("env:MISSING", Arg.Any<CancellationToken>())
-            .Returns<string?>(_ => throw new InvalidOperationException("missing"));
+            .Returns<string>(_ => throw new InvalidOperationException("missing"));
         resolver.CanResolveSecretAsync("env:FIRST", Arg.Any<CancellationToken>()).Returns(true);
 
         using var loggerFactory = LoggerFactory.Create(static _ => { });
@@ -148,6 +149,7 @@ public sealed class EnvSecretReferenceSecretProviderTests
         clock.Advance(TimeSpan.FromMinutes(6));
         (await provider.GetSecretAsync("env:FIRST")).Should().Be("v1-refreshed");
         (await provider.GetSecretAsync("env:SECOND")).Should().Be("v2");
+        (await provider.GetSecretAsync("env:FIRST")).Should().Be("v1-after-evict");
         (await provider.GetSecretOrDefaultAsync("env:MISSING", "fallback")).Should().Be("fallback");
         (await provider.CanResolveSecretAsync("env:FIRST")).Should().BeTrue();
         (await provider.CanResolveSecretAsync("")).Should().BeFalse();
@@ -177,8 +179,8 @@ public sealed class EnvSecretReferenceSecretProviderTests
             Options.Create(new SecretProviderOptions { EnableCaching = false, OperationTimeout = TimeSpan.FromMilliseconds(30) }),
             loggerFactory.CreateLogger<SecretProvider>());
 
-        await FluentActions.Awaiting(() => provider.GetSecretAsync("env:SLOW"))
-            .Should().ThrowAsync<SecretNotFoundException>()
+        (await FluentActions.Awaiting(() => provider.GetSecretAsync("env:SLOW"))
+            .Should().ThrowAsync<SecretNotFoundException>())
             .WithInnerException<TimeoutException>();
         (await provider.GetSecretOrDefaultAsync("env:SLOW", "default-after-timeout")).Should().Be("default-after-timeout");
         (await provider.CanResolveSecretAsync("env:SLOW")).Should().BeFalse();
