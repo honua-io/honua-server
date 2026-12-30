@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -17,11 +18,13 @@ CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
 GP_MATRIX = ROOT / "eng/gp-operation-matrix.v1.json"
 LAYER_PROOF_DOC = ROOT / "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/LayerExecutionProof.md"
 STEP_NAME = "Prove the layer execution cases ran, not skipped"
-LAYER_PROCESS_IDS = (
-    "source.honua-layer",
-    "source.esri-featureserver",
-    "sink.honua-layer",
+EXPECTED_PROOF_CLASSES = (
+    "LayerSourceExecutionProofTests",
+    "GeoServicesSourceExecutionProofTests",
+    "LayerSinkExecutionProofTests",
 )
+PROOF_PATH_RE = re.compile(r"/Execution/(LayerSource|GeoServicesSource|LayerSink)ExecutionProofTests\.cs$")
+PROOF_CLASS_RE = re.compile(r"\b\w+ExecutionProofTests\b")
 EXPECTED_SIX_TESTS = (
     "HonuaLayerSource_RealCatalogFilterBboxAndFields_PublishesExactProjectedSelection",
     "HonuaLayerSource_AdvertisedCrsDiffersFromStorage_UsesCanonicalStoragePrecedence",
@@ -78,6 +81,19 @@ def run_receipt_step(
         )
 
 
+def load_layer_process_ids_by_class() -> dict[str, str]:
+    matrix = json.loads(GP_MATRIX.read_text(encoding="utf-8"))
+    by_class: dict[str, str] = {}
+    for op in matrix["operations"]:
+        if op.get("status") != "proven":
+            continue
+        for evidence in op.get("evidence", []):
+            path = str(evidence.get("path", ""))
+            if PROOF_PATH_RE.search(path):
+                by_class[Path(path).stem] = str(op["processId"])
+    return by_class
+
+
 def rewrite_operation_evidence_paths(process_id: str, new_path: str) -> dict:
     matrix = json.loads(GP_MATRIX.read_text(encoding="utf-8"))
     row = next(op for op in matrix["operations"] if op.get("processId") == process_id)
@@ -120,7 +136,9 @@ class LayerExecutionProofReceiptTests(unittest.TestCase):
     def test_proven_layer_row_yielding_zero_receipts_fails_step(self) -> None:
         entries = [(name.replace("_", " "), "Passed") for name in EXPECTED_SIX_TESTS]
         unmatched = "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/RenamedProofTests.cs"
-        for process_id in LAYER_PROCESS_IDS:
+        process_ids = load_layer_process_ids_by_class()
+        self.assertEqual(set(EXPECTED_PROOF_CLASSES), set(process_ids))
+        for process_id in process_ids.values():
             with self.subTest(process_id=process_id):
                 matrix = rewrite_operation_evidence_paths(process_id, unmatched)
                 result = run_receipt_step(entries, matrix_doc=matrix)
@@ -129,14 +147,16 @@ class LayerExecutionProofReceiptTests(unittest.TestCase):
 
     def test_downgraded_layer_row_is_allowed_to_yield_zero_receipts(self) -> None:
         entries = [(name.replace("_", " "), "Passed") for name in EXPECTED_SIX_TESTS]
-        matrix = downgrade_operation("source.esri-featureserver")
+        geoservices_process_id = load_layer_process_ids_by_class()["GeoServicesSourceExecutionProofTests"]
+        matrix = downgrade_operation(geoservices_process_id)
         result = run_receipt_step(entries, matrix_doc=matrix)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("matrix cites 4 layer execution receipt(s)", result.stdout)
 
     def test_layer_execution_proof_doc_names_current_geoservices_class_and_tests(self) -> None:
         doc = LAYER_PROOF_DOC.read_text(encoding="utf-8")
-        self.assertNotIn("EsriSource", doc)
+        referenced_classes = set(PROOF_CLASS_RE.findall(doc))
+        self.assertEqual(set(EXPECTED_PROOF_CLASSES), referenced_classes)
         self.assertIn(
             "GeoServicesSourceExecutionProofTests.GeoServicesSource_PagedFilteredFixture_PublishesEverySelectedFeatureExactlyOnce",
             doc,
