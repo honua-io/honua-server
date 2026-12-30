@@ -798,14 +798,14 @@ internal static partial class ServiceCollectionExtensions
             static _ => Honua.Core.Features.Infrastructure.Crs.GeoServicesDatumTransformationCatalog.Create());
 
         // Register streaming file import service with memory-efficient batch processing
-        services.AddScoped<IFileImportService>(serviceProvider =>
+        services.AddScoped(serviceProvider =>
         {
             var limits = serviceProvider.GetRequiredService<Core.Features.Import.Domain.ImportLimits>();
             var performanceMonitor = serviceProvider.GetRequiredService<IPerformanceMonitor>();
             var logger = serviceProvider.GetRequiredService<ILogger<StreamingFileImportService>>();
             var cloudStorage = serviceProvider.GetService<Honua.Core.Features.Infrastructure.Abstractions.ICloudFileStorage>();
 
-            return Core.Features.Import.Reports.ReportingFileImportService.Decorate(serviceProvider, new StreamingFileImportService(
+            return new StreamingFileImportService(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 serviceProvider.GetRequiredService<ICrsDetectionService>(),
                 serviceProvider.GetRequiredService<IFileFormatDetectionService>(),
@@ -818,8 +818,12 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>())
             {
                 RequirePublishedLayersAccessible = serviceProvider.GetRequiredService<ILayerPublishingService>().RequirePublishedLayersAccessibleAsync
-            });
+            };
         });
+        services.AddScoped<IFileImportService>(static serviceProvider =>
+            Core.Features.Import.Reports.ReportingFileImportService.Decorate(
+                serviceProvider,
+                serviceProvider.GetRequiredService<StreamingFileImportService>()));
 
         // Shared catalog receipt for honua_ingest_job_artifact. Registered before MCP so the
         // process-local ledger cannot become the production store.
@@ -849,7 +853,7 @@ internal static partial class ServiceCollectionExtensions
         services.AddSingleton<IImportJobService>(static serviceProvider => serviceProvider.GetRequiredService<UniversalImportJobService>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, InProcessImportJobRecoveryService>());
         services.TryAddScoped<IInterruptedImportCleanup>(static serviceProvider =>
-            (IInterruptedImportCleanup)serviceProvider.GetRequiredService<IFileImportService>());
+            serviceProvider.GetRequiredService<StreamingFileImportService>());
 
         // Register GeoServices REST client for Geoservices service imports with resilience
         services.AddResilientHttpClient<GeoServicesRestClient>(
