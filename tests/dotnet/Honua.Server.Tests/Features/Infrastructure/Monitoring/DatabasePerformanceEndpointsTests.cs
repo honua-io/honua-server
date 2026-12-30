@@ -391,7 +391,7 @@ public class DatabasePerformanceEndpointsTests : IClassFixture<WebAppFixture>
     {
         using var adminClient = _fixture.CreateAdminClient();
         var minSamples = _fixture.Services.GetRequiredService<IOptionsMonitor<OpsFindingsOptions>>().CurrentValue.ServingLatencyMinSampleCount;
-        var sampleCount = Math.Max(25, minSamples);
+        var sampleCount = (int)Math.Max(25L, minSamples);
 
         try
         {
