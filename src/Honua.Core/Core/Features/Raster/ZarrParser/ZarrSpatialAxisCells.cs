@@ -29,19 +29,6 @@ public readonly record struct ZarrSpatialAxisCells
             ? (Clamp(SnapFloor(CellsFromMin(low))), Clamp(SnapCeiling(CellsFromMin(high))))
             : (Clamp(SnapFloor(CellsFromMax(high))), Clamp(SnapCeiling(CellsFromMax(low))));
 
-    public (int Start, int Stop) Overlapping(double low, double high, int cellMargin)
-    {
-        var (start, stop) = Overlapping(low, high);
-        if (stop <= start || cellMargin <= 0)
-        {
-            return (start, stop);
-        }
-
-        var widenedStart = start > cellMargin ? start - cellMargin : 0;
-        var widenedStop = Count - stop > cellMargin ? stop + cellMargin : Count;
-        return (widenedStart, widenedStop);
-    }
-
     public (int Start, int Stop) Containing(double coordinate)
     {
         if (coordinate < Min || coordinate > Max)

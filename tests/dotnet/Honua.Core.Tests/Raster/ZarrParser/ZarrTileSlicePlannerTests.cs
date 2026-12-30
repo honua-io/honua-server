@@ -293,6 +293,63 @@ public class ZarrTileSlicePlannerTests
         await AssertSeamlessAdjacentBilinearTilesAsync(reader, metadata with { YAxisAscending = true }, root);
     }
 
+    [UnitTest]
+    public async Task Plan_WindowAtExactByteLimit_KeepsMarginOutsideTheLimit()
+    {
+        const long requestedBytes = 6 * 6 * sizeof(float);
+        var metadata = await BuildMetadataAsync(BuildGridObjects("tiles/margin-byte-limit", 8), "tiles/margin-byte-limit");
+        var request = new ZarrTileSliceRequest
+        {
+            Metadata = metadata,
+            Bounds = new ZarrTileBounds(1, 1, 7, 7),
+            MaxOutputBytes = requestedBytes,
+            CellMargin = 1,
+        };
+
+        var atLimit = ZarrTileSlicePlanner.Plan(request);
+        var overLimit = ZarrTileSlicePlanner.Plan(request with { MaxOutputBytes = requestedBytes - 1 });
+
+        atLimit.Error.Should().BeNull();
+        atLimit.Plan!.Plan.Request.Start.Should().Equal(0, 0);
+        atLimit.Plan.Plan.Request.Stop.Should().Equal(8, 8);
+        atLimit.Plan.RequestedCells.Should().Be(new ZarrRequestedCells { XOffset = 1, YOffset = 1, Width = 6, Height = 6 });
+        overLimit.Plan.Should().BeNull();
+        overLimit.Error.Should().Contain("exceeding");
+    }
+
+    [UnitTest]
+    public async Task Plan_MarginBeyondReadLimits_IsDroppedInsteadOfRefusingTheWindow()
+    {
+        var metadata = await BuildMetadataAsync(BuildGridObjects("tiles/margin-dropped", 8), "tiles/margin-dropped");
+        var singleCellChunks = metadata with
+        {
+            Extent = metadata.Extent with { XMax = 70, YMax = 70 },
+            Arrays = [metadata.Arrays[0] with { Shape = [70, 70], Chunks = [1, 1] }],
+        };
+
+        var smallByteLimit = ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
+        {
+            Metadata = metadata,
+            Bounds = new ZarrTileBounds(2, 2, 4, 4),
+            MaxOutputBytes = 2 * 2 * sizeof(float),
+            CellMargin = 1,
+        });
+        var fullChunkLimit = ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
+        {
+            Metadata = singleCellChunks,
+            Bounds = new ZarrTileBounds(3, 3, 67, 67),
+            MaxOutputBytes = 1024 * 1024,
+            CellMargin = 1,
+        });
+
+        smallByteLimit.Error.Should().BeNull();
+        smallByteLimit.Plan!.Plan.Request.Start.Should().Equal(4, 2);
+        smallByteLimit.Plan.Plan.Request.Stop.Should().Equal(6, 4);
+        fullChunkLimit.Error.Should().BeNull();
+        fullChunkLimit.Plan!.Plan.Request.Start.Should().Equal(3, 3);
+        fullChunkLimit.Plan.Plan.Request.Stop.Should().Equal(67, 67);
+    }
+
     private static void AssertBoundaryMarginClamping(
         ZarrStoreMetadata metadata,
         (int YStart, int YStop) expectedCornerY,
@@ -389,7 +446,6 @@ public class ZarrTileSlicePlannerTests
             root: root, rows: size, cols: size, chunkRows: 4, chunkCols: 4,
             sample: sample ?? (static (r, c) => r + c),
             srid: 4326, xMin: 0, yMin: 0, xMax: size, yMax: size);
-
 
     [Trait("Tier", "Fast")]
     [Fact]

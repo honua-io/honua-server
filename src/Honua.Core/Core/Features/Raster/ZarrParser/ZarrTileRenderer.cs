@@ -58,7 +58,7 @@ public static class ZarrTileRenderer
                 OutputWidth = outputWidth,
                 OutputHeight = outputHeight,
                 Colormap = colormap,
-                Ramp = colormap is null ? ResolveRange(values) : default,
+                Ramp = colormap is null ? ResolveRange(grid, slice.RequestedCells) : default,
             };
             RenderNearestGrid(grid, slice, target);
             return PngEncoder.Encode(pixelsPool, outputWidth, outputHeight);
@@ -91,7 +91,8 @@ public static class ZarrTileRenderer
         {
             var values = valuesPool.AsSpan(0, layout.ValueCount);
             DecodeBufferInto(result, fillValue, values);
-            var range = stretchRange ?? ResolveRange(values);
+            var grid = CreateDecodedGrid(values, layout);
+            var range = stretchRange ?? ResolveRange(grid, slice.RequestedCells);
             var request = new RgbaSampleRequest
             {
                 OutputPixelCount = outputPixelCount,
@@ -102,7 +103,7 @@ public static class ZarrTileRenderer
                 Lo = range.Min,
                 Hi = range.Max > range.Min ? range.Max : range.Min + 1,
             };
-            return RenderSampledRgba(CreateDecodedGrid(values, layout), slice, request);
+            return RenderSampledRgba(grid, slice, request);
         }
         finally
         {
@@ -123,9 +124,10 @@ public static class ZarrTileRenderer
         {
             var values = valuesPool.AsSpan(0, layout.ValueCount);
             DecodeBufferInto(result, renderRequest.FillValue, values);
-            var range = renderRequest.StretchRange ?? ResolveRange(values);
+            var grid = CreateDecodedGrid(values, layout);
+            var range = renderRequest.StretchRange ?? ResolveRange(grid, slice.RequestedCells);
             var bounds = new StretchBounds(range.Min, range.Max > range.Min ? range.Max : range.Min + 1);
-            return RenderSeparableSampledRgba(CreateDecodedGrid(values, layout), slice, new SeparableExecContext(renderRequest, bounds));
+            return RenderSeparableSampledRgba(grid, slice, new SeparableExecContext(renderRequest, bounds));
         }
         finally
         {
@@ -146,9 +148,10 @@ public static class ZarrTileRenderer
         {
             var values = valuesPool.AsSpan(0, layout.ValueCount);
             DecodeBufferInto(result, renderRequest.FillValue, values);
-            var range = renderRequest.StretchRange ?? ResolveRange(values);
+            var grid = CreateDecodedGrid(values, layout);
+            var range = renderRequest.StretchRange ?? ResolveRange(grid, slice.RequestedCells);
             var bounds = new StretchBounds(range.Min, range.Max > range.Min ? range.Max : range.Min + 1);
-            return RenderControlGridSampledRgba(CreateDecodedGrid(values, layout), slice, new ControlGridExecContext(renderRequest, bounds));
+            return RenderControlGridSampledRgba(grid, slice, new ControlGridExecContext(renderRequest, bounds));
         }
         finally
         {
@@ -459,24 +462,25 @@ public static class ZarrTileRenderer
         }
     }
 
-    private static (double Min, double Max) ResolveRange(ReadOnlySpan<double> values)
+    private static (double Min, double Max) ResolveRange(DecodedGrid grid, ZarrRequestedCells? requestedCells)
     {
+        var cells = requestedCells
+            ?? new ZarrRequestedCells { XOffset = 0, YOffset = 0, Width = grid.Width, Height = grid.Height };
         var min = double.PositiveInfinity;
         var max = double.NegativeInfinity;
-        foreach (var value in values)
+        for (var y = cells.YOffset; y < cells.YOffset + cells.Height; y++)
         {
-            // Source-typed nodata was already masked before decoding.
-            if (!double.IsFinite(value))
+            for (var x = cells.XOffset; x < cells.XOffset + cells.Width; x++)
             {
-                continue;
-            }
-            if (value < min)
-            {
-                min = value;
-            }
-            if (value > max)
-            {
-                max = value;
+                // Source-typed nodata was already masked before decoding.
+                var value = grid.ValueAt(x, y);
+                if (double.IsNaN(value))
+                {
+                    continue;
+                }
+
+                min = Math.Min(min, value);
+                max = Math.Max(max, value);
             }
         }
 

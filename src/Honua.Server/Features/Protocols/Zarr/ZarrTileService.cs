@@ -61,7 +61,7 @@ internal sealed partial class ZarrTileService : IZarrTileService
     private const long MaxTileSliceBytes = 4L * 1024L * 1024L;
     private static readonly TileLimits DefaultTileLimits = new();
     internal static readonly ZarrSubsetReadLimits TileSubsetLimits = new(
-        MaxOutputBytes: MaxTileSliceBytes,
+        MaxOutputBytes: ZarrTileSlicePlanner.MaxReadBytesWithMargin(MaxTileSliceBytes),
         MaxChunkBytes: 16L * 1024L * 1024L,
         MaxWorkingSetBytes: 32L * 1024L * 1024L);
 

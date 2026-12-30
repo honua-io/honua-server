@@ -151,6 +151,31 @@ public sealed class ZarrRenderSpecTileTests
         bilinearDoc.RootElement.GetProperty("totals").GetProperty("estimated_output_bytes").GetInt64().Should().Be(36);
     }
 
+    [UnitTest]
+    public async Task HandleAsync_BilinearTileAtExactByteLimit_IsServedAndPlannedWithItsMargin()
+    {
+        const long tileCellBytes = 1024 * 1024 * sizeof(float);
+        const long marginedCellBytes = 1025 * 1025 * sizeof(float);
+        const string bilinear = "?rescale=0,100&resampling=bilinear";
+        var harness = await CreateHarnessAsync(gridSize: 2048);
+
+        var tile = await harness.GetTileAsync(bilinear, (1, 0, 0));
+        var nearestPlan = await harness.GetTilePlanAsync("?rescale=0,100&resampling=nearest", (1, 0, 0));
+        var bilinearPlan = await harness.GetTilePlanAsync(bilinear, (1, 0, 0));
+
+        tile.StatusCode.Should().Be(StatusCodes.Status200OK);
+        ReadPlan(nearestPlan.Body).Should().Be(("allow", tileCellBytes));
+        ReadPlan(bilinearPlan.Body).Should().Be(("allow", marginedCellBytes));
+    }
+
+    private static (string? Outcome, long OutputBytes) ReadPlan(byte[] body)
+    {
+        using var plan = JsonDocument.Parse(body);
+        return (
+            plan.RootElement.GetProperty("decision").GetProperty("outcome").GetString(),
+            plan.RootElement.GetProperty("totals").GetProperty("estimated_output_bytes").GetInt64());
+    }
+
     // protects=conflicting, unsupported, and invalid expressions on Zarr return structured 400 codes with parameters and locations; fails_when=Zarr
     // returns plain text or drops code, parameters, position, or jsonPointer; no_claim=HTTP 401 behavior on anonymous requests.
     [UnitTheory]
@@ -269,9 +294,9 @@ public sealed class ZarrRenderSpecTileTests
         return ZarrTileCacheKey.ResolveTenantAuthKey(ctx);
     }
 
-    private static async Task<ZarrTileHarness> CreateHarnessAsync()
+    private static async Task<ZarrTileHarness> CreateHarnessAsync(int gridSize = 4)
     {
-        var (registration, reader) = await CreateRegistrationAndReaderAsync();
+        var (registration, reader) = await CreateRegistrationAndReaderAsync(gridSize);
         var store = Substitute.For<IZarrStore>();
         store.ListByLayerAsync(LayerId, Arg.Any<CancellationToken>()).Returns([registration]);
 
@@ -295,14 +320,14 @@ public sealed class ZarrRenderSpecTileTests
         return new ZarrTileHarness(service, reader);
     }
 
-    private static async Task<(ZarrRegistration Registration, RecordingRangeReader Reader)> CreateRegistrationAndReaderAsync()
+    private static async Task<(ZarrRegistration Registration, RecordingRangeReader Reader)> CreateRegistrationAndReaderAsync(int gridSize)
     {
         var objects = ZarrFixtureBuilder.BuildGroupedZlib(
             root: RootPath,
-            rows: 4,
-            cols: 4,
-            chunkRows: 4,
-            chunkCols: 4,
+            rows: gridSize,
+            cols: gridSize,
+            chunkRows: Math.Min(gridSize, 1024),
+            chunkCols: Math.Min(gridSize, 1024),
             sample: static (row, col) => (row * 25f) + (col * 5f),
             srid: 3857,
             xMin: -WorldExtent,

@@ -46,10 +46,27 @@ public sealed record ZarrTileSlicePlan(
     public ZarrTileBounds? TileBounds { get; init; }
 
     public string? MultiscaleAssetPath { get; init; }
+
+    public ZarrRequestedCells? RequestedCells { get; init; }
+}
+
+public readonly record struct ZarrRequestedCells
+{
+    public required int XOffset { get; init; }
+
+    public required int YOffset { get; init; }
+
+    public required int Width { get; init; }
+
+    public required int Height { get; init; }
 }
 
 public static class ZarrTileSlicePlanner
 {
+    private const int MaxMarginReadGrowth = 2;
+
+    public static long MaxReadBytesWithMargin(long maxOutputBytes) => checked(maxOutputBytes * MaxMarginReadGrowth);
+
     public static int CellMarginFor(RasterResampling resampling)
         => resampling == RasterResampling.Bilinear ? 1 : 0;
 
@@ -159,7 +176,7 @@ public static class ZarrTileSlicePlanner
         ZarrStoreMetadata metadata,
         (ZarrArrayMetadata Array, string? AssetPath) target)
     {
-        var (window, windowError) = ComputeGridWindow(metadata, target.Array, request);
+        var (window, windowError) = ComputeGridWindow(metadata, target.Array, request.Bounds);
         if (window is not { } resolvedWindow)
         {
             return new ZarrTileSlicePlanResult(null, windowError);
@@ -176,16 +193,40 @@ public static class ZarrTileSlicePlanner
             return new ZarrTileSlicePlanResult(null, planError);
         }
 
-        var plan = BuildSlicePlan(metadata, request.Bounds, (subsetPlan!, resolvedWindow, target.AssetPath));
+        var plan = BuildSlicePlan(metadata, request.Bounds, (WithCellMargin(subsetPlan!, resolvedWindow, request), resolvedWindow, target.AssetPath));
         return new ZarrTileSlicePlanResult(plan, null);
+    }
+
+    // A margin that would exceed the read limits is dropped, so it never refuses a window that fits without it.
+    private static ZarrCoverageSubsetPlan WithCellMargin(
+        ZarrCoverageSubsetPlan requested,
+        GridWindow window,
+        ZarrTileSliceRequest request)
+    {
+        if (request.CellMargin == 0)
+        {
+            return requested;
+        }
+
+        var start = (int[])requested.Request.Start.Clone();
+        var stop = (int[])requested.Request.Stop.Clone();
+        foreach (var dimension in (ReadOnlySpan<int>)[window.XDim, window.YDim])
+        {
+            start[dimension] = Math.Max(0, start[dimension] - request.CellMargin);
+            stop[dimension] = Math.Min(requested.Array.Shape[dimension], stop[dimension] + request.CellMargin);
+        }
+
+        var widened = requested.Request with { Start = start, Stop = stop };
+        return ZarrSubsetReader.FitsReadLimits(requested.Array, widened, MaxReadBytesWithMargin(request.MaxOutputBytes))
+            ? requested with { Request = widened }
+            : requested;
     }
 
     private static (GridWindow? Window, string? Error) ComputeGridWindow(
         ZarrStoreMetadata metadata,
         ZarrArrayMetadata array,
-        ZarrTileSliceRequest request)
+        ZarrTileBounds bounds)
     {
-        var bounds = request.Bounds;
         var xDim = FindSpatialDimension(metadata, array, isX: true);
         var yDim = FindSpatialDimension(metadata, array, isX: false);
         if (xDim < 0 || yDim < 0)
@@ -207,8 +248,8 @@ public static class ZarrTileSlicePlanner
             return (null, "The coverage extent or grid dimensions are degenerate; tile rendering is unavailable.");
         }
 
-        var (xStart, xStop) = ZarrSpatialAxisCells.AlongX(metadata, width).Overlapping(bounds.MinX, bounds.MaxX, request.CellMargin);
-        var (yStart, yStop) = ZarrSpatialAxisCells.AlongY(metadata, height).Overlapping(bounds.MinY, bounds.MaxY, request.CellMargin);
+        var (xStart, xStop) = ZarrSpatialAxisCells.AlongX(metadata, width).Overlapping(bounds.MinX, bounds.MaxX);
+        var (yStart, yStop) = ZarrSpatialAxisCells.AlongY(metadata, height).Overlapping(bounds.MinY, bounds.MaxY);
         if (xStop <= xStart || yStop <= yStart)
         {
             return (null, "The requested tile does not intersect the coverage extent.");
@@ -254,6 +295,13 @@ public static class ZarrTileSlicePlanner
         {
             TileBounds = bounds,
             MultiscaleAssetPath = details.AssetPath,
+            RequestedCells = new ZarrRequestedCells
+            {
+                XOffset = details.Window.XStart - subsetRequest.Start[details.Window.XDim],
+                YOffset = details.Window.YStart - subsetRequest.Start[details.Window.YDim],
+                Width = details.Window.XStop - details.Window.XStart,
+                Height = details.Window.YStop - details.Window.YStart,
+            },
         };
     }
 
