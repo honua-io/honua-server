@@ -100,28 +100,37 @@ public sealed class OpsStoredEventReaderTests
         await list.Should().ThrowAsync<GeoprocessingPreconditionFailedException>().WithMessage("*PostgreSQL*");
     }
 
-    [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task EmptyList_TellsWhetherTheServerReceivesEvents(bool hasQueue)
+    public async Task EmptyList_WithAnEventQueue_SaysThatTheServerReceivesEvents()
     {
-        var store = Substitute.For<IOpsExternalEventStore>();
-        store.ListStoredAsync(Arg.Any<OpsStoredEventQuery>(), Arg.Any<CancellationToken>()).Returns(new OpsStoredEventPage([], null));
-        var collection = new ServiceCollection().AddSingleton(store);
-        if (hasQueue)
-        {
-            collection.AddSingleton(Substitute.For<IOpsEventQueueClient>());
-        }
-
-        await using var services = collection.BuildServiceProvider();
+        await using var services = StoreWithoutEvents().AddSingleton(Substitute.For<IOpsEventQueueClient>()).BuildServiceProvider();
 
         var answer = await Reader(services).ListAsync(new OpsStoredEventFilter(), CancellationToken.None);
 
         answer.Items.Should().BeEmpty();
         answer.HasMore.Should().BeFalse();
-        answer.Collecting.Should().Be(hasQueue);
+        answer.Collecting.Should().BeTrue();
         answer.RetentionDays.Should().Be(OpsStoredEvent.RetentionDays);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task EmptyList_WithoutAnEventQueue_SaysThatTheServerReceivesNone()
+    {
+        await using var services = StoreWithoutEvents().BuildServiceProvider();
+
+        var answer = await Reader(services).ListAsync(new OpsStoredEventFilter(), CancellationToken.None);
+
+        answer.Items.Should().BeEmpty();
+        answer.Collecting.Should().BeFalse();
+    }
+
+    private static IServiceCollection StoreWithoutEvents()
+    {
+        var store = Substitute.For<IOpsExternalEventStore>();
+        store.ListStoredAsync(Arg.Any<OpsStoredEventQuery>(), Arg.Any<CancellationToken>()).Returns(new OpsStoredEventPage([], null));
+        return new ServiceCollection().AddSingleton(store);
     }
 
     private static OpsStoredEventResponse Map(string source, string kind, string detail) => OpsStoredEventMapper.Map(
