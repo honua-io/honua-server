@@ -1451,8 +1451,8 @@ internal static partial class ImageServerSoapEndpoints
 
     private static int ResolveMaxRecordCount(HttpContext context)
     {
-        var limits = context.RequestServices?.GetService<IOptions<LimitsOptions>>()?.Value;
-        return limits?.MaxPageSize is > 0 ? limits.MaxPageSize : 1000;
+        var limits = EffectiveLimits.For(context.RequestServices);
+        return limits.MaxPageSize is > 0 ? limits.MaxPageSize : 1000;
     }
 
     internal static double? ParseSoapDouble(string? text)

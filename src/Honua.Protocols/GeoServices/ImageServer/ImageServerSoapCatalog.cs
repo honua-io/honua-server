@@ -57,6 +57,12 @@ internal static partial class ImageServerSoapEndpoints
             return CreateSoapFault(error!, StatusCodes.Status400BadRequest, request.SoapNamespace);
         }
 
+        if (kind == CatalogSoapResultKind.Items)
+        {
+            values["resultRecordCount"] = ResolveMaxRecordCount(request.HttpContext)
+                .ToString(CultureInfo.InvariantCulture);
+        }
+
         var revalidation = await RevalidateRasterPublicationAsync(
             request.Resolution,
             request.HttpContext,
