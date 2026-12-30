@@ -29,6 +29,7 @@ class ClassRunner(NamedTuple):
     """Answers whether a shard's own `dotnet test --filter` runs a declared test class."""
 
     coverage: Any
+    classes: dict[str, dict[str, Any]]
     runnable_methods: Callable[[str, dict[str, Any]], list[str]]
     shard_projects: Callable[[dict[str, Any]], list[str]]
 
@@ -53,12 +54,11 @@ def source_tests(config: dict[str, Any], changed_files: Sequence[str]) -> list[s
     return list(dict.fromkeys(names))
 
 
-def resolve(config: dict[str, Any], class_names: Sequence[str], classes: dict[str, dict[str, Any]],
-            runner: ClassRunner) -> list[str]:
+def resolve(config: dict[str, Any], class_names: Sequence[str], runner: ClassRunner) -> list[str]:
     """Non-advisory shards that run one of the named classes, in declaration order."""
     pinned: list[str] = []
     for class_name in class_names:
-        declarations = [item for item in classes.items() if item[0].rsplit(".", 1)[-1] == class_name]
+        declarations = [item for item in runner.classes.items() if item[0].rsplit(".", 1)[-1] == class_name]
         owners = [
             shard["name"]
             for shard in config["shards"]

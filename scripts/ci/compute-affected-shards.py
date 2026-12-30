@@ -538,9 +538,9 @@ def shards_running(root: Path, config: dict[str, Any], class_names: Sequence[str
     if not class_names:
         return []
     coverage, classes = load_shard_coverage(root)
-    runner = run_all_pins.ClassRunner(coverage, functools.partial(runnable_methods, root), shard_projects)
+    runner = run_all_pins.ClassRunner(coverage, classes, functools.partial(runnable_methods, root), shard_projects)
     try:
-        return run_all_pins.resolve(config, class_names, classes, runner)
+        return run_all_pins.resolve(config, class_names, runner)
     except run_all_pins.PinError as error:
         raise SelectionError(str(error)) from error
 
