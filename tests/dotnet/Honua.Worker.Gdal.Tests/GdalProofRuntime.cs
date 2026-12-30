@@ -11,8 +11,10 @@ namespace Honua.Worker.Gdal.Tests;
 
 internal static class GdalProofRuntime
 {
-    internal static DockerGdalCommandRunner CreateRunner() => new(
-        new PortableDockerInvoker(),
+    // The runner mounts only the job workspace. A coverage outside it needs its own mount, at the same
+    // path because the executor compares the paths GDAL prints with the paths it passed in.
+    internal static DockerGdalCommandRunner CreateRunner(string? coverageRoot = null) => new(
+        new PortableDockerInvoker(coverageRoot),
         Options.Create(new GdalContainerExecutionOptions { Image = ReadProductionImage(), User = Environment.GetEnvironmentVariable("HONUA_GDAL_PROOF_USER") ?? "1001:1001" }),
         Options.Create(new GdalHardeningOptions()), Options.Create(new AwsS3Options()),
         Options.Create(new AzureBlobOptions()), NullLogger<DockerGdalCommandRunner>.Instance);
@@ -32,10 +34,11 @@ internal static class GdalProofRuntime
         return image;
     }
 
-    // Only translate host paths at the Docker transport boundary. The production
-    // runner still builds the command, applies hardening and invokes real tools.
-    // This permits Windows dotnet + Docker Desktop without a Linux build host.
-    private sealed class PortableDockerInvoker : IDockerCommandInvoker
+    // Translates host paths at the Docker transport boundary, so a Windows dotnet can use Docker Desktop.
+    // The production runner still builds the command, applies hardening and invokes real tools.
+    // A coverage root adds a mount at the same path, as a worker has for LocalCoverageRoot. A Windows path
+    // cannot be mounted that way, so proofs that need one run on Linux and macOS only.
+    private sealed class PortableDockerInvoker(string? coverageRoot) : IDockerCommandInvoker
     {
         private readonly ProcessDockerCommandInvoker _inner = new(NullLogger<ProcessDockerCommandInvoker>.Instance);
 
@@ -63,6 +66,10 @@ internal static class GdalProofRuntime
                 args[i] = args[i].Replace(workspace, "/proof", StringComparison.Ordinal).Replace('\\', '/');
             }
             args[mountIndex] = workspace + ":/proof";
+            if (coverageRoot is not null)
+            {
+                args = [.. args[..mountFlagIndex], "-v", $"{coverageRoot}:{coverageRoot}", .. args[mountFlagIndex..]];
+            }
             return _inner.RunAsync(executable, args, environment, cancellationToken);
         }
 

@@ -24,7 +24,7 @@
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/README.md",
           "owner": "honua-server",
-          "sha256": "0a9e090f97012b747d7699f467823deb2733f1d80eb5431a409986e00235c703"
+          "sha256": "1a33fd77554e41a37ef2b9ac827e7be194aec1d9871ae378cd828ea7169aedac"
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/artifact/artifact-reference-wire-kind.json",
@@ -412,6 +412,11 @@
           "sha256": "162688583128948e726d5911f7e8920eb7dd0c749d34aad42c65ed9002862162"
         },
         {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/common/answer-provenance.schema.json",
+          "owner": "honua-server",
+          "sha256": "5b18786ac528dc70f3f4e1ff59640847f270a7254230876e7c4c147747fdd30e"
+        },
+        {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/common/controls.schema.json",
           "owner": "producer",
           "sha256": "f4b98a515fe31e4620589d8857260f894c4d7dc4464ce21f2536ea460ba21fa9"
@@ -443,8 +448,8 @@
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/index.json",
-          "owner": "producer",
-          "sha256": "d1a684452e16ecd2cee9e332740f45d91feb661f66ef5eddb3aa348307a4e69b"
+          "owner": "honua-server",
+          "sha256": "507d828a115a475c292a31c37ef00d24e81059ee4ab23ad6586008a04e123d75"
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/ops-parity-map.yaml",

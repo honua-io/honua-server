@@ -116,7 +116,9 @@ public sealed class ImageServerHttpAuthorizationTests
                 new AccessPolicy { AllowAnonymous = false, AllowedRoles = [EntitledRole] });
             var restricted = fixture.GetCurrentV2GraphSnapshot().Graph;
             restricted.Services.Single(service => service.Metadata.Id == "svc-image-test")
-                .AccessPolicy.Should().BeNull("denial must be enforced by the raster resource, not a service gate");
+                .AccessPolicy.Should().Be(
+                    new AccessPolicy { AllowAnonymous = true },
+                    "the service admits everyone, so only the raster resource can enforce the denial");
             var entitled = await IssueAsync(fixture, "imagery-analyst", EntitledRole);
             var unentitled = await IssueAsync(fixture, "map-viewer", UnrelatedRole);
             await RasterIntegrationTestData.RunWithIssue522MosaicAsync(fixture, async () =>

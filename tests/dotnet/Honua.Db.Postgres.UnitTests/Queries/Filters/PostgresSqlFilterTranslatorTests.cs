@@ -1555,4 +1555,29 @@ public class PostgresSqlFilterTranslatorTests
         result.Sql.Should().Contain("COALESCE(NULLIF(split_part(");
         result.Sql.Should().NotContain("':', 3)::numeric");
     }
+
+    [Theory]
+    [InlineData(MetadataV2FieldType.Float)]
+    [InlineData(MetadataV2FieldType.Double)]
+    public void Translate_ModuloOperator_OnFloatAndDoubleJsonFields_CastsOperandsToNumeric(
+        MetadataV2FieldType fieldType)
+    {
+        var resource = CreateResource() with
+        {
+            SchemaFields = [.. CreateResource().SchemaFields, Field("height", fieldType)],
+        };
+        var expression = new BinaryExpression(
+            new BinaryExpression(
+                new PropertyReference("height"),
+                BinaryOperator.Modulo,
+                new Literal(2, LiteralType.Number)),
+            BinaryOperator.Equal,
+            new Literal(0, LiteralType.Number));
+
+        var result = new PostgresSqlFilterTranslator(useJsonAttributes: true).Translate(expression, resource);
+
+        result.Sql.Should().Contain("MOD(");
+        result.Sql.Should().Contain("::numeric");
+        result.Sql.Should().NotContain(" % ");
+    }
 }
