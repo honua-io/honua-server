@@ -22,7 +22,7 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 
-public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBase
+public sealed partial class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBase
 {
     private const int WebMercator = 3857;
     private const int CaliforniaZone3Feet = 2227;

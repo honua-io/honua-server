@@ -343,6 +343,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("dissolve", "Dissolve", "Dissolve buffered geometries per group (true) or emit one buffered feature per input (false). Defaults to true.", ProcessParameterValueType.Flag, defaultValue: "true"),
                 Param("groupByFields", "Group By Fields", "Comma-separated attribute names used to group dissolved buffers; one feature is emitted per group. When empty, all inputs dissolve into a single feature.", ProcessParameterValueType.Text),
                 Param("sourceCrs", "Source CRS", "Optional EPSG code / identifier (e.g. EPSG:2227) declaring the CRS of the input geometries; omitted, the CRS the input carries is used. A projected CRS converts the distance to its linear unit (feet for State Plane feet zones); a geographic CRS (e.g. 4326) or Web Mercator (EPSG:3857) buffers geodesically in meters. geodesic=true with any other projected sourceCrs is rejected.", ProcessParameterValueType.Text),
+                Param("geodesic", "Geodesic", "Buffer on the WGS84 ellipsoid when true. Supported with geographic, Web Mercator (EPSG:3857), or unspecified source CRS; rejected with any other projected sourceCrs.", ProcessParameterValueType.Flag, defaultValue: "false"),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
