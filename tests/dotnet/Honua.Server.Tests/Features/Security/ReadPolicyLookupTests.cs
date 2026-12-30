@@ -3,6 +3,7 @@
 
 using System.Security.Claims;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
@@ -485,5 +486,89 @@ public sealed partial class ReadPolicyLookupTests
 
         public ValueTask<MetadataV2GraphSnapshot?> GetByRevisionAsync(long revision, CancellationToken cancellationToken = default)
             => ValueTask.FromResult<MetadataV2GraphSnapshot?>(null);
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public async Task ResolveAsync_ScopedAttributes_PreservesScopedFallbackGlobalExclusionAndAdminDecisions()
+    {
+        var resource = CreateParcelsResource();
+        var objectId = MetadataV2ObjectIdField.ResolveName(resource);
+        var (store, accessor, masks) = CreateScopedMaskHarness(resource, serviceCount: 2, role: "reader");
+        var lookup = (IScopedFieldMaskAttributeLookup)store;
+        IReadOnlyList<ScopedFieldMaskMatch> attributes =
+        [
+            new(" Phone ") { MatchesRole = true, MatchesNamedRole = true, IsScopedLayerPolicy = true },
+            new("other_scoped") { IsScopedLayerPolicy = true },
+            new("global_only") { IsScopedLayerPolicy = false }
+        ];
+        lookup.GetScopedAttributesAsync(Arg.Is<FieldMaskScope>(scope => scope.Layer == "parcels"
+                && scope.Services.Count == 2 && scope.Services.Contains("alpha") && scope.Services.Contains("beta")),
+                Arg.Any<CancellationToken>())
+            .Returns(_ => attributes);
+        (await masks.ResolveAsync(resource)).Should().Equal("Phone");
+
+        attributes = [new("\u2003") { MatchesRole = true, IsScopedLayerPolicy = true }, new(" Phone ") { IsScopedLayerPolicy = true }, new("global_only")];
+        (await masks.ResolveAsync(resource)).Should().Equal("Phone");
+        attributes = [new(objectId) { IsScopedLayerPolicy = true }];
+        await Assert.ThrowsAsync<ResourceAccessDeniedException>(() => masks.ResolveAsync(resource));
+
+        accessor.HttpContext!.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], "Test"));
+        (await masks.ResolveAsync(resource)).Should().BeEmpty();
+        attributes = [new(objectId) { MatchesRole = true, MatchesNamedRole = true, IsScopedLayerPolicy = true }];
+        await Assert.ThrowsAsync<ResourceAccessDeniedException>(() => masks.ResolveAsync(resource));
+        await store.DidNotReceiveWithAnyArgs().GetEffectivePoliciesAsync(default!, default!, default!, default);
+    }
+
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ResolveAsync_ScopedAttributeCaseCollision_RetainsOrderedPolicySpelling(int expectedLayerReads)
+    {
+        var matched = expectedLayerReads == 0;
+        var resource = CreateParcelsResource();
+        var (store, _, masks) = CreateScopedMaskHarness(resource, serviceCount: 1, role: "reader");
+        var lookup = (IScopedFieldMaskAttributeLookup)store;
+        var layerLookup = (ILayerFieldMaskPolicyLookup)store;
+        IReadOnlyList<ScopedFieldMaskMatch> attributes =
+        [
+            new("phone") { MatchesRole = matched, MatchesNamedRole = matched, IsScopedLayerPolicy = true },
+            new(" Phone ") { MatchesRole = matched, MatchesNamedRole = matched, IsScopedLayerPolicy = true }
+        ];
+        lookup.GetScopedAttributesAsync(Arg.Is<FieldMaskScope>(scope => scope.Layer == "parcels"), Arg.Any<CancellationToken>())
+            .Returns(attributes);
+        IReadOnlyList<FieldMaskPolicy> ordered =
+        [
+            new() { Role = "reader", Service = "alpha", Layer = "parcels", Attribute = " Phone " },
+            new() { Role = "reader", Service = "alpha", Layer = "parcels", Attribute = "phone" }
+        ];
+        store.GetEffectivePoliciesAsync(Arg.Any<IReadOnlyList<string>>(), "alpha", "parcels", Arg.Any<CancellationToken>())
+            .Returns(matched ? ordered : []);
+        layerLookup.GetPoliciesForLayerAsync(Arg.Any<IReadOnlyCollection<string>>(), "parcels", Arg.Any<CancellationToken>())
+            .Returns(ordered);
+
+        (await masks.ResolveAsync(resource)).Should().Equal("Phone");
+        await layerLookup.Received(expectedLayerReads).GetPoliciesForLayerAsync(Arg.Any<IReadOnlyCollection<string>>(),
+            "parcels", Arg.Any<CancellationToken>());
+    }
+
+    private static (IFieldMaskPolicyStore Store, HttpContextAccessor Accessor, FieldMaskSource Masks) CreateScopedMaskHarness(
+        MetadataV2Object resource,
+        int serviceCount,
+        string role)
+    {
+        var store = Substitute.For<IFieldMaskPolicyStore, IScopedFieldMaskAttributeLookup, ILayerFieldMaskPolicyLookup>();
+        ((IScopedFieldMaskAttributeLookup)store).CanReadScopedAttributes.Returns(true);
+        var accessor = new HttpContextAccessor
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, role)], "Test"))
+            }
+        };
+        var masks = new FieldMaskSource(accessor, store, CreateGraph(resource, serviceCount), Options.Create(new RbacOptions()),
+            NullLogger<FieldMaskSource>.Instance);
+        return (store, accessor, masks);
     }
 }

@@ -26,6 +26,7 @@ public sealed partial class OgcApiFeaturesImportServiceTests
         result.ErrorCode.Should().Be(expectedErrorCode);
         result.FeaturesImported.Should().Be(2);
         result.PagesFetched.Should().Be(1);
+        result.ErrorMessage.Should().Contain("2 feature(s) from 1 earlier page(s) were stored.");
     }
 
     [UnitTest]
@@ -38,6 +39,7 @@ public sealed partial class OgcApiFeaturesImportServiceTests
         result.ErrorCode.Should().Be(OgcApiFeaturesImportErrorCodes.Timeout);
         result.FeaturesImported.Should().Be(2);
         result.PagesFetched.Should().Be(1);
+        result.ErrorMessage.Should().Contain("2 feature(s) from 1 earlier page(s) were stored.");
     }
 
     [UnitTest]
@@ -51,6 +53,22 @@ public sealed partial class OgcApiFeaturesImportServiceTests
         result.ErrorCode.Should().Be(OgcApiFeaturesImportErrorCodes.SourceUnreachable);
         result.FeaturesImported.Should().Be(2);
         result.PagesFetched.Should().Be(1);
+        result.ErrorMessage.Should().Contain("2 feature(s) from 1 earlier page(s) were stored.");
+    }
+
+    [UnitTest]
+    public async Task ImportCollectionAsync_FirstPageStopsEarly_OmitsEarlierPageMessage()
+    {
+        using var httpClient = new HttpClient(new StubItemsHandler(request =>
+            request.RequestUri!.AbsolutePath.EndsWith("/items", StringComparison.Ordinal)
+                ? new CallerOwnedHttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new InterruptedStream()) }
+                : new CallerOwnedHttpResponseMessage(HttpStatusCode.NotFound)));
+
+        var result = await CreateService(httpClient, new RecordingSink()).ImportCollectionAsync(NewRequest());
+
+        result.ErrorCode.Should().Be(OgcApiFeaturesImportErrorCodes.SourceUnreachable);
+        result.FeaturesImported.Should().Be(0);
+        result.ErrorMessage.Should().NotContain("earlier page(s) were stored");
     }
 
     private sealed class InterruptedStream : MemoryStream

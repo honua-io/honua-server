@@ -63,6 +63,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
     private readonly IManagedComposeObserver? _managedComposeObserver;
     private readonly OpsSelfChecks? _selfChecks;
     private readonly ICdnPurgeBudget? _cdnPurgeBudget;
+    private readonly OpsNotificationCheckHealth? _notificationCheckHealth;
 
     // A signal older than this window cannot authorize a proposal.
     private static readonly TimeSpan SignalValidity = TimeSpan.FromMinutes(5);
@@ -101,6 +102,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         _jobProgress = extendedSignals?.JobProgress;
         _collectionLedger = extendedSignals?.CollectionLedger ?? new OpsFindingsCollectionLedger();
         _resourceErrors = extendedSignals?.ResourceErrors ?? ServingResourceErrorTracker.Shared;
+        _notificationCheckHealth = extendedSignals?.NotificationCheckHealth;
         _clock = extendedSignals?.TimeProvider ?? TimeProvider.System;
     }
 
@@ -1018,7 +1020,8 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
             return true;
         }
 
-        findings.AddRange(ServingLatencyBreachDetector.SustainedBreachFindings(rows, options, now));
+        var completeRows = ServingLatencyBucketCompleteness.ExcludeIncompleteRecentBuckets(rows, now);
+        findings.AddRange(ServingLatencyBreachDetector.SustainedBreachFindings(completeRows, options, now));
         return false;
     }
 

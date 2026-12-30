@@ -172,6 +172,11 @@ internal static class WmtsTileCache
         var (keyContext, maskedFields) = await ResolveKeyContextAsync(
             new WmtsPolicyResolveTarget { Context = context, Input = input, SnapshotEtag = snapshot.Etag, Storage = storage, StorageOptions = storageOptions },
             cancellationToken).ConfigureAwait(false);
+        if (keyContext is null)
+        {
+            return null;
+        }
+
         var savedPlan = RasterMapRenderingPipeline.ResolveSavedStylePlan(
             input.Resource, input.StorageLayerId, context.RequestServices.GetService<IGeoServicesStyleConverter>());
         var keyRequest = CreateKeyRequest(input, keyContext, savedPlan);
@@ -193,7 +198,7 @@ internal static class WmtsTileCache
         public CloudStorageOptions? StorageOptions { get; init; }
     }
 
-    private static async Task<(WmtsTileKeyContext KeyContext, ImmutableArray<string> MaskedFields)> ResolveKeyContextAsync(
+    private static async Task<(WmtsTileKeyContext? KeyContext, ImmutableArray<string> MaskedFields)> ResolveKeyContextAsync(
         WmtsPolicyResolveTarget target,
         CancellationToken cancellationToken)
     {
@@ -201,6 +206,11 @@ internal static class WmtsTileCache
         var rlsFingerprint = await CloudTileCache.BuildRlsFingerprintAsync(
             target.Context.RequestServices.GetService<IRowLevelSecurityFilterSource>(), targets, cancellationToken)
             .ConfigureAwait(false);
+        if (rlsFingerprint is null)
+        {
+            return (null, []);
+        }
+
         var maskSnapshot = await CloudTileCache.ResolveFieldMaskSnapshotAsync(
             target.Context.RequestServices.GetService<IFieldMaskSource>(), targets, cancellationToken)
             .ConfigureAwait(false);
