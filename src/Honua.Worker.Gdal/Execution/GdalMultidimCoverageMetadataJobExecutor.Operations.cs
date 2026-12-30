@@ -295,15 +295,22 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
 
         using var derivedStoreScope = GdalRemoteInputScope.Trust(vsiOut);
         var ownershipRequest = CreateOwnershipRequest(stage, vsiOut, normalizedObjectKey);
-        return await ConvertVerifiedDestinationAsync(stage, ownershipRequest, zarrRootPath, toolCancellation).ConfigureAwait(false);
+        return await ConvertVerifiedDestinationAsync(
+            stage,
+            new VerifiedConvertTarget(ownershipRequest, zarrRootPath),
+            toolCancellation).ConfigureAwait(false);
     }
+
+    private readonly record struct VerifiedConvertTarget(
+        GdalDerivedZarrOwnership.OwnershipRequest Ownership,
+        string ZarrRootPath);
 
     private async Task<(string? ZarrRootPath, string VsiOut, ZarrConversionError? ZarrError)> ConvertVerifiedDestinationAsync(
         ConvertStageRequest stage,
-        GdalDerivedZarrOwnership.OwnershipRequest ownershipRequest,
-        string zarrRootPath,
+        VerifiedConvertTarget target,
         CancellationToken toolCancellation)
     {
+        var ownershipRequest = target.Ownership;
         var vsiOut = ownershipRequest.DestinationPath;
         var (ownershipStatus, ownershipReason) = await GdalDerivedZarrOwnership
             .CheckAsync(ownershipRequest, toolCancellation).ConfigureAwait(false);
@@ -334,7 +341,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
                 : MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
         }
 
-        return (zarrRootPath, vsiOut, null);
+        return (target.ZarrRootPath, vsiOut, null);
     }
 
     private static (string? ZarrRootPath, string VsiOut, ZarrConversionError? ZarrError) ZarrFailure(string vsiOut, string code)

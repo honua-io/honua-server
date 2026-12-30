@@ -11,6 +11,8 @@ MARKER_NAME = ".honua-derived-zarr.json"
 OWNER_ID = "honua-multidim-derived-zarr"
 MARKER_VERSION = 1
 MAX_MARKER_BYTES = 16384
+MIN_ARGS = 4
+MAX_ARGS = 5
 ZARR_PROBE_FILES = (".zgroup", "zarr.json", ".zmetadata")
 
 
@@ -126,12 +128,12 @@ def write_marker(root, source_key, registration_id):
 
 def main():
     gdal.UseExceptions()
-    if len(sys.argv) not in (4, 5):
+    if len(sys.argv) not in (MIN_ARGS, MAX_ARGS):
         sys.exit(2)
     action = sys.argv[1]
     vsi_root = sys.argv[2]
     source_key = sys.argv[3]
-    registration_id = sys.argv[4] if len(sys.argv) == 5 else ""
+    registration_id = sys.argv[4] if len(sys.argv) == MAX_ARGS else ""
     if action not in ("check", "write") or not vsi_root or vsi_root.startswith("-") or not source_key:
         sys.exit(2)
     root = vsi_root.rstrip("/")

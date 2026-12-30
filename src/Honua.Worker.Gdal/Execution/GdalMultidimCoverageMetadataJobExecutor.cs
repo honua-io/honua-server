@@ -99,7 +99,8 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
             }
         }
 
-        if (!TryReadRegistrationId(parameters, out var registrationId))
+        var registrationId = ReadRegistrationId(parameters);
+        if (!registrationId.IsValid)
         {
             return InvalidCoverageInput("Invalid coverage inputs: 'honua.coverage.registration_id' failed safety validation.");
         }
@@ -182,7 +183,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
                     Provider = provider,
                     Bucket = bucket,
                     ObjectKey = objectKey,
-                    RegistrationId = registrationId,
+                    RegistrationId = registrationId.Value,
                     LocalStorageRoot = localStorageRoot,
                     VsiPath = vsiPath,
                     MdimJson = result.StandardOutput,
@@ -723,30 +724,28 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         return trimmed + suffix;
     }
 
-    private static bool TryReadRegistrationId(IReadOnlyDictionary<string, string> parameters, out string? registrationId)
+    private static (bool IsValid, string? Value) ReadRegistrationId(IReadOnlyDictionary<string, string> parameters)
     {
-        registrationId = null;
         if (!parameters.TryGetValue(RegistrationIdParameter, out var raw) || string.IsNullOrWhiteSpace(raw))
         {
-            return true;
+            return (true, null);
         }
 
         var trimmed = raw.Trim();
         if (trimmed.Length > MaxRegistrationIdLength)
         {
-            return false;
+            return (false, null);
         }
 
         foreach (var ch in trimmed)
         {
             if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_'))
             {
-                return false;
+                return (false, null);
             }
         }
 
-        registrationId = trimmed;
-        return true;
+        return (true, trimmed);
     }
 
     private static partial class Log
