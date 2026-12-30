@@ -16,6 +16,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation;
 using Honua.Core.Features.Validation.Abstractions;
@@ -65,7 +66,7 @@ public sealed partial class OData401Wave3RegressionTests
         var graphProvider = new TestMetadataV2GraphBuilder()
             .AddResource("res-1", "items", MetadataV2ObjectType.FeatureDataset, fields: NumericResource().SchemaFields.ToArray())
             .AddStorageBinding("bind-1", "res-1", "honua.features", storageLayerId: 1)
-            .AddService("svc-1", "test", protocols: [ServiceProtocols.OData])
+            .AddService("svc-1", "test", protocols: [ServiceProtocols.OData], accessPolicy: new AccessPolicy { AllowAnonymous = true })
             .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 1, storageBindingId: "bind-1", isPrimary: true)
             .BuildProvider();
 
