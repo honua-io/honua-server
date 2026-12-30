@@ -121,7 +121,7 @@ internal sealed partial class Wfs20Handler
 
     private readonly record struct WfsCsvProjection(
         WfsFeatureTypeDescriptor Descriptor,
-        IReadOnlyList<string>? OutFields);
+        ImmutableArray<string>? OutFields);
 
     private static WfsCsvColumns BuildCsvColumns(IReadOnlyList<WfsCsvProjection> projections)
     {
