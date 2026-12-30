@@ -18,20 +18,25 @@ internal sealed partial class Wfs20Handler
 
     private static IResult? ValidateSupportedStoredQueryExpression(
         HttpContext context,
-        XElement definitionElement,
-        XElement queryExpressionText)
+        (XElement RequestRoot, XElement DefinitionElement, XElement QueryExpressionText) expression)
     {
-        if (CountLocalElements(definitionElement, "QueryExpressionText") > 1)
+        if (CountLocalElements(expression.RequestRoot, "StoredQueryDefinition") > 1)
+        {
+            return UnsupportedStoredQueryClause(
+                context, "StoredQueryDefinition", "multiple StoredQueryDefinition elements");
+        }
+
+        if (CountLocalElements(expression.DefinitionElement, "QueryExpressionText") > 1)
         {
             return UnsupportedStoredQueryClause(context, "QueryExpressionText", "multiple QueryExpressionText elements");
         }
 
-        if (CountLocalElements(queryExpressionText, "Query") > 1)
+        if (CountLocalElements(expression.QueryExpressionText, "Query") > 1)
         {
             return UnsupportedStoredQueryClause(context, "Query", "multiple Query elements");
         }
 
-        var query = queryExpressionText.Elements()
+        var query = expression.QueryExpressionText.Elements()
             .First(static element => string.Equals(element.Name.LocalName, "Query", StringComparison.OrdinalIgnoreCase));
         foreach (var attributeName in UnsupportedStoredQueryAttributes)
         {
@@ -46,12 +51,9 @@ internal sealed partial class Wfs20Handler
             return UnsupportedStoredQueryClause(context, "PropertyName", "Query PropertyName clauses");
         }
 
-        if (CountLocalElements(query, "SortBy") > 0)
-        {
-            return UnsupportedStoredQueryClause(context, "SortBy", "Query SortBy clauses");
-        }
-
-        return null;
+        return CountLocalElements(query, "SortBy") > 0
+            ? UnsupportedStoredQueryClause(context, "SortBy", "Query SortBy clauses")
+            : null;
     }
 
     private static int CountLocalElements(XElement parent, string localName)

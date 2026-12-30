@@ -197,12 +197,6 @@ internal sealed partial class Wfs20Handler
                 "StoredQueryDefinition");
         }
 
-        if (CountLocalElements(document.Root, "StoredQueryDefinition") > 1)
-        {
-            return UnsupportedStoredQueryClause(
-                context, "StoredQueryDefinition", "multiple StoredQueryDefinition elements");
-        }
-
         var id = definitionElement.Attributes()
             .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "id", StringComparison.OrdinalIgnoreCase))
             ?.Value
@@ -256,7 +250,7 @@ internal sealed partial class Wfs20Handler
                 "Query");
         }
 
-        if (ValidateSupportedStoredQueryExpression(context, definitionElement, queryExpressionText) is { } unsupportedError)
+        if (ValidateSupportedStoredQueryExpression(context, (document.Root, definitionElement, queryExpressionText)) is { } unsupportedError)
         {
             return unsupportedError;
         }
