@@ -671,7 +671,7 @@ internal sealed partial class ODataAggregationHandler
         int publicLayerId,
         IReadOnlySet<string>? hiddenFields = null)
     {
-        var dict = new Dictionary<string, object?>
+        var dict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
             ["ObjectId"] = feature.Id,
             ["LayerId"] = publicLayerId
