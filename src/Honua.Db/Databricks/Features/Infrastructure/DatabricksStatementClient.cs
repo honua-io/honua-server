@@ -26,7 +26,12 @@ internal sealed class DatabricksStatementClient
     private const string StatusPathPrefix = "/api/2.0/sql/statements/";
     internal const long MaxResponseContentBytes = 64L * 1024 * 1024;
 
-    private sealed record ExecutionTarget(Uri WorkspaceBaseUri, string WarehouseId, string Token);
+    private sealed record ExecutionTarget(
+        Uri WorkspaceBaseUri,
+        string WarehouseId,
+        string Token,
+        string? Catalog = null,
+        string? Schema = null);
 
     private readonly HttpClient _httpClient;
     private readonly DatabricksOptions _options;
@@ -75,8 +80,8 @@ internal sealed class DatabricksStatementClient
         {
             Statement = statement.Sql,
             WarehouseId = target.WarehouseId,
-            Catalog = _options.Catalog,
-            Schema = _options.Schema,
+            Catalog = target.Catalog,
+            Schema = target.Schema,
             WaitTimeout = $"{waitTimeoutSeconds.ToString(CultureInfo.InvariantCulture)}s",
             // When the whole command budget fits in that first wait, ask Databricks to
             // cancel the statement instead of leaving it running.
@@ -189,7 +194,7 @@ internal sealed class DatabricksStatementClient
             throw new InvalidOperationException("Databricks statement execution requires a configured workspace host.");
         }
 
-        return new ExecutionTarget(baseUri, _options.WarehouseId, _options.Token);
+        return new ExecutionTarget(baseUri, _options.WarehouseId, _options.Token, _options.Catalog, _options.Schema);
     }
 
     private async Task CancelStatementAsync(string statementId, ExecutionTarget target)
