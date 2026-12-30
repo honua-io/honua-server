@@ -40,6 +40,7 @@ public sealed class ProductionHealthChecksRegistrationTests
             "feature-change-outbox",
             "plugins",
             RasterGdalDriversHealthCheck.CheckName,
+            TemporaryStorageHealthCheck.CheckName,
             SavedSettingsHealthCheck.CheckName,
         });
     }
