@@ -4,6 +4,8 @@
 using System.Buffers;
 using System.Diagnostics.Metrics;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.RateLimiting.Abstractions;
@@ -391,6 +393,12 @@ internal sealed partial class RateLimitingMiddleware
         }
         // A process-local policy store falls back to the global default on failure.
         catch (Exception ex) when (_postgresCounterStore is null && ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            RateLimitingLog.PolicyStoreUnavailable(_logger, ex);
+            policies = null;
+        }
+        // Retrying cannot make a policy readable, and refusing every request would also refuse the one that deletes it.
+        catch (Exception ex) when (ex is CryptographicException or JsonException)
         {
             RateLimitingLog.PolicyStoreUnavailable(_logger, ex);
             policies = null;

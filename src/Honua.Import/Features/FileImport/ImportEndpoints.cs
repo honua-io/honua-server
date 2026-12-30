@@ -764,7 +764,7 @@ internal static partial class ImportEndpoints
                 LoadMode = request.LoadMode,
                 KeyColumns = SplitKeyColumns(request.KeyField),
                 ReportId = uploadId,
-                AppendOnceId = shouldQueueBackground ? null : request.AppendOnceId,
+                AppendOnceId = request.AppendOnceId,
             });
 
             if (shouldQueueBackground)
