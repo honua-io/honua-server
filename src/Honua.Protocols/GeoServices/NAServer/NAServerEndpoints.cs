@@ -745,6 +745,28 @@ internal static class NAServerEndpoints
         }
     }
 
+    internal static IResult? TryMapWebToolException(
+        HttpContext context,
+        Exception exception,
+        string operation)
+    {
+        if (exception is NAServerParameterTranslation.NAServerParameterException parameter)
+        {
+            return SetSpanErrorAndReturn(
+                StandardErrorHelpers.CreateBadRequest(context, parameter.Message),
+                $"Invalid NAServer {operation} parameters");
+        }
+
+        if (TryMapRoutingSolveGuard(context, exception, operation, out var guard))
+        {
+            return guard;
+        }
+
+        return IsRoutingInvalidSpatialReferenceException(exception)
+            ? CreateInvalidSpatialReferenceResult(context, operation)
+            : null;
+    }
+
     private static bool TryMapRoutingSolveGuard(
         HttpContext context,
         Exception exception,
@@ -818,6 +840,8 @@ internal static class NAServerEndpoints
         => message.Contains("invalid", StringComparison.OrdinalIgnoreCase)
            || message.Contains("unknown", StringComparison.OrdinalIgnoreCase)
            || message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+           || message.Contains("cannot find", StringComparison.OrdinalIgnoreCase)
+           || message.Contains("unsupported", StringComparison.OrdinalIgnoreCase)
            || message.Contains("does not exist", StringComparison.OrdinalIgnoreCase);
 
     private static IResult SetSpanErrorAndReturn(IResult result, string? message = null)

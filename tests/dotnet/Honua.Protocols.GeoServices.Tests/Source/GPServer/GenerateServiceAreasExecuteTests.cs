@@ -552,6 +552,32 @@ public sealed class GenerateServiceAreasExecuteTests(GenerateServiceAreasExecute
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
     }
+
+    [IntegrationTheory]
+    [InlineData("GPServer")]
+    [InlineData("NAServer")]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/execute")]
+    [Endpoint("POST /rest/services/{serviceId}/NAServer/GenerateServiceAreas/execute")]
+    public async Task Execute_ProviderCannotFindSridInSpatialRefSys_ReturnsSanitized400(string service)
+    {
+        fixture.Provider.ExceptionFactory = _ => new InvalidOperationException("XX000: Cannot find SRID (999999) in spatial_ref_sys");
+        try
+        {
+            var parameters = Inputs();
+            parameters["outSR"] = "999999";
+            using var document = await ExecuteAsync(service, true, parameters);
+            var raw = document.RootElement.GetRawText();
+            raw.Should().NotContain("spatial_ref_sys");
+            raw.Should().NotContain("XX000");
+            document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400);
+            document.RootElement.TryGetProperty("results", out _).Should().BeFalse();
+        }
+        finally
+        {
+            fixture.Provider.ExceptionFactory = null;
+        }
+    }
 }
 
 public sealed class GenerateServiceAreasExecuteTestsFixture : IAsyncLifetime
@@ -593,9 +619,14 @@ public sealed class GenerateServiceAreasExecuteTestsFixture : IAsyncLifetime
         public string Name => "test";
         public RoutingProviderCapabilities Capabilities { get; set; } = new() { SupportedTravelModes = ["driving", "walking"] };
         public bool ReturnNoPolygons { get; set; }
+        public Func<ServiceAreaSolveRequest, Exception?>? ExceptionFactory { get; set; }
         public async Task<ServiceAreaSolveResult> SolveServiceAreaAsync(ServiceAreaSolveRequest request, CancellationToken cancellationToken = default)
         {
             requests.Enqueue(request);
+            if (ExceptionFactory?.Invoke(request) is { } exception)
+            {
+                throw exception;
+            }
             if (ReturnNoPolygons)
             {
                 return new ServiceAreaSolveResult([]);

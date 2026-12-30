@@ -168,6 +168,36 @@ public sealed class FindRoutesExecuteTests(FindRoutesExecuteTestsFixture fixture
         fixture.Requests.Should().OnlyContain(request => request.TravelMode == null);
     }
 
+    [IntegrationTheory]
+    [InlineData("GPServer")]
+    [InlineData("NAServer")]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/execute")]
+    [Endpoint("POST /rest/services/{serviceId}/NAServer/FindRoutes/execute")]
+    public async Task Execute_ProviderCannotFindSridInSpatialRefSys_ReturnsSanitized400(string service)
+    {
+        fixture.ExceptionFactory = _ => new InvalidOperationException("XX000: Cannot find SRID (999999) in spatial_ref_sys");
+        try
+        {
+            var parameters = new Dictionary<string, string>
+            {
+                ["f"] = "json",
+                ["Stops"] = Stops,
+                ["outSR"] = "999999",
+            };
+            using var document = await ExecuteAsync(service, true, parameters);
+            var raw = document.RootElement.GetRawText();
+            raw.Should().NotContain("spatial_ref_sys");
+            raw.Should().NotContain("XX000");
+            document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400);
+            document.RootElement.TryGetProperty("results", out _).Should().BeFalse();
+        }
+        finally
+        {
+            fixture.ExceptionFactory = null;
+        }
+    }
+
     private async Task<JsonDocument> ExecuteAsync(string service, bool post, Dictionary<string, string> parameters)
     {
         var url = $"/rest/services/{WebAppFixture.TestServiceId}/{service}/FindRoutes/execute";
@@ -184,6 +214,8 @@ public sealed class FindRoutesExecuteTestsFixture : IAsyncLifetime
 {
     public ConcurrentQueue<RouteSolveRequest> Requests { get; } = new();
 
+    public Func<RouteSolveRequest, Exception?>? ExceptionFactory { get; set; }
+
     public WebAppFixture App { get; }
 
     public FindRoutesExecuteTestsFixture()
@@ -193,7 +225,7 @@ public sealed class FindRoutesExecuteTestsFixture : IAsyncLifetime
             request =>
             {
                 Requests.Enqueue(request);
-                return null;
+                return ExceptionFactory?.Invoke(request);
             });
         App = new WebAppFixture()
             .ConfigureWebHost(builder =>
