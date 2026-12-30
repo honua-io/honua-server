@@ -139,6 +139,29 @@ public sealed class ODataAtomicBatchHardeningTests
         payload.Should().Contain("\"status\":400").And.Contain("code").And.NotContain("Unknown Content-ID");
     }
 
+    [UnitTest]
+    public async Task AtomicBatch_DuplicateRequestIdsInGroup_ReturnsBadRequest()
+    {
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Success(2, 0, 0, [7, 8], [EditOperationResult.Success(7), EditOperationResult.Success(8)]));
+        const string batchJson = """
+        {"requests":[
+          {"id":"dup1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"first"}}},
+          {"id":"dup1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"second"}}}
+        ]}
+        """;
+
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        { Writer = writer, LayerIndex = 1, StorageLayerId = 1, ExistingId = 5, BatchJson = batchJson });
+
+        writer.Calls.Count.Should().Be(0, doc.RootElement.ToString());
+        var responses = doc.RootElement.GetProperty("responses");
+        responses.GetArrayLength().Should().Be(2);
+        responses[0].GetProperty("status").GetInt32().Should().Be(400);
+        responses[1].GetProperty("status").GetInt32().Should().Be(400);
+        doc.RootElement.ToString().Should().Contain("InvalidRequest");
+    }
+
     private sealed class AtomicBatchSetup
     {
         public required RecordingFeatureWriter Writer { get; init; }

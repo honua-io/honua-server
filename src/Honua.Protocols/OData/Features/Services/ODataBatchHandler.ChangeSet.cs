@@ -26,6 +26,11 @@ internal sealed partial class ODataBatchHandler
         string baseUrl,
         CancellationToken cancellationToken)
     {
+        if (TryCreateDuplicateRequestIdErrors(requests) is { } duplicateErrors)
+        {
+            return duplicateErrors;
+        }
+
         var responses = new List<ODataBatchResponseItem>();
         var rollback = false;
         var createRequests = new Dictionary<int, List<(string requestId, Feature feature, bool geometryChanged)>>();

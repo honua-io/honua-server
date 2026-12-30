@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -13,6 +14,29 @@ namespace Honua.Protocols.OData.Services;
 
 internal sealed partial class ODataBatchHandler
 {
+    private static ImmutableArray<ODataBatchResponseItem>? TryCreateDuplicateRequestIdErrors(
+        ImmutableArray<ODataBatchRequestItem> requests)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var duplicateIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var request in requests)
+        {
+            if (!seen.Add(request.Id))
+            {
+                duplicateIds.Add(request.Id);
+            }
+        }
+
+        if (duplicateIds.Count == 0)
+        {
+            return null;
+        }
+
+        return [.. requests.Select(request => duplicateIds.Contains(request.Id)
+            ? CreateErrorResponse(request.Id, StatusCodes.Status400BadRequest, "InvalidRequest", $"Duplicate request id '{request.Id}'.")
+            : CreateErrorResponse(request.Id, StatusCodes.Status424FailedDependency, "DependencyFailed", "Request failed due to atomicity group failure."))];
+    }
+
     private sealed class AtomicCreateOutcome
     {
         public required string RequestId { get; init; }
