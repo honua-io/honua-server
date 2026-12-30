@@ -101,6 +101,28 @@ public sealed class ShapefileTextEncodingPreviewTests
         public required int FieldWidth { get; init; }
     }
 
+    public static TheoryData<CutUtf8Case> CutMultibyteCases => new()
+    {
+        new CutUtf8Case("932", [0x93, 0x8C, 0x8B], "東") { FieldWidth = 3 },
+        new CutUtf8Case("936", [0xD6, 0xD0, 0xCE], "中") { FieldWidth = 3 },
+        new CutUtf8Case("949", [0xC7, 0xD1, 0xB1], "한") { FieldWidth = 3 },
+        new CutUtf8Case("950", [0xA5, 0x78, 0xA5], "台") { FieldWidth = 3 },
+    };
+
+    [UnitTheory]
+    [Operation(Operations.Import)]
+    [MemberData(nameof(CutMultibyteCases))]
+    public async Task PreviewFileAsync_DoubleByteCharacterCutAtFieldWidth_KeepsDeclaredEncodingWithoutWarning(CutUtf8Case testCase)
+    {
+        var fixture = new ShapefileFixture("places", testCase.NameBytes) { Cpg = testCase.Cpg, FieldWidth = testCase.FieldWidth };
+        await using var zip = await ShapefileFixture.ZipAsync(fixture);
+
+        var preview = await PreviewImportServiceFactory.Create().PreviewFileAsync(zip, "places.zip");
+
+        NameOf(preview).Should().Be(testCase.Expected);
+        preview.Warnings.Should().BeEmpty();
+    }
+
     [UnitTest]
     [Operation(Operations.Import)]
     public async Task PreviewFileAsync_UndeclaredInvalidUtf8_FallsBackToWindows1252AndWarns()
