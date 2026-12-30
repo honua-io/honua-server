@@ -57,7 +57,7 @@ public sealed class WfsExecutionProofTests
             {
                 selected = selected.Where(r => r.Active);
             }
-            if (q["bbox"].ToString() == "0,0,10,10")
+            if (q["bbox"].ToString() == "0,0,10,10,urn:ogc:def:crs:OGC:1.3:CRS84")
             {
                 selected = selected.Where(r => r.X >= 0 && r.X <= 10 && r.Y >= 0 && r.Y <= 10);
             }

@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Text;
+using System.Web;
 using FluentAssertions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Migration.Services;
@@ -33,6 +34,50 @@ public sealed class DagSourceReaderPagingAndCrsTests
 
         features.Should().BeEmpty();
         capturedUrls[0].Should().Contain("srsName=urn%3Aogc%3Adef%3Acrs%3AOGC%3A1.3%3ACRS84");
+    }
+
+    [UnitTest]
+    public async Task Wfs_BboxWithoutCrs_AppendsCrs84FifthElement()
+    {
+        var page = """{"type":"FeatureCollection","features":[]}""";
+        var capturedUrls = new List<string>();
+        var reader = new WfsDagSource(
+            new HttpClient(new StaticJsonHandler(page, capturedUrls)),
+            NullLogger<WfsDagSource>.Instance);
+
+        var features = await CollectAsync(reader.ReadAsync(new DagSourceRequest
+        {
+            ServiceUrl = "https://example.com/wfs",
+            CollectionId = "topp:states",
+            Bbox = "-122.5,37.7,-122.3,37.8",
+            PageSize = 10,
+        }));
+
+        features.Should().BeEmpty();
+        var query = HttpUtility.ParseQueryString(new Uri(capturedUrls[0]).Query);
+        query["bbox"].Should().Be("-122.5,37.7,-122.3,37.8,urn:ogc:def:crs:OGC:1.3:CRS84");
+    }
+
+    [UnitTest]
+    public async Task Wfs_BboxWithExplicitCrs_PreservesCallerCrsToken()
+    {
+        var page = """{"type":"FeatureCollection","features":[]}""";
+        var capturedUrls = new List<string>();
+        var reader = new WfsDagSource(
+            new HttpClient(new StaticJsonHandler(page, capturedUrls)),
+            NullLogger<WfsDagSource>.Instance);
+
+        var features = await CollectAsync(reader.ReadAsync(new DagSourceRequest
+        {
+            ServiceUrl = "https://example.com/wfs",
+            CollectionId = "topp:states",
+            Bbox = "500000,4500000,510000,4510000,EPSG:32610",
+            PageSize = 10,
+        }));
+
+        features.Should().BeEmpty();
+        var query = HttpUtility.ParseQueryString(new Uri(capturedUrls[0]).Query);
+        query["bbox"].Should().Be("500000,4500000,510000,4510000,EPSG:32610");
     }
 
     [UnitTest]
