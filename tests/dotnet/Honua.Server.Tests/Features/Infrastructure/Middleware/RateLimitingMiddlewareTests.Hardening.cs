@@ -156,12 +156,27 @@ public sealed partial class RateLimitingMiddlewareTests
 
     [UnitTheory]
     [InlineData("GET", "/ogc/services/demo/wms?service=WMS&request=GetMap")]
+    [InlineData("GET", "/ogc/services/demo/wms/?service=WMS&request=GetMap")]
     [InlineData("GET", "/ogc/services/demo/wcs?service=WCS&request=GetCoverage")]
+    [InlineData("GET", "/ogc/services/demo/wcs/?service=WCS&request=GetCoverage")]
+    [InlineData("GET", "/ogc/wms?service=WMS&request=GetMap")]
+    [InlineData("GET", "/ogc/wcs/demo?service=WCS&request=GetCoverage")]
+    [InlineData("GET", "/rest/services/demo/MapServer/WMS?service=WMS&request=GetMap")]
+    [InlineData("GET", "/rest/services/demo/ImageServer/WCS?service=WCS&request=GetCoverage")]
     [InlineData("GET", "/rest/services/demo/ImageServer/exportImage")]
+    [InlineData("POST", "/wfs?request=GetCapabilities")]
     [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryTopFeatures")]
     [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryDateBins")]
     [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryBins")]
     [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryH3")]
+    [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryClusters")]
+    [InlineData("POST", "/rest/services/demo/FeatureServer/0/spatialJoin")]
+    [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryBufferAggregate")]
+    [InlineData("POST", "/rest/services/demo/FeatureServer/0/queryDensity")]
+    [InlineData("POST", "/ogc/features/collections/demo/clusters")]
+    [InlineData("POST", "/ogc/features/collections/demo/spatial-join")]
+    [InlineData("POST", "/ogc/features/collections/demo/buffer-aggregate")]
+    [InlineData("POST", "/ogc/features/collections/demo/density")]
     public async Task InvokeAsync_OgcWmsWcsAndExtendedComputeRoutes_EnforceQueryCategoryLimit(
         string method, string pathAndQuery)
     {
@@ -185,7 +200,14 @@ public sealed partial class RateLimitingMiddlewareTests
 
     [UnitTheory]
     [InlineData("/ogc/services/demo/wms?service=WMS&request=GetCapabilities")]
+    [InlineData("/ogc/services/demo/wms/?service=WMS&request=GetCapabilities")]
     [InlineData("/ogc/services/demo/wcs?service=WCS&request=GetCapabilities")]
+    [InlineData("/ogc/services/demo/wcs/?service=WCS&request=GetCapabilities")]
+    [InlineData("/ogc/wms?service=WMS&request=GetCapabilities")]
+    [InlineData("/ogc/wcs/demo?service=WCS&request=GetCapabilities")]
+    [InlineData("/rest/services/demo/MapServer/WMS?service=WMS&request=GetCapabilities")]
+    [InlineData("/rest/services/demo/ImageServer/WCS?service=WCS&request=GetCapabilities")]
+    [InlineData("/rest/services/find-parks/MapServer")]
     public async Task InvokeAsync_OgcGetCapabilities_EnforcesMetadataCategoryLimit(string pathAndQuery)
     {
         var middleware = CreateIsolatedMiddleware(new RateLimitingOptions
@@ -204,6 +226,24 @@ public sealed partial class RateLimitingMiddlewareTests
         second.Response.Body.Position = 0;
         using var document = await JsonDocument.ParseAsync(second.Response.Body);
         document.RootElement.GetProperty("detail").GetString().Should().Contain("MetadataRequestsPerMinute");
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_TileWithOperationLikeServiceName_DoesNotConsumeQueryBudget()
+    {
+        var middleware = CreateIsolatedMiddleware(new RateLimitingOptions
+        {
+            Enabled = true,
+            GlobalRequestsPerMinute = 1000,
+            MetadataRequestsPerMinute = 1,
+            QueryRequestsPerMinute = 1,
+        });
+
+        var first = await InvokeCategoryContextAsync(middleware, "GET", "/rest/services/ExportZones/MapServer/tile/3/2/1");
+        var second = await InvokeCategoryContextAsync(middleware, "GET", "/rest/services/ExportZones/MapServer/tile/3/2/1");
+
+        first.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        second.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
     }
 
     private static RateLimitingMiddleware CreateIsolatedMiddleware(RateLimitingOptions options, Action? onNext = null)
