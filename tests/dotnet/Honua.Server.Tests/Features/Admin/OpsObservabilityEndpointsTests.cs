@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Alerts;
@@ -9,12 +10,17 @@ using Honua.Infrastructure.Monitoring;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -429,6 +435,81 @@ public sealed class OpsObservabilityEndpointsTests : IAsyncLifetime
         foreach (var marker in new[] { "proposalId", "\"proposal\"", "\"finding\"", "\"severity\"" })
         {
             body.Should().NotContain(marker, $"an unauthenticated caller must not see '{marker}'");
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/observability/autonomy/settings")]
+    public async Task SetAutonomySettings_StoreNpgsqlFailureWithoutWriter_Returns503AndLogsException()
+    {
+        using var logs = new LogEventCapture();
+        var store = Substitute.For<IOpsAutonomyPolicyStore>();
+        store.SetSettingsAsync(Arg.Any<OpsAutonomySettings>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<OpsAutonomySettings>(new NpgsqlException("autonomy store offline")));
+
+        var fixture = new WebAppFixture()
+            .UseSeed("tests/seed/server.yaml")
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<OpsAutonomySettingsWriter>();
+                services.RemoveAll<IOpsAutonomyPolicyStore>();
+                services.AddSingleton(store);
+                services.AddSingleton<ILoggerProvider>(logs);
+            });
+        try
+        {
+            await fixture.InitializeAsync();
+            using var client = fixture.CreateAdminClient();
+            using var response = await client.PutAsJsonAsync(
+                "/api/v1/admin/observability/autonomy/settings", new { killSwitchEnabled = true });
+
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            (await response.Content.ReadAsStringAsync()).Should().NotContain("autonomy store offline");
+            await logs.AssertCauseLoggedOnceAsync(response, "autonomy store offline");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/observability/autonomy/settings")]
+    public async Task SetAutonomySettings_WriterWatchdogFailure_Returns503AndLogsException()
+    {
+        using var logs = new LogEventCapture();
+        var store = new InMemoryOpsAutonomyPolicyStore();
+        var watchdog = Substitute.For<IOpsWatchdogKillSwitch>();
+        watchdog.SuspendAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new IOException("watchdog stop failed")));
+
+        var fixture = new WebAppFixture()
+            .UseSeed("tests/seed/server.yaml")
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<IOpsAutonomyPolicyStore>();
+                services.RemoveAll<IOpsWatchdogKillSwitch>();
+                services.RemoveAll<OpsAutonomySettingsWriter>();
+                services.AddSingleton(store);
+                services.AddSingleton<IOpsAutonomyPolicyStore>(sp => sp.GetRequiredService<InMemoryOpsAutonomyPolicyStore>());
+                services.AddSingleton(watchdog);
+                services.AddSingleton<OpsAutonomySettingsWriter>();
+                services.AddSingleton<ILoggerProvider>(logs);
+            });
+        try
+        {
+            await fixture.InitializeAsync();
+            using var client = fixture.CreateAdminClient();
+            using var response = await client.PutAsJsonAsync(
+                "/api/v1/admin/observability/autonomy/settings", new { killSwitchEnabled = true });
+
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            (await response.Content.ReadAsStringAsync()).Should().NotContain("watchdog stop failed");
+            await logs.AssertCauseLoggedOnceAsync(response, "watchdog stop failed");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
         }
     }
 
