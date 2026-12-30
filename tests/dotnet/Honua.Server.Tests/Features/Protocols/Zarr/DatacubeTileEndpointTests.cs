@@ -85,20 +85,7 @@ public sealed partial class DatacubeTileEndpointTests : IAsyncLifetime
     }
 
     private static TestMetadataV2GraphProvider BuildProtectedLayerGraphProvider()
-        => new TestMetadataV2GraphBuilder()
-            // An unrelated public resource has a storage id matching the protected
-            // publication index. Its policy must never authorize the tile request.
-            .AddResource(
-                "res-public-collision",
-                "Unrelated Public Raster",
-                MetadataV2ObjectType.RasterDataset,
-                accessPolicy: new AccessPolicy { AllowAnonymous = true })
-            .AddStorageBinding(
-                "binding-public-collision",
-                "res-public-collision",
-                "public.zarr",
-                storageLayerId: WebAppFixture.TestLayerId,
-                storageType: MetadataV2StorageType.Zarr)
+        => AddPublicCollisionLayer(new TestMetadataV2GraphBuilder())
             .AddResource(
                 "res-zarr-layer-0",
                 "Protected Zarr Layer",
@@ -107,10 +94,7 @@ public sealed partial class DatacubeTileEndpointTests : IAsyncLifetime
                 "binding-zarr-layer-0",
                 "res-zarr-layer-0",
                 "protected.zarr",
-                // Deliberately differ from the service-local publication index. The
-                // route must authorize the resolved publication/resource, not treat
-                // its index as a storage-layer id.
-                storageLayerId: WebAppFixture.TestLayerId + 1000,
+                storageLayerId: WebAppFixture.TestLayerId,
                 storageType: MetadataV2StorageType.Zarr)
             .AddService(
                 "svc-zarr",
@@ -121,10 +105,39 @@ public sealed partial class DatacubeTileEndpointTests : IAsyncLifetime
                 "pub-zarr-layer-0",
                 "svc-zarr",
                 "res-zarr-layer-0",
-                layerIndex: WebAppFixture.TestLayerId,
+                layerIndex: WebAppFixture.TestLayerId + 50,
                 storageBindingId: "binding-zarr-layer-0",
                 publicationType: MetadataV2LayerType.OgcCollection)
             .BuildProvider();
+
+    private static TestMetadataV2GraphBuilder AddPublicCollisionLayer(TestMetadataV2GraphBuilder builder)
+        // An unrelated public publication shares the service-local layer index,
+        // while the protected Zarr layer owns the requested storage layer id.
+        // Layer-index aliasing must never authorize the storage-layer request.
+        => builder
+            .AddResource(
+                "res-public-collision",
+                "Unrelated Public Raster",
+                MetadataV2ObjectType.RasterDataset,
+                accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddStorageBinding(
+                "binding-public-collision",
+                "res-public-collision",
+                "public.zarr",
+                storageLayerId: WebAppFixture.TestLayerId + 1000,
+                storageType: MetadataV2StorageType.Zarr)
+            .AddService(
+                "svc-public-collision",
+                "public-zarr",
+                protocols: ["OGC-API-Coverages"],
+                accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddPublication(
+                "pub-public-collision",
+                "svc-public-collision",
+                "res-public-collision",
+                layerIndex: WebAppFixture.TestLayerId,
+                storageBindingId: "binding-public-collision",
+                publicationType: MetadataV2LayerType.OgcCollection);
 
     public Task InitializeAsync() => Task.CompletedTask;
 

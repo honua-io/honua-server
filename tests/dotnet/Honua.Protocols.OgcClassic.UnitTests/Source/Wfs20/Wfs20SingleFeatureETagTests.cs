@@ -257,6 +257,38 @@ public sealed class Wfs20SingleFeatureETagTests
         context.Response.Headers.ETag.Should().BeEmpty();
     }
 
+    [UnitTheory]
+    [InlineData("1.0.0")]
+    [InlineData("1.1.0")]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task HandleLegacyGetFeatureAsync_EvaluatesComputedField(string version)
+    {
+        var row = Feature.Create(7, new Point(1, 2).AsBinary(), ImmutableDictionary<string, object?>.Empty.Add("objectid", 7L));
+        var (handler, _, graphProvider) = CreateHandlerAndReader(row, row);
+        var context = CreateTestContext(graphProvider);
+        var result = await handler.HandleLegacyGetFeatureAsync(
+            context,
+            version,
+            typeNames: "cities:cities",
+            outputFormat: null,
+            maxFeatures: null,
+            sortBy: null,
+            bbox: null,
+            filter: null,
+            featureId: null,
+            propertyName: null,
+            srsName: null,
+            resultType: null,
+            cancellationToken: CancellationToken.None);
+
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, body);
+        body.Should().Contain($"<cities:{ComputedField}>14</cities:{ComputedField}>");
+    }
+
     private sealed record RequestedShape(string OutputFormat)
     {
         public string? PropertyName { get; init; }

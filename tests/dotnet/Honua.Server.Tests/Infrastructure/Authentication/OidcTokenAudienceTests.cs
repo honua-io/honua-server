@@ -156,6 +156,20 @@ public sealed class OidcTokenAudienceTests
     }
 
     [UnitTest]
+    public void Build_OneProviderBesideAnUnreadableOne_RefusesTheAgentAudience()
+    {
+        var options = CreateOptions(false);
+        options.AgentAudiences = ["agent-aud"];
+
+        var alone = OidcTokenValidationParametersFactory.Build(options, NoRuntimeProviders).Parameters;
+        var degraded = OidcTokenValidationParametersFactory.Build(options, new UnreadableSavedProvider()).Parameters;
+
+        var token = new JwtSecurityToken(issuer: "https://issuer.example", audience: "agent-aud");
+        Assert.True(alone.AudienceValidator!(token.Audiences, token, alone));
+        Assert.False(degraded.AudienceValidator!(token.Audiences, token, degraded));
+    }
+
+    [UnitTest]
     public void Build_TwoClientsOfOneAuthority_AcceptsConfiguredAgentAudience()
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -218,6 +232,11 @@ public sealed class OidcTokenAudienceTests
         var options = new OidcAuthenticationOptions();
         configuration.Bind(options);
         return options;
+    }
+
+    private sealed class UnreadableSavedProvider : IOidcRuntimeProviderSource
+    {
+        public IReadOnlyList<OidcRuntimeProvider> Current { get; } = [OidcRuntimeProvider.Unreadable("lost-provider")];
     }
 
     private sealed class EmptyRuntimeProviderSource : IOidcRuntimeProviderSource
