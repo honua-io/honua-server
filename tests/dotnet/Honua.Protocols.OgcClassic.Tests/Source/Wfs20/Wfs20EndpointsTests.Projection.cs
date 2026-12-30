@@ -160,17 +160,7 @@ public sealed partial class Wfs20EndpointsTests
         try
         {
             ConfigureCsvAliasAndComputedField(application);
-            using var response = await application.Client.GetAsync(
-                "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&COUNT=2" +
-                "&PROPERTYNAME=name,kind,category_upper&SORTBY=objectid%20A&OUTPUTFORMAT=csv");
-            var content = await response.Content.ReadAsStringAsync();
-            response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-
-            var lines = content.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
-            lines.Should().HaveCount(3);
-            lines[0].Should().Be("typeName,id,name,kind,category_upper,geometry");
-            lines[1].Should().Contain(",Test Feature,test,TEST,");
-            lines[2].Should().Contain(",Another Feature,sample,SAMPLE,");
+            await AssertCsvUsesExposedFieldsAsync(application.Client);
         }
         finally
         {
@@ -178,7 +168,22 @@ public sealed partial class Wfs20EndpointsTests
         }
     }
 
-    private static void ConfigureCsvAliasAndComputedField(WebAppFixture application)
+    internal static async Task AssertCsvUsesExposedFieldsAsync(HttpClient client)
+    {
+        using var response = await client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&COUNT=2" +
+            "&PROPERTYNAME=name,kind,category_upper&SORTBY=objectid%20A&OUTPUTFORMAT=csv");
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+
+        var lines = content.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
+        lines.Should().HaveCount(3);
+        lines[0].Should().Be("typeName,id,name,kind,category_upper,geometry");
+        lines[1].Should().Contain(",Test Feature,test,TEST,");
+        lines[2].Should().Contain(",Another Feature,sample,SAMPLE,");
+    }
+
+    internal static void ConfigureCsvAliasAndComputedField(WebAppFixture application)
     {
         var snapshot = application.GetCurrentV2GraphSnapshot();
         var publication = snapshot.Graph.Publications.First(static p => p.LayerIndex == WebAppFixture.TestLayerId);

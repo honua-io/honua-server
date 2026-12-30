@@ -76,11 +76,12 @@ internal sealed partial class Wfs20Handler
         }
 
         var result = await pagedFeatureReader.QueryPageAsync(input.Descriptor.StorageLayerId, input.Query, cancellationToken);
-        var exposed = OgcExposedFieldMapping.For(input.Descriptor.Resource, input.Descriptor.Publication.FieldAliases);
-        var attributeFields = GetProjectedAttributeFields(input.Descriptor.Resource, input.RequestedOutFields ?? input.Query.OutFields).ToArray();
         var includeGeometry = HasGeometry(input.Descriptor.Resource);
-        var shape = new WfsCsvShape(input.Descriptor, attributeFields, exposed) { IncludeGeometry = includeGeometry };
-        var csv = WriteCsvHeader(new WfsCsvColumns([.. attributeFields.Select(exposed.ExposedNameOf)]) { IncludeGeometry = includeGeometry });
+        var shape = CreateTabularShape(input.Descriptor, input.RequestedOutFields ?? input.Query.OutFields) with
+        {
+            IncludeGeometry = includeGeometry
+        };
+        var csv = WriteCsvHeader(new WfsCsvColumns([.. shape.ExposedNames]) { IncludeGeometry = includeGeometry });
         AppendCsvRows(csv, shape, result.Items);
 
         return new PagedGetFeatureResult(

@@ -714,9 +714,7 @@ internal sealed partial class Wfs20Handler
 
         foreach (var (field, localName) in projection.Attributes)
         {
-            var value = OgcExposedFieldMapping.IsComputed(field)
-                ? projection.ExposedFields.EvaluateComputed(field, feature.Attributes)
-                : feature.Attributes.TryGetValue(field.Name, out var rawValue) ? rawValue : null;
+            var value = projection.ExposedFields.ReadValue(field, feature.Attributes);
             var hasValue = !IsNullValue(value);
             if (!hasValue && field.Nullable && declared.OmitNullProperties)
             {

@@ -987,12 +987,10 @@ internal sealed partial class Wfs20Handler
         CancellationToken cancellationToken)
     {
         var planShapes = planSet.Plans
-            .Select(plan => (
-                Exposed: OgcExposedFieldMapping.For(plan.Descriptor.Resource, plan.Descriptor.Publication.FieldAliases),
-                Fields: GetProjectedAttributeFields(plan.Descriptor.Resource, plan.RequestedOutFields ?? plan.Query.OutFields).ToArray()))
+            .Select(static plan => CreateTabularShape(plan.Descriptor, plan.RequestedOutFields ?? plan.Query.OutFields))
             .ToArray();
         var headers = planShapes
-            .SelectMany(static entry => entry.Fields.Select(entry.Exposed.ExposedNameOf))
+            .SelectMany(static shape => shape.ExposedNames)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var includeGeometry = planSet.Plans.Any(plan => HasGeometry(plan.Descriptor.Resource));
@@ -1002,7 +1000,7 @@ internal sealed partial class Wfs20Handler
         for (var i = 0; i < planSet.Plans.Length; i++)
         {
             var plan = planSet.Plans[i];
-            var shape = BuildAlignedCsvShape(plan.Descriptor, planShapes[i], headers) with { IncludeGeometry = includeGeometry };
+            var shape = AlignToHeaders(planShapes[i], headers) with { IncludeGeometry = includeGeometry };
             var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
             if (count == 0 && rows.Length == 1)
             {
@@ -1019,44 +1017,48 @@ internal sealed partial class Wfs20Handler
         };
     }
 
-    private static WfsCsvShape BuildAlignedCsvShape(
-        WfsFeatureTypeDescriptor descriptor,
-        (OgcExposedFieldMapping Exposed, MetadataV2Field[] Fields) entry,
-        string[] headers)
+    private static WfsTabularShape AlignToHeaders(WfsTabularShape shape, string[] headers)
     {
         // Align each projection to the combined header once. Null leaves a blank cell for absent fields.
-        var byExposedName = new Dictionary<string, MetadataV2Field>(entry.Fields.Length, StringComparer.OrdinalIgnoreCase);
-        foreach (var field in entry.Fields)
-        {
-            byExposedName[entry.Exposed.ExposedNameOf(field)] = field;
-        }
-
-        var alignedFields = headers.Select(header => byExposedName.GetValueOrDefault(header)).ToArray();
-        return new WfsCsvShape(descriptor, alignedFields, entry.Exposed);
+        var byExposedName = shape.AttributeFields.OfType<MetadataV2Field>()
+            .ToDictionary(field => shape.ExposedFields.ExposedNameOf(field), StringComparer.OrdinalIgnoreCase);
+        return shape with { AttributeFields = [.. headers.Select(header => byExposedName.GetValueOrDefault(header))] };
     }
 
-    private sealed record WfsCsvShape(
+    // The first field wins when an alias equals another field's name, as it does when a name is resolved.
+    private static WfsTabularShape CreateTabularShape(
+        WfsFeatureTypeDescriptor descriptor,
+        ImmutableArray<string>? outFields)
+    {
+        var exposed = OgcExposedFieldMapping.For(descriptor.Resource, descriptor.Publication.FieldAliases);
+        var fields = GetProjectedAttributeFields(descriptor.Resource, outFields)
+            .DistinctBy(field => exposed.ExposedNameOf(field), StringComparer.OrdinalIgnoreCase);
+        return new WfsTabularShape(descriptor, [.. fields], exposed);
+    }
+
+    private sealed record WfsTabularShape(
         WfsFeatureTypeDescriptor Descriptor,
         MetadataV2Field?[] AttributeFields,
         OgcExposedFieldMapping ExposedFields)
     {
         public bool IncludeGeometry { get; init; }
 
+        public IEnumerable<string> ExposedNames
+            => AttributeFields.OfType<MetadataV2Field>().Select(ExposedFields.ExposedNameOf);
+
         // A store returns its declared integer primary key as the feature id, so that column is filled from there.
-        public string? ObjectIdFieldName { get; } = Descriptor.Resource.FindDeclaredIntegerPrimaryIdField()?.Name;
+        private string? ObjectIdFieldName { get; } = Descriptor.Resource.FindDeclaredIntegerPrimaryIdField()?.Name;
+
+        public object? ReadValue(Feature feature, MetadataV2Field field)
+        {
+            var value = ExposedFields.ReadValue(field, feature.Attributes);
+            return IsNullValue(value) && field.Name.Equals(ObjectIdFieldName, StringComparison.OrdinalIgnoreCase)
+                ? feature.Id
+                : value;
+        }
     }
 
-    private static object? ReadCsvCellValue(WfsCsvShape shape, Feature feature, MetadataV2Field field)
-    {
-        var value = OgcExposedFieldMapping.IsComputed(field)
-            ? shape.ExposedFields.EvaluateComputed(field, feature.Attributes)
-            : feature.Attributes.GetValueOrDefault(field.Name);
-        return IsNullValue(value) && field.Name.Equals(shape.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase)
-            ? feature.Id
-            : value;
-    }
-
-    private void AppendCsvRows(StringBuilder csv, WfsCsvShape shape, ImmutableArray<Feature> features)
+    private void AppendCsvRows(StringBuilder csv, WfsTabularShape shape, ImmutableArray<Feature> features)
     {
         var typeName = EscapeCsv(shape.Descriptor.QualifiedName);
         foreach (var feature in features)
@@ -1070,7 +1072,7 @@ internal sealed partial class Wfs20Handler
                     continue;
                 }
 
-                var value = ReadCsvCellValue(shape, feature, field);
+                var value = shape.ReadValue(feature, field);
                 csv.Append(EscapeCsv(ConvertFieldValueToInvariantString(value, field)));
             }
 
@@ -1276,9 +1278,7 @@ internal sealed partial class Wfs20Handler
 
         foreach (var (field, localName) in projection.Attributes)
         {
-            var value = OgcExposedFieldMapping.IsComputed(field)
-                ? projection.ExposedFields.EvaluateComputed(field, feature.Attributes)
-                : feature.Attributes.TryGetValue(field.Name, out var rawValue) ? rawValue : null;
+            var value = projection.ExposedFields.ReadValue(field, feature.Attributes);
             if (IsNullValue(value))
             {
                 if (field.Nullable)
