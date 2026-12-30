@@ -13,7 +13,7 @@ public sealed class FormatReaderSecurityLimitsTests
 {
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task CsvFormatReader_SingleLongLineWithoutNewlinesExceedingCap_ThrowsInvalidOperationException()
+    public async Task CsvFormatReader_SingleLongLineWithoutNewlinesExceedingCap_ThrowsInvalidDataException()
     {
         var payload = new byte[CsvFormatReader.MaxRecordSizeBytes + 64];
         Array.Fill(payload, (byte)'x');
@@ -27,8 +27,35 @@ public sealed class FormatReaderSecurityLimitsTests
             }
         };
 
-        await act.Should().ThrowAsync<InvalidOperationException>()
+        await act.Should().ThrowAsync<InvalidDataException>()
             .WithMessage("*CSV record exceeds maximum size limit*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task CsvRecordSampler_SamplePrefetchExceedingAggregateCap_ThrowsInvalidDataException()
+    {
+        var builder = new StringBuilder();
+        builder.Append("id,note\n");
+        builder.Append("1,\"").Append('a', 25).Append('\n');
+        for (var i = 0; i < 8; i++)
+        {
+            builder.Append('a', 28).Append('\n');
+        }
+
+        builder.Append("\"\n");
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(builder.ToString()));
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var lineReader = new BoundedTextLineReader(reader, maxRecordBytes: 32);
+
+        var act = async () =>
+        {
+            var sampleReader = await CsvRecordSampler.ReadSampleLinesAsync(lineReader, CancellationToken.None);
+            _ = await CsvRecordSampler.DetectDelimiterAsync(sampleReader, CancellationToken.None);
+        };
+
+        await act.Should().ThrowAsync<InvalidDataException>()
+            .WithMessage("*CSV sample prefetch exceeds maximum aggregate size limit*");
     }
 
     [Trait("Tier", "Fast")]

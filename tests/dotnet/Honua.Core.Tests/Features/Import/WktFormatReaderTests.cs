@@ -214,6 +214,53 @@ public sealed class WktFormatReaderTests
         features.Should().ContainSingle().Which.Geometry.Coordinate.X.Should().Be(5);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_UnclosedPolygonFollowedByValidPoints_ReportsOnlyBrokenRecordAndImportsLaterFeatures()
+    {
+        var diagnostics = new WktGeometryDiagnostics();
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""
+            POLYGON((0 0, 1 0, 1 1, 0 0)
+            POINT(1 2)
+            SRID=4326;POINT(3 4)
+            """));
+
+        var features = new List<IFeature>();
+        await foreach (var feature in WktFormatReader.ReadStreamingAsync(stream, diagnostics, CancellationToken.None))
+        {
+            features.Add(feature);
+        }
+
+        features.Should().HaveCount(2);
+        features[0].Geometry.Should().BeOfType<Point>().Which.X.Should().Be(1);
+        features[1].Geometry.Should().BeOfType<Point>().Which.X.Should().Be(3);
+        features[1].Geometry!.SRID.Should().Be(4326);
+        diagnostics.UnparseableRecords.Should().Be(1);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_MultiLineGeometryCollection_PreservesAllMemberGeometries()
+    {
+        var diagnostics = new WktGeometryDiagnostics();
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""
+            GEOMETRYCOLLECTION(
+              POINT(1 2),
+              LINESTRING(0 0, 1 1)
+            )
+            """));
+
+        var features = new List<IFeature>();
+        await foreach (var feature in WktFormatReader.ReadStreamingAsync(stream, diagnostics, CancellationToken.None))
+        {
+            features.Add(feature);
+        }
+
+        var collection = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<GeometryCollection>().Subject;
+        collection.NumGeometries.Should().Be(2);
+        diagnostics.UnparseableRecords.Should().Be(0);
+    }
+
     private static async Task<List<IFeature>> ReadAllAsync(string content)
     {
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));
