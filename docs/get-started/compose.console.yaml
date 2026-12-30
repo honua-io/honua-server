@@ -42,7 +42,7 @@ services:
   console: &console-edge
     image: ${HONUA_CONSOLE_WEB_IMAGE:?The package image lock must include an immutable Console web image}
     profiles: [console]
-    # Secret files are group-owned by gid 1001 (keyring-init); the web server runs as uid 101.
+    # Secret files are group-owned by gid 1001 (secrets-init); the web server runs as uid 101.
     group_add: ["1001"]
     ports:
       - "127.0.0.1:${HONUA_CONSOLE_PORT:-18083}:8443"
@@ -58,6 +58,8 @@ services:
       console-edge:
         ipv4_address: ${HONUA_CONSOLE_EDGE_ADDRESS:-172.31.250.242}
     depends_on:
+      secrets-init:
+        condition: service_completed_successfully
       honua:
         condition: service_healthy
     healthcheck:
@@ -81,6 +83,8 @@ services:
       manager-edge:
         ipv4_address: ${HONUA_MANAGER_EDGE_ADDRESS:-172.31.250.250}
     depends_on:
+      secrets-init:
+        condition: service_completed_successfully
       compose-manager:
         condition: service_healthy
 
