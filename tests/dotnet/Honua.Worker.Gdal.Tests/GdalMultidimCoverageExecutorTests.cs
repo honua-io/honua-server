@@ -765,4 +765,216 @@ public sealed class GdalMultidimCoverageExecutorTests
         DecodeDataUriJson(context.Artifacts.Should().ContainSingle().Subject)
             .Should().Contain("\"rootPath\":\"maui/sst.zarr\"");
     }
+
+    [UnitTest]
+    public async Task Execute_SameStemDifferentExtensions_DerivesDistinctZarrRootPaths()
+    {
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
+        {
+            if (tool == "python3" && args.Any(a => a.EndsWith("gdal_zarr_ownership.py", StringComparison.Ordinal)))
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = """{"status":"absent"}""" };
+            }
+
+            return new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson };
+        });
+        var executor = NewExecutor(runner, out _);
+
+        var ncJob = JobWithRegistrationId("101", ("provider", "AwsS3"), ("bucket", "noaa-gfs"), ("objectKey", "data/wind.nc"));
+        var gribJob = JobWithRegistrationId("102", ("provider", "AwsS3"), ("bucket", "noaa-gfs"), ("objectKey", "data/wind.grib2"));
+        var ncContext = new RecordingJobExecutionContext(ncJob.OperationId);
+        var gribContext = new RecordingJobExecutionContext(gribJob.OperationId);
+
+        (await executor.ExecuteAsync(ncJob, ncContext, default)).Status.Should().Be(ExecutionJobStatus.Succeeded);
+        (await executor.ExecuteAsync(gribJob, gribContext, default)).Status.Should().Be(ExecutionJobStatus.Succeeded);
+
+        var ncRoot = ReadZarrRootPath(ncContext.Artifacts.Single());
+        var gribRoot = ReadZarrRootPath(gribContext.Artifacts.Single());
+        ncRoot.Should().Be("data/wind.nc.honua-reg-101.zarr");
+        gribRoot.Should().Be("data/wind.grib2.honua-reg-102.zarr");
+        ncRoot.Should().NotBe(gribRoot);
+    }
+
+    [UnitTest]
+    public async Task Execute_UnrelatedSameStemLocalZarrStore_LeavesItUntouchedAndWritesOwnershipMarker()
+    {
+        var localRoot = GdalCli.NewScratch("honua-multidim-unrelated-zarr");
+        try
+        {
+            var dataDir = Path.Join(localRoot, "data");
+            var unrelatedZarr = Path.Join(dataDir, "sst.zarr");
+            Directory.CreateDirectory(unrelatedZarr);
+            var sentinelPath = Path.Join(unrelatedZarr, "sentinel.txt");
+            await File.WriteAllTextAsync(sentinelPath, "unrelated-store");
+            await File.WriteAllTextAsync(Path.Join(dataDir, "sst.nc"), "fake-nc");
+
+            var runner = CreateLocalConvertRunner();
+            var executor = NewLocalExecutor(runner, localRoot);
+            var job = JobWithRegistrationId("7", ("provider", "Local"), ("bucket", localRoot), ("objectKey", "data/sst.nc"));
+            var context = new RecordingJobExecutionContext(job.OperationId);
+
+            var result = await executor.ExecuteAsync(job, context, default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            File.ReadAllText(sentinelPath).Should().Be("unrelated-store");
+            var derivedRoot = ReadZarrRootPath(context.Artifacts.Single());
+            derivedRoot.Should().Be("data/sst.nc.honua-reg-7.zarr");
+            var markerPath = Path.Join(localRoot, derivedRoot, ".honua-derived-zarr.json");
+            File.Exists(markerPath).Should().BeTrue();
+            using var marker = JsonDocument.Parse(await File.ReadAllTextAsync(markerPath));
+            marker.RootElement.GetProperty("registrationId").GetString().Should().Be("7");
+            marker.RootElement.GetProperty("sourceObjectKey").GetString().Should().Be("data/sst.nc");
+        }
+        finally
+        {
+            GdalCli.CleanupScratch(localRoot);
+        }
+    }
+
+    [UnitTest]
+    public async Task Execute_ExistingLocalDestinationWithoutOwnershipMarker_RefusesOverwriteAndPreservesFiles()
+    {
+        var localRoot = GdalCli.NewScratch("honua-multidim-unowned-dest");
+        try
+        {
+            var dataDir = Path.Join(localRoot, "data");
+            var targetZarr = Path.Join(dataDir, "sst.nc.honua-reg-7.zarr");
+            Directory.CreateDirectory(targetZarr);
+            var sentinelPath = Path.Join(targetZarr, "keep.txt");
+            await File.WriteAllTextAsync(sentinelPath, "must-not-delete");
+            await File.WriteAllTextAsync(Path.Join(dataDir, "sst.nc"), "fake-nc");
+
+            var runner = CreateLocalConvertRunnerWithoutOverwriteFlag();
+            var executor = NewLocalExecutor(runner, localRoot);
+            var job = JobWithRegistrationId("7", ("provider", "Local"), ("bucket", localRoot), ("objectKey", "data/sst.nc"));
+            var context = new RecordingJobExecutionContext(job.OperationId);
+
+            var result = await executor.ExecuteAsync(job, context, default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            runner.Invocations.Should().NotContain(i => i.Tool == "gdalmdimtranslate");
+            File.ReadAllText(sentinelPath).Should().Be("must-not-delete");
+            using var artifact = JsonDocument.Parse(DecodeDataUriJson(context.Artifacts.Single()));
+            artifact.RootElement.TryGetProperty("zarr", out _).Should().BeFalse();
+            artifact.RootElement.GetProperty("zarrError").GetProperty("code").GetString()
+                .Should().Be(Honua.Core.Features.Raster.Multidimensional.Domain.MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
+        }
+        finally
+        {
+            GdalCli.CleanupScratch(localRoot);
+        }
+    }
+
+    [UnitTest]
+    public async Task Execute_ExistingLocalDestinationWithDifferentRegistrationMarker_RefusesOverwrite()
+    {
+        var localRoot = GdalCli.NewScratch("honua-multidim-foreign-marker");
+        try
+        {
+            var dataDir = Path.Join(localRoot, "data");
+            var targetZarr = Path.Join(dataDir, "sst.nc.honua-reg-7.zarr");
+            Directory.CreateDirectory(targetZarr);
+            await File.WriteAllTextAsync(
+                Path.Join(targetZarr, ".honua-derived-zarr.json"),
+                """{"owner":"honua-multidim-derived-zarr","version":1,"registrationId":"999","sourceObjectKey":"data/sst.nc"}""");
+            var sentinelPath = Path.Join(targetZarr, "foreign.txt");
+            await File.WriteAllTextAsync(sentinelPath, "other-registration");
+            await File.WriteAllTextAsync(Path.Join(dataDir, "sst.nc"), "fake-nc");
+
+            var runner = CreateLocalConvertRunner();
+            var executor = NewLocalExecutor(runner, localRoot);
+            var job = JobWithRegistrationId("7", ("provider", "Local"), ("bucket", localRoot), ("objectKey", "data/sst.nc"));
+            var context = new RecordingJobExecutionContext(job.OperationId);
+
+            var result = await executor.ExecuteAsync(job, context, default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            runner.Invocations.Should().NotContain(i => i.Tool == "gdalmdimtranslate");
+            File.ReadAllText(sentinelPath).Should().Be("other-registration");
+        }
+        finally
+        {
+            GdalCli.CleanupScratch(localRoot);
+        }
+    }
+
+    [UnitTest]
+    public async Task Execute_ExistingRemoteDestinationWithoutOwnershipMarker_RefusesOverwrite()
+    {
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
+        {
+            if (tool == "python3" && args.Any(a => a.EndsWith("gdal_zarr_ownership.py", StringComparison.Ordinal)))
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = """{"status":"unowned"}""" };
+            }
+
+            return new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson };
+        });
+        var executor = NewExecutor(runner, out _);
+        var job = JobWithRegistrationId("7", ("provider", "AwsS3"), ("bucket", "honua-cubes"), ("objectKey", "data/sst.nc"));
+        var context = new RecordingJobExecutionContext(job.OperationId);
+
+        var result = await executor.ExecuteAsync(job, context, default);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        runner.Invocations.Should().NotContain(i => i.Tool == "gdalmdimtranslate");
+        using var artifact = JsonDocument.Parse(DecodeDataUriJson(context.Artifacts.Single()));
+        artifact.RootElement.TryGetProperty("zarr", out _).Should().BeFalse();
+        artifact.RootElement.GetProperty("zarrError").GetProperty("code").GetString()
+            .Should().Be(Honua.Core.Features.Raster.Multidimensional.Domain.MultidimensionalCoverageProblemCodes.DerivedZarrFailed);
+    }
+
+    private static ExecutionJobRecord JobWithRegistrationId(
+        string registrationId,
+        params (string Name, string Value)[] inputs)
+    {
+        var job = GdalJobFactory.Job(GdalMultidimCoverageMetadataJobExecutor.HandledProcessId, inputs);
+        var parameters = new Dictionary<string, string>(job.Spec.Parameters, StringComparer.Ordinal)
+        {
+            ["honua.coverage.registration_id"] = registrationId,
+        };
+        return job with { Spec = job.Spec with { Parameters = parameters } };
+    }
+
+    private static GdalMultidimCoverageMetadataJobExecutor NewLocalExecutor(IGdalCommandRunner runner, string localRoot)
+    {
+        var opts = new GdalWorkerOptions { ScratchRoot = localRoot, LocalCoverageRoot = localRoot };
+        return new GdalMultidimCoverageMetadataJobExecutor(
+            runner, GdalJobFactory.OptionsMonitor(opts), NullLogger<GdalMultidimCoverageMetadataJobExecutor>.Instance);
+    }
+
+    private static FakeGdalCommandRunner CreateLocalConvertRunner() => new((tool, args, _) =>
+    {
+        if (tool == "gdalmdimtranslate")
+        {
+            Directory.CreateDirectory(args[^1]);
+            File.WriteAllText(Path.Join(args[^1], ".zgroup"), """{"zarr_format":2}""");
+            return new GdalCommandResult { ExitCode = 0 };
+        }
+
+        return new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson };
+    });
+
+    private static FakeGdalCommandRunner CreateLocalConvertRunnerWithoutOverwriteFlag() => new((tool, args, _) =>
+    {
+        if (tool == "gdalmdimtranslate" && args.Contains("--overwrite"))
+        {
+            return new GdalCommandResult { ExitCode = 1, StandardError = "ERROR 6: Unknown option name '--overwrite'" };
+        }
+
+        if (tool == "gdalmdimtranslate")
+        {
+            Directory.CreateDirectory(args[^1]);
+            File.WriteAllText(Path.Join(args[^1], ".zgroup"), """{"zarr_format":2}""");
+            return new GdalCommandResult { ExitCode = 0 };
+        }
+
+        return new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson };
+    });
+
+    private static string ReadZarrRootPath(string dataUri)
+    {
+        using var doc = JsonDocument.Parse(DecodeDataUriJson(dataUri));
+        return doc.RootElement.GetProperty("zarr").GetProperty("rootPath").GetString()!;
+    }
 }
