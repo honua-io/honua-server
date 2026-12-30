@@ -475,22 +475,15 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
             CreateResults = [EditOperationResult.Failure("Database write error.", errorCode: 500)],
             WasRolledBack = true
         }));
-        var logs = new ConcurrentBag<(LogLevel Level, string Message)>();
+        var (logger, loggerProvider) = CreateCapturingLogger();
         await using var fixture = new WebAppFixture()
             .WithTestLicense(HonuaEdition.Pro)
             .ReplaceService(writer)
-            .ConfigureServices(services => services.AddLogging(builder => builder.AddProvider(new CapturingLoggerProvider(logs))));
+            .ConfigureServices(services => services.AddLogging(builder => builder.AddProvider(loggerProvider)));
         await fixture.InitializeAsync();
 
         var spans = new ConcurrentBag<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == HonuaTelemetry.ActivitySource.Name,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => spans.Add(activity)
-        };
-        ActivitySource.AddActivityListener(listener);
-
+        using var listener = StartTelemetryListener(spans);
         var batchRequest = new BatchRequest
         {
             Operations = [new BatchOperation { Id = "op-500", Type = "CREATE", Feature = CreatePointFeature("Fail", "[-122.4, 37.7]") }]
@@ -503,7 +496,32 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
             Equals(activity.GetTagItem(HonuaTelemetry.Tags.Protocol), HonuaTelemetry.Protocols.OgcFeatures) &&
             Equals(activity.GetTagItem(HonuaTelemetry.Tags.Operation), "batch")).Subject;
         editSpan.Status.Should().Be(ActivityStatusCode.Error);
-        logs.Should().Contain(entry => entry.Level == LogLevel.Error && entry.Message.Contains("0", StringComparison.Ordinal));
+        logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Should().Contain(call =>
+                Equals(call.GetArguments()[0], LogLevel.Error) &&
+                call.GetArguments()[2]!.ToString()!.Contains("0", StringComparison.Ordinal));
+    }
+
+    private static (ILogger Logger, ILoggerProvider Provider) CreateCapturingLogger()
+    {
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var provider = Substitute.For<ILoggerProvider>();
+        provider.CreateLogger(Arg.Any<string>()).Returns(logger);
+        return (logger, provider);
+    }
+
+    private static ActivityListener StartTelemetryListener(ConcurrentBag<Activity> spans)
+    {
+        var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == HonuaTelemetry.ActivitySource.Name,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => spans.Add(activity)
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
     }
 
     private async Task WithRequiredNameFieldAsync(Func<Task> action)
@@ -538,20 +556,6 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
             Geometry = new SimpleGeoJsonGeometry { Type = "Point", CoordinatesJson = coordinatesJson },
             Properties = new Dictionary<string, object?> { ["category"] = "city" }
         };
-
-    private sealed class CapturingLoggerProvider(ConcurrentBag<(LogLevel Level, string Message)> logs) : ILoggerProvider
-    {
-        public ILogger CreateLogger(string categoryName) => new CapturingLogger(logs);
-        public void Dispose() { }
-    }
-
-    private sealed class CapturingLogger(ConcurrentBag<(LogLevel Level, string Message)> logs) : ILogger
-    {
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            => logs.Add((logLevel, formatter(state, exception)));
-    }
 
     private static GeoJsonFeature CreatePointFeature(string name, string coordinatesJson)
     {
