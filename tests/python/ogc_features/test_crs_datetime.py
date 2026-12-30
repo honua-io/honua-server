@@ -171,11 +171,4 @@ class TestCrsAndDatetime:
                 "bbox-crs": EPSG4326,
             },
         )
-        if swapped_response.status_code == 200:
-            swapped_features = _parse_feature_collection(swapped_response)
-            swapped_spatial = [f for f in swapped_features if f.get("geometry") is not None]
-            assert swapped_spatial == [], (
-                f"Swapped lon/lat bbox unexpectedly matched spatial features: {swapped_spatial}"
-            )
-        else:
-            assert swapped_response.status_code == 400, swapped_response.text
+        assert swapped_response.status_code == 400, swapped_response.text

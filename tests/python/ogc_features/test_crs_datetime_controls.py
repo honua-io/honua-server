@@ -3,37 +3,19 @@
 """Negative controls for OGC API Features datetime, filter-crs, and bbox-crs assertions."""
 from __future__ import annotations
 
-import json
-
 import pytest
 
+from shared.http_test_doubles import FakeHttpClient, FakeHttpResponse
 from . import test_crs_datetime as _crs_datetime_module
 
 SPATIAL_NAMES = ("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota")
 ALL_NAMES = (*SPATIAL_NAMES, "lambda")
+ITEMS_PATH = "/ogc/features/collections/1000/items"
 
 
 @pytest.fixture(autouse=True)
 def reset_worker_state() -> None:
     """Shadow the shared PostGIS worker-reset fixture; these controls run in-process."""
-
-
-class _FakeHttpResponse:
-    def __init__(self, status_code: int, payload: object) -> None:
-        self.status_code = status_code
-        self._payload = payload
-        self.text = json.dumps(payload)
-
-    def json(self) -> object:
-        return self._payload
-
-
-class _FakeHttpClient:
-    def __init__(self, responses: list[_FakeHttpResponse]) -> None:
-        self._responses = list(responses)
-
-    def get(self, _url: str, *, params: dict[str, object] | None = None) -> _FakeHttpResponse:
-        return self._responses.pop(0)
 
 
 def _feature_collection(names: tuple[str, ...] | list[str]) -> dict[str, object]:
@@ -54,17 +36,16 @@ def test_datetime_instant_rejects_empty_and_unfiltered_results(names: list[str])
     suite = _crs_datetime_module.TestCrsAndDatetime()
     with pytest.raises(AssertionError):
         suite.test_items_datetime_instant(
-            _FakeHttpClient([_FakeHttpResponse(200, _feature_collection(names))]),
+            FakeHttpClient(get_responses=[FakeHttpResponse(200, _feature_collection(names))]),
             "1000",
         )
 
 
 def test_datetime_instant_accepts_exact_match() -> None:
     suite = _crs_datetime_module.TestCrsAndDatetime()
-    suite.test_items_datetime_instant(
-        _FakeHttpClient([_FakeHttpResponse(200, _feature_collection(["lambda"]))]),
-        "1000",
-    )
+    client = FakeHttpClient(get_responses=[FakeHttpResponse(200, _feature_collection(["lambda"]))])
+    suite.test_items_datetime_instant(client, "1000")
+    assert client.get_calls == [(ITEMS_PATH, {"datetime": "2024-01-10T12:00:00Z"})]
 
 
 @pytest.mark.parametrize("subset_names", [[], list(ALL_NAMES)])
@@ -72,23 +53,29 @@ def test_datetime_interval_rejects_empty_and_unfiltered_results(subset_names: li
     suite = _crs_datetime_module.TestCrsAndDatetime()
     with pytest.raises(AssertionError):
         suite.test_items_datetime_interval(
-            _FakeHttpClient([
-                _FakeHttpResponse(200, _feature_collection(subset_names)),
-                _FakeHttpResponse(200, _feature_collection(ALL_NAMES)),
-            ]),
+            FakeHttpClient(
+                get_responses=[
+                    FakeHttpResponse(200, _feature_collection(subset_names)),
+                    FakeHttpResponse(200, _feature_collection(ALL_NAMES)),
+                ]
+            ),
             "1000",
         )
 
 
 def test_datetime_interval_accepts_exact_matches() -> None:
     suite = _crs_datetime_module.TestCrsAndDatetime()
-    suite.test_items_datetime_interval(
-        _FakeHttpClient([
-            _FakeHttpResponse(200, _feature_collection(["gamma", "delta", "epsilon"])),
-            _FakeHttpResponse(200, _feature_collection(ALL_NAMES)),
-        ]),
-        "1000",
+    client = FakeHttpClient(
+        get_responses=[
+            FakeHttpResponse(200, _feature_collection(["gamma", "delta", "epsilon"])),
+            FakeHttpResponse(200, _feature_collection(ALL_NAMES)),
+        ]
     )
+    suite.test_items_datetime_interval(client, "1000")
+    assert client.get_calls == [
+        (ITEMS_PATH, {"datetime": "2024-01-03T00:00:00Z/2024-01-05T23:59:59Z"}),
+        (ITEMS_PATH, {"datetime": "2024-01-01T00:00:00Z/2024-01-31T23:59:59Z"}),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -104,44 +91,81 @@ def test_filter_crs_epsg4326_rejects_empty_and_swapped_axis_match(
     suite = _crs_datetime_module.TestCrsAndDatetime()
     with pytest.raises(AssertionError):
         suite.test_items_filter_crs_epsg4326(
-            _FakeHttpClient([
-                _FakeHttpResponse(200, _feature_collection(first_names)),
-                _FakeHttpResponse(200, _feature_collection(second_names)),
-            ]),
+            FakeHttpClient(
+                get_responses=[
+                    FakeHttpResponse(200, _feature_collection(first_names)),
+                    FakeHttpResponse(200, _feature_collection(second_names)),
+                ]
+            ),
             "1000",
         )
 
 
 def test_filter_crs_epsg4326_accepts_lat_lon_and_rejects_swapped() -> None:
     suite = _crs_datetime_module.TestCrsAndDatetime()
-    suite.test_items_filter_crs_epsg4326(
-        _FakeHttpClient([
-            _FakeHttpResponse(200, _feature_collection(SPATIAL_NAMES)),
-            _FakeHttpResponse(200, _feature_collection([])),
-        ]),
-        "1000",
+    client = FakeHttpClient(
+        get_responses=[
+            FakeHttpResponse(200, _feature_collection(SPATIAL_NAMES)),
+            FakeHttpResponse(200, _feature_collection([])),
+        ]
     )
+    suite.test_items_filter_crs_epsg4326(client, "1000")
+    assert client.get_calls == [
+        (
+            ITEMS_PATH,
+            {
+                "filter": "S_INTERSECTS(geometry, POINT(37.7749 -122.4194))",
+                "filter-crs": _crs_datetime_module.EPSG4326,
+            },
+        ),
+        (
+            ITEMS_PATH,
+            {
+                "filter": "S_INTERSECTS(geometry, POINT(-122.4194 37.7749))",
+                "filter-crs": _crs_datetime_module.EPSG4326,
+            },
+        ),
+    ]
 
 
 @pytest.mark.parametrize(
     "responses",
     [
-        [_FakeHttpResponse(200, _feature_collection([])), _FakeHttpResponse(400, {"detail": "out of range"})],
-        [_FakeHttpResponse(200, _feature_collection(ALL_NAMES)), _FakeHttpResponse(200, _feature_collection(ALL_NAMES))],
+        [FakeHttpResponse(200, _feature_collection([])), FakeHttpResponse(400, {"detail": "out of range"})],
+        [FakeHttpResponse(200, _feature_collection(ALL_NAMES)), FakeHttpResponse(200, _feature_collection(ALL_NAMES))],
+        [FakeHttpResponse(200, _feature_collection(ALL_NAMES)), FakeHttpResponse(200, _feature_collection([]))],
     ],
 )
-def test_bbox_crs_epsg4326_rejects_empty_and_swapped_axis_match(responses: list[_FakeHttpResponse]) -> None:
+def test_bbox_crs_epsg4326_rejects_empty_and_swapped_axis_non_400(
+    responses: list[FakeHttpResponse],
+) -> None:
     suite = _crs_datetime_module.TestCrsAndDatetime()
     with pytest.raises(AssertionError):
-        suite.test_items_bbox_crs_epsg4326(_FakeHttpClient(responses), "1000")
+        suite.test_items_bbox_crs_epsg4326(FakeHttpClient(get_responses=responses), "1000")
 
 
 def test_bbox_crs_epsg4326_accepts_lat_lon_and_400_on_swapped() -> None:
     suite = _crs_datetime_module.TestCrsAndDatetime()
-    suite.test_items_bbox_crs_epsg4326(
-        _FakeHttpClient([
-            _FakeHttpResponse(200, _feature_collection(ALL_NAMES)),
-            _FakeHttpResponse(400, {"detail": "out of range"}),
-        ]),
-        "1000",
+    client = FakeHttpClient(
+        get_responses=[
+            FakeHttpResponse(200, _feature_collection(ALL_NAMES)),
+            FakeHttpResponse(400, {"detail": "out of range"}),
+        ]
     )
+    suite.test_items_bbox_crs_epsg4326(client, "1000")
+    assert client.get_calls == [
+        (
+            ITEMS_PATH,
+            {
+                "bbox": "37.7,-122.5,37.8,-122.4",
+                "bbox-crs": _crs_datetime_module.EPSG4326,
+            },
+        ),
+        (
+            ITEMS_PATH,
+            {
+                "bbox": "-122.5,37.7,-122.4,37.8",
+                "bbox-crs": _crs_datetime_module.EPSG4326,
+            },
+        ),
+    ]

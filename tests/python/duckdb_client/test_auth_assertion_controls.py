@@ -3,13 +3,14 @@
 """Negative controls for DuckDB NB-DDB-AUTH-04 assertions; these do not certify a server."""
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import duckdb
 import pytest
 
+from shared.cert_test_doubles import ObservationRecorder
+from shared.http_test_doubles import FakeHttpClient, FakeHttpResponse
 from . import test_ogc_features
 
 pytestmark = pytest.mark.duckdb_client
@@ -19,32 +20,6 @@ pytestmark = pytest.mark.duckdb_client
 def _write_cert_evidence():
     """Synthetic assertion controls must never emit live qualification evidence."""
     yield
-
-
-class _Observations:
-    def __init__(self) -> None:
-        self.records: list[tuple[tuple[object, ...], dict[str, object]]] = []
-
-    def record(self, *args: object, **kwargs: object) -> None:
-        self.records.append((args, kwargs))
-
-
-class _FakeHttpResponse:
-    def __init__(self, status_code: int, payload: object) -> None:
-        self.status_code = status_code
-        self._payload = payload
-        self.text = json.dumps(payload)
-
-    def json(self) -> object:
-        return self._payload
-
-
-class _FakeHttpClient:
-    def __init__(self, response: _FakeHttpResponse) -> None:
-        self._response = response
-
-    def get(self, _url: str, *, headers: dict[str, str] | None = None) -> _FakeHttpResponse:
-        return self._response
 
 
 class _FakeDuckDbConnection:
@@ -59,9 +34,11 @@ class _FakeDuckDbConnection:
 
 
 def _run_admin_probe(one_side_effect) -> list[tuple[tuple[object, ...], dict[str, object]]]:
-    observed = _Observations()
-    http = _FakeHttpClient(
-        _FakeHttpResponse(200, {"success": True, "data": {"items": [{"name": "test_service"}]}})
+    observed = ObservationRecorder()
+    http = FakeHttpClient(
+        get_responses=[
+            FakeHttpResponse(200, {"success": True, "data": {"items": [{"name": "test_service"}]}})
+        ]
     )
     conn = _FakeDuckDbConnection()
 
@@ -76,6 +53,8 @@ def _run_admin_probe(one_side_effect) -> list[tuple[tuple[object, ...], dict[str
             SimpleNamespace(ms=12),
         )
     assert conn.closed
+    assert http.get_calls == [("http://controlled.invalid/api/v1/admin/services", None)]
+    assert len(http.get_headers) == 1 and http.get_headers[0] is not None and "X-API-Key" in http.get_headers[0]
     return observed.records
 
 

@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 from owslib.util import ServiceException
 
+from shared.cert_test_doubles import ObservationRecorder
 from . import test_wfs
 
 pytestmark = pytest.mark.owslib_client
@@ -26,20 +27,12 @@ def _write_cert_evidence():
     yield
 
 
-class _Observations:
-    def __init__(self) -> None:
-        self.records: list[tuple[tuple[object, ...], dict[str, object]]] = []
-
-    def record(self, *args: object, **kwargs: object) -> None:
-        self.records.append((args, kwargs))
-
-
 class _FakeWfsClient:
     def getfeature(self, **_kwargs: object) -> None:
         raise ServiceException(VALID_EXCEPTION_XML)
 
 
-def _run_ext_error_surface(output_format_body: str, observed: _Observations) -> None:
+def _run_ext_error_surface(output_format_body: str, observed: ObservationRecorder) -> None:
     def _fake_open_url(*_args: object, **_kwargs: object) -> None:
         raise ServiceException(output_format_body)
 
@@ -60,14 +53,14 @@ def _run_ext_error_surface(output_format_body: str, observed: _Observations) -> 
     ],
 )
 def test_rejects_output_format_exception_missing_report_or_code(bad_body: str) -> None:
-    observed = _Observations()
+    observed = ObservationRecorder()
     with pytest.raises(AssertionError):
         _run_ext_error_surface(bad_body, observed)
     assert observed.records == []
 
 
 def test_passes_with_coded_exception_report_for_all_cases() -> None:
-    observed = _Observations()
+    observed = ObservationRecorder()
     _run_ext_error_surface(VALID_EXCEPTION_XML, observed)
     assert len(observed.records) == 1
     assert observed.records[0][0][:2] == ("NB-OWS-WFS-ERR-02", "pass")

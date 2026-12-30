@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
+from shared.cert_test_doubles import ObservationRecorder
 from . import test_ogc_features, test_wfs
 
 pytestmark = pytest.mark.geopandas_client
@@ -24,14 +25,6 @@ OWS_EXCEPTION_BODY = (
 def _write_cert_evidence():
     """Synthetic assertion controls must never emit live qualification evidence."""
     yield
-
-
-class _Observations:
-    def __init__(self) -> None:
-        self.records: list[tuple[tuple[object, ...], dict[str, object]]] = []
-
-    def record(self, *args: object, **kwargs: object) -> None:
-        self.records.append((args, kwargs))
 
 
 class _FakeFrame:
@@ -53,8 +46,8 @@ def _http_error(code: int, body: bytes) -> urllib.error.HTTPError:
     )
 
 
-def _run_nb_sch01(read_items_side_effect) -> _Observations:
-    observed = _Observations()
+def _run_nb_sch01(read_items_side_effect) -> ObservationRecorder:
+    observed = ObservationRecorder()
     with patch.object(test_ogc_features, "read_items", side_effect=read_items_side_effect):
         test_ogc_features.test_nb_sch01_declared_queryable_reaches_the_client(
             "http://controlled.invalid/ogc/features/collections/0/items",
@@ -63,8 +56,8 @@ def _run_nb_sch01(read_items_side_effect) -> _Observations:
     return observed
 
 
-def _run_nb_wfs_bbx01(swapped_effect) -> _Observations:
-    observed = _Observations()
+def _run_nb_wfs_bbx01(swapped_effect) -> ObservationRecorder:
+    observed = ObservationRecorder()
     lat_lon_frame = _FakeFrame(["name", "geometry"], test_wfs.fixture.SUBSET_BBOX_FEATURE_COUNT)
     with patch.object(test_wfs, "read_get_feature", return_value=lat_lon_frame), patch.object(
         test_wfs, "read_get_feature_page", side_effect=swapped_effect
@@ -77,7 +70,7 @@ def _run_nb_wfs_bbx01(swapped_effect) -> _Observations:
 
 
 def test_nb_sch01_rejects_empty_cql2_filter_result() -> None:
-    observed = _Observations()
+    observed = ObservationRecorder()
     responses = [
         _FakeFrame(["name", "eo:cloud_cover", "geometry"], 10),
         _FakeFrame(["name", "eo:cloud_cover", "geometry"], 0),
@@ -92,7 +85,7 @@ def test_nb_sch01_rejects_empty_cql2_filter_result() -> None:
 
 
 def test_nb_sch01_rejects_properties_http_error_on_passing_path() -> None:
-    observed = _Observations()
+    observed = ObservationRecorder()
     responses = [
         _FakeFrame(["name", "eo:cloud_cover", "geometry"], 10),
         _FakeFrame(["name", "eo:cloud_cover", "geometry"], 3),
@@ -107,7 +100,7 @@ def test_nb_sch01_rejects_properties_http_error_on_passing_path() -> None:
 
 
 def test_nb_sch01_rejects_properties_response_missing_queryable() -> None:
-    observed = _Observations()
+    observed = ObservationRecorder()
     responses = [
         _FakeFrame(["name", "eo:cloud_cover", "geometry"], 10),
         _FakeFrame(["name", "eo:cloud_cover", "geometry"], 3),
@@ -119,6 +112,23 @@ def test_nb_sch01_rejects_properties_response_missing_queryable() -> None:
             observed,
         )
     assert observed.records == []
+
+
+def test_nb_sch01_records_fail_when_queryable_missing_and_properties_rejected() -> None:
+    observed = ObservationRecorder()
+    responses = [
+        _FakeFrame(["name", "geometry"], 10),
+        _FakeFrame(["name", "geometry"], 3),
+        _http_error(400, b'{"detail": "invalid property"}'),
+    ]
+    with patch.object(test_ogc_features, "read_items", side_effect=responses), pytest.raises(pytest.fail.Exception):
+        test_ogc_features.test_nb_sch01_declared_queryable_reaches_the_client(
+            "http://controlled.invalid/ogc/features/collections/0/items",
+            observed,
+        )
+    assert len(observed.records) == 1
+    assert observed.records[0][0][:2] == ("NB-GPD-SCH-01", "fail")
+    assert "HTTP 400" in str(observed.records[0][1]["notes"])
 
 
 def test_nb_sch01_passes_when_queryable_is_readable_filterable_and_selectable() -> None:
@@ -141,7 +151,7 @@ def test_nb_sch01_passes_when_queryable_is_readable_filterable_and_selectable() 
     ],
 )
 def test_nb_wfs_bbx01_rejects_non_400_or_non_ows_errors(code: int, body: bytes) -> None:
-    observed = _Observations()
+    observed = ObservationRecorder()
     lat_lon_frame = _FakeFrame(["name", "geometry"], test_wfs.fixture.SUBSET_BBOX_FEATURE_COUNT)
     with patch.object(test_wfs, "read_get_feature", return_value=lat_lon_frame), patch.object(
         test_wfs, "read_get_feature_page", side_effect=_http_error(code, body)

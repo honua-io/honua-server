@@ -1456,21 +1456,10 @@ def test_nb_auth01_wrong_api_key_is_unauthorized(
     )
 
 
-def _assert_queryable_properties_selected(items_url: str) -> str:
+def _read_queryable_properties(items_url: str) -> tuple[list[str], str]:
     selected = read_items(items_url, limit=1, properties=f"name,{NAMESPACED_FIELD}")
-    assert NAMESPACED_FIELD in selected.columns, (
-        f"?properties=name,{NAMESPACED_FIELD} omitted {NAMESPACED_FIELD!r}: "
-        f"{sorted(selected.columns)}"
-    )
-    return f"HTTP 200 with columns {sorted(selected.columns)}"
-
-
-def _probe_queryable_properties_outcome(items_url: str) -> str:
-    try:
-        selected = read_items(items_url, limit=1, properties=f"name,{NAMESPACED_FIELD}")
-        return f"HTTP 200 with columns {sorted(selected.columns)}"
-    except urllib.error.HTTPError as error:
-        return f"HTTP {error.code}"
+    columns = sorted(selected.columns)
+    return columns, f"HTTP 200 with columns {columns}"
 
 
 @pytest.mark.cert("NB-GPD-SCH-01")
@@ -1500,7 +1489,11 @@ def test_nb_sch01_declared_queryable_reaches_the_client(
     )
 
     if NAMESPACED_FIELD in frame.columns:
-        properties_outcome = _assert_queryable_properties_selected(items_url)
+        columns, properties_outcome = _read_queryable_properties(items_url)
+        assert NAMESPACED_FIELD in columns, (
+            f"?properties=name,{NAMESPACED_FIELD} omitted {NAMESPACED_FIELD!r}: "
+            f"{columns}"
+        )
         record_pass(
             ogc_features_evidence,
             "NB-GPD-SCH-01",
@@ -1514,7 +1507,10 @@ def test_nb_sch01_declared_queryable_reaches_the_client(
         )
         return
 
-    properties_outcome = _probe_queryable_properties_outcome(items_url)
+    try:
+        _, properties_outcome = _read_queryable_properties(items_url)
+    except urllib.error.HTTPError as error:
+        properties_outcome = f"HTTP {error.code}"
 
     record_fail(
         ogc_features_evidence,
