@@ -204,8 +204,7 @@ public sealed class PostPurgeTileWarmingTests
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await cts.CancelAsync();
 
-        var completedBeforeRelease = await Task.WhenAny(runTask, Task.Delay(50));
-        completedBeforeRelease.Should().NotBeSameAs(runTask);
+        await Task.Delay(50);
         runTask.IsCompleted.Should().BeFalse();
 
         release.TrySetResult();
