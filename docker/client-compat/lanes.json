@@ -25,7 +25,12 @@
       "paths": [
         "docker/client-compat/openlayers/",
         "tests/js/openlayers/",
-        "tests/js-browser/maplibre/"
+        "tests/js/package.json",
+        "tests/js/package-lock.json",
+        "tests/js-browser/maplibre/",
+        "tests/js-browser/package.json",
+        "tests/js-browser/package-lock.json",
+        "tests/js-browser/playwright.maplibre.config.ts"
       ]
     },
     "leaflet-gsr": {

@@ -45,6 +45,18 @@ class PullRequestLaneSelectionTests(unittest.TestCase):
     def test_a_changed_lane_runs_without_being_routed(self) -> None:
         self.assertIn("duckdb", self.select("tests/dotnet/A.cs", "tests/python/duckdb_client/test_wfs.py"))
 
+    def test_openlayers_shared_js_configs_and_lockfiles_select_openlayers_lane(self) -> None:
+        for path in (
+            "tests/js/package.json",
+            "tests/js/package-lock.json",
+            "tests/js-browser/package.json",
+            "tests/js-browser/package-lock.json",
+            "tests/js-browser/playwright.maplibre.config.ts",
+        ):
+            with self.subTest(path=path):
+                selected = client_lanes.pull_request_lanes(self.manifest, [], [path])
+                self.assertIn("openlayers", selected)
+
     def test_the_image_leaves_out_every_path_named_as_outside(self) -> None:
         patterns = [line.strip() for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()]
         excluded_from = patterns.index("tests/**")
