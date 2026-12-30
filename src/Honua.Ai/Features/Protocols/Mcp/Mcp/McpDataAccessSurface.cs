@@ -15,6 +15,7 @@ using Microsoft.Extensions.Options;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Security;
 
 namespace Honua.Ai.Protocols.Mcp;
@@ -63,52 +64,10 @@ internal sealed partial class McpDataAccessSurface
         McpJsonRpcRequest request,
         CancellationToken cancellationToken)
     {
-        var isNotification = request.Id is null;
-
-        if (!string.Equals(request.JsonRpc, "2.0", StringComparison.Ordinal))
+        var envelope = CheckEnvelope(request);
+        if (envelope.Outcome != EnvelopeOutcome.Continue)
         {
-            return ErrorResponse(
-                isNotification ? McpEndpointExtensions.JsonNullId : request.Id,
-                McpErrorMapper.InvalidRequest("jsonrpc must be \"2.0\"."));
-        }
-
-        if (string.IsNullOrWhiteSpace(request.Method))
-        {
-            return ErrorResponse(
-                isNotification ? McpEndpointExtensions.JsonNullId : request.Id,
-                McpErrorMapper.InvalidRequest("method is required."));
-        }
-
-        // MCP lifecycle notifications carry no response per JSON-RPC 2.0.
-        // `notifications/initialized` is required after a successful initialize;
-        // unknown notifications are dropped silently rather than erroring so
-        // forward-compatible clients can layer in new notification types. A
-        // `notifications/*` message that carries an id violates the JSON-RPC
-        // 2.0 / MCP schema (notifications MUST NOT include an id), so it must
-        // be surfaced as invalid_request rather than silently accepted.
-        if (request.Method.StartsWith("notifications/", StringComparison.Ordinal))
-        {
-            return isNotification
-                ? null
-                : ErrorResponse(
-                    request.Id,
-                    McpErrorMapper.InvalidRequest(
-                        "notifications/* messages MUST NOT include an id per JSON-RPC 2.0 and MCP 2025-03-26."));
-        }
-
-        if (isNotification)
-        {
-            // Only `notifications/*` methods may omit id in MCP 2025-03-26.
-            // A non-notifications method without an id is a malformed request,
-            // not a valid notification; surfacing invalid_request with id: null
-            // (JSON-RPC 2.0's fallback for unknown ids) helps client developers
-            // catch their own bugs — for example an `initialize` call with a
-            // missing id — instead of seeing an HTTP 202 that looks like
-            // success.
-            return ErrorResponse(
-                McpEndpointExtensions.JsonNullId,
-                McpErrorMapper.InvalidRequest(
-                    $"Method '{request.Method}' requires an id; only notifications/* methods may omit it."));
+            return envelope.Response is null ? null : AttachCorrelationId(envelope.Response, httpContext);
         }
 
         // Tag the ambient activity with the MCP protocol and JSON-RPC method as
@@ -119,11 +78,13 @@ internal sealed partial class McpDataAccessSurface
         // GPServer traffic. Concrete tool and resource handlers override the
         // operation tag with their operation name (e.g. "ExecutePlan",
         // "GetJob") further down the call stack.
-        McpTelemetry.EnrichActivity(request.Method, httpContext);
+        // CheckEnvelope guarantees request.Method is non-null/non-whitespace when Continue is returned.
+        var method = request.Method!;
+        McpTelemetry.EnrichActivity(method, httpContext);
 
         try
         {
-            return request.Method switch
+            var response = method switch
             {
                 "server/discover" when httpContext.Items.ContainsKey(McpModernProtocol.RequestItemKey) =>
                     new McpJsonRpcResponse { Id = request.Id, Result = McpModernResults.Discover() },
@@ -141,14 +102,49 @@ internal sealed partial class McpDataAccessSurface
                 "resources/read" => await ReadResourceAsync(httpContext, request, cancellationToken).ConfigureAwait(false),
                 "prompts/list" => ListPrompts(request),
                 "prompts/get" => GetPrompt(request),
-                _ => ErrorResponse(request.Id, McpErrorMapper.MethodNotFound($"Unknown MCP method '{request.Method}'."))
+                _ => ErrorResponse(request.Id, McpErrorMapper.MethodNotFound($"Unknown MCP method '{method}'."))
             };
+            return AttachCorrelationId(response, httpContext);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            McpLog.DispatchFailed(_logger, request.Method, ex);
-            return ErrorResponse(request.Id, McpFailureTrace.AddTo(McpUntrustedDataFrame.FailureError(ex), ex, httpContext));
+            McpLog.DispatchFailed(_logger, method, ex);
+            return AttachCorrelationId(
+                ErrorResponse(request.Id, McpFailureTrace.AddTo(McpUntrustedDataFrame.FailureError(ex), ex, httpContext)),
+                httpContext);
         }
+    }
+
+    private enum EnvelopeOutcome
+    {
+        Continue,
+        Drop,
+        Reject
+    }
+
+    private readonly record struct EnvelopeCheck(EnvelopeOutcome Outcome, McpJsonRpcResponse? Response);
+
+    private static EnvelopeCheck CheckEnvelope(McpJsonRpcRequest request)
+    {
+        var isNotification = request.Id is null;
+        return request switch
+        {
+            _ when !string.Equals(request.JsonRpc, "2.0", StringComparison.Ordinal) => new(
+                EnvelopeOutcome.Reject,
+                ErrorResponse(isNotification ? McpEndpointExtensions.JsonNullId : request.Id, McpErrorMapper.InvalidRequest("jsonrpc must be \"2.0\"."))),
+            _ when string.IsNullOrWhiteSpace(request.Method) => new(
+                EnvelopeOutcome.Reject,
+                ErrorResponse(isNotification ? McpEndpointExtensions.JsonNullId : request.Id, McpErrorMapper.InvalidRequest("method is required."))),
+            _ when request.Method.StartsWith("notifications/", StringComparison.Ordinal) => isNotification
+                ? new(EnvelopeOutcome.Drop, null)
+                : new(
+                    EnvelopeOutcome.Reject,
+                    ErrorResponse(request.Id, McpErrorMapper.InvalidRequest("notifications/* messages MUST NOT include an id per JSON-RPC 2.0 and MCP 2025-03-26."))),
+            _ when isNotification => new(
+                EnvelopeOutcome.Reject,
+                ErrorResponse(McpEndpointExtensions.JsonNullId, McpErrorMapper.InvalidRequest($"Method '{request.Method}' requires an id; only notifications/* methods may omit it."))),
+            _ => new(EnvelopeOutcome.Continue, null)
+        };
     }
 
     internal const string ElicitationCapabilityItemKey = "honua.mcp.client.elicitation";
@@ -998,4 +994,14 @@ internal sealed partial class McpDataAccessSurface
         Id = id,
         Error = McpUntrustedDataFrame.MarkError(error)
     };
+
+    private static McpJsonRpcResponse AttachCorrelationId(McpJsonRpcResponse response, HttpContext httpContext)
+    {
+        if (response.Error is not null)
+        {
+            McpErrorMapper.WithCorrelationId(response.Error, AuditContextResolver.ResolveCorrelationId(httpContext));
+        }
+
+        return response;
+    }
 }

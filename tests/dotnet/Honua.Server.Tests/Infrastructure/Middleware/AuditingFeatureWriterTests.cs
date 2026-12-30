@@ -301,6 +301,181 @@ public sealed class AuditingFeatureWriterTests
     }
 
     [UnitTest]
+    public async Task DeleteAsync_WhenCallerCancelsAfterInnerReturns_StillRecordsAuditEvent()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _inner.DeleteResult = true;
+        _inner.AfterDelete = cancellation.Cancel;
+
+        var deleted = await _writer.DeleteAsync(layerId: 7, featureId: 42, cancellation.Token);
+
+        deleted.Should().BeTrue();
+        var evt = _auditLog.Events.Should().ContainSingle().Subject;
+        evt.Action.Should().Be("feature.delete");
+        evt.Outcome.Should().Be(AuditOutcome.Success);
+        _auditLog.Tokens.Should().ContainSingle().Which.CanBeCanceled.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task DeleteAsync_WhenInnerThrowsWithCancelledToken_StillRecordsFailureAuditEvent()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _inner.ThrowOnDelete = true;
+        cancellation.Cancel();
+
+        var act = async () => await _writer.DeleteAsync(layerId: 7, featureId: 42, cancellation.Token);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        var evt = _auditLog.Events.Should().ContainSingle().Subject;
+        evt.Action.Should().Be("feature.delete");
+        evt.Outcome.Should().Be(AuditOutcome.Failure);
+        _auditLog.Tokens.Should().ContainSingle().Which.CanBeCanceled.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task ApplyEditsAsync_WhenCallerCancelsAfterInnerReturns_StillRecordsAuditEvent()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _inner.EditResult = FeatureEditResult.Success(createdCount: 0, updatedCount: 0, deletedCount: 2);
+        _inner.AfterApplyEdits = cancellation.Cancel;
+        var batch = FeatureEditBatch.Create(deletes: [1L, 2L]);
+
+        await _writer.ApplyEditsAsync(layerId: 11, batch, cancellation.Token);
+
+        var evt = _auditLog.Events.Should().ContainSingle().Subject;
+        evt.Action.Should().Be("feature.bulk-edit.delete");
+        evt.Outcome.Should().Be(AuditOutcome.Success);
+        _auditLog.Tokens.Should().ContainSingle().Which.CanBeCanceled.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task ApplyEditsAsync_WhenInnerThrowsWithCancelledToken_StillRecordsFailureAuditEvent()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _inner.ThrowOnApplyEdits = true;
+        cancellation.Cancel();
+        var batch = FeatureEditBatch.Create(deletes: [1L, 2L]);
+
+        var act = async () => await _writer.ApplyEditsAsync(layerId: 11, batch, cancellation.Token);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        var evt = _auditLog.Events.Should().ContainSingle().Subject;
+        evt.Action.Should().Be("feature.bulk-edit.delete");
+        evt.Outcome.Should().Be(AuditOutcome.Failure);
+        _auditLog.Tokens.Should().ContainSingle().Which.CanBeCanceled.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task ApplyEditsAsync_WithReceipt_WhenCallerCancelsAfterInnerReturns_StillRecordsAuditEvent()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _inner.EditResult = FeatureEditResult.Success(createdCount: 0, updatedCount: 0, deletedCount: 2);
+        _inner.AfterApplyEdits = cancellation.Cancel;
+        var batch = FeatureEditBatch.Create(deletes: [1L, 2L]);
+        var receipt = new FeatureEditIdempotencyReceipt
+        {
+            Scope = "apply-edits-cancel-scope",
+            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+            Payload = static _ => new byte[] { 1 },
+        };
+
+        await _writer.ApplyEditsAsync(layerId: 11, batch, receipt, cancellation.Token);
+
+        var evt = _auditLog.Events.Should().ContainSingle().Subject;
+        evt.Action.Should().Be("feature.bulk-edit.delete");
+        evt.Outcome.Should().Be(AuditOutcome.Success);
+        _auditLog.Tokens.Should().ContainSingle().Which.CanBeCanceled.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task ApplyEditsAsync_WithReceipt_WhenInnerThrowsWithCancelledToken_StillRecordsFailureAuditEvent()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _inner.ThrowOnApplyEdits = true;
+        cancellation.Cancel();
+        var batch = FeatureEditBatch.Create(deletes: [1L, 2L]);
+        var receipt = new FeatureEditIdempotencyReceipt
+        {
+            Scope = "apply-edits-cancel-failure-scope",
+            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+            Payload = static _ => new byte[] { 1 },
+        };
+
+        var act = async () => await _writer.ApplyEditsAsync(layerId: 11, batch, receipt, cancellation.Token);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        var evt = _auditLog.Events.Should().ContainSingle().Subject;
+        evt.Action.Should().Be("feature.bulk-edit.delete");
+        evt.Outcome.Should().Be(AuditOutcome.Failure);
+        _auditLog.Tokens.Should().ContainSingle().Which.CanBeCanceled.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task TransactionCommitAsync_WhenCallerCancelsAfterInnerReturns_StillRecordsAuditEvent()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _inner.EditResult = FeatureEditResult.Success(createdCount: 0, updatedCount: 0, deletedCount: 2);
+        _inner.AfterCommit = cancellation.Cancel;
+
+        await using (var transaction = await _writer.BeginTransactionAsync())
+        {
+            await transaction.ApplyEditsAsync(layerId: 7, FeatureEditBatch.Create(deletes: [42L, 43L]));
+            var outcome = await transaction.CommitAsync(cancellation.Token);
+            outcome.Should().Be(FeatureWriterTransactionCommitOutcome.Committed);
+        }
+
+        var evt = _auditLog.Events.Should().ContainSingle().Subject;
+        evt.Action.Should().Be("feature.bulk-edit.delete");
+        evt.Outcome.Should().Be(AuditOutcome.Success);
+        _auditLog.Tokens.Should().ContainSingle().Which.CanBeCanceled.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task TransactionReceiptCommitAsync_WhenCallerCancelsAfterInnerReturns_StillRecordsAuditEvent()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _inner.EditResult = FeatureEditResult.Success(createdCount: 0, updatedCount: 0, deletedCount: 2);
+        _inner.AfterCommit = cancellation.Cancel;
+        var receipt = new FeatureWriterTransactionReceipt
+        {
+            Scope = "tx-cancel-scope",
+            Payload = new byte[] { 1, 2 },
+            ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+        };
+
+        await using (var transaction = await _writer.BeginTransactionAsync())
+        {
+            await transaction.ApplyEditsAsync(layerId: 7, FeatureEditBatch.Create(deletes: [42L, 43L]));
+            var outcome = await transaction.CommitAsync(receipt, cancellation.Token);
+            outcome.Should().Be(FeatureWriterTransactionCommitOutcome.Committed);
+        }
+
+        var evt = _auditLog.Events.Should().ContainSingle().Subject;
+        evt.Action.Should().Be("feature.bulk-edit.delete");
+        evt.Outcome.Should().Be(AuditOutcome.Success);
+        _auditLog.Tokens.Should().ContainSingle().Which.CanBeCanceled.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task TransactionRollbackAsync_WhenCallerCancelsAfterInnerReturns_StillRecordsFailureAuditEvent()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _inner.EditResult = FeatureEditResult.Success(createdCount: 0, updatedCount: 0, deletedCount: 2);
+        _inner.AfterRollback = cancellation.Cancel;
+
+        await using (var transaction = await _writer.BeginTransactionAsync())
+        {
+            await transaction.ApplyEditsAsync(layerId: 7, FeatureEditBatch.Create(deletes: [42L, 43L]));
+            await transaction.RollbackAsync(cancellation.Token);
+        }
+
+        var evt = _auditLog.Events.Should().ContainSingle().Subject;
+        evt.Action.Should().Be("feature.bulk-edit.delete");
+        evt.Outcome.Should().Be(AuditOutcome.Failure);
+        _auditLog.Tokens.Should().ContainSingle().Which.CanBeCanceled.Should().BeFalse();
+    }
+
+    [UnitTest]
     public void ObjectIds_SerializesDistinctPositiveIdsAsJsonArray()
     {
         var batch = FeatureEditBatch.Create(
@@ -332,10 +507,20 @@ public sealed class AuditingFeatureWriterTests
 
         public bool ThrowOnWrite { get; set; }
 
+        public bool ThrowOnApplyEdits { get; set; }
+
         public FeatureEditResult EditResult { get; set; } =
             FeatureEditResult.Success(0, 0, 0);
 
         public Action? AfterWrite { get; set; }
+
+        public Action? AfterDelete { get; set; }
+
+        public Action? AfterApplyEdits { get; set; }
+
+        public Action? AfterCommit { get; set; }
+
+        public Action? AfterRollback { get; set; }
 
         public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
         {
@@ -360,6 +545,7 @@ public sealed class AuditingFeatureWriterTests
                 throw new InvalidOperationException("delete failed");
             }
 
+            AfterDelete?.Invoke();
             return Task.FromResult(DeleteResult);
         }
 
@@ -367,7 +553,15 @@ public sealed class AuditingFeatureWriterTests
             int layerId,
             FeatureEditBatch editBatch,
             CancellationToken cancellationToken = default)
-            => Task.FromResult(EditResult);
+        {
+            if (ThrowOnApplyEdits)
+            {
+                throw new InvalidOperationException("applyEdits failed");
+            }
+
+            AfterApplyEdits?.Invoke();
+            return Task.FromResult(EditResult);
+        }
 
         public Task<IFeatureWriterTransaction> BeginTransactionAsync(
             System.Data.IsolationLevel isolationLevel = System.Data.IsolationLevel.RepeatableRead,
@@ -391,6 +585,7 @@ public sealed class AuditingFeatureWriterTests
         {
             Receipt = receipt;
             CommitCancellation = cancellationToken;
+            owner.AfterCommit?.Invoke();
             return Task.FromResult(owner.CommitOutcome);
         }
 
@@ -402,11 +597,15 @@ public sealed class AuditingFeatureWriterTests
 
         public Task<FeatureWriterTransactionCommitOutcome> CommitAsync(
             CancellationToken cancellationToken = default)
-            => Task.FromResult(FeatureWriterTransactionCommitOutcome.Committed);
+        {
+            owner.AfterCommit?.Invoke();
+            return Task.FromResult(FeatureWriterTransactionCommitOutcome.Committed);
+        }
 
         public Task RollbackAsync(CancellationToken cancellationToken = default)
         {
             RolledBack = true;
+            owner.AfterRollback?.Invoke();
             return Task.CompletedTask;
         }
 
@@ -427,6 +626,7 @@ public sealed class AuditingFeatureWriterTests
 
         public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Events.Add(auditEvent);
             Tokens.Add(cancellationToken);
             return Task.FromResult<string?>("audit-test");
