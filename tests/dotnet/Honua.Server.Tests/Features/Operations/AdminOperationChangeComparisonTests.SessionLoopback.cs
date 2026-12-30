@@ -34,7 +34,7 @@ public sealed partial class AdminOperationChangeComparisonTests
         await using var harness = CreateSessionLoopbackHarness(handler, apiKeyStore);
 
         var result = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(
-            CreateDisplaySetProposal(),
+            CreateSessionDisplaySetProposal(),
             DisplayStoredDiff,
             harness.Context);
 
@@ -58,7 +58,7 @@ public sealed partial class AdminOperationChangeComparisonTests
         await using var harness = CreateSessionLoopbackHarness(handler, apiKeyStore);
 
         var result = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(
-            CreateDisplaySetProposal(),
+            CreateSessionDisplaySetProposal(),
             DisplayStoredDiff,
             harness.Context);
 
@@ -75,7 +75,7 @@ public sealed partial class AdminOperationChangeComparisonTests
         await using var harness = CreateSessionLoopbackHarness(handler, apiKeyStore);
 
         var result = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(
-            CreateDisplaySetProposal(),
+            CreateSessionDisplaySetProposal(),
             DisplayStoredDiff,
             harness.Context);
 
@@ -107,7 +107,7 @@ public sealed partial class AdminOperationChangeComparisonTests
         }
 
         var result = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(
-            CreateDisplaySetProposal(),
+            CreateSessionDisplaySetProposal(),
             DisplayStoredDiff,
             harness.Context);
 
@@ -125,7 +125,7 @@ public sealed partial class AdminOperationChangeComparisonTests
         await using var harness = CreateSessionLoopbackHarness(handler, apiKeyStore, unauthorizedPrincipal);
 
         var result = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(
-            CreateDisplaySetProposal(),
+            CreateSessionDisplaySetProposal(),
             DisplayStoredDiff,
             harness.Context);
 
@@ -149,7 +149,7 @@ public sealed partial class AdminOperationChangeComparisonTests
         await using var harness = CreateSessionLoopbackHarness(handler, failingStore);
 
         var result = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(
-            CreateDisplaySetProposal(),
+            CreateSessionDisplaySetProposal(),
             DisplayStoredDiff,
             harness.Context);
 
@@ -165,7 +165,7 @@ public sealed partial class AdminOperationChangeComparisonTests
         await using var harness = CreateSessionLoopbackHarness(handler, apiKeyStore);
 
         var result = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(
-            CreateDisplaySetProposal(),
+            CreateSessionDisplaySetProposal(),
             DisplayStoredDiff,
             harness.Context);
 
@@ -187,7 +187,7 @@ public sealed partial class AdminOperationChangeComparisonTests
         harness.Context.RequestAborted = cts.Token;
 
         var act = () => AdminOperationCurrentSettingsReader.EnrichDiffAsync(
-            CreateDisplaySetProposal(),
+            CreateSessionDisplaySetProposal(),
             DisplayStoredDiff,
             harness.Context);
 
@@ -224,7 +224,7 @@ public sealed partial class AdminOperationChangeComparisonTests
             [new Claim(ClaimTypes.NameIdentifier, "human-approver"), new Claim(ClaimTypes.Role, "admin")],
             "session"));
 
-    private static OperationProposal CreateDisplaySetProposal()
+    private static OperationProposal CreateSessionDisplaySetProposal()
     {
         var payload = new AdminApiOperationApprovalPayload
         {
