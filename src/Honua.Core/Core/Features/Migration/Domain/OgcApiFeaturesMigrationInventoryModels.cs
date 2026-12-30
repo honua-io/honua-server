@@ -30,6 +30,10 @@ public sealed record OgcApiFeaturesMigrationSourceSnapshot
     public OgcApiFeaturesCrsDeclaration[] CrsDeclarations { get; init; } = [];
 
     public string[] VendorExtensions { get; init; } = [];
+
+    public string[] ScanWarnings { get; init; } = [];
+
+    public string[] MissingArtifacts { get; init; } = [];
 }
 
 public sealed record OgcApiFeaturesCollectionSnapshot

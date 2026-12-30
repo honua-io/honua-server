@@ -261,6 +261,18 @@ public static class MetadataV2GraphSnapshotExtensions
         return layerIndex;
     }
 
+    // For a reader that takes only the number. Datasets can have the same number, and such a reader leads to the indexed one,
+    // so a layer of another dataset has no number to read by.
+    public static int? ResolveIndexedStorageLayerId(
+        this MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        MetadataV2Object? resource)
+        => snapshot.ResolveStorageLayerId(publication, resource) is { } storageLayerId
+            && (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(storageLayerId, out var indexed)
+                || string.Equals(indexed.Metadata.Id, publication.ResourceId, StringComparison.Ordinal))
+                ? storageLayerId
+                : null;
+
     public static int? ResolveStorageLayerId(
         this MetadataV2GraphSnapshot snapshot,
         MetadataV2Object resource)
@@ -304,6 +316,14 @@ public static class MetadataV2GraphSnapshotExtensions
             .Select(binding => snapshot.Index.ResourcesById.GetValueOrDefault(binding.ResourceId))
             .OfType<MetadataV2Object>()
             .DistinctBy(static resource => resource.Metadata.Id);
+    }
+
+    // A raster can also be registered on a dataset of another type, so the number falls back to that dataset.
+    public static MetadataV2Object? ResolveRasterDataset(this MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return snapshot.Index.RastersByStorageLayerId.GetValueOrDefault(storageLayerId)
+            ?? snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId);
     }
 
     public static MetadataV2StorageResourceResolution ResolveStorageResource(
