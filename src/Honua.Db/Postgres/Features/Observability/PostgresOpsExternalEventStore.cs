@@ -100,10 +100,10 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
               AND (@kind IS NULL OR body->>'detail-type' = @kind)
             ORDER BY occurred_at DESC, event_id LIMIT @limit
             """, connection);
-        command.Parameters.AddWithValue("from", NpgsqlDbType.TimestampTz, (object?)query.From?.ToUniversalTime() ?? DBNull.Value);
-        command.Parameters.AddWithValue("to", NpgsqlDbType.TimestampTz, (object?)query.To?.ToUniversalTime() ?? DBNull.Value);
+        command.Parameters.AddWithValue("from", NpgsqlDbType.TimestampTz, query.From is { } from ? from.ToUniversalTime() : DBNull.Value);
+        command.Parameters.AddWithValue("to", NpgsqlDbType.TimestampTz, query.To is { } to ? to.ToUniversalTime() : DBNull.Value);
         command.Parameters.AddWithValue("after_id", NpgsqlDbType.Text, (object?)query.After?.EventId ?? DBNull.Value);
-        command.Parameters.AddWithValue("after_at", NpgsqlDbType.TimestampTz, (object?)query.After?.OccurredAt ?? DBNull.Value);
+        command.Parameters.AddWithValue("after_at", NpgsqlDbType.TimestampTz, query.After is { } after ? after.OccurredAt : DBNull.Value);
         command.Parameters.AddWithValue("kind", NpgsqlDbType.Text, (object?)query.Kind ?? DBNull.Value);
         command.Parameters.AddWithValue("limit", NpgsqlDbType.Integer, query.PageSize + 1);
 
