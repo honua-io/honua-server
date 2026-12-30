@@ -158,6 +158,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         var connectionProvider = Substitute.For<IDatabaseConnectionProvider>();
         connectionProvider.GetConnectionString().Returns("Host=localhost;Database=honua");
         var crsRegistry = Substitute.For<ICrsRegistry>();
+#pragma warning disable CA2012 // NSubstitute records the setup call; each invocation receives a fresh ValueTask.
         crsRegistry.ResolveBySridAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(callInfo => ValueTask.FromResult<CrsDefinition?>(callInfo.Arg<int>() switch
             {
@@ -165,6 +166,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
                 4326 => new CrsDefinition("http://www.opengis.net/def/crs/EPSG/0/4326", 4326, AxisOrder.EastNorth, true),
                 _ => null
             }));
+#pragma warning restore CA2012
 
         return new GeoServerImportService(
             restClient,
