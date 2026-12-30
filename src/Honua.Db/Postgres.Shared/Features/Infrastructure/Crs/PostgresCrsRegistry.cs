@@ -2,11 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using Polly.CircuitBreaker;
 
 namespace Honua.Db.Postgres.Features.Infrastructure.Crs;
 
@@ -453,7 +455,7 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
 
         for (var current = ex; current is not null; current = current.InnerException)
         {
-            if (current is System.IO.IOException)
+            if (current is ServiceUnavailableException or BrokenCircuitException or System.IO.IOException)
             {
                 return true;
             }

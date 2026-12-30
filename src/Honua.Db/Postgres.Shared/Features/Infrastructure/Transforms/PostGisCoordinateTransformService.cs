@@ -5,6 +5,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
+using Honua.Db.Postgres.Features.Infrastructure.Crs;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Db.Postgres.Features.Infrastructure.Transforms;
@@ -413,7 +414,7 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
 
             return ReadFiniteExtent(reader);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException || PostgresCrsRegistry.IsTransientConnectionError(ex))
         {
             throw;
         }
@@ -468,7 +469,7 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
 
             return ReadFinitePoint(reader);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException || PostgresCrsRegistry.IsTransientConnectionError(ex))
         {
             throw;
         }
@@ -536,7 +537,7 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
 
             return index == xs.Length;
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException || PostgresCrsRegistry.IsTransientConnectionError(ex))
         {
             throw;
         }
