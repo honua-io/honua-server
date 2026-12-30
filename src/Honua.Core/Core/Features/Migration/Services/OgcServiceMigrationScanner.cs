@@ -926,26 +926,24 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         var featureTypeLocalName = LocalName(featureTypeName);
         return Descendants(schema, "element")
             .Where(element => element.Attribute("name")?.Value is { Length: > 0 })
-            .Select(element => new
-            {
-                Name = element.Attribute("name")!.Value,
-                Type = element.Attribute("type")?.Value,
-                SubstitutionGroup = element.Attribute("substitutionGroup")?.Value,
-                MinOccurs = element.Attribute("minOccurs")?.Value,
-                Nillable = element.Attribute("nillable")?.Value
-            })
-            .Where(element => !string.Equals(element.Name, featureTypeLocalName, StringComparison.Ordinal) &&
-                              !IsFeatureDeclaration(element.Type, element.SubstitutionGroup))
+            .Where(element => !IsTopLevelFeatureDeclaration(element, featureTypeLocalName) &&
+                              !IsFeatureDeclaration(
+                                  element.Attribute("type")?.Value,
+                                  element.Attribute("substitutionGroup")?.Value))
             .Select(element => new MigrationInventoryField
             {
-                Name = element.Name,
-                FieldType = element.Type ?? "unknown",
-                Nullable = string.Equals(element.MinOccurs, "0", StringComparison.Ordinal) ||
-                           string.Equals(element.Nillable, "true", StringComparison.OrdinalIgnoreCase)
+                Name = element.Attribute("name")!.Value,
+                FieldType = element.Attribute("type")?.Value ?? "unknown",
+                Nullable = string.Equals(element.Attribute("minOccurs")?.Value, "0", StringComparison.Ordinal) ||
+                           string.Equals(element.Attribute("nillable")?.Value, "true", StringComparison.OrdinalIgnoreCase)
             })
             .OrderBy(static field => field.Name, StringComparer.Ordinal)
             .ToArray();
     }
+
+    private static bool IsTopLevelFeatureDeclaration(XElement element, string featureTypeLocalName)
+        => string.Equals(element.Parent?.Name.LocalName, "schema", StringComparison.Ordinal) &&
+           string.Equals(element.Attribute("name")?.Value, featureTypeLocalName, StringComparison.Ordinal);
 
     private static MigrationInventoryStyle[] BuildWmsStyles(string containerId, XElement layer)
     {
