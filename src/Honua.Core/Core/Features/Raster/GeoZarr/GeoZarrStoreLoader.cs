@@ -86,7 +86,7 @@ internal static class GeoZarrStoreLoader
                 RootSpatial = input.ParsedRoot.Spatial,
                 Level = level,
                 Loaded = loaded,
-                SampleArray = levelArrays[0],
+                SampleArray = SelectSpatialArray(levelArrays, ResolveLevelAxes(loaded.Attributes, (xDim, yDim))),
                 ParentLevel = ResolveParentLevel(level, resolvedByAsset, baseLevel),
             });
 
@@ -140,9 +140,9 @@ internal static class GeoZarrStoreLoader
         GeoZarrHydrationInput input,
         List<ZarrArrayMetadata> arrays)
     {
-        var primary = ResolvePrimaryArray(input.RootAttributes, arrays);
         var spatial = input.ParsedRoot.Spatial;
         var (xDim, yDim) = GeoZarrSpatialParser.ResolveAxisNames(spatial.SpatialDimensions);
+        var primary = ResolvePrimaryArray(input.RootAttributes, arrays, (xDim, yDim));
         var actualShape = GeoZarrLevelGeometryBuilder.ExtractSpatialShape(primary, xDim, yDim);
         ValidateDeclaredSpatialShape(spatial.SpatialShape, actualShape);
 
@@ -232,7 +232,7 @@ internal static class GeoZarrStoreLoader
 
     private static ZarrStoreMetadata BuildStoreMetadata(StoreBuildInput input)
     {
-        var primary = ResolvePrimaryArray(input.Hydration.RootAttributes, input.Arrays);
+        var primary = ResolvePrimaryArray(input.Hydration.RootAttributes, input.Arrays, (input.XDim, input.YDim));
         var xDim = input.XDim ?? (primary.DimensionNames.Length >= 1 ? primary.DimensionNames[^1] : null);
         var yDim = input.YDim ?? (primary.DimensionNames.Length >= 2 ? primary.DimensionNames[^2] : null);
         var temporalAndAxes = ZarrMetadataExtractor.ResolveTemporalAndAdditionalAxes(
@@ -258,7 +258,10 @@ internal static class GeoZarrStoreLoader
     private static GeoZarrMultiscaleLevel SelectFinestLevel(GeoZarrMultiscaleLevel[] levels)
         => levels.OrderBy(static level => Math.Sqrt(Math.Max(level.ResolutionX, 1e-18) * Math.Max(level.ResolutionY, 1e-18))).First();
 
-    private static ZarrArrayMetadata ResolvePrimaryArray(JsonElement rootAttributes, List<ZarrArrayMetadata> arrays)
+    private static ZarrArrayMetadata ResolvePrimaryArray(
+        JsonElement rootAttributes,
+        List<ZarrArrayMetadata> arrays,
+        (string? XDim, string? YDim) axes)
     {
         var declared = rootAttributes.ValueKind == JsonValueKind.Object
             && rootAttributes.TryGetProperty("primary_variable", out var el)
@@ -274,6 +277,50 @@ internal static class GeoZarrStoreLoader
             }
         }
 
-        return arrays[0];
+        return SelectSpatialArray(arrays, axes);
+    }
+
+    private static (string? XDim, string? YDim) ResolveLevelAxes(
+        JsonElement? childAttributes,
+        (string? XDim, string? YDim) rootAxes)
+    {
+        if (childAttributes is { ValueKind: JsonValueKind.Object } attrs)
+        {
+            var childSpatial = GeoZarrSpatialParser.Parse(attrs);
+            if (childSpatial.Dimensions.Length == 2)
+            {
+                return GeoZarrSpatialParser.ResolveAxisNames(childSpatial.Dimensions);
+            }
+        }
+
+        return rootAxes;
+    }
+
+    private static ZarrArrayMetadata SelectSpatialArray(
+        IReadOnlyList<ZarrArrayMetadata> arrays,
+        (string? XDim, string? YDim) axes)
+    {
+        if (axes.XDim is not null && axes.YDim is not null)
+        {
+            var matchingDeclared = arrays.FirstOrDefault(array => HasDeclaredSpatialDimensions(array, axes.XDim, axes.YDim));
+            if (matchingDeclared is not null)
+            {
+                return matchingDeclared;
+            }
+        }
+
+        return arrays.FirstOrDefault(static array => array.Shape.Length >= 2) ?? arrays[0];
+    }
+
+    private static bool HasDeclaredSpatialDimensions(ZarrArrayMetadata array, string xDim, string yDim)
+    {
+        if (array.Shape.Length < 2)
+        {
+            return false;
+        }
+
+        var hasX = array.DimensionNames.Any(name => string.Equals(name, xDim, StringComparison.OrdinalIgnoreCase));
+        var hasY = array.DimensionNames.Any(name => string.Equals(name, yDim, StringComparison.OrdinalIgnoreCase));
+        return hasX && hasY;
     }
 }

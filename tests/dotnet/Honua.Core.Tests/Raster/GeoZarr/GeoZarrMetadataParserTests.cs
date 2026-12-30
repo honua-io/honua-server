@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -246,4 +247,136 @@ public sealed class GeoZarrMetadataParserTests
         var ex = await act.Should().ThrowAsync<System.IO.InvalidDataException>();
         ex.Which.Data[ZarrSupportMatrix.ReasonCodeKey].Should().Be(GeoZarrReasonCodes.ConflictingCrs);
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadMetadataAsync_V2ConsolidatedWithSortedCoordinateArrays_Skips1DCoordinatesAndPicksTemperature()
+    {
+        var extractor = new ZarrMetadataExtractor();
+
+        var multiscale = await extractor.ReadMetadataAsync(
+            new InMemoryZarrRangeReader(BuildV2MultiscaleConsolidatedStore("geo/v2ms")),
+            "bucket",
+            "geo/v2ms");
+        multiscale.PrimaryVariable.Should().Be("temperature");
+        multiscale.GeoZarr!.Multiscales!.Layout.Select(static l => l.AssetPath).Should().Equal("0", "1");
+
+        var singleScale = await extractor.ReadMetadataAsync(
+            new InMemoryZarrRangeReader(BuildV2SingleScaleConsolidatedStore("geo/v2ss")),
+            "bucket",
+            "geo/v2ss");
+        singleScale.PrimaryVariable.Should().Be("temperature");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadMetadataAsync_V3ConsolidatedWithSortedCoordinateArrays_Skips1DCoordinatesAndPicksTemperature()
+    {
+        var extractor = new ZarrMetadataExtractor();
+
+        var multiscale = await extractor.ReadMetadataAsync(
+            new InMemoryZarrRangeReader(BuildV3MultiscaleConsolidatedStore("geo/v3ms")),
+            "bucket",
+            "geo/v3ms");
+        multiscale.PrimaryVariable.Should().Be("temperature");
+        multiscale.GeoZarr!.Multiscales!.Layout.Select(static l => l.AssetPath).Should().Equal("0", "1");
+
+        var singleScale = await extractor.ReadMetadataAsync(
+            new InMemoryZarrRangeReader(BuildV3SingleScaleConsolidatedStore("geo/v3ss")),
+            "bucket",
+            "geo/v3ss");
+        singleScale.PrimaryVariable.Should().Be("temperature");
+    }
+
+    private const string TwoLevelMultiscalesAttribute =
+        """, "multiscales": { "layout": [{ "asset": "0" }, { "asset": "1", "derived_from": "0", "transform": { "scale": [2.0, 2.0] } }] }""";
+
+    private static Dictionary<string, byte[]> BuildV2MultiscaleConsolidatedStore(string root)
+        => BuildV2ConsolidatedStore(
+            root,
+            TwoLevelMultiscalesAttribute,
+            $$"""
+            "0/.zgroup": { "zarr_format": 2 },
+            "0/.zattrs": {},
+            {{V2GroupArrays("0/", 8)}},
+            "1/.zgroup": { "zarr_format": 2 },
+            "1/.zattrs": {},
+            {{V2GroupArrays("1/", 4)}}
+            """);
+
+    private static Dictionary<string, byte[]> BuildV2SingleScaleConsolidatedStore(string root)
+        => BuildV2ConsolidatedStore(root, string.Empty, V2GroupArrays(string.Empty, 8));
+
+    private static Dictionary<string, byte[]> BuildV2ConsolidatedStore(string root, string multiscalesAttr, string entries)
+    {
+        var json = $$"""
+            {
+              "zarr_consolidated_format": 1,
+              "metadata": {
+                ".zgroup": { "zarr_format": 2 },
+                ".zattrs": {
+                  "proj:code": "EPSG:4326",
+                  "spatial:dimensions": ["lat", "lon"],
+                  "spatial:bbox": [-10.0, 40.0, 10.0, 60.0]{{multiscalesAttr}}
+                },
+                {{entries}}
+              }
+            }
+            """;
+        return new(StringComparer.Ordinal) { [$"{root}/.zmetadata"] = Encoding.UTF8.GetBytes(json) };
+    }
+
+    private static string V2GroupArrays(string prefix, int size)
+        => $$"""
+            "{{prefix}}lat/.zarray": { "zarr_format": 2, "shape": [{{size}}], "chunks": [{{size}}], "dtype": "<f4", "compressor": null, "fill_value": null, "filters": null, "order": "C" },
+            "{{prefix}}lat/.zattrs": { "_ARRAY_DIMENSIONS": ["lat"] },
+            "{{prefix}}lon/.zarray": { "zarr_format": 2, "shape": [{{size}}], "chunks": [{{size}}], "dtype": "<f4", "compressor": null, "fill_value": null, "filters": null, "order": "C" },
+            "{{prefix}}lon/.zattrs": { "_ARRAY_DIMENSIONS": ["lon"] },
+            "{{prefix}}temperature/.zarray": { "zarr_format": 2, "shape": [{{size}}, {{size}}], "chunks": [{{size}}, {{size}}], "dtype": "<f4", "compressor": null, "fill_value": null, "filters": null, "order": "C" },
+            "{{prefix}}temperature/.zattrs": { "_ARRAY_DIMENSIONS": ["lat", "lon"] }
+            """;
+
+    private static Dictionary<string, byte[]> BuildV3MultiscaleConsolidatedStore(string root)
+        => BuildV3ConsolidatedStore(
+            root,
+            TwoLevelMultiscalesAttribute,
+            $$"""
+            "0": { "zarr_format": 3, "node_type": "group", "attributes": {} },
+            {{V3GroupArrays("0/", 8)}},
+            "1": { "zarr_format": 3, "node_type": "group", "attributes": {} },
+            {{V3GroupArrays("1/", 4)}}
+            """);
+
+    private static Dictionary<string, byte[]> BuildV3SingleScaleConsolidatedStore(string root)
+        => BuildV3ConsolidatedStore(root, string.Empty, V3GroupArrays(string.Empty, 8));
+
+    private static Dictionary<string, byte[]> BuildV3ConsolidatedStore(string root, string multiscalesAttr, string entries)
+    {
+        var json = $$"""
+            {
+              "zarr_format": 3,
+              "node_type": "group",
+              "attributes": {
+                "proj:code": "EPSG:4326",
+                "spatial:dimensions": ["lat", "lon"],
+                "spatial:bbox": [-10.0, 40.0, 10.0, 60.0]{{multiscalesAttr}}
+              },
+              "consolidated_metadata": {
+                "must_understand": false,
+                "kind": "inline",
+                "metadata": {
+                  {{entries}}
+                }
+              }
+            }
+            """;
+        return new(StringComparer.Ordinal) { [$"{root}/zarr.json"] = Encoding.UTF8.GetBytes(json) };
+    }
+
+    private static string V3GroupArrays(string prefix, int size)
+        => $$"""
+            "{{prefix}}lat": { "zarr_format": 3, "node_type": "array", "shape": [{{size}}], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [{{size}}] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lat"] },
+            "{{prefix}}lon": { "zarr_format": 3, "node_type": "array", "shape": [{{size}}], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [{{size}}] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lon"] },
+            "{{prefix}}temperature": { "zarr_format": 3, "node_type": "array", "shape": [{{size}}, {{size}}], "data_type": "float32", "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [{{size}}, {{size}}] } }, "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } }, "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }], "dimension_names": ["lat", "lon"] }
+            """;
 }
