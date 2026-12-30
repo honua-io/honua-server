@@ -127,6 +127,7 @@ internal sealed partial class OpsFindingsService
             token => EvaluateLayerSourceDriftAsync(pass.Now, pass.Findings, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
         var external = await ReadWithIsolationAsync(
             token => EvaluateExternalEventsAsync(pass.Now, pass.Findings, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
+        var notificationSource = _notificationCheckHealth?.Evaluate(pass.Now, pass.Findings);
 
         var layerDrift = drift.Succeeded && drift.Value is not null
             ? drift.Value
@@ -145,6 +146,7 @@ internal sealed partial class OpsFindingsService
             ExternalSource = external.Succeeded
                 ? external.Value
                 : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, "postgres-ops-external-events"),
+            NotificationSource = notificationSource,
         };
     }
 
@@ -156,6 +158,7 @@ internal sealed partial class OpsFindingsService
         if (extra.CacheSource is not null) sources.Add(extra.CacheSource);
         if (extra.SelfChecks is not null) sources.AddRange(extra.SelfChecks.Sources);
         if (extra.ExternalSource is not null) sources.Add(extra.ExternalSource);
+        if (extra.NotificationSource is not null) sources.Add(extra.NotificationSource);
         return sources;
     }
 
@@ -265,6 +268,7 @@ internal sealed partial class OpsFindingsService
         public required EvidenceSourceEnvelope LayerDriftSource { get; init; }
         public required IReadOnlySet<string> UncheckedFindingIds { get; init; }
         public EvidenceSourceEnvelope? ExternalSource { get; init; }
+        public EvidenceSourceEnvelope? NotificationSource { get; init; }
     }
 
     private sealed class PostureReadStatus

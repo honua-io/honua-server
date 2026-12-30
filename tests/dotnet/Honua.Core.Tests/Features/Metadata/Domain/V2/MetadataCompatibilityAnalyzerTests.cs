@@ -481,6 +481,54 @@ public sealed partial class MetadataCompatibilityAnalyzerTests
         report.RollbackReadiness.Classification.Should().Be(MetadataRollbackReadinessClassification.Manual);
     }
 
+    [UnitTest]
+    public void Analyze_ServiceMissingProtocolFromCanonicalProtocols_EmitsServiceProtocolMissing()
+    {
+        var report = AnalyzeService(
+            WithServiceProtocols(BuildGraph("dev", 41), ["ogc-api-features", "geoservices"]),
+            WithServiceProtocols(BuildGraph("staging", 7), ["ogc-api-features"]));
+
+        report.Status.Should().Be(MetadataCompatibilityStatus.Blocked);
+        report.Findings.Should().ContainSingle(finding =>
+            finding.Code == MetadataCompatibilityCode.ServiceProtocolMissing && finding.Expected.Value == "geoservices");
+    }
+
+    [UnitTest]
+    public void Analyze_LegacyEnabledProtocolsMatchingTargetProtocols_ReturnsReady()
+    {
+        var report = AnalyzeService(
+            WithLegacyServiceProtocols(BuildGraph("dev", 41), ["ogc-api-features", "geoservices"]),
+            WithServiceProtocols(BuildGraph("staging", 7), ["ogc-api-features", "geoservices"]));
+
+        report.Status.Should().Be(MetadataCompatibilityStatus.Ready);
+        report.Findings.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public void Analyze_MissingServiceWithCanonicalProtocols_PopulatesExpectedDetails()
+    {
+        var report = AnalyzeService(
+            WithServiceProtocols(BuildGraph("dev", 41), ["ogc-api-features", "geoservices"]),
+            BuildGraph("staging", 7, includeService: false));
+
+        report.Findings.Should().ContainSingle(finding =>
+            finding.Code == MetadataCompatibilityCode.ServiceMissing &&
+            finding.Expected.Details["enabledProtocols"] == "geoservices,ogc-api-features");
+    }
+
+    private static MetadataCompatibilityReport AnalyzeService(MetadataV2Graph source, MetadataV2Graph target)
+        => MetadataCompatibilityAnalyzer.Analyze(
+            Package(Entry("svc.features", MetadataSemanticArtifactKind.Service)), Snapshot(source), Snapshot(target), [], GeneratedAt);
+
+    private static MetadataV2Graph WithServiceProtocols(MetadataV2Graph graph, IReadOnlyList<string> protocols)
+        => graph with { Services = [graph.Services[0] with { Protocols = protocols, EnabledProtocols = null }] };
+
+    private static MetadataV2Graph WithLegacyServiceProtocols(MetadataV2Graph graph, IReadOnlyList<string> enabledProtocols)
+    {
+        var service = graph.Services[0];
+        return graph with { Services = [new() { Metadata = service.Metadata, ServiceType = service.ServiceType, Route = service.Route, PublicationIds = service.PublicationIds, EnabledProtocols = enabledProtocols }] };
+    }
+
     private static MetadataReleasePackage Package(params MetadataReleaseEntry[] entries)
         => new()
         {

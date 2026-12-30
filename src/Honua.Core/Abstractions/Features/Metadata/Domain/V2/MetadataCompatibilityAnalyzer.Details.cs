@@ -149,7 +149,7 @@ public static partial class MetadataCompatibilityAnalyzer
         => new(StringComparer.Ordinal)
         {
             ["route"] = service.Route ?? string.Empty,
-            ["enabledProtocols"] = JoinTokens(service.EnabledProtocols ?? Array.Empty<string>()),
+            ["enabledProtocols"] = JoinTokens(service.Protocols),
         };
 
     private static Dictionary<string, string> PublicationDetails(MetadataV2Layer publication)
