@@ -142,7 +142,7 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
             CancellationToken.None);
 
         using var responseDoc = await ExecuteJsonAsync(result, context);
-        responseDoc.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400);
+        AssertClassificationLimitError(responseDoc);
     }
 
     [UnitTest]
@@ -174,7 +174,14 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
         capturedQuery.Should().NotBeNull();
         capturedQuery!.Value.SqlFilter.Should().NotBeNull();
         capturedQuery.Value.SqlFilter!.Sql.Should().Contain("\"population\" IS NOT NULL");
-        responseDoc.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400);
+        AssertClassificationLimitError(responseDoc);
+    }
+
+    private static void AssertClassificationLimitError(JsonDocument response)
+    {
+        var error = response.RootElement.GetProperty("error");
+        error.GetProperty("code").GetInt32().Should().Be(400);
+        error.GetRawText().Should().Contain("classification does not support layers with more than");
     }
 
     private static IFeatureReader CreateStatsReader(double countValue, double minValue, double maxValue)
@@ -235,6 +242,7 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
             .AddSingleton(graphProvider)
             .BuildServiceProvider();
         var context = new DefaultHttpContext { RequestServices = services, Response = { Body = new MemoryStream() } };
+        context.Request.Path = $"/rest/services/{ServiceId}/FeatureServer/{LayerId}/generateRenderer";
         return (handler, context);
     }
 
