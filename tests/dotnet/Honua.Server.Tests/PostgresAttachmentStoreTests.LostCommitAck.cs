@@ -22,7 +22,7 @@ public partial class PostgresAttachmentStoreTests
     public async Task UploadAsync_WhenCommitAcknowledgementIsLost_RetainsCommittedObject()
     {
         var upstream = new NpgsqlConnectionStringBuilder(_database.ConnectionString);
-        await using var proxy = new LostCommitAckPostgresProxy(upstream.Host!, upstream.Port, "INSERT ");
+        await using var proxy = new LostCommitAckPostgresProxy(upstream.Host!, upstream.Port, "INSERT INTO ");
         await using var proxiedDataSource = BuildProxiedDataSource(proxy.Port);
         var storage = new DeleteFailingFileStorage(_fileStorage, (fileId, ct) => _fileStorage.DeleteAsync(fileId, ct));
         var store = CreateAttachmentStore(proxiedDataSource, storage);
@@ -45,7 +45,7 @@ public partial class PostgresAttachmentStoreTests
     {
         var original = await CreateTestAttachment("original-before-lost-ack.txt");
         var upstream = new NpgsqlConnectionStringBuilder(_database.ConnectionString);
-        await using var proxy = new LostCommitAckPostgresProxy(upstream.Host!, upstream.Port, "UPDATE ");
+        await using var proxy = new LostCommitAckPostgresProxy(upstream.Host!, upstream.Port, "SET filename = ");
         await using var proxiedDataSource = BuildProxiedDataSource(proxy.Port);
         var storage = new DeleteFailingFileStorage(_fileStorage, (fileId, ct) => _fileStorage.DeleteAsync(fileId, ct));
         var store = CreateAttachmentStore(proxiedDataSource, storage);
@@ -105,15 +105,15 @@ public partial class PostgresAttachmentStoreTests
         private readonly CancellationTokenSource _shutdown = new();
         private readonly string _upstreamHost;
         private readonly int _upstreamPort;
-        private readonly string _triggerCommandPrefix;
+        private readonly string _triggerSqlSubstring;
         private readonly Task _acceptLoop;
         private int _dropped;
 
-        public LostCommitAckPostgresProxy(string upstreamHost, int upstreamPort, string triggerCommandPrefix)
+        public LostCommitAckPostgresProxy(string upstreamHost, int upstreamPort, string triggerSqlSubstring)
         {
             _upstreamHost = upstreamHost;
             _upstreamPort = upstreamPort;
-            _triggerCommandPrefix = triggerCommandPrefix;
+            _triggerSqlSubstring = triggerSqlSubstring;
             _listener.Start();
             _acceptLoop = Task.Run(AcceptConnectionsAsync);
         }
@@ -166,8 +166,9 @@ public partial class PostgresAttachmentStoreTests
                 await upstream.ConnectAsync(_upstreamHost, _upstreamPort, _shutdown.Token).ConfigureAwait(false);
                 var clientStream = ownedClient.GetStream();
                 var upstreamStream = upstream.GetStream();
-                var clientToUpstream = ForwardClientAsync(clientStream, upstreamStream);
-                await ForwardUpstreamAsync(upstreamStream, clientStream).ConfigureAwait(false);
+                var state = new ConnectionState();
+                var clientToUpstream = ForwardClientAsync(clientStream, upstreamStream, state);
+                await ForwardUpstreamAsync(upstreamStream, clientStream, state).ConfigureAwait(false);
                 ownedClient.Client.Close();
                 upstream.Client.Close();
                 await clientToUpstream.ConfigureAwait(false);
@@ -178,11 +179,25 @@ public partial class PostgresAttachmentStoreTests
             }
         }
 
-        private async Task ForwardClientAsync(NetworkStream client, NetworkStream upstream)
+        private async Task ForwardClientAsync(NetworkStream client, NetworkStream upstream, ConnectionState state)
         {
             try
             {
-                await client.CopyToAsync(upstream, _shutdown.Token).ConfigureAwait(false);
+                if (!await ForwardStartupMessageAsync(client, upstream).ConfigureAwait(false))
+                {
+                    return;
+                }
+
+                var header = new byte[5];
+                while (await ReadWireMessageAsync(client, header).ConfigureAwait(false) is { } payload)
+                {
+                    if (ContainsTriggerSql(header[0], payload))
+                    {
+                        Volatile.Write(ref state.TriggerArmed, 1);
+                    }
+
+                    await WriteFrameAsync(upstream, header, payload).ConfigureAwait(false);
+                }
             }
             catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
             {
@@ -190,14 +205,33 @@ public partial class PostgresAttachmentStoreTests
             }
         }
 
-        private async Task ForwardUpstreamAsync(NetworkStream upstream, NetworkStream client)
+        private async Task<bool> ForwardStartupMessageAsync(Stream client, Stream upstream)
+        {
+            var lengthBytes = new byte[4];
+            if (!await ReadExactAsync(client, lengthBytes).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            var length = BinaryPrimitives.ReadInt32BigEndian(lengthBytes);
+            var payload = new byte[length - 4];
+            if (!await ReadExactAsync(client, payload).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            await WriteFrameAsync(upstream, lengthBytes, payload).ConfigureAwait(false);
+            return true;
+        }
+
+        private async Task ForwardUpstreamAsync(NetworkStream upstream, NetworkStream client, ConnectionState state)
         {
             var header = new byte[5];
             var startupComplete = false;
-            var matchedCommand = false;
+            var sawCommandComplete = false;
             using var batch = new MemoryStream();
 
-            while (await ReadBackendMessageAsync(upstream, header).ConfigureAwait(false) is { } payload)
+            while (await ReadWireMessageAsync(upstream, header).ConfigureAwait(false) is { } payload)
             {
                 if (!startupComplete)
                 {
@@ -208,32 +242,32 @@ public partial class PostgresAttachmentStoreTests
 
                 batch.Write(header);
                 batch.Write(payload);
-                matchedCommand |= IsTriggerCommandComplete(header[0], payload);
+                sawCommandComplete |= header[0] == (byte)'C';
                 if (header[0] != (byte)'Z')
                 {
                     continue;
                 }
 
-                if (matchedCommand && TryClaimIdleCommitDrop(payload))
+                if (sawCommandComplete && Volatile.Read(ref state.TriggerArmed) != 0 && TryClaimIdleCommitDrop(payload))
                 {
                     return;
                 }
 
                 await FlushBatchAsync(client, batch).ConfigureAwait(false);
-                matchedCommand = false;
+                sawCommandComplete = false;
             }
         }
 
-        private async Task<byte[]?> ReadBackendMessageAsync(Stream upstream, byte[] header)
+        private async Task<byte[]?> ReadWireMessageAsync(Stream stream, byte[] header)
         {
-            if (!await ReadExactAsync(upstream, header).ConfigureAwait(false))
+            if (!await ReadExactAsync(stream, header).ConfigureAwait(false))
             {
                 return null;
             }
 
             var length = BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(1, 4));
             var payload = new byte[length - 4];
-            return await ReadExactAsync(upstream, payload).ConfigureAwait(false) ? payload : null;
+            return await ReadExactAsync(stream, payload).ConfigureAwait(false) ? payload : null;
         }
 
         private async Task<bool> ReadExactAsync(Stream stream, byte[] buffer)
@@ -268,20 +302,25 @@ public partial class PostgresAttachmentStoreTests
             batch.SetLength(0);
         }
 
-        private bool IsTriggerCommandComplete(byte messageType, byte[] payload)
+        private bool ContainsTriggerSql(byte messageType, byte[] payload)
         {
-            if (messageType != (byte)'C' || payload.Length == 0)
+            if (messageType is not ((byte)'P' or (byte)'Q') || payload.Length == 0)
             {
                 return false;
             }
 
-            var tag = Encoding.ASCII.GetString(payload, 0, payload.Length - 1);
-            return tag.StartsWith(_triggerCommandPrefix, StringComparison.Ordinal);
+            var sql = Encoding.UTF8.GetString(payload);
+            return sql.Contains(_triggerSqlSubstring, StringComparison.OrdinalIgnoreCase);
         }
 
         private bool TryClaimIdleCommitDrop(byte[] payload)
             => payload.Length == 1
                 && payload[0] == (byte)'I'
                 && Interlocked.CompareExchange(ref _dropped, 1, 0) == 0;
+
+        private sealed class ConnectionState
+        {
+            public int TriggerArmed;
+        }
     }
 }
