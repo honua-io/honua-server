@@ -617,7 +617,7 @@ internal sealed partial class FeatureQueryBuilder
     {
         latitude = 0;
         longitude = 0;
-        if (query.SpatialFilter is not { IsSimpleEnvelope: true } filter
+        if (query.SpatialFilter is not { IsSimpleEnvelope: true, AntimeridianSplit: false } filter
             || filter.EnvelopeMinX is not double minX
             || filter.EnvelopeMaxX is not double maxX
             || filter.EnvelopeMinY is not double minY
@@ -626,32 +626,20 @@ internal sealed partial class FeatureQueryBuilder
             return false;
         }
 
-        if (!GeographicSridClassifier.IsGeographicSrid(filter.Srid ?? sourceSrid))
+        if (!GeographicSridClassifier.IsGeographicSrid(filter.Srid ?? sourceSrid)
+            || !double.IsFinite(minX)
+            || !double.IsFinite(maxX)
+            || !double.IsFinite(minY)
+            || !double.IsFinite(maxY)
+            || maxX < minX
+            || maxY < minY)
         {
             return false;
         }
 
         latitude = (minY + maxY) / 2d;
-        var span = maxX - minX;
-        longitude = span > 180d
-            ? NormalizeLongitude((minX + maxX) / 2d + 180d)
-            : (minX + maxX) / 2d;
+        longitude = (minX + maxX) / 2d;
         return true;
-    }
-
-    private static double NormalizeLongitude(double longitude)
-    {
-        var wrapped = longitude % 360d;
-        if (wrapped > 180d)
-        {
-            wrapped -= 360d;
-        }
-        else if (wrapped < -180d)
-        {
-            wrapped += 360d;
-        }
-
-        return wrapped;
     }
 
     private static void AppendClusterStatisticsColumns(

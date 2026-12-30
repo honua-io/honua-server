@@ -42,8 +42,14 @@ internal static class AzimuthalGroundPlane
 
     internal static bool EnvelopeFitsOnePlane(double minX, double maxX, double minY, double maxY)
     {
-        var span = maxX - minX;
-        var widthDegrees = span > 180d ? 360d - span : span;
+        if (!double.IsFinite(minX) || !double.IsFinite(maxX)
+            || !double.IsFinite(minY) || !double.IsFinite(maxY)
+            || maxX < minX || maxY < minY)
+        {
+            return false;
+        }
+
+        var widthDegrees = maxX - minX;
         var heightDegrees = maxY - minY;
         var (metresPerDegreeLat, metresPerDegreeLon) = MetresPerDegree((minY + maxY) / 2d);
         var widthMetres = widthDegrees * Math.Max(metresPerDegreeLon, 0d);
