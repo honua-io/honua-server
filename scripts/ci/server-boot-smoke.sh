@@ -13,8 +13,9 @@ cd "${REPO_ROOT}"
 IMAGE="${HONUA_PR_GATE_POSTGIS_IMAGE:-$(grep -oE 'postgis/postgis:[0-9]+(\.[0-9]+)*-[0-9]+(\.[0-9]+)*' tests/dotnet/Honua.TestKit.Postgres/PostgresFixture.cs | head -n 1)}"
 DB_CONTAINER="honua-pr-gate-postgis-${GITHUB_RUN_ID:-local-$$}-${GITHUB_RUN_ATTEMPT:-1}"
 OWNED_SERVER="${SCRIPT_DIR}/owned-server.py"
-SERVER_PORT="$(python3 "${OWNED_SERVER}" port --variable HONUA_SERVER_BOOT_SMOKE_PORT --ci-default 5000)"
-DB_PORT="$(python3 "${OWNED_SERVER}" port --variable HONUA_PR_GATE_POSTGRES_PORT --ci-default 5432)"
+# Several gates run on one machine at the same time, so CI needs free ports too.
+SERVER_PORT="$(python3 "${OWNED_SERVER}" port --variable HONUA_SERVER_BOOT_SMOKE_PORT --ci-default 0)"
+DB_PORT="$(python3 "${OWNED_SERVER}" port --variable HONUA_PR_GATE_POSTGRES_PORT --ci-default 0)"
 LOG_SUFFIX=""
 [[ -n "${GITHUB_RUN_ID:-}" ]] || LOG_SUFFIX="-$$"
 SERVER_LOG="${HONUA_SERVER_BOOT_SMOKE_LOG:-${RUNNER_TEMP:-/tmp}/honua-server-boot-smoke${LOG_SUFFIX}.log}"
@@ -80,7 +81,7 @@ fi
 echo "Starting PostGIS sidecar ${IMAGE}."
 DB_CONTAINER_ID="$(docker run --detach --rm \
     --name "${DB_CONTAINER}" \
-    --publish "0.0.0.0:${DB_PORT}:5432" \
+    --publish "127.0.0.1:${DB_PORT}:5432" \
     --env POSTGRES_DB=honua_test \
     --env POSTGRES_USER=test \
     --env POSTGRES_PASSWORD=test \
