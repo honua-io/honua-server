@@ -709,6 +709,20 @@ public sealed class DagSourceReaderTests
         page.Features[0].Srid.Should().BeNull();
     }
 
+    [UnitTheory]
+    [InlineData("""{}""")]
+    [InlineData("""{"code":"InvalidParameterValue","description":"unknown collection"}""")]
+    [InlineData("""{"features":null}""")]
+    [InlineData("""{"features":{}}""")]
+    [InlineData("""[]""")]
+    [InlineData("\"not-an-object\"")]
+    public void GeoJsonPageReader_MissingOrNonArrayFeatures_ThrowsIncompleteRead(string body)
+    {
+        var act = () => GeoJsonPageReader.ParsePage(body);
+
+        act.Should().Throw<DagSourceIncompleteReadException>();
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

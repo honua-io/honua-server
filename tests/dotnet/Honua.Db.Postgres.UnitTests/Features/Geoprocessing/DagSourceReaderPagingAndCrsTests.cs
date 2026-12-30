@@ -61,6 +61,32 @@ public sealed class DagSourceReaderPagingAndCrsTests
     }
 
     [UnitTest]
+    public async Task WfsAndOgcFeatures_NonFeatureCollectionResponse_ThrowsIncompleteRead()
+    {
+        const string nonFeatureCollection = """{"title":"Service Landing Page","links":[]}""";
+        var wfsReader = new WfsDagSource(
+            new HttpClient(new StaticJsonHandler(nonFeatureCollection)),
+            NullLogger<WfsDagSource>.Instance);
+        var ogcReader = new OgcFeaturesDagSource(
+            new HttpClient(new StaticJsonHandler(nonFeatureCollection)),
+            NullLogger<OgcFeaturesDagSource>.Instance);
+
+        var wfsAct = async () => await CollectAsync(wfsReader.ReadAsync(new DagSourceRequest
+        {
+            ServiceUrl = "https://example.com/wfs",
+            CollectionId = "topp:states",
+        }));
+        var ogcAct = async () => await CollectAsync(ogcReader.ReadAsync(new DagSourceRequest
+        {
+            ServiceUrl = "https://example.com/ogc",
+            CollectionId = "parcels",
+        }));
+
+        await wfsAct.Should().ThrowAsync<DagSourceIncompleteReadException>();
+        await ogcAct.Should().ThrowAsync<DagSourceIncompleteReadException>();
+    }
+
+    [UnitTest]
     public async Task Wfs_ThrowsWhenMaxPagesReached()
     {
         var page1 = """

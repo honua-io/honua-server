@@ -74,6 +74,13 @@ internal static class GeoJsonPageReader
     {
         using var document = JsonDocument.Parse(body);
         var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("features", out var featureArray)
+            || featureArray.ValueKind != JsonValueKind.Array)
+        {
+            throw new DagSourceIncompleteReadException(
+                "Upstream GeoJSON response must be a JSON object containing a 'features' array.");
+        }
 
         var features = new List<DagSourceFeature>();
         string? firstFeatureRaw = null;
@@ -81,14 +88,10 @@ internal static class GeoJsonPageReader
         long? numberMatched = null;
         var responseSrid = ParseCrsSrid(root);
 
-        if (root.TryGetProperty("features", out var featureArray)
-            && featureArray.ValueKind == JsonValueKind.Array)
+        foreach (var feature in featureArray.EnumerateArray())
         {
-            foreach (var feature in featureArray.EnumerateArray())
-            {
-                firstFeatureRaw ??= feature.GetRawText();
-                features.Add(ProjectFeature(feature, responseSrid));
-            }
+            firstFeatureRaw ??= feature.GetRawText();
+            features.Add(ProjectFeature(feature, responseSrid));
         }
 
         if (root.TryGetProperty("numberMatched", out var matched)
