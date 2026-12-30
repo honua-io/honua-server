@@ -89,12 +89,7 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
     {
         _inFlight[jobId] = task;
         _ = task.ContinueWith(
-            static (_, state) =>
-            {
-                var (inFlight, id) = ((ConcurrentDictionary<string, Task>, string))state!;
-                inFlight.TryRemove(id, out _);
-            },
-            (_inFlight, jobId),
+            finished => _inFlight.TryRemove(new KeyValuePair<string, Task>(jobId, finished)),
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
