@@ -723,7 +723,7 @@
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/ops_events.schema.json",
-          "owner": "producer",
+          "owner": "honua-server",
           "sha256": "be9e65dd43d5142a6f06c223de33fbd28e57a3c1c9a8d651616d4bab753e3897"
         },
         {
