@@ -53,6 +53,8 @@ public sealed class AlertOptionsValidator : ConfigurationValidator<AlertOptions>
             $"{nameof(AlertOptions.Evaluation)}.{nameof(AlertEvaluationOptions.LeaderLeaseDuration)}",
             errors);
 
+        ValidateEvaluationHealthThresholds(options.Evaluation, errors);
+
         ValidateTimeSpan(
             options.Dispatch.InitialBackoff,
             TimeSpan.FromMilliseconds(100),
@@ -73,6 +75,8 @@ public sealed class AlertOptionsValidator : ConfigurationValidator<AlertOptions>
             TimeSpan.FromMinutes(1),
             $"{nameof(AlertOptions.Dispatch)}.{nameof(AlertDispatchOptions.IdleDelay)}",
             errors);
+
+        ValidateDispatchThresholds(options.Dispatch, errors);
 
         if (options.Dispatch.InitialBackoff > options.Dispatch.MaxBackoff)
         {
@@ -115,6 +119,47 @@ public sealed class AlertOptionsValidator : ConfigurationValidator<AlertOptions>
             errors);
 
         ValidateOps(options.Ops, errors);
+    }
+
+    private static void ValidateEvaluationHealthThresholds(AlertEvaluationOptions evaluation, List<string> errors)
+    {
+        ValidateTimeSpan(
+            evaluation.HeartbeatStalenessThreshold,
+            TimeSpan.FromMilliseconds(100),
+            TimeSpan.FromHours(24),
+            $"{nameof(AlertOptions.Evaluation)}.{nameof(AlertEvaluationOptions.HeartbeatStalenessThreshold)}",
+            errors);
+
+        ValidateTimeSpan(
+            evaluation.NoLeaderThreshold,
+            TimeSpan.FromMilliseconds(100),
+            TimeSpan.FromHours(24),
+            $"{nameof(AlertOptions.Evaluation)}.{nameof(AlertEvaluationOptions.NoLeaderThreshold)}",
+            errors);
+    }
+
+    private static void ValidateDispatchThresholds(AlertDispatchOptions dispatch, List<string> errors)
+    {
+        ValidateTimeSpan(
+            dispatch.CircuitBreakerCooldown,
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromHours(24),
+            $"{nameof(AlertOptions.Dispatch)}.{nameof(AlertDispatchOptions.CircuitBreakerCooldown)}",
+            errors);
+
+        ValidateTimeSpan(
+            dispatch.RetentionSweepInterval,
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromHours(24),
+            $"{nameof(AlertOptions.Dispatch)}.{nameof(AlertDispatchOptions.RetentionSweepInterval)}",
+            errors);
+
+        ValidateTimeSpan(
+            dispatch.HeartbeatStalenessThreshold,
+            TimeSpan.FromMilliseconds(100),
+            TimeSpan.FromHours(24),
+            $"{nameof(AlertOptions.Dispatch)}.{nameof(AlertDispatchOptions.HeartbeatStalenessThreshold)}",
+            errors);
     }
 
     private static void ValidateOps(AlertOpsOptions ops, List<string> errors)

@@ -102,4 +102,35 @@ public sealed class AlertOptionsValidatorTests
         Assert.Contains(result.Failures ?? Array.Empty<string>(), failure => failure.Contains(nameof(AlertEvaluationOptions.WorkerName), StringComparison.Ordinal));
         Assert.Contains(result.Failures ?? Array.Empty<string>(), failure => failure.Contains(nameof(AlertEvaluationOptions.LeaderElectionMode), StringComparison.Ordinal));
     }
+
+    [UnitTest]
+    public void Validate_NonPositiveThresholdTimeSpans_ReturnsFailure()
+    {
+        var cases = new (string ExpectedPath, Action<AlertOptions, TimeSpan> SetValue)[]
+        {
+            ("Dispatch.CircuitBreakerCooldown", (o, v) => o.Dispatch.CircuitBreakerCooldown = v),
+            ("Dispatch.RetentionSweepInterval", (o, v) => o.Dispatch.RetentionSweepInterval = v),
+            ("Dispatch.HeartbeatStalenessThreshold", (o, v) => o.Dispatch.HeartbeatStalenessThreshold = v),
+            ("Evaluation.HeartbeatStalenessThreshold", (o, v) => o.Evaluation.HeartbeatStalenessThreshold = v),
+            ("Evaluation.NoLeaderThreshold", (o, v) => o.Evaluation.NoLeaderThreshold = v),
+        };
+
+        foreach (var invalidValue in new[] { TimeSpan.Zero, TimeSpan.FromSeconds(-1) })
+        {
+            foreach (var (expectedPath, setValue) in cases)
+            {
+                var options = new AlertOptions();
+                setValue(options, invalidValue);
+
+                var result = _validator.Validate(null, options);
+
+                Assert.False(result.Succeeded, $"Expected failure for {expectedPath}={invalidValue}.");
+                Assert.Contains(
+                    result.Failures ?? Array.Empty<string>(),
+                    failure => failure.Contains(expectedPath, StringComparison.Ordinal));
+            }
+        }
+
+        Assert.True(_validator.Validate(null, new AlertOptions()).Succeeded);
+    }
 }
