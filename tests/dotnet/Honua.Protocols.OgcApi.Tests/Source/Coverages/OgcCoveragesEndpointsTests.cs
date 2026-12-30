@@ -333,7 +333,7 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         command.Parameters.AddWithValue("uly", transform[3]);
         command.Parameters.AddWithValue("sx", transform[1]);
         command.Parameters.AddWithValue("sy", transform[5]);
-        command.Parameters.AddWithValue("srid", raster.Srid);
+        command.Parameters.AddWithValue("srid", raster.Srid!.Value);
         command.Parameters.AddWithValue("clip", clip.Geometry);
         command.Parameters.AddWithValue("clipSrid", clip.Srid!.Value);
         await using var reader = await command.ExecuteReaderAsync();
@@ -341,7 +341,6 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         reader.IsDBNull(0).Should().BeFalse("projected subset clip must intersect the raster");
         return (reader.GetInt32(0), reader.GetInt32(1), reader.GetInt64(2));
     }
-
 
     [IntegrationTheory]
     [InlineData("EPSG:4326", "http://www.opengis.net/def/crs/EPSG/0/4326", "37.7,-122.5,37.9,-122.3")]
