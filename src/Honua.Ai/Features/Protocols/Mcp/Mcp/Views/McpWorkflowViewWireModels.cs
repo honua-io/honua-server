@@ -80,17 +80,11 @@ internal sealed class McpWorkflowViewSummary
     [JsonPropertyName("description")]
     public string Description { get; set; } = string.Empty;
 
+    [JsonPropertyName("address")]
+    public string Address { get; set; } = string.Empty;
+
     [JsonPropertyName("revision")]
     public string Revision { get; set; } = string.Empty;
-
-    [JsonPropertyName("revisionDigest")]
-    public string RevisionDigest { get; set; } = string.Empty;
-
-    [JsonPropertyName("membershipDigest")]
-    public string MembershipDigest { get; set; } = string.Empty;
-
-    [JsonPropertyName("descriptorDigest")]
-    public string DescriptorDigest { get; set; } = string.Empty;
 
     [JsonPropertyName("toolCount")]
     public int ToolCount { get; set; }
@@ -100,6 +94,9 @@ internal sealed class McpWorkflowViewSummary
 
     [JsonPropertyName("estimatedTokens")]
     public int EstimatedTokens { get; set; }
+
+    [JsonPropertyName("tools")]
+    public IReadOnlyList<string> Tools { get; set; } = [];
 
     [JsonPropertyName("stages")]
     public IReadOnlyList<string> Stages { get; set; } = [];

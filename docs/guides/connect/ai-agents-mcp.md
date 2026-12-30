@@ -373,7 +373,7 @@ The eight ops-evidence tools on this page (`honua_ops_health`, `honua_ops_findin
 
 The complete catalog is intentionally broad — it exists for parity and as the expert escape hatch — but handing every descriptor to a model in one turn hurts tool-selection reliability. The server therefore publishes **named, server-authored workflow views**: bounded subsets of the *same* canonical catalog, selected by server-owned stage rules.
 
-Discover the published views with `honua_list_capabilities`; each entry carries the view `name`, `title`, `description`, `revision`, its deterministic `revisionDigest` / `membershipDigest` / `descriptorDigest`, its `toolCount`, and the measured `descriptorBytes` / `estimatedTokens`. Clients must not keep their own list of view names or tool names.
+Discover the published views with `honua_list_capabilities`; each entry carries the view `name`, `title`, `description`, `address`, `revision`, its `tools` and `toolCount`, and the measured `descriptorBytes` / `estimatedTokens`. Clients must not keep their own list of view names or tool names. The `instructions` of the `initialize` result also name each view, what it is for and its address. When a call fails and the tool is not in the view of the connection, the answer names the view that lists it. The digests of a view are in the `_meta` of its `tools/list` result.
 
 Select a view four ways, highest precedence first:
 
