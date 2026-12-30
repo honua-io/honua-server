@@ -304,6 +304,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
+        catch (ValidationException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateValidationError(context, ex);
+        }
         catch (ResourceAccessDeniedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
@@ -634,7 +639,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 {
                     if (updateResult.IsPreconditionFailure)
                     {
-                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch, resource);
+                        return CreateConcurrentUpdateResult(
+                            updateResult.PreconditionFailureFeature,
+                            (ifMatch, ResolveEffectiveIfNoneMatch(context, ifNoneMatch)),
+                            resource);
                     }
 
                     if (IsNotFound(updateResult))
@@ -687,6 +695,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
+        catch (ValidationException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateValidationError(context, ex);
+        }
         catch (ResourceAccessDeniedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
@@ -708,23 +721,42 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
     }
 
-    private IResult CreateConcurrentUpdateResult(Feature? current, string? ifMatch, MetadataV2Object resource)
+    private static string? ResolveEffectiveIfNoneMatch(HttpContext context, string? ifNoneMatch)
+        => string.IsNullOrWhiteSpace(ifNoneMatch)
+            ? context.Request.Headers.IfNoneMatch.ToString()
+            : ifNoneMatch;
+
+    private IResult CreateConcurrentUpdateResult(
+        Feature? current,
+        (string? IfMatch, string? IfNoneMatch) preconditions,
+        MetadataV2Object resource)
     {
-        var conditionFailed = false;
-        if (!string.IsNullOrWhiteSpace(ifMatch))
+        var currentETag = current.HasValue
+            ? OgcFeatureEntityTag.Compute(current.Value, _etagService, resource)
+            : null;
+        if (!string.IsNullOrWhiteSpace(preconditions.IfMatch) &&
+            (currentETag is null || !OgcFeatureEntityTag.MatchesEntityOrRepresentation(preconditions.IfMatch, currentETag, _etagService)))
         {
-            conditionFailed = !current.HasValue || !OgcFeatureEntityTag.MatchesEntityOrRepresentation(
-                ifMatch, OgcFeatureEntityTag.Compute(current.Value, _etagService, resource), _etagService);
-        }
-        return !conditionFailed
-            ? Results.Problem(
-                statusCode: StatusCodes.Status409Conflict,
-                title: "Conflict",
-                detail: EditOperationResult.ConcurrentChangeMessage)
-            : Results.Problem(
+            return Results.Problem(
                 statusCode: StatusCodes.Status412PreconditionFailed,
                 title: "Precondition Failed",
                 detail: "The resource has been modified since the provided ETag.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(preconditions.IfNoneMatch) &&
+            currentETag is not null &&
+            OgcFeatureEntityTag.MatchesEntityOrRepresentation(preconditions.IfNoneMatch, currentETag, _etagService, allowWeak: true))
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status412PreconditionFailed,
+                title: "Precondition Failed",
+                detail: "The resource matches the If-None-Match precondition.");
+        }
+
+        return Results.Problem(
+            statusCode: StatusCodes.Status409Conflict,
+            title: "Conflict",
+            detail: EditOperationResult.ConcurrentChangeMessage);
     }
 
     public async Task<IResult> HandlePatchFeatureAsync(
@@ -963,7 +995,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 {
                     if (updateResult.IsPreconditionFailure)
                     {
-                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch, resource);
+                        return CreateConcurrentUpdateResult(
+                            updateResult.PreconditionFailureFeature,
+                            (ifMatch, ResolveEffectiveIfNoneMatch(context, ifNoneMatch)),
+                            resource);
                     }
 
                     if (IsNotFound(updateResult))
@@ -1016,6 +1051,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
+        catch (ValidationException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateValidationError(context, ex);
+        }
         catch (ResourceAccessDeniedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
@@ -1053,14 +1093,14 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         var editAdapterResult = await _editParameterAdapter.ConvertAsync(request, resource, cancellationToken);
         if (!editAdapterResult.IsSuccess || editAdapterResult.EditRequest == null)
         {
-            throw new InvalidOperationException(editAdapterResult.ErrorMessage ?? "Invalid edit request.");
+            throw new ValidationException(editAdapterResult.ErrorMessage ?? "Invalid edit request.");
         }
 
         var optimizedEdit = _editProcessor.OptimizeEdit(editAdapterResult.EditRequest.Value, resource);
         var editValidation = _editProcessor.ValidateEdit(optimizedEdit, resource);
         if (!editValidation.IsValid)
         {
-            throw new InvalidOperationException(editValidation.ErrorMessage ?? "Invalid edit request.");
+            throw new ValidationException(editValidation.ErrorMessage ?? "Invalid edit request.");
         }
 
         var gateTarget = new OgcFeatureEditGate.Target(context, resource, request) { LayerId = layerId, Reader = _featureReader };
@@ -1313,6 +1353,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
         var feature = buildResult.Feature
             ?? throw new InvalidOperationException("Feature build result was missing the feature payload.");
+        if (EditProcessor.DescribeCreateAttributeRejection(resource, feature.Attributes) is { } requiredError)
+        {
+            return PreparedBatchValidationResult.Failure(CreateBatchFailure(operation.Id, requiredError, 400));
+        }
 
         return PreparedBatchValidationResult.Success(new PreparedBatchOperation(
             OperationKind: BatchOperationKind.Create,

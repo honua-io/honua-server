@@ -6,6 +6,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Events;
 using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Ogc.Api.Features;
@@ -376,6 +377,76 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
         batchResponse!.HasErrors.Should().BeFalse();
         batchResponse.SuccessCount.Should().Be(2);
     }
+
+    [IntegrationTest]
+    [Operation(Operations.BulkCreate)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
+    public async Task Batch_CreateOmittingRequiredField_ReturnsUnprocessableEntityWithPerOperationBadRequest()
+    {
+        await WithRequiredNameFieldAsync(async () =>
+        {
+            var batchRequest = new BatchRequest
+            {
+                Operations =
+                [
+                    new BatchOperation
+                    {
+                        Id = "missing-name",
+                        Type = "CREATE",
+                        Feature = CreatePointFeatureWithoutName("[-122.4, 37.7]")
+                    }
+                ]
+            };
+            using var content = new StringContent(
+                JsonSerializer.Serialize(batchRequest, OgcJsonContext.Default.BatchRequest),
+                Encoding.UTF8,
+                MediaTypes.Json);
+            using var response = await _fixture.Client.PostAsync(
+                $"/ogc/features/collections/{TestLayerId}/items/batch",
+                content);
+
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, body);
+            var batchResponse = JsonSerializer.Deserialize(body, OgcJsonContext.Default.BatchOperationResponse);
+            batchResponse!.HasErrors.Should().BeTrue();
+            batchResponse.Results.Should().ContainSingle();
+            batchResponse.Results[0].StatusCode.Should().Be(400);
+            batchResponse.Results[0].ErrorMessage.Should().Contain("name");
+        });
+    }
+
+    private async Task WithRequiredNameFieldAsync(Func<Task> action)
+    {
+        _fixture.UpdateV2ResourceSchemaField(TestLayerId, new MetadataV2Field
+        {
+            Name = "name",
+            Type = MetadataV2FieldType.String,
+            Nullable = false,
+            Description = "Name"
+        });
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            _fixture.UpdateV2ResourceSchemaField(TestLayerId, new MetadataV2Field
+            {
+                Name = "name",
+                Type = MetadataV2FieldType.String,
+                Nullable = true,
+                Description = "Name"
+            });
+        }
+    }
+
+    private static GeoJsonFeature CreatePointFeatureWithoutName(string coordinatesJson)
+        => new()
+        {
+            Type = "Feature",
+            Geometry = new SimpleGeoJsonGeometry { Type = "Point", CoordinatesJson = coordinatesJson },
+            Properties = new Dictionary<string, object?> { ["category"] = "city" }
+        };
 
     private static GeoJsonFeature CreatePointFeature(string name, string coordinatesJson)
     {

@@ -1,10 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Infrastructure.Events;
 using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Ogc.Api.Features;
@@ -14,6 +17,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit.Helpers;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
@@ -645,6 +649,43 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
         body.Should().Contain("must be");
+    }
+
+    [IntegrationTheory]
+    [InlineData("PUT")]
+    [InlineData("PATCH")]
+    [Operation(Operations.Update)]
+    [Endpoint("PUT /ogc/features/collections/{collectionId}/items/{featureId}")]
+    [Endpoint("PATCH /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task ConcurrentUpdate_WithMatchingIfNoneMatch_ReturnsPreconditionFailed(string method)
+    {
+        Feature? concurrentFeature = null;
+        var writer = Substitute.For<IFeatureWriter>();
+        writer.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(_ =>
+            Task.FromResult(new FeatureEditResult
+            {
+                UpdateResults = [EditOperationResult.PreconditionFailed(concurrentFeature!.Value.Id) with { PreconditionFailureFeature = concurrentFeature }],
+                WasRolledBack = true
+            }));
+        await using var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ReplaceService(writer);
+        await fixture.InitializeAsync();
+
+        var existingId = await fixture.InsertFeatureAsync(TestLayerId, "Version1");
+        concurrentFeature = Feature.Create(existingId, null, ImmutableDictionary<string, object?>.Empty.Add("name", "Version2"));
+        var concurrentEtag = FeatureVersionToken.Compute(concurrentFeature.Value);
+
+        var body = method == "PUT"
+            ? """{"type":"Feature","geometry":null,"properties":{"name":"ClientUpdate"}}"""
+            : """{"properties":{"name":"ClientUpdate"}}""";
+        var mediaType = method == "PUT" ? MediaTypes.GeoJson : "application/merge-patch+json";
+        using var request = new HttpRequestMessage(new HttpMethod(method), $"/ogc/features/collections/{TestLayerId}/items/{existingId}")
+        {
+            Content = new StringContent(body, Encoding.UTF8, mediaType)
+        };
+        request.Headers.TryAddWithoutValidation("If-None-Match", concurrentEtag);
+
+        using var response = await fixture.Client.SendAsync(request);
+        response.StatusCode.Should().Be(HttpStatusCode.PreconditionFailed, await response.Content.ReadAsStringAsync());
     }
 
     private sealed class ThrowingFeatureChangeEventPublisher : IFeatureChangeEventPublisher
