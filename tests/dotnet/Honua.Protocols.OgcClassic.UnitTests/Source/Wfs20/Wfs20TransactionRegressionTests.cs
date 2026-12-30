@@ -178,8 +178,11 @@ public sealed class Wfs20TransactionRegressionTests
         var provider = BuildSingleLayerProvider(resource);
         var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>());
         var writer = new OutboxCapableRecordingWriter((_, _) => throw new InvalidOperationException("should not write"));
-        var transform = new ThrowingCoordinateTransformService(
-            new ServiceUnavailableException("Database query slot timed out.", retryAfterSeconds: 4));
+        var transform = Substitute.For<ICoordinateTransformService>();
+#pragma warning disable CA2012 // NSubstitute setup for a ValueTask-returning member.
+        transform.TransformPointsAsync(Arg.Any<double[]>(), Arg.Any<double[]>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ValueTask.FromException<bool>(new ServiceUnavailableException("Database query slot timed out.", retryAfterSeconds: 4)));
+#pragma warning restore CA2012
         var queryServices = new Wfs20QueryServices(
             reader, provider, Substitute.For<IFilterExpressionService>(),
             new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
