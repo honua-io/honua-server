@@ -2894,31 +2894,25 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         CancellationToken cancellationToken)
     {
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        await AcquireBackfillLockAsync(connection, transaction, RasterStatisticsLockNamespace, HashLockKey(rasterId), cancellationToken).ConfigureAwait(false);
-
-        // Another request may have computed and committed while we waited on the lock.
-        var lookup = new RasterStatisticsLookup
-        {
-            Connection = connection,
-            Transaction = transaction,
-            LayerId = layerId,
-            RasterId = rasterId
-        };
-        var persisted = await ReadPersistedRasterStatisticsAsync(lookup, cancellationToken).ConfigureAwait(false);
-        if (persisted.Count > 0)
-        {
-            await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-            return persisted;
-        }
-
         try
         {
-            // Grant this single-flight transaction the dedicated compute budget so a
-            // county-scale ST_SummaryStats can finish and persist instead of timing out.
             await ApplyStatisticsComputeBudgetAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+            await AcquireBackfillLockAsync(connection, transaction, RasterStatisticsLockNamespace, HashLockKey(rasterId), cancellationToken).ConfigureAwait(false);
 
-            // Compute and persist in a single statement (mirrors the import-time
-            // ComputeAndStoreStatisticsAsync semantics, including nodata_pixel_count).
+            var lookup = new RasterStatisticsLookup
+            {
+                Connection = connection,
+                Transaction = transaction,
+                LayerId = layerId,
+                RasterId = rasterId
+            };
+            var persisted = await ReadPersistedRasterStatisticsAsync(lookup, cancellationToken).ConfigureAwait(false);
+            if (persisted.Count > 0)
+            {
+                await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+                return persisted;
+            }
+
             await using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;
@@ -2940,10 +2934,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             PostgresRasterLog.RasterStatisticsBackfilled(_logger, layerId, rasterId, stats.Count);
             return stats;
         }
-        catch (PostgresException ex)
+        catch (PostgresException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            // Persistence is best-effort: fall back to computing without persisting so
-            // read-only deployments keep working (at the old per-request cost).
             await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             PostgresRasterLog.RasterStatisticsPersistFailed(_logger, ex, layerId, rasterId);
             return await ComputeRasterStatisticsAsync(connection, layerId, rasterId, cancellationToken).ConfigureAwait(false);
@@ -2960,11 +2952,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         CancellationToken cancellationToken)
     {
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        await AcquireBackfillLockAsync(connection, transaction, LayerStatisticsLockNamespace, layerId, cancellationToken).ConfigureAwait(false);
-
-        // Grant this single-flight transaction the dedicated compute budget so a large-mosaic
-        // ST_SummaryStats can finish and persist instead of timing out.
         await ApplyStatisticsComputeBudgetAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+        await AcquireBackfillLockAsync(connection, transaction, LayerStatisticsLockNamespace, layerId, cancellationToken).ConfigureAwait(false);
 
         List<RasterStatistics> persisted;
         try
@@ -3281,6 +3270,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
+        command.CommandTimeout = StatisticsComputeTimeoutSeconds;
         command.CommandText = "SELECT pg_advisory_xact_lock(@namespace, @lockKey);";
         AddParameter(command, "@namespace", lockNamespace);
         AddParameter(command, "@lockKey", lockKey);
@@ -3292,10 +3282,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         DbTransaction transaction,
         CancellationToken cancellationToken)
     {
+        var timeoutMs = StatisticsComputeTimeoutSeconds * 1000;
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = FormattableString.Invariant(
-            $"SET LOCAL statement_timeout = {StatisticsComputeTimeoutSeconds * 1000}");
+            $"SET LOCAL statement_timeout = {timeoutMs}; SET LOCAL lock_timeout = {timeoutMs}");
         command.CommandTimeout = StatisticsComputeTimeoutSeconds;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
