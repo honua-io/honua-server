@@ -4,6 +4,7 @@
 using System.Net;
 using FluentAssertions;
 using Honua.Db.Postgres.Features.Migration;
+using Honua.TestKit.Attributes;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
@@ -208,6 +209,22 @@ public sealed class GeoservicesImportFailureMessageTests
         message.Should().Contain("commit outcome could not be confirmed");
         message.Should().NotContain("No imported data was committed");
         message.Should().NotContain("Imported rows were already committed");
+        message.Should().NotContain(Secret);
+    }
+
+    [UnitTest]
+    public void BuildImportFailureMessage_LockNotAvailable_ExplainsAnotherImportOrPublish()
+    {
+        var exception = new PostgresException($"could not obtain lock: {Secret}", "ERROR", "ERROR", PostgresErrorCodes.LockNotAvailable);
+
+        var message = GeoservicesImportService.BuildImportFailureMessage(
+            exception, GeoservicesImportService.ImportFailureStage.Finalizing);
+
+        message.Should().StartWith("GEOSERVICES_IMPORT_DATABASE_ERROR:");
+        message.Should().Contain("Another import or publish is currently using the target table");
+        message.Should().Contain("SQLSTATE 55P03");
+        message.Should().Contain("Wait for the other operation to finish and retry");
+        message.Should().Contain("No imported data was committed");
         message.Should().NotContain(Secret);
     }
 }
