@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Security.Cryptography.X509Certificates;
 using System.Security.Cryptography.Xml;
 using System.Text;
 using System.Xml;
@@ -221,7 +222,7 @@ public sealed class ExclusiveCanonicalizerTests
             """;
     }
 
-    private static string SignLogoutRequestForTest(string xml, System.Security.Cryptography.X509Certificates.X509Certificate2 cert)
+    private static string SignLogoutRequestForTest(string xml, X509Certificate2 cert)
     {
         var document = new XmlDocument { PreserveWhitespace = true };
         document.LoadXml(xml);
