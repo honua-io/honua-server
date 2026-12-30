@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Federation.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -88,19 +89,35 @@ public sealed class FeatureOrderingTests
     }
 
     [UnitTest]
-    public void Apply_LargeInt64AndUInt64Values_SortWithExactPrecision()
+    public void Apply_LargeInt64Values_SortWithExactPrecision()
     {
         var resource = NumericResource();
 
-        var longFeatures = ImmutableArray.Create(
-            Feature(9007199254740993L, ("rank", 9007199254740993L)),
-            Feature(9007199254740992L, ("rank", 9007199254740992L)),
-            Feature(9007199254740994L, ("rank", 9007199254740994L)));
-        var orderedLongs = FeatureOrdering.Apply(
-            longFeatures,
-            new FeatureSort([OrderByClause.Asc("OBJECTID")], resource),
+        var rankedFeatures = ImmutableArray.Create(
+            Feature(1, ("rank", 9007199254740994L)),
+            Feature(2, ("rank", 9007199254740993L)),
+            Feature(3, ("rank", 9007199254740992L)));
+        var orderedByRank = FeatureOrdering.Apply(
+            rankedFeatures,
+            new FeatureSort([OrderByClause.Asc("rank")], resource),
             CancellationToken.None);
-        Assert.Equal([9007199254740992L, 9007199254740993L, 9007199254740994L], orderedLongs.Select(f => f.Id));
+        Assert.Equal([3L, 2L, 1L], orderedByRank.Select(f => f.Id));
+
+        var primaryIdFeatures = ImmutableArray.Create(
+            Feature(9007199254740992L, ("rank", 1L)),
+            Feature(9007199254740993L, ("rank", 2L)),
+            Feature(9007199254740994L, ("rank", 3L)));
+        var orderedByPrimaryIdDesc = FeatureOrdering.Apply(
+            primaryIdFeatures,
+            new FeatureSort([OrderByClause.Desc("OBJECTID")], resource),
+            CancellationToken.None);
+        Assert.Equal([9007199254740994L, 9007199254740993L, 9007199254740992L], orderedByPrimaryIdDesc.Select(f => f.Id));
+    }
+
+    [UnitTest]
+    public void Apply_LargeUInt64Values_SortWithExactPrecision()
+    {
+        var resource = NumericResource();
 
         var ulongFeatures = ImmutableArray.Create(
             Feature(1, ("rank", 18446744073709551615UL)),
@@ -131,6 +148,40 @@ public sealed class FeatureOrderingTests
         Assert.True(FederationLocalRefinement.CompareValues(9007199254740992.0, 9007199254740993L, NullOrdering.Default, true) < 0);
         Assert.True(FederationLocalRefinement.CompareValues(double.NaN, 1L, NullOrdering.Default, true) < 0);
         Assert.True(FederationLocalRefinement.CompareValues(1L, double.NaN, NullOrdering.Default, true) > 0);
+    }
+
+    [UnitTheory]
+    [InlineData(0.1, "0.1", 1)]
+    [InlineData(0.25, "0.25", 0)]
+    [InlineData(-2.5, "-2.4", -1)]
+    [InlineData(-0.1, "-0.1", -1)]
+    [InlineData(-1.0, "1", -1)]
+    [InlineData(1.0, "-1", 1)]
+    [InlineData(0.0, "0", 0)]
+    [InlineData(-0.0, "0", 0)]
+    [InlineData(0.0, "1", -1)]
+    [InlineData(0.0, "-1", 1)]
+    [InlineData(double.NegativeInfinity, "-79228162514264337593543950335", -1)]
+    [InlineData(double.PositiveInfinity, "79228162514264337593543950335", 1)]
+    [InlineData(1e300, "79228162514264337593543950335", 1)]
+    [InlineData(-1e300, "-79228162514264337593543950335", -1)]
+    [InlineData(1e-300, "0.0000000000000000000000000001", -1)]
+    [InlineData(1e-300, "0", 1)]
+    [InlineData(double.Epsilon, "0", 1)]
+    [InlineData(double.Epsilon, "0.0000000000000000000000000001", -1)]
+    public void CompareValues_MixedDoubleAndDecimal_UsesExactNumericOrder(
+        double floating,
+        string exactText,
+        int expectedSign)
+    {
+        var exact = decimal.Parse(exactText, CultureInfo.InvariantCulture);
+
+        Assert.Equal(
+            expectedSign,
+            Math.Sign(FederationLocalRefinement.CompareValues(floating, exact, NullOrdering.Default, true)));
+        Assert.Equal(
+            -expectedSign,
+            Math.Sign(FederationLocalRefinement.CompareValues(exact, floating, NullOrdering.Default, true)));
     }
 
     private static MetadataV2Object NumericResource() => new()
