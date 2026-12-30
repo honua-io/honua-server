@@ -311,6 +311,36 @@ recovered; restore the matching file-storage backup instead.
 - **Startup migration failure after restore** — the restored schema is newer than the deployed image (you restored a dump taken under a later release); deploy the matching or newer application version.
 - **Attachments 404 after restore** — file-storage snapshot not restored or `FileStorage__*` settings point at a different bucket/volume.
 - **Startup refused: `Managed-key startup validation could not verify ...`** — the configured workload identity cannot access the wrapping key, the wrapping key identifier does not match the key that protected the restored database, or a persisted key-ring row is missing for existing protected records. Confirm `Operations__SecretChannel__*` matches the original immutable KMS key ARNs or Vault Transit key names and that the workload identity has encrypt/decrypt permission. If the operation key-ring wrapping key is permanently lost, follow [Recovering from permanently lost wrapping keys](#recovering-from-permanently-lost-wrapping-keys).
+- **`Configuration document <kind>/<key> at revision <n> cannot be decrypted`** — the server encrypts each saved setting for its kind, key and revision. Either the operation key-ring key is not available, or the row was not written by the server for that revision. Make the key available again and restart the server, or restore the full dump. If only this setting is lost, replace it with an administrator API key. `GET /monitoring/health/comprehensive` reports `saved-settings` as degraded, with the kind and key of each lost setting, until you do. If the server does not start, see the next entry.
+  - Server settings (`runtime-server-settings`): save them again. Until then the public catalog is closed, and the record limit goes back to the configured maximum, which can be higher than the one you saved. Send every field you use: a field you leave out goes back to its default, and the public catalog stays closed.
+  - Browser origins (`runtime-cors`): save them again. Until then every browser origin is refused.
+  - Agent limits (`agent-authority-ceiling`): save the limit of each agent again until the check clears; the key is a hash, so it does not name the agent. Until then no agent operation that checks a limit works.
+  - Identity providers (`oidc-provider`): create the provider again, then delete the one the message names (`DELETE /api/v1/admin/oidc/providers/<key>`). A license for one provider refuses the second, so delete first there. Do both steps together, while no users are on the server. Until then nobody can sign in through that provider; it still counts as configured.
+  - Rate-limit policies (`rate-limit-policy`): delete the one the message names (`DELETE /api/v1/admin/rate-limits/<key>`), then create it again. While any one is unreadable, no policy applies: requests are held only to the global limit, which can be higher than the policy allowed.
+  - Any other kind: delete its row, `DELETE FROM honua.configuration_documents WHERE kind = '<kind>' AND key = '<key>';`, then save the setting again. If administrators must sign in with a client certificate and `client-certificate-trust` is unreadable, the whole admin API refuses them, so use this SQL. After you delete a `client-certificate-trust` row, check client-certificate trust, including revocations and disabled profiles, before you let users in.
+- **The server does not start and names `the persisted key ring`** — with a managed key ring, startup checks every encrypted row before it serves requests. A damaged row in another table, such as tokens, operation secrets or jobs, also stops it; the SQL below does not find those. For saved settings there are two cases:
+  - A setting needs a key that is not in the ring. Restore the full dump, with its keys. If the key is lost for good, follow [Recovering from permanently lost wrapping keys](#recovering-from-permanently-lost-wrapping-keys).
+  - A saved setting, or an older revision of one, is damaged. Stop the server, take a dump, and find the damaged rows in both tables:
+
+    ```sql
+    SELECT 'current' AS copy, kind, key FROM honua.configuration_documents
+    WHERE length(payload) < 20 OR substring(payload from 1 for 4) <> '\x09f0c9f0'
+    UNION ALL
+    SELECT 'history', kind, key FROM honua.configuration_document_revisions
+    WHERE length(payload) < 20 OR substring(payload from 1 for 4) <> '\x09f0c9f0';
+    ```
+
+    Restore the full dump if you can. Otherwise delete those rows, in this order, start the server, and save each `current` setting again. Deleting a setting through the API is not enough, because its history keeps the damaged copy.
+
+    A deleted setting counts as never saved, so keep users and public traffic away until you have saved the lost ones. Without server settings the public catalog is open. Without its limit, an agent can read, and its changes wait for approval. Without saved browser origins, the ones in the configuration apply. Check client-certificate trust, including revocations and disabled profiles, before you let users in.
+
+    ```sql
+    DELETE FROM honua.configuration_documents
+    WHERE length(payload) < 20 OR substring(payload from 1 for 4) <> '\x09f0c9f0';
+    DELETE FROM honua.configuration_document_revisions
+    WHERE length(payload) < 20 OR substring(payload from 1 for 4) <> '\x09f0c9f0';
+    ```
+- **Settings unreadable after a data-only restore** — restore the full dump, as above. A `pg_restore --data-only` into an existing schema fires the triggers that number revisions, so the restored settings no longer match their encryption. If you must restore data only, add `--disable-triggers`, which needs a superuser.
 - **Startup refused: `this database holds protected records ... written under earlier process-local keys`** — protected state was written without a managed wrapping key (for example in `Development` mode), so the process-local keys no longer exist. Start from an empty database (or run [Recovering from permanently lost wrapping keys](#recovering-from-permanently-lost-wrapping-keys) for operation-ring rows) and configure `Operations__SecretChannel__KeyRingProvider` before saving durable protected state.
 
 ## Launch Stack (AWS)

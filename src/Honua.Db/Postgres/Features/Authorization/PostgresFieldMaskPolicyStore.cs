@@ -5,13 +5,14 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Security;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Authorization;
 
-internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILayerFieldMaskPolicyLookup, IRegisteredLayerPolicyLookup
+internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILayerFieldMaskPolicyLookup, IRegisteredLayerPolicyLookup, IScopedFieldMaskAttributeLookup
 {
     private const string PolicyColumns = "policy_id, role, service, layer, attribute, description, created_at, updated_at";
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
@@ -166,6 +167,69 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
         var masks = new NpgsqlBatchCommand(PostgresPolicyStoreHelpers.LayerPolicySql(PolicyColumns, _table, services));
         PostgresPolicyStoreHelpers.BindLayerParameters(masks.Parameters, services, query.Layer);
         return masks;
+    }
+
+    public bool CanReadScopedAttributes => System.Transactions.Transaction.Current is null
+        && !PostgresMutationTransaction.TryBorrow(_connectionProvider, out _);
+
+    public async Task<IReadOnlyList<ScopedFieldMaskMatch>> GetScopedAttributesAsync(
+        FieldMaskScope scope,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope.Roles);
+        ArgumentNullException.ThrowIfNull(scope.Services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(scope.Layer);
+        foreach (var service in scope.Services)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(service);
+        }
+
+        // Group byte-identical attribute names only; FieldMaskSource owns trimming, case
+        // folding, and fallback ordering when multiple spellings collide.
+        var sql = $"""
+            SELECT attribute COLLATE pg_catalog."C",
+                   bool_or(role = '*' OR LOWER(role) = ANY(@role_names)),
+                   bool_or(btrim(role) <> '*' AND LOWER(role) = ANY(@role_names)),
+                   bool_or(btrim(role) = '*' OR NOT (btrim(service) = '*' AND btrim(layer) = '*'))
+            FROM {_table}
+            WHERE (service = '*' OR LOWER(service) IN (SELECT LOWER(s) FROM unnest(@services) AS scopes(s)))
+              AND (layer = '*' OR LOWER(layer) = LOWER(@layer))
+            GROUP BY attribute COLLATE pg_catalog."C"
+            """;
+        var roleNames = PostgresPolicyStoreHelpers.NormalizeRoles(scope.Roles).Distinct().ToArray();
+        var services = PostgresPolicyStoreHelpers.NormalizeServiceScopes(scope.Services);
+        await using var connection = await _connectionProvider.OpenLookupNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("role_names", NpgsqlDbType.Array | NpgsqlDbType.Text, roleNames);
+        command.Parameters.AddWithValue("services", NpgsqlDbType.Array | NpgsqlDbType.Text, services);
+        command.Parameters.AddWithValue("layer", NpgsqlDbType.Varchar, scope.Layer);
+        return await ReadScopedAttributesAsync(command, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<ScopedFieldMaskMatch>> ReadScopedAttributesAsync(
+        NpgsqlCommand command,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = new List<ScopedFieldMaskMatch>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                result.Add(new(reader.GetString(0))
+                {
+                    MatchesRole = reader.GetBoolean(1),
+                    MatchesNamedRole = reader.GetBoolean(2),
+                    IsScopedLayerPolicy = reader.GetBoolean(3),
+                });
+            }
+
+            return result;
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
+        {
+            return [];
+        }
     }
 
     private static async Task<IReadOnlyList<FieldMaskPolicy>> ReadPoliciesAsync(

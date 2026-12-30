@@ -127,6 +127,70 @@ public sealed partial class FormPackageValidatorTests
         result.Issues.Select(item => item.Code).Should().Contain("attachmentTransformUnavailable");
     }
 
+    [UnitTheory]
+    [InlineData("none")]
+    [InlineData("auditOnly")]
+    [InlineData("minimizeAudit")]
+    public async Task ValidateUpload_AllowedPrivacyTransformations_AcceptsUpload(string transformation)
+    {
+        var package = CreateUploadPackage(requiredTransformations: [transformation]);
+
+        var result = await CreateValidator().ValidateAttachmentUploadAsync(RecordVersion(package), UploadDescriptor());
+
+        result.IsValid.Should().BeTrue();
+        result.Issues.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task ValidateUpload_UnsupportedPrivacyTransformation_RejectsUpload()
+    {
+        var package = CreateUploadPackage(requiredTransformations: ["redactExif"]);
+
+        var result = await CreateValidator().ValidateAttachmentUploadAsync(RecordVersion(package), UploadDescriptor());
+
+        result.IsValid.Should().BeFalse();
+        result.Issues.Select(item => item.Code).Should().Contain("attachmentTransformUnavailable");
+    }
+
+    [UnitTest]
+    public async Task ValidateUpload_RequireFaceBlur_RejectsUpload()
+    {
+        var package = CreateUploadPackage(
+            attachmentPolicy: new FormAttachmentPolicy { Enabled = true, RequireFaceBlur = true });
+
+        var result = await CreateValidator().ValidateAttachmentUploadAsync(RecordVersion(package), UploadDescriptor());
+
+        result.IsValid.Should().BeFalse();
+        result.Issues.Select(item => item.Code).Should().Contain("attachmentTransformUnavailable");
+    }
+
+    [UnitTest]
+    public async Task ValidateUpload_RequireRedaction_RejectsUpload()
+    {
+        var package = CreateUploadPackage(
+            attachmentPolicy: new FormAttachmentPolicy { Enabled = true, RequireRedaction = true });
+
+        var result = await CreateValidator().ValidateAttachmentUploadAsync(RecordVersion(package), UploadDescriptor());
+
+        result.IsValid.Should().BeFalse();
+        result.Issues.Select(item => item.Code).Should().Contain("attachmentTransformUnavailable");
+    }
+
+    private static FormPackageDocument CreateUploadPackage(
+        FormAttachmentPolicy? attachmentPolicy = null,
+        string[]? requiredTransformations = null)
+    {
+        var package = CreatePackage(includeAttachment: true);
+        return new FormPackageDocument
+        {
+            Target = package.Target,
+            Fields = package.Fields,
+            SubmitPolicy = package.SubmitPolicy,
+            AttachmentPolicy = attachmentPolicy ?? package.AttachmentPolicy,
+            PrivacyPolicy = new FormPrivacyPolicy { RequiredTransformations = requiredTransformations ?? [] }
+        };
+    }
+
     private static FormSubmissionAttachmentDescriptor UploadDescriptor() => new()
     {
         FieldId = "photo",

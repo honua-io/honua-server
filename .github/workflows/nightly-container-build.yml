@@ -1620,6 +1620,31 @@ jobs:
           CANDIDATE_SHA: ${{ needs.select-candidate.outputs.sha }}
         run: |
           set -euo pipefail
+          # Below the job's time limit, so sustained throttling ends with the registry's error.
+          retry_budget_seconds=480
+          retry_transient() {
+            local err_file attempt=1 max_attempts=5 delay=15 status
+            err_file="$(mktemp)"
+            while true; do
+              status=0
+              "$@" 2>"$err_file" || status=$?
+              if [ "$status" -eq 0 ]; then
+                rm -f "$err_file"
+                return 0
+              fi
+              cat "$err_file" >&2
+              if ! grep -Eiq '\b429 too many|status[^:]*: 429\b|toomanyrequests|too many requests|unexpected status.*: 50[0-9]|status [^ ]* 50[0-9]|HTTP/[^ ]* 50[0-9]|timeout|timed out|temporary failure|temporarily unavailable|connection reset|unexpected EOF' "$err_file" || [ "$attempt" -ge "$max_attempts" ] || [ $((SECONDS + delay)) -gt "$retry_budget_seconds" ]; then
+                rm -f "$err_file"
+                return "$status"
+              fi
+              echo "::warning::command failed (attempt ${attempt}/${max_attempts}, exit ${status}); retrying in ${delay}s" >&2
+              sleep "$delay"
+              delay=$((delay * 2))
+              attempt=$((attempt + 1))
+            done
+          }
+          groups_file="$(mktemp)"
+          trap 'rm -f "$groups_file"' EXIT
           for tag in $TAGS; do
             destination="$(printf '%s\n' "$tag" | python3 scripts/ci/immutable-container-tags.py --sha "$CANDIDATE_SHA" --release-version "$RELEASE_VERSION")"
             [ -n "$destination" ] || continue
@@ -1632,17 +1657,26 @@ jobs:
               nightly-*) source_tag="${repository}:nightly-jit-${tag_name#nightly-}" ;;
               *) echo "Unexpected JIT tag: $tag" >&2; exit 1 ;;
             esac
-            docker buildx imagetools create -t "$tag" \
-              --annotation "index:org.opencontainers.image.revision=${CANDIDATE_SHA}" \
-              --annotation "index:org.opencontainers.image.licenses=LicenseRef-FCL-1.0-ALv2" \
-              --annotation "index:org.opencontainers.image.version=${IMAGE_VERSION}" \
-              "${source_tag}-amd64" \
-              "${source_tag}-arm64"
+            printf '%s\t%s\n' "$source_tag" "$destination" >> "$groups_file"
           done
+          if [ -s "$groups_file" ]; then
+            while IFS= read -r source_tag; do
+              tag_args=()
+              while IFS="$(printf '\t')" read -r _row_source row_dest; do
+                tag_args+=(-t "$row_dest")
+              done < <(awk -F '\t' -v src="$source_tag" '$1 == src' "$groups_file")
+              retry_transient docker buildx imagetools create "${tag_args[@]}" \
+                --annotation "index:org.opencontainers.image.revision=${CANDIDATE_SHA}" \
+                --annotation "index:org.opencontainers.image.licenses=LicenseRef-FCL-1.0-ALv2" \
+                --annotation "index:org.opencontainers.image.version=${IMAGE_VERSION}" \
+                "${source_tag}-amd64" \
+                "${source_tag}-arm64"
+            done < <(cut -f1 "$groups_file" | sort -u)
+          fi
           if [ -z "${{ matrix.store_suffix }}" ]; then
             subject_name="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}"
             subject_ref="${subject_name}:nightly-jit-${{ needs.select-candidate.outputs.sha7 }}"
-            subject_digest="$(docker buildx imagetools inspect "$subject_ref" --format '{{.Manifest.Digest}}')"
+            subject_digest="$(retry_transient docker buildx imagetools inspect "$subject_ref" --format '{{.Manifest.Digest}}')"
             echo "image=${subject_name}@${subject_digest}" >> "$GITHUB_OUTPUT"
             echo "subject_name=$subject_name" >> "$GITHUB_OUTPUT"
             echo "subject_digest=$subject_digest" >> "$GITHUB_OUTPUT"

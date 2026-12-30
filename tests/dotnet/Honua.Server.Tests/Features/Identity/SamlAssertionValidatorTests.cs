@@ -1,7 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Security.Cryptography.Xml;
 using System.Text;
+using System.Xml;
+using System.Xml.Linq;
 using Honua.Infrastructure.Security;
 using Honua.Server.Features.Identity.Saml;
 using Honua.TestKit.Attributes;
@@ -472,5 +477,123 @@ public sealed class SamlAssertionValidatorTests
 
         Assert.False(result.Verified);
         Assert.Contains("multiple", result.Reason!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [UnitTest]
+    public void Validate_EcdsaSignedAssertionWithIeeeP1363_Succeeds()
+    {
+        using var cert = CreateEcdsaSigningCertificate();
+        var validator = CreateValidator(SamlTestAssertions.ToBase64Der(cert));
+        var response = SignResponseWithEcdsa(
+            Decode(SamlTestAssertions.CreateUnsignedResponse("ecdsa@example.com")),
+            cert,
+            DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+
+        var result = validator.Validate(response);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.NotNull(result.Subject);
+        Assert.Equal("ecdsa@example.com", result.Subject!.NameId);
+    }
+
+    [UnitTest]
+    public void Validate_EcdsaSignedAssertionWithDerFormat_IsRejected()
+    {
+        using var cert = CreateEcdsaSigningCertificate();
+        var validator = CreateValidator(SamlTestAssertions.ToBase64Der(cert));
+        var response = SignResponseWithEcdsa(
+            Decode(SamlTestAssertions.CreateUnsignedResponse("ecdsa@example.com")),
+            cert,
+            DSASignatureFormat.Rfc3279DerSequence);
+
+        var result = validator.Validate(response);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("signature is invalid", result.FailureReason!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [UnitTest]
+    public void Verify_EcdsaSignedLogoutRequestWithIeeeP1363_Succeeds()
+    {
+        using var cert = CreateEcdsaSigningCertificate();
+        var logoutRequest = XElement.Parse(
+            Decode(SamlTestAssertions.CreateUnsignedLogoutRequest("ecdsa@example.com")),
+            LoadOptions.None);
+        SignElementWithEcdsa(logoutRequest, cert, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+
+        var result = SamlSignatureVerifier.Verify(logoutRequest, cert);
+
+        Assert.True(result.Verified, result.Reason);
+    }
+
+    [UnitTest]
+    public void Verify_EcdsaSignedLogoutRequestWithDerFormat_IsRejected()
+    {
+        using var cert = CreateEcdsaSigningCertificate();
+        var logoutRequest = XElement.Parse(
+            Decode(SamlTestAssertions.CreateUnsignedLogoutRequest("ecdsa@example.com")),
+            LoadOptions.None);
+        SignElementWithEcdsa(logoutRequest, cert, DSASignatureFormat.Rfc3279DerSequence);
+
+        var result = SamlSignatureVerifier.Verify(logoutRequest, cert);
+
+        Assert.False(result.Verified);
+        Assert.Contains("signature is invalid", result.Reason!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static X509Certificate2 CreateEcdsaSigningCertificate()
+    {
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest(
+            "CN=Honua SAML ECDSA Test IdP",
+            ecdsa,
+            HashAlgorithmName.SHA256);
+        return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+    }
+
+    private static string SignResponseWithEcdsa(
+        string responseXml,
+        X509Certificate2 certificate,
+        DSASignatureFormat signatureFormat)
+    {
+        var document = XDocument.Parse(responseXml, LoadOptions.None);
+        var assertion = document.Descendants(XName.Get("Assertion", "urn:oasis:names:tc:SAML:2.0:assertion")).Single();
+        SignElementWithEcdsa(assertion, certificate, signatureFormat);
+        return document.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static void SignElementWithEcdsa(
+        XElement target,
+        X509Certificate2 certificate,
+        DSASignatureFormat signatureFormat)
+    {
+        const string dsigNs = "http://www.w3.org/2000/09/xmldsig#";
+        const string ecdsaSha256Url = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256";
+
+        var targetId = target.Attribute("ID")!.Value;
+        var digest = SHA256.HashData(ExclusiveCanonicalize(new XElement(target).ToString(SaveOptions.DisableFormatting)));
+        var signedInfoContent =
+            $"""<ds:CanonicalizationMethod Algorithm="{SignedXml.XmlDsigExcC14NTransformUrl}"/><ds:SignatureMethod Algorithm="{ecdsaSha256Url}"/><ds:Reference URI="#{targetId}"><ds:Transforms><ds:Transform Algorithm="{SignedXml.XmlDsigEnvelopedSignatureTransformUrl}"/><ds:Transform Algorithm="{SignedXml.XmlDsigExcC14NTransformUrl}"/></ds:Transforms><ds:DigestMethod Algorithm="{SignedXml.XmlDsigSHA256Url}"/><ds:DigestValue>{Convert.ToBase64String(digest)}</ds:DigestValue></ds:Reference>""";
+        var signedInfoXml = $"""<ds:SignedInfo xmlns:ds="{dsigNs}">{signedInfoContent}</ds:SignedInfo>""";
+
+        using var ecdsa = certificate.GetECDsaPrivateKey()!;
+        var signatureBytes = ecdsa.SignData(
+            ExclusiveCanonicalize(signedInfoXml),
+            HashAlgorithmName.SHA256,
+            signatureFormat);
+        var signatureXml =
+            $"""<ds:Signature xmlns:ds="{dsigNs}"><ds:SignedInfo>{signedInfoContent}</ds:SignedInfo><ds:SignatureValue>{Convert.ToBase64String(signatureBytes)}</ds:SignatureValue></ds:Signature>""";
+
+        target.AddFirst(XElement.Parse(signatureXml, LoadOptions.None));
+    }
+
+    private static byte[] ExclusiveCanonicalize(string xml)
+    {
+        var document = new XmlDocument { PreserveWhitespace = true };
+        document.LoadXml(xml);
+        var transform = new XmlDsigExcC14NTransform();
+        transform.LoadInput(document);
+        using var canonical = (MemoryStream)transform.GetOutput(typeof(Stream));
+        return canonical.ToArray();
     }
 }
