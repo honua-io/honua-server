@@ -28,7 +28,7 @@ A composite source is `complete` only when every section it declares is individu
 
 ## Timestamps and completeness
 
-- `observedAt` describes the data, `lastSuccessfulAt` describes collection health, and `generatedAt` describes response/evaluation time. A missing timestamp stays missing — it is never replaced with the current time — and produces `missingObservationTime`/`neverSucceeded` posture.
+- `observedAt` describes the data, `lastSuccessfulAt` describes collection health, and `generatedAt` describes response/evaluation time. A missing timestamp stays missing — it is never replaced with the current time — and produces `missingObservationTime`/`neverSucceeded` posture. For event and deploy-operation queries (`honua_alert_events`, `honua_operate_events`, `honua_ops_recent_errors`, and `honua_deploy_operations`), `observedAt` is the time the store read succeeded, while the timestamps of the returned events or operations appear in `coverage.returnedFrom` and `coverage.returnedTo`.
 - All timestamps are UTC. An observation or last-success time beyond the evaluation instant (outside a one-minute clock-skew tolerance), an observation newer than its own last success, or an inverted requested/returned window fails closed to `futureObservationTime`/`malformedObservationTime`.
 - A source carrying only coverage reasons (`partialResult`, `incompleteCoverage`, `truncated`) is `partial`: it returned valid data with known-incomplete coverage. Any other reason means the configured backend produced no trustworthy evidence and the source is `unavailable`.
 - `notConfigured` means no backend was wired at all and stays distinct from `unavailable`. Neither is complete.

@@ -103,6 +103,41 @@ public sealed class ObservabilityEventEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/observability/events")]
+    public async Task ListEvents_EventsOlderThanFiveMinutes_ReturnsCompleteEvidencePosture()
+    {
+        var occurredAt = DateTimeOffset.UtcNow.AddMinutes(-10);
+        var beforeCall = DateTimeOffset.UtcNow.AddSeconds(-1);
+        _feed.Page = new OperateEventPage
+        {
+            Items = new[]
+            {
+                new OperateEvent
+                {
+                    EventId = "audit:old",
+                    Kind = OperateEventKind.Audit,
+                    Severity = OperateEventSeverity.Notice,
+                    OccurredAt = occurredAt,
+                    Title = "alert.acknowledge"
+                }
+            },
+            PartialResult = false,
+        };
+
+        var response = await _client.GetAsync("/api/v1/admin/observability/events");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var posture = doc.RootElement.GetProperty("evidencePosture");
+        posture.GetProperty("status").GetString().Should().Be("complete");
+        var source = posture.GetProperty("sources").EnumerateArray().Should().ContainSingle().Subject;
+        source.GetProperty("completeness").GetString().Should().Be("complete");
+        source.GetProperty("reasonCodes").EnumerateArray().Should().BeEmpty();
+        source.GetProperty("observedAt").GetDateTimeOffset().Should().BeOnOrAfter(beforeCall);
+        source.GetProperty("coverage").GetProperty("returnedTo").GetDateTimeOffset().Should().Be(occurredAt);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/observability/events")]
     public async Task ListEvents_RejectsDefinedNumericKind()
     {
         var response = await _client.GetAsync("/api/v1/admin/observability/events?kind=1");

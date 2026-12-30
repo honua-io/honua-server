@@ -81,6 +81,36 @@ public sealed class ObservabilityAlertEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/observability/alerts")]
+    public async Task ListAlerts_EventsOlderThanFiveMinutes_ReturnsCompleteEvidencePosture()
+    {
+        var occurredAt = DateTimeOffset.UtcNow.AddMinutes(-10);
+        var beforeCall = DateTimeOffset.UtcNow.AddSeconds(-1);
+        _query.Page = new AlertEventPage
+        {
+            Items = new[]
+            {
+                NewSummary(eventId: 71, severity: AlertSeverity.Warning, lifecycle: AlertLifecycleStatus.Open) with
+                {
+                    OccurredAt = occurredAt,
+                }
+            }
+        };
+
+        var response = await _client.GetAsync("/api/v1/admin/observability/alerts");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var posture = doc.RootElement.GetProperty("evidencePosture");
+        posture.GetProperty("status").GetString().Should().Be("complete");
+        var source = posture.GetProperty("sources").EnumerateArray().Should().ContainSingle().Subject;
+        source.GetProperty("completeness").GetString().Should().Be("complete");
+        source.GetProperty("reasonCodes").EnumerateArray().Should().BeEmpty();
+        source.GetProperty("observedAt").GetDateTimeOffset().Should().BeOnOrAfter(beforeCall);
+        source.GetProperty("coverage").GetProperty("returnedTo").GetDateTimeOffset().Should().Be(occurredAt);
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/observability/alerts/{eventId}/acknowledge")]
     public async Task AcknowledgeAlert_RecordsAuditEvidence()
     {
