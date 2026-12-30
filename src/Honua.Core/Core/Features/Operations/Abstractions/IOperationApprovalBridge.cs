@@ -15,7 +15,7 @@ public interface IOperationApprovalBridge
         PolicyDecision decision,
         CancellationToken cancellationToken = default);
 
-    // False once the proposal was decided, has expired or no longer exists.
+    // False when the proposal is decided, expired or missing.
     Task<bool> IsOpenAsync(string proposalId, CancellationToken cancellationToken = default) => Task.FromResult(true);
 }
 

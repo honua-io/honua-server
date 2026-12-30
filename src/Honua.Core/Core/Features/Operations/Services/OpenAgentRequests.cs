@@ -6,6 +6,8 @@ using Honua.Core.Features.Operations.Domain;
 
 namespace Honua.Core.Features.Operations.Services;
 
+internal sealed record AgentRequestIdentity(string OperationId, string? TenantId, string? SubmittedBy, string RequestHash);
+
 // Finds the request that an agent has filed before and that is still open, so a repeated call stores no second one.
 internal sealed class OpenAgentRequests(
     IOperationInstanceStore instances,
@@ -16,18 +18,14 @@ internal sealed class OpenAgentRequests(
     private static readonly TimeSpan TurnTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan TurnRetryDelay = TimeSpan.FromMilliseconds(100);
 
-    internal async Task<OperationHandle?> FindAsync(
-        string operationId,
-        OperationPolicyContext caller,
-        string requestHash,
-        CancellationToken cancellationToken)
+    internal async Task<OperationHandle?> FindAsync(AgentRequestIdentity request, CancellationToken cancellationToken)
     {
-        var binding = OperationEnvelopeFactory.RequestBinding(requestHash);
+        var binding = OperationEnvelopeFactory.RequestBinding(request.RequestHash);
         var active = await instances.ListActiveAsync(cancellationToken).ConfigureAwait(false);
         foreach (var candidate in active.Where(candidate => candidate.ProposalId is not null
-            && candidate.OperationId == operationId
-            && candidate.TenantId == caller.TenantId
-            && candidate.SubmittedBy == caller.PrincipalId
+            && candidate.OperationId == request.OperationId
+            && candidate.TenantId == request.TenantId
+            && candidate.SubmittedBy == request.SubmittedBy
             && candidate.EvidenceRefs.Contains(binding, StringComparer.Ordinal)))
         {
             if (candidate.Status != OperationHandleStatus.RequiresApproval

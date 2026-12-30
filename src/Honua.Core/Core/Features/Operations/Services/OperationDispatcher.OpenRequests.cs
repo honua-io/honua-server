@@ -23,9 +23,9 @@ public sealed partial class OperationDispatcher
         var requests = new OpenAgentRequests(_instanceStore, _approvalBridge!, _clock);
         var requestHash = HashRequest(submission.Request, submission.Context);
         await using var turn = await requests.TakeTurnAsync(requestHash, cancellationToken).ConfigureAwait(false);
-        var open = await requests
-            .FindAsync(submission.Request.OperationId, submission.Context, requestHash, cancellationToken)
-            .ConfigureAwait(false);
+        var identity = new AgentRequestIdentity(
+            submission.Request.OperationId, submission.Context.TenantId, submission.Context.PrincipalId, requestHash);
+        var open = await requests.FindAsync(identity, cancellationToken).ConfigureAwait(false);
         if (open is not null)
         {
             return open with { Reason = AlreadyFiledReason };
