@@ -245,7 +245,9 @@ public sealed class MigrationRequestCountingHandlerTests
 
         using (MigrationMetricsAmbient.PushRecorder(recorder))
         {
-            using var response = await client.GetAsync("https://example.com/chunked");
+            using var response = await client.GetAsync(
+                "https://example.com/chunked",
+                HttpCompletionOption.ResponseHeadersRead);
             response.Content.Headers.ContentLength.Should().BeNull();
             var body = await response.Content.ReadAsStringAsync();
             body.Should().Be(payload);
