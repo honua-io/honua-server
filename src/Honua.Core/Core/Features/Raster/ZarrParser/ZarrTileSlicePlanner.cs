@@ -109,13 +109,15 @@ public static class ZarrTileSlicePlanner
     }
 
     private static bool HasDeclaredExtent(RasterExtent extent)
+        => HasFiniteOrderedExtent(extent) && extent.Srid is not <= 0;
+
+    private static bool HasFiniteOrderedExtent(RasterExtent extent)
         => double.IsFinite(extent.XMin)
            && double.IsFinite(extent.YMin)
            && double.IsFinite(extent.XMax)
            && double.IsFinite(extent.YMax)
            && extent.XMax > extent.XMin
-           && extent.YMax > extent.YMin
-           && extent.Srid is not <= 0;
+           && extent.YMax > extent.YMin;
 
     private readonly record struct GridWindow
     {
@@ -185,10 +187,7 @@ public static class ZarrTileSlicePlanner
         var extent = metadata.Extent;
         var width = array.Shape[xDim];
         var height = array.Shape[yDim];
-        if (width <= 0 || height <= 0
-            || !double.IsFinite(extent.XMin) || !double.IsFinite(extent.XMax)
-            || !double.IsFinite(extent.YMin) || !double.IsFinite(extent.YMax)
-            || extent.XMax <= extent.XMin || extent.YMax <= extent.YMin)
+        if (width <= 0 || height <= 0 || !HasFiniteOrderedExtent(extent))
         {
             return (null, "The coverage extent or grid dimensions are degenerate; tile rendering is unavailable.");
         }

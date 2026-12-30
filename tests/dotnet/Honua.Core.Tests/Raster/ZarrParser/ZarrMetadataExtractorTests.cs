@@ -508,9 +508,10 @@ public class ZarrMetadataExtractorTests
 
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("""{"crs":"EPSG:4326"}""")]
-    [InlineData("""{"crs":"GEOGCS[\"WGS 84\"]"}""")]
-    public async Task ReadMetadataAsync_V2RootCrsWithoutExtent_RunsCfGeoreferencing(string rootAttrsJson)
+    [InlineData("""{"crs":"EPSG:4326"}""", 4326)]
+    [InlineData("""{"crs":"EPSG:4267"}""", 4267)]
+    [InlineData("""{"crs":"GEOGCS[\"WGS 84\"]"}""", 4326)]
+    public async Task ReadMetadataAsync_V2RootCrsWithoutExtent_RunsCfGeoreferencing(string rootAttrsJson, int expectedSrid)
     {
         const string root = "stores/cf-with-root-crs";
         var objects = BuildV2CfLatLonStore(root, rootAttrsJson);
@@ -518,7 +519,7 @@ public class ZarrMetadataExtractorTests
         var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(
             new InMemoryZarrRangeReader(objects), "bucket", root);
 
-        metadata.Srid.Should().Be(4326);
+        metadata.Srid.Should().Be(expectedSrid);
         metadata.PrimaryVariable.Should().Be("temperature");
         metadata.SpatialXDimension.Should().Be("lon");
         metadata.SpatialYDimension.Should().Be("lat");
@@ -526,12 +527,55 @@ public class ZarrMetadataExtractorTests
         metadata.Extent.XMax.Should().BeApproximately(-122.325, 1e-9);
         metadata.Extent.YMin.Should().BeApproximately(37.675, 1e-9);
         metadata.Extent.YMax.Should().BeApproximately(37.875, 1e-9);
-        metadata.Extent.Srid.Should().Be(4326);
+        metadata.Extent.Srid.Should().Be(expectedSrid);
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task ReadMetadataAsync_V2RootCrsWithoutExtentOrCfCoordinates_DoesNotPairSridWithPixelFallback()
+    public async Task ReadMetadataAsync_V2RootProjectedCrsWithoutExtent_UsesRootSridWithCfCoordinates()
+    {
+        const string root = "stores/cf-with-root-utm";
+        var objects = BuildV2CfProjectedStore(root, """{"crs":"EPSG:32610"}""");
+
+        var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(
+            new InMemoryZarrRangeReader(objects), "bucket", root);
+
+        metadata.Srid.Should().Be(32610);
+        metadata.PrimaryVariable.Should().Be("elevation");
+        metadata.SpatialXDimension.Should().Be("x");
+        metadata.SpatialYDimension.Should().Be("y");
+        metadata.Extent.XMin.Should().BeApproximately(500000, 1e-9);
+        metadata.Extent.XMax.Should().BeApproximately(500400, 1e-9);
+        metadata.Extent.YMin.Should().BeApproximately(4200000, 1e-9);
+        metadata.Extent.YMax.Should().BeApproximately(4200400, 1e-9);
+        metadata.Extent.Srid.Should().Be(32610);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadMetadataAsync_V2RootCrsAndTimeWithoutExtent_PreservesRootTemporalMetadata()
+    {
+        const string root = "stores/cf-with-root-time";
+        var rootAttrs = """{"crs":"EPSG:4326","t_dimension":"time","t_start":"2026-01-01T00:00:00Z","t_end":"2026-01-03T00:00:00Z","t_step_seconds":86400}""";
+        var objects = BuildV2CfLatLonWithUntypedTimeStore(root, rootAttrs);
+
+        var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(
+            new InMemoryZarrRangeReader(objects), "bucket", root);
+
+        metadata.Srid.Should().Be(4326);
+        metadata.Extent.XMin.Should().BeApproximately(-122.525, 1e-9);
+        metadata.TemporalDimension.Should().Be("time");
+        metadata.Temporal.Should().NotBeNull();
+        metadata.Temporal!.Start.Should().Be(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        metadata.Temporal.End.Should().Be(new DateTimeOffset(2026, 1, 3, 0, 0, 0, TimeSpan.Zero));
+        metadata.Temporal.StepCount.Should().Be(3);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("EPSG:4326")]
+    [InlineData("EPSG:32610")]
+    public async Task ReadMetadataAsync_V2RootCrsWithoutExtentOrCfCoordinates_DoesNotPairSridWithPixelFallback(string crs)
     {
         var objects = ZarrFixtureBuilder.BuildGroupedZlib(
             root: "stores/crs-only",
@@ -545,7 +589,7 @@ public class ZarrMetadataExtractorTests
             yMin: -90,
             xMax: 180,
             yMax: 90);
-        objects["stores/crs-only/.zattrs"] = """{"variables":["temperature"],"crs":"EPSG:4326"}"""u8.ToArray();
+        objects["stores/crs-only/.zattrs"] = Encoding.UTF8.GetBytes($$"""{"variables":["temperature"],"crs":"{{crs}}"}""");
 
         var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(
             new InMemoryZarrRangeReader(objects), "bucket", "stores/crs-only");
@@ -554,32 +598,87 @@ public class ZarrMetadataExtractorTests
         metadata.Extent.Srid.Should().Be(0);
     }
 
-    private static Dictionary<string, byte[]> BuildV2CfLatLonStore(string root, string rootAttrsJson)
-    {
-        static byte[] Float64(params double[] values) => values.SelectMany(BitConverter.GetBytes).ToArray();
+    private static byte[] EncodeFloat64(params double[] values)
+        => values.SelectMany(BitConverter.GetBytes).ToArray();
 
-        return new Dictionary<string, byte[]>(StringComparer.Ordinal)
+    private static Dictionary<string, byte[]> BuildV2CfStore(string root, string rootAttrsJson, string consolidatedMetadataJson)
+        => new(StringComparer.Ordinal)
         {
             [root + "/.zgroup"] = """{"zarr_format":2}"""u8.ToArray(),
             [root + "/.zattrs"] = Encoding.UTF8.GetBytes(rootAttrsJson),
-            [root + "/.zmetadata"] = Encoding.UTF8.GetBytes(
-                """
-                {
-                  "zarr_consolidated_format": 1,
-                  "metadata": {
-                    ".zgroup": { "zarr_format": 2 },
-                    "lat/.zarray": { "chunks": [4], "compressor": null, "dtype": "<f8", "fill_value": null, "filters": null, "order": "C", "shape": [4], "zarr_format": 2 },
-                    "lat/.zattrs": { "standard_name": "latitude", "units": "degrees_north", "_ARRAY_DIMENSIONS": ["lat"] },
-                    "lon/.zarray": { "chunks": [4], "compressor": null, "dtype": "<f8", "fill_value": null, "filters": null, "order": "C", "shape": [4], "zarr_format": 2 },
-                    "lon/.zattrs": { "standard_name": "longitude", "units": "degrees_east", "_ARRAY_DIMENSIONS": ["lon"] },
-                    "temperature/.zarray": { "chunks": [4, 4], "compressor": null, "dtype": "<f4", "fill_value": null, "filters": null, "order": "C", "shape": [4, 4], "zarr_format": 2 },
-                    "temperature/.zattrs": { "_ARRAY_DIMENSIONS": ["lat", "lon"] }
-                  }
-                }
-                """),
-            [root + "/lat/0"] = Float64(37.70, 37.75, 37.80, 37.85),
-            [root + "/lon/0"] = Float64(-122.50, -122.45, -122.40, -122.35),
+            [root + "/.zmetadata"] = Encoding.UTF8.GetBytes(consolidatedMetadataJson),
         };
+
+    private static Dictionary<string, byte[]> BuildV2CfLatLonStore(string root, string rootAttrsJson)
+    {
+        var objects = BuildV2CfStore(
+            root,
+            rootAttrsJson,
+            """
+            {
+              "zarr_consolidated_format": 1,
+              "metadata": {
+                ".zgroup": { "zarr_format": 2 },
+                "lat/.zarray": { "chunks": [4], "compressor": null, "dtype": "<f8", "fill_value": null, "filters": null, "order": "C", "shape": [4], "zarr_format": 2 },
+                "lat/.zattrs": { "standard_name": "latitude", "units": "degrees_north", "_ARRAY_DIMENSIONS": ["lat"] },
+                "lon/.zarray": { "chunks": [4], "compressor": null, "dtype": "<f8", "fill_value": null, "filters": null, "order": "C", "shape": [4], "zarr_format": 2 },
+                "lon/.zattrs": { "standard_name": "longitude", "units": "degrees_east", "_ARRAY_DIMENSIONS": ["lon"] },
+                "temperature/.zarray": { "chunks": [4, 4], "compressor": null, "dtype": "<f4", "fill_value": null, "filters": null, "order": "C", "shape": [4, 4], "zarr_format": 2 },
+                "temperature/.zattrs": { "_ARRAY_DIMENSIONS": ["lat", "lon"] }
+              }
+            }
+            """);
+        objects[root + "/lat/0"] = EncodeFloat64(37.70, 37.75, 37.80, 37.85);
+        objects[root + "/lon/0"] = EncodeFloat64(-122.50, -122.45, -122.40, -122.35);
+        return objects;
+    }
+
+    private static Dictionary<string, byte[]> BuildV2CfProjectedStore(string root, string rootAttrsJson)
+    {
+        var objects = BuildV2CfStore(
+            root,
+            rootAttrsJson,
+            """
+            {
+              "zarr_consolidated_format": 1,
+              "metadata": {
+                ".zgroup": { "zarr_format": 2 },
+                "y/.zarray": { "chunks": [4], "compressor": null, "dtype": "<f8", "fill_value": null, "filters": null, "order": "C", "shape": [4], "zarr_format": 2 },
+                "y/.zattrs": { "standard_name": "projection_y_coordinate", "units": "m", "_ARRAY_DIMENSIONS": ["y"] },
+                "x/.zarray": { "chunks": [4], "compressor": null, "dtype": "<f8", "fill_value": null, "filters": null, "order": "C", "shape": [4], "zarr_format": 2 },
+                "x/.zattrs": { "standard_name": "projection_x_coordinate", "units": "m", "_ARRAY_DIMENSIONS": ["x"] },
+                "elevation/.zarray": { "chunks": [4, 4], "compressor": null, "dtype": "<f4", "fill_value": null, "filters": null, "order": "C", "shape": [4, 4], "zarr_format": 2 },
+                "elevation/.zattrs": { "_ARRAY_DIMENSIONS": ["y", "x"] }
+              }
+            }
+            """);
+        objects[root + "/y/0"] = EncodeFloat64(4200050, 4200150, 4200250, 4200350);
+        objects[root + "/x/0"] = EncodeFloat64(500050, 500150, 500250, 500350);
+        return objects;
+    }
+
+    private static Dictionary<string, byte[]> BuildV2CfLatLonWithUntypedTimeStore(string root, string rootAttrsJson)
+    {
+        var objects = BuildV2CfStore(
+            root,
+            rootAttrsJson,
+            """
+            {
+              "zarr_consolidated_format": 1,
+              "metadata": {
+                ".zgroup": { "zarr_format": 2 },
+                "lat/.zarray": { "chunks": [4], "compressor": null, "dtype": "<f8", "fill_value": null, "filters": null, "order": "C", "shape": [4], "zarr_format": 2 },
+                "lat/.zattrs": { "standard_name": "latitude", "units": "degrees_north", "_ARRAY_DIMENSIONS": ["lat"] },
+                "lon/.zarray": { "chunks": [4], "compressor": null, "dtype": "<f8", "fill_value": null, "filters": null, "order": "C", "shape": [4], "zarr_format": 2 },
+                "lon/.zattrs": { "standard_name": "longitude", "units": "degrees_east", "_ARRAY_DIMENSIONS": ["lon"] },
+                "temperature/.zarray": { "chunks": [3, 4, 4], "compressor": null, "dtype": "<f4", "fill_value": null, "filters": null, "order": "C", "shape": [3, 4, 4], "zarr_format": 2 },
+                "temperature/.zattrs": { "_ARRAY_DIMENSIONS": ["time", "lat", "lon"] }
+              }
+            }
+            """);
+        objects[root + "/lat/0"] = EncodeFloat64(37.70, 37.75, 37.80, 37.85);
+        objects[root + "/lon/0"] = EncodeFloat64(-122.50, -122.45, -122.40, -122.35);
+        return objects;
     }
 
     private static ICloudRangeReader CreateTrackingRangeReader(InMemoryZarrRangeReader inner, List<string> requestedKeys)

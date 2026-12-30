@@ -92,13 +92,20 @@ public sealed class ZarrMetadataExtractor
         var arrays = await ZarrConsolidatedMetadataReader.ReadV2ArraysAsync(readContext, variables, cancellationToken).ConfigureAwait(false);
         if (arrays.Count == 0) throw new InvalidDataException("Zarr store contains no arrays.");
 
-        var hasRootGeoreferencing = HasRootGeoreferencing(docs.Attrs);
+        var rootSrid = docs.Attrs is { ValueKind: JsonValueKind.Object } rootAttrs
+            ? ResolveStoreSrid(rootAttrs)
+            : 0;
+        var hasRootGeoreferencing = HasRootGeoreferencing(docs.Attrs, rootSrid);
         ValidateV2Contract(hasRootGeoreferencing ? arrays : DataArraysRequiringValidation(arrays));
         var metadata = BuildStandardStoreMetadata(arrays[0].ZarrFormat, docs.Attrs, arrays);
         return hasRootGeoreferencing
             ? metadata
             : await ZarrCfGeoreferencing.ApplyAsync(
-                    new ZarrCfScan(target.Reader, target.Bucket, target.NormalizedRoot) { Consolidated = docs.Consolidated },
+                    new ZarrCfScan(target.Reader, target.Bucket, target.NormalizedRoot)
+                    {
+                        Consolidated = docs.Consolidated,
+                        RootSrid = rootSrid,
+                    },
                     metadata,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -110,9 +117,9 @@ public sealed class ZarrMetadataExtractor
         return new ZarrStoreMetadata(format, srid, extent, arrays.ToArray(), primary, xDim, yDim, tDim, temporal, axes);
     }
 
-    private static bool HasRootGeoreferencing(JsonElement? attributes)
-        => attributes is { ValueKind: JsonValueKind.Object } root
-            && ResolveStoreSrid(root) > 0
+    private static bool HasRootGeoreferencing(JsonElement? attributes, int rootSrid)
+        => rootSrid > 0
+            && attributes is { ValueKind: JsonValueKind.Object } root
             && TryReadFiniteExtent(root, 0) is not null;
 
     private static string NormalizeRootPath(string rootPath)
@@ -782,17 +789,15 @@ public sealed class ZarrMetadataExtractor
         }
 
         // Never pair a non-zero SRID with the pixel-size fallback extent.
-        var srid = parsedExtent is not null && parsedSrid > 0 ? parsedSrid : 0;
-        var extent = parsedExtent is { } resolvedExtent
-            ? resolvedExtent with { Srid = srid }
-            : new RasterExtent
-            {
-                XMin = 0,
-                YMin = 0,
-                XMax = arrays.Count > 0 && arrays[0].Shape.Length >= 1 ? arrays[0].Shape[^1] : 0,
-                YMax = arrays.Count > 0 && arrays[0].Shape.Length >= 2 ? arrays[0].Shape[^2] : 0,
-                Srid = 0
-            };
+        var srid = parsedExtent is not null ? parsedSrid : 0;
+        var extent = parsedExtent ?? new RasterExtent
+        {
+            XMin = 0,
+            YMin = 0,
+            XMax = arrays.Count > 0 && arrays[0].Shape.Length >= 1 ? arrays[0].Shape[^1] : 0,
+            YMax = arrays.Count > 0 && arrays[0].Shape.Length >= 2 ? arrays[0].Shape[^2] : 0,
+            Srid = 0
+        };
 
         return (srid, extent, primary, xDim, yDim, tDim, temporal, axes);
     }
