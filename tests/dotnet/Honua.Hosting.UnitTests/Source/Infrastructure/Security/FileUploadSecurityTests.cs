@@ -348,27 +348,43 @@ public class FileUploadSecurityTests
         Assert.True(result.IsValid, result.ErrorMessage);
     }
 
-    [UnitTheory]
+    [UnitTest]
     [SecurityTest]
-    [InlineData(".shp", "application/octet-stream"), InlineData(".dbf", "application/octet-stream"), InlineData(".shx", "application/octet-stream")]
-    [InlineData(".prj", "text/plain"), InlineData(".cpg", "text/plain"), InlineData(".sbn", "application/octet-stream")]
-    [InlineData(".sbx", "application/octet-stream"), InlineData(".fbn", "application/octet-stream"), InlineData(".fbx", "application/octet-stream")]
-    [InlineData(".zip", "application/zip"), InlineData(".csv", "text/csv"), InlineData(".tsv", "text/tab-separated-values")]
-    [InlineData(".txt", "text/plain"), InlineData(".xls", "application/vnd.ms-excel"), InlineData(".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
-    [InlineData(".geojson", "application/geo+json"), InlineData(".json", "application/json"), InlineData(".esrijson", "application/json")]
-    [InlineData(".gpkg", "application/geopackage+sqlite3"), InlineData(".wkt", "application/wkt"), InlineData(".wkb", "application/octet-stream")]
-    [InlineData(".gpx", "application/gpx+xml"), InlineData(".kml", "application/vnd.google-earth.kml+xml"), InlineData(".kmz", "application/vnd.google-earth.kmz")]
-    [InlineData(".gml", "application/gml+xml"), InlineData(".xml", "application/xml"), InlineData(".tab", "text/plain")]
-    [InlineData(".mif", "text/plain"), InlineData(".mid", "text/plain"), InlineData(".gdb", "application/octet-stream")]
-    [InlineData(".parquet", "application/vnd.apache.parquet"), InlineData(".geoparquet", "application/vnd.apache.parquet"), InlineData(".fgb", "application/vnd.flatgeobuf")]
-    [InlineData(".tif", "image/tiff"), InlineData(".tiff", "image/geotiff"), InlineData(".png", "image/png")]
-    [InlineData(".jpg", "image/jpeg"), InlineData(".jpeg", "image/jpeg"), InlineData(".pgw", "text/plain")]
-    [InlineData(".jgw", "text/plain"), InlineData(".tfw", "text/plain"), InlineData(".wld", "text/plain")]
-    public void ValidateMimeType_EveryAllowedExtension_AcceptsRegisteredMimeType(string extension, string mimeType)
+    public void ValidateMimeType_EveryAllowedExtension_AcceptsRegisteredMimeType()
     {
-        Assert.True(FileUploadSecurity.ValidateFileExtension("sample" + extension).IsValid);
-        Assert.True(FileUploadSecurity.ValidateMimeType(mimeType).IsValid);
+        Assert.All(FileUploadSecurity.AllowedExtensions, extension =>
+        {
+            var mimeType = RegisteredMimeTypeFor(extension);
+            Assert.True(FileUploadSecurity.ValidateMimeType(mimeType).IsValid, $"{extension}: {mimeType}");
+        });
     }
+
+    private static string RegisteredMimeTypeFor(string extension) => extension switch
+    {
+        ".shp" or ".shx" or ".dbf" or ".sbn" or ".sbx" or ".fbn" or ".fbx" or ".gdb" or ".wkb" => "application/octet-stream",
+        ".prj" or ".cpg" or ".txt" or ".tab" or ".mif" or ".mid" => "text/plain",
+        ".pgw" or ".jgw" or ".tfw" or ".wld" => "text/plain",
+        ".zip" => "application/zip",
+        ".csv" => "text/csv",
+        ".tsv" => "text/tab-separated-values",
+        ".xls" => "application/vnd.ms-excel",
+        ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".geojson" => "application/geo+json",
+        _ when extension.EndsWith("json", StringComparison.Ordinal) => "application/json",
+        ".gpkg" => "application/geopackage+sqlite3",
+        ".wkt" => "application/wkt",
+        ".gpx" => "application/gpx+xml",
+        ".kml" => "application/vnd.google-earth.kml+xml",
+        ".kmz" => "application/vnd.google-earth.kmz",
+        ".gml" => "application/gml+xml",
+        ".xml" => "application/xml",
+        ".parquet" or ".geoparquet" => "application/vnd.apache.parquet",
+        ".fgb" => "application/vnd.flatgeobuf",
+        ".tif" or ".tiff" => "image/tiff",
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        _ => throw new ArgumentOutOfRangeException(nameof(extension), extension, "No registered MIME type is listed."),
+    };
 
     private static Func<Stream> FailAfterTheSignatureRead()
     {

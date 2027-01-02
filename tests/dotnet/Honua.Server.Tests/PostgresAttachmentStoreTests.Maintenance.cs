@@ -171,7 +171,7 @@ public partial class PostgresAttachmentStoreTests
         }
         await store.DeleteBlobsAsync([new DeletedAttachmentBlob(TestLayerId, TestFeatureId, forFeatureDelete.StoragePath)], CancellationToken.None);
 
-        Assert.Equal(3, ledger.Orphans.Count);
+        Assert.Equal(3, ledger.Orphans.Length);
         Assert.Equal((3L, 3L), await CountCleanupQueueRowsAsync(paths));
 
         await _database.ExecuteAsync($"DELETE FROM \"{_schemaName}\".attachments WHERE id = {forFeatureDelete.Id};");

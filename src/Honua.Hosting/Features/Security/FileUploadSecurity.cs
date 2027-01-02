@@ -52,7 +52,7 @@ internal static partial class FileUploadSecurity
         }
         .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly FrozenSet<string> _allowedExtensions = new[]
+    internal static FrozenSet<string> AllowedExtensions { get; } = new[]
         {
             ".shp", ".dbf", ".shx", ".prj", ".cpg", ".sbn", ".sbx", ".fbn", ".fbx", // Shapefile components
             ".zip", // Zipped shapefiles
@@ -213,9 +213,9 @@ internal static partial class FileUploadSecurity
             return FileValidationResult.Invalid("File must have an extension.");
         }
 
-        if (!_allowedExtensions.Contains(extension))
+        if (!AllowedExtensions.Contains(extension))
         {
-            return FileValidationResult.Invalid($"File extension '{extension}' is not allowed. Allowed extensions: {string.Join(", ", _allowedExtensions)}");
+            return FileValidationResult.Invalid($"File extension '{extension}' is not allowed. Allowed extensions: {string.Join(", ", AllowedExtensions)}");
         }
 
         return FileValidationResult.Valid();
