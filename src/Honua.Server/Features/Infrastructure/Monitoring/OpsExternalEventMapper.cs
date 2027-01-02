@@ -38,6 +38,8 @@ internal static class OpsExternalEventMapper
         return new OpsExternalEvent(id, occurredAt.ToUniversalTime(), body);
     }
 
+    internal static string EvidenceOf(OpsExternalEvent externalEvent) => $"aws-event:{externalEvent.Id}";
+
     internal static OpsFinding? Map(string body) => Read(body)?.Finding;
 
     private static OpsPlatformReport? Read(string body)
@@ -76,7 +78,7 @@ internal static class OpsExternalEventMapper
             Explanation = costAnomaly?.Explanation ?? WithReason(template.Explanation, OpsPlatformEventReason.Read(detail)),
             DetectedAt = externalEvent.OccurredAt,
             Subject = new OpsFindingSubject { TargetId = targetId, OperationId = operationId },
-            EvidenceRefs = [$"aws-event:{externalEvent.Id}"],
+            EvidenceRefs = [EvidenceOf(externalEvent)],
         };
         return Describe(finding, detail);
     }

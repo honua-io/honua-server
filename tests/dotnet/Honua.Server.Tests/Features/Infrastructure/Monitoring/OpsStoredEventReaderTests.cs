@@ -9,8 +9,10 @@ using Honua.Geoprocessing;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using static Honua.Server.Tests.Features.Infrastructure.Monitoring.OpsExternalEventResourceConditionTests;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
@@ -21,7 +23,7 @@ public sealed class OpsStoredEventReaderTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public void Alarm_KeepsItsNameAndFinding_AndDropsTheAccountNumber()
+    public void Alarm_KeepsItsNameAndTitle_AndDropsTheAccountNumber()
     {
         var item = Map(
             "aws.cloudwatch",
@@ -34,8 +36,7 @@ public sealed class OpsStoredEventReaderTests
         item.Resource.Should().Be("service/stack/server");
         item.OccurredAt.Should().Be(DateTimeOffset.Parse("2026-11-14T00:00:00Z", CultureInfo.InvariantCulture));
         item.ReceivedAt.Should().Be(Received);
-        item.FindingId.Should().NotBeNullOrWhiteSpace();
-        item.FindingTitle.Should().NotContain("123456789012");
+        item.FindingTitle.Should().NotBeNullOrWhiteSpace().And.NotContain("123456789012");
     }
 
     [UnitTest]
@@ -47,6 +48,39 @@ public sealed class OpsStoredEventReaderTests
 
         item.Deployment.Should().Be("ecs-svc/42");
         item.FindingId.Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData("cannot start")]
+    [InlineData("unhealthy")]
+    [InlineData("alarm")]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task EventsOfAFailedRelease_NameTheOneFindingThatTheInboxShows(string cause)
+    {
+        var (now, reports) = (Start.AddMinutes(25), OpsReleaseFindingsTests.UndoneRelease(cause));
+
+        var items = await ListAsync(now, reports);
+
+        var shown = Findings(now, reports).Should().ContainSingle().Subject;
+        items.Select(static item => item.FindingId).OfType<string>().Distinct().Should().Equal(shown.Id);
+        items.Where(item => shown.EvidenceRefs.Contains($"aws-event:{item.Id}")).Should().HaveCount(shown.EvidenceRefs.Count)
+            .And.OnlyContain(item => item.FindingId == shown.Id && item.FindingTitle == shown.Title);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task EventOfAnAlarm_NamesItsFindingOnlyWhileTheAlarmIsOpen()
+    {
+        EventReport[] reports = [OpsReleaseFindingsTests.ServingAlarm(0, "ALARM"), OpsReleaseFindingsTests.ServingAlarm(5, "OK")];
+
+        var whileOpen = await ListAsync(Start.AddMinutes(4), reports[..1]);
+        var items = await ListAsync(Start.AddMinutes(10), reports);
+
+        whileOpen.Should().ContainSingle().Which.FindingId
+            .Should().Be(Findings(Start.AddMinutes(4), reports[0]).Should().ContainSingle().Subject.Id);
+        Findings(Start.AddMinutes(10), reports).Should().BeEmpty();
+        items.Should().HaveCount(2).And.OnlyContain(item => item.FindingId == null);
+        items[0].FindingTitle.Should().NotBeNullOrWhiteSpace();
     }
 
     [UnitTheory]
@@ -134,7 +168,22 @@ public sealed class OpsStoredEventReaderTests
     }
 
     private static OpsStoredEventResponse Map(string source, string kind, string detail) => OpsStoredEventMapper.Map(
-        new OpsStoredEvent(OpsExternalEventMapper.Parse(OpsExternalEventTests.Envelope(source, kind, detail)), Received));
+        new OpsStoredEvent(OpsExternalEventMapper.Parse(OpsExternalEventTests.Envelope(source, kind, detail)), Received), shownFinding: null);
+
+    private static async Task<IReadOnlyList<OpsStoredEventResponse>> ListAsync(DateTimeOffset now, EventReport[] reports)
+    {
+        var events = Events(reports);
+        var store = Substitute.For<IOpsExternalEventStore>();
+        store.ReadRecentAsync(Arg.Any<OpsExternalEventQuery>(), Arg.Any<CancellationToken>()).Returns(events);
+        store.ReadUnchangedConditionsAsync(Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>()).Returns([]);
+        store.ListStoredAsync(Arg.Any<OpsStoredEventQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new OpsStoredEventPage([.. events.Select(static stored => new OpsStoredEvent(stored, Received))], null));
+        await using var services = Services(store);
+
+        var answer = await new OpsStoredEventReader(services, new ManualTimeProvider(now))
+            .ListAsync(new OpsStoredEventFilter(), CancellationToken.None);
+        return answer.Items;
+    }
 
     private static ServiceProvider Services(IOpsExternalEventStore store) =>
         new ServiceCollection().AddSingleton(store).BuildServiceProvider();

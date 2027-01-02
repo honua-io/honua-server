@@ -201,7 +201,7 @@ public sealed class OpsReleaseFindingsTests
         => Findings(Start.AddMinutes(10), Deployment(0, "IN_PROGRESS", Release), FailedTask(1, Release, "OutOfMemory"), Deployment(5, "COMPLETED", Release))
             .Should().ContainSingle().Which.Rule.Should().Be("ecs-task-oom");
 
-    private static EventReport[] UndoneRelease(string cause) =>
+    internal static EventReport[] UndoneRelease(string cause) =>
     [
         Deployment(0, "IN_PROGRESS", Release),
         .. Trouble(cause),
@@ -237,7 +237,7 @@ public sealed class OpsReleaseFindingsTests
         { After = TimeSpan.FromMinutes(minute) };
     }
 
-    private static EventReport ServingAlarm(double minute, string state)
+    internal static EventReport ServingAlarm(double minute, string state)
         => Report("aws.cloudwatch", "CloudWatch Alarm State Change",
             $$$$"""{"alarmName":"stack-Target5xx","state":{"value":"{{{{state}}}}"},"configuration":{"metrics":[{"metricStat":{"metric":{"namespace":"AWS/ApplicationELB","name":"HTTPCode_Target_5XX_Count"}}}]}}""") with
         { Resource = "arn:aws:cloudwatch:eu-north-1:123456789012:alarm:stack-Target5xx", After = TimeSpan.FromMinutes(minute) };
