@@ -168,6 +168,8 @@ public sealed class GeoServicesDocumentationTruthTests
     {
         var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
         var parity = File.ReadAllText(ArchitectureTestHelpers.CombinePath(root, "docs", "reference", "compatibility", "geoservices-parity.md"));
+        var styleMaps = File.ReadAllText(ArchitectureTestHelpers.CombinePath(root, "docs", "guides", "style", "style-maps.md"));
+        var glyphRanges = ReadBundledGlyphRangePhrase(root);
 
         foreach (var file in new[] { "geoservices-parity-judgment.json", "geoservices-rest-parity.json" })
         {
@@ -179,22 +181,23 @@ public sealed class GeoServicesDocumentationTruthTests
             text.Should().NotContain("Basic Latin and Latin-1 text only");
             text.Should().NotContain("other fontstacks return 404");
             text.Should().NotContain("all other ranges return 404");
+            text.Should().NotContain("malformed ranges return 404");
             text.Should().Contain("Authentication:PortalToken:Enabled");
             text.Should().Contain("VectorTileServerExtentResolver and GeoServicesExtentUnion");
             text.Should().Contain("returns HTTP 200 with an empty glyph stack");
+            text.Should().Contain("HTTP 200 with a GeoServices JSON error envelope (code 404)");
+            text.Should().Contain(glyphRanges);
 
-            using var document = System.Text.Json.JsonDocument.Parse(text);
-            var catalog = document.RootElement.GetProperty("services").EnumerateArray()
-                .Single(service => service.GetProperty("id").GetString() == "geoservices-catalog");
-            var operations = catalog.GetProperty("operations");
-            var restInfo = operations.ValueKind == System.Text.Json.JsonValueKind.Array
-                ? operations.EnumerateArray().Single(op => op.GetProperty("name").GetString() == "REST Info")
-                : operations.GetProperty("implemented").EnumerateArray().Single(op => op.GetProperty("name").GetString() == "REST Info");
-            restInfo.GetProperty("status").GetString().Should().Be("implemented");
+            AssertRestInfoImplemented(text);
         }
 
         parity.Should().NotContain("Basic Latin and Latin-1 only");
-        parity.Should().Contain("ranges 0-255, 256-511, 512-767, and 8192-8447");
+        parity.Should().NotContain("Any fontstack naming a common sans-serif family");
+        parity.Should().NotContain("other fontstacks return HTTP 200 with a GeoServices JSON error envelope (code 404)");
+        parity.Should().Contain("for any non-blank fontstack up to 1024 characters");
+        parity.Should().Contain($"ranges {glyphRanges}");
+        styleMaps.Should().NotContain("(Basic Latin and Latin-1)");
+        styleMaps.Should().Contain($"ranges {glyphRanges}");
     }
 
     [ArchitectureTest]
@@ -208,19 +211,53 @@ public sealed class GeoServicesDocumentationTruthTests
             var text = File.ReadAllText(ArchitectureTestHelpers.CombinePath(root, "docs", "gis", "data", file));
             text.Should().NotContain("Footprint geometry is NOT reprojected");
             text.Should().NotContain("per-field projection, ordering, and pixel-size hints are not yet honoured");
+            text.Should().NotContain("Filters catalog items in-memory against raster footprints at envelope granularity.");
+            text.Should().NotContain("non-envelope geometry/spatialRel predicates are not yet honoured");
+            text.Should().NotContain("applies WHERE/objectIds filters in-memory");
             text.Should().NotContain("JPEG/TIFF, reprojection, advanced interpolation, renderingRule, bandIds, noData, time, and mosaicRule combinations are rejected explicitly");
             text.Should().NotContain("Coordinate-selected Zarr exportImage currently emits native-CRS grayscale PNG with nearest-neighbor sampling only");
             text.Should().NotContain("start/stop Reading/Editing are stateless acknowledgements with no session token");
             text.Should().NotContain("Stateless acknowledgements: Honua holds no");
             text.Should().NotContain("stateless read/edit session limitation still applies");
+            text.Should().NotContain("Start calls return the session id");
             text.Should().Contain("Reprojects footprint geometry and the aggregate extent into outSR");
             text.Should().Contain("Parses, validates, and applies field projection (OBJECTID is always retained) and ordering before pagination.");
+            text.Should().Contain("ST_Intersects, ST_Contains, ST_Within, or ST_Overlaps");
+            text.Should().Contain("esriSpatialRelContains");
+            text.Should().Contain("pushes objectIds, spatial, and time filters to the provider");
             text.Should().Contain("Supports PNG, JPEG, and TIFF output, reprojection via imageSR/bboxSR");
             text.Should().Contain("Durable leased multi-reader / single-writer sessions stored in honua.version_sessions");
+            text.Should().Contain("read sessions on DEFAULT return only a moment and store no session");
         }
 
         parity.Should().NotContain("This first slice requires `format=png`, `interpolation=RSP_NearestNeighbor`");
+        parity.Should().NotContain("Filters run in-memory at footprint-envelope granularity.");
+        parity.Should().NotContain(", transformed registered-Zarr slice output (");
         parity.Should().Contain("supports PNG, JPEG, and TIFF output, reprojection via `bboxSR`/`imageSR`");
+        parity.Should().Contain("transformed WCS registered-Zarr slice output (");
+        parity.Should().Contain("while `where` and `orderByFields` finish in memory");
+    }
+
+    private static string ReadBundledGlyphRangePhrase(string root)
+    {
+        var glyphDir = ArchitectureTestHelpers.CombinePath(root, "src", "Honua.Hosting", "Features", "Rendering", "Glyphs");
+        var ranges = Directory.GetFiles(glyphDir, "*.pbf")
+            .Select(static path => Path.GetFileNameWithoutExtension(path)!)
+            .OrderBy(static name => int.Parse(name.Split('-')[0], System.Globalization.CultureInfo.InvariantCulture))
+            .ToArray();
+        return $"{string.Join(", ", ranges[..^1])}, and {ranges[^1]}";
+    }
+
+    private static void AssertRestInfoImplemented(string text)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(text);
+        var catalog = document.RootElement.GetProperty("services").EnumerateArray()
+            .Single(service => service.GetProperty("id").GetString() == "geoservices-catalog");
+        var operations = catalog.GetProperty("operations");
+        var restInfo = operations.ValueKind == System.Text.Json.JsonValueKind.Array
+            ? operations.EnumerateArray().Single(op => op.GetProperty("name").GetString() == "REST Info")
+            : operations.GetProperty("implemented").EnumerateArray().Single(op => op.GetProperty("name").GetString() == "REST Info");
+        restInfo.GetProperty("status").GetString().Should().Be("implemented");
     }
 
     [ArchitectureTest]
