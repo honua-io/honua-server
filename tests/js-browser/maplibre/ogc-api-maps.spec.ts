@@ -47,7 +47,29 @@ test.describe('OGC API Maps Image Source', () => {
       zoom: 12,
     });
 
-    const beforePixels = await map.countNonBackgroundPixels();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const maplibreMap = (window as any).__map;
+          if (!maplibreMap) {
+            reject(new Error('MapLibre map not initialized'));
+            return;
+          }
+          const timeoutId = setTimeout(() => reject(new Error('Blank style idle timeout')), 15_000);
+          maplibreMap.once('idle', () => {
+            clearTimeout(timeoutId);
+            resolve();
+          });
+          maplibreMap.setStyle({
+            version: 8,
+            sources: {},
+            layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#ffffff' } }],
+          });
+        }),
+    );
+
+    const beforePixels = await map.countNonBackgroundPixels({ r: 255, g: 255, b: 255 });
+    expect(beforePixels).toBe(0);
     const mapResponsePromise = page.waitForResponse((res) =>
       res.url().includes(`/ogc/maps/collections/${POINT_LAYER_ID}/map`)
     );
@@ -55,9 +77,8 @@ test.describe('OGC API Maps Image Source', () => {
     const mapResponse = await mapResponsePromise;
     assertPngBytes(mapResponse.status(), mapResponse.headers()['content-type'] ?? '', await mapResponse.body());
 
-    const afterPixels = await map.countNonBackgroundPixels();
+    const afterPixels = await map.countNonBackgroundPixels({ r: 255, g: 255, b: 255 });
     expect(afterPixels).toBeGreaterThan(0);
-    expect(afterPixels).toBeGreaterThanOrEqual(beforePixels);
   });
 });
 
