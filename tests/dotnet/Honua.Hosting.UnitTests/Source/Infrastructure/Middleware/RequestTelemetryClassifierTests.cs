@@ -45,6 +45,29 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/scenes/nvidia-construction/exports/openusd/stage.usda", "openusd")]
     [InlineData("/api/v1/tiles/pmtiles/world/42/WebMercatorQuad.pmtiles", HonuaTelemetry.Protocols.PMTiles)]
     [InlineData("/api/v1/tiles/pmtiles/abcdef", HonuaTelemetry.Protocols.PMTiles)]
+    [InlineData("/api/v1/routing", HonuaTelemetry.Protocols.NAServer)]
+    [InlineData("/api/v1/routing/route", HonuaTelemetry.Protocols.NAServer)]
+    [InlineData("/api/v1/routing/travel-time-areas", HonuaTelemetry.Protocols.NAServer)]
+    [InlineData("/sta/v1.1/Things", HonuaTelemetry.Protocols.SensorThings)]
+    [InlineData("/sta/v1.1/Observations", HonuaTelemetry.Protocols.SensorThings)]
+    [InlineData("/edr", HonuaTelemetry.Protocols.OgcEdr)]
+    [InlineData("/edr/collections/weather/position", HonuaTelemetry.Protocols.OgcEdr)]
+    [InlineData("/edr/collections/weather/cube", HonuaTelemetry.Protocols.OgcEdr)]
+    [InlineData("/rest/services/world/GeocodeServer", HonuaTelemetry.Protocols.GeocodeServer)]
+    [InlineData("/rest/services/world/GeocodeServer/findAddressCandidates", HonuaTelemetry.Protocols.GeocodeServer)]
+    [InlineData("/rest/services/GeocodeServer/reverseGeocode", HonuaTelemetry.Protocols.GeocodeServer)]
+    [InlineData("/static/world/0,0,5/600x400.png", HonuaTelemetry.Protocols.StaticMap)]
+    [InlineData("/static/world/bbox/-10,-10,10,10/600x400.png", HonuaTelemetry.Protocols.StaticMap)]
+    [InlineData("/elevation/dem/value", HonuaTelemetry.Protocols.Elevation)]
+    [InlineData("/elevation/dem/viewshed", HonuaTelemetry.Protocols.Elevation)]
+    [InlineData("/ogc/wms", HonuaTelemetry.Protocols.OgcMaps)]
+    [InlineData("/ogc/wmts", HonuaTelemetry.Protocols.OgcTiles)]
+    [InlineData("/ogc/styles", HonuaTelemetry.Protocols.OgcStyles)]
+    [InlineData("/ogc/styles/night/metadata", HonuaTelemetry.Protocols.OgcStyles)]
+    [InlineData("/rest/services/parcels/VersionManagementServer", HonuaTelemetry.Protocols.VersionManagementServer)]
+    [InlineData("/rest/services/parcels/VersionManagementServer/versions/1/reconcile", HonuaTelemetry.Protocols.VersionManagementServer)]
+    [InlineData("/rest/services/city/SceneServer", HonuaTelemetry.Protocols.SceneServer)]
+    [InlineData("/rest/services/city/SceneServer/layers/0/nodes/1/geometries/0", HonuaTelemetry.Protocols.SceneServer)]
     public void ResolveProtocol_KnownSurface_ReturnsExpectedProtocol(string path, string expectedProtocol)
     {
         RequestTelemetryClassifier.ResolveProtocol(new PathString(path)).Should().Be(expectedProtocol);
@@ -63,6 +86,18 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/collectionsx")]
     [InlineData("/odatax")]
     [InlineData("/stacx")]
+    [InlineData("/stax")]
+    [InlineData("/status")]
+    [InlineData("/edrx")]
+    [InlineData("/staticx")]
+    [InlineData("/elevationx")]
+    [InlineData("/api/v1/routingx")]
+    [InlineData("/ogc/wmsx")]
+    [InlineData("/ogc/wmtsx")]
+    [InlineData("/rest/services/world/GeocodeServerx")]
+    [InlineData("/ogc/stylesx")]
+    [InlineData("/rest/services/world/VersionManagementServerx")]
+    [InlineData("/rest/services/world/SceneServerx")]
     public void ResolveProtocol_PrefixWithoutSegmentBoundary_ReturnsNull(string path)
     {
         RequestTelemetryClassifier.ResolveProtocol(new PathString(path)).Should().BeNull();
@@ -80,6 +115,11 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/ogc/wcsx/test")]
     [InlineData("/odatax")]
     [InlineData("/stacx")]
+    [InlineData("/staticx")]
+    [InlineData("/elevationx")]
+    [InlineData("/api/v1/routingx")]
+    [InlineData("/ogc/wmsx")]
+    [InlineData("/ogc/wmtsx")]
     public void ResolveOperation_PrefixWithoutSegmentBoundary_ReturnsNull(string path)
     {
         var context = new DefaultHttpContext();
@@ -129,6 +169,7 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/ogc/features/collections/1/aggregate", "aggregate")]
     [InlineData("/ogc/features/query", "items")]
     [InlineData("/ogc/features/query/", "items")]
+    [InlineData("/api/v1/routing", "serviceInfo")]
     [InlineData("/api/v1/routing/route", "solveRoute")]
     [InlineData("/api/v1/routing/travel-time-areas", "solveTravelTimeAreas")]
     [InlineData("/ogc/coverages", "landing")]
@@ -154,10 +195,104 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/scenes/nvidia-construction/access-envelope", "scene.access-envelope")]
     [InlineData("/scenes/nvidia-construction/tiles/structure.b3dm", "scene.asset")]
     [InlineData("/scenes/nvidia-construction/exports/openusd/stage.usda", "scene.openusd.manifest")]
+    [InlineData("/ogc/features/collections/roads", "collection")]
+    [InlineData("/ogc/features/collections/roads/h3", "queryH3")]
+    [InlineData("/ogc/features/collections/roads/agents", "agents")]
+    [InlineData("/ogc/features/collections/roads/items/api", "feature")]
+    [InlineData("/ogc/features/collections/roads/items/openapi.json", "feature")]
+    [InlineData("/ogc/features/collections/roads/items/conformance", "feature")]
+    [InlineData("/ogc/features/collections/roads/items/collections", "feature")]
+    [InlineData("/ogc/features/collections/roads/items/h3", "feature")]
+    [InlineData("/ogc/features/collections/roads/items/agents", "feature")]
+    [InlineData("/collections", "collections")]
+    [InlineData("/collections/roads", "collection")]
+    [InlineData("/collections/roads/agents", "agents")]
+    [InlineData("/collections/roads/items", "query")]
+    [InlineData("/collections/roads/items/42", "feature")]
+    [InlineData("/collections/roads/items/api", "feature")]
+    [InlineData("/collections/roads/queryables", "queryables")]
+    [InlineData("/ogc/records", "landing")]
+    [InlineData("/ogc/records/conformance", "conformance")]
+    [InlineData("/ogc/records/openapi.json", "api")]
+    [InlineData("/ogc/records/collections", "collections")]
+    [InlineData("/ogc/records/collections/catalog", "collection")]
+    [InlineData("/ogc/records/collections/catalog/items", "items")]
+    [InlineData("/ogc/records/collections/catalog/items/rec-1", "item")]
+    [InlineData("/ogc/records/collections/catalog/items/api", "item")]
+    [InlineData("/ogc/records/collections/catalog/items/conformance", "item")]
+    [InlineData("/ogc/records/collections/catalog/items/collections", "item")]
+    [InlineData("/ogc/geovolumes", "landing")]
+    [InlineData("/ogc/geovolumes/conformance", "conformance")]
+    [InlineData("/ogc/geovolumes/openapi.json", "api")]
+    [InlineData("/ogc/geovolumes/collections", "collections")]
+    [InlineData("/ogc/geovolumes/collections/city", "collection")]
+    [InlineData("/sta/v1.1", "service_document")]
+    [InlineData("/sta/v1.1/Things", "query")]
+    [InlineData("/edr", "landing")]
+    [InlineData("/edr/conformance", "conformance")]
+    [InlineData("/edr/openapi.json", "api")]
+    [InlineData("/edr/collections", "collections")]
+    [InlineData("/edr/collections/weather", "collection")]
+    [InlineData("/edr/collections/api", "collection")]
+    [InlineData("/edr/collections/weather/position", "position")]
+    [InlineData("/edr/collections/weather/cube", "cube")]
+    [InlineData("/rest/services/world/GeocodeServer", "metadata")]
+    [InlineData("/rest/services/world/GeocodeServer/findAddressCandidates", "findAddressCandidates")]
+    [InlineData("/rest/services/world/GeocodeServer/reverseGeocode", "reverseGeocode")]
+    [InlineData("/rest/services/world/GeocodeServer/suggest", "suggest")]
+    [InlineData("/rest/services/world/GeocodeServer/geocodeAddresses", "geocodeAddresses")]
+    [InlineData("/static/world/0,0,5/600x400.png", "render")]
+    [InlineData("/static/world/bbox/-10,-10,10,10/600x400.png", "render")]
+    [InlineData("/elevation/dem/value", "elevation.value")]
+    [InlineData("/elevation/dem/profile", "elevation.profile")]
+    [InlineData("/elevation/dem/line-of-sight", "elevation.line-of-sight")]
+    [InlineData("/elevation/dem/viewshed", "elevation.viewshed")]
+    [InlineData("/elevation/dem/sun-shadow", "elevation.sun-shadow")]
+    [InlineData("/elevation/dem/slice", "elevation.slice")]
+    [InlineData("/elevation/dem/other", "unknown")]
+    [InlineData("/ogc/wms", "wms")]
+    [InlineData("/ogc/wmts", "wmts")]
+    [InlineData("/ogc/features/schemas/honua-ogcapi-features.xsd", "schema")]
+    [InlineData("/sta/v1.1/ObservationsStream", "stream")]
+    [InlineData("/ogc/styles", "style.list")]
+    [InlineData("/ogc/styles/conformance", "conformance")]
+    [InlineData("/ogc/styles/openapi.json", "api")]
+    [InlineData("/ogc/styles/night", "style.get")]
+    [InlineData("/ogc/styles/night/impact", "style.impact")]
+    [InlineData("/ogc/styles/night/metadata", "style.metadata")]
+    [InlineData("/rest/services/parcels/VersionManagementServer", "metadata")]
+    [InlineData("/rest/services/parcels/VersionManagementServer/versions", "version.versions")]
+    [InlineData("/rest/services/parcels/VersionManagementServer/versionInfos", "version.versionInfos")]
+    [InlineData("/rest/services/parcels/VersionManagementServer/versions/1", "version.info")]
+    [InlineData("/rest/services/parcels/VersionManagementServer/versions/1/inspectConflicts", "version.inspectConflicts")]
+    [InlineData("/rest/services/parcels/VersionManagementServer/versions/1/jobs/2", "version.jobStatus")]
+    [InlineData("/rest/services/city/SceneServer", "metadata")]
+    [InlineData("/rest/services/city/SceneServer/layers/0", "metadata")]
+    [InlineData("/rest/services/city/SceneServer/layers/0/nodepages/1", "scene.nodepage")]
+    [InlineData("/rest/services/city/SceneServer/layers/0/nodes/1/geometries/0", "scene.geometry")]
+    [InlineData("/rest/services/city/SceneServer/layers/0/nodes/1/textures/0", "scene.texture")]
+    [InlineData("/rest/services/city/SceneServer/layers/0/nodes/1/attributes/f_0/0", "scene.attribute")]
     public void ResolveOperation_KnownSurface_ReturnsExpectedOperation(string path, string expectedOperation)
     {
         var context = new DefaultHttpContext();
         context.Request.Method = HttpMethods.Get;
+        context.Request.Path = path;
+
+        RequestTelemetryClassifier.ResolveOperation(context).Should().Be(expectedOperation);
+    }
+
+    [Theory]
+    [InlineData("POST", "/ogc/styles", "style.create")]
+    [InlineData("PUT", "/ogc/styles/night", "style.update")]
+    [InlineData("DELETE", "/ogc/styles/night", "style.delete")]
+    [InlineData("POST", "/rest/services/parcels/VersionManagementServer/create", "version.create")]
+    [InlineData("POST", "/rest/services/parcels/VersionManagementServer/versions/1/reconcile", "version.reconcile")]
+    [InlineData("POST", "/rest/services/parcels/VersionManagementServer/versions/1/POST", "version.post")]
+    [InlineData("POST", "/rest/services/parcels/VersionManagementServer/versions/1/differences", "version.differences")]
+    public void ResolveOperation_WriteMethod_ReturnsExpectedOperation(string method, string path, string expectedOperation)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = method;
         context.Request.Path = path;
 
         RequestTelemetryClassifier.ResolveOperation(context).Should().Be(expectedOperation);
@@ -276,5 +411,15 @@ public sealed class RequestTelemetryClassifierTests
         context.Items[RequestTelemetryClassifier.OperationItemKey] = "wfs.transaction";
 
         RequestTelemetryClassifier.ResolveOperation(context).Should().Be("wfs.transaction");
+    }
+
+    [UnitTest]
+    public void ResolveOperation_SensorThingsPostObservation_ReturnsCreate()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/sta/v1.1/Observations";
+
+        RequestTelemetryClassifier.ResolveOperation(context).Should().Be("create");
     }
 }

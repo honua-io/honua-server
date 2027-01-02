@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace Honua.Infrastructure.Middleware;
 
-internal static class RequestTelemetryClassifier
+internal static partial class RequestTelemetryClassifier
 {
     internal const string OperationItemKey = "__honua.telemetry.operation";
 
@@ -26,7 +26,7 @@ internal static class RequestTelemetryClassifier
     private const string GrpcHealthPathPrefix = "/grpc.health.v1.";
     private const string GrpcStatusHeader = "grpc-status";
     private const string UnknownOperation = "unknown";
-    private const int ClientClosedRequestStatusCode = 499;
+    internal const int ClientClosedRequestStatusCode = 499;
 
     internal static string? ResolveProtocol(PathString path)
     {
@@ -119,14 +119,21 @@ internal static class RequestTelemetryClassifier
             return HonuaTelemetry.Protocols.Stac;
         }
 
-        if (value.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
-            value.EndsWith("/wmts", StringComparison.OrdinalIgnoreCase))
+        if (ResolveAdditionalProtocol(value) is { } additionalProtocol)
+        {
+            return additionalProtocol;
+        }
+
+        if ((value.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
+             value.EndsWith("/wmts", StringComparison.OrdinalIgnoreCase)) ||
+            StartsWithPathSegment(value, "/ogc/wmts"))
         {
             return HonuaTelemetry.Protocols.OgcTiles;
         }
 
-        if (value.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
-            value.EndsWith("/wms", StringComparison.OrdinalIgnoreCase))
+        if ((value.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
+             value.EndsWith("/wms", StringComparison.OrdinalIgnoreCase)) ||
+            StartsWithPathSegment(value, "/ogc/wms"))
         {
             return HonuaTelemetry.Protocols.OgcMaps;
         }
@@ -278,6 +285,11 @@ internal static class RequestTelemetryClassifier
     // callers that address them by their FeatureServer operation names.
     private static string? ResolveOgcFeaturesAnalyticsOperation(string path)
     {
+        if (path.EndsWith("/h3", StringComparison.OrdinalIgnoreCase))
+        {
+            return "queryH3";
+        }
+
         if (path.Contains("/clusters", StringComparison.OrdinalIgnoreCase))
         {
             return "queryClusters";
@@ -366,8 +378,7 @@ internal static class RequestTelemetryClassifier
         }
 
         if (path.Contains("/NAServer", StringComparison.OrdinalIgnoreCase) ||
-            path.EndsWith(RoutePathSuffix, StringComparison.OrdinalIgnoreCase) ||
-            path.EndsWith(TravelTimeAreasPathSuffix, StringComparison.OrdinalIgnoreCase))
+            IsRoutingRestPath(path))
         {
             return ResolveRoutingOperation(path);
         }
@@ -387,14 +398,16 @@ internal static class RequestTelemetryClassifier
             return ResolveQueryRequestOperation(context, "wfs");
         }
 
-        if (path.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
-            path.EndsWith("/wmts", StringComparison.OrdinalIgnoreCase))
+        if ((path.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
+             path.EndsWith("/wmts", StringComparison.OrdinalIgnoreCase)) ||
+            StartsWithPathSegment(path, "/ogc/wmts"))
         {
             return ResolveMapServerOgcOperation(context, "wmts");
         }
 
-        if (path.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
-            path.EndsWith("/wms", StringComparison.OrdinalIgnoreCase))
+        if ((path.StartsWith("/ogc/services/", StringComparison.OrdinalIgnoreCase) &&
+             path.EndsWith("/wms", StringComparison.OrdinalIgnoreCase)) ||
+            StartsWithPathSegment(path, "/ogc/wms"))
         {
             return ResolveMapServerOgcOperation(context, "wms");
         }
@@ -706,70 +719,9 @@ internal static class RequestTelemetryClassifier
             }
         }
 
-        if (StartsWithPathSegment(path, "/ogc/features"))
+        if (ResolveAdditionalOperation(path, method) is { } additionalOperation)
         {
-            if (path.EndsWith("/conformance", StringComparison.OrdinalIgnoreCase))
-            {
-                return "conformance";
-            }
-
-            if (string.Equals(path, "/ogc/features", StringComparison.OrdinalIgnoreCase))
-            {
-                return "landing";
-            }
-
-            if (string.Equals(path.TrimEnd('/'), "/ogc/features/query", StringComparison.OrdinalIgnoreCase))
-            {
-                return "items";
-            }
-
-            if (path.EndsWith("/collections", StringComparison.OrdinalIgnoreCase))
-            {
-                return "collections";
-            }
-
-            if (path.Contains("/queryables", StringComparison.OrdinalIgnoreCase))
-            {
-                return "queryables";
-            }
-
-            if (path.Contains("/items/batch", StringComparison.OrdinalIgnoreCase))
-            {
-                return "batch";
-            }
-
-            if (ResolveOgcFeaturesAnalyticsOperation(path) is { } analyticsOperation)
-            {
-                return analyticsOperation;
-            }
-
-            if (path.Contains("/items/", StringComparison.OrdinalIgnoreCase))
-            {
-                return method.Equals("GET", StringComparison.OrdinalIgnoreCase)
-                    ? "feature"
-                    : method.ToUpperInvariant() switch
-                    {
-                        "POST" => "create",
-                        "PUT" => "update",
-                        "PATCH" => "update",
-                        "DELETE" => "delete",
-                        _ => "feature"
-                    };
-            }
-
-            if (path.Contains("/items", StringComparison.OrdinalIgnoreCase))
-            {
-                return method.Equals("GET", StringComparison.OrdinalIgnoreCase)
-                    ? "query"
-                    : method.ToUpperInvariant() switch
-                    {
-                        "POST" => "create",
-                        "PUT" => "update",
-                        "PATCH" => "update",
-                        "DELETE" => "delete",
-                        _ => "query"
-                    };
-            }
+            return additionalOperation;
         }
 
         if (StartsWithPathSegment(path, "/ogc/coverages"))
@@ -839,12 +791,13 @@ internal static class RequestTelemetryClassifier
 
     private static string ResolveRoutingOperation(string path)
     {
-        if (path.EndsWith(RoutePathSuffix, StringComparison.OrdinalIgnoreCase))
+        var trimmed = path.TrimEnd('/');
+        if (trimmed.EndsWith(RoutePathSuffix, StringComparison.OrdinalIgnoreCase))
         {
             return "solveRoute";
         }
 
-        if (path.EndsWith(TravelTimeAreasPathSuffix, StringComparison.OrdinalIgnoreCase))
+        if (trimmed.EndsWith(TravelTimeAreasPathSuffix, StringComparison.OrdinalIgnoreCase))
         {
             return "solveTravelTimeAreas";
         }
@@ -969,20 +922,26 @@ internal static class RequestTelemetryClassifier
     internal static int ResolveServingStatusCode(HttpContext context, string protocol)
     {
         var statusCode = ServedOutcome.ResolveStatusCode(context);
-        if (!string.Equals(protocol, HonuaTelemetry.Protocols.Grpc, StringComparison.Ordinal) ||
-            statusCode != StatusCodes.Status200OK)
+        if (statusCode != StatusCodes.Status200OK)
         {
             return statusCode;
         }
 
-        if (TryResolveGrpcStatus(context, out var grpcStatus))
+        if (string.Equals(protocol, HonuaTelemetry.Protocols.Grpc, StringComparison.Ordinal))
         {
-            return MapGrpcStatusToHttp(grpcStatus);
+            if (TryResolveGrpcStatus(context, out var grpcStatus))
+            {
+                return MapGrpcStatusToHttp(grpcStatus);
+            }
+
+            return context.RequestAborted.IsCancellationRequested
+                ? ClientClosedRequestStatusCode
+                : StatusCodes.Status500InternalServerError;
         }
 
-        return context.RequestAborted.IsCancellationRequested
+        return !context.Response.HasStarted && context.RequestAborted.IsCancellationRequested
             ? ClientClosedRequestStatusCode
-            : StatusCodes.Status500InternalServerError;
+            : statusCode;
     }
 
     // Record the gRPC status inside the gRPC-Web middleware, where the trailers are still attached.

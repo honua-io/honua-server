@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -57,30 +58,29 @@ public class PerformanceMonitoringMiddlewareTests
     [Endpoint("GET /test-slow")]
     public async Task PerformanceMiddleware_ShouldDetectSlowRequests()
     {
-        // Arrange
-        var performanceMonitor = Substitute.For<IPerformanceMonitor>();
-        var operationScope = Substitute.For<IOperationScope>();
-        performanceMonitor.StartOperation(Arg.Any<string>()).Returns(operationScope);
-        operationScope.WithTag(Arg.Any<string>(), Arg.Any<string>()).Returns(operationScope);
+        const int slowRequestDetectedEventId = 6001;
 
-        var app = await CreateTestAppAsync(services =>
-        {
-            services.AddSingleton(performanceMonitor);
-            services.Configure<PerformanceMonitoringOptions>(opt =>
-            {
-                opt.EnableMemoryTracking = false;
-                opt.SlowRequestThreshold = TimeSpan.FromMilliseconds(10); // Very low threshold
-            });
-        }, addSlowEndpoint: true);
+        var (slowStatus, slowLogger) = await InvokeWithSlowRequestCaptureAsync("/slow", TimeSpan.FromMilliseconds(10));
+        Assert.Equal(HttpStatusCode.OK, slowStatus);
+        var warningCall = Assert.Single(GetSlowRequestWarningCalls(slowLogger, slowRequestDetectedEventId));
+        Assert.Contains("/slow", warningCall.GetArguments()[2]!.ToString(), StringComparison.Ordinal);
 
-        // Act
-        var response = await app.GetAsync("/slow");
-
-        // Assert
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        performanceMonitor.Received().RecordHttpRequest(
-            Arg.Is<HttpRequestMetric>(m => m.Method == "GET" && m.StatusCode == 200));
+        var (fastStatus, fastLogger) = await InvokeWithSlowRequestCaptureAsync("/test", TimeSpan.FromSeconds(10));
+        Assert.Equal(HttpStatusCode.OK, fastStatus);
+        Assert.Empty(GetSlowRequestWarningCalls(fastLogger, slowRequestDetectedEventId));
     }
+
+    [UnitTest]
+    public Task PerformanceMiddleware_Http200GrpcError_RecordsEffectiveStatusCodeInHttpRequestMetric()
+        => InvokeWithProtocolErrorAsync(
+            "/geospatial.v1.FeatureService/Query",
+            static ctx => ctx.Response.Headers["grpc-status"] = "13");
+
+    [UnitTest]
+    public Task PerformanceMiddleware_Http200GeoServicesError_RecordsEffectiveStatusCodeInHttpRequestMetric()
+        => InvokeWithProtocolErrorAsync(
+            "/rest/services/demo/FeatureServer/0/query",
+            static ctx => ServedOutcome.RecordError(ctx, StatusCodes.Status500InternalServerError, StatusCodes.Status500InternalServerError));
 
     [IntegrationTest]
     [Operation(Operations.TestInfrastructure)]
@@ -552,5 +552,73 @@ public class PerformanceMonitoringMiddlewareTests
         await app.StartAsync();
         return app.GetTestClient();
     }
+
+    private static IPerformanceMonitor CreateSubstituteMonitor()
+    {
+        var performanceMonitor = Substitute.For<IPerformanceMonitor>();
+        var operationScope = Substitute.For<IOperationScope>();
+        performanceMonitor.StartOperation(Arg.Any<string>()).Returns(operationScope);
+        operationScope.WithTag(Arg.Any<string>(), Arg.Any<string>()).Returns(operationScope);
+        return performanceMonitor;
+    }
+
+    private static async Task InvokeWithProtocolErrorAsync(string path, Action<HttpContext> writeError)
+    {
+        var performanceMonitor = CreateSubstituteMonitor();
+        var systemMetrics = Substitute.For<ISystemMetricsCollector>();
+        systemMetrics.TrackRequest().Returns(Substitute.For<IDisposable>());
+        var middleware = new PerformanceMonitoringMiddleware(
+            ctx =>
+            {
+                ctx.Response.StatusCode = StatusCodes.Status200OK;
+                writeError(ctx);
+                return Task.CompletedTask;
+            },
+            NullLogger<PerformanceMonitoringMiddleware>.Instance,
+            performanceMonitor,
+            systemMetrics,
+            Options.Create(new PerformanceMonitoringOptions { EnableMemoryTracking = false }));
+
+        await InvokeAsync(middleware, path);
+
+        performanceMonitor.Received(1).RecordHttpRequest(
+            Arg.Is<HttpRequestMetric>(m => m.StatusCode == StatusCodes.Status500InternalServerError));
+    }
+
+    private async Task<(HttpStatusCode StatusCode, ILogger<PerformanceMonitoringMiddleware> Logger)> InvokeWithSlowRequestCaptureAsync(
+        string path,
+        TimeSpan threshold)
+    {
+        var logger = Substitute.For<ILogger<PerformanceMonitoringMiddleware>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var monitor = CreateSubstituteMonitor();
+        var client = await CreateTestAppAsync(services =>
+        {
+            services.AddSingleton(monitor);
+            services.AddSingleton(logger);
+            services.Configure<PerformanceMonitoringOptions>(opt =>
+            {
+                opt.EnableMemoryTracking = false;
+                opt.SlowRequestThreshold = threshold;
+            });
+        }, addSlowEndpoint: true);
+
+        var response = await client.GetAsync(path);
+        monitor.Received().RecordHttpRequest(
+            Arg.Is<HttpRequestMetric>(m => m.Method == "GET" && m.StatusCode == 200));
+        return (response.StatusCode, logger);
+    }
+
+    private static NSubstitute.Core.ICall[] GetSlowRequestWarningCalls(
+        ILogger<PerformanceMonitoringMiddleware> logger,
+        int eventId)
+        => logger.ReceivedCalls()
+            .Where(static call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Where(call =>
+            {
+                var args = call.GetArguments();
+                return args[0] is LogLevel.Warning && args[1] is EventId id && id.Id == eventId;
+            })
+            .ToArray();
 
 }

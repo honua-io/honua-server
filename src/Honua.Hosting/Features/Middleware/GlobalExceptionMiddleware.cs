@@ -35,7 +35,11 @@ internal sealed class GlobalExceptionMiddleware(
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
-            // Client disconnected; skip logging and response shaping.
+            // Client disconnected before the response started; record 499 for outer telemetry.
+            if (!context.Response.HasStarted)
+            {
+                context.Response.StatusCode = RequestTelemetryClassifier.ClientClosedRequestStatusCode;
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

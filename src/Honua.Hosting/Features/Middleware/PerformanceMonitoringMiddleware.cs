@@ -191,7 +191,7 @@ internal sealed class PerformanceMonitoringMiddleware
         {
             Method = dimensions.Method,
             Endpoint = dimensions.Endpoint,
-            StatusCode = statusCode,
+            StatusCode = effectiveStatusCode,
             Duration = duration
         };
 
