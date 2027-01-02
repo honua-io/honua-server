@@ -4,8 +4,8 @@
 A PR Gate shard runs on the build host whenever it is online and the shard's p90
 test run there fits its time limit; other shards, forks and runs with an offline
 host use hosted runners. Of the shards that fit, lanes of <= 8 stay 100% on heavy
-(local handoff, $0 hosted cost) and lanes of > 8 split 80/20 across overflow and heavy so both pools drain together. Each check
-has a failure injection.
+(local handoff, $0 hosted cost) and lanes of > 8 split 80/20 across overflow and
+heavy so both pools drain together. Each check has a failure injection.
 """
 
 from __future__ import annotations
