@@ -123,7 +123,7 @@ public sealed class MapServerTileWave4Tests
 
     [UnitTest]
     [Operation(Operations.Tile)]
-    public async Task ResolveTileCacheGenerationAsync_PartitionsCacheByScopeKey()
+    public async Task ResolveAsync_PartitionsCacheByScopeKey()
     {
         MapServerEndpoints.ResetTileGenerationCacheForTests();
         var clock = new ManualTimeProvider();
