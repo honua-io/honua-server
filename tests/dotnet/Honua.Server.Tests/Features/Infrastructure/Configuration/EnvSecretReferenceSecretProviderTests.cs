@@ -10,6 +10,8 @@ using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Configuration;
 
@@ -118,6 +120,86 @@ public sealed class EnvSecretReferenceSecretProviderTests
         var handler = builder.PrimaryHandler.Should().BeOfType<SocketsHttpHandler>().Subject;
         handler.AllowAutoRedirect.Should().BeFalse();
         handler.UseProxy.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task SecretProvider_CachesHonorsTtlEvictsOldestAndSupportsFallback()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero));
+        var resolver = Substitute.For<IConnectionSecretResolver>();
+        resolver.GetSupportedProviders().Returns(["env", "azure", "aws"]);
+        resolver.ResolveConnectionStringAsync("env:FIRST", Arg.Any<CancellationToken>())
+            .Returns("v1", "v1-refreshed", "v1-after-evict");
+        resolver.ResolveConnectionStringAsync("env:SECOND", Arg.Any<CancellationToken>()).Returns("v2");
+        resolver.ResolveConnectionStringAsync("env:MISSING", Arg.Any<CancellationToken>())
+            .Returns<string>(_ => throw new InvalidOperationException("missing"));
+        resolver.CanResolveSecretAsync("env:FIRST", Arg.Any<CancellationToken>()).Returns(true);
+
+        using var loggerFactory = LoggerFactory.Create(static _ => { });
+        using var provider = new SecretProvider(
+            resolver,
+            Options.Create(new SecretProviderOptions { EnableCaching = true, CacheDuration = TimeSpan.FromMinutes(5), MaxCacheSize = 1 }),
+            loggerFactory.CreateLogger<SecretProvider>(),
+            clock);
+
+        (await provider.GetSecretAsync("env:FIRST")).Should().Be("v1");
+        (await provider.GetSecretAsync("env:FIRST")).Should().Be("v1");
+        await resolver.Received(1).ResolveConnectionStringAsync("env:FIRST", Arg.Any<CancellationToken>());
+
+        clock.Advance(TimeSpan.FromMinutes(6));
+        (await provider.GetSecretAsync("env:FIRST")).Should().Be("v1-refreshed");
+        (await provider.GetSecretAsync("env:SECOND")).Should().Be("v2");
+        (await provider.GetSecretAsync("env:FIRST")).Should().Be("v1-after-evict");
+        (await provider.GetSecretOrDefaultAsync("env:MISSING", "fallback")).Should().Be("fallback");
+        (await provider.CanResolveSecretAsync("env:FIRST")).Should().BeTrue();
+        (await provider.CanResolveSecretAsync("")).Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task SecretProvider_InternalOperationTimeout_LogsWrapsAndFallsBackWhileCallerCancelPropagates()
+    {
+        var logs = new CapturingLoggerProvider();
+        var resolver = Substitute.For<IConnectionSecretResolver>();
+        resolver.ResolveConnectionStringAsync("env:SLOW", Arg.Any<CancellationToken>())
+            .Returns(async callInfo =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), callInfo.Arg<CancellationToken>());
+                return "never";
+            });
+        resolver.CanResolveSecretAsync("env:SLOW", Arg.Any<CancellationToken>())
+            .Returns(async callInfo =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), callInfo.Arg<CancellationToken>());
+                return true;
+            });
+
+        using var loggerFactory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(logs));
+        using var provider = new SecretProvider(
+            resolver,
+            Options.Create(new SecretProviderOptions { EnableCaching = false, OperationTimeout = TimeSpan.FromMilliseconds(30) }),
+            loggerFactory.CreateLogger<SecretProvider>());
+
+        (await FluentActions.Awaiting(() => provider.GetSecretAsync("env:SLOW"))
+            .Should().ThrowAsync<SecretNotFoundException>())
+            .WithInnerException<TimeoutException>();
+        (await provider.GetSecretOrDefaultAsync("env:SLOW", "default-after-timeout")).Should().Be("default-after-timeout");
+        (await provider.CanResolveSecretAsync("env:SLOW")).Should().BeFalse();
+        logs.Messages.Should().Contain(m => m.Contains("Failed to retrieve secret: env:***", StringComparison.Ordinal)
+                                            && m.Contains("timed out", StringComparison.OrdinalIgnoreCase));
+
+        using var callerCts = new CancellationTokenSource();
+        await callerCts.CancelAsync();
+        await FluentActions.Awaiting(() => provider.GetSecretAsync("env:SLOW", callerCts.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = utcNow;
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+
+        public void Advance(TimeSpan delta) => _utcNow = _utcNow.Add(delta);
     }
 
     private sealed class StubHttpMessageHandlerBuilder : Microsoft.Extensions.Http.HttpMessageHandlerBuilder

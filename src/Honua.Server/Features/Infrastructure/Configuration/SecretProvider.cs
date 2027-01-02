@@ -77,11 +77,14 @@ internal sealed class SecretProvider : ISecretProvider, IDisposable
             SecretProviderLog.SecretRetrieved(_logger, maskedSecretRef);
             return value;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             var maskedSecretRef = MaskSecretReference(secretRef);
-            SecretProviderLog.SecretRetrievalFailed(_logger, maskedSecretRef, ex);
-            throw new SecretNotFoundException(secretRef, $"Failed to retrieve secret: {ex.Message}", ex);
+            var failure = ex is OperationCanceledException
+                ? new TimeoutException($"Secret retrieval timed out after {_options.OperationTimeout}.", ex)
+                : ex;
+            SecretProviderLog.SecretRetrievalFailed(_logger, maskedSecretRef, failure);
+            throw new SecretNotFoundException(secretRef, $"Failed to retrieve secret: {failure.Message}", failure);
         }
     }
 
@@ -114,10 +117,13 @@ internal sealed class SecretProvider : ISecretProvider, IDisposable
             return await _secretResolver.CanResolveSecretAsync(secretRef, combinedCts.Token)
                 .ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             var maskedSecretRef = MaskSecretReference(secretRef);
-            SecretProviderLog.SecretResolutionTestFailed(_logger, maskedSecretRef, ex);
+            var failure = ex is OperationCanceledException
+                ? new TimeoutException($"Secret resolution check timed out after {_options.OperationTimeout}.", ex)
+                : ex;
+            SecretProviderLog.SecretResolutionTestFailed(_logger, maskedSecretRef, failure);
             return false;
         }
     }
