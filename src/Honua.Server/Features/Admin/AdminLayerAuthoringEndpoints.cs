@@ -68,9 +68,8 @@ internal static partial class AdminLayerAuthoringEndpoints
     private static Task<IResult> HandleGetPopupInfo(
         int storageLayerId, HttpContext context,
         [FromServices] IResourceValidator resourceValidator,
-        [FromServices] IMetadataV2GraphStore graphStore,
         CancellationToken cancellationToken) =>
-        GetExtensionAsync(storageLayerId, PopupInfoExtensionKey, context, resourceValidator, graphStore, cancellationToken);
+        GetExtensionAsync(storageLayerId, PopupInfoExtensionKey, context, resourceValidator, cancellationToken);
 
     private static Task<IResult> HandleSetPopupInfo(
         int storageLayerId, JsonElement document, HttpContext context,
@@ -83,9 +82,8 @@ internal static partial class AdminLayerAuthoringEndpoints
     private static Task<IResult> HandleGetDrawingInfo(
         int storageLayerId, HttpContext context,
         [FromServices] IResourceValidator resourceValidator,
-        [FromServices] IMetadataV2GraphStore graphStore,
         CancellationToken cancellationToken) =>
-        GetExtensionAsync(storageLayerId, DrawingInfoExtensionKey, context, resourceValidator, graphStore, cancellationToken);
+        GetExtensionAsync(storageLayerId, DrawingInfoExtensionKey, context, resourceValidator, cancellationToken);
 
     private static Task<IResult> HandleSetDrawingInfo(
         int storageLayerId, JsonElement document, HttpContext context,
@@ -97,7 +95,7 @@ internal static partial class AdminLayerAuthoringEndpoints
 
     private static async Task<IResult> GetExtensionAsync(
         int storageLayerId, string key, HttpContext context,
-        IResourceValidator resourceValidator, IMetadataV2GraphStore graphStore, CancellationToken cancellationToken)
+        IResourceValidator resourceValidator, CancellationToken cancellationToken)
     {
         var (resource, problem) = await ServiceResourceValidationHelpers.ValidateAdminStorageLayerAsync((storageLayerId, context), resourceValidator, cancellationToken).ConfigureAwait(false);
         if (problem != null || resource == null)

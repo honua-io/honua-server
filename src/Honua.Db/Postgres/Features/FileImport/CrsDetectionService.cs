@@ -54,17 +54,14 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         }
         .ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly Regex _epsgCodeRegex = new(
-        @"EPSG:(\d{3,6})",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    [GeneratedRegex(@"EPSG:(\d{3,6})", RegexOptions.IgnoreCase)]
+    private static partial Regex EpsgCodeRegex();
 
-    private static readonly Regex _projectedNameRegex = new(
-        @"(?:PROJC(?:S|RS)|PROJECTEDCRS)\s*\[\s*""([^""]+)""",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    [GeneratedRegex(@"(?:PROJC(?:S|RS)|PROJECTEDCRS)\s*\[\s*""([^""]+)""", RegexOptions.IgnoreCase)]
+    private static partial Regex ProjectedNameRegex();
 
-    private static readonly Regex _esriUtmNameRegex = new(
-        @"^(?<datum>WGS_1984|NAD_1983|ETRS_1989|ETRS89)_UTM_Zone_(?<zone>\d{1,2})(?<hemi>[NS])$",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    [GeneratedRegex(@"^(?<datum>WGS_1984|NAD_1983|ETRS_1989|ETRS89)_UTM_Zone_(?<zone>\d{1,2})(?<hemi>[NS])$", RegexOptions.IgnoreCase)]
+    private static partial Regex EsriUtmNameRegex();
 
     private static readonly FrozenDictionary<string, int> _esriProjectedNameCodes =
         new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
@@ -132,7 +129,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         //    skips straight to GSR-name / spatial_ref_sys matching or an explicit source SRID.
         if (!isProjected)
         {
-            var epsgMatch = _epsgCodeRegex.Match(cleanedContent);
+            var epsgMatch = EpsgCodeRegex().Match(cleanedContent);
             if (epsgMatch.Success && int.TryParse(epsgMatch.Groups[1].Value, out var epsgCode)
                 && await ValidateSridAsync(epsgCode, cancellationToken))
             {
@@ -173,7 +170,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
 
     private static int? TryMatchEsriProjectedName(string wktContent)
     {
-        var nameMatch = _projectedNameRegex.Match(wktContent);
+        var nameMatch = ProjectedNameRegex().Match(wktContent);
         if (!nameMatch.Success)
             return null;
 
@@ -190,7 +187,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
 
     private static int? TryComputeEsriUtmCode(string name)
     {
-        var utm = _esriUtmNameRegex.Match(name);
+        var utm = EsriUtmNameRegex().Match(name);
         if (!utm.Success)
             return null;
 
