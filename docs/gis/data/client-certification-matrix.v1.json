@@ -7,16 +7,21 @@
     "manifest": "docs/gis/data/client-certification-fixture.v1.json",
     "proseContract": "docs/gis/CLIENT_CERTIFICATION_FIXTURE_CONTRACT.md",
     "trackingIssue": "https://github.com/honua-io/honua-server/issues/3393",
-    "fixtureRevision": "sha256:d7c9c28fbfeea766d3d40768637d46452541355fd5e5817ed94ce4e4f9c172fc",
-    "serverConfigRevision": "sha256:bd69ed5e606f8e2bcac3603d7d5d1ef9fdde5c5e07b6f693870efa631d0f6bf2",
-    "authPolicyRevision": "sha256:bad3a57ccb2e67488680da7fc8722f1dc98cafd8a32ffb7ff808f29dfe5e7210",
+    "fixtureRevision": "sha256:1e21cd82ea68adabdafe665118c75ac1b9f6782ce061d63286eea56760cc6100",
+    "serverConfigRevision": "sha256:86d998ea03183b92f43a4f207e94498806c02aa50acdcb685618d6baf1eb71cf",
+    "authPolicyRevision": "sha256:362402bd79acee4491ed20df719137acfb23aeabf82de2ca508b60de8d523212",
     "currentInputs": [
       "tests/seed/client-compat-v1.sql",
       "tests/seed/browser-compat.yaml",
       "tests/seed/portal-compat.yaml",
+      "tests/seed/client-compat-auth-wave1.yaml",
       "tests/seed/apply-yaml-seed.sh",
       "docker/client-compat/seed/run.sh",
-      "tests/config/client-compat-server-v1.json"
+      "docker/client-compat/seed/publish-pmtiles.py",
+      "docker/client-compat/seed/publish-cog.py",
+      "docker/client-compat/seed/publish-scene.py",
+      "tests/config/client-compat-server-v1.json",
+      "docker/client-compat/seed/publish-attachments.py"
     ],
     "requiredReceiptFields": [
       "fixture_revision",

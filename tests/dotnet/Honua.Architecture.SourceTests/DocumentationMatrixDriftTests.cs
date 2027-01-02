@@ -106,6 +106,20 @@ public sealed class DocumentationMatrixDriftTests
             .Select(value => value.GetString()).Should().BeEquivalentTo("fixture_revision", "server_config_revision");
         fixturePolicy.GetProperty("exceptions").EnumerateArray()
             .Select(item => item.GetProperty("laneFamily").GetString()).Should().Contain("ogc-cite");
+
+        using var fixture = ReadJson(root, "docs", "gis", "data", "client-certification-fixture.v1.json");
+        var fixtureDoc = fixture.RootElement;
+        foreach (var revision in new[] { "fixtureRevision", "serverConfigRevision", "authPolicyRevision" })
+        {
+            fixturePolicy.GetProperty(revision).GetString().Should().Be(
+                fixtureDoc.GetProperty(revision).GetString(),
+                $"fixturePolicy.{revision} must match client-certification-fixture.v1.json");
+        }
+
+        fixturePolicy.GetProperty("currentInputs").EnumerateArray().Select(value => value.GetString())
+            .Should().Equal(
+                fixtureDoc.GetProperty("inputs").EnumerateArray().Select(item => item.GetProperty("path").GetString()),
+                "fixturePolicy.currentInputs must match client-certification-fixture.v1.json inputs");
     }
 
     private static HashSet<string> ReadFeatureCatalogRoutes(string root)
