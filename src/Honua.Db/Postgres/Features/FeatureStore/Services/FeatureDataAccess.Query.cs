@@ -94,6 +94,7 @@ internal sealed partial class FeatureDataAccess
                     continue;
                 }
 
+                var y = reader.GetDouble(1);
                 var featureCount = 1;
                 if (reader.FieldCount > 2 && !reader.IsDBNull(2))
                 {
@@ -101,7 +102,7 @@ internal sealed partial class FeatureDataAccess
                     featureCount = rawCount > int.MaxValue ? int.MaxValue : (int)Math.Max(1, rawCount);
                 }
 
-                points.Add(new ProjectedPoint(x, reader.GetDouble(1), featureCount));
+                points.Add(new ProjectedPoint(x, y, featureCount));
             }
 
             stopwatch.Stop();
