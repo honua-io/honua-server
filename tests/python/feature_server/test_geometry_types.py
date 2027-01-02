@@ -22,6 +22,7 @@ from shared.geometry import GeometryGenerator, TestGeometry
 from shared.geoservices import assert_geoservices_feature_set
 
 GEOMETRY_TOLERANCE = 1e-6
+EDIT_VALIDATION_FAILED = 3004
 
 
 class TestGeometryTypes:
@@ -199,7 +200,9 @@ class TestGeometryTypes:
         add_results = data.get("addResults", [])
         assert len(add_results) == 1, data
         assert add_results[0].get("success") is False, data
-        assert isinstance(add_results[0].get("error"), dict), data
+        error = add_results[0].get("error")
+        assert isinstance(error, dict), data
+        assert error.get("code") == EDIT_VALIDATION_FAILED, data
 
     @pytest.mark.integration
     @pytest.mark.featureserver

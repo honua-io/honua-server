@@ -258,6 +258,28 @@ def test_auth_01_anonymous_admin_probe_is_rejected(
     )
 
 
+ADMIN_READ_ATTEMPTS = 8
+RANGE_READ_LENGTH_ERRORS = ("Short read", "more data than expected")
+
+
+def _read_admin_probe_success(connection: duckdb.DuckDBPyConnection, base_url: str) -> object:
+    """Read the admin probe's ``success`` through DuckDB.
+
+    httpfs takes the length from a HEAD and then range-reads the GET. The admin
+    document carries a per-request timestamp whose printed length varies, so the
+    two lengths sometimes differ; only that error is worth another attempt.
+    """
+    query = f"SELECT success FROM read_json_auto('{base_url}{fx.ADMIN_PROBE_PATH}')"
+    for attempt in range(1, ADMIN_READ_ATTEMPTS + 1):
+        try:
+            return one(connection, query)[0]
+        except (duckdb.IOException, duckdb.HTTPException) as exc:
+            length_changed = any(marker in str(exc) for marker in RANGE_READ_LENGTH_ERRORS)
+            if not length_changed or attempt == ADMIN_READ_ATTEMPTS:
+                raise
+    raise AssertionError("unreachable: the last attempt returns or raises")
+
+
 @pytest.mark.cert("CERT-AUTH-02", "NB-DDB-AUTH-04")
 def test_auth_02_api_key_admin_probe_succeeds(
     base_url: str,
@@ -288,41 +310,14 @@ def test_auth_02_api_key_admin_probe_succeeds(
     # Same probe, driven entirely by DuckDB. A dedicated connection keeps the
     # admin header off every other httpfs request in the session.
     admin_connection = duckdb.connect()
-    duckdb_authenticated = False
     try:
         admin_connection.execute("INSTALL httpfs; LOAD httpfs;")
         admin_connection.execute(
             "CREATE SECRET honua_admin (TYPE http, EXTRA_HTTP_HEADERS "
             f"MAP{{'{fx.ADMIN_API_KEY_HEADER}': '{fx.ADMIN_API_KEY}'}})"
         )
-        try:
-            duckdb_ok = one(
-                admin_connection,
-                f"SELECT success FROM read_json_auto('{base_url}{fx.ADMIN_PROBE_PATH}')",
-            )[0]
-            duckdb_note = f"DuckDB httpfs admin read returned success={duckdb_ok}"
-            assert duckdb_ok is True, "DuckDB httpfs admin read did not report success"
-            duckdb_authenticated = True
-        except (duckdb.IOException, duckdb.HTTPException) as exc:
-            # httpfs range-reads a resource once it learns a Content-Length, even
-            # though the response carries `Accept-Ranges: none`. The admin control
-            # plane embeds a per-request correlationId and timestamp, so its body
-            # length differs between the HEAD that advertised the length and the
-            # GET that follows, and httpfs reports a short read. That is a property
-            # of a dynamic control-plane document, not an authentication failure:
-            # the authenticated access itself is proven by the httpx probe above,
-            # which is the transport this case is specified against. Recorded
-            # verbatim so the interaction stays visible rather than silently
-            # tolerated (honua-server#3389).
-            if not any(
-                marker in str(exc)
-                for marker in ("Short read", "more data than expected")
-            ):
-                raise
-            duckdb_note = (
-                "DuckDB httpfs could not range-read the admin document "
-                f"({str(exc).splitlines()[0]}); authenticated access proven over httpx instead"
-            )
+        duckdb_ok = _read_admin_probe_success(admin_connection, base_url)
+        assert duckdb_ok is True, "DuckDB httpfs admin read did not report success"
     finally:
         admin_connection.close()
 
@@ -334,28 +329,20 @@ def test_auth_02_api_key_admin_probe_succeeds(
             f"GET {fx.ADMIN_PROBE_PATH} with {fx.ADMIN_API_KEY_HEADER} -> "
             f"{response.status_code}, {len(services)} services. Honua's control "
             "plane uses an API key, not HTTP Basic and not a bearer login flow; "
-            "HTTP Basic against the same path returns 401 on this deployment. "
-            f"{duckdb_note}."
+            "HTTP Basic against the same path returns 401 on this deployment."
         ),
         evidence_ref=f"{base_url}{fx.ADMIN_PROBE_PATH}",
         client_identity="httpx",
     )
-    if duckdb_authenticated:
-        evidence.record(
-            "NB-DDB-AUTH-04", "pass",
-            duration_ms=watch.ms,
-            notes=(
-                "DuckDB httpfs authenticated the same control-plane read via "
-                f"CREATE SECRET (TYPE http, EXTRA_HTTP_HEADERS MAP) on "
-                f"{duckdb_client_version}; the header survives into the HTTP GET."
-            ),
-        )
-    else:
-        evidence.record(
-            "NB-DDB-AUTH-04", "skip",
-            duration_ms=watch.ms,
-            notes=duckdb_note,
-        )
+    evidence.record(
+        "NB-DDB-AUTH-04", "pass",
+        duration_ms=watch.ms,
+        notes=(
+            "DuckDB httpfs authenticated the same control-plane read via "
+            f"CREATE SECRET (TYPE http, EXTRA_HTTP_HEADERS MAP) on "
+            f"{duckdb_client_version}; the header survives into the HTTP GET."
+        ),
+    )
 
 
 @pytest.mark.cert("NB-DDB-AUTH-03")

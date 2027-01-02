@@ -63,9 +63,9 @@ def polygon_centroid_layer(
     service_id = request.getfixturevalue("test_service_id")
     layer_id = request.getfixturevalue("test_layer_id") + 500
     layer = PolygonCentroidLayer(test_data, service_id, layer_id)
-    layer.seed()
-    layer.wait_until_present(http_client)
     try:
+        layer.seed()
+        layer.wait_until_present(http_client)
         yield layer
     finally:
         layer.cleanup()

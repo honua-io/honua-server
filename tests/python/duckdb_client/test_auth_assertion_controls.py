@@ -58,25 +58,44 @@ def _run_admin_probe(one_side_effect) -> list[tuple[tuple[object, ...], dict[str
     return observed.records
 
 
-@pytest.mark.parametrize(
-    "exc_type,message,marker",
+RANGE_READ_LENGTH_FAILURES = pytest.mark.parametrize(
+    "exc_type,message",
     [
-        (duckdb.IOException, "IO Error: Short read on /api/v1/admin/services", "Short read"),
-        (duckdb.HTTPException, "HTTP Error: Server returned more data than expected", "more data than expected"),
+        (duckdb.IOException, "IO Error: Short read on /api/v1/admin/services"),
+        (duckdb.HTTPException, "HTTP Error: Server returned more data than expected"),
     ],
 )
-def test_range_read_error_records_nb_ddb_auth_04_as_skip(exc_type, message: str, marker: str) -> None:
+
+
+@RANGE_READ_LENGTH_FAILURES
+def test_changed_document_length_is_read_again(exc_type, message: str) -> None:
+    attempts = iter([exc_type(message), (True,)])
+
+    def _fail_once(_conn, _sql):
+        outcome = next(attempts)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    records = _run_admin_probe(_fail_once)
+
+    assert [(args[0], args[1]) for args, _ in records] == [
+        ("CERT-AUTH-02", "pass"),
+        ("NB-DDB-AUTH-04", "pass"),
+    ]
+
+
+@RANGE_READ_LENGTH_FAILURES
+def test_persistent_range_read_error_fails_the_case(exc_type, message: str) -> None:
+    attempts = []
+
     def _raise(_conn, _sql):
+        attempts.append(1)
         raise exc_type(message)
 
-    records = _run_admin_probe(_raise)
-    by_case = {args[0]: (args[1], kwargs) for args, kwargs in records}
-
-    assert by_case["CERT-AUTH-02"][0] == "pass"
-    assert by_case["NB-DDB-AUTH-04"][0] == "skip"
-    note = str(by_case["NB-DDB-AUTH-04"][1]["notes"])
-    assert marker in note
-    assert "header survives into the HTTP GET" not in note
+    with pytest.raises(exc_type, match=message.split(": ")[1]):
+        _run_admin_probe(_raise)
+    assert len(attempts) == test_ogc_features.ADMIN_READ_ATTEMPTS
 
 
 def test_unrelated_httpfs_exception_is_not_swallowed() -> None:
