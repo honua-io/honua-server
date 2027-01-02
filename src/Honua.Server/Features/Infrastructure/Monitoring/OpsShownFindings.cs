@@ -9,16 +9,26 @@ namespace Honua.Infrastructure.Monitoring;
 // The operations inbox shows one finding for all events of one incident. This finds that finding for each event.
 internal sealed class OpsShownFindings
 {
+    internal static readonly OpsShownFindings None = new([]);
+
     private readonly Dictionary<string, OpsFinding> _byEvidence;
+    private readonly Dictionary<string, OpsFinding> _byId;
 
-    private OpsShownFindings(IEnumerable<OpsFinding> findings)
-        => _byEvidence = findings
+    private OpsShownFindings(IReadOnlyList<OpsFinding> findings)
+    {
+        _byEvidence = findings
             .SelectMany(static finding => finding.EvidenceRefs, static (finding, evidence) => (finding, evidence))
-            .GroupBy(static entry => entry.evidence, StringComparer.Ordinal)
-            .ToDictionary(static entries => entries.Key, static entries => entries.First().finding, StringComparer.Ordinal);
+            .DistinctBy(static entry => entry.evidence, StringComparer.Ordinal)
+            .ToDictionary(static entry => entry.evidence, static entry => entry.finding, StringComparer.Ordinal);
+        _byId = findings.DistinctBy(static finding => finding.Id, StringComparer.Ordinal)
+            .ToDictionary(static finding => finding.Id, StringComparer.Ordinal);
+    }
 
-    internal OpsFinding? For(OpsExternalEvent externalEvent)
-        => _byEvidence.GetValueOrDefault(OpsExternalEventMapper.EvidenceOf(externalEvent));
+    // A finding that follows the latest report only, such as a health event or a watchdog incident, does not list
+    // the earlier reports as evidence. They share its id.
+    internal OpsFinding? For(OpsExternalEvent externalEvent, OpsFinding? reported)
+        => _byEvidence.GetValueOrDefault(OpsExternalEventMapper.EvidenceOf(externalEvent))
+            ?? (reported is null ? null : _byId.GetValueOrDefault(reported.Id));
 
     internal static async Task<OpsShownFindings> ReadAsync(
         IOpsExternalEventStore store, DateTimeOffset now, CancellationToken cancellationToken)

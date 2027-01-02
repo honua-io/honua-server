@@ -41,10 +41,12 @@ public sealed class OpsStoredEventReaderTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public void DeploymentThatLeadsToNoFinding_IsStillListed()
+    public async Task DeploymentThatLeadsToNoFinding_IsStillListed()
     {
-        var item = Map(
-            "aws.ecs", "ECS Deployment State Change", """{"eventName":"SERVICE_DEPLOYMENT_IN_PROGRESS","deploymentId":"ecs-svc/42"}""");
+        EventReport[] reports =
+            [Report("aws.ecs", "ECS Deployment State Change", """{"eventName":"SERVICE_DEPLOYMENT_IN_PROGRESS","deploymentId":"ecs-svc/42"}""")];
+
+        var item = (await ListAsync(Start.AddMinutes(1), reports)).Should().ContainSingle().Subject;
 
         item.Deployment.Should().Be("ecs-svc/42");
         item.FindingId.Should().BeNull();
@@ -62,10 +64,38 @@ public sealed class OpsStoredEventReaderTests
         var items = await ListAsync(now, reports);
 
         var shown = Findings(now, reports).Should().ContainSingle().Subject;
-        items.Select(static item => item.FindingId).OfType<string>().Distinct().Should().Equal(shown.Id);
-        items.Where(item => shown.EvidenceRefs.Contains($"aws-event:{item.Id}")).Should().HaveCount(shown.EvidenceRefs.Count)
-            .And.OnlyContain(item => item.FindingId == shown.Id && item.FindingTitle == shown.Title);
+        var named = items.Where(static item => item.FindingId is not null).ToArray();
+        named.Should().OnlyContain(item => item.FindingId == shown.Id && item.FindingTitle == shown.Title);
+        named.Select(static item => $"aws-event:{item.Id}").Should().BeEquivalentTo(shown.EvidenceRefs);
     }
+
+    public static TheoryData<string> IncidentsWithTwoReports => new() { "health event", "watchdog incident", "failover" };
+
+    [UnitTheory]
+    [MemberData(nameof(IncidentsWithTwoReports))]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task EveryReportOfAnOpenIncident_NamesItsFinding(string incident)
+    {
+        var (now, reports) = (Start.AddMinutes(10), TwoReports(incident));
+
+        var items = await ListAsync(now, reports);
+
+        var shown = Findings(now, reports).Should().ContainSingle().Subject;
+        items.Should().HaveCount(2).And.OnlyContain(item => item.FindingId == shown.Id && item.FindingTitle == shown.Title);
+    }
+
+    private static EventReport[] TwoReports(string incident) => incident switch
+    {
+        "health event" => Twice(static step => Report("aws.health", "AWS Health Event",
+            $$"""{"eventArn":"arn:aws:health:global::event/one","statusCode":"open","page":"{{step}}"}""")),
+        "watchdog incident" => Twice(static step => Report("honua.watchdog", "Honua watchdog incident",
+            $$"""{"schemaVersion":1,"incidentId":"18425bb2-1777-4560-b17f-5e24dcb4d176","stage":"{{(step == 1 ? "observed" : "needs_person")}}","severity":"Critical","message":"The server does not answer."}""")),
+        _ => Twice(static step => Report("aws.rds", "RDS DB Instance Event",
+            $$"""{"EventCategories":["{{(step == 1 ? "failover" : "availability")}}"],"Message":"step {{step}}"}""")),
+    };
+
+    private static EventReport[] Twice(Func<int, EventReport> report)
+        => [report(1), report(2) with { After = TimeSpan.FromMinutes(2) }];
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
@@ -168,7 +198,7 @@ public sealed class OpsStoredEventReaderTests
     }
 
     private static OpsStoredEventResponse Map(string source, string kind, string detail) => OpsStoredEventMapper.Map(
-        new OpsStoredEvent(OpsExternalEventMapper.Parse(OpsExternalEventTests.Envelope(source, kind, detail)), Received), shownFinding: null);
+        new OpsStoredEvent(OpsExternalEventMapper.Parse(OpsExternalEventTests.Envelope(source, kind, detail)), Received), OpsShownFindings.None);
 
     private static async Task<IReadOnlyList<OpsStoredEventResponse>> ListAsync(DateTimeOffset now, EventReport[] reports)
     {

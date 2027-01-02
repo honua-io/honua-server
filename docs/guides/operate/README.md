@@ -131,7 +131,7 @@ describes its parameters and answer.
 The answer is newest first. `kind`, `from` and `to` narrow it, and `nextCursor` fetches the next page. Each
 event names its alarm, deployment or resource when it has one, and what it reported. `findingId` is the finding that shows
 the event now. Events that report the same failed release or failover name the same finding. An event without `findingId` is
-not part of a finding that is open now. Account numbers are left out.
+not a report of a problem that a finding shows now, for example the start of a deployment or an alarm that recovered. Account numbers are left out.
 
 - Events are deleted 30 days after the server received them. The latest event of a condition that is still open is kept.
 - `collecting` is `false` when the server has no operations event queue. An empty list then does not mean that nothing happened.
