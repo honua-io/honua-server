@@ -25,7 +25,7 @@ internal sealed class StreamSubscriptionFilter
     private readonly StreamTemporalFilter? _temporalFilter;
     private readonly string[] _valueFilterFields;
     private readonly FeatureStreamRoutabilityGuard? _routabilityGuard;
-    private readonly int? _layerOutsideChangeLog;
+    private readonly MetadataV2GraphSnapshot? _metadataAtSubscribe;
 
     public StreamSubscriptionFilter(
         string? serviceId = null,
@@ -80,14 +80,34 @@ internal sealed class StreamSubscriptionFilter
 
     internal MetadataV2GraphSnapshot? MetadataAtSubscribe
     {
-        init => _layerOutsideChangeLog = value is null ? null : FindLayerOutsideChangeLog(value, _layerIds);
+        init => _metadataAtSubscribe = value;
     }
 
-    internal int? LayerOutsideChangeLog => _layerOutsideChangeLog;
+    internal int? LayerOutsideChangeLog
+        => _metadataAtSubscribe is null ? null : FindLayerOutsideChangeLog(_metadataAtSubscribe, _layerIds, PublicationIds);
 
     // The change log records edits to the server's own features table only.
-    private static int? FindLayerOutsideChangeLog(MetadataV2GraphSnapshot metadataSnapshot, int[]? layerIds)
-        => layerIds?.Cast<int?>().FirstOrDefault(layerId => StorageLayerFeatureReaders.IsSourceBacked(metadataSnapshot, layerId!.Value));
+    private static int? FindLayerOutsideChangeLog(
+        MetadataV2GraphSnapshot snapshot,
+        int[]? layerIds,
+        string[]? publicationIds)
+    {
+        if (layerIds is null or { Length: 0 })
+        {
+            return null;
+        }
+
+        var publications = (publicationIds ?? [])
+            .Select(id => snapshot.Index.PublicationsById.GetValueOrDefault(id))
+            .OfType<MetadataV2Layer>()
+            .Select(pub => (LayerId: snapshot.ResolveStorageLayerId(pub), Publication: pub))
+            .Where(static entry => entry.LayerId.HasValue)
+            .ToLookup(static entry => entry.LayerId!.Value, static entry => entry.Publication);
+        return layerIds.Cast<int?>().FirstOrDefault(layerId =>
+            publications[layerId!.Value].Any()
+                ? publications[layerId.Value].Any(pub => StorageLayerFeatureReaders.IsPublicationSourceBacked(snapshot, layerId.Value, pub))
+                : StorageLayerFeatureReaders.HasSourceBackedBinding(snapshot, layerId.Value));
+    }
 
     public string Summary
     {

@@ -25,7 +25,9 @@ internal sealed partial class PostgresSceneFeatureSource
 
     private static bool IsSourceBacked(SceneSourceLayer layer)
         => layer.Snapshot is { } snapshot
-            && StorageLayerFeatureReaders.IsSourceBacked(snapshot, layer.StorageLayerId);
+            && (layer.StorageBinding is { } binding
+                ? !FeatureStorageMapping.IsServerManagedTable(layer.Resource, binding)
+                : StorageLayerFeatureReaders.IsPublicationSourceBacked(snapshot, layer.StorageLayerId, layer.PublishedLayer));
 
     private async IAsyncEnumerable<SceneFeature> StreamSourceTableAsync(
         SceneSourceLayer layer,

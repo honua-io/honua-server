@@ -69,45 +69,139 @@ internal static class SpatialAnalyticsReadPolicyTestData
                 [JoinLayerId] = CreateResource(JoinLayerId),
             };
 
-            _rowPolicies.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-                .Returns((SqlFragment?)null);
-            _fieldMasks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-                .Returns(ImmutableArray<string>.Empty);
-            var cacheManager = Substitute.For<IFeatureCacheManager>();
-            cacheManager.GetGeometryStorageTypeAsync(Arg.Any<CancellationToken>())
-                .Returns(GeometryStorageType.Geometry);
-
-            var bindings = _resources.Select(pair => new MetadataV2StorageBinding
-            {
-                Metadata = new MetadataV2ObjectMetadata { Id = $"binding-{pair.Key}", Name = $"binding-{pair.Key}" },
-                ResourceId = pair.Value.Metadata.Id,
-                StorageType = MetadataV2StorageType.RelationalTable,
-                Locator = $"public.layer_{pair.Key}",
-                StorageLayerId = pair.Key,
-                Options = pair.Key == sourceBackedLayerId
-                    ? new Dictionary<string, JsonElement> { [FeatureStorageMapping.SourceBackedOption] = JsonSerializer.SerializeToElement(true) }
-                    : new Dictionary<string, JsonElement>(),
-            });
+            var bindings = _resources.Select(pair => pair.Key == sourceBackedLayerId
+                ? CreateSourceBackedBinding($"binding-{pair.Key}", pair.Value, pair.Key)
+                : CreateManagedBinding($"binding-{pair.Key}", pair.Value, pair.Key));
             var snapshot = new MetadataV2GraphSnapshot(
                 new MetadataV2Graph { Revision = 1, Resources = [.. _resources.Values], StorageBindings = [.. bindings] },
                 "\"analytics-read-policy\"",
                 DateTimeOffset.UnixEpoch);
 
-            FeatureStore = new PostgresFeatureStoreRefactored(
+            InitializeDefaults();
+            (FeatureStore, Reader) = BuildStores(schemaName, snapshot);
+        }
+
+        private Harness(
+            MetadataV2GraphSnapshot snapshot,
+            Dictionary<int, MetadataV2Object> resources,
+            string? schemaName)
+        {
+            _resources = resources;
+            InitializeDefaults();
+            (FeatureStore, Reader) = BuildStores(schemaName, snapshot);
+        }
+
+        public static Harness ForSharedStorageLayerIdCollision(string? schemaName = null)
+        {
+            var managedTarget = CreateResource(TargetLayerId);
+            var sourceTarget = CreateNamedResource("res-target-source", "layer-target-source");
+            var managedJoin = CreateResource(JoinLayerId);
+            var sourceJoin = CreateNamedResource("res-join-source", "layer-join-source");
+            var managedTargetBinding = CreateManagedBinding("binding-7-managed", managedTarget, TargetLayerId);
+            var sourceTargetBinding = CreateSourceBackedBinding("binding-7-source", sourceTarget, TargetLayerId);
+            var managedJoinBinding = CreateManagedBinding("binding-9-managed", managedJoin, JoinLayerId);
+            var sourceJoinBinding = CreateSourceBackedBinding("binding-9-source", sourceJoin, JoinLayerId);
+            var managedTargetPub = CreatePublication("pub-7-managed", managedTargetBinding, 0);
+            var sourceTargetPub = CreatePublication("pub-7-source", sourceTargetBinding, 1);
+            var managedJoinPub = CreatePublication("pub-9-managed", managedJoinBinding, 2);
+            var sourceJoinPub = CreatePublication("pub-9-source", sourceJoinBinding, 3);
+
+            var snapshot = new MetadataV2GraphSnapshot(
+                new MetadataV2Graph
+                {
+                    Revision = 1,
+                    Services = [new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc", Name = "svc" } }],
+                    Resources = [managedTarget, sourceTarget, managedJoin, sourceJoin],
+                    StorageBindings = [managedTargetBinding, sourceTargetBinding, managedJoinBinding, sourceJoinBinding],
+                    Publications = [managedTargetPub, sourceTargetPub, managedJoinPub, sourceJoinPub],
+                },
+                "\"analytics-collision\"",
+                DateTimeOffset.UnixEpoch);
+
+            return new Harness(snapshot, new Dictionary<int, MetadataV2Object> { [TargetLayerId] = managedTarget, [JoinLayerId] = managedJoin }, schemaName)
+            {
+                ManagedTargetPublication = managedTargetPub,
+                SourceBackedTargetPublication = sourceTargetPub,
+                ManagedJoinPublication = managedJoinPub,
+                SourceBackedJoinPublication = sourceJoinPub,
+            };
+        }
+
+        public MetadataV2Layer? ManagedTargetPublication { get; init; }
+
+        public MetadataV2Layer? SourceBackedTargetPublication { get; init; }
+
+        public MetadataV2Layer? ManagedJoinPublication { get; init; }
+
+        public MetadataV2Layer? SourceBackedJoinPublication { get; init; }
+
+        private void InitializeDefaults()
+        {
+            _rowPolicies.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+                .Returns((SqlFragment?)null);
+            _fieldMasks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+                .Returns(ImmutableArray<string>.Empty);
+        }
+
+        private (PostgresFeatureStoreRefactored, PostgresSpatialAnalyticsReader) BuildStores(
+            string? schemaName, MetadataV2GraphSnapshot snapshot)
+        {
+            var cacheManager = Substitute.For<IFeatureCacheManager>();
+            cacheManager.GetGeometryStorageTypeAsync(Arg.Any<CancellationToken>())
+                .Returns(GeometryStorageType.Geometry);
+            var provider = new FixedMetadataV2GraphProvider(snapshot);
+
+            var featureStore = new PostgresFeatureStoreRefactored(
                 CreateQueryBuilder(schemaName), _dataAccess, cacheManager,
                 connectionProvider: null, dictionaryPool: null, connectionEncryptionService: null,
-                v2Provider: new FixedMetadataV2GraphProvider(snapshot),
-                rlsFilterSource: _rowPolicies, fieldMaskSource: _fieldMasks);
-
-            Reader = new PostgresSpatialAnalyticsReader(
-                CreateQueryBuilder(schemaName),
-                _dataAccess,
-                cacheManager,
-                new FixedMetadataV2GraphProvider(snapshot),
-                filterExpressionService: null,
-                rlsFilterSource: _rowPolicies,
-                fieldMaskSource: _fieldMasks);
+                v2Provider: provider, rlsFilterSource: _rowPolicies, fieldMaskSource: _fieldMasks);
+            var reader = new PostgresSpatialAnalyticsReader(
+                CreateQueryBuilder(schemaName), _dataAccess, cacheManager,
+                provider, filterExpressionService: null, rlsFilterSource: _rowPolicies, fieldMaskSource: _fieldMasks);
+            return (featureStore, reader);
         }
+
+        private static MetadataV2StorageBinding CreateManagedBinding(
+            string id, MetadataV2Object resource, int storageLayerId)
+            => new()
+            {
+                Metadata = new MetadataV2ObjectMetadata { Id = id, Name = id },
+                ResourceId = resource.Metadata.Id,
+                StorageType = MetadataV2StorageType.RelationalTable,
+                Locator = $"public.layer_{storageLayerId}",
+                StorageLayerId = storageLayerId,
+                Options = new Dictionary<string, JsonElement>(),
+            };
+
+        private static MetadataV2StorageBinding CreateSourceBackedBinding(
+            string id, MetadataV2Object resource, int storageLayerId)
+            => CreateManagedBinding(id, resource, storageLayerId) with
+            {
+                Options = new Dictionary<string, JsonElement>
+                {
+                    [FeatureStorageMapping.SourceBackedOption] = JsonSerializer.SerializeToElement(true),
+                },
+            };
+
+        private static MetadataV2Layer CreatePublication(
+            string id, MetadataV2StorageBinding binding, int layerIndex)
+            => new()
+            {
+                Metadata = new MetadataV2ObjectMetadata { Id = id, Name = id },
+                ServiceId = "svc",
+                ResourceId = binding.ResourceId,
+                StorageBindingId = binding.Metadata.Id,
+                LayerIndex = layerIndex,
+                IsPrimary = true,
+            };
+
+        private static MetadataV2Object CreateNamedResource(string id, string name)
+            => new()
+            {
+                Metadata = new MetadataV2ObjectMetadata { Id = id, Name = name },
+                Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
+                Spatial = new MetadataV2ObjectSpatial { StorageCrs = new MetadataV2SpatialReference { Srid = 4326 } },
+            };
 
         public PostgresSpatialAnalyticsReader Reader { get; }
 

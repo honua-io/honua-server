@@ -39,13 +39,22 @@ public sealed class StorageLayerFeatureReaders(IFeatureReader featureReader, Fea
             .Select(static binding => binding.StorageLayerId!.Value)
             .ToFrozenSet();
 
-    // True when the storage layer is published from a customer's table or reached through a data connection,
-    // so SQL written against the server's own features table would read a stale publish-time copy.
-    public static bool IsSourceBacked(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    // Decides from the resolved publication's binding when it matches this storage layer id;
+    // otherwise fails closed if any binding for the storage layer id is source-backed.
+    public static bool IsPublicationSourceBacked(
+        MetadataV2GraphSnapshot snapshot,
+        int storageLayerId,
+        MetadataV2Layer? publication)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        return snapshot.Index.StorageBindingsByStorageLayerId.TryGetValue(storageLayerId, out var binding)
-            && snapshot.Index.ResourcesById.TryGetValue(binding.ResourceId, out var resource)
-            && !FeatureStorageMapping.IsServerManagedTable(resource, binding);
+        if (publication is not null
+            && snapshot.ResolveResource(publication) is { } resource
+            && snapshot.ResolveStorageLayerId(publication, resource) == storageLayerId
+            && snapshot.ResolveStorageBinding(publication) is { } binding)
+        {
+            return !FeatureStorageMapping.IsServerManagedTable(resource, binding);
+        }
+
+        return HasSourceBackedBinding(snapshot, storageLayerId);
     }
 }
