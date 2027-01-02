@@ -21,6 +21,15 @@ internal sealed partial class StreamingFileImportService
                 + "Its original value is retained in the stored properties document but is hidden in published features. "
                 + "Rename the source property to an unused name such as 'source_geometry' and re-import to publish its values.");
         }
+
+        if (feature is KmlExtendedDataCollisionFeature kmlCollision)
+        {
+            foreach (var (sourceName, renamedName) in kmlCollision.RenamedExtendedData)
+            {
+                warnings.TryAdd($"kml_extended:{sourceName}:{renamedName}",
+                    $"KML ExtendedData field '{sourceName}' conflicted with the placemark '{sourceName.ToLowerInvariant()}' element and was preserved as '{renamedName}'.");
+            }
+        }
     }
 
     private static async Task<HashSet<string>> ReadIncompatibleSourceIdAliasesAsync(

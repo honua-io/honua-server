@@ -95,5 +95,33 @@ public sealed partial class KmlFormatReaderTests
         feature.Attributes["description"].Should().Be("Main gauge");
         feature.Attributes["extended_name"].Should().Be("J. Alvarez");
         feature.Attributes["extended_description"].Should().Be("Operator notes");
+        feature.Should().BeOfType<KmlExtendedDataCollisionFeature>()
+            .Which.RenamedExtendedData.Should().Equal(("name", "extended_name"), ("description", "extended_description"));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_ExtendedDataBeforePlacemarkName_MovesExtendedDataAndPreservesPlacemarkName()
+    {
+        var features = await ReadAllAsync("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2">
+              <Document>
+                <Placemark>
+                  <ExtendedData>
+                    <Data name="name"><value>J. Alvarez</value></Data>
+                  </ExtendedData>
+                  <name>Station 12</name>
+                  <Point><coordinates>-157.8,21.3</coordinates></Point>
+                </Placemark>
+              </Document>
+            </kml>
+            """);
+
+        var feature = features.Should().ContainSingle().Subject;
+        feature.Attributes["name"].Should().Be("Station 12");
+        feature.Attributes["extended_name"].Should().Be("J. Alvarez");
+        feature.Should().BeOfType<KmlExtendedDataCollisionFeature>()
+            .Which.RenamedExtendedData.Should().ContainSingle().Which.Should().Be(("name", "extended_name"));
     }
 }

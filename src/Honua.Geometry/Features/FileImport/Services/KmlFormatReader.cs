@@ -42,7 +42,7 @@ internal static partial class KmlFormatReader
     {
         public required XmlFeatureBudget Budget { get; init; }
 
-        public AttributesTable? Attributes { get; init; }
+        public KmlPlacemarkAttributes? PlacemarkAttributes { get; init; }
     }
 
     internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(Stream stream, CancellationToken cancellationToken)
@@ -122,10 +122,10 @@ internal static partial class KmlFormatReader
     private static async Task<IFeature> ParsePlacemarkAsync(KmlParseContext context)
     {
         var reader = context.Reader;
-        var attributes = new AttributesTable();
+        var placemarkAttributes = new KmlPlacemarkAttributes(context.Budget);
         if (reader.IsEmptyElement)
         {
-            return new Feature(null, attributes);
+            return new Feature(null, placemarkAttributes.Attributes);
         }
 
         NtsGeometry? geometry = null;
@@ -149,37 +149,37 @@ internal static partial class KmlFormatReader
                 {
                     case "name" when reader.Depth == placemarkDepth + 1:
                         var name = await KmlElementText.ReadAsync(reader, context.Budget, context.CancellationToken);
-                        AddOrReplaceAttribute(context, attributes, ("name", name));
+                        placemarkAttributes.SetPlacemarkField("name", name);
                         reuseCurrentNode = true;
                         break;
                     case "description" when reader.Depth == placemarkDepth + 1:
                         var desc = await KmlElementText.ReadAsync(reader, context.Budget, context.CancellationToken);
-                        AddOrReplaceAttribute(context, attributes, ("description", desc));
+                        placemarkAttributes.SetPlacemarkField("description", desc);
                         reuseCurrentNode = true;
                         break;
                     case "ExtendedData":
-                        await ParseExtendedDataAsync(context, attributes);
+                        await ParseExtendedDataAsync(context, placemarkAttributes);
                         break;
                     case "Data":
-                        await ParseDataElementAsync(context, attributes);
+                        await ParseDataElementAsync(context, placemarkAttributes);
                         break;
                     case "SimpleData":
                         var simpleDataName = reader.GetAttribute("name");
                         var simpleDataValue = await KmlElementText.ReadAsync(reader, context.Budget, context.CancellationToken);
                         if (!string.IsNullOrWhiteSpace(simpleDataName))
                         {
-                            AddOrReplaceAttribute(context, attributes, (simpleDataName, simpleDataValue));
+                            placemarkAttributes.AddExtendedDataField(simpleDataName, simpleDataValue);
                         }
                         reuseCurrentNode = true;
                         break;
-                    case "Point" or "LineString" or "LinearRing" or "Polygon" or "Track" or "MultiTrack" or "MultiGeometry":
-                        geometry = await ParseGeometryAsync(context with { Attributes = attributes });
+                    case "Point" or "LineString" or "LinearRing" or "Polygon" or "Track" or "MultiTrack" or "MultiGeometry" or "Model":
+                        geometry = await ParseGeometryAsync(context with { PlacemarkAttributes = placemarkAttributes });
                         break;
                 }
             }
         }
 
-        return new Feature(geometry, attributes);
+        return placemarkAttributes.BuildFeature(geometry);
     }
 
     private static Task<NtsGeometry?> ParseGeometryAsync(KmlParseContext context)
@@ -193,11 +193,12 @@ internal static partial class KmlFormatReader
             "Polygon" => ParsePolygonAsync(context),
             "Track" => ParseTrackAsync(context),
             "MultiTrack" => ParseMultiTrackAsync(context),
+            "Model" => throw new UnreadableGeometryException("the Model geometry is not supported"),
             _ => ParseMultiGeometryAsync(context, depth: 0)
         };
     }
 
-    private static async Task ParseExtendedDataAsync(KmlParseContext context, AttributesTable attributes)
+    private static async Task ParseExtendedDataAsync(KmlParseContext context, KmlPlacemarkAttributes attributes)
     {
         var reader = context.Reader;
         if (reader.IsEmptyElement)
@@ -230,7 +231,7 @@ internal static partial class KmlFormatReader
                 var value = await KmlElementText.ReadAsync(reader, context.Budget, context.CancellationToken);
                 if (!string.IsNullOrWhiteSpace(name))
                 {
-                    AddOrReplaceAttribute(context, attributes, (name, value));
+                    attributes.AddExtendedDataField(name, value);
                 }
 
                 reuseCurrentNode = true;
@@ -238,7 +239,7 @@ internal static partial class KmlFormatReader
         }
     }
 
-    private static async Task ParseDataElementAsync(KmlParseContext context, AttributesTable attributes)
+    private static async Task ParseDataElementAsync(KmlParseContext context, KmlPlacemarkAttributes attributes)
     {
         var reader = context.Reader;
         var name = reader.GetAttribute("name");
@@ -279,7 +280,7 @@ internal static partial class KmlFormatReader
 
         if (!string.IsNullOrWhiteSpace(name) && value != null)
         {
-            AddOrReplaceAttribute(context, attributes, (name, value));
+            attributes.AddExtendedDataField(name, value);
         }
     }
 
@@ -368,9 +369,9 @@ internal static partial class KmlFormatReader
             if (reader.NodeType != XmlNodeType.Element || reader.Depth != trackDepth + 1)
                 continue;
 
-            if (reader.LocalName == "ExtendedData" && context.Attributes is not null)
+            if (reader.LocalName == "ExtendedData" && context.PlacemarkAttributes is not null)
             {
-                await ParseExtendedDataAsync(context, context.Attributes);
+                await ParseExtendedDataAsync(context, context.PlacemarkAttributes);
                 continue;
             }
 
@@ -418,9 +419,9 @@ internal static partial class KmlFormatReader
             if (reader.NodeType != XmlNodeType.Element || reader.Depth != multiTrackDepth + 1)
                 continue;
 
-            if (reader.LocalName == "ExtendedData" && context.Attributes is not null)
+            if (reader.LocalName == "ExtendedData" && context.PlacemarkAttributes is not null)
             {
-                await ParseExtendedDataAsync(context, context.Attributes);
+                await ParseExtendedDataAsync(context, context.PlacemarkAttributes);
                 continue;
             }
 
@@ -497,6 +498,7 @@ internal static partial class KmlFormatReader
             "Track" => ParseTrackAsync(context),
             "MultiTrack" => ParseMultiTrackAsync(context),
             "MultiGeometry" => ParseMultiGeometryAsync(context, depth + 1),
+            "Model" => throw new UnreadableGeometryException("the Model geometry is not supported"),
             _ => Task.FromResult<NtsGeometry?>(null)
         };
 
@@ -625,17 +627,78 @@ internal static partial class KmlFormatReader
         return null;
     }
 
-    private static void AddOrReplaceAttribute(
-        KmlParseContext context,
-        AttributesTable attributes,
-        (string Name, object? Value) attribute)
+    private sealed class KmlPlacemarkAttributes(XmlFeatureBudget budget)
     {
-        context.Budget.AddAttribute(attribute.Name);
-        if (attributes.Exists(attribute.Name))
+        private readonly HashSet<string> _placemarkFields = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _extendedDataKeys = new(StringComparer.OrdinalIgnoreCase);
+        private List<(string SourceName, string RenamedName)>? _collisions;
+
+        public AttributesTable Attributes { get; } = new();
+
+        public void SetPlacemarkField(string name, object? value)
         {
-            attributes.DeleteAttribute(attribute.Name);
+            _placemarkFields.Add(name);
+            if (_extendedDataKeys.Remove(name, out var existingKey) && Attributes.Exists(existingKey))
+            {
+                var movedValue = Attributes[existingKey];
+                Attributes.DeleteAttribute(existingKey);
+                var renamed = NextExtendedDataName(existingKey);
+                AddOrReplace(renamed, movedValue);
+                RecordCollision(existingKey, renamed);
+            }
+
+            AddOrReplace(name, value);
         }
 
-        attributes.Add(attribute.Name, attribute.Value);
+        public void AddExtendedDataField(string name, object? value)
+        {
+            if (_placemarkFields.Contains(name))
+            {
+                var renamed = NextExtendedDataName(name);
+                AddOrReplace(renamed, value);
+                RecordCollision(name, renamed);
+                return;
+            }
+
+            _extendedDataKeys[name] = name;
+            AddOrReplace(name, value);
+        }
+
+        public IFeature BuildFeature(NtsGeometry? geometry)
+            => _collisions is { Count: > 0 }
+                ? new KmlExtendedDataCollisionFeature(geometry, Attributes, _collisions)
+                : new Feature(geometry, Attributes);
+
+        private string NextExtendedDataName(string sourceName)
+        {
+            var stem = "extended_" + sourceName.ToLowerInvariant();
+            var candidate = stem;
+            for (var suffix = 2; HasAttributeIgnoreCase(candidate); suffix++)
+            {
+                candidate = stem + "_" + suffix.ToString(CultureInfo.InvariantCulture);
+            }
+
+            return candidate;
+        }
+
+        private bool HasAttributeIgnoreCase(string name)
+            => Attributes.GetNames().Any(existing => existing.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+        private void RecordCollision(string sourceName, string renamedName)
+        {
+            _collisions ??= [];
+            _collisions.Add((sourceName, renamedName));
+        }
+
+        private void AddOrReplace(string name, object? value)
+        {
+            budget.AddAttribute(name);
+            if (Attributes.Exists(name))
+            {
+                Attributes.DeleteAttribute(name);
+            }
+
+            Attributes.Add(name, value);
+        }
     }
 }
