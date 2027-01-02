@@ -47,7 +47,7 @@ On managed PostgreSQL layers, concurrent PATCH requests may return `409 Conflict
 | `$skiptoken` | Implemented | Opaque cursor paging; mutually exclusive with `$skip`. |
 | `$count` | Implemented | `@odata.count` in payload; `/$count` routes return text. |
 | `$expand` | Implemented | Relationship names on Features; nested expand paths not supported. `Layers` refuses `$expand`: its `Features` navigation is not expandable, so read `Layers({id})/Features`. |
-| `$compute` | Implemented | Arithmetic (`add`/`sub`/`mul`/`div`/`mod`) plus `floor`/`ceiling`/`round`; not combinable with `$apply` or `$search`. See [$compute and compute()](#compute-and-compute). |
+| `$compute` | Implemented | Arithmetic (`add`/`sub`/`mul`/`div`/`mod`) plus `floor`/`ceiling`/`round`; not combinable with `$apply` or `$search`. An alias that matches a visible field, `ObjectId`, `LayerId` or `Geometry` (ignoring case) is refused with 400. See [$compute and compute()](#compute-and-compute). |
 | `$search` | Implemented | Full-text across string fields; AND/OR/NOT and quoted phrases. |
 | `$apply` | Implemented | `aggregate`, `groupby`, `filter`, `compute` transformations, composable into a `/`-separated pipeline. See [$apply aggregation](#apply-aggregation). |
 | `$deltatoken` | Implemented | Durable authorized query snapshots via `@odata.deltaLink`; see change tracking below. |
