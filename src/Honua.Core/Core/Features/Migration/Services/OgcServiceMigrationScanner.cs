@@ -240,11 +240,17 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         };
 
         var coverages = new List<OgcCoverageDescription>();
-        if (root.TryGetProperty("collections", out var collections) &&
+        if (root.ValueKind == JsonValueKind.Object &&
+            root.TryGetProperty("collections", out var collections) &&
             collections.ValueKind == JsonValueKind.Array)
         {
             foreach (var collection in collections.EnumerateArray())
             {
+                if (collection.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
                 var id = ReadJsonString(collection, "id");
                 if (string.IsNullOrWhiteSpace(id))
                 {
@@ -292,6 +298,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Where(static element => ChildValue(element, "Name") != null)
             .OrderBy(static element => ChildValue(element, "Name"), StringComparer.Ordinal)
             .ToArray();
+        var resolveFeatureTypeId = CreateStableIdResolver(
+            featureTypes.Select(static element => ChildValue(element, "Name")!));
 
         var resources = new List<MigrationInventoryResource>(featureTypes.Length);
         var warnings = new List<string>();
@@ -300,7 +308,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         foreach (var featureType in featureTypes)
         {
             var name = ChildValue(featureType, "Name")!;
-            var resourceId = $"feature-type:{ToStableId(name)}";
+            var resourceId = $"feature-type:{resolveFeatureTypeId(name)}";
             var crsValues = ReadWfsCrsValues(featureType);
             var spatialReferences = await BuildSpatialReferencesAsync(crsValues, cancellationToken).ConfigureAwait(false);
             var schema = await TryDescribeFeatureTypeAsync(request, serviceUri, request.Version ?? version, name, request.TimeoutSeconds, cancellationToken)
@@ -401,13 +409,15 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Where(static element => ChildValue(element, "Name") != null)
             .OrderBy(static element => ChildValue(element, "Name"), StringComparer.Ordinal)
             .ToArray();
+        var resolveLayerId = CreateStableIdResolver(
+            layers.Select(static element => ChildValue(element, "Name")!));
 
         var resources = layers.Select(layer =>
         {
             var name = ChildValue(layer, "Name")!;
             return new MigrationInventoryResource
             {
-                Id = $"wms-layer:{ToStableId(name)}",
+                Id = $"wms-layer:{resolveLayerId(name)}",
                 ContainerId = containerId,
                 Kind = "render-layer",
                 Name = name,
@@ -422,7 +432,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         }).ToArray();
 
         var styles = layers
-            .SelectMany(layer => BuildWmsStyles(containerId, layer))
+            .SelectMany(layer => BuildWmsStyles(containerId, layer, resolveLayerId))
             .OrderBy(static style => style.Id, StringComparer.Ordinal)
             .ToArray();
         var dependencies = BuildWmsOperationDependencies(
@@ -459,13 +469,19 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Where(static element => ChildValue(element, "Identifier") != null)
             .OrderBy(static element => ChildValue(element, "Identifier"), StringComparer.Ordinal)
             .ToArray();
+        var tileMatrixSets = Descendants(capabilities, "TileMatrixSet")
+            .Where(static element => element.Parent?.Name.LocalName == "Contents")
+            .ToArray();
+        var resolveLayerId = CreateStableIdResolver(
+            layers.Select(static element => ChildValue(element, "Identifier")!));
+        var resolveTileMatrixSetId = CreateWmtsTileMatrixSetIdResolver(tileMatrixSets, layers);
 
         var resources = layers.Select(layer =>
         {
             var identifier = ChildValue(layer, "Identifier")!;
             return new MigrationInventoryResource
             {
-                Id = $"wmts-layer:{ToStableId(identifier)}",
+                Id = $"wmts-layer:{resolveLayerId(identifier)}",
                 ContainerId = containerId,
                 Kind = "tile-layer",
                 Name = identifier,
@@ -475,7 +491,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                 ExternalDependencyIds = Descendants(layer, "TileMatrixSet")
                     .Select(static element => element.Value.Trim())
                     .Where(static value => value.Length > 0)
-                    .Select(static value => $"tile-matrix-set:{ToStableId(value)}")
+                    .Select(value => $"tile-matrix-set:{resolveTileMatrixSetId(value)}")
                     .Distinct(StringComparer.Ordinal)
                     .OrderBy(static value => value, StringComparer.Ordinal)
                     .ToArray(),
@@ -487,21 +503,21 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         }).ToArray();
 
         var styles = layers
-            .SelectMany(layer => BuildWmtsStyles(containerId, layer))
+            .SelectMany(layer => BuildWmtsStyles(containerId, layer, resolveLayerId))
             .OrderBy(static style => style.Id, StringComparer.Ordinal)
             .ToArray();
-        var dependencies = Descendants(capabilities, "TileMatrixSet")
-            .Where(static element => element.Parent?.Name.LocalName == "Contents")
+        var dependencies = tileMatrixSets
             .Select(element =>
             {
                 var identifier = ChildValue(element, "Identifier") ?? "unknown";
                 return new MigrationExternalDependency
                 {
-                    Id = $"tile-matrix-set:{ToStableId(identifier)}",
+                    Id = $"tile-matrix-set:{resolveTileMatrixSetId(identifier)}",
                     ContainerId = containerId,
                     Kind = "tile-matrix-set",
                     Name = identifier,
                     DependencyType = "WMTS TileMatrixSet",
+                    Metadata = BuildWmtsTileMatrixSetMetadata(element),
                     Compatibility = MigrationInventoryHelpers.Partial(
                         "WMTS tile matrix set metadata was captured for manual service migration planning.",
                         [],
@@ -517,7 +533,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Concat(BuildWmtsResourceUrlDependencies(
                 containerId,
                 layers,
-                ImportCompatibilityCodes.OgcWmtsTileOnlySource))
+                resolveLayerId))
             .OrderBy(static dependency => dependency.Id, StringComparer.Ordinal)
             .ToArray();
 
@@ -733,9 +749,9 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         int timeoutSeconds,
         CancellationToken cancellationToken)
     {
+        var url = BuildDescribeCoverageUrl(serviceUri, version, coverageId);
         try
         {
-            var url = BuildDescribeCoverageUrl(serviceUri, version, coverageId);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds <= 0 ? 60 : timeoutSeconds));
             var coverageXml = await GetBoundedStringAsync(url, request, timeout.Token).ConfigureAwait(false);
@@ -744,6 +760,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         }
         catch (Exception ex) when (IsRecoverableDescribeCoverageException(ex, cancellationToken))
         {
+            Log.DescribeCoverageFailed(_logger, coverageId, ToSafeCapabilitiesUrl(url), ex);
             return new OgcCoverageDescription
             {
                 CoverageId = coverageId,
@@ -757,8 +774,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         XDocument document,
         OgcCoverageFormatMetadata[] serviceFormats)
     {
-        var coverageElement = Descendants(document, "CoverageDescription").FirstOrDefault() ??
-                              Descendants(document, "CoverageOffering").FirstOrDefault() ??
+        var coverageElement = Descendants(document, "CoverageOffering").FirstOrDefault() ??
+                              Descendants(document, "CoverageDescription").FirstOrDefault() ??
                               document.Root;
         var coverageId = coverageElement == null
             ? fallbackCoverageId
@@ -767,15 +784,15 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                 ChildValue(coverageElement, "Identifier"),
                 ChildValue(coverageElement, "name"),
                 fallbackCoverageId)!;
-        var axes = coverageElement == null ? Array.Empty<OgcCoverageAxisMetadata>() : ReadWcsAxes(coverageElement);
         var ranges = coverageElement == null ? Array.Empty<OgcCoverageRangeMetadata>() : ReadWcsRanges(coverageElement);
         var formats = coverageElement == null ? serviceFormats : ReadWcsCoverageFormats(coverageElement, serviceFormats);
         var crs = coverageElement == null ? Array.Empty<OgcCoverageCrsMetadata>() : ReadWcsCoverageCrs(coverageElement);
+        var axes = coverageElement == null ? Array.Empty<OgcCoverageAxisMetadata>() : ReadWcsAxes(coverageElement, crs);
 
         return new OgcCoverageDescription
         {
             CoverageId = coverageId,
-            Title = coverageElement == null ? null : ChildValue(coverageElement, "Title"),
+            Title = coverageElement == null ? null : ChildValue(coverageElement, "Title") ?? ChildValue(coverageElement, "label"),
             Description = coverageElement == null ? null : ChildValue(coverageElement, "Abstract") ?? ChildValue(coverageElement, "description"),
             CoverageType = coverageElement?.Name.LocalName,
             NativeFormat = formats.FirstOrDefault(static format => format.IsNative == true)?.Format,
@@ -789,36 +806,32 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     private static OgcCoverageCrsMetadata[] ReadWcsCoverageCrs(XElement coverageElement)
     {
         var values = new List<OgcCoverageCrsMetadata>();
-        var envelope = Descendants(coverageElement, "Envelope").FirstOrDefault();
-        var envelopeCrs = envelope?.Attribute("srsName")?.Value;
-        // envelope is never null here: envelopeCrs is derived from envelope, so a non-blank
-        // envelopeCrs implies envelope was present. Spelling out `envelope is not null`
-        // (rather than relying on that implicit invariant) makes the non-null access below
-        // provably safe instead of just incidentally always-non-null.
-        if (envelope is not null && !string.IsNullOrWhiteSpace(envelopeCrs))
-        {
-            values.Add(new OgcCoverageCrsMetadata
-            {
-                Role = "native",
-                Crs = envelopeCrs.Trim(),
-                AxisLabels = SplitTokens(envelope.Attribute("axisLabels")?.Value)
-            });
-        }
+        var primaryNativeCrs = AddWcsPrimaryNativeCrs(values, coverageElement);
 
         foreach (var crsElement in Descendants(coverageElement, "SupportedCRS")
                      .Concat(Descendants(coverageElement, "supportedCRS"))
                      .Concat(Descendants(coverageElement, "nativeCRS")))
         {
             var value = crsElement.Value.Trim();
-            if (!string.IsNullOrWhiteSpace(value))
+            if (string.IsNullOrWhiteSpace(value))
             {
-                values.Add(new OgcCoverageCrsMetadata
-                {
-                    Role = crsElement.Name.LocalName.Contains("native", StringComparison.OrdinalIgnoreCase) ? "native" : "supported",
-                    Crs = value
-                });
+                continue;
             }
+
+            var isNativeElement = crsElement.Name.LocalName.Contains("native", StringComparison.OrdinalIgnoreCase);
+            if (isNativeElement && primaryNativeCrs is not null && AreEquivalentCrs(value, primaryNativeCrs))
+            {
+                continue;
+            }
+
+            values.Add(new OgcCoverageCrsMetadata
+            {
+                Role = isNativeElement && primaryNativeCrs is null ? "native" : "supported",
+                Crs = value
+            });
         }
+
+        values.AddRange(ReadWcs10SupportedCrs(coverageElement, primaryNativeCrs));
 
         return values
             .GroupBy(static item => $"{item.Role}\u001f{item.Crs}", StringComparer.Ordinal)
@@ -828,24 +841,25 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .ToArray();
     }
 
-    private static OgcCoverageAxisMetadata[] ReadWcsAxes(XElement coverageElement)
+    private static OgcCoverageAxisMetadata[] ReadWcsAxes(
+        XElement coverageElement,
+        OgcCoverageCrsMetadata[] crs)
     {
-        var envelope = Descendants(coverageElement, "Envelope")
-            .Concat(Descendants(coverageElement, "EnvelopeWithTimePeriod"))
-            .MaxBy(static element => element.Attribute("axisLabels") is not null);
+        var gridCrs = ReadWcsGridCrs(coverageElement);
+        var declaredNativeCrs = ReadWcsDeclaredNativeCrs(coverageElement);
+        var primaryCrs = ResolvePrimaryWcsCrs(crs);
+        var envelope = SelectWcsEnvelope(coverageElement, gridCrs, declaredNativeCrs)
+            ?? SelectLonLatFallbackEnvelope(coverageElement, primaryCrs);
         var gridLabels = Descendants(coverageElement, "axisLabels")
+            .Concat(Descendants(coverageElement, "axisName"))
             .SelectMany(static element => SplitTokens(element.Value))
+            .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var lower = SplitTokens(envelope is null ? null : ChildValue(envelope, "lowerCorner"));
-        var upper = SplitTokens(envelope is null ? null : ChildValue(envelope, "upperCorner"));
-
-        // Corner coordinates follow the envelope's axis order, which the grid's own labels need not share.
-        // An envelope that names no axes can only be read in the order of the grid labels.
-        var envelopeLabels = SplitTokens(envelope?.Attribute("axisLabels")?.Value);
-        if (envelopeLabels.Length == 0 && gridLabels.Length == lower.Length)
-        {
-            envelopeLabels = gridLabels;
-        }
+        var bounds = ReadWcsEnvelopeBounds(envelope);
+        var resolutions = ShouldEmitWcsGridResolutions(envelope, coverageElement, primaryCrs)
+            ? ReadWcsGridResolutions(coverageElement)
+            : [];
+        var envelopeLabels = ResolveWcsEnvelopeLabels(envelope, gridLabels, bounds);
 
         return gridLabels
             .Concat(envelopeLabels)
@@ -853,12 +867,14 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Select(axis =>
             {
                 var position = Array.FindIndex(envelopeLabels, label => string.Equals(label, axis, StringComparison.OrdinalIgnoreCase));
+                var gridPosition = Array.FindIndex(gridLabels, label => string.Equals(label, axis, StringComparison.OrdinalIgnoreCase));
                 return new OgcCoverageAxisMetadata
                 {
                     Name = axis,
                     AxisType = NormalizeAxisType(axis),
-                    LowerBound = lower.ElementAtOrDefault(position),
-                    UpperBound = upper.ElementAtOrDefault(position),
+                    LowerBound = bounds.Lower.ElementAtOrDefault(position),
+                    UpperBound = bounds.Upper.ElementAtOrDefault(position),
+                    Resolution = gridPosition >= 0 && gridPosition < resolutions.Length ? resolutions[gridPosition] : null,
                     Subsettable = true
                 };
             })
@@ -888,10 +904,11 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         var formats = Descendants(coverageElement, "format")
             .Concat(Descendants(coverageElement, "SupportedFormat"))
             .Select(element => BuildCoverageFormat(element.Value, isNative: null))
+            .Concat(ReadWcs10CoverageFormats(coverageElement))
             .Concat(serviceFormats)
             .Where(static format => !string.IsNullOrWhiteSpace(format.Format))
             .GroupBy(static format => NormalizeFormatKey(format.Format), StringComparer.Ordinal)
-            .Select(static group => group.First())
+            .Select(static group => group.OrderByDescending(static format => format.IsNative == true).First())
             .OrderBy(static format => format.Format, StringComparer.Ordinal)
             .ToArray();
         return formats.Length == 0 ? serviceFormats : formats;
@@ -944,7 +961,10 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         => string.Equals(element.Parent?.Name.LocalName, "schema", StringComparison.Ordinal) &&
            string.Equals(element.Attribute("name")?.Value, featureTypeLocalName, StringComparison.Ordinal);
 
-    private static MigrationInventoryStyle[] BuildWmsStyles(string containerId, XElement layer)
+    private static MigrationInventoryStyle[] BuildWmsStyles(
+        string containerId,
+        XElement layer,
+        Func<string, string> resolveLayerId)
     {
         var layerName = ChildValue(layer, "Name");
         if (string.IsNullOrWhiteSpace(layerName))
@@ -952,14 +972,18 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             return [];
         }
 
-        var resourceId = $"wms-layer:{ToStableId(layerName)}";
-        return Elements(layer, "Style")
+        var stableLayerId = resolveLayerId(layerName);
+        var resourceId = $"wms-layer:{stableLayerId}";
+        var styleElements = Elements(layer, "Style").ToArray();
+        var resolveStyleId = CreateStableIdResolver(
+            styleElements.Select(static style => ChildValue(style, "Name") ?? "default"));
+        return styleElements
             .Select(style =>
             {
                 var styleName = ChildValue(style, "Name") ?? "default";
                 return new MigrationInventoryStyle
                 {
-                    Id = $"style:{ToStableId(layerName)}:{ToStableId(styleName)}",
+                    Id = $"style:{stableLayerId}:{resolveStyleId(styleName)}",
                     ContainerId = containerId,
                     Kind = "wms-style",
                     Name = styleName,
@@ -976,7 +1000,10 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .ToArray();
     }
 
-    private static MigrationInventoryStyle[] BuildWmtsStyles(string containerId, XElement layer)
+    private static MigrationInventoryStyle[] BuildWmtsStyles(
+        string containerId,
+        XElement layer,
+        Func<string, string> resolveLayerId)
     {
         var layerId = ChildValue(layer, "Identifier");
         if (string.IsNullOrWhiteSpace(layerId))
@@ -984,20 +1011,24 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             return [];
         }
 
-        var resourceId = $"wmts-layer:{ToStableId(layerId)}";
-        return Elements(layer, "Style")
+        var stableLayerId = resolveLayerId(layerId);
+        var resourceId = $"wmts-layer:{stableLayerId}";
+        var styleElements = Elements(layer, "Style").ToArray();
+        var resolveStyleId = CreateStableIdResolver(
+            styleElements.Select(WmtsStyleName));
+        return styleElements
             .Select(style =>
             {
-                var styleName = ChildValue(style, "Identifier") ?? "default";
+                var styleName = WmtsStyleName(style);
                 return new MigrationInventoryStyle
                 {
-                    Id = $"style:{ToStableId(layerId)}:{ToStableId(styleName)}",
+                    Id = $"style:{stableLayerId}:{resolveStyleId(styleName)}",
                     ContainerId = containerId,
                     Kind = "wmts-style",
                     Name = styleName,
                     Format = "WMTS",
                     ResourceIds = [resourceId],
-                    Metadata = BuildOptionalMetadata(("title", ChildValue(style, "Title"))),
+                    Metadata = BuildWmtsStyleMetadata(style),
                     Compatibility = MigrationInventoryHelpers.Partial(
                         "WMTS style metadata was captured for manual tile-service migration planning.",
                         [],
@@ -1007,6 +1038,14 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             })
             .ToArray();
     }
+
+    private static string WmtsStyleName(XElement style) => ChildValue(style, "Identifier") ?? "default";
+
+    private static Dictionary<string, string> BuildWmtsStyleMetadata(XElement style)
+        => BuildOptionalMetadata(
+            ("title", ChildValue(style, "Title")),
+            (OgcWmtsMigrationPlanner.StyleIsDefaultMetadataKey,
+                IsXmlBooleanTrue(AttributeValue(style, "isDefault")) ? "true" : null));
 
     private static MigrationExternalDependency[] BuildWmsOperationDependencies(
         string containerId,
@@ -1141,7 +1180,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     private static MigrationExternalDependency[] BuildWmtsResourceUrlDependencies(
         string containerId,
         IReadOnlyList<XElement> layers,
-        string compatibilityCode)
+        Func<string, string> resolveLayerId)
     {
         return layers
             .SelectMany(layer =>
@@ -1152,7 +1191,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                     return [];
                 }
 
-                var resourceId = $"wmts-layer:{ToStableId(layerId)}";
+                var stableLayerId = resolveLayerId(layerId);
+                var resourceId = $"wmts-layer:{stableLayerId}";
                 return Elements(layer, "ResourceURL")
                     .Select(resourceUrl =>
                     {
@@ -1161,7 +1201,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                         var template = AttributeValue(resourceUrl, "template");
                         return new MigrationExternalDependency
                         {
-                            Id = $"endpoint:wmts:{ToStableId(resourceType)}:{ToStableId(layerId)}:{ToStableId(format ?? "default")}",
+                            Id = $"endpoint:wmts:{ToStableId(resourceType)}:{stableLayerId}:{ToStableId(format ?? "default")}",
                             ContainerId = containerId,
                             ResourceId = resourceId,
                             Kind = "ogc-endpoint",
@@ -1177,7 +1217,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                                 "WMTS ResourceURL template was captured for manual tile-service migration planning.",
                                 [],
                                 ["Review tile template compatibility with Honua cache and tile matrix configuration."],
-                                compatibilityCode)
+                                ImportCompatibilityCodes.OgcWmtsTileOnlySource)
                         };
                     });
             })
@@ -1517,7 +1557,11 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
 
     private static Uri BuildDescribeCoverageUrl(Uri serviceUri, string version, string coverageId)
     {
-        var isWcs2 = version.StartsWith("2.", StringComparison.Ordinal);
+        var coverageParameter = version.StartsWith("2.", StringComparison.Ordinal)
+            ? "coverageId"
+            : version.StartsWith("1.1", StringComparison.Ordinal)
+                ? "identifiers"
+                : "coverage";
         var builder = new UriBuilder(serviceUri)
         {
             Query = MigrationSourceUrls.BuildQuery(
@@ -1527,7 +1571,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                     ["service"] = "WCS",
                     ["version"] = version.Equals("unknown", StringComparison.OrdinalIgnoreCase) ? null : version,
                     ["request"] = "DescribeCoverage",
-                    [isWcs2 ? "coverageId" : "coverage"] = coverageId
+                    [coverageParameter] = coverageId
                 })
         };
         return builder.Uri;
@@ -1547,7 +1591,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
 
     private static string? ReadJsonString(JsonElement element, string propertyName)
     {
-        if (!element.TryGetProperty(propertyName, out var property))
+        if (element.ValueKind != JsonValueKind.Object ||
+            !element.TryGetProperty(propertyName, out var property))
         {
             return null;
         }
@@ -1560,6 +1605,12 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     private static OgcCoverageCrsMetadata[] ReadOgcApiCoverageCrs(JsonElement collection)
     {
         var values = new List<OgcCoverageCrsMetadata>();
+        var storageCrs = ReadJsonString(collection, "storageCrs");
+        if (!string.IsNullOrWhiteSpace(storageCrs))
+        {
+            values.Add(new OgcCoverageCrsMetadata { Role = "native", Crs = storageCrs });
+        }
+
         if (collection.TryGetProperty("crs", out var crs) && crs.ValueKind == JsonValueKind.Array)
         {
             foreach (var value in crs.EnumerateArray()
@@ -1573,7 +1624,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         var extentCrs = TryReadNestedString(collection, "extent", "spatial", "crs");
         if (!string.IsNullOrWhiteSpace(extentCrs))
         {
-            values.Add(new OgcCoverageCrsMetadata { Role = "native", Crs = extentCrs });
+            values.Add(new OgcCoverageCrsMetadata { Role = "extent", Crs = extentCrs });
         }
 
         return values
@@ -1587,7 +1638,9 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     private static OgcCoverageAxisMetadata[] ReadOgcApiCoverageAxes(JsonElement collection)
     {
         if (!collection.TryGetProperty("extent", out var extent) ||
+            extent.ValueKind != JsonValueKind.Object ||
             !extent.TryGetProperty("spatial", out var spatial) ||
+            spatial.ValueKind != JsonValueKind.Object ||
             !spatial.TryGetProperty("bbox", out var bbox) ||
             bbox.ValueKind != JsonValueKind.Array ||
             bbox.GetArrayLength() == 0)
@@ -1651,8 +1704,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         var resolved = path.Aggregate(
             (JsonElement?)element,
             (current, segment) =>
-                current.HasValue &&
-                current.Value.TryGetProperty(segment, out var child)
+                current is { ValueKind: JsonValueKind.Object } obj &&
+                obj.TryGetProperty(segment, out var child)
                     ? child
                     : null);
 
@@ -1841,34 +1894,6 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Select(static child => child.Value.Trim())
             .FirstOrDefault(static value => value.Length > 0);
 
-    private static string ToStableId(string value)
-    {
-        var buffer = new char[value.Length];
-        var length = 0;
-        var lastWasSeparator = false;
-
-        foreach (var ch in value.Trim())
-        {
-            if (char.IsAsciiLetterOrDigit(ch))
-            {
-                buffer[length++] = char.ToLowerInvariant(ch);
-                lastWasSeparator = false;
-            }
-            else if (!lastWasSeparator && length > 0)
-            {
-                buffer[length++] = '-';
-                lastWasSeparator = true;
-            }
-        }
-
-        while (length > 0 && buffer[length - 1] == '-')
-        {
-            length--;
-        }
-
-        return length == 0 ? "unnamed" : new string(buffer, 0, length);
-    }
-
     private static string LocalName(string value)
     {
         var separator = value.LastIndexOf(':');
@@ -1902,5 +1927,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     {
         [LoggerMessage(22101, LogLevel.Warning, "OGC migration scan failed for {SourceKind} source {SourceUrl}")]
         public static partial void ScanFailed(ILogger logger, string sourceKind, string sourceUrl, Exception exception);
+
+        [LoggerMessage(22102, LogLevel.Warning, "OGC WCS DescribeCoverage failed for coverage {CoverageId} at {DescribeCoverageUrl}")]
+        public static partial void DescribeCoverageFailed(ILogger logger, string coverageId, string describeCoverageUrl, Exception exception);
     }
 }

@@ -11,7 +11,6 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Query;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Protocols.GeoServices;
@@ -21,7 +20,6 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
-using Honua.Infrastructure.Validation;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
@@ -52,29 +50,49 @@ internal static partial class FeatureServerEndpoints
         int layerId,
         HttpContext context)
     {
+        var queryValidator = context.RequestServices.GetRequiredService<ICommonQueryValidator>();
+        if (!TryValidateAllowedParameters(context.Request.Query, queryValidator, AllowedQueryParameters.QueryTopFeatures, out var error))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "Invalid query parameters", [error ?? "Invalid query parameter."]);
+        }
+
         var cancellationToken = GetTimeoutAwareCancellationToken(context);
         var (values, readError) = await TryReadRequestValuesAsync(context.Request, cancellationToken);
         if (values == null)
         {
-            if (TryGetUnsupportedMediaType(readError, out var receivedContentType))
-            {
-                return CreateUnsupportedRequestContentTypeResult(context, receivedContentType);
-            }
-
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid request body",
-                [readError ?? "Invalid request body."]);
+            return CreateTopFeaturesBodyErrorResult(context, readError);
         }
 
-        var queryValidator = context.RequestServices.GetRequiredService<ICommonQueryValidator>();
-        if (!TryValidateAllowedParameters(values, queryValidator, AllowedQueryParameters.QueryTopFeatures, out var error))
+        if (!TryValidateAllowedParameters(values, queryValidator, AllowedQueryParameters.QueryTopFeatures, out error))
         {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid query parameters",
-                [error ?? "Invalid query parameter."]);
+            return StandardErrorHelpers.CreateBadRequest(context, "Invalid query parameters", [error ?? "Invalid query parameter."]);
         }
 
-        return await HandleQueryTopFeaturesCore(serviceId, layerId, values, context);
+        var mergedValues = MergeTopFeaturesRequestValues(context.Request.Query, values);
+        return await HandleQueryTopFeaturesCore(serviceId, layerId, mergedValues, context);
+    }
+
+    private static IResult CreateTopFeaturesBodyErrorResult(HttpContext context, string? readError)
+    {
+        if (TryGetUnsupportedMediaType(readError, out var receivedContentType))
+        {
+            return CreateUnsupportedRequestContentTypeResult(context, receivedContentType);
+        }
+
+        return StandardErrorHelpers.CreateBadRequest(context, "Invalid request body", [readError ?? "Invalid request body."]);
+    }
+
+    private static Dictionary<string, StringValues> MergeTopFeaturesRequestValues(
+        IQueryCollection query,
+        IReadOnlyDictionary<string, StringValues> bodyValues)
+    {
+        var mergedValues = ToCaseInsensitiveDictionary(query);
+        foreach (var pair in bodyValues)
+        {
+            mergedValues[pair.Key] = pair.Value;
+        }
+
+        return mergedValues;
     }
 
     private static async Task<IResult> HandleQueryTopFeaturesCore(
@@ -296,7 +314,8 @@ internal static partial class FeatureServerEndpoints
                 OutputSrid = outputSrid,
                 ReturnZ = returnZ,
                 ReturnM = returnM,
-                OutFieldsRaw = GetValueString(values, "outFields")
+                OutFieldsRaw = GetValueString(values, "outFields"),
+                WritesPbfFeatures = topFeaturesIsPbf
             });
         query = scopedQuery;
 
@@ -364,7 +383,7 @@ internal static partial class FeatureServerEndpoints
             return BuildTopFeaturesIdsResult(result, idsObjectIdField, topFeaturesResponseFormat);
         }
 
-        var requestedOutFields = query.OutFields.HasValue && !query.OutFields.Value.IsDefaultOrEmpty
+        var requestedOutFields = query.OutFields.HasValue && !query.OutFields.Value.IsDefault
             ? [.. query.OutFields.Value]
             : (string[]?)null;
 
@@ -426,6 +445,7 @@ internal static partial class FeatureServerEndpoints
         public required bool ReturnZ { get; init; }
         public required bool ReturnM { get; init; }
         public required string? OutFieldsRaw { get; init; }
+        public required bool WritesPbfFeatures { get; init; }
     }
 
     private enum TopFeaturesResponseFormat
@@ -489,17 +509,24 @@ internal static partial class FeatureServerEndpoints
             return ImmutableArray<string>.Empty;
         }
 
-        if (string.IsNullOrWhiteSpace(options.OutFieldsRaw) || options.OutFieldsRaw == "*")
+        if (string.IsNullOrWhiteSpace(options.OutFieldsRaw))
+        {
+            return null;
+        }
+
+        var tokens = options.OutFieldsRaw
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length == 0 || tokens.Any(static token => token.Equals("*", StringComparison.Ordinal)))
         {
             return null;
         }
 
         var hiddenFields = options.Resource.HiddenSchemaFieldNames();
-        var requestedFields = options.OutFieldsRaw
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(field => !hiddenFields.Contains(field))
-            .ToImmutableArray();
-        return requestedFields.Length > 0 ? requestedFields : null;
+        var requestedFields = tokens.Where(field => !hiddenFields.Contains(field));
+        // The PBF writer always declares the object id and falls back to the storage id when it is not projected.
+        return options.WritesPbfFeatures
+            ? [.. requestedFields.Union([options.ObjectIdFieldName], StringComparer.OrdinalIgnoreCase)]
+            : [.. requestedFields];
     }
 
     [RequiresPublishedLayerScope]
@@ -588,7 +615,7 @@ internal static partial class FeatureServerEndpoints
         var srid = outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
         var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
         var hiddenFields = resource.HiddenSchemaFieldNames();
-        HashSet<string>? requestedFieldSet = outFields is { Count: > 0 } && !outFields.Any(static f => f == "*")
+        HashSet<string>? requestedFieldSet = outFields is not null && !outFields.Any(static f => f == "*")
             ? new HashSet<string>(outFields.Where(field => !hiddenFields.Contains(field)), StringComparer.OrdinalIgnoreCase)
             : null;
         var temporalFieldTypes = GeoServicesFieldConventions.ResolveTemporalFieldTypes(resource);
@@ -693,110 +720,6 @@ internal static partial class FeatureServerEndpoints
 
         error = "outSR must be a positive WKID or a spatialReference object.";
         return false;
-    }
-
-    private static bool TryParseTopFilter(string json, out TopFilter topFilter, out string? error)
-    {
-        topFilter = default;
-        error = null;
-
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            var root = document.RootElement;
-
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                error = "topFilter must be a JSON object.";
-                return false;
-            }
-
-            var groupByFieldsStr = FeatureServerJsonMembers.ReadString(root, "groupByFields");
-            if (string.IsNullOrWhiteSpace(groupByFieldsStr))
-            {
-                error = "topFilter.groupByFields is required and must be a non-empty comma-separated string.";
-                return false;
-            }
-
-            var groupByFields = groupByFieldsStr
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .ToImmutableArray();
-
-            // topCount (required)
-            if (FeatureServerJsonMembers.ReadInt32(root, "topCount") is not { } topCount)
-            {
-                error = "topFilter.topCount is required and must be a positive integer.";
-                return false;
-            }
-
-            if (topCount <= 0)
-            {
-                error = "topFilter.topCount must be a positive integer.";
-                return false;
-            }
-
-            var orderByFieldsStr = FeatureServerJsonMembers.ReadString(root, "orderByFields");
-            if (string.IsNullOrWhiteSpace(orderByFieldsStr))
-            {
-                error = "topFilter.orderByFields is required and must be a non-empty comma-separated string.";
-                return false;
-            }
-
-            if (RequestedSort.ExceedsMaxTerms(orderByFieldsStr))
-            {
-                error = RequestedSort.TooManyTermsMessage("topFilter.orderByFields");
-                return false;
-            }
-
-            var orderByFields = ParseOrderByFields(orderByFieldsStr);
-
-            topFilter = new TopFilter
-            {
-                GroupByFields = groupByFields,
-                TopCount = topCount,
-                OrderByFields = orderByFields
-            };
-            return true;
-        }
-        catch (JsonException)
-        {
-            error = "topFilter is not valid JSON.";
-            return false;
-        }
-    }
-
-    // topFilter groups and orders only by fields the layer publishes and does not hide; a hidden
-    // field is answered like an undeclared one.
-    private static string? FirstUnavailableTopFilterField(MetadataV2Object resource, TopFilter topFilter)
-        => topFilter.GroupByFields
-            .Concat(topFilter.OrderByFields.Select(clause => clause.Field))
-            .FirstOrDefault(field => resource.FindVisibleSchemaField(field) is null &&
-                (!CallerOrderByFields.AllowedCoreOrderByFields.Contains(field) || resource.IsHiddenSchemaField(field)));
-
-    private static TopFilter BindToSchemaFields(MetadataV2Object resource, TopFilter topFilter)
-        => topFilter with
-        {
-            GroupByFields = [.. topFilter.GroupByFields.Select(name => resource.FindVisibleSchemaField(name)?.Name ?? name)],
-            OrderByFields = [.. topFilter.OrderByFields.Select(clause => resource.FindVisibleSchemaField(clause.Field) is { } field
-                ? clause with { Field = field.Name, FieldType = field.Type }
-                : clause)]
-        };
-
-    private static ImmutableArray<OrderByClause> ParseOrderByFields(string orderByFieldsStr)
-    {
-        var parts = orderByFieldsStr.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var builder = ImmutableArray.CreateBuilder<OrderByClause>(parts.Length);
-
-        foreach (var part in parts)
-        {
-            var tokens = part.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            var fieldName = tokens[0];
-            var ascending = tokens.Length < 2 ||
-                            !string.Equals(tokens[1], "desc", StringComparison.OrdinalIgnoreCase);
-            builder.Add(new OrderByClause(fieldName, ascending));
-        }
-
-        return builder.ToImmutable();
     }
 
     private static int? ResolveFeatureServerStorageLayerIdV2(

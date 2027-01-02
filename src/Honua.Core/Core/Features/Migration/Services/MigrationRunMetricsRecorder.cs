@@ -2,14 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
-using Honua.Core.Features.Import.Domain;
-using Honua.Core.Features.Import.Abstractions;
-using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
-using Honua.Core.Features.Migration.Services;
-using Honua.Core.Features.FileImport.Abstractions;
-using Honua.Core.Features.FileImport.Domain;
-using Honua.Core.Features.FileImport.Services;
 
 namespace Honua.Core.Features.Migration.Services;
 
@@ -21,6 +14,8 @@ public sealed class MigrationRunMetricsRecorder
     private readonly List<MigrationRunMetricsResourceSample> _samples = [];
     private readonly HashSet<string> _resumeMarkers = new(StringComparer.Ordinal);
     private readonly DateTimeOffset _startedAt;
+    private readonly Func<TimeSpan?>? _processCpuReader;
+    private TimeSpan? _baselineCpuTime;
     private DateTimeOffset _completedAt;
     private string? _activePhase;
     private long _retryCount;
@@ -39,9 +34,16 @@ public sealed class MigrationRunMetricsRecorder
     private bool? _resumeFromCheckpoint;
 
     public MigrationRunMetricsRecorder(DateTimeOffset? startedAt = null)
+        : this(startedAt, processCpuReader: null)
+    {
+    }
+
+    internal MigrationRunMetricsRecorder(DateTimeOffset? startedAt, Func<TimeSpan?>? processCpuReader)
     {
         _startedAt = startedAt ?? DateTimeOffset.UtcNow;
         _completedAt = _startedAt;
+        _processCpuReader = processCpuReader;
+        _baselineCpuTime = TryReadProcessCpuTime();
     }
 
     public DateTimeOffset StartedAt => _startedAt;
@@ -191,7 +193,7 @@ public sealed class MigrationRunMetricsRecorder
     public MigrationRunMetricsResourceSample SampleResources(DateTimeOffset? now = null)
     {
         var sampledAt = now ?? DateTimeOffset.UtcNow;
-        long? cpuMilliseconds = null;
+        TimeSpan? currentCpuTime = _processCpuReader is not null ? _processCpuReader() : null;
         long? workingSetBytes = null;
         long? gcHeapBytes = null;
         string? activePhase;
@@ -199,7 +201,7 @@ public sealed class MigrationRunMetricsRecorder
         try
         {
             using var process = Process.GetCurrentProcess();
-            cpuMilliseconds = (long)process.TotalProcessorTime.TotalMilliseconds;
+            currentCpuTime ??= process.TotalProcessorTime;
             workingSetBytes = process.WorkingSet64;
         }
         catch (PlatformNotSupportedException)
@@ -223,9 +225,12 @@ public sealed class MigrationRunMetricsRecorder
         lock (_gate)
         {
             activePhase = _activePhase;
-            if (cpuMilliseconds is { } cpu)
+            long? cpuMilliseconds = null;
+            if (currentCpuTime is { } currentCpu)
             {
-                _cpuMilliseconds = Math.Max(_cpuMilliseconds, cpu);
+                _baselineCpuTime ??= currentCpu;
+                cpuMilliseconds = Math.Max(0L, (long)(currentCpu - _baselineCpuTime.Value).TotalMilliseconds);
+                _cpuMilliseconds = Math.Max(_cpuMilliseconds, cpuMilliseconds.Value);
             }
 
             if (workingSetBytes is { } memory)
@@ -321,6 +326,28 @@ public sealed class MigrationRunMetricsRecorder
     {
         if (denominator <= 0) return null;
         return Math.Clamp((double)numerator / denominator, 0d, 1d);
+    }
+
+    private TimeSpan? TryReadProcessCpuTime()
+    {
+        if (_processCpuReader is not null)
+        {
+            return _processCpuReader();
+        }
+
+        try
+        {
+            using var process = Process.GetCurrentProcess();
+            return process.TotalProcessorTime;
+        }
+        catch (PlatformNotSupportedException)
+        {
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private PhaseAccumulator? CurrentPhase()

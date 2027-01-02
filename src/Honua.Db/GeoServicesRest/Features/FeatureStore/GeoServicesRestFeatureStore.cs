@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text.Json;
 using Honua.Db.GeoServicesRest.Features.FeatureStore.Models;
 using Honua.Db.GeoServicesRest.Features.FeatureStore.Services;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -312,11 +313,12 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
 
         var ids = ImmutableArray.CreateBuilder<long>(Math.Min(targetCount, DefaultPageSize));
         var pageOffset = baseOffset;
+        var pageOrder = ResolvePageOrder(query, context.Resource);
 
         for (var iteration = 0; iteration < MaxPageIterations && ids.Count < targetCount; iteration++)
         {
             var remaining = targetCount - ids.Count;
-            var pageQuery = query with { Offset = pageOffset, Limit = Math.Min(remaining, DefaultPageSize) };
+            var pageQuery = query with { OrderBy = pageOrder, Offset = pageOffset, Limit = Math.Min(remaining, DefaultPageSize) };
             var url = GeoServicesRestQueryParameters.BuildObjectIdsUrl(
                 context.ServiceLocation.ServiceUrl,
                 context.GeoServicesLayerId,
@@ -509,9 +511,24 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
     // The upstream service promises no order of its own, so its pages could repeat or skip rows. Distinct
     // rows carry no object id to order by.
     private static ImmutableArray<OrderByClause>? ResolvePageOrder(FeatureQuery query, MetadataV2Object resource)
-        => query.OrderBy is not { IsDefaultOrEmpty: false } && !query.Distinct && ResolveObjectIdFieldName(wireField: null, resource) is { } objectId
-            ? [new OrderByClause(objectId, ascending: true)]
-            : query.OrderBy;
+    {
+        if (query.Distinct || ResolveObjectIdFieldName(wireField: null, resource) is not { } objectId)
+        {
+            return query.OrderBy;
+        }
+
+        if (query.OrderBy is not { IsDefaultOrEmpty: false } callerOrder)
+        {
+            return [new OrderByClause(objectId, ascending: true)];
+        }
+
+        if (callerOrder.Any(clause => clause.Field.Equals(objectId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return callerOrder;
+        }
+
+        return callerOrder.Add(new OrderByClause(objectId, ascending: true));
+    }
 
     private static string? ResolveObjectIdFieldName(string? wireField, MetadataV2Object resource)
     {
@@ -671,6 +688,9 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
             _ => value.GetRawText()
         };
 
+    internal static bool IsTransientUpstreamErrorCode(int code)
+        => code >= 500 || code is 408 or 429 or 498 or 499;
+
     private static void EnsureNoUpstreamError(GeoServicesRestError? error)
     {
         if (error is null)
@@ -684,9 +704,14 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         var detail = string.IsNullOrWhiteSpace(error.Message)
             ? string.Empty
             : $": {error.Message}";
+        var message = $"GeoServices REST service returned error {error.Code}{detail}";
 
-        throw new InvalidOperationException(
-            $"ArcGIS REST service returned error {error.Code}{detail}");
+        if (IsTransientUpstreamErrorCode(error.Code))
+        {
+            throw new ServiceUnavailableException(message, ServiceUnavailableException.DefaultRetryAfterSeconds);
+        }
+
+        throw new InvalidOperationException(message);
     }
 
     private static NotSupportedException NotSupported(string operation, int layerId)

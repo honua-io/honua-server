@@ -306,10 +306,7 @@ internal sealed partial class GeoservicesImportService
             ["rendererType"] = rendererType
         };
 
-        AddRendererMetadata(metadata, renderer, "field1");
-        AddRendererMetadata(metadata, renderer, "field2");
-        AddRendererMetadata(metadata, renderer, "field3");
-        AddRendererMetadata(metadata, renderer, "normalizationField");
+        PopulateRendererMetadata(metadata, drawingInfo, renderer);
 
         return new MigrationInventoryStyle
         {

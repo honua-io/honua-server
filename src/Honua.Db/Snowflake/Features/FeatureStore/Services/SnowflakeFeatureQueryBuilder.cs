@@ -52,7 +52,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
 
         AppendWhereClause(context);
         AppendObjectIdsFilter(sb, mapping, query, context.Parameters);
-        AppendSpatialFilter(sb, mapping, query, context.Parameters);
+        AppendSpatialFilter(context);
         AppendOrderByClause(context);
         AppendPagination(sb, mapping, query);
 
@@ -75,7 +75,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
 
         AppendWhereClause(context);
         AppendObjectIdsFilter(sb, mapping, query, context.Parameters);
-        AppendSpatialFilter(sb, mapping, query, context.Parameters);
+        AppendSpatialFilter(context);
 
         return new ParameterizedQuery(sb.ToString(), context.Parameters);
     }
@@ -97,7 +97,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
 
         AppendWhereClause(context);
         AppendObjectIdsFilter(sb, mapping, query, context.Parameters);
-        AppendSpatialFilter(sb, mapping, query, context.Parameters);
+        AppendSpatialFilter(context);
         AppendOrderByClause(context);
         AppendPagination(sb, mapping, query);
 
@@ -135,7 +135,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
 
         AppendWhereClause(context);
         AppendObjectIdsFilter(sb, mapping, effective, context.Parameters);
-        AppendSpatialFilter(sb, mapping, effective, context.Parameters);
+        AppendSpatialFilter(context);
 
         return new ParameterizedQuery(sb.ToString(), context.Parameters);
     }
@@ -169,7 +169,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
             {
                 AppendWhereClause(context);
                 AppendObjectIdsFilter(sb, mapping, query, context.Parameters);
-                AppendSpatialFilter(sb, mapping, query, context.Parameters);
+                AppendSpatialFilter(context);
             },
         });
 
@@ -508,83 +508,6 @@ internal static partial class SnowflakeFeatureQueryBuilder
         }
 
         sb.Append(" AND ").Append(mapping.QuotedPrimaryKeyColumn).Append(" IN (").Append(string.Join(", ", placeholders)).Append(')');
-    }
-
-    private static void AppendSpatialFilter(StringBuilder sb, SnowflakeLayerMapping mapping, FeatureQuery query, List<object> parameters)
-    {
-        if (!query.SpatialFilter.HasValue)
-        {
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(mapping.GeometryColumn))
-        {
-            throw new InvalidOperationException(
-                $"Layer {mapping.LayerId} has no geometry column configured; spatial filters are not supported.");
-        }
-
-        var filter = query.SpatialFilter.Value;
-        var geomCol = mapping.QuotedGeometryColumn!;
-        var filterExpr = BuildFilterGeometryExpression(filter, mapping, parameters);
-
-        // Snowflake does not expose an envelope-only intersection predicate; treat
-        // EnvelopeIntersects as a windowing path that maps to ST_INTERSECTS (envelope-vs-geometry
-        // intersection is a superset of geometry-vs-geometry, which is acceptable for viewport
-        // windowing). All other relationships map to their exact ST_* function.
-        var clause = filter.SpatialRelationship switch
-        {
-            SpatialRelationship.Intersects or SpatialRelationship.EnvelopeIntersects =>
-                $"ST_INTERSECTS({geomCol}, {filterExpr})",
-            // GSR semantics: esriSpatialRelWithin = filter geometry is within feature geometry;
-            // esriSpatialRelContains = filter geometry contains feature geometry. Lead with the
-            // filter geometry to match the canonical PostGIS reference. Reversing the
-            // operands inverts the relationship and returns the wrong (typically empty) result set.
-            SpatialRelationship.Within =>
-                $"ST_WITHIN({filterExpr}, {geomCol})",
-            SpatialRelationship.Contains =>
-                $"ST_CONTAINS({filterExpr}, {geomCol})",
-            SpatialRelationship.Disjoint =>
-                $"ST_DISJOINT({geomCol}, {filterExpr})",
-            _ => throw new NotSupportedException(
-                $"Spatial relationship '{filter.SpatialRelationship}' is not supported by the Snowflake provider in this slice.")
-        };
-
-        sb.Append(" AND ").Append(clause);
-    }
-
-    private static string BuildFilterGeometryExpression(SpatialFilter filter, SnowflakeLayerMapping mapping, List<object> parameters)
-    {
-        // Snowflake ST_* relationship functions require both operands to share a spatial reference.
-        // Mirror the SqlServer/MySQL contract: reject cross-SRID filters with a clear error rather
-        // than returning a silently empty result set.
-        if (filter.Srid is > 0)
-        {
-            if (mapping.Srid is not > 0)
-            {
-                throw new NotSupportedException(
-                    $"Cross-SRID spatial filter is not supported by the Snowflake provider: " +
-                    $"filter SRID {filter.Srid.Value} cannot be verified because layer {mapping.LayerId} has no configured storage SRID.");
-            }
-
-            if (filter.Srid.Value != mapping.Srid.Value)
-            {
-                throw new NotSupportedException(
-                    $"Cross-SRID spatial filter is not supported by the Snowflake provider: " +
-                    $"filter SRID {filter.Srid.Value} differs from layer SRID {mapping.Srid.Value}. " +
-                    $"Pre-project the filter geometry to SRID {mapping.Srid.Value} before submitting the request.");
-            }
-        }
-
-        parameters.Add(WkbSridNormalizer.RemoveEmbeddedSrid(filter.Geometry));
-
-        if (mapping.GeometryColumnType == SnowflakeGeometryColumnType.Geometry)
-        {
-            var srid = mapping.Srid is > 0 ? mapping.Srid.Value : 0;
-            return $"TO_GEOMETRY(?, {srid.ToString(CultureInfo.InvariantCulture)}, TRUE)";
-        }
-
-        // TO_GEOGRAPHY parses a WKB byte string when the trailing argument is true.
-        return $"{mapping.SpatialConstructor}(?, TRUE)";
     }
 
     private static void AppendOrderByClause(SnowflakeQueryContext context)

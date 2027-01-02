@@ -33,6 +33,10 @@ public sealed class EndpointRegistryDriftTests
         @"\{(?<name>[^{}:]+):[^{}]+\}",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    private static readonly Regex MapCallRegex = new(
+        @"(?:^|[^\w])(?<name>Map[A-Za-z0-9_]+)\s*\(",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private static readonly string[] EnforcedPrefixes =
     {
         "/api/",
@@ -97,7 +101,7 @@ public sealed class EndpointRegistryDriftTests
         missing.Should().BeEmpty(
             "every Map{Get,Post,Put,Delete,Patch} route declared under "
             + FeaturesRelativePath
-            + " must also appear in EndpointRegistry.All; add the missing entries to keep the "
+            + " or extracted src/Honua.* modules must also appear in EndpointRegistry.All; add the missing entries to keep the "
             + "registry and the route table in sync. If a route really should not be catalogued "
             + "(e.g. a test-only probe), extend the SourceExclusions set in this test with a "
             + "justification comment.");
@@ -131,8 +135,8 @@ public sealed class EndpointRegistryDriftTests
 
         orphans.Should().BeEmpty(
             "EndpointRegistry.All declares the listed entries but no Map-style call under "
-            + FeaturesRelativePath + " references the leaf route fragment; if the route is "
-            + "wired outside the features tree (e.g. Program.cs or a Startup helper), add it "
+            + FeaturesRelativePath + " or extracted src/Honua.* modules references the leaf route fragment; if the route is "
+            + "wired outside the audited source roots (e.g. Program.cs or a Startup helper), add it "
             + "to " + nameof(KnownNonFeatureRegistryEntries) + " with a justification.");
     }
 
@@ -148,6 +152,44 @@ public sealed class EndpointRegistryDriftTests
         discovered.Count.Should().BeGreaterThan(200,
             "the scanner should detect well over two hundred Map{Get,Post,...} calls; "
             + "a count this low usually means the scanner stopped matching the source layout.");
+    }
+
+    [ArchitectureTest]
+    public void ExtractedEndpointFiles_AreIncludedInStaticScan()
+    {
+        var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var discovered = ScanAllModuleEndpoints(repoRoot);
+
+        discovered.Should().Contain(
+            endpoint => string.Equals(
+                endpoint.SourceFile.Replace('\\', '/'),
+                "src/Honua.Protocols/OgcApi/Records/OgcRecordsEndpoints.cs",
+                StringComparison.Ordinal),
+            "extracted endpoint files wired outside Honua.Server must still be audited for registry drift");
+    }
+
+    [ArchitectureTest]
+    public void IsFileWiredFromSource_RequiresCallSiteOutsideDeclaringFile()
+    {
+        var syntaxRoot = ArchitectureTestHelpers.ParseSyntaxTree(
+            "public static class SampleEndpoints { public static void MapSample(this object app) { } }");
+        const string declaringFile = "src/Honua.Protocols/Sample/SampleEndpoints.cs";
+
+        var selfOnly = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal)
+        {
+            ["MapSample"] = new(StringComparer.OrdinalIgnoreCase) { declaringFile },
+        };
+        var wiredElsewhere = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal)
+        {
+            ["MapSample"] = new(StringComparer.OrdinalIgnoreCase)
+            {
+                declaringFile,
+                "src/Honua.Protocols/Sample/SampleModule.cs",
+            },
+        };
+
+        IsFileWiredFromSource(declaringFile, syntaxRoot, selfOnly).Should().BeFalse();
+        IsFileWiredFromSource(declaringFile, syntaxRoot, wiredElsewhere).Should().BeTrue();
     }
 
     private static HashSet<(string Method, string Path)> BuildRegistrySet()
@@ -324,25 +366,29 @@ public sealed class EndpointRegistryDriftTests
         var featuresRoot = ArchitectureTestHelpers.CombinePath(repoRoot, FeaturesRelativePath);
         var roots = new List<string> { featuresRoot };
         roots.AddRange(ExtractedModuleRoots(repoRoot));
+        var wiringCallSites = LoadWiringCallSites(repoRoot);
 
         var discovered = new List<DiscoveredEndpoint>();
         foreach (var root in roots.Where(Directory.Exists).Distinct(StringComparer.Ordinal))
         {
-            discovered.AddRange(ScanFeatureEndpoints(root, repoRoot));
+            discovered.AddRange(ScanFeatureEndpoints(root, repoRoot, wiringCallSites));
         }
 
         return discovered;
     }
 
-    private static List<DiscoveredEndpoint> ScanFeatureEndpoints(string featuresRoot, string repoRoot)
+    private static List<DiscoveredEndpoint> ScanFeatureEndpoints(
+        string featuresRoot,
+        string repoRoot,
+        IReadOnlyDictionary<string, HashSet<string>> wiringCallSites)
     {
         var discovered = new List<DiscoveredEndpoint>();
-        var hostWiringSource = LoadHostWiringSource(repoRoot);
 
         foreach (var file in EnumerateEndpointFiles(featuresRoot))
         {
+            var relativeFile = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
             var syntaxRoot = ArchitectureTestHelpers.ParseSyntaxTree(File.ReadAllText(file));
-            if (!IsFileWiredFromHost(syntaxRoot, hostWiringSource))
+            if (!IsFileWiredFromSource(relativeFile, syntaxRoot, wiringCallSites))
             {
                 continue;
             }
@@ -377,7 +423,7 @@ public sealed class EndpointRegistryDriftTests
                     discovered.Add(new DiscoveredEndpoint(
                         verb,
                         NormalizeRoute(prefix + route),
-                        Path.GetRelativePath(repoRoot, file),
+                        relativeFile,
                         lineNumber));
                 }
             }
@@ -420,26 +466,44 @@ public sealed class EndpointRegistryDriftTests
         return [groupPrefixes.GetValueOrDefault(receiver, string.Empty)];
     }
 
-    private static string LoadHostWiringSource(string repoRoot)
+    private static Dictionary<string, HashSet<string>> LoadWiringCallSites(string repoRoot)
     {
-        var sb = new System.Text.StringBuilder();
-        var serverRoot = ArchitectureTestHelpers.CombinePath(repoRoot, "src", "Honua.Server");
-        foreach (var file in Directory.EnumerateFiles(serverRoot, "*.cs", SearchOption.AllDirectories))
+        var callSites = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var srcRoot = ArchitectureTestHelpers.CombinePath(repoRoot, "src");
+        if (!Directory.Exists(srcRoot))
+        {
+            return callSites;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(srcRoot, "*.cs", SearchOption.AllDirectories))
         {
             if (ArchitectureTestHelpers.IsBuildOutputPath(file))
             {
                 continue;
             }
 
-            sb.Append("// FILE:").Append(file).Append('\n');
-            sb.Append(ArchitectureTestHelpers.StripComments(File.ReadAllText(file)));
-            sb.Append('\n');
+            var relativeFile = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+            var stripped = ArchitectureTestHelpers.StripComments(File.ReadAllText(file));
+            foreach (Match match in MapCallRegex.Matches(stripped))
+            {
+                var name = match.Groups["name"].Value;
+                if (!callSites.TryGetValue(name, out var files))
+                {
+                    files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    callSites[name] = files;
+                }
+
+                files.Add(relativeFile);
+            }
         }
 
-        return sb.ToString();
+        return callSites;
     }
 
-    private static bool IsFileWiredFromHost(CompilationUnitSyntax syntaxRoot, string hostWiring)
+    internal static bool IsFileWiredFromSource(
+        string declaringFile,
+        CompilationUnitSyntax syntaxRoot,
+        IReadOnlyDictionary<string, HashSet<string>> wiringCallSites)
     {
         var publicMapMethods = syntaxRoot.DescendantNodes()
             .OfType<MethodDeclarationSyntax>()
@@ -457,11 +521,9 @@ public sealed class EndpointRegistryDriftTests
             return true;
         }
 
-        return publicMapMethods
-            .Select(name => new Regex(
-                @"(?:^|[^\w])" + Regex.Escape(name) + @"\s*\(",
-                RegexOptions.CultureInvariant))
-            .Any(pattern => pattern.Count(hostWiring) >= 2);
+        return publicMapMethods.Any(name =>
+            wiringCallSites.TryGetValue(name, out var callers)
+            && callers.Any(caller => !string.Equals(caller, declaringFile, StringComparison.OrdinalIgnoreCase)));
     }
 
     private static IEnumerable<string> EnumerateEndpointFiles(string featuresRoot)

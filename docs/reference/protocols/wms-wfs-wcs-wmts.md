@@ -236,10 +236,10 @@ All WFS versions share `GET/POST /wfs`. WFS 2.0 operations:
 | --- | --- |
 | `GetCapabilities` | Version negotiation via `ACCEPTVERSIONS`. |
 | `DescribeFeatureType` | GML 3.2 application schema. |
-| `GetFeature` | `TYPENAMES`, `BBOX`, `FILTER` (FES 2.0 XML), `COUNT`, `STARTINDEX`, `SORTBY`, `OUTPUTFORMAT`, `SRSNAME`, stored query `GetFeatureById`. A `gml:Surface` with several patches is merged into one area; a filter whose patches meet in more than about 25,000 places (a grid of a few hundred patches), or cross each other in more than 100, returns an error. |
-| `GetPropertyValue` | Single property projection. |
-| `Transaction` | Insert/Update/Delete (CITE-validated transactional slice). |
-| `ListStoredQueries`, `DescribeStoredQueries`, `CreateStoredQuery`, `DropStoredQuery` | Stored query management. |
+| `GetFeature` | `TYPENAMES`, `BBOX`, `FILTER` (FES 2.0 XML) or `CQL_FILTER` (not both), `VIEWPARAMS`, `COUNT`, `STARTINDEX`, `SORTBY`, `OUTPUTFORMAT`, `SRSNAME`, stored query `GetFeatureById`. A `gml:Surface` with several patches is merged into one area; a filter whose patches meet in more than about 25,000 places (a grid of a few hundred patches), or cross each other in more than 100, returns an error. |
+| `GetPropertyValue` | Single property projection. Takes the same `FILTER`, `CQL_FILTER` and `VIEWPARAMS` as `GetFeature`. |
+| `Transaction` | Insert/Update/Delete (CITE-validated transactional slice). Refuses `CQL_FILTER` and `VIEWPARAMS`; select features with the `Filter` of each action. |
+| `ListStoredQueries`, `DescribeStoredQueries`, `CreateStoredQuery`, `DropStoredQuery` | Stored query management. `CreateStoredQuery` accepts one `StoredQueryDefinition` with one `QueryExpressionText` and one `Query` carrying type names and an optional `Filter`; definitions with `PropertyName`, `SortBy`, `srsName`, `aliases`, `featureVersion`, or multiple queries/definitions return `OperationNotSupported` (projection, sorting, and output CRS can be supplied when executing the query). |
 
 > Open `https://server.example.com/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=roads:centerlines&COUNT=10` in a browser.
 
@@ -257,6 +257,12 @@ All WFS versions share `GET/POST /wfs`. WFS 2.0 operations:
   with an error naming the field.
 - `xsd:dateTime` without a zone is read as UTC, on both date-time and
   offset-timestamp fields.
+- `xsi:nil="true"` and `xsi:nil="1"` both store null.
+
+The geometry can be given under its advertised property name or under a standard
+GML geometry property name such as `gml:pointProperty` or `gml:surfaceProperty`.
+Any other unknown `gml:` property is refused, and so is a `gml:pos` whose number of
+ordinates does not match its declared dimension (two or three when none is declared).
 
 `Update` validates only the properties it changes. Values already stored, for
 example dates written through GeoServices `applyEdits`, are kept as they are. A

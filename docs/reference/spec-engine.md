@@ -91,7 +91,7 @@ Open Honua Console's Spec IDE, paste the following spec, and choose **Apply**. T
 
 - The artifact store is process-local and in-memory: cache state does not survive a restart and is not shared across replicas. Durable backing is a follow-on.
 - The compute executor is a deterministic placeholder that emits a JSON payload describing each node and its resolved inputs; it proves content-hash identity, cache reuse, and event streaming end to end. Wiring the real geoprocessing process families is tracked separately.
-- Mutable sources without a pin degrade to a TTL-stamped cache entry (default 15 minutes) and emit `mutable-source-no-pin`.
+- Mutable sources without a pin, and every node derived from them, degrade to a TTL-stamped cache entry (default 15 minutes) and emit `mutable-source-no-pin`.
 
 ## Related pages
 

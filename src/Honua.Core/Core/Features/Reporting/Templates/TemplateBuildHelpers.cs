@@ -60,7 +60,8 @@ internal static class TemplateBuildHelpers
 
     public static IEnumerable<AnalysisReportSection> BuildErrorsSection(AnalysisResultPackage package)
     {
-        if (package.Status != GeoprocessingWorkflowStatus.Failed || package.Errors.Count == 0)
+        if (package.Status is not (GeoprocessingWorkflowStatus.Failed or GeoprocessingWorkflowStatus.Cancelled) ||
+            package.Errors.Count == 0)
         {
             yield break;
         }

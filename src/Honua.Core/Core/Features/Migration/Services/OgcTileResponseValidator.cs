@@ -14,18 +14,56 @@ internal static class OgcTileResponseValidator
         }
     }
 
-    public static void ValidatePayload(byte[] payload, string expectedFormat)
+    public static string ValidatePayload(byte[] payload, string expectedFormat)
     {
         if (payload.Length == 0)
         {
             throw new InvalidOperationException("WMTS tile response returned an empty body.");
         }
 
-        if (IsRasterImageFormat(expectedFormat) && !HasImageSignature(payload))
+        if (!IsRasterImageFormat(expectedFormat))
+        {
+            return expectedFormat;
+        }
+
+        var detectedMediaType = DetectImageMediaType(payload);
+        if (detectedMediaType is null)
         {
             throw new InvalidOperationException(
                 $"WMTS tile response body did not match a supported image signature for '{expectedFormat}'.");
         }
+
+        return detectedMediaType;
+    }
+
+    internal static string? DetectImageMediaType(ReadOnlySpan<byte> bytes)
+    {
+        if (IsPng(bytes))
+        {
+            return "image/png";
+        }
+
+        if (IsJpeg(bytes))
+        {
+            return "image/jpeg";
+        }
+
+        if (IsGif(bytes))
+        {
+            return "image/gif";
+        }
+
+        if (IsWebp(bytes))
+        {
+            return "image/webp";
+        }
+
+        if (IsTiff(bytes))
+        {
+            return "image/tiff";
+        }
+
+        return IsBmp(bytes) ? "image/bmp" : null;
     }
 
     private static bool IsAllowedTileContentType(string? mediaType)
@@ -38,39 +76,27 @@ internal static class OgcTileResponseValidator
     private static bool IsRasterImageFormat(string? format)
         => !string.IsNullOrWhiteSpace(format) && format.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
 
-    private static bool HasImageSignature(ReadOnlySpan<byte> bytes)
-    {
-        if (bytes.Length >= 8
+    private static bool IsPng(ReadOnlySpan<byte> bytes)
+        => bytes.Length >= 8
             && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
-            && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
-        {
-            return true;
-        }
+            && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A;
 
-        if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
-        {
-            return true;
-        }
+    private static bool IsJpeg(ReadOnlySpan<byte> bytes)
+        => bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
 
-        if (bytes.Length >= 6 && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F'
-            && bytes[3] == '8' && (bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a')
-        {
-            return true;
-        }
+    private static bool IsGif(ReadOnlySpan<byte> bytes)
+        => bytes.Length >= 6 && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F'
+            && bytes[3] == '8' && (bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a';
 
-        if (bytes.Length >= 12 && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
-            && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P')
-        {
-            return true;
-        }
+    private static bool IsWebp(ReadOnlySpan<byte> bytes)
+        => bytes.Length >= 12 && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+            && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
 
-        if (bytes.Length >= 4
+    private static bool IsTiff(ReadOnlySpan<byte> bytes)
+        => bytes.Length >= 4
             && ((bytes[0] == 'I' && bytes[1] == 'I' && bytes[2] == 0x2A && bytes[3] == 0x00)
-                || (bytes[0] == 'M' && bytes[1] == 'M' && bytes[2] == 0x00 && bytes[3] == 0x2A)))
-        {
-            return true;
-        }
+                || (bytes[0] == 'M' && bytes[1] == 'M' && bytes[2] == 0x00 && bytes[3] == 0x2A));
 
-        return bytes.Length >= 2 && bytes[0] == 'B' && bytes[1] == 'M';
-    }
+    private static bool IsBmp(ReadOnlySpan<byte> bytes)
+        => bytes.Length >= 2 && bytes[0] == 'B' && bytes[1] == 'M';
 }

@@ -6,6 +6,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
@@ -24,8 +25,12 @@ internal sealed partial class Wfs20Handler
         public string? ResourceId { get; init; }
         public string? SrsName { get; init; }
         public string? WfsVersion { get; init; }
+        public WfsRequestFilters RequestFilters { get; init; }
 
-        public WfsFeatureQueryRequest ForType(WfsFeatureTypeDescriptor featureType, ResourceIdMatchingMode mode)
+        public WfsFeatureQueryRequest ForType(
+            WfsFeatureTypeDescriptor featureType,
+            ResourceIdMatchingMode mode,
+            string? cqlFilter)
             => new()
             {
                 Descriptor = featureType,
@@ -36,6 +41,8 @@ internal sealed partial class Wfs20Handler
                 ResourceId = ResourceId,
                 SrsName = SrsName,
                 WfsVersion = WfsVersion,
+                OutputFormat = Page.ResultsFormat,
+                RequestFilters = RequestFilters with { CqlFilter = cqlFilter },
                 ResourceIdMode = mode
             };
     }
@@ -55,7 +62,8 @@ internal sealed partial class Wfs20Handler
         LayerQueryRequest request,
         CancellationToken cancellationToken)
     {
-        var perTypeCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(WfsCqlFilterHelper.Current, request.Filter, featureTypes.Count);
+        var perTypeCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(
+            request.RequestFilters.CqlFilter, request.Filter, featureTypes.Count);
         var canReadFirstPage = CanReadExactFirstPage(featureTypes.Count, request.Page);
 
         // A qualified RESOURCEID only constrains its own type in a multi-type request.
@@ -66,8 +74,8 @@ internal sealed partial class Wfs20Handler
         var perTypeResults = await RequestFanOut.SelectAsync(indexedFeatureTypes, async (entry, typeCancellation) =>
         {
             var (featureType, index) = entry;
-            using var typeCqlScope = WfsCqlFilterHelper.BeginScope(perTypeCqlFilters?[index]);
-            var builtQuery = await BuildFeatureQueryWithProjectionAsync(request.ForType(featureType, mode), typeCancellation)
+            var builtQuery = await BuildFeatureQueryWithProjectionAsync(
+                request.ForType(featureType, mode, perTypeCqlFilters?[index]), typeCancellation)
                 .ConfigureAwait(false);
             var reader = request.ResolvedReader ??
                 await ResolveQueryReaderAsync(featureType, typeCancellation, request.Registration).ConfigureAwait(false);
@@ -108,6 +116,26 @@ internal sealed partial class Wfs20Handler
             });
         }
 
-        return new LayerQueryPlanSet(budget.Plans.ToImmutableArray(), totalMatched);
+        var csvProjections = matches
+            .Select(static match => new WfsCsvProjection(match.Descriptor, match.BuiltQuery.RequestedOutFields ?? match.BuiltQuery.Query.OutFields))
+            .ToArray();
+        return new LayerQueryPlanSet(budget.Plans.ToImmutableArray(), totalMatched)
+        {
+            CsvColumns = BuildCsvColumns(csvProjections)
+        };
+    }
+
+    private readonly record struct WfsCsvProjection(
+        WfsFeatureTypeDescriptor Descriptor,
+        ImmutableArray<string>? OutFields);
+
+    private static WfsCsvColumns BuildCsvColumns(IReadOnlyList<WfsCsvProjection> projections)
+    {
+        var headers = projections
+            .SelectMany(static projection => CreateTabularShape(projection.Descriptor, projection.OutFields).ExposedNames)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var includeGeometry = projections.Any(static projection => HasGeometry(projection.Descriptor.Resource));
+        return new WfsCsvColumns(headers) { IncludeGeometry = includeGeometry };
     }
 }
