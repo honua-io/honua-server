@@ -5,7 +5,6 @@ using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using Honua.Infrastructure.RateLimiting;
-using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Infrastructure.Security;
@@ -65,11 +64,11 @@ public static class CspViolationReportEndpoint
         {
             CspViolationReportLog.ViolationReportParsingError(logger, ex.Message, clientInfo);
         }
-        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             return Results.NoContent();
         }
-        catch (Exception ex) when (IsClientDisconnect(ex))
+        catch (IOException)
         {
             return Results.NoContent();
         }
@@ -149,9 +148,6 @@ public static class CspViolationReportEndpoint
             blockedUri?.Contains(pattern) == true ||
             sourceFile?.Contains(pattern) == true);
     }
-
-    private static bool IsClientDisconnect(Exception exception)
-        => exception is BadHttpRequestException or ConnectionResetException;
 
     private static (string IpAddress, string UserAgent) GetClientInfo(HttpContext context)
     {

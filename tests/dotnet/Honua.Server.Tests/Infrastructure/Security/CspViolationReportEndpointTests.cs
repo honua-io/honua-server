@@ -307,6 +307,14 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
     public Task CspViolationReport_WhenConnectionReset_Returns204WithoutErrorLog()
         => AssertDisconnectDoesNotLogErrorAsync(new ConnectionResetException("Connection reset by peer."));
 
+    [UnitTest]
+    public Task CspViolationReport_WhenHttp2StreamResetWithIoException_Returns204WithoutErrorLog()
+        => AssertDisconnectDoesNotLogErrorAsync(new IOException("The client reset the request stream."));
+
+    [UnitTest]
+    public Task CspViolationReport_WhenBodyReadThrowsTaskCanceledBeforeRequestAborted_Returns204WithoutErrorLog()
+        => AssertDisconnectDoesNotLogErrorAsync(new TaskCanceledException("The request was aborted."));
+
     [IntegrationTest]
     [Endpoint("POST /csp-violation-report")]
     public async Task CspViolationReport_WhenLimitExceeded_ThrottlesByClientAddress()
