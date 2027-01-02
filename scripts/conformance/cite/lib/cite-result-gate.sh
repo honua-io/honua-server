@@ -25,25 +25,11 @@ cite_check_prereqs() {
     fi
 }
 
-cite_wait_for_runner() {
-    local start_time current_time elapsed
-    start_time=$(date +%s)
-    while true; do
-        current_time=$(date +%s)
-        elapsed=$((current_time - start_time))
-        if [[ $elapsed -gt $CITE_TIMEOUT ]]; then
-            echo -e "${RED}CITE tests timed out after ${CITE_TIMEOUT} seconds${NC}"
-            CITE_RUNNER_EXIT_CODE=124
-            break
-        fi
-        if ! $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" ps cite-runner | grep -q "Up"; then
-            break
-        fi
-        if [[ $((elapsed % 30)) -eq 0 ]]; then
-            echo "CITE tests running... (${elapsed}s elapsed)"
-        fi
-        sleep 5
-    done
+cite_handle_runner_timeout() {
+    if [[ ${CITE_RUNNER_EXIT_CODE:-0} -eq 124 ]]; then
+        echo -e "${RED}CITE tests timed out after ${CITE_TIMEOUT} seconds${NC}"
+        $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" stop cite-runner >/dev/null 2>&1 || true
+    fi
 }
 
 cite_print_parsed_summary() {

@@ -106,6 +106,12 @@ internal sealed class ODataFeatureProviderResolver(
         int storageLayerId,
         CancellationToken cancellationToken)
     {
+        // The writer takes only the number, which can lead to another dataset than the layer's.
+        if (publication is not null && snapshot.ResolveIndexedStorageLayerId(publication, resource) is null)
+        {
+            return (false, "OData writes are not supported for this layer.");
+        }
+
         if (!RequiresReadRouting(snapshot, publication))
         {
             return (true, null);

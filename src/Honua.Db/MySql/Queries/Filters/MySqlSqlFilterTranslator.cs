@@ -61,7 +61,7 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
             or BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply
             or BinaryOperator.Divide or BinaryOperator.Modulo
             ? $"({left} {op} {right})"
-            : $"{left} {op} {right}";
+            : $"{WrapPredicateOperand(binary.Left, left)} {op} {WrapPredicateOperand(binary.Right, right)}";
     }
 
     protected override string TranslateUnary(UnaryExpression unary, FilterTranslationContext context)
@@ -71,8 +71,8 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
         return unary.Operator switch
         {
             UnaryOperator.Not => $"NOT ({operand})",
-            UnaryOperator.IsNull => $"{operand} IS NULL",
-            UnaryOperator.IsNotNull => $"{operand} IS NOT NULL",
+            UnaryOperator.IsNull => $"{WrapPredicateOperand(unary.Operand, operand)} IS NULL",
+            UnaryOperator.IsNotNull => $"{WrapPredicateOperand(unary.Operand, operand)} IS NOT NULL",
             UnaryOperator.Negate => $"-({operand})",
             _ => throw MySqlUnsupportedFeature.Create(
                 $"Unary operator '{unary.Operator}' is not supported by the MySQL/MariaDB provider.")

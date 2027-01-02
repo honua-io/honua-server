@@ -148,14 +148,14 @@ public sealed partial class OgcTileCacheExportService
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (requestedLayers != null && !requestedLayers.Contains(layerEntry.SourceId))
+                var layerResource = inventory.Resources.FirstOrDefault(resource =>
+                    string.Equals(resource.Id, layerEntry.SourceId, StringComparison.Ordinal));
+                if (layerResource == null)
                 {
                     continue;
                 }
 
-                var layerResource = inventory.Resources.FirstOrDefault(resource =>
-                    string.Equals(resource.Id, layerEntry.SourceId, StringComparison.Ordinal));
-                if (layerResource == null)
+                if (!MatchesIdentifierFilter(requestedLayers, layerEntry.SourceId, layerResource.Name))
                 {
                     continue;
                 }
@@ -169,7 +169,7 @@ public sealed partial class OgcTileCacheExportService
                         continue;
                     }
 
-                    if (requestedTileMatrixSets != null && !requestedTileMatrixSets.Contains(tileSetEntry.SourceId))
+                    if (!MatchesIdentifierFilter(requestedTileMatrixSets, tileSetEntry.SourceId, tileSetEntry.Name))
                     {
                         continue;
                     }
@@ -613,13 +613,12 @@ public sealed partial class OgcTileCacheExportService
     {
         if (!string.IsNullOrWhiteSpace(template))
         {
-            var resolved = template
-                .Replace("{TileMatrixSet}", tileMatrixSetIdentifier, StringComparison.Ordinal)
-                .Replace("{TileMatrix}", z.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-                .Replace("{TileCol}", x.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-                .Replace("{TileRow}", y.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-                .Replace("{Style}", styleIdentifier, StringComparison.Ordinal)
-                .Replace("{Layer}", layerIdentifier, StringComparison.Ordinal);
+            var resolved = ReplaceTemplatePlaceholder(template, "TileMatrixSet", tileMatrixSetIdentifier);
+            resolved = ReplaceTemplatePlaceholder(resolved, "TileMatrix", z.ToString(CultureInfo.InvariantCulture));
+            resolved = ReplaceTemplatePlaceholder(resolved, "TileCol", x.ToString(CultureInfo.InvariantCulture));
+            resolved = ReplaceTemplatePlaceholder(resolved, "TileRow", y.ToString(CultureInfo.InvariantCulture));
+            resolved = ReplaceTemplatePlaceholder(resolved, "Style", styleIdentifier);
+            resolved = ReplaceTemplatePlaceholder(resolved, "Layer", layerIdentifier);
             if (!MigrationSourceUrls.IsSourceRelativeHref(resolved) && Uri.TryCreate(resolved, UriKind.Absolute, out var templateUri))
             {
                 return templateUri;
@@ -630,6 +629,35 @@ public sealed partial class OgcTileCacheExportService
             $"service=WMTS&version=1.0.0&request=GetTile&layer={Uri.EscapeDataString(layerIdentifier)}&style={Uri.EscapeDataString(styleIdentifier)}&tilematrixset={Uri.EscapeDataString(tileMatrixSetIdentifier)}&tilematrix={z}&tilerow={y}&tilecol={x}&format={Uri.EscapeDataString(tileFormat)}");
         var builder = new UriBuilder(serviceUri) { Query = query };
         return builder.Uri;
+    }
+
+    private static string ReplaceTemplatePlaceholder(string template, string placeholderName, string value)
+    {
+        var escaped = Uri.EscapeDataString(value);
+        return template
+            .Replace($"{{{placeholderName}}}", escaped, StringComparison.Ordinal)
+            .Replace($"%7B{placeholderName}%7D", escaped, StringComparison.Ordinal)
+            .Replace($"%7b{placeholderName}%7d", escaped, StringComparison.Ordinal)
+            .Replace($"%7B{placeholderName}%7d", escaped, StringComparison.Ordinal)
+            .Replace($"%7b{placeholderName}%7D", escaped, StringComparison.Ordinal);
+    }
+
+    private static bool MatchesIdentifierFilter(IReadOnlySet<string>? requested, params ReadOnlySpan<string?> candidates)
+    {
+        if (requested == null)
+        {
+            return true;
+        }
+
+        foreach (var candidate in candidates)
+        {
+            if (!string.IsNullOrEmpty(candidate) && requested.Contains(candidate))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static IReadOnlySet<string>? ToOrdinalSet(string[]? values)

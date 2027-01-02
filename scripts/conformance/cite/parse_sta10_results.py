@@ -34,6 +34,8 @@ PROFILE_LEVELS = {
 PASS_STATUSES = frozenset({"PASS", "PASSED", "SUCCESS"})
 FAIL_STATUSES = frozenset({"FAIL", "FAILED", "FAILURE"})
 SKIP_STATUSES = frozenset({"SKIP", "SKIPPED", "IGNORED"})
+REQUIRED_TEST_PROFILES = frozenset({"default", "full", "level-3", "strict"})
+KNOWN_DEFECT_WAIVER_PROFILES = frozenset({"default", "full", "level-3"})
 
 
 @dataclass
@@ -222,7 +224,7 @@ def _validate_profile_disposition(baseline: dict) -> tuple[dict | None, list[str
 
 def _build_report(req: EvalRequest, acc: EvalAccumulator, errors: list[str]) -> dict:
     selected_levels = set(PROFILE_LEVELS[req.profile])
-    use_baseline = req.profile in {"default", "full", "level-3"}
+    waive_known_defects = req.profile in KNOWN_DEFECT_WAIVER_PROFILES
     test_methods = [m for m in req.parsed.methods if not m.test_id.endswith("[config]")]
     disposition, disposition_errors = _validate_profile_disposition(req.baseline)
     all_errors = list(errors) + disposition_errors
@@ -233,7 +235,7 @@ def _build_report(req: EvalRequest, acc: EvalAccumulator, errors: list[str]) -> 
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "profile": req.profile,
         "selectedLevels": sorted(selected_levels),
-        "baselineMode": use_baseline,
+        "baselineMode": waive_known_defects,
         "suite": {
             "id": req.baseline.get("suite", "ets-sta10"),
             "version": req.baseline.get("suiteVersion", "1.5"),
@@ -241,7 +243,7 @@ def _build_report(req: EvalRequest, acc: EvalAccumulator, errors: list[str]) -> 
         },
         "resultFile": str(req.parsed.result_file),
         "passed": passed,
-        "evaluated": asdict(ev),
+        "evaluated": {**asdict(ev), "knownUpstreamFailed": len(acc.matched_defects)},
         "raw": asdict(req.parsed.raw),
         "levels": _tally_by_level(test_methods),
         "knownUpstreamDefects": acc.matched_defects,
@@ -257,14 +259,13 @@ def evaluate(req: EvalRequest) -> dict:
     if req.profile not in PROFILE_LEVELS:
         raise ValueError(f"Unsupported profile '{req.profile}'. Supported: {', '.join(PROFILE_LEVELS)}")
     selected_levels = set(PROFILE_LEVELS[req.profile])
-    use_baseline = req.profile in {"default", "full", "level-3"}
     errors = list(req.parsed.accounting_errors) + _check_config_methods(req.parsed.methods, selected_levels)
     selected = [m for m in req.parsed.methods if not m.test_id.endswith("[config]") and m.level in selected_levels]
-    if use_baseline:
+    if req.profile in REQUIRED_TEST_PROFILES:
         missing = sorted(set(req.baseline.get("requiredTests", [])) - {m.test_id for m in selected})
         if missing:
             errors.append("Missing baseline required tests: " + ", ".join(missing))
-    known = {e["testId"]: e for e in req.baseline.get("knownUpstreamDefects", [])} if use_baseline else {}
+    known = {e["testId"]: e for e in req.baseline.get("knownUpstreamDefects", [])} if req.profile in KNOWN_DEFECT_WAIVER_PROFILES else {}
     acc = EvalAccumulator()
     _classify_selected(selected, known, acc)
     if acc.evaluated.total == 0:
@@ -287,6 +288,7 @@ def _render_header_and_counts(report: dict, meta: RenderMeta) -> list[str]:
         f"- **Total Tests**: {ev['total']}",
         f"- **Passed**: {ev['passed']}",
         f"- **Failed**: {ev['failed']}",
+        f"- **Known Upstream Failures**: {ev['knownUpstreamFailed']}",
         f"- **Skipped**: {ev['skipped']}",
         f"- **CantTell**: {ev['canttell']}",
         f"- **Success Rate**: {rate}%",
@@ -303,9 +305,11 @@ def _render_header_and_counts(report: dict, meta: RenderMeta) -> list[str]:
 
 
 def _render_levels_and_env(report: dict, meta: RenderMeta) -> list[str]:
-    lvls = report["levels"]
+    lvls, known_failed = report["levels"], report["evaluated"]["knownUpstreamFailed"]
     verdict = (
-        "**PASSED**: All evaluated conformance tests passed successfully."
+        f"**PASSED**: All evaluated conformance tests passed ({known_failed} documented upstream ETS failure(s) waived by exact signature)."
+        if report["passed"] and known_failed > 0
+        else "**PASSED**: All evaluated conformance tests passed successfully."
         if report["passed"]
         else "**FAILED**: One or more conformance assertions or accounting checks failed."
     )

@@ -174,6 +174,7 @@ internal sealed partial class StreamingFileImportService
                     CsvDiagnostics = csvGeometryDiagnostics,
                     WktDiagnostics = wktGeometryDiagnostics,
                     Shapefile = shapefileScratch,
+                    SourceSrid = sourceSrid,
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
                 var readable = columnNames.Publish(unreadableFeatures.Readable(featureStream, cancellationToken), cancellationToken);
@@ -331,7 +332,7 @@ internal sealed partial class StreamingFileImportService
                 var stagesIntoSibling = loadMode.SwapsInWholeTable() || appendUsesStaging;
                 IReadOnlyList<ImportTypedColumn> typedColumns = [];
                 IReadOnlyList<string> appendFitWarnings = [];
-                ImportAddedColumns.AppendedTable? appendedTable = null;
+                ImportAddedColumns.TableBeforeImport? appendedTable = null;
                 if (stagesIntoSibling)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -564,7 +565,7 @@ internal sealed partial class StreamingFileImportService
                 var targetChange = dataCommitted ? await TargetAfterLoadAsync(connection, target.Change, (targetSchema, allowedTableName)) : target.Change;
                 return (totalImported, totalFailed, repairTally.Repaired, completionWarnings, rowIssues, allowedTableName, replacementBlocked, typedColumns, request.TargetSrid!.Value, targetChange, keyScreen?.Key.Name);
             }
-            catch when (createdTarget is not null && !appendUsesStaging && (directBatchAttempted || !dataCommitted))
+            catch when (createdTarget is not null && (directBatchAttempted || !dataCommitted))
             {
                 // A direct load into a table this import created; the failed import removes the table.
                 await DiscardIfCreatedAsync(connection, createdTarget, request.RowRecorder);
@@ -587,7 +588,6 @@ internal sealed partial class StreamingFileImportService
                     ImportLog.StagingTableCleanupFailed(_logger, cleanupEx, targetSchema, allowedTableName);
                 }
 
-                await DiscardIfCreatedAsync(connection, createdTarget, request.RowRecorder);
                 throw;
             }
         }
@@ -706,11 +706,11 @@ internal sealed partial class StreamingFileImportService
             : throw new ImportSridValidationException(SourceSridRequiredIssues(decision.RefusalMessage!));
     }
 
-    // An append or upsert that found no table creates the live table itself; replace and create modes swap theirs in.
+    // An upsert that found no table creates the live table itself; replace, create, and staged append swap theirs in.
     private static CreatedTarget? CreatedTargetOf(
         ImportTargetPreparation target, ImportLoadMode loadMode, (string Schema, string Table) name)
-        => !target.HadExistingTarget && !loadMode.SwapsInWholeTable()
-            ? new CreatedTarget(name.Schema, name.Table, target.LiveIdentity!.Value)
+        => !target.HadExistingTarget && !loadMode.SwapsInWholeTable() && target.LiveIdentity is { } identity
+            ? new CreatedTarget(name.Schema, name.Table, identity)
             : null;
 
     // Cleanup must not mask the import's own outcome: its error, or its no-rows result.
