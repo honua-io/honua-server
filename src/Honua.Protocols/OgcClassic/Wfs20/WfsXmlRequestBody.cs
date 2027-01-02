@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Configuration;
@@ -28,44 +27,67 @@ internal static class WfsXmlRequestBody
         var maxQueryBytes = Math.Min(
             Wfs20DispatcherEndpoint.MaxXmlRequestBodyBytes, RequestBodySizeGuard.ResolveMaxBodyBytes(context));
 
-        var body = await ReadTextAsync(
+        var payload = await ReadBytesAsync(
             context,
             acceptsEditSizedTransaction ? Math.Max(maxQueryBytes, edits.MaxPayloadSize) : maxQueryBytes,
             cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(body))
+        if (payload.Length == 0 || IsAsciiWhitespaceOnly(payload))
         {
             return null;
         }
 
+        var input = new XmlPayloadInput(payload, context.Request.ContentType);
         var isTransaction = string.Equals(
-            RemoteXmlDocumentParser.TryReadRootElementName(body),
+            RemoteXmlDocumentParser.TryReadRootElementName(input),
             Wfs20Utilities.Operations.Transaction,
             StringComparison.OrdinalIgnoreCase);
         var limits = isTransaction && acceptsEditSizedTransaction
             ? ResolveTransactionLimits(edits)
             : new XmlDocumentLimits(maxQueryBytes, XmlReaderLimits.Default);
-        EnsureWithinDocumentLimit(body, limits);
+        if (payload.Length > limits.MaxCharactersInDocument)
+        {
+            throw BodyTooLarge(limits.MaxCharactersInDocument);
+        }
 
+        return isTransaction ? ParseTransaction(input, limits) : ParseDocument(input, limits);
+    }
+
+    private static XDocument ParseTransaction(XmlPayloadInput input, XmlDocumentLimits limits)
+    {
         try
         {
-            return SecureXmlDocumentParser.Parse(body, LoadOptions.PreserveWhitespace, limits);
+            return ParseDocument(input, limits);
         }
-        catch (XmlContentLimitException ex) when (isTransaction)
+        catch (InvalidDataException ex) when (ex.InnerException is XmlContentLimitException limitExceeded)
         {
-            throw new RequestBodyTooLargeException(ex.Message, ex);
+            throw new RequestBodyTooLargeException(limitExceeded.Message, limitExceeded);
         }
-        catch (XmlException ex)
+    }
+
+    private static XDocument ParseDocument(XmlPayloadInput input, XmlDocumentLimits limits)
+    {
+        try
+        {
+            return RemoteXmlDocumentParser.ParseProhibitingDtd(
+                input, LoadOptions.PreserveWhitespace, limits);
+        }
+        catch (Exception ex) when (ex is XmlException or ArgumentException or NotSupportedException)
         {
             throw new InvalidDataException("Invalid WFS XML request body.", ex);
         }
     }
 
-    private static void EnsureWithinDocumentLimit(string body, XmlDocumentLimits limits)
+    private static bool IsAsciiWhitespaceOnly(byte[] payload)
     {
-        if (Encoding.UTF8.GetByteCount(body) > limits.MaxCharactersInDocument)
+        foreach (var value in payload)
         {
-            throw BodyTooLarge(limits.MaxCharactersInDocument);
+            if (value is not (byte)' ' and not (byte)'\t' and not (byte)'\r' and not (byte)'\n')
+            {
+                return false;
+            }
         }
+
+        return true;
     }
 
     private static XmlDocumentLimits ResolveTransactionLimits(EditLimits edits)
@@ -80,14 +102,14 @@ internal static class WfsXmlRequestBody
                     edits.MaxEditsPerTransaction * MaxNamespaceDeclarationsPerEdit),
             });
 
-    private static async Task<string?> ReadTextAsync(
+    private static async Task<byte[]> ReadBytesAsync(
         HttpContext context, long maxBytes, CancellationToken cancellationToken)
     {
         context.Request.EnableBuffering();
         context.Request.Body.Position = 0;
-        var read = await RequestBodySizeGuard.ReadUtf8TextAsync(context, maxBytes, cancellationToken).ConfigureAwait(false);
+        var read = await RequestBodySizeGuard.ReadBytesAsync(context, maxBytes, cancellationToken).ConfigureAwait(false);
         context.Request.Body.Position = 0;
-        return read.TooLarge ? throw BodyTooLarge(maxBytes) : read.Body;
+        return read.TooLarge ? throw BodyTooLarge(maxBytes) : read.Body ?? [];
     }
 
     private static RequestBodyTooLargeException BodyTooLarge(long maxBytes)

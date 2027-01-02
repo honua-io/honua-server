@@ -78,4 +78,27 @@ public sealed class DatabricksH3QueryBuilderTests
             new FeatureQuery(),
             new H3AggregationQuery { Resolution = 5 }));
     }
+
+    [Theory]
+    [InlineData(StatisticType.Stddev)]
+    [InlineData(StatisticType.Var)]
+    public void BuildH3Aggregation_KRingStddevOrVar_ThrowsNotSupported(StatisticType statisticType)
+    {
+        var h3Query = new H3AggregationQuery
+        {
+            Resolution = 6,
+            KRingDistance = 1,
+            OutStatistics = ImmutableArray.Create(new StatisticDefinition
+            {
+                StatisticType = statisticType,
+                OnStatisticField = "area",
+                OutStatisticFieldName = "area_stat",
+            }),
+        };
+
+        Assert.Throws<NotSupportedException>(() => DatabricksFeatureQueryBuilder.BuildH3Aggregation(
+            BuildMapping(),
+            new FeatureQuery(),
+            h3Query));
+    }
 }

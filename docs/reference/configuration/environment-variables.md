@@ -393,7 +393,7 @@ Request-rate limiting belongs at your edge proxy, load balancer, or WAF. The ser
 | `RateLimiting__Throttles__BearerIssuancePerMinute` | `60` | Console operator bearer issuance, per signed-in user. |
 | `RateLimiting__Throttles__InvalidCredentialPerMinute` | `1000` | Requests carrying an invalid MCP bearer, portal token or job capability, per source address. |
 | `RateLimiting__Throttles__PortalTokenPerMinute` | `300` | GSR portal `generateToken`, per source address. |
-| `RateLimiting__Throttles__AiChatPerMinute` | `30` | Studio AI chat, per user. |
+| `RateLimiting__Throttles__AiChatPerMinute` | `30` | Retired Studio AI chat throttle (accepted by configuration binding, currently applied by no endpoint). |
 
 Why the general defaults are this high: a desktop GIS paging through a layer asks for one page after another as fast as the server answers, and a web map with ten layers sends a query or tile request per layer on every pan and zoom. Several people behind one office address share an anonymous budget. Limits sized for an API (around 100 queries a minute) refuse that traffic; the defaults above leave room for it while still bounding a single runaway client.
 
@@ -479,7 +479,7 @@ Database connection pool and query admission:
 | `Limits__Connections__MinConnectionPoolSize` | `20` | Npgsql pool minimum. |
 | `Deployment__MaxTasks` | unset | Most server tasks that run at once against one database (the autoscaling maximum). With a value above 1, or `Deployment__Mode=MultiNode` and no count, each pool is sized from the database limit and admin changes to settings held in one task's memory are refused. |
 | `Database__InstanceClass` | unset | Database instance class, for example `db.t4g.small`. Pool sizing reads the database's connection limit from it. |
-| `Database__MaxConnections` | unset | The database's `max_connections`. Wins over `Database__InstanceClass`. Automatic sizing reserves one listener per task within an 80% budget, then sizes two pools per task; it refuses a budget too small for one connection per pool. |
+| `Database__MaxConnections` | unset | The database's `max_connections`. Wins over `Database__InstanceClass`. Automatic sizing reserves capacity for up to `2 × Deployment__MaxTasks` during rolling deployments (one listener and two pools per task within an 80% budget); it refuses a budget too small for one connection per pool. |
 | `Limits__Connections__ConnectionIdleLifetimeSeconds` | `600` | Idle connection lifetime. |
 | `Limits__Connections__CredentialUnwrapReuseSeconds` | `5` | Seconds a source-bound read may reuse the pool of a just-unwrapped stored credential without calling the key service (0 to 60). `0` unwraps for every read. See [PostGIS](data-sources/postgis.md). |
 | `Limits__Connections__CommandTimeoutSeconds` | `30` | Database command timeout. |

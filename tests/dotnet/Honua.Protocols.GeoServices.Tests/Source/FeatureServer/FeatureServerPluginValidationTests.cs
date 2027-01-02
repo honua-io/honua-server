@@ -10,6 +10,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Plugins;
 using Honua.Plugins.Abstractions;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -34,6 +35,7 @@ public sealed class FeatureServerPluginValidationTests : IAsyncLifetime
     private const string TestServiceId = "test";
     private const int TestLayerId = 0;
     private const string RejectedName = "REJECT";
+    private const string RejectedDeleteName = "REJECT_DELETE";
     private ServiceProvider? _pluginServices;
 
     public async Task InitializeAsync()
@@ -146,6 +148,71 @@ public sealed class FeatureServerPluginValidationTests : IAsyncLifetime
         after.Should().Be(before, "rollback must not persist the otherwise-valid feature");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_WithUseGlobalIds_PluginRejectionsReturnSlotGlobalIds()
+    {
+        ConfigureGlobalIdField("GlobalID");
+        const string rejectedAddGuid = "11111111-1111-1111-1111-111111111111";
+        const string updateTargetGuid = "22222222-2222-2222-2222-222222222222";
+        const string deleteTargetGuid = "33333333-3333-3333-3333-333333333333";
+
+        var seedResponse = await PostApplyEditsAsync(new ApplyEditsRequest
+        {
+            UseGlobalIds = true,
+            Adds =
+            [
+                PointWithGlobalId("Update Target", updateTargetGuid),
+                PointWithGlobalId(RejectedDeleteName, deleteTargetGuid),
+            ],
+        });
+        seedResponse.Be200Ok();
+        (await ReadApplyEditsAsync(seedResponse)).Success.Should().BeTrue();
+
+        var response = await PostApplyEditsAsync(new ApplyEditsRequest
+        {
+            UseGlobalIds = true,
+            RollbackOnFailure = false,
+            Adds = [PointWithGlobalId(RejectedName, rejectedAddGuid)],
+            Updates = [PointWithGlobalId(RejectedName, updateTargetGuid)],
+            Deletes = [deleteTargetGuid],
+        });
+
+        response.Be200Ok();
+        var result = await ReadApplyEditsAsync(response);
+
+        result.Success.Should().BeFalse();
+        result.AddResults.Should().ContainSingle().Which.Should().Match<EditResult>(
+            entry => !entry.Success && entry.GlobalId == rejectedAddGuid);
+        result.UpdateResults.Should().ContainSingle().Which.Should().Match<EditResult>(
+            entry => !entry.Success && entry.GlobalId == updateTargetGuid);
+        result.DeleteResults.Should().ContainSingle().Which.Should().Match<EditResult>(
+            entry => !entry.Success && entry.GlobalId == deleteTargetGuid);
+    }
+
+    private void ConfigureGlobalIdField(string fieldName)
+    {
+        _fixture.UpdateV2ResourceSchemaField(TestLayerId, new MetadataV2Field
+        {
+            Name = fieldName,
+            Type = MetadataV2FieldType.Uuid,
+            Nullable = true,
+            Description = "Global ID",
+        });
+        _fixture.UpdateV2ResourceEditing(TestLayerId, new MetadataV2ObjectEditing
+        {
+            GlobalIdField = fieldName,
+        });
+    }
+
+    private static GeoServicesFeature PointWithGlobalId(string name, string globalId)
+        => new()
+        {
+            Attributes = new Dictionary<string, object?> { ["name"] = name, ["GlobalID"] = globalId },
+            Geometry = new GeoServicesGeometry { X = -122.4194, Y = 37.7749 },
+        };
+
     private static GeoServicesFeature Point(string name)
         => new()
         {
@@ -188,15 +255,19 @@ public sealed class FeatureServerPluginValidationTests : IAsyncLifetime
         {
             foreach (var (key, value) in feature.Attributes)
             {
-                if (string.Equals(key, "name", StringComparison.OrdinalIgnoreCase)
-                    && value is string text
-                    && string.Equals(text, RejectedName, StringComparison.Ordinal))
+                if (IsRejectedAttribute(key, value, context.EditKind))
                 {
-                    return ValueTask.FromResult(PluginValidationResult.Error("name 'REJECT' is not permitted"));
+                    return ValueTask.FromResult(PluginValidationResult.Error($"name '{value}' is not permitted"));
                 }
             }
 
             return ValueTask.FromResult(PluginValidationResult.Success());
         }
+
+        private static bool IsRejectedAttribute(string key, object? value, EditKind editKind)
+            => string.Equals(key, "name", StringComparison.OrdinalIgnoreCase)
+                && value is string text
+                && (string.Equals(text, RejectedName, StringComparison.Ordinal)
+                    || (editKind == EditKind.Delete && string.Equals(text, RejectedDeleteName, StringComparison.Ordinal)));
     }
 }
