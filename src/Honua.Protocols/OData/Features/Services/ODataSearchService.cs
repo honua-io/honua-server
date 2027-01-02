@@ -63,7 +63,6 @@ internal sealed partial class ODataSearchService
 {
     private const int MaxSearchTerms = 8;
     private const int MaxSearchTermLength = 128;
-    private const int MaxSearchableStringFields = 16;
 
     private readonly IFeatureReader _featureReader;
     private readonly IRelationshipStore _relationshipStore;
@@ -157,7 +156,7 @@ internal sealed partial class ODataSearchService
             {
                 TextSearch = new FeatureTextSearch(
                     resource.VisibleSchemaFields().Where(field => field.Type == MetadataV2FieldType.String)
-                        .Select(field => field.Name).Take(MaxSearchableStringFields).ToArray(),
+                        .Select(field => field.Name).ToArray(),
                     searchTerms.Select(group => (IReadOnlyList<FeatureSearchTerm>)group
                         .Select(term => new FeatureSearchTerm(term.term, term.isNegated)).ToArray()).ToArray())
             };
@@ -364,7 +363,6 @@ internal sealed partial class ODataSearchService
         var textFields = resource.VisibleSchemaFields()
             .Where(f => f.Type == MetadataV2FieldType.String)
             .Select(f => f.Name)
-            .Take(MaxSearchableStringFields)
             .ToList();
 
         if (textFields.Count == 0)
