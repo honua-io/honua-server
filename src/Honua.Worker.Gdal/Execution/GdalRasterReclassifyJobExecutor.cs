@@ -319,10 +319,9 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
             request.Args[1] = GdalNoData.WrapSourceNoDataMask(request.Args[1], new('A', srcNd, literal), request.DataType);
         }
 
-        if (literal is not null)
-        {
-            request.Args.Add($"--NoDataValue={literal}");
-        }
+        request.Args.Add(literal is not null
+            ? $"--NoDataValue={literal}"
+            : "--NoDataValue=none");
 
         return null;
     }
