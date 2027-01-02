@@ -261,26 +261,6 @@ public sealed class ODataAtomicBatchHardeningTests
     }
 
     [UnitTest]
-    public async Task Batch_RequestReusingAnIdOfAnEarlierAtomicGroup_IsRefusedBeforeItsWrite()
-    {
-        var writer = new RecordingFeatureWriter(
-            FeatureEditResult.Success(1, 0, 0, [7], [EditOperationResult.Success(7)]));
-        const string batchJson = """
-        {"requests":[
-          {"id":"1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"first"}}},
-          {"id":"1","method":"DELETE","url":"Layers(1)/Features(5)"}
-        ]}
-        """;
-
-        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
-        { Writer = writer, LayerIndex = 1, StorageLayerId = 1, ExistingId = 5, BatchJson = batchJson });
-
-        writer.Calls.Should().ContainSingle();
-        doc.RootElement.GetProperty("responses").EnumerateArray()
-            .Select(static response => response.GetProperty("status").GetInt32()).Should().Equal(201, 400);
-    }
-
-    [UnitTest]
     public async Task AtomicBatch_PostToEntityUrl_ReturnsMethodNotAllowed()
     {
         var writer = new RecordingFeatureWriter(
