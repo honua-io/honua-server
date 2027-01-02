@@ -175,6 +175,7 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
 
         var thrown = await act.Should().ThrowAsync<InvalidOperationException>();
         thrown.Which.Should().NotBeOfType<FeatureStreamUnavailableException>();
+        thrown.Which.Should().NotBeOfType<FeatureStreamAuthorizationException>();
         thrown.Which.Message.Should().Contain("size");
     }
 
@@ -189,7 +190,7 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         Audit = new OperationAuditInfo
         {
             RequestedBy = "actor-1",
-            SubmitterSecurityContext = new JobSecurityContext("actor-1", "tenant-1", []),
+            SubmitterSecurityContext = new JobSecurityContext("actor-1", "tenant-1", []) { OwnerActorId = "actor-1" },
         },
         Spec = new ExecutionJobSpec
         {
