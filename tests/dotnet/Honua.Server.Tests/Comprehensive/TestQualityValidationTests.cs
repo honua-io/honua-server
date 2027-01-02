@@ -63,34 +63,27 @@ public class TestQualityValidationTests : IAsyncLifetime
 
         var criticalEndpoints = new[]
         {
-            // Health endpoints
             "/healthz/live",
             "/healthz/ready",
             "/healthz/metrics",
             "/metrics",
-
-            // FeatureServer endpoints
             "/rest/services/test/FeatureServer",
             "/rest/services/test/FeatureServer/0",
             "/rest/services/test/FeatureServer/0/query",
-
-            // OGC API endpoints
             "/ogc/features",
             "/ogc/features/conformance",
             "/ogc/features/collections",
             "/ogc/features/collections/0/items",
-
-            // Admin endpoints (if enabled)
-            // "/admin/health",
         };
 
         foreach (var endpoint in criticalEndpoints)
         {
-            var response = await client.GetAsync(endpoint);
-
-            // All endpoints should respond (not return 404)
-            response.StatusCode.Should().NotBe(HttpStatusCode.NotFound,
-                $"Endpoint {endpoint} should be implemented");
+            using var response = await client.GetAsync(endpoint);
+            response.StatusCode.Should().Be(HttpStatusCode.OK,
+                $"Endpoint {endpoint} should succeed");
+            var content = await response.Content.ReadAsStringAsync();
+            GeoServicesErrorEnvelope.IsPresent(content).Should().BeFalse(
+                $"Endpoint {endpoint} should not report an error inside HTTP 200: {content}");
 
             _output.WriteLine($"✓ Endpoint {endpoint}: {response.StatusCode}");
         }
@@ -104,41 +97,48 @@ public class TestQualityValidationTests : IAsyncLifetime
     {
         using var client = _fixture.CreateClient(_schema);
 
-        // Fuzz CQL2 filter expressions
         var cqlFuzzResult = await FuzzTestScenarios.FuzzCql2FilterExpressions(
-            client, "/rest/services/test/FeatureServer/0/query", iterations: 50);
-
+            client, "/rest/services/test/FeatureServer/0/query", new FuzzQueryOptions("where", 50));
         cqlFuzzResult.SuccessRate.Should().BeGreaterThan(0.8,
             "System should handle at least 80% of malformed CQL2 inputs gracefully");
-
+        AssertNoUnknownParameterRejections(
+            cqlFuzzResult,
+            "fuzz payloads must reach the where clause parser rather than failing parameter allow-list validation");
         _output.WriteLine($"CQL2 Fuzzing: {cqlFuzzResult.SuccessRate:P1} success rate");
 
-        // Fuzz URL parameters
-        var parameterNames = new[] { "where", "geometry", "geometryType", "spatialRel", "f", "limit", "bbox" };
+        var parameterNames = new[] { "where", "geometry", "geometryType", "spatialRel", "f", "resultRecordCount", "resultOffset" };
         var urlFuzzResult = await FuzzTestScenarios.FuzzUrlParameters(
             client, "/rest/services/test/FeatureServer/0/query", parameterNames, iterations: 50);
-
         urlFuzzResult.SuccessRate.Should().BeGreaterThan(0.7,
             "System should handle malformed URL parameters gracefully");
-
+        AssertNoUnknownParameterRejections(
+            urlFuzzResult,
+            "URL fuzzing must use parameters accepted by the FeatureServer query allow-list");
         _output.WriteLine($"URL Parameter Fuzzing: {urlFuzzResult.SuccessRate:P1} success rate");
 
-        // Critical failures should be minimal
-        var criticalAttempts = cqlFuzzResult.CriticalFailures.Concat(urlFuzzResult.CriticalFailures).ToArray();
-        if (criticalAttempts.Length > 0)
+        AssertNoCriticalFuzzFailures(cqlFuzzResult, urlFuzzResult);
+    }
+
+    private static void AssertNoUnknownParameterRejections(FuzzTestResult result, string because)
+    {
+        result.Attempts.Should().NotContain(
+            a => a.ResponseContent.Contains("Unknown query parameter", StringComparison.OrdinalIgnoreCase),
+            because);
+    }
+
+    private void AssertNoCriticalFuzzFailures(params FuzzTestResult[] results)
+    {
+        var criticalAttempts = results.SelectMany(r => r.CriticalFailures).ToArray();
+        foreach (var failure in criticalAttempts)
         {
-            foreach (var failure in criticalAttempts)
+            _output.WriteLine($"Critical failure: {failure.Input} -> {(int?)failure.StatusCode} {failure.StatusCode}");
+            if (!string.IsNullOrWhiteSpace(failure.ResponseContent))
             {
-                _output.WriteLine($"Critical failure: {failure.Input} -> {(int?)failure.StatusCode} {failure.StatusCode}");
-                if (!string.IsNullOrWhiteSpace(failure.ResponseContent))
-                {
-                    _output.WriteLine($"Response: {failure.ResponseContent}");
-                }
+                _output.WriteLine($"Response: {failure.ResponseContent}");
             }
         }
 
-        var criticalFailures = criticalAttempts.Length;
-        criticalFailures.Should().Be(0, "No critical failures (500 errors) should occur during fuzzing");
+        criticalAttempts.Should().BeEmpty("No critical failures (500 errors) should occur during fuzzing");
     }
 
     [IntegrationTest]
@@ -217,11 +217,14 @@ public class TestQualityValidationTests : IAsyncLifetime
     {
         using var client = _fixture.CreateClient(_schema);
 
-        // SQL injection tests
         var sqlInjectionResult = await SecurityTestScenarios.TestCql2SqlInjection(
-            client, "/rest/services/test/FeatureServer/0/query");
+            client, "/rest/services/test/FeatureServer/0/query", "where");
 
         sqlInjectionResult.AllSafe.Should().BeTrue("All SQL injection attempts should be blocked");
+        sqlInjectionResult.AllRejectedAsBadRequest.Should().BeTrue("each payload must be refused as invalid input");
+        sqlInjectionResult.Attempts.Should().NotContain(
+            a => a.ResponseContent.Contains("Unknown query parameter", StringComparison.OrdinalIgnoreCase),
+            "SQL injection payloads must target the allowed where parameter");
         _output.WriteLine($"SQL Injection Safety: {sqlInjectionResult.SafetyScore:P1}");
 
         // XSS tests
@@ -334,7 +337,7 @@ public class TestQualityValidationTests : IAsyncLifetime
         foreach (var (endpoint, threshold, description) in performanceTargets)
         {
             var benchmark = await PerformanceAssertions.BenchmarkAsync(
-                () => client.GetAsync(endpoint), iterations: 5, description);
+                () => client.GetAsync(endpoint), iterations: 20, description);
 
             benchmark.ShouldMeetCriteria(threshold, threshold * 1.5, minSuccessRate: 1.0);
 
