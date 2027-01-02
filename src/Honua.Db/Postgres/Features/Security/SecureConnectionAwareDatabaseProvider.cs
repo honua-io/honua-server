@@ -273,7 +273,9 @@ internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseCon
             var source = _dataSourceCache.Acquire(_namedConnectionToUse!, connectionString);
             acquisition = source;
             connection = await source.DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+#pragma warning disable CA2000 // Ownership moves into the returned probe lease, which disposes the connection and its pool pin.
             var lease = new SemaphoreReleasingConnection(connection, static () => { }, acquisition);
+#pragma warning restore CA2000
             acquisition = null;
             return new DirectHealthProbeLease(lease, () => ResiliencePolicies.ResetConnectionCircuitBreaker(source.DataSource));
         }
