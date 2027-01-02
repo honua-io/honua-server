@@ -300,6 +300,9 @@ def _run_steps(
     except EntrypointError as exc:
         log.warn(f"entrypoint load failed: {exc}")
         return EXIT_HARNESS_ERROR
+    except SystemExit as exc:
+        log.warn(f"entrypoint setup called sys.exit({exc.code}).")
+        return EXIT_HARNESS_ERROR
 
     try:
         result = func(context)
