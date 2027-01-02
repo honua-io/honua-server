@@ -66,7 +66,7 @@ public sealed partial class ODataSearchServiceSqlTests
             .Add("name", "child-1");
         var service = CreateExpandService(parent, child, Feature.Create(81, null, attributes));
 
-        var expanded = await service.ProcessExpandAsync(new ODataExpandRequest("*", parent, 13, [901]));
+        var expanded = await service.ProcessExpandAsync(new ODataExpandRequest("*", parent, [901]) { SourceStorageLayerId = 13 });
 
         expanded.Should().ContainKey(901);
         expanded[901].Should().ContainKey("Children");

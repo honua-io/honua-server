@@ -107,7 +107,7 @@ public sealed class ODataSourcePublicationTenantTests
                 [Feature.Create(11, null, new Dictionary<string, object?> { ["join_id"] = 101L, ["secret"] = "private" }.ToImmutableDictionary())]));
         var (search, _) = CreateSearch(provider, relationships, Substitute.For<IStreamingFeatureStore>());
 
-        var result = await search.ProcessExpandAsync(new ODataExpandRequest("Children", parent, 1, [101]) { Context = Context(services) });
+        var result = await search.ProcessExpandAsync(new ODataExpandRequest("Children", parent, [101]) { SourceStorageLayerId = 1, Context = Context(services) });
 
         if (allowed)
         {

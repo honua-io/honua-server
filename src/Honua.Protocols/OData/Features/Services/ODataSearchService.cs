@@ -42,9 +42,9 @@ internal sealed record ODataSearchRequest(
 internal sealed record ODataExpandRequest(
     string Expand,
     MetadataV2Object Resource,
-    int SourceStorageLayerId,
     long[] ObjectIds)
 {
+    public required int SourceStorageLayerId { get; init; }
     public string? Format { get; init; }
     public HttpContext? Context { get; init; }
 }
@@ -220,8 +220,9 @@ internal sealed partial class ODataSearchService
         {
             var objectIds = result.Items.Select(feature => feature.Id).ToArray();
             var expanded = await ProcessExpandAsync(
-                new ODataExpandRequest(expand, resource, resolvedLayer.StorageLayerId, objectIds)
+                new ODataExpandRequest(expand, resource, objectIds)
                 {
+                    SourceStorageLayerId = resolvedLayer.StorageLayerId,
                     Format = request.Format,
                     Context = context
                 },
@@ -640,7 +641,7 @@ internal sealed partial class ODataSearchService
         ODataExpandRequest request,
         CancellationToken cancellationToken = default)
     {
-        var (expand, resource, sourceStorageLayerId, objectIds) = request;
+        var (expand, resource, objectIds) = request;
         var context = request.Context;
         var visibleResource = context is not null
             ? await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false)
@@ -712,7 +713,7 @@ internal sealed partial class ODataSearchService
                 RelatedPublication = related.Publication
             };
             var relatedResult = await _relationshipStore.QueryRelatedAsync(
-                sourceStorageLayerId,
+                request.SourceStorageLayerId,
                 relatedQuery,
                 cancellationToken);
 

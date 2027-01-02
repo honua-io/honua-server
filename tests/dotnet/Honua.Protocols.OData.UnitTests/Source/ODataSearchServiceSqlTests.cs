@@ -58,7 +58,7 @@ public sealed partial class ODataSearchServiceSqlTests
             Substitute.For<IGeometryService>(), Substitute.For<ICrsRegistry>(), graph, null!,
             Options.Create(new ODataOptions())), null!);
 
-        var result = await service.ProcessExpandAsync(new ODataExpandRequest("Children", parent, 13, [901, 902, 903]));
+        var result = await service.ProcessExpandAsync(new ODataExpandRequest("Children", parent, [901, 902, 903]) { SourceStorageLayerId = 13 });
 
         result.Keys.Should().BeEquivalentTo(new long[] { 901, 902, 903 });
         var payload = result[901]["Children"].Should().ContainSingle().Subject.Should().BeOfType<Dictionary<string, object?>>().Subject;
@@ -92,12 +92,12 @@ public sealed partial class ODataSearchServiceSqlTests
         }.ToImmutableDictionary();
         var service = CreateExpandService(parent, child, Feature.Create(81, null, attributes));
 
-        var expanded = await service.ProcessExpandAsync(new ODataExpandRequest("Children", parent, 13, [901]));
+        var expanded = await service.ProcessExpandAsync(new ODataExpandRequest("Children", parent, [901]) { SourceStorageLayerId = 13 });
         var payload = expanded[901]["Children"].Should().ContainSingle().Subject.Should().BeOfType<Dictionary<string, object?>>().Subject;
         payload.Should().ContainKey("name");
         payload.Should().NotContainKey("secret_note");
 
-        var selectHidden = () => service.ProcessExpandAsync(new ODataExpandRequest("Children($select=secret_note)", parent, 13, [901]));
+        var selectHidden = () => service.ProcessExpandAsync(new ODataExpandRequest("Children($select=secret_note)", parent, [901]) { SourceStorageLayerId = 13 });
         await selectHidden.Should().ThrowAsync<ArgumentException>();
     }
 
@@ -146,7 +146,7 @@ public sealed partial class ODataSearchServiceSqlTests
             Substitute.For<IGeometryService>(), Substitute.For<ICrsRegistry>(), Substitute.For<IMetadataV2GraphProvider>(), null!,
             Options.Create(new ODataOptions())), null!);
 
-        var act = () => service.ProcessExpandAsync(new ODataExpandRequest(expand, parent, 13, []));
+        var act = () => service.ProcessExpandAsync(new ODataExpandRequest(expand, parent, []) { SourceStorageLayerId = 13 });
 
         (await act.Should().ThrowAsync<ArgumentException>()).Which.Message.Should().Contain(message);
     }
@@ -166,7 +166,7 @@ public sealed partial class ODataSearchServiceSqlTests
             Substitute.For<IGeometryService>(), Substitute.For<ICrsRegistry>(), Substitute.For<IMetadataV2GraphProvider>(), null!,
             Options.Create(new ODataOptions())), null!);
 
-        var result = await service.ProcessExpandAsync(new ODataExpandRequest(expand, parent, 13, []));
+        var result = await service.ProcessExpandAsync(new ODataExpandRequest(expand, parent, []) { SourceStorageLayerId = 13 });
 
         result.Should().BeEmpty();
     }
