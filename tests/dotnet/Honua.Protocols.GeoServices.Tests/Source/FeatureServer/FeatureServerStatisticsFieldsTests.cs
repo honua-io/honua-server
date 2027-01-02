@@ -665,7 +665,7 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
               (0, NULL, '{"name":"statistics-casing-a1","category":"alpha","population":10}'),
               (0, NULL, '{"name":"statistics-casing-a2","category":"alpha","population":25}'),
               (0, NULL, '{"name":"statistics-casing-b1","category":"beta","population":40}'),
-              (0, NULL, '{"name":"statistics-casing-c1","category":"gamma","population":5}');
+              (0, NULL, '{"name":"statistics-casing-c1","category":"gamma","population":5}'),
               (99, NULL, '{"name":"statistics-num-group-10","population":10}'),
               (99, NULL, '{"name":"statistics-num-group-2","population":2}'),
               (99, NULL, '{"name":"statistics-num-group-9","population":9}');
