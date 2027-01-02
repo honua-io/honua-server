@@ -15,6 +15,9 @@ internal sealed record ClientCertificateTrustProfile
 
     public bool Enabled { get; init; } = true;
 
+    // Set on a profile that was lost with its revocations and created again from configuration, until it is saved as enabled.
+    public bool AwaitsConfirmation { get; init; }
+
     public IReadOnlyList<string> AcceptedIssuerThumbprints { get; init; } = [];
 
     public IReadOnlyList<string> AcceptedIssuerSubjects { get; init; } = [];

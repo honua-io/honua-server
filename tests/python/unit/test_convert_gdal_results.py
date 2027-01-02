@@ -119,7 +119,7 @@ def test_wcs_failure_overrides_passing_sibling_in_envelope(tmp_path, monkeypatch
 
     collector = EvidenceCollector()
     collector.record("test_wcs_reads_seeded_pixels", "wcs", "read", "pass")
-    collector.record("test_wcs_subset_and_bilinear_interpolation_geotiff", "wcs", "read", "fail")
+    collector.record("test_wcs_subset_and_scalesize_geotiff", "wcs", "read", "fail")
     report = tmp_path / "report.json"
     collector.write_report(report)
     output = tmp_path / "envelopes"

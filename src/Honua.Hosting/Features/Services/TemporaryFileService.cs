@@ -53,9 +53,7 @@ public sealed class TemporaryFileOptions
 {
     public const string SectionName = "TemporaryFiles";
 
-    // Safe Path.Combine: both segments are compile-time/runtime-fixed (Path.GetTempPath()
-    // and a literal), never user input, so the second segment can never be rooted.
-    public string StorageDirectory { get; set; } = Path.Join(Path.GetTempPath(), "honua-temp");
+    public string StorageDirectory { get; set; } = PrivateTempFile.UserDirectoryPath("honua-temp");
 
     public TimeSpan DefaultExpiration { get; set; } = TimeSpan.FromHours(1);
 

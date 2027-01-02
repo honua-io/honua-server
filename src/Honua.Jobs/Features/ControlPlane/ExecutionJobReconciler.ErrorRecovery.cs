@@ -22,7 +22,7 @@ internal sealed partial class ExecutionJobReconciler
         var failedAt = DateTimeOffset.UtcNow;
         var providerStopped = await TryCancelProviderOnErrorAsync(job, failure.Backend, cancellationToken).ConfigureAwait(false);
         var updated = providerStopped
-            ? ExecutionJobCancellationHelper.KeepPolicyFailure(job, job with
+            ? ExecutionJobCancellationHelper.SettleTerminal(job, job with
             {
                 Status = ExecutionJobStatus.Failed,
                 UpdatedAt = failedAt,

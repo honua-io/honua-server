@@ -215,8 +215,10 @@ internal static class NAServerEndpoints
         }
 
         var capabilities = await routing.GetCapabilitiesAsync(ct).ConfigureAwait(false);
-        var dataset = await ResolveDatasetAsync(datasets, configuration, ct).ConfigureAwait(false);
-        var document = NAServerMetadata.BuildLayerResource(layerName, capabilities, dataset, configuration);
+        var document = NAServerMetadata.IsSupportedLayer(layerName, capabilities)
+            ? NAServerMetadata.BuildLayerResource(
+                layerName, capabilities, await ResolveDatasetAsync(datasets, configuration, ct).ConfigureAwait(false), configuration)
+            : null;
         if (document is null)
         {
             return SetSpanErrorAndReturn(
@@ -297,19 +299,7 @@ internal static class NAServerEndpoints
         var datasetId = string.IsNullOrWhiteSpace(configuration.NetworkDatasetId)
             ? NetworkDataset.DefaultId
             : configuration.NetworkDatasetId;
-        NetworkDataset? dataset = null;
-        try
-        {
-            dataset = await datasets.ResolveAsync(datasetId, ct).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            // A registry that cannot be read (no Postgres, no table yet) must not take
-            // the metadata down with it; the default topology description still holds.
-            Activity.Current?.SetTag("honua.routing.dataset_resolution_failed", exception.GetType().Name);
-        }
-
-        return dataset ?? NetworkDataset.Default;
+        return await datasets.ResolveActiveAsync(datasetId, ct).ConfigureAwait(false);
     }
 
     private static async Task<IResult> HandleRouteSolve(

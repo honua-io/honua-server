@@ -19,6 +19,7 @@ public sealed class SqlDialectGuardrailTests
         ("Honua.Oracle", typeof(Honua.Db.Oracle.Queries.Filters.OracleSqlDialect).Assembly),
         ("Honua.Redshift", typeof(Honua.Db.Redshift.Queries.Filters.RedshiftSqlDialect).Assembly),
         ("Honua.Snowflake", typeof(Honua.Db.Snowflake.Queries.Filters.SnowflakeSqlDialect).Assembly),
+        ("Honua.Databricks", typeof(Honua.Db.Databricks.Queries.Filters.DatabricksSqlDialect).Assembly),
     };
 
     [ArchitectureTest]
@@ -78,6 +79,7 @@ public sealed class SqlDialectGuardrailTests
             typeof(Honua.Db.MySql.Queries.Filters.MySqlSqlFilterTranslator),
             typeof(Honua.Db.DuckDB.Queries.Filters.DuckDbSqlFilterTranslator),
             typeof(Honua.Db.SqlServer.Queries.Filters.SqlServerFilterTranslator),
+            typeof(Honua.Db.Databricks.Queries.Filters.DatabricksSqlFilterTranslator),
         };
 
         foreach (var type in translatorTypes)

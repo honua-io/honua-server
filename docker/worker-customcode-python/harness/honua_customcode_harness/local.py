@@ -104,6 +104,12 @@ def run_local(*, source: Path, entrypoint: str, params: Mapping[str, Any],
     except (JobCancelled, KeyboardInterrupt):
         result.update(status="cancelled", failedPhase=phase)
         code = 3
+    except SystemExit as exc:
+        message = f"Tool ended the process with exit code {exc.code}."
+        result.update(status="setupFailed" if phase == "setup" else "failed",
+                      failedPhase=phase, error={"type": "SystemExit", "message": message[:2000]})
+        journal.failure("SystemExit", message, phase=phase)
+        code = 2 if phase == "setup" else 1
     except Exception as exc:
         result.update(status="setupFailed" if phase == "setup" else "failed",
                       failedPhase=phase, error={"type": type(exc).__name__, "message": str(exc)[:2000]})

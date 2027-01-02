@@ -120,8 +120,7 @@ public static partial class MetadataCompatibilityAnalyzer
 
         if (finding.Code == MetadataCompatibilityCode.IdentifierMissing)
         {
-            return field.SemanticRoles.Contains("id.primary", StringComparer.OrdinalIgnoreCase) ||
-                field.SemanticRoles.Contains("identifier.primary", StringComparer.OrdinalIgnoreCase);
+            return HasPrimaryIdentifierRole(field.SemanticRoles);
         }
 
         return true;
