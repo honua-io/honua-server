@@ -37,6 +37,19 @@ public sealed class OpsFailoverFindingsTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_SecondFailoverHoursLater_IsANewFindingBesideTheFirst()
+    {
+        var first = DatabaseEvent(0, "failover", "Multi-AZ instance failover completed");
+        var second = DatabaseEvent(360, "failover", "Multi-AZ instance failover completed");
+
+        var both = Findings(Start.AddHours(7), first, second);
+
+        both.Should().HaveCount(2).And.OnlyHaveUniqueItems(static finding => finding.Id);
+        both.Select(static finding => finding.Id).Should().Contain(Findings(Start.AddHours(1), first).Single().Id);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public void MapRecent_RestartHoursAfterAFailover_IsItsOwnFinding()
         => Findings(Start.AddHours(4), DatabaseEvent(0, "failover", "completed"), DatabaseEvent(180, "availability", "DB instance restarted"))
             .Select(static finding => finding.Rule).Should().BeEquivalentTo("rds-failover", "rds-availability");
@@ -54,6 +67,11 @@ public sealed class OpsFailoverFindingsTests
         tracker.Record(path, new(StatusCodes.Status503ServiceUnavailable, DatabaseUnreachable: true), Start.AddMinutes(3));
         tracker.Record(path, new(StatusCodes.Status503ServiceUnavailable, DatabaseUnreachable: true), Start.AddMinutes(6));
         var longOutage = tracker.ReadSnapshots(Start.AddMinutes(6)).Should().ContainSingle().Subject;
+
+        var rarelyAsked = new ServingResourceErrorTracker();
+        rarelyAsked.Record(path, new(StatusCodes.Status503ServiceUnavailable, DatabaseUnreachable: true), Start);
+        rarelyAsked.Record(path, new(StatusCodes.Status503ServiceUnavailable, DatabaseUnreachable: true), Start.AddMinutes(4));
+        rarelyAsked.ReadSnapshots(Start.AddMinutes(4)).Should().ContainSingle().Which.DatabaseOutageIsBrief.Should().BeFalse("no request succeeded in between");
 
         duringFailover.DatabaseOutageIsBrief.Should().BeTrue();
         duringFailover.WithoutDatabaseOutage().ServerErrorCount.Should().Be(1);

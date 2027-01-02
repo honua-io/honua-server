@@ -169,6 +169,7 @@ internal sealed class ServingResourceErrorTracker
         private long _outageErrors;
         private DateTimeOffset _firstOutageErrorAt;
         private DateTimeOffset _lastOutageErrorAt;
+        private bool _answeredSinceOutage = true;
 
         public void Record(ServingRequestOutcome outcome, DateTimeOffset now)
         {
@@ -189,9 +190,18 @@ internal sealed class ServingResourceErrorTracker
                     if (outcome.DatabaseUnreachable)
                     {
                         _outageErrors++;
-                        _firstOutageErrorAt = now - _lastOutageErrorAt > BriefDatabaseOutage ? now : _firstOutageErrorAt;
+                        if (_answeredSinceOutage && now - _lastOutageErrorAt > BriefDatabaseOutage)
+                        {
+                            _firstOutageErrorAt = now;
+                        }
+
                         _lastOutageErrorAt = now;
+                        _answeredSinceOutage = false;
                     }
+                }
+                else
+                {
+                    _answeredSinceOutage = true;
                 }
 
                 _lastObservedAt = now;

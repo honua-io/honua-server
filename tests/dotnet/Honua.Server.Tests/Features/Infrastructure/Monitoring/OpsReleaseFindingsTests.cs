@@ -168,6 +168,33 @@ public sealed class OpsReleaseFindingsTests
         => Findings(Start.AddMinutes(65), Deployment(0, "COMPLETED", Release), FailedTask(60, Release, MissingSecret)).Should().ContainSingle()
             .Which.Explanation.Should().Contain("The service runs with fewer tasks until one starts.");
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_UndoneRelease_IsHistoryAfterADay()
+        => Findings(Start.AddHours(25), UndoneRelease("cannot start")).Should().ContainSingle().Which.Severity.Should().Be(OpsFindingSeverity.Info);
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_UndoWhoseEndIsNeverReported_BecomesCritical()
+        => Findings(Start.AddHours(4), UndoneRelease("cannot start")[..^1]).Should().ContainSingle().Which.Severity.Should().Be(OpsFindingSeverity.Critical);
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_DeploymentWhoseStartWasNotReported_IsStillOneFinding()
+        => Findings(Start.AddMinutes(25), UndoneRelease("cannot start")[1..]).Should().ContainSingle().Which.Rule.Should().Be(ReleaseRule);
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_AlarmLongAfterADeploymentWhoseEndWasNotReported_IsItsOwnFinding()
+        => Findings(Start.AddHours(5), Deployment(0, "IN_PROGRESS", Release), ServingAlarm(290, "ALARM"))
+            .Should().ContainSingle().Which.Rule.Should().Be("cloudwatch-alarm");
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_TaskOutOfMemoryDuringAReleaseThatCompletes_IsItsOwnFinding()
+        => Findings(Start.AddMinutes(10), Deployment(0, "IN_PROGRESS", Release), FailedTask(1, Release, "OutOfMemory"), Deployment(5, "COMPLETED", Release))
+            .Should().ContainSingle().Which.Rule.Should().Be("ecs-task-oom");
+
     private static EventReport[] UndoneRelease(string cause) =>
     [
         Deployment(0, "IN_PROGRESS", Release),
@@ -193,7 +220,12 @@ public sealed class OpsReleaseFindingsTests
 
     private static EventReport FailedTask(double minute, string deployment, string reason)
     {
-        var stopCode = reason == MissingSecret ? "TaskFailedToStart" : "ServiceSchedulerInitiated";
+        var stopCode = reason switch
+        {
+            MissingSecret => "TaskFailedToStart",
+            FailedHealthChecks => "ServiceSchedulerInitiated",
+            _ => "EssentialContainerExited",
+        };
         return Report("aws.ecs", "ECS Task State Change",
             $$"""{"lastStatus":"STOPPED","stopCode":"{{stopCode}}","stoppedReason":"{{reason}}","taskArn":"task-{{minute}}","startedBy":"{{deployment}}","taskDefinitionArn":"arn:aws:ecs:eu-north-1:123456789012:task-definition/server:42","containers":[{"name":"honua"}]}""") with
         { After = TimeSpan.FromMinutes(minute) };

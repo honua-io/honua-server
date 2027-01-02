@@ -17,7 +17,7 @@ internal static class OpsFailoverFindings
     internal static IReadOnlyList<OpsPlatformReport[]> Follow(IReadOnlyList<OpsPlatformReport> reports)
         => [.. reports.Where(static report => report.Rule == Rule)
             .GroupBy(static report => report.Finding.Subject.TargetId, StringComparer.Ordinal)
-            .Select(database => LatestFailover([.. database.OrderByDescending(static report => report.At)], reports))];
+            .SelectMany(database => EachFailover([.. database.OrderBy(static report => report.At)], reports))];
 
     internal static OpsFinding ToFinding(OpsPlatformReport[] failover, DateTimeOffset now)
     {
@@ -26,7 +26,7 @@ internal static class OpsFailoverFindings
             .Where(static reason => reason.Length > 0).Distinct(StringComparer.Ordinal));
         return OpsExternalEventMapper.AgeOneTimeEvent(latest, now) with
         {
-            Id = OpsFindingId.Create(Rule, latest.Subject.TargetId ?? "unknown"),
+            Id = OpsFindingId.Create(Rule, $"{latest.Subject.TargetId}|{FirstReport(failover).Finding.EvidenceRefs[0]}"),
             Rule = Rule,
             Title = "The database failed over to its standby",
             Explanation = (reasons.Length == 0 ? "" : $"AWS reported: {reasons}. ")
@@ -36,19 +36,28 @@ internal static class OpsFailoverFindings
         };
     }
 
-    private static OpsPlatformReport[] LatestFailover(OpsPlatformReport[] newestFirst, IReadOnlyList<OpsPlatformReport> reports)
-    {
-        var length = 1;
-        while (length < newestFirst.Length && newestFirst[length - 1].At - newestFirst[length].At <= SameFailover)
-        {
-            length++;
-        }
+    private static OpsPlatformReport FirstReport(OpsPlatformReport[] failover) => failover.First(static report => report.Rule == Rule);
 
-        var (ended, started) = (newestFirst[0], newestFirst[length - 1]);
+    private static IEnumerable<OpsPlatformReport[]> EachFailover(OpsPlatformReport[] oldestFirst, IReadOnlyList<OpsPlatformReport> reports)
+    {
+        var first = 0;
+        for (var next = 1; next <= oldestFirst.Length; next++)
+        {
+            if (next == oldestFirst.Length || oldestFirst[next].At - oldestFirst[next - 1].At > SameFailover)
+            {
+                yield return WithItsRestarts(oldestFirst[first..next], reports);
+                first = next;
+            }
+        }
+    }
+
+    private static OpsPlatformReport[] WithItsRestarts(OpsPlatformReport[] failover, IReadOnlyList<OpsPlatformReport> reports)
+    {
+        var (started, ended) = (failover[0], failover[^1]);
         var restarts = reports.Where(report => report.Rule == RestartRule
             && report.Finding.Subject.TargetId == ended.Finding.Subject.TargetId
             && report.At >= started.At - RestartOfTheFailover
             && report.At <= ended.At + RestartOfTheFailover);
-        return [.. newestFirst.Take(length).Concat(restarts).OrderBy(static report => report.At)];
+        return [.. failover.Concat(restarts).OrderBy(static report => report.At)];
     }
 }

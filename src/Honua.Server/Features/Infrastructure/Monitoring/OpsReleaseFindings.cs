@@ -26,13 +26,20 @@ internal sealed class OpsReleaseFindings
     // Alarms look back over several minutes, so they still rise and recover after the previous release is back.
     private static readonly TimeSpan AlarmsSettle = TimeSpan.FromMinutes(15);
 
-    private sealed record RunningDeployment(string Id, string? Service, List<OpsPlatformReport> UnhealthyTasks);
+    // CloudFormation waits at most three hours for a service, so the end of an older deployment was not reported.
+    internal static readonly TimeSpan LongestDeployment = TimeSpan.FromHours(3);
+
+    private sealed record RunningDeployment(string Id, string? Service, List<OpsPlatformReport> UnhealthyTasks)
+    {
+        public required DateTimeOffset StartedAt { get; init; }
+    }
 
     private readonly List<RunningDeployment> _running = [];
     private readonly List<OpsTroubledRelease> _releases = [];
     private readonly Dictionary<string, OpsPlatformReport> _activeServingAlarms = new(StringComparer.Ordinal);
     private readonly HashSet<string> _completedDeployments = new(StringComparer.Ordinal);
     private readonly HashSet<OpsPlatformReport> _covered = new(ReferenceEqualityComparer.Instance);
+    private readonly List<OpsPlatformReport> _taskFailuresOfNoRelease = [];
     private RunningDeployment? _lastCompleted;
     private DateTimeOffset _lastCompletedAt;
 
@@ -78,6 +85,7 @@ internal sealed class OpsReleaseFindings
     private void Read(OpsPlatformReport report)
     {
         CloseCompleted(report.At);
+        _running.RemoveAll(running => report.At > running.StartedAt + LongestDeployment);
         switch (report.Rule)
         {
             case DeploymentStarted:
@@ -122,7 +130,7 @@ internal sealed class OpsReleaseFindings
 
         var service = report.Finding.Subject.TargetId;
         _running.RemoveAll(running => running.Service == service);
-        _running.Add(new RunningDeployment(deploymentId, service, []));
+        _running.Add(new RunningDeployment(deploymentId, service, []) { StartedAt = report.At });
         if (_releases.Find(static release => release.IsBeingUndone) is { } undone)
         {
             undone.AddUndoDeployment(deploymentId);
@@ -201,6 +209,7 @@ internal sealed class OpsReleaseFindings
             return;
         }
 
+        _taskFailuresOfNoRelease.Add(report);
         foreach (var open in _releases.Where(static candidate => candidate.IsOpen))
         {
             open.PreviousTasksStopped = true;
@@ -261,9 +270,9 @@ internal sealed class OpsReleaseFindings
 
     private OpsTroubledRelease Begin(OpsPlatformReport report, string? deploymentId, string? service)
     {
-        if (_releases.Find(candidate => candidate.Service == service) is { } earlier)
+        if (_releases.Find(candidate => candidate.Service == service) is { } replaced)
         {
-            Close(earlier);
+            Close(replaced);
         }
 
         var release = new OpsTroubledRelease(deploymentId ?? report.Finding.Id, report)
@@ -275,6 +284,12 @@ internal sealed class OpsReleaseFindings
         foreach (var unhealthy in _running.Where(running => running.Id == deploymentId).SelectMany(static running => running.UnhealthyTasks))
         {
             Cover(release, unhealthy);
+        }
+
+        // The start of a deployment is not always reported, so its first failed tasks can arrive before its failure.
+        foreach (var earlier in _taskFailuresOfNoRelease.Where(task => task.DeploymentId == deploymentId && deploymentId is not null && !HadCompleted(deploymentId)))
+        {
+            Cover(release, earlier);
         }
 
         return release;
@@ -305,6 +320,10 @@ internal sealed class OpsReleaseFindings
     {
         _releases.Remove(release);
         UncoverAlarms(release);
+        if (release is { Stage: OpsReleaseStage.Failing, CompletedAt: not null })
+        {
+            _covered.ExceptWith(release.Reports.Where(static report => OpsTaskStopFindings.StoppedWhileRunning(report.Rule)));
+        }
     }
 
     // An alarm that outlasts its release is a problem of its own.

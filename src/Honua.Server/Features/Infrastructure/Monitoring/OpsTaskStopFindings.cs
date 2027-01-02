@@ -24,6 +24,8 @@ internal static class OpsTaskStopFindings
     internal static bool Covers(string rule)
         => rule is ErrorExitRule or OutOfMemoryRule or StartFailedRule or FailedHealthChecksRule;
 
+    internal static bool StoppedWhileRunning(string rule) => rule is ErrorExitRule or OutOfMemoryRule;
+
     internal static OpsExternalEventTemplate? Template(JsonElement detail)
     {
         var stoppedReason = Text(detail, "stoppedReason");

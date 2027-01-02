@@ -73,12 +73,13 @@ internal sealed class OpsTroubledRelease(string identity, OpsPlatformReport firs
     {
         Id = OpsFindingId.Create(Rule, identity),
         Rule = Rule,
-        Severity = NeedsAPerson(now) ? OpsFindingSeverity.Critical : OpsFindingSeverity.Warning,
+        Severity = NeedsAPerson(now) ? OpsFindingSeverity.Critical : IsHistory(now) ? OpsFindingSeverity.Info : OpsFindingSeverity.Warning,
         Title = Stage switch
         {
             OpsReleaseStage.Failing => "A release is failing",
             OpsReleaseStage.Failed => "A release failed",
-            OpsReleaseStage.Undoing => "A release failed and is being undone",
+            OpsReleaseStage.Undoing when UndoTakesTooLong(now) => "The previous release should be back by now, and nothing reports that it is. Check the stack in CloudFormation.",
+        OpsReleaseStage.Undoing => "A release failed and is being undone",
             OpsReleaseStage.Undone => "A release failed and was undone",
             _ => "Undoing a failed release did not work",
         },
@@ -91,7 +92,13 @@ internal sealed class OpsTroubledRelease(string identity, OpsPlatformReport firs
     };
 
     private bool NeedsAPerson(DateTimeOffset now)
-        => Stage == OpsReleaseStage.UndoFailed || UndoIsMissing(now);
+        => Stage == OpsReleaseStage.UndoFailed || UndoIsMissing(now) || UndoTakesTooLong(now);
+
+    private bool IsHistory(DateTimeOffset now)
+        => Stage == OpsReleaseStage.Undone && now >= StageSince + OpsExternalEventMapper.OneTimeEventActionableFor;
+
+    private bool UndoTakesTooLong(DateTimeOffset now)
+        => Stage == OpsReleaseStage.Undoing && now >= StageSince + OpsReleaseFindings.LongestDeployment;
 
     private bool UndoIsMissing(DateTimeOffset now)
         => Stage == OpsReleaseStage.Failed && now >= StageSince + UndoStartsWithin;
