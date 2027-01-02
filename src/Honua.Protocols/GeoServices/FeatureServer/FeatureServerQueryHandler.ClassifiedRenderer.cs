@@ -455,12 +455,10 @@ internal sealed partial class FeatureServerQueryHandler
         var query = new FeatureQuery
         {
             Where = layer.Filter.Where,
-            SqlFilter = layer.Filter.SqlFilter,
+            SqlFilter = WithNonNullSqlFilter(layer, classificationField),
             OutFields = [classificationField],
             ExcludeAttributes = false,
             OrderBy = [new OrderByClause(classificationField, ascending: true)],
-            // Defensive bound; callers reject layers above this size before
-            // materializing, so the limit never truncates in practice.
             Limit = MaxClassificationValueCount
         };
 
@@ -472,12 +470,22 @@ internal sealed partial class FeatureServerQueryHandler
             query,
             cancellationToken).ConfigureAwait(false);
 
-        if (result.Items.IsDefaultOrEmpty)
+        if (result.HasMoreResults)
         {
-            return [];
+            throw new InvalidOperationException(
+                $"Quantile and natural-breaks classification does not support layers with more than {MaxClassificationValueCount} features; use esriClassifyEqualInterval or esriClassifyStandardDeviation instead.");
         }
 
-        var values = result.Items
+        return result.Items.IsDefaultOrEmpty
+            ? []
+            : ExtractSortedClassificationValues(result.Items, classificationField);
+    }
+
+    private static double[] ExtractSortedClassificationValues(
+        ImmutableArray<Feature> items,
+        string classificationField)
+    {
+        var values = items
             .Select(feature => feature.Attributes.TryGetValue(classificationField, out var raw) ? ToDouble(raw) : null)
             .Where(static value => value.HasValue)
             .Select(static value => value!.Value)
