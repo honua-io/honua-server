@@ -78,7 +78,6 @@ POST /healthz/deep
 POST /healthz/live
 POST /healthz/metrics
 POST /healthz/ready
-POST /rest/services/{id}/ImageServer/identify
 PUT /api/v1/admin/config
 PUT /api/v1/admin/connections/{id}/tables
 PUT /api/v1/admin/import/formats

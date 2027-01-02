@@ -380,7 +380,7 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
     public async Task Identify_PolygonOverTheTextParameterLimit_ReturnsSeededRaster()
     {
         var topEdge = Enumerable.Range(0, 1001).Select(step => new[] { 3.75 - (step / 2000d), 1.25 });
-        var ring = new[] { new[] { 3.25, 0.75 }, [3.75, 0.75] }.Concat(topEdge).Append([3.25, 0.75]).ToArray();
+        double[][] ring = [[3.25, 0.75], [3.75, 0.75], .. topEdge, [3.25, 0.75]];
         var geometry = JsonSerializer.Serialize(new { rings = new[] { ring } });
         geometry.Length.Should().BeGreaterThan(8192);
         var url = $"/rest/services/{TestLayerId}/ImageServer/identify";
