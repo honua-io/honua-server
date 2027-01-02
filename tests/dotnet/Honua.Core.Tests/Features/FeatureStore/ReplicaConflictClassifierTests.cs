@@ -133,4 +133,26 @@ public sealed class ReplicaConflictClassifierTests
         ReplicaConflictClassifier.Refine(ReplicaConflictType.Attribute, client, server)
             .Should().Be(ReplicaConflictType.Geometry);
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Refine_IdenticalShapeWithOneSidedSpatialReference_KeepsAttribute()
+    {
+        var client = """{"attributes":{"OBJECTID":1,"name":"same"},"geometry":{"x":1,"y":2,"spatialReference":{"wkid":4326}}}""";
+        var server = """{"attributes":{"OBJECTID":1,"name":"same"},"geometry":{"y":2,"x":1}}""";
+
+        ReplicaConflictClassifier.Refine(ReplicaConflictType.Attribute, client, server)
+            .Should().Be(ReplicaConflictType.Attribute);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Refine_IdenticalCoordinatesWithDifferentSpatialReferences_ReturnsGeometry()
+    {
+        var client = """{"attributes":{"OBJECTID":1,"name":"same"},"geometry":{"x":1,"y":2,"spatialReference":{"wkid":4326}}}""";
+        var server = """{"attributes":{"OBJECTID":1,"name":"same"},"geometry":{"x":1,"y":2,"spatialReference":{"wkid":3857}}}""";
+
+        ReplicaConflictClassifier.Refine(ReplicaConflictType.Attribute, client, server)
+            .Should().Be(ReplicaConflictType.Geometry);
+    }
 }

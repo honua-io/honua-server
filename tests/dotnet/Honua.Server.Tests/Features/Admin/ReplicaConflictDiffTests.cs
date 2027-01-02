@@ -96,4 +96,40 @@ public sealed class ReplicaConflictDiffTests
 
         geometryChanged.Should().BeFalse();
     }
+
+    [Fact]
+    public void Compute_WhenOnlyOneSideCarriesSpatialReference_ReportsGeometryUnchanged()
+    {
+        var clientState = State("""{"attributes":{"id":1},"geometry":{"x":1,"y":2,"spatialReference":{"wkid":4326}}}""");
+        var serverState = State("""{"attributes":{"id":1},"geometry":{"y":2,"x":1}}""");
+
+        var (geometryChanged, _) = ReplicaConflictDiff.Compute(baseState: null, clientState, serverState);
+
+        geometryChanged.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Compute_WhenBothSidesHaveDifferentSpatialReferences_ReportsGeometryChanged()
+    {
+        var clientState = State("""{"attributes":{"id":1},"geometry":{"x":1,"y":2,"spatialReference":{"wkid":4326}}}""");
+        var serverState = State("""{"attributes":{"id":1},"geometry":{"x":1,"y":2,"spatialReference":{"wkid":3857}}}""");
+
+        var (geometryChanged, _) = ReplicaConflictDiff.Compute(baseState: null, clientState, serverState);
+
+        geometryChanged.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Compute_WithoutBase_PartialClientEnvelopeSkipsOmittedFieldsAndMatchesCaseInsensitively()
+    {
+        var clientState = State("""{"attributes":{"objectid":1,"STATUS":"client"}}""");
+        var serverState = State("""{"attributes":{"OBJECTID":1,"status":"server","untouched":"keep-me","extra":42}}""");
+
+        var (_, fieldChanges) = ReplicaConflictDiff.Compute(baseState: null, clientState, serverState);
+
+        var status = fieldChanges.Should().ContainSingle().Subject;
+        status.Field.Should().BeEquivalentTo("status");
+        status.ChangedOnClient.Should().BeTrue();
+        status.ChangedOnServer.Should().BeTrue();
+    }
 }

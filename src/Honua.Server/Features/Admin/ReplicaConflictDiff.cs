@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Server.Features.Admin.Models;
 
 namespace Honua.Server.Features.Admin;
@@ -36,27 +37,32 @@ internal static class ReplicaConflictDiff
             return [];
         }
 
-        var fieldNames = new SortedSet<string>(StringComparer.Ordinal);
-        CollectKeys(baseAttributes, fieldNames);
-        CollectKeys(clientAttributes, fieldNames);
-        CollectKeys(serverAttributes, fieldNames);
+        var fieldNames = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (baseAttributes is not null)
+        {
+            CollectKeys(baseAttributes, fieldNames);
+            CollectKeys(clientAttributes, fieldNames);
+            CollectKeys(serverAttributes, fieldNames);
+        }
+        else
+        {
+            // Partial client uploads omit untouched fields; only compare fields supplied by the client.
+            CollectKeys(clientAttributes, fieldNames);
+        }
 
         var changes = new List<ReplicaConflictFieldChange>();
         foreach (var field in fieldNames)
         {
-            var baseValue = TryGetProperty(baseAttributes, field);
-            var clientValue = TryGetProperty(clientAttributes, field);
-            var serverValue = TryGetProperty(serverAttributes, field);
+            var baseValue = TryGetPropertyCaseInsensitive(baseAttributes, field);
+            var clientValue = TryGetPropertyCaseInsensitive(clientAttributes, field);
+            var serverValue = TryGetPropertyCaseInsensitive(serverAttributes, field);
 
-            // Skip fields where all available states agree — the operator only needs the deltas.
             if (ValuesEqual(clientValue, serverValue) &&
                 (baseAttributes is null || ValuesEqual(baseValue, clientValue)))
             {
                 continue;
             }
 
-            // With a base present, "changed on X" means X diverged from the common ancestor. Without a
-            // base, the only knowable fact is that client and server disagree, so both sides are flagged.
             bool changedOnClient;
             bool changedOnServer;
             if (baseAttributes is not null)
@@ -92,16 +98,16 @@ internal static class ReplicaConflictDiff
             return null;
         }
 
-        return !string.Equals(clientGeometry, serverGeometry, StringComparison.Ordinal);
+        return !ReplicaConflictClassifier.GeometriesEqual(clientGeometry.Value, serverGeometry.Value);
     }
 
-    private static string? TryGetGeometry(JsonElement? state)
+    private static JsonElement? TryGetGeometry(JsonElement? state)
     {
         if (state is { ValueKind: JsonValueKind.Object } element &&
             element.TryGetProperty(GeometryProperty, out var geometry) &&
             geometry.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined)
         {
-            return geometry.GetRawText();
+            return geometry;
         }
 
         return null;
@@ -119,12 +125,22 @@ internal static class ReplicaConflictDiff
         return null;
     }
 
-    private static JsonElement? TryGetProperty(JsonElement? container, string name)
+    private static JsonElement? TryGetPropertyCaseInsensitive(JsonElement? container, string name)
     {
-        if (container is { ValueKind: JsonValueKind.Object } element &&
-            element.TryGetProperty(name, out var value))
+        if (container is not { ValueKind: JsonValueKind.Object } element)
         {
-            return value;
+            return null;
+        }
+
+        if (element.TryGetProperty(name, out var exact))
+        {
+            return exact;
+        }
+
+        foreach (var property in element.EnumerateObject()
+            .Where(property => string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return property.Value;
         }
 
         return null;
@@ -153,8 +169,6 @@ internal static class ReplicaConflictDiff
             return false;
         }
 
-        // Raw-text comparison is sufficient for the scalar/array/object attribute values stored in the
-        // state envelope; it treats absent and JSON null as distinct (handled by the null checks above).
         return string.Equals(left.Value.GetRawText(), right.Value.GetRawText(), StringComparison.Ordinal);
     }
 }

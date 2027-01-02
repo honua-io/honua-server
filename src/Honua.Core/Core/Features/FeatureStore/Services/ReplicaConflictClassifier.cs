@@ -78,8 +78,8 @@ public static class ReplicaConflictClassifier
 
     private static bool GeometryDiffers(JsonElement client, JsonElement server)
     {
-        var clientGeometry = TryGetGeometryRaw(client);
-        var serverGeometry = TryGetGeometryRaw(server);
+        var clientGeometry = TryGetGeometry(client);
+        var serverGeometry = TryGetGeometry(server);
 
         // Unknown on either side → not classifiable as a geometry conflict.
         if (clientGeometry is null || serverGeometry is null)
@@ -87,16 +87,118 @@ public static class ReplicaConflictClassifier
             return false;
         }
 
-        return !string.Equals(clientGeometry, serverGeometry, StringComparison.Ordinal);
+        return !GeometriesEqual(clientGeometry.Value, serverGeometry.Value);
     }
 
-    private static string? TryGetGeometryRaw(JsonElement state)
+    // Structural comparison that ignores property order, whitespace, and a spatialReference
+    // present on only one side (server snapshots omit spatialReference when SRID is unknown).
+    // Two non-null spatialReference objects are still compared so differing SRIDs stay distinct.
+    public static bool GeometriesEqual(JsonElement left, JsonElement right)
+        => JsonElementsEqual(left, right, ignoreOneSidedSpatialReference: true);
+
+    private static bool JsonElementsEqual(JsonElement left, JsonElement right, bool ignoreOneSidedSpatialReference)
+    {
+        if (left.ValueKind == JsonValueKind.Number && right.ValueKind == JsonValueKind.Number)
+        {
+            return left.TryGetDecimal(out var leftDec) && right.TryGetDecimal(out var rightDec)
+                ? leftDec == rightDec
+                : left.GetDouble().Equals(right.GetDouble());
+        }
+
+        if (left.ValueKind != right.ValueKind)
+        {
+            return false;
+        }
+
+        return left.ValueKind switch
+        {
+            JsonValueKind.Object => ObjectsEqual(left, right, ignoreOneSidedSpatialReference),
+            JsonValueKind.Array => ArraysEqual(left, right),
+            JsonValueKind.String => string.Equals(left.GetString(), right.GetString(), StringComparison.Ordinal),
+            JsonValueKind.True or JsonValueKind.False or JsonValueKind.Null or JsonValueKind.Undefined => true,
+            _ => string.Equals(left.GetRawText(), right.GetRawText(), StringComparison.Ordinal),
+        };
+    }
+
+    private static bool ObjectsEqual(JsonElement left, JsonElement right, bool ignoreOneSidedSpatialReference)
+    {
+        var leftCount = 0;
+        foreach (var prop in left.EnumerateObject())
+        {
+            var isSpatialRef = ignoreOneSidedSpatialReference
+                && string.Equals(prop.Name, "spatialReference", StringComparison.Ordinal);
+            if (!right.TryGetProperty(prop.Name, out var rightValue))
+            {
+                if (isSpatialRef)
+                {
+                    continue;
+                }
+
+                return false;
+            }
+
+            if (isSpatialRef && (prop.Value.ValueKind == JsonValueKind.Null || rightValue.ValueKind == JsonValueKind.Null))
+            {
+                leftCount++;
+                continue;
+            }
+
+            if (!JsonElementsEqual(prop.Value, rightValue, ignoreOneSidedSpatialReference: false))
+            {
+                return false;
+            }
+
+            leftCount++;
+        }
+
+        var rightCount = 0;
+        foreach (var prop in right.EnumerateObject())
+        {
+            var isSpatialRef = ignoreOneSidedSpatialReference
+                && string.Equals(prop.Name, "spatialReference", StringComparison.Ordinal);
+            if (!left.TryGetProperty(prop.Name, out _))
+            {
+                if (isSpatialRef)
+                {
+                    continue;
+                }
+
+                return false;
+            }
+
+            rightCount++;
+        }
+
+        return leftCount == rightCount;
+    }
+
+    private static bool ArraysEqual(JsonElement left, JsonElement right)
+    {
+        if (left.GetArrayLength() != right.GetArrayLength())
+        {
+            return false;
+        }
+
+        using var leftEnum = left.EnumerateArray();
+        using var rightEnum = right.EnumerateArray();
+        while (leftEnum.MoveNext() && rightEnum.MoveNext())
+        {
+            if (!JsonElementsEqual(leftEnum.Current, rightEnum.Current, ignoreOneSidedSpatialReference: false))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static JsonElement? TryGetGeometry(JsonElement state)
     {
         if (state.ValueKind == JsonValueKind.Object &&
             state.TryGetProperty(GeometryProperty, out var geometry) &&
             geometry.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined)
         {
-            return geometry.GetRawText();
+            return geometry;
         }
 
         return null;
