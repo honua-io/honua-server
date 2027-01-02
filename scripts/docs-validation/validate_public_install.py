@@ -258,7 +258,8 @@ class IsolatedInstall:
         layer_id, _ = publish_sample(self.work, blocks, self.run)
         self.receipt["publishQuery"] = True
         key = (self.work / "secrets/honua_admin_password").read_text().strip()
-        self.receipt["geoservicesLayerId"] = verify_geoservices_layer(base, key)
+        geoservices_layer_id = verify_geoservices_layer(base, key)
+        self.receipt["geoservicesLayerId"] = geoservices_layer_id
         self.run(["docker", "compose", "restart", "honua", "postgres"])
         wait_ready(base)
         # Query the persisted layer through the published SDK, without seed,
@@ -270,9 +271,14 @@ env = dict(line.strip().split('=', 1) for line in open('.env') if '=' in line)
 key = open('secrets/honua_admin_password').read().strip()
 with HonuaClient('http://localhost:' + env['HONUA_HTTP_PORT'], api_key=key) as client:
     print(json.dumps(client.query_features('quickstart', int(sys.argv[1]), out_fields=['id', 'name'], return_geometry=True)['features']))
-""", layer_id])
+""", str(geoservices_layer_id)])
         verify_features(json.loads(readback))
-        self.receipt.update(restartReadback=True, layerId=int(layer_id), passed=True)
+        self.receipt.update(
+            restartReadback=True,
+            layerId=geoservices_layer_id,
+            storageLayerId=int(layer_id),
+            passed=True,
+        )
 
     def cleanup(self) -> None:
         # Only this random project's resources; never prune shared Docker state.
