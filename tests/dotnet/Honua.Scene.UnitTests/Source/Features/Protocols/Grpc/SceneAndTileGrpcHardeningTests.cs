@@ -270,6 +270,57 @@ public sealed class SceneAndTileGrpcHardeningTests
         }
     }
 
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("..")]
+    [InlineData("../sub/..")]
+    public async Task StreamTiles_ContentPathNamesNoFile_IsRefusedWithTheTileName(string uri)
+    {
+        var tempRoot = CreateTempDirectory("honua-grpc-no-file-");
+        try
+        {
+            await WriteNestedCacheFixtureAsync(tempRoot);
+            await File.WriteAllTextAsync(Path.Join(tempRoot, "sub", "child.json"), SingleTileTilesetJson(uri));
+
+            var act = () => StreamAllTilesAsync(CreateTileService("scene-no-file", tempRoot), "scene-no-file");
+
+            var ex = await act.Should().ThrowAsync<RpcException>();
+            ex.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+            ex.Which.Status.Detail.Should().Contain($"'{uri}'").And.Contain("'0-ext'");
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [UnitTest]
+    public async Task TileRequests_NestedTilesetNamesAFileBesideTheScene_AreNotFoundAndSendNothing()
+    {
+        var parent = CreateTempDirectory("honua-grpc-outside-");
+        try
+        {
+            var sceneRoot = Directory.CreateDirectory(Path.Join(parent, "scene")).FullName;
+            await File.WriteAllBytesAsync(Path.Join(parent, "outside.glb"), [0x0F]);
+            await WriteNestedCacheFixtureAsync(sceneRoot);
+            await File.WriteAllTextAsync(Path.Join(sceneRoot, "sub", "child.json"), SingleTileTilesetJson("../../outside.glb"));
+            var service = CreateTileService("scene-outside", sceneRoot);
+            var writer = new RecordingStreamWriter();
+
+            var stream = () => service.StreamTiles(new Proto.StreamTilesRequest { SceneId = "scene-outside" }, writer, CreateCallContext(CancellationToken.None));
+            var single = () => service.GetTile(new Proto.GetTileRequest { SceneId = "scene-outside", NodeId = "0-ext" }, CreateCallContext(CancellationToken.None));
+
+            (await stream.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
+            (await single.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
+            writer.Messages.Should().BeEmpty();
+        }
+        finally
+        {
+            Directory.Delete(parent, recursive: true);
+        }
+    }
+
     private const string IdentityTransform = "1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1";
 
     private static async Task WriteTransformFixtureAsync(string tempRoot, Func<string, string> transformOf)

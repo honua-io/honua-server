@@ -187,6 +187,14 @@ internal static class SceneTileCatalog
         }
     }
 
+    private static string ResolveContentUri(NodeTarget target, string uri)
+    {
+        var resolved = ResolveRelativeUri(target.Position.BaseDirectory, uri);
+        return resolved.Length > 0
+            ? resolved
+            : throw new InvalidDataException($"The content path '{uri}' of tile '{target.NodeId}' does not name a file.");
+    }
+
     private static void AppendChildIds(Domain.TileNode node, string nodeId, List<string> childIds)
     {
         var children = node.Children;
@@ -254,7 +262,7 @@ internal static class SceneTileCatalog
                 continue;
             }
 
-            var resolvedUri = ResolveRelativeUri(target.Position.BaseDirectory, uri);
+            var resolvedUri = ResolveContentUri(target, uri);
             var syntheticId = $"{target.NodeId}-c{i}";
             parts.ChildIds.Add(syntheticId);
             if (parts.Nested == NestedHandling.Expand && IsNestedTilesetUri(resolvedUri))
@@ -281,7 +289,7 @@ internal static class SceneTileCatalog
 
     private static string? CollectSingleContent(NodeTarget target, NodeParts parts)
     {
-        var resolvedUri = ResolveRelativeUri(target.Position.BaseDirectory, target.Node!.Content!.Uri);
+        var resolvedUri = ResolveContentUri(target, target.Node!.Content!.Uri);
         if (parts.Nested == NestedHandling.Expand && IsNestedTilesetUri(resolvedUri))
         {
             var nestedId = $"{target.NodeId}-ext";
