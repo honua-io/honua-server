@@ -479,7 +479,7 @@ Database connection pool and query admission:
 | `Limits__Connections__MinConnectionPoolSize` | `20` | Npgsql pool minimum. |
 | `Deployment__MaxTasks` | unset | Most server tasks that run at once against one database (the autoscaling maximum). With a value above 1, or `Deployment__Mode=MultiNode` and no count, each pool is sized from the database limit and admin changes to settings held in one task's memory are refused. |
 | `Database__InstanceClass` | unset | Database instance class, for example `db.t4g.small`. Pool sizing reads the database's connection limit from it. |
-| `Database__MaxConnections` | unset | The database's `max_connections`. Wins over `Database__InstanceClass`. Automatic sizing reserves one listener per task within an 80% budget, then sizes two pools per task; it refuses a budget too small for one connection per pool. |
+| `Database__MaxConnections` | unset | The database's `max_connections`. Wins over `Database__InstanceClass`. Automatic sizing reserves capacity for up to `2 × Deployment__MaxTasks` during rolling deployments (one listener and two pools per task within an 80% budget); it refuses a budget too small for one connection per pool. |
 | `Limits__Connections__ConnectionIdleLifetimeSeconds` | `600` | Idle connection lifetime. |
 | `Limits__Connections__CredentialUnwrapReuseSeconds` | `5` | Seconds a source-bound read may reuse the pool of a just-unwrapped stored credential without calling the key service (0 to 60). `0` unwraps for every read. See [PostGIS](data-sources/postgis.md). |
 | `Limits__Connections__CommandTimeoutSeconds` | `30` | Database command timeout. |
