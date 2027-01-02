@@ -3630,3 +3630,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run trunk-red-hold-release.yml --repo "${GITHUB_REPOSITORY}" --ref trunk -f after_run="${GITHUB_RUN_ID}"
+
+      # The watchdog opens and closes the red-trunk alarm: an affected run carries the shards PR Gate left out,
+      # and holds are released only after a green full run has closed the alarm.
+      - name: Request the red-trunk check for this run
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run trunk-signal-watchdog.yml --repo "${GITHUB_REPOSITORY}" --ref trunk -f after_run="${GITHUB_RUN_ID}"
