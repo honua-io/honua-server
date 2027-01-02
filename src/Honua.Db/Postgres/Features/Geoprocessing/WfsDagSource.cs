@@ -16,6 +16,7 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
 {
     private const int DefaultMaxPages = 1000;
     private const string DefaultVersion = "2.0.0";
+    private const string Crs84Urn = "urn:ogc:def:crs:OGC:1.3:CRS84";
 
     private readonly HttpClient _httpClient;
     private readonly ILogger<WfsDagSource> _logger;
@@ -111,14 +112,14 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
             ["request"] = "GetFeature",
             ["typeNames"] = request.CollectionId!,
             ["outputFormat"] = "application/json",
-            ["srsName"] = "urn:ogc:def:crs:OGC:1.3:CRS84",
+            ["srsName"] = Crs84Urn,
             ["count"] = count.ToString(CultureInfo.InvariantCulture),
             ["startIndex"] = startIndex.ToString(CultureInfo.InvariantCulture)
         };
 
         if (!string.IsNullOrWhiteSpace(request.Bbox))
         {
-            query["bbox"] = request.Bbox;
+            query["bbox"] = FormatBboxParameter(request.Bbox);
         }
 
         if (!string.IsNullOrWhiteSpace(request.Where))
@@ -129,6 +130,14 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
 
         builder.Query = MigrationSourceUrls.BuildQuery(builder.Query, query);
         return builder.Uri;
+    }
+
+    private static string FormatBboxParameter(string bbox)
+    {
+        var parts = bbox.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return parts.Length == 4
+            ? $"{string.Join(',', parts)},{Crs84Urn}"
+            : bbox.Trim();
     }
 
     private static partial class Log
