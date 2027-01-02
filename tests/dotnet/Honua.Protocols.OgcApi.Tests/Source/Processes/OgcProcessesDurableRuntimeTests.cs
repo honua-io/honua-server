@@ -11,6 +11,7 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -124,9 +125,8 @@ public sealed class OgcProcessesDurableRuntimeTests
     [Endpoint("GET /ogc/processes/jobs/{jobId}/results")]
     public async Task GetResults_WhenFeatureStreamReadFails_ReturnsGeneric500AndLogsJobIdAndException()
     {
-        var logger = Substitute.For<ILogger>();
-        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
-        var fixture = CreateFailingFeatureStreamFixture(logger);
+        using var logs = new LogEventCapture();
+        var fixture = CreateFailingFeatureStreamFixture(logs);
 
         await PostgresJobHost.StartAsync(fixture);
         try
@@ -143,7 +143,10 @@ public sealed class OgcProcessesDurableRuntimeTests
             result.StatusCode.Should().Be(HttpStatusCode.InternalServerError, body);
             body.Should().Contain("The feature stream output is unavailable.");
             body.Should().NotContain("secret-stream-path");
-            AssertLoggedFeatureStreamFailure(logger, jobId);
+            logs.Events.Should().ContainSingle(entry =>
+                entry.Level == LogLevel.Error &&
+                entry.Exception is IOException &&
+                Equals(entry.Properties.GetValueOrDefault("JobId"), jobId));
         }
         finally
         {
@@ -151,10 +154,8 @@ public sealed class OgcProcessesDurableRuntimeTests
         }
     }
 
-    private static WebAppFixture CreateFailingFeatureStreamFixture(ILogger logger)
+    private static WebAppFixture CreateFailingFeatureStreamFixture(ILoggerProvider logProvider)
     {
-        var logProvider = Substitute.For<ILoggerProvider>();
-        logProvider.CreateLogger(Arg.Any<string>()).Returns(logger);
         var streamReader = Substitute.For<IGeoprocessingFeatureStreamReader>();
         streamReader.ReadAsync(
                 Arg.Any<string>(),
@@ -173,19 +174,6 @@ public sealed class OgcProcessesDurableRuntimeTests
                 services.AddSingleton(logProvider);
             });
     }
-
-    private static void AssertLoggedFeatureStreamFailure(ILogger logger, string jobId)
-    {
-        logger.ReceivedCalls()
-            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
-            .Select(call => call.GetArguments())
-            .Should().Contain(args => IsFeatureStreamFailureEntry(args, jobId));
-    }
-
-    private static bool IsFeatureStreamFailureEntry(object?[] logArguments, string jobId)
-        => logArguments[0] is LogLevel.Error or LogLevel.Warning
-            && logArguments[2]?.ToString()?.Contains(jobId, StringComparison.Ordinal) == true
-            && logArguments[3] is IOException;
 
     private static async Task<string> SubmitAsyncBufferJobAsync(HttpClient client)
     {

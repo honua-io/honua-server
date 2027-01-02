@@ -16,6 +16,7 @@ using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Ogc.Api.Features;
 using Honua.Protocols.Ogc.Api.Features.Models;
 using Honua.ServiceDefaults;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -508,11 +509,11 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
             CreateResults = [EditOperationResult.Failure("Database write error.", errorCode: 500)],
             WasRolledBack = true
         }));
-        var (logger, loggerProvider) = CreateCapturingLogger();
+        using var logs = new LogEventCapture();
         await using var fixture = new WebAppFixture()
             .WithTestLicense(HonuaEdition.Pro)
             .ReplaceService(writer)
-            .ConfigureServices(services => services.AddLogging(builder => builder.AddProvider(loggerProvider)));
+            .ConfigureServices(services => services.AddLogging(builder => builder.AddProvider(logs)));
         await fixture.InitializeAsync();
 
         var spans = new ConcurrentBag<Activity>();
@@ -529,20 +530,10 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
             Equals(activity.GetTagItem(HonuaTelemetry.Tags.Protocol), HonuaTelemetry.Protocols.OgcFeatures) &&
             Equals(activity.GetTagItem(HonuaTelemetry.Tags.Operation), "batch")).Subject;
         editSpan.Status.Should().Be(ActivityStatusCode.Error);
-        logger.ReceivedCalls()
-            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
-            .Should().Contain(call =>
-                Equals(call.GetArguments()[0], LogLevel.Error) &&
-                call.GetArguments()[2]!.ToString()!.Contains($"failed for collection {TestLayerId} with status 500", StringComparison.Ordinal));
-    }
-
-    private static (ILogger Logger, ILoggerProvider Provider) CreateCapturingLogger()
-    {
-        var logger = Substitute.For<ILogger>();
-        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
-        var provider = Substitute.For<ILoggerProvider>();
-        provider.CreateLogger(Arg.Any<string>()).Returns(logger);
-        return (logger, provider);
+        var failure = logs.Events.Should().ContainSingle(entry => entry.Properties.ContainsKey("CollectionId") && entry.Properties.ContainsKey("StatusCode")).Subject;
+        failure.Level.Should().Be(LogLevel.Error);
+        failure.Properties["CollectionId"]?.ToString().Should().Be(TestLayerId.ToString(CultureInfo.InvariantCulture));
+        failure.Properties["StatusCode"].Should().Be((int)HttpStatusCode.InternalServerError);
     }
 
     private static ActivityListener StartTelemetryListener(ConcurrentBag<Activity> spans)
