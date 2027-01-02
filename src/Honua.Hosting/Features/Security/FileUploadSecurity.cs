@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace Honua.Infrastructure.Security;
 
-internal static class FileUploadSecurity
+internal static partial class FileUploadSecurity
 {
     public const long DefaultMaxFileSizeBytes = 100 * 1024 * 1024;
 
@@ -73,9 +73,9 @@ internal static class FileUploadSecurity
         }
         .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly Regex _dangerousPatternRegex = new(
-        @"\.(exe|com|bat|cmd|scr|pif|vbs|js|jar|app|dmg|deb|rpm|msi|pkg)(\.|$)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    [GeneratedRegex(@"\.(exe|com|bat|cmd|scr|pif|vbs|js|jar|app|dmg|deb|rpm|msi|pkg)(\.|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex DangerousPatternRegex();
+
     private static readonly SearchValues<char> _pathSeparators = SearchValues.Create(new[] { '/', '\\' });
 
     public static Task<FileValidationResult> ValidateFileAsync(IFormFile file, CancellationToken cancellationToken = default)
@@ -182,7 +182,7 @@ internal static class FileUploadSecurity
         }
 
         // Check for dangerous executable patterns
-        if (_dangerousPatternRegex.IsMatch(baseName))
+        if (DangerousPatternRegex().IsMatch(baseName))
         {
             return FileValidationResult.Invalid("File type is not allowed for security reasons.");
         }
