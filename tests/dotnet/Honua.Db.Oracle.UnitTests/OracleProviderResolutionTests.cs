@@ -317,25 +317,10 @@ public class OracleProviderResolutionTests
 
     private static IFeatureReader CreateBoundReader(
         IOracleConnectionFactory factory,
-        LayerReadSecurityResolver readSecurity,
-        string? permanentFilterExpression = null)
+        LayerReadSecurityResolver readSecurity)
     {
         var provider = CreateOracleStore(factory, readSecurity: readSecurity);
         var binding = CreateBinding(provider, connection: null);
-        if (permanentFilterExpression is not null)
-        {
-            binding = binding with
-            {
-                Resource = binding.Resource with
-                {
-                    PermanentFilter = new MetadataV2PermanentFilter
-                    {
-                        Expression = permanentFilterExpression,
-                        Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
-                    }
-                }
-            };
-        }
 
         return ((IBindableFeatureDataProvider)provider).CreateReaderForBinding(binding);
     }

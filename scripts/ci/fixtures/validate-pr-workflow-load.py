@@ -514,7 +514,7 @@ class PullRequestLoadTests(unittest.TestCase):
 
     def test_new_concurrency_preserves_independent_non_pr_runs(self):
         names = ("availability-evidence-contract.yml", "capacity-evidence-contract.yml",
-                 "close-external-prs.yml", "gp-customcode-runtime.yml", "gp-lifecycle-qualification.yml",
+                 "close-external-prs.yml", "gp-customcode-runtime.yml", "gp-lifecycle-test-tool.yml",
                  "gp-qualification-harness-checks.yml", "mcp-inspector-pagination.yml", "release-bundle-tooling.yml")
         for name in names:
             with self.subTest(workflow=name):

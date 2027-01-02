@@ -173,6 +173,40 @@ public sealed class OgcCoveragesZarrGeoTiffTests
         response.Content.Headers.ContentType!.MediaType.Should().Be("image/tiff");
     }
 
+    [IntegrationTest]
+    [Protocol(TestProtocols.OgcApiCoverages)]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
+    public async Task Coverage_ZarrBacked_DownscaledGeoTiffBetween16And64MiB_ReturnsRequestedSize()
+    {
+        var objects = BuildLargeFillOnlyZarr(Root);
+        await using var fixture = await CreateZarrFixtureAsync(objects);
+        await fixture.InitializeAsync();
+        using var client = fixture.CreateClient();
+
+        using var response = await client.GetAsync(
+            CollectionPath + "/coverage?f=geotiff&scale-size=x(4),y(4)");
+
+        var body = await response.Content.ReadAsByteArrayAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(body));
+        response.Content.Headers.ContentType!.MediaType.Should().Be("image/tiff");
+        body[..4].Should().Equal(0x49, 0x49, 42, 0);
+        ReadTiffTagUInt32(body, 256).Should().Be(4u);
+        ReadTiffTagUInt32(body, 257).Should().Be(4u);
+        ReadFloatPixels(body, 16).Should().OnlyContain(value => MathF.Abs(value - 42f) < 0.001f);
+    }
+
+    private static Dictionary<string, byte[]> BuildLargeFillOnlyZarr(string root)
+        => new(StringComparer.Ordinal)
+        {
+            [root + "/.zgroup"] = System.Text.Encoding.UTF8.GetBytes("{\"zarr_format\":2}"),
+            [root + "/.zattrs"] = System.Text.Encoding.UTF8.GetBytes(
+                "{\"variables\":[\"temperature\"],\"primary_variable\":\"temperature\",\"crs_wkid\":4326,\"extent\":[-10,-10,10,10],\"x_dimension\":\"x\",\"y_dimension\":\"y\"}"),
+            [root + "/temperature/.zarray"] = System.Text.Encoding.UTF8.GetBytes(
+                "{\"chunks\":[512,512],\"compressor\":null,\"dtype\":\"<f4\",\"fill_value\":42,\"filters\":null,\"order\":\"C\",\"shape\":[2100,2100],\"zarr_format\":2}"),
+            [root + "/temperature/.zattrs"] = System.Text.Encoding.UTF8.GetBytes("{\"_ARRAY_DIMENSIONS\":[\"y\",\"x\"]}"),
+        };
+
     private static string CollectionPath => $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}";
 
     private static Task<WebAppFixture> CreateZarrFixtureAsync()
@@ -201,6 +235,18 @@ public sealed class OgcCoveragesZarrGeoTiffTests
             services.RemoveAll<ICloudRangeReader>();
             services.AddSingleton<ICloudRangeReader>(reader);
         });
+    }
+
+    private static uint ReadTiffTagUInt32(byte[] tiff, ushort tag)
+    {
+        var ifd = (int)BinaryPrimitives.ReadUInt32LittleEndian(tiff.AsSpan(4));
+        var entries = BinaryPrimitives.ReadUInt16LittleEndian(tiff.AsSpan(ifd));
+        var entry = Enumerable.Range(0, entries)
+            .Select(index => tiff.AsSpan(ifd + 2 + (index * 12), 12).ToArray())
+            .Single(candidate => BinaryPrimitives.ReadUInt16LittleEndian(candidate) == tag);
+        return BinaryPrimitives.ReadUInt16LittleEndian(entry.AsSpan(2)) == 3
+            ? BinaryPrimitives.ReadUInt16LittleEndian(entry.AsSpan(8))
+            : BinaryPrimitives.ReadUInt32LittleEndian(entry.AsSpan(8));
     }
 
     private static float[] ReadFloatPixels(byte[] tiff, int count)

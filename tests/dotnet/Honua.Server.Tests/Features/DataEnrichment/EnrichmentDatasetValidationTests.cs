@@ -122,4 +122,46 @@ public sealed class EnrichmentDatasetValidationTests
     public void DistanceMetersError_ZeroNegativeOrNotFinite_NamesTheRule(double distanceMeters)
         => EnrichmentDatasetValidation.DistanceMetersError(distanceMeters)
             .Should().Be("distanceMeters must be a positive number of meters.");
+
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Made with Natural Earth")]
+    [InlineData("© 2026 Honua — Natural Earth")]
+    public void AttributionError_AbsentOrPrintableSingleLine_IsNull(string? attribution)
+        => EnrichmentDatasetValidation.AttributionError(attribution).Should().BeNull();
+
+    [UnitTheory]
+    [InlineData("Line 1\nLine 2")]
+    [InlineData("Line 1\r\nX-Injected: true")]
+    [InlineData("Null\0Byte")]
+    [InlineData("Tab\tValue")]
+    [InlineData("Del\u007fValue")]
+    [InlineData("Line\u2028Separator")]
+    [InlineData("Paragraph\u2029Separator")]
+    public void AttributionError_ControlOrLineSeparator_IsRejected(string attribution)
+        => EnrichmentDatasetValidation.AttributionError(attribution)
+            .Should().Be("attribution must be a single line of printable characters without control characters.");
+
+    [UnitTest]
+    public void FormatAttributionHeaderValue_SanitizesControlAndEncodesNonAscii()
+    {
+        EnrichmentDatasetValidation.FormatAttributionHeaderValue("Made with Natural Earth")
+            .Should().Be("Made with Natural Earth");
+
+        var unicode = EnrichmentDatasetValidation.FormatAttributionHeaderValue("© 2026 Honua — Natural Earth");
+        unicode.Should().Be("%C2%A9 2026 Honua %E2%80%94 Natural Earth");
+        unicode!.All(static c => c is >= ' ' and <= '~').Should().BeTrue();
+        Uri.UnescapeDataString(unicode).Should().Be("© 2026 Honua — Natural Earth");
+
+        var literalPercent = EnrichmentDatasetValidation.FormatAttributionHeaderValue("100% open — %C2%A9");
+        literalPercent.Should().Be("100%25 open %E2%80%94 %25C2%25A9");
+        Uri.UnescapeDataString(literalPercent!).Should().Be("100% open — %C2%A9");
+
+        var legacy = EnrichmentDatasetValidation.FormatAttributionHeaderValue("Legacy\r\nInjected ©");
+        legacy.Should().Be("Legacy Injected %C2%A9");
+        legacy!.All(static c => c is >= ' ' and <= '~').Should().BeTrue();
+
+        EnrichmentDatasetValidation.FormatAttributionHeaderValue("\r\n\t\0").Should().BeNull();
+    }
 }

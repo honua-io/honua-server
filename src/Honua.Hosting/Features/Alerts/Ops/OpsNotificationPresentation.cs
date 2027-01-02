@@ -22,11 +22,14 @@ internal static class OpsNotificationPresentation
             return null;
         }
 
+        return TryParse(alertEvent.PayloadJson);
+    }
+
+    public static OpsAlertPayload? TryParse(string payloadJson)
+    {
         try
         {
-            return JsonSerializer.Deserialize(
-                alertEvent.PayloadJson,
-                OpsNotificationJsonContext.Default.OpsAlertPayload);
+            return JsonSerializer.Deserialize(payloadJson, OpsNotificationJsonContext.Default.OpsAlertPayload);
         }
         catch (JsonException)
         {

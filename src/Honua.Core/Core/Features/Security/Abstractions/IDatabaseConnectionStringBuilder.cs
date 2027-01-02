@@ -14,8 +14,4 @@ public interface IDatabaseConnectionStringBuilder
         string username,
         string password,
         SslMode sslMode);
-
-    Task<string> BuildConnectionStringAsync(DataConnection connection);
-
-    bool ValidateConnectionString(string connectionString);
 }
