@@ -153,8 +153,9 @@ when it finishes, so the evidence is still there when you come back to it.
   `autoPublish` that covers only the layer the job publishes, not other layers on the same table, and a job that
   is recovered after a server stop does not update attachment links. The layer
   is refreshed from the new rows; the table already holds them if only that refresh fails. The job then ends with
-  `import.published_layer_not_refreshed` without `autoPublish`, and reports a warning with it. Layers without
-  geometry follow the same rules.
+  `import.published_layer_not_refreshed` without `autoPublish`, or when it is recovered after a server stop, and
+  reports a warning otherwise. The refresh also runs when an `autoPublish` job is cancelled after its rows are
+  committed, or cannot publish. Layers without geometry follow the same rules.
 - **An incomplete read replaces nothing.** When the source returns fewer features than it reports, or returns
   none without reporting a count, a replacement fails with `import.source_incomplete` and the existing rows are
   kept. A first import fails with the same code, and creates no table, when the source repeats a page or returns

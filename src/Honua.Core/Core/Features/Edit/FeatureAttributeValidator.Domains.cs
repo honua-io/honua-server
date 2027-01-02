@@ -67,7 +67,7 @@ public static partial class FeatureAttributeValidator
 
     // One instant has several spellings, and a value may be judged after it was put in canonical form.
     private static bool MatchesTemporalCode(MetadataV2Field field, MetadataV2FieldDomain domain, object value)
-        => field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date &&
+        => field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.Time &&
            TryCanonicalizeTemporalValue(field.Type, value, AttributeValidationProfile.GeoServices) is { } canonical &&
            domain.CodedValues.Any(coded => TryCanonicalizeTemporalValue(
                field.Type, JsonElementConverter.ConvertToScalar(coded.Code), AttributeValidationProfile.GeoServices) == canonical);
@@ -88,32 +88,73 @@ public static partial class FeatureAttributeValidator
         }
         if (field.Type == MetadataV2FieldType.Decimal && value is string exactText)
         {
-            var numericDecimal = ExactAttributeValues.ParseDecimal(exactText);
-            if (ReadDecimalBound(domain.Range[0]) is not { } decimalMin ||
-                ReadDecimalBound(domain.Range[1]) is not { } decimalMax)
-            {
-                return $"Field '{field.Name}' has unsupported decimal range bounds.";
-            }
-            return numericDecimal < decimalMin || numericDecimal > decimalMax
-                ? $"Field '{field.Name}' value is outside the allowed range."
-                : null;
+            return ValidateDecimalRange(field, exactText, domain.Range);
         }
-        if (ReadDouble(value) is not { } numeric)
+        var numeric = IsTemporalRangeField(field.Type)
+            ? ReadTemporalRangeValue(field.Type, value)
+            : ReadDouble(value);
+        if (numeric is not { } resolved)
         {
             // Non-numeric value against a numeric range — type validation
             // already covers the canonical-type case; let it pass.
             return null;
         }
-        if (ReadRangeBound(domain.Range[0]) is not { } min ||
-            ReadRangeBound(domain.Range[1]) is not { } max)
+        if (ReadRangeBound(domain.Range[0]) is not { } rawMin ||
+            ReadRangeBound(domain.Range[1]) is not { } rawMax)
         {
             return null;
         }
-        if (numeric < min || numeric > max)
+        var min = NormalizeTemporalEpoch(field.Type, rawMin);
+        var max = NormalizeTemporalEpoch(field.Type, rawMax);
+        if (resolved < min || resolved > max)
         {
-            return $"Field '{field.Name}' value {numeric} is outside the allowed range [{min}, {max}].";
+            return $"Field '{field.Name}' value {FormatRangeBound(field.Type, resolved)} is outside the allowed range " +
+                   $"[{FormatRangeBound(field.Type, min)}, {FormatRangeBound(field.Type, max)}].";
         }
         return null;
+    }
+
+    private static string? ValidateDecimalRange(MetadataV2Field field, string exactText, IReadOnlyList<JsonElement> range)
+    {
+        var numericDecimal = ExactAttributeValues.ParseDecimal(exactText);
+        if (ReadDecimalBound(range[0]) is not { } decimalMin ||
+            ReadDecimalBound(range[1]) is not { } decimalMax)
+        {
+            return $"Field '{field.Name}' has unsupported decimal range bounds.";
+        }
+        return numericDecimal < decimalMin || numericDecimal > decimalMax
+            ? $"Field '{field.Name}' value is outside the allowed range."
+            : null;
+    }
+
+    private static bool IsTemporalRangeField(MetadataV2FieldType fieldType)
+        => fieldType is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.TimestampOffset;
+
+    private static double? ReadTemporalRangeValue(MetadataV2FieldType fieldType, object value)
+        => ReadDouble(value) is { } epochMs
+            ? NormalizeTemporalEpoch(fieldType, epochMs)
+            : TryReadTemporalEpochMilliseconds(fieldType, value);
+
+    private static double NormalizeTemporalEpoch(MetadataV2FieldType fieldType, double epochMs)
+    {
+        if (fieldType == MetadataV2FieldType.Date && IsWholeEpochInRange(epochMs))
+        {
+            var date = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds((long)epochMs).UtcDateTime);
+            return new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+        }
+        return epochMs;
+    }
+
+    private static string FormatRangeBound(MetadataV2FieldType fieldType, double value)
+    {
+        if (IsTemporalRangeField(fieldType) && IsWholeEpochInRange(value))
+        {
+            var instant = DateTimeOffset.FromUnixTimeMilliseconds((long)value);
+            return fieldType == MetadataV2FieldType.Date
+                ? FormatCanonicalDate(DateOnly.FromDateTime(instant.UtcDateTime))
+                : FormatCanonicalDateTime(instant);
+        }
+        return value.ToString(CultureInfo.InvariantCulture);
     }
 
     private static decimal? ReadDecimalBound(JsonElement bound)

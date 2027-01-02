@@ -227,7 +227,9 @@ internal sealed partial class GeoservicesLayerPublicationService
                     // classes here (relationship apply is a separate flow); pass none so relationship
                     // findings are not asserted against this single-layer publish.
                     ExpectedRelationships = [],
-                    ExpectedSubtypes = layerInfo.Subtypes
+                    ExpectedSubtypes = GeoservicesImportColumns.RemapSubtypes(
+                        layerInfo.Subtypes,
+                        GeoservicesImportColumns.Map(layerInfo))
                 }
             ]);
     }

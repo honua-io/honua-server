@@ -227,7 +227,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
         var field = context.TryGetField(property.PropertyName);
         if (_useJsonAttributes && field?.Type is MetadataV2FieldType.TimestampOffset or MetadataV2FieldType.Time)
         {
-            var text = $"NULLIF({QuoteIdentifier(_attributesColumn)} ->> '{EscapeSqlLiteral(field.Value.Name)}', '')";
+            var text = FormatJsonAttributeText(field.Value.Name);
             sql = field.Value.Type == MetadataV2FieldType.Time ? ExactTemporalSql.Time(text) : ExactTemporalSql.Timestamp(text);
             return true;
         }
@@ -584,6 +584,11 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             return TranslateLikeEscape(function, context, negate: true);
         }
 
+        if (string.Equals(function.FunctionName, "TOTALOFFSETMINUTES", StringComparison.OrdinalIgnoreCase))
+        {
+            return TranslateTotalOffsetMinutes(function, context);
+        }
+
         var args = function.Arguments
             .Select(arg => arg is GeometryLiteral
                 ? TranslateGeometryExpression(arg, context)
@@ -642,7 +647,6 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
                 : throw new ArgumentException("FRACTIONALSECONDS requires one argument"),
             "DATE" => args.Length == 1 ? $"({args[0]})::date" : throw new ArgumentException("DATE requires one argument"),
             "TIME" => args.Length == 1 ? $"({args[0]})::time" : throw new ArgumentException("TIME requires one argument"),
-            "TOTALOFFSETMINUTES" => args.Length == 1 ? $"(EXTRACT(TIMEZONE FROM {args[0]}) / 60)" : throw new ArgumentException("TOTALOFFSETMINUTES requires one argument"),
             "MINDATETIME" => args.Length == 0 ? "'-infinity'::timestamptz" : throw new ArgumentException("MINDATETIME requires no arguments"),
             "MAXDATETIME" => args.Length == 0 ? "'infinity'::timestamptz" : throw new ArgumentException("MAXDATETIME requires no arguments"),
 
@@ -670,7 +674,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
                 ? $"MOD({CastNumeric(args[0])}, {CastNumeric(args[1])})"
                 : throw new ArgumentException("MOD requires two arguments"),
             "CASEI" => $"LOWER({argString})",
-            "ACCENTI" => $"UNACCENT(LOWER({argString}))",
+            "ACCENTI" => $"UNACCENT({argString})",
 
             // Spatial functions per OGC standards
             "ST_AREA" => TranslateSpatialFunction("ST_Area", args, 1),
