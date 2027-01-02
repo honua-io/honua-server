@@ -224,7 +224,7 @@ public sealed class S3TransientAvailabilityTests
             .AddResource("res-cog-1", "cog-raster", MetadataV2ObjectType.RasterDataset)
             .AddStorageBinding("bind-cog-1", "res-cog-1", "rasters:1", storageLayerId: 1)
             .AddService("svc-cog-1", "cog-service", protocols: [ServiceProtocols.ImageServer])
-            .AddPublication("pub-cog-1", "svc-cog-1", "res-cog-1", layerIndex: 1, storageBindingId: "bind-cog-1", publicationType: MetadataV2LayerType.WmsLayer)
+            .AddPublication("pub-cog-1", "svc-cog-1", "res-cog-1", layerIndex: 1, storageBindingId: "bind-cog-1")
             .BuildProvider();
 
         var authorizer = Substitute.For<ILayerAccessAuthorizer>();

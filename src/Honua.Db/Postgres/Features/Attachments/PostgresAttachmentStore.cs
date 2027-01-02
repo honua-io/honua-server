@@ -171,81 +171,32 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             .ConfigureAwait(false);
     }
 
-    private readonly record struct AttachmentUpdateSpec
-    {
-        public required int LayerId { get; init; }
-        public required long FeatureId { get; init; }
-        public required Attachment Attachment { get; init; }
-        public required AttachmentKeywordChange Keywords { get; init; }
-    }
-
     public async Task<Attachment> UpdateAsync(int layerId, long featureId, Attachment attachment, CancellationToken cancellationToken = default)
     {
         AgentFeatureWriteGuard.EnsureAllowed();
-        var spec = new AttachmentUpdateSpec
-        {
-            LayerId = layerId,
-            FeatureId = featureId,
-            Attachment = attachment,
-            Keywords = AttachmentKeywordChange.Set(attachment.Keywords),
-        };
-        var (updated, _) = await UpdateAttachmentWithoutQuotaAsync(spec, cancellationToken).ConfigureAwait(false);
-        return updated;
-    }
-
-    private readonly record struct AttachmentRowTarget(
-        NpgsqlConnection Connection,
-        NpgsqlTransaction? Transaction,
-        CancellationToken CancellationToken);
-
-    private async Task<(Attachment Updated, string PreviousStoragePath)> UpdateAttachmentRowAsync(
-        AttachmentRowTarget target,
-        AttachmentUpdateSpec spec)
-    {
-        var (connection, transaction, cancellationToken) = target;
-        var tables = await ResolveTablesAsync(connection, transaction, false, cancellationToken).ConfigureAwait(false);
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var tables = await ResolveTablesAsync(connection, null, false, cancellationToken).ConfigureAwait(false);
         var sql = CreateAttachmentUpdateSql(tables.Attachments);
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue(spec.LayerId);
-        command.Parameters.AddWithValue(spec.FeatureId);
-        command.Parameters.AddWithValue(spec.Attachment.Id);
-        command.Parameters.AddWithValue(spec.Attachment.Filename);
-        command.Parameters.AddWithValue(spec.Attachment.ContentType);
-        command.Parameters.AddWithValue(spec.Attachment.Size);
-        command.Parameters.AddWithValue(spec.Attachment.StoragePath);
-        command.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, spec.Keywords.Value ?? (object)DBNull.Value);
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue(layerId);
+        command.Parameters.AddWithValue(featureId);
+        command.Parameters.AddWithValue(attachment.Id);
+        command.Parameters.AddWithValue(attachment.Filename);
+        command.Parameters.AddWithValue(attachment.ContentType);
+        command.Parameters.AddWithValue(attachment.Size);
+        command.Parameters.AddWithValue(attachment.StoragePath);
+        command.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, attachment.Keywords ?? (object)DBNull.Value);
         command.Parameters.AddWithValue(tables.Attachments);
-        command.Parameters.AddWithValue(spec.Keywords.ShouldUpdate);
+        command.Parameters.AddWithValue(true);
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
         {
-            throw new ResourceNotFoundException($"Attachment {spec.Attachment.Id} not found for update");
+            throw new ResourceNotFoundException($"Attachment {attachment.Id} not found for update");
         }
 
-        return (ReadAttachment(reader), reader.GetString(10));
-    }
-
-    private async Task<(Attachment Updated, string PreviousStoragePath)> UpdateWithinQuotaAsync(
-        AttachmentUpdateSpec spec,
-        CancellationToken cancellationToken)
-    {
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var database = new AttachmentPublicationTransaction(connection, transaction, cancellationToken);
-        await EnforceUploadQuotaAsync(database, spec.Attachment, excludedId: spec.Attachment.Id).ConfigureAwait(false);
-        var result = await UpdateAttachmentRowAsync(new AttachmentRowTarget(connection, transaction, cancellationToken), spec).ConfigureAwait(false);
-        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        return result;
-    }
-
-    private async Task<(Attachment Updated, string PreviousStoragePath)> UpdateAttachmentWithoutQuotaAsync(
-        AttachmentUpdateSpec spec,
-        CancellationToken cancellationToken)
-    {
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await UpdateAttachmentRowAsync(new AttachmentRowTarget(connection, null, cancellationToken), spec).ConfigureAwait(false);
+        return ReadAttachment(reader);
     }
 
     public async Task<Attachment> UpdateKeywordsAsync(
@@ -298,7 +249,8 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         Stream content,
         string? keywords = null,
         CancellationToken cancellationToken = default)
-        => await ReplaceAsync(
+    {
+        return await ReplaceAsync(
             new AttachmentReplacementRequest
             {
                 LayerId = layerId,
@@ -310,119 +262,6 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
                 Keywords = AttachmentKeywordChange.Set(keywords),
             },
             cancellationToken).ConfigureAwait(false);
-
-    public async Task<Attachment> ReplaceAsync(
-        AttachmentReplacementRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        AgentFeatureWriteGuard.EnsureAllowed();
-        var layerId = request.LayerId;
-        var featureId = request.FeatureId;
-        var attachmentId = request.AttachmentId;
-        var existingAttachment = await GetAsync(layerId, featureId, attachmentId, cancellationToken).ConfigureAwait(false);
-        if (!existingAttachment.HasValue)
-        {
-            throw new ResourceNotFoundException($"Attachment {attachmentId} not found for update");
-        }
-
-        var existing = existingAttachment.Value;
-        var sanitizedFilename = SanitizeFileName(request.Filename);
-        var folder = BuildAttachmentFolder(layerId, featureId);
-        var sizeBytes = request.Content.CanSeek ? request.Content.Length : (long?)null;
-
-        var uploadResult = await RequireFileStorage().UploadAsync(new FileUploadRequest
-        {
-            Content = request.Content,
-            FileName = sanitizedFilename,
-            ContentType = request.ContentType,
-            SizeBytes = sizeBytes,
-            Folder = folder
-        }, cancellationToken).ConfigureAwait(false);
-
-        if (!uploadResult.Success || uploadResult.File == null)
-        {
-            var message = uploadResult.ErrorMessage ?? "Attachment upload failed.";
-            AttachmentLog.AttachmentUploadFailed(_logger, layerId, featureId, message);
-            throw new InvalidOperationException(message);
-        }
-
-        var updatedAttachment = Attachment.Create(
-            existing.Id,
-            existing.FeatureId,
-            existing.LayerId,
-            sanitizedFilename,
-            uploadResult.File.ContentType,
-            uploadResult.File.SizeBytes,
-            existing.CreatedAt,
-            uploadResult.File.FileId,
-            request.Keywords.ShouldUpdate ? request.Keywords.Value : existing.Keywords);
-
-        Attachment updated;
-        string previousStoragePath;
-        var updateSpec = new AttachmentUpdateSpec
-        {
-            LayerId = layerId,
-            FeatureId = featureId,
-            Attachment = updatedAttachment,
-            Keywords = request.Keywords,
-        };
-        try
-        {
-            (updated, previousStoragePath) = _attachmentLimits is null
-                ? await UpdateAttachmentWithoutQuotaAsync(updateSpec, cancellationToken).ConfigureAwait(false)
-                : await UpdateWithinQuotaAsync(updateSpec, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception updateException) when (updateException is not OutOfMemoryException)
-        {
-            await QueueFailedUploadCleanupAsync(new FailedUploadCleanup
-            {
-                StoragePath = uploadResult.File.FileId,
-                LayerId = layerId,
-                FeatureId = featureId,
-                Operation = "replace metadata update failed",
-                Failure = updateException
-            }).ConfigureAwait(false);
-            throw;
-        }
-
-        // Delete the superseded blob outside the update catch block so a timeout or cancellation
-        // here cannot trigger compensating deletion of the newly committed object.
-        if (!string.Equals(previousStoragePath, updated.StoragePath, StringComparison.Ordinal))
-        {
-            try
-            {
-                var deleted = await RequireFileStorage().DeleteAsync(previousStoragePath, cancellationToken).ConfigureAwait(false);
-                if (!deleted)
-                {
-                    AttachmentLog.AttachmentFileMissing(_logger, previousStoragePath, layerId, featureId);
-                }
-            }
-            catch (OperationCanceledException ex)
-            {
-                await RecordFailedBlobDeleteAsync(new FailedBlobDelete
-                {
-                    StoragePath = previousStoragePath,
-                    LayerId = layerId,
-                    FeatureId = featureId,
-                    Reason = $"superseded-object delete was canceled after the metadata update committed ({ex.GetType().Name})"
-                }).ConfigureAwait(false);
-                throw;
-            }
-            // codeql[cs/catch-of-all-exceptions]: any storage failure becomes a persisted retry and orphan record so the committed metadata update is not rolled back
-            catch (Exception ex)
-            {
-                AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, previousStoragePath);
-                await RecordFailedBlobDeleteAsync(new FailedBlobDelete
-                {
-                    StoragePath = previousStoragePath,
-                    LayerId = layerId,
-                    FeatureId = featureId,
-                    Reason = ex.Message
-                }).ConfigureAwait(false);
-            }
-        }
-
-        return updated;
     }
 
     public async Task<bool> DeleteAsync(int layerId, long featureId, long attachmentId, CancellationToken cancellationToken = default)

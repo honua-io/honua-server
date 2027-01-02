@@ -267,7 +267,7 @@ public sealed class CogStandaloneTileTests
             .AddResource("res-cog-11", "cog-raster", MetadataV2ObjectType.RasterDataset)
             .AddStorageBinding("bind-cog-11", "res-cog-11", "rasters:1", storageLayerId: 1)
             .AddService("svc-cog-11", "cog-service", protocols: [ServiceProtocols.Wms])
-            .AddPublication("pub-cog-11", "svc-cog-11", "res-cog-11", layerIndex: 1, storageBindingId: "bind-cog-11", publicationType: MetadataV2LayerType.WmsLayer)
+            .AddPublication("pub-cog-11", "svc-cog-11", "res-cog-11", layerIndex: 1, storageBindingId: "bind-cog-11")
             .BuildProvider();
 
         var authorizer = Substitute.For<ILayerAccessAuthorizer>();

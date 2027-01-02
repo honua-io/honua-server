@@ -65,33 +65,35 @@ internal static partial class AttachmentHandler
         var existingAttachment = await call.AttachmentStore.GetAsync(call.LayerId, storageId, call.AttachmentId, cancellationToken);
         if (!existingAttachment.HasValue)
         {
-            return StandardErrorHelpers.CreateNotFound(call.Context,
-                $"Attachment {call.AttachmentId} not found for feature {call.FeatureId}");
+            return StandardErrorHelpers.CreateNotFound(call.Context, $"Attachment {call.AttachmentId} not found for feature {call.FeatureId}");
         }
 
-        if (call.File != null)
+        var replaceError = call.File != null
+            ? await ReplaceAttachmentFileAsync(call, storageId, cancellationToken)
+            : await ApplyKeywordsOnlyUpdateAsync(call, storageId, cancellationToken);
+        if (replaceError is not null)
         {
-            var replaceError = await ReplaceAttachmentFileAsync(call, storageId, cancellationToken);
-            if (replaceError is not null)
-            {
-                return replaceError;
-            }
-        }
-        else if (call.Keywords.ShouldUpdate)
-        {
-            await call.AttachmentStore.UpdateKeywordsAsync(
-                call.LayerId, storageId, call.AttachmentId, call.Keywords.Value, cancellationToken);
+            return replaceError;
         }
 
         LogUpdateAttachmentSuccess(call.Logger, call.LayerId, call.FeatureId, call.AttachmentId);
         return Results.Ok(new UpdateAttachmentResponse
         {
-            UpdateAttachmentResult = new UpdateAttachmentResult
-            {
-                ObjectId = call.AttachmentId,
-                Success = true
-            }
+            UpdateAttachmentResult = new UpdateAttachmentResult { ObjectId = call.AttachmentId, Success = true }
         });
+    }
+
+    private static async Task<IResult?> ApplyKeywordsOnlyUpdateAsync(
+        UpdateAttachmentCall call,
+        long storageId,
+        CancellationToken cancellationToken)
+    {
+        if (call.Keywords.ShouldUpdate)
+        {
+            await call.AttachmentStore.UpdateKeywordsAsync(call.LayerId, storageId, call.AttachmentId, call.Keywords.Value, cancellationToken);
+        }
+
+        return null;
     }
 
     private static async Task<IResult?> ReplaceAttachmentFileAsync(
@@ -147,12 +149,8 @@ internal static partial class AttachmentHandler
             call.Context,
             new AttachmentFileValidationRequest
             {
-                File = file,
-                Limits = call.Limits,
-                SecurityOptions = call.SecurityOptions,
-                Logger = call.Logger,
-                LayerId = call.LayerId,
-                FeatureId = call.FeatureId,
+                File = file, Limits = call.Limits, SecurityOptions = call.SecurityOptions,
+                Logger = call.Logger, LayerId = call.LayerId, FeatureId = call.FeatureId,
             },
             cancellationToken);
         if (validationError is not null)
@@ -160,18 +158,27 @@ internal static partial class AttachmentHandler
             return (string.Empty, validationError);
         }
 
+        var quotaError = await CheckReplacementQuotaAsync(call, storageId, cancellationToken);
+        return quotaError is not null ? (string.Empty, quotaError) : (normalizedContentType, null);
+    }
+
+    private static async Task<IResult?> CheckReplacementQuotaAsync(
+        UpdateAttachmentCall call,
+        long storageId,
+        CancellationToken cancellationToken)
+    {
         var existingAttachments = await call.AttachmentStore.ListAsync(call.LayerId, storageId, cancellationToken);
         var totalOtherAttachmentSize = existingAttachments
             .Where(existing => existing.Id != call.AttachmentId)
             .Sum(existing => existing.Size);
-        if (totalOtherAttachmentSize + file.Length > call.Limits.MaxTotalAttachmentSize)
+        if (totalOtherAttachmentSize + call.File!.Length > call.Limits.MaxTotalAttachmentSize)
         {
-            return (string.Empty, StandardErrorHelpers.CreateBadRequest(
+            return StandardErrorHelpers.CreateBadRequest(
                 call.Context,
-                $"Total attachment size would exceed maximum allowed ({call.Limits.MaxTotalAttachmentSize:N0} bytes)"));
+                $"Total attachment size would exceed maximum allowed ({call.Limits.MaxTotalAttachmentSize:N0} bytes)");
         }
 
-        return (normalizedContentType, null);
+        return null;
     }
 }
 
