@@ -182,10 +182,18 @@ class ScriptsPythonTestRatchetTests(unittest.TestCase):
             "tests/dotnet/Honua.TestKit/DatumGridPostgresFixture.cs",
             "tests/dotnet/Honua.TestKit/GeoServerFixture.cs",
             "src/Honua.Core/Core/Features/Assets/WorkTaskContracts.cs",
+            "tests/dotnet/Honua.Server.Tests/Features/FeatureStore/BranchVersioningOverlayReadScaleTests.cs",
+            "tests/dotnet/Honua.Server.Tests/Features/StagedUploads/StagedUploadMemoryTests.cs",
+            "tests/dotnet/Honua.Db.Postgres.Tests/Features/Raster/PostgresRasterStoreCatalogQueryTests.cs",
+            "tests/dotnet/Honua.Server.Tests/Scale/CogReprojectionScaleTests.cs",
         ):
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).is_file())
                 self.assertEqual(self._ci_surface_answer(path), "ci_surface=true")
+        self.assertEqual(
+            self._ci_surface_answer("tests/dotnet/Honua.Server.Tests/Scale/HypotheticalNewScaleTests.cs"),
+            "ci_surface=true",
+        )
         self.assertEqual(self._ci_surface_answer("tests/dotnet/Honua.TestKit/MapServerFixture.cs"), "ci_surface=false")
 
     def test_pr_touches_ci_surface_covers_all_ratchet_inputs(self) -> None:

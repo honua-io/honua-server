@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   evaluateReviewFirstDispatch,
+  isTransientApiError,
   stabilizeReviewFirstEvaluation,
 } = require('./review-first-dispatch');
 
@@ -159,4 +160,38 @@ test('final review and admission evidence must be stable as one joint snapshot',
     })),
     /review\/admission state changed during final joint snapshot/,
   );
+});
+
+test('transient API errors are retried during final stabilization without failing on first 5xx', async () => {
+  const transient = Object.assign(new Error('Bad Gateway'), { status: 502 });
+  let calls = 0;
+  const snapshot = {
+    review: { head, reasons: [] },
+    admission: { decision: { action: 'observe', runId: 100 }, runs: [run()] },
+  };
+  const result = await stabilizeReviewFirstEvaluation(async () => {
+    calls += 1;
+    if (calls === 2) throw transient;
+    return structuredClone(snapshot);
+  }, { retryDelayMs: 0 });
+  assert.deepEqual(result, snapshot);
+  assert.equal(calls, 3);
+  assert.equal(isTransientApiError(transient), true);
+  assert.equal(isTransientApiError(Object.assign(new Error('Forbidden'), { status: 403 })), false);
+  assert.equal(isTransientApiError(Object.assign(new Error('service unavailable for rule 502'), { status: 422 })), false);
+  assert.equal(isTransientApiError(new Error('502 Bad Gateway')), true);
+  assert.equal(isTransientApiError(new Error('Review-first review/admission state changed during final joint snapshot.')), false);
+});
+
+test('exhausted transient API errors preserve the error classification instead of drift', async () => {
+  const unavailable = Object.assign(new Error('Service Unavailable'), { status: 503 });
+  let calls = 0;
+  await assert.rejects(
+    stabilizeReviewFirstEvaluation(async () => {
+      calls += 1;
+      throw unavailable;
+    }, { maxAttempts: 3, retryDelayMs: 0 }),
+    error => error === unavailable && isTransientApiError(error),
+  );
+  assert.equal(calls, 3);
 });

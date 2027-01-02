@@ -315,7 +315,7 @@ def post_advisories(advisories: list[dict[str, Any]], target: DispatchTarget) ->
         )
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
             if resp.status not in HTTP_ACCEPTED_STATUSES:
-                raise RuntimeError(f"Advisory API returned HTTP {resp.status} for {advisory['advisoryId']}")
+                raise RuntimeError(f"Advisory API returned HTTP {resp.status}")
 
 
 def build_arg_parser() -> argparse.ArgumentParser:

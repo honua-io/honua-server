@@ -548,3 +548,50 @@ test('cancellation reasons are read once per swept cancelled run and for no othe
   await go(github);
   assert.deepEqual(github.calls.filter(([kind]) => kind === 'graphql'), [['graphql', 'suite-1']]);
 });
+
+function loadWorkflowSweepScript() {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const workflow = fs.readFileSync(
+    path.join(__dirname, '../../.github/workflows/scheduled-failure-issues.yml'),
+    'utf8',
+  );
+  const step = workflow.split('      - name: Open, update and close scheduled-failure issues\n')[1];
+  const script = step.split('          script: |\n')[1]
+    .split('\n').map(line => line.replace(/^ {12}/, '')).join('\n');
+  return new (Object.getPrototypeOf(async function () {}).constructor)(
+    'require', 'process', 'github', 'core', 'context', script,
+  );
+}
+
+async function runWorkflowSweep(execute, report) {
+  const events = [];
+  const summaryBuilder = {
+    addHeading() { return summaryBuilder; },
+    addRaw() { return summaryBuilder; },
+    async write() { events.push(['summary']); },
+  };
+  const coreMock = {
+    summary: summaryBuilder,
+    setFailed(message) { events.push(['failed', message]); },
+  };
+  const requireMock = name => (name.endsWith('scheduled-failure-issues.js') ? { sweep: async () => report } : {});
+  await execute(requireMock, { env: { GITHUB_WORKSPACE: '/w' } }, {}, coreMock, { repo: { owner: 'honua-io' } });
+  return events;
+}
+
+test('workflow sweep step fails after writing summary when report.errors is non-empty', async () => {
+  const execute = loadWorkflowSweepScript();
+  const withErrors = await runWorkflowSweep(execute, {
+    opened: [], reopened: [], updated: [], closed: [], errors: ['honua-server: 403'],
+  });
+  assert.equal(withErrors.length, 2);
+  assert.equal(withErrors[0][0], 'summary');
+  assert.equal(withErrors[1][0], 'failed');
+  assert.match(withErrors[1][1], /honua-server: 403/);
+
+  const clean = await runWorkflowSweep(execute, {
+    opened: [], reopened: [], updated: [], closed: [], errors: [],
+  });
+  assert.deepEqual(clean, [['summary']]);
+});

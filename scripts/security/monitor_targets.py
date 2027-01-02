@@ -176,14 +176,13 @@ def _run_check_fixable(args: argparse.Namespace) -> int:
     vex_doc = json.loads(vex_path.read_text(encoding="utf-8")) if vex_path.exists() else None
     retained = _rm.load_retained_modules()
     findings = find_fixable_actionable(trivy_doc, vex_doc, retained)
-    print(json.dumps({"fixableActionableCount": len(findings), "findings": findings}))
+    print(json.dumps({"fixableActionableCount": len(findings)}))
     if findings and args.mode == "fail":
-        for item in findings:
-            print(
-                f"::error::Unexcluded fixable {item['Severity']} CVE {item['VulnerabilityID']} "
-                f"in {item['PkgName']}@{item['InstalledVersion']} (fix: {item['FixedVersion']})",
-                file=sys.stderr,
-            )
+        print(
+            f"::error::Found {len(findings)} unexcluded fixable HIGH/CRITICAL finding(s); "
+            "advisory details are restricted from public logs and annotations.",
+            file=sys.stderr,
+        )
         return 1
     return 0
 

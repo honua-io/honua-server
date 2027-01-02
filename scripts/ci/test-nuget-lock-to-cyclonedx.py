@@ -125,6 +125,13 @@ class NuGetLockToCycloneDxTests(unittest.TestCase):
         self.assertNotIn("steps.build.outputs.digest", attest["with"]["subject-digest"])
         self.assertTrue(attest["with"]["push-to-registry"])
 
+    def test_router_validates_cyclonedx_workflow_pin_and_monitor_skips_it(self) -> None:
+        router = (ROOT / "scripts/ci/validate-ci-router.sh").read_text(encoding="utf-8")
+        self.assertIn("scripts/ci/test-nuget-lock-to-cyclonedx.py", router)
+
+        monitor = (ROOT / ".github/workflows/sbom-cve-monitor.yml").read_text(encoding="utf-8")
+        self.assertNotIn("test-nuget-lock-to-cyclonedx.py", monitor)
+
 
 if __name__ == "__main__":
     unittest.main()

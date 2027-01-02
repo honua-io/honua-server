@@ -77,6 +77,7 @@ matches_ci_surface() {
     .github/*|scripts/ci/*|scripts/*.py|scripts/*.sh|docker/*Dockerfile*|docker/*compose*.yml|docker/*compose*.yaml|docs/gis/data/capability-matrix.v1.json|docs/gis/data/client-certification-fixture-expansion.v2.json|tests/python/unit/test_validated_sample_inputs.py) return 0 ;;
     # Sources that router fixtures read.
     tests/dotnet/*/OgcMaps*.cs|tests/dotnet/Honua.TestKit/DatumGridPostgresFixture.cs|tests/dotnet/Honua.TestKit/GeoServerFixture.cs|src/Honua.Core/Core/Features/Assets/WorkTaskContracts.cs) return 0 ;;
+    tests/dotnet/*ScaleTests.cs|tests/dotnet/*/Scale/*.cs|tests/dotnet/Honua.Server.Tests/Features/StagedUploads/StagedUploadMemoryTests.cs|tests/dotnet/Honua.Db.Postgres.Tests/Features/Raster/PostgresRasterStoreCatalogQueryTests.cs) return 0 ;;
     *) return 1 ;;
   esac
 }

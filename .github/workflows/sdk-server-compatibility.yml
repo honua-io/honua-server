@@ -760,6 +760,7 @@ jobs:
           SERVER_SOURCE_SHA: ${{ inputs.server_current_ref }}
         run: |
           set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$SERVER_SOURCE_SHA"
           git show "$SERVER_SOURCE_SHA:tests/seed/base-schema.sql" > "$RUNNER_TEMP/sdk-release-base-schema.sql"
 
       - name: Setup Python

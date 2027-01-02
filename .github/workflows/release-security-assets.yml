@@ -48,6 +48,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      security-events: write
     env:
       SCAN_IMAGE: ${{ inputs.image }}
       SCAN_PLATFORM: ${{ inputs.platform }}
@@ -137,18 +138,54 @@ jobs:
           ignore-unfixed: false
           trivyignores: ${{ runner.temp }}/release-empty.trivyignore
           exit-code: '0'
+      - name: Write release assets SARIF
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: ${{ inputs.platform }}
+          TRIVY_VEX: ${{ steps.names.outputs.asset_name }}.openvex.json
+        with:
+          scan-type: image
+          image-ref: ${{ env.RESOLVED_IMAGE }}
+          scanners: vuln
+          format: sarif
+          output: release-assets.sarif
+          ignore-unfixed: false
+          trivyignores: ${{ runner.temp }}/release-empty.trivyignore
+          exit-code: '0'
       - name: Refuse a release image with a fixable high or critical finding
         run: |
           set -euo pipefail
           name="${{ steps.names.outputs.asset_name }}"
           python3 scripts/security/release_images.py verdict --unregistered --release "$RELEASE" \
             --identity existing-image-identity.json --trivy "$name.trivy.json" --output "$name.verdict.json"
+          python3 - "$name" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          name = sys.argv[1]
+          verdict = json.loads(Path(f"{name}.verdict.json").read_text(encoding="utf-8"))
+          summary = {
+              "status": verdict["status"],
+              "findingCount": verdict["findingCount"],
+              "suppressedCount": len(verdict["suppressedFindings"]),
+              "blockingCount": len(verdict["blockingFindings"]),
+          }
+          Path(f"{name}.summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+          PY
           {
             echo "## Release security assets: $name"
             echo "- Attestation-free platform manifest: \`$PLATFORM_REF\`"
             jq -r '"- Findings: \(.findingCount); documented not affected (VEX): \(.suppressedFindings|length); fixable high/critical: \(.blockingFindings|length)"' "$name.verdict.json"
+            echo "- Finding detail is uploaded to GitHub Code Scanning under \`trivy-release-assets-${SCAN_PLATFORM#linux/}\`."
           } >> "$GITHUB_STEP_SUMMARY"
           jq -e '.status == "pass"' "$name.verdict.json" >/dev/null
+      - name: Upload release assets SARIF to GitHub Code Scanning
+        if: ${{ !cancelled() && hashFiles('release-assets.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: release-assets.sarif
+          category: trivy-release-assets-${{ inputs.platform == 'linux/arm64' && 'arm64' || 'amd64' }}
       - name: Upload release security assets
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -157,8 +194,7 @@ jobs:
           path: |
             ${{ steps.names.outputs.asset_name }}.openvex.json
             ${{ steps.names.outputs.asset_name }}.spdx.json
-            ${{ steps.names.outputs.asset_name }}.trivy.json
-            ${{ steps.names.outputs.asset_name }}.verdict.json
+            ${{ steps.names.outputs.asset_name }}.summary.json
             ${{ steps.names.outputs.asset_name }}.attestation-free-ref.txt
             requested-manifest.json
           if-no-files-found: error

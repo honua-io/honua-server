@@ -90,6 +90,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture ci-layer-execution-proof-receipt "${PYTHON_BIN}" scripts/ci/test_layer_execution_proof_receipt.py
   run_fixture ci-review-paths "${PYTHON_BIN}" scripts/ci/review_paths.test.py
   run_fixture ci-multi-project-shard "${PYTHON_BIN}" scripts/ci/test-multi-project-shard.py
+  run_fixture ci-nuget-lock-to-cyclonedx "${PYTHON_BIN}" scripts/ci/test-nuget-lock-to-cyclonedx.py
   run_fixture ci-shard-projects "${PYTHON_BIN}" scripts/ci/test-shard-projects.py
   run_fixture ci-summarize-arm64-gc-benchmark "${PYTHON_BIN}" scripts/ci/test-summarize-arm64-gc-benchmark.py
   run_fixture ci-aot-container-fixture "${PYTHON_BIN}" -m unittest discover -s scripts/ci -p 'test_aot_container_fixture.py' -v
@@ -137,6 +138,10 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-pr-workflow-load.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-pr-workflow-load.py
   run_fixture scripts/ci/fixtures/validate-ogc-rc-workflows.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-ogc-rc-workflows.py
   run_fixture scripts/ci/fixtures/validate-testcontainer-images.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-testcontainer-images.py
+  run_fixture scripts/ci/fixtures/validate-gdal-driver-e2e.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-gdal-driver-e2e.py
+  run_fixture scripts/ci/fixtures/validate-provider-http-smoke.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-provider-http-smoke.py
+  run_fixture scripts/ci/fixtures/validate-scale-nightly-coverage.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-scale-nightly-coverage.py
+  run_fixture scripts/ci/fixtures/validate-security-workflows.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-security-workflows.py
   run_fixture scripts/ci/apt-update-retry.test.py "${PYTHON_BIN}" scripts/ci/apt-update-retry.test.py
   run_fixture scripts/ci/fixtures/validate-advisory-runner.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-advisory-runner.py
   run_fixture scripts/ci/fixtures/validate-heavy-runners.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-heavy-runners.py

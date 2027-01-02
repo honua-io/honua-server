@@ -219,6 +219,25 @@ class GateTests(unittest.TestCase):
         self.assertIn("Published SDKs x preview HTTP base-seed", content)
         self.assertIn(".facet_scope.complete == true", content)
 
+    def test_workflow_fetches_candidate_commit_before_materializing_seed(self) -> None:
+        workflow = REPOSITORY_ROOT / ".github/workflows/sdk-server-compatibility.yml"
+        content = workflow.read_text(encoding="utf-8")
+        job_section = content.split("  sdk-release-certification:\n", 1)[1]
+        checkout = job_section.split("- name: Reject coordinate drift", 1)[0]
+        materialize = job_section.split("- name: Materialize candidate seed", 1)[1].split("- name: Setup Python", 1)[0]
+        has_full_history = "fetch-depth: 0" in checkout
+        git_show_pos = materialize.find('git show "$SERVER_SOURCE_SHA:')
+        self.assertGreaterEqual(git_show_pos, 0, "Materialize candidate seed must read base-schema.sql via git show")
+        before_show = materialize[:git_show_pos]
+        fetches_candidate = (
+            "git fetch" in before_show
+            and ("$SERVER_SOURCE_SHA" in before_show or "${SERVER_SOURCE_SHA}" in before_show)
+        )
+        self.assertTrue(
+            has_full_history or fetches_candidate,
+            "sdk-release-certification must set fetch-depth: 0 or fetch $SERVER_SOURCE_SHA before git show",
+        )
+
     def test_jq_rejects_an_incomplete_facet_scope(self) -> None:
         if subprocess.run(["which", "jq"], capture_output=True).returncode != 0:
             self.skipTest("jq is not installed")

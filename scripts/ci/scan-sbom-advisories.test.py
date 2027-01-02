@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 def _load_converter():
@@ -161,6 +162,22 @@ class AdvisoryConversionTests(unittest.TestCase):
             _write_json(os.path.join(tmp, "clean.trivy.json"), {"Results": []})
             self.assertEqual(0, conv.main(command))
             self.assertIn("No actionable HIGH/CRITICAL", summary.read_text(encoding="utf-8"))
+
+    def test_dispatch_error_omits_advisory_detail(self) -> None:
+        advisory = {
+            "advisoryId": "ADV-SECRET-2026-1234",
+            "cveId": "CVE-2026-1234",
+            "component": "honua-server",
+        }
+        target = conv.DispatchTarget(url="https://support.example/api/v1/security/advisories", operator_key="token")
+        response = mock.MagicMock(status=204)
+        response.__enter__.return_value = response
+        with mock.patch("urllib.request.urlopen", return_value=response):
+            with self.assertRaises(RuntimeError) as ctx:
+                conv.post_advisories([advisory], target)
+        self.assertIn("204", str(ctx.exception))
+        for sensitive in ("ADV-SECRET-2026-1234", "CVE-2026-1234"):
+            self.assertNotIn(sensitive, str(ctx.exception))
 
 
 if __name__ == "__main__":

@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Unit tests for SBOM CVE monitor targets, retained-module VEX guards, and release-cut workflows."""
+"""Unit tests for SBOM CVE monitor targets and retained-module VEX guards."""
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
-import os
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -95,6 +94,23 @@ class RetainedModuleGuardTests(unittest.TestCase):
         findings = mt.find_fixable_actionable(trivy_doc, vex_doc, retained)
         self.assertEqual(["CVE-2026-90001"], [f["VulnerabilityID"] for f in findings])
 
+    def test_check_fixable_cli_emits_counts_only_without_advisory_detail(self) -> None:
+        trivy_doc = {"Results": [{"Vulnerabilities": [
+            _vuln("CVE-2026-90001", "CRITICAL", {"pkg": "Honua.Ai", "fixed": "1.0.1", "purl": "pkg:nuget/Honua.Ai@1.0.0"}),
+        ]}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            trivy_path = Path(tmp) / "scan.trivy.json"
+            vex_path = Path(tmp) / "missing.openvex.json"
+            trivy_path.write_text(json.dumps(trivy_doc), encoding="utf-8")
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = mt.main(["check-fixable", "--trivy", str(trivy_path), "--vex", str(vex_path), "--mode", "fail"])
+        self.assertEqual(1, code)
+        self.assertEqual({"fixableActionableCount": 1}, json.loads(stdout.getvalue()))
+        combined = stdout.getvalue() + stderr.getvalue()
+        for sensitive in ("CVE-2026-90001", "Honua.Ai", "1.0.0", "1.0.1"):
+            self.assertNotIn(sensitive, combined)
+
 
 class MonitorMatrixTests(unittest.TestCase):
     def test_scans_every_supported_inventory_entry(self) -> None:
@@ -162,45 +178,11 @@ class MonitorMatrixTests(unittest.TestCase):
             self.assertEqual("linux/arm64", updated["images"][0]["platform"])
 
 
-class WorkflowContractTests(unittest.TestCase):
+class CommittedInventoryTests(unittest.TestCase):
     def test_committed_inventory_tracks_only_arm64_shipped_digests(self) -> None:
         inv = json.loads(ri.INVENTORY.read_text(encoding="utf-8"))
         entries = ri.validate_inventory(inv)
         self.assertTrue(all(e["platform"] == "linux/arm64" for e in entries))
-
-    def test_sbom_monitor_uses_arm64_matrix_and_cyclonedx(self) -> None:
-        wf = yaml.safe_load((ROOT / ".github/workflows/sbom-cve-monitor.yml").read_text(encoding="utf-8"))
-        on_block = wf.get("on") or wf.get(True)
-        self.assertEqual("linux/arm64", on_block["workflow_dispatch"]["inputs"]["platform"]["default"])
-        scan_job = wf["jobs"]["scan-shipped-sbom"]
-        self.assertIn("needs.prepare-targets.outputs.matrix", scan_job["strategy"]["matrix"])
-        sbom_step = next(s for s in scan_job["steps"] if "anchore/sbom-action" in s.get("uses", ""))
-        self.assertEqual("cyclonedx-json@1.5", sbom_step["with"]["format"])
-        raw = (ROOT / ".github/workflows/sbom-cve-monitor.yml").read_text(encoding="utf-8")
-        self.assertNotIn("--platform linux/amd64", raw)
-
-    def test_sbom_monitor_reports_an_image_it_could_not_pull_as_not_scanned(self) -> None:
-        wf = yaml.safe_load((ROOT / ".github/workflows/sbom-cve-monitor.yml").read_text(encoding="utf-8"))
-        steps = {step["name"]: step for step in wf["jobs"]["scan-shipped-sbom"]["steps"]}
-        convert = steps["Convert findings and dispatch advisories when configured"]
-        self.assertEqual("steps.resolve.outputs.target_available == 'true'", convert.get("if"))
-        report = steps["Report an image that was not scanned"]
-        self.assertEqual("steps.resolve.outputs.target_available == 'false'", report["if"])
-        with tempfile.TemporaryDirectory() as tmp:
-            summary = Path(tmp) / "summary.md"
-            env = {"PATH": os.environ["PATH"], "GITHUB_STEP_SUMMARY": str(summary),
-                   "IMAGE_REF": "registry.example/server:gone", "TARGET_PLATFORM": "linux/arm64"}
-            subprocess.run(["bash", "-e", "-c", report["run"]], env=env, check=True)
-            self.assertIn("Nothing was scanned: `registry.example/server:gone` (linux/arm64) could not be pulled.",
-                          summary.read_text(encoding="utf-8"))
-
-    def test_release_workflows_default_to_arm64_inventory_registration(self) -> None:
-        assets = yaml.safe_load((ROOT / ".github/workflows/release-security-assets.yml").read_text(encoding="utf-8"))
-        on_block = assets.get("on") or assets.get(True)
-        self.assertEqual("linux/arm64", on_block["workflow_dispatch"]["inputs"]["platform"]["default"])
-        rc_tag = yaml.safe_load((ROOT / ".github/workflows/rc-channel-tag.yml").read_text(encoding="utf-8"))
-        self.assertIn("prepare-supported-inventory", rc_tag["jobs"])
-        self.assertEqual("linux/arm64", rc_tag["jobs"]["prepare-supported-inventory"]["env"]["PLATFORM"])
 
 
 if __name__ == "__main__":

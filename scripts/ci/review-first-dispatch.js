@@ -179,9 +179,62 @@ function evaluateReviewFirstDispatch({
   };
 }
 
-async function stabilizeReviewFirstEvaluation(evaluate) {
-  const first = await evaluate();
-  const second = await evaluate();
+const HTTP_INTERNAL_SERVER_ERROR = 500;
+const HTTP_BAD_GATEWAY = 502;
+const HTTP_SERVICE_UNAVAILABLE = 503;
+const HTTP_GATEWAY_TIMEOUT = 504;
+const TRANSIENT_HTTP_STATUSES = new Set([
+  HTTP_INTERNAL_SERVER_ERROR,
+  HTTP_BAD_GATEWAY,
+  HTTP_SERVICE_UNAVAILABLE,
+  HTTP_GATEWAY_TIMEOUT,
+]);
+const TRANSIENT_ERROR_CODES = new Set([
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
+
+function isTransientApiError(error) {
+  if (!error || typeof error !== 'object') return false;
+  const status = Number(error.status ?? error.response?.status ?? 0);
+  if (Number.isFinite(status) && status > 0) return TRANSIENT_HTTP_STATUSES.has(status);
+  if (typeof error.code === 'string' && TRANSIENT_ERROR_CODES.has(error.code)) return true;
+  return /\b(?:500|502|503|504)\b|bad gateway|service unavailable|gateway timeout/i.test(
+    String(error.message ?? ''),
+  );
+}
+
+async function delayBeforeRetry(delayMs, attempt) {
+  if (delayMs > 0) {
+    await new Promise(resolve => setTimeout(resolve, delayMs * attempt));
+  }
+}
+
+async function attemptEvaluation(evaluate, attempt, { maxAttempts, retryDelayMs }) {
+  try {
+    return { ok: true, value: await evaluate() };
+  } catch (error) {
+    if (!isTransientApiError(error) || attempt >= maxAttempts) throw error;
+    await delayBeforeRetry(retryDelayMs, attempt);
+    return { ok: false };
+  }
+}
+
+async function callWithTransientRetry(evaluate, options = {}) {
+  const settings = { maxAttempts: 3, retryDelayMs: 250, ...options };
+  for (let attempt = 1; ; attempt += 1) {
+    const result = await attemptEvaluation(evaluate, attempt, settings);
+    if (result.ok) return result.value;
+  }
+}
+
+async function stabilizeReviewFirstEvaluation(evaluate, retryOptions) {
+  const first = await callWithTransientRetry(evaluate, retryOptions);
+  const second = await callWithTransientRetry(evaluate, retryOptions);
   if (!isDeepStrictEqual(first, second)) {
     throw new Error('Review-first review/admission state changed during final joint snapshot.');
   }
@@ -195,6 +248,7 @@ module.exports = {
   PR_GATE_WORKFLOW,
   WAIT_FOR_REVIEW_STEP,
   evaluateReviewFirstDispatch,
+  isTransientApiError,
   selectExactAdmissionRun,
   stabilizeReviewFirstEvaluation,
 };

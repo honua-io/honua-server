@@ -394,7 +394,6 @@ jobs:
     name: Quarantined tests / ${{ matrix.suffix }}
     needs: quarantine-plan
     if: needs.quarantine-plan.outputs.count != '0'
-    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
@@ -428,6 +427,7 @@ jobs:
           scripts/ci/dotnet-restore-retry.sh "${TEST_PROJECT}"
           dotnet build "${TEST_PROJECT}" --no-restore --configuration Release
       - name: Observe quarantined tests without retry or exclusion
+        continue-on-error: true
         env:
           HONUA_SERVER_TEST_CSPROJ: ${{ matrix.project }}
           HONUA_SERVER_TEST_SHARD_NAME: quarantined-${{ matrix.suffix }}
@@ -440,6 +440,13 @@ jobs:
           HONUA_TEST_QUARANTINE_OBSERVE: 'true'
           HONUA_TEST_DB_URL: Host=localhost;Port=5432;Database=honua_test;Username=honua;Password=ci-${{ github.run_id }}-${{ github.run_attempt }}
         run: scripts/ci/run-server-test-shard.sh
+      - name: Verify quarantined test evidence exists
+        run: |
+          set -euo pipefail
+          if ! find artifacts/test-results -type f -name '*.trx' -size +0c | grep -q .; then
+            echo "::error::No non-empty *.trx evidence produced for quarantined-${{ matrix.suffix }}."
+            exit 1
+          fi
       - name: Retain quarantined test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

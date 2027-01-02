@@ -658,6 +658,7 @@ jobs:
             scripts.certification.test_roster_contract_readiness \
             scripts.certification.test_record_roster_verdicts \
             scripts.certification.test_verify_mcp_live_certification
+          python3 -m unittest discover -s certification/bounded-roster/tests
 
       - name: Verify certification producer context and harness controls
         run: |

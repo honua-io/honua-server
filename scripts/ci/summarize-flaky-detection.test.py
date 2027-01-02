@@ -230,5 +230,32 @@ class FlakeHuntPlanTests(unittest.TestCase):
             self.assertEqual(row["job_timeout_minutes"], row["test_timeout_minutes"] * 2 + 25)
 
 
+class QuarantinedTestsWorkflowTests(unittest.TestCase):
+    def _load_job(self) -> dict:
+        import yaml
+
+        root = Path(__file__).resolve().parents[2]
+        workflow = yaml.safe_load((root / ".github/workflows/flaky-detection.yml").read_text(encoding="utf-8"))
+        return workflow["jobs"]["quarantined-tests"]
+
+    def test_quarantined_tests_propagates_non_test_failures(self) -> None:
+        job = self._load_job()
+        self.assertNotEqual(job.get("continue-on-error"), True)
+        steps_by_name = {step.get("name"): step for step in job["steps"] if step.get("name")}
+        observe = steps_by_name["Observe quarantined tests without retry or exclusion"]
+        self.assertTrue(observe.get("continue-on-error"))
+        for name, step in steps_by_name.items():
+            if name != "Observe quarantined tests without retry or exclusion":
+                self.assertNotEqual(step.get("continue-on-error"), True, name)
+
+    def test_quarantined_tests_fails_on_missing_trx_evidence(self) -> None:
+        job = self._load_job()
+        steps_by_name = {step.get("name"): step for step in job["steps"] if step.get("name")}
+        verify = steps_by_name.get("Verify quarantined test evidence exists")
+        self.assertIsNotNone(verify)
+        self.assertIn("*.trx", verify["run"])
+        self.assertIn("exit 1", verify["run"])
+
+
 if __name__ == "__main__":
     unittest.main()
