@@ -8587,6 +8587,10 @@
     {
       "name": "Elevation and Terrain Analysis",
       "shard_name": "Elevation and Terrain Analysis",
+      "client_lanes": [
+        "cesium",
+        "openlayers"
+      ],
       "dispatch_rank": 2.4,
       "artifact_suffix": "elevation-and-terrain-analysis",
       "log_name": "server-tests-elevation-and-terrain-analysis",

@@ -157,7 +157,7 @@ internal sealed class CloudStoragePublicExportStateStore(
         var records = new List<PromotedExportRecord>();
         foreach (var file in files)
         {
-            var key = !string.IsNullOrWhiteSpace(file.StoragePath) ? file.StoragePath : file.FileId;
+            var key = ResolveObjectKey(file);
             if (string.IsNullOrWhiteSpace(key) || !key.StartsWith(PromotedPrefix, StringComparison.Ordinal))
             {
                 continue;
@@ -205,7 +205,7 @@ internal sealed class CloudStoragePublicExportStateStore(
         var records = new List<PublicExportRevocationRecord>();
         foreach (var file in files)
         {
-            var key = !string.IsNullOrWhiteSpace(file.StoragePath) ? file.StoragePath : file.FileId;
+            var key = ResolveObjectKey(file);
             if (string.IsNullOrWhiteSpace(key) || !key.StartsWith(RevocationPrefix, StringComparison.Ordinal))
             {
                 continue;
@@ -221,6 +221,9 @@ internal sealed class CloudStoragePublicExportStateStore(
 
         return records;
     }
+
+    private static string ResolveObjectKey(CloudFile file)
+        => !string.IsNullOrWhiteSpace(file.FileId) ? file.FileId : file.StoragePath;
 
     private async Task<IReadOnlyList<CloudFile>> ListAllOrFailClosedAsync(
         string folder,
