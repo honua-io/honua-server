@@ -75,6 +75,42 @@ public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/geoservices-rest/migrations/{runId}/manifest")]
+    public async Task RecordManifest_WithNonUtcCreatedAtOffset_PersistsUtcInstant()
+    {
+        var nonUtc = DateTimeOffset.Parse("2026-12-28T10:00:00-05:00", System.Globalization.CultureInfo.InvariantCulture);
+        var expectedUtc = nonUtc.ToUniversalTime();
+
+        var response = await _client.PostAsJsonAsync(
+            "/api/v1/admin/import/geoservices-rest/migrations/run-offset/manifest",
+            new
+            {
+                sourceUrl = "https://example.com/arcgis/rest/services/Offset/FeatureServer",
+                sourceDisplayName = "Offset Source",
+                sourceVersion = "11.2",
+                createdAt = "2026-12-28T10:00:00-05:00",
+                actor = "honua-migrate",
+                manifest = BuildManifest(targetCount: 1)
+            });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using (var recordPayload = await response.Content.ReadFromJsonAsync<JsonDocument>())
+        {
+            var recorded = recordPayload!.RootElement.GetProperty("createdAt").GetDateTimeOffset();
+            recorded.Offset.Should().Be(TimeSpan.Zero);
+            recorded.Should().Be(expectedUtc);
+        }
+
+        var listResponse = await _client.GetAsync("/api/v1/admin/import/geoservices-rest/migrations?sourceUrl=Offset");
+        listResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var listPayload = await listResponse.Content.ReadFromJsonAsync<JsonDocument>();
+        var item = listPayload!.RootElement.GetProperty("items")[0];
+        var stored = item.GetProperty("createdAt").GetDateTimeOffset();
+        stored.Offset.Should().Be(TimeSpan.Zero);
+        stored.Should().Be(expectedUtc);
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/geoservices-rest/migrations/{runId}/parity")]
     public async Task RecordParity_WithoutManifest_ReturnsConflict()
     {

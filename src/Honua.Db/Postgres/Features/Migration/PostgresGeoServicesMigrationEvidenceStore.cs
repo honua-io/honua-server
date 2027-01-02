@@ -70,7 +70,7 @@ internal sealed class PostgresGeoServicesMigrationEvidenceStore : IGeoServicesMi
         command.Parameters.AddWithValue("@source_display_name", (object?)record.SourceDisplayName ?? DBNull.Value);
         command.Parameters.AddWithValue("@source_version", (object?)record.SourceVersion ?? DBNull.Value);
         command.Parameters.AddWithValue("@actor", (object?)record.Actor ?? DBNull.Value);
-        command.Parameters.AddWithValue("@created_at", record.CreatedAt);
+        command.Parameters.AddWithValue("@created_at", record.CreatedAt.ToUniversalTime());
         command.Parameters.AddWithValue("@target_resource_count", manifest.TargetResources.Length);
         command.Parameters.Add(new NpgsqlParameter("@manifest_json", NpgsqlDbType.Jsonb)
         {
