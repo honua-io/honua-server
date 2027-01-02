@@ -247,7 +247,7 @@ extract_uncounted_ctl_failures() {
         }
 
         END {
-            if (name != "" && result == "6" && index(tolower(name), prefix) != 1) {
+            if (name != "" && result != "" && result != "1" && index(tolower(name), prefix) != 1) {
                 print name;
             }
         }

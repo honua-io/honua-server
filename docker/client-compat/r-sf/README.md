@@ -22,6 +22,7 @@ server, and writes one `.cert.json` evidence envelope per protocol.
 | `certification/cert_envelope.R` | Envelope writer — the R mirror of `tests/python/shared/cert_envelope.py`. Same field order, status vocabulary, worst-status-wins rule, and the fail-closed "applicable but not executed ⇒ `skip`" rule. |
 | `certification/canonical_fixture.R` | Fixture expectations — the R mirror of `tests/python/shared/canonical_fixture.py`. Do not invent lane-local numbers here. |
 | `certification/run_sf_lane.R` | The driver: every CERT/NB case, one function each, each independently `tryCatch`-trapped. |
+| `certification/test_admin_credentials.R` | Server-free tests for the admin key the driver sends. `run.sh` runs them after the driver; a failure fails the lane. |
 
 ## What it asserts
 

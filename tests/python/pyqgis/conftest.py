@@ -26,11 +26,11 @@ from pathlib import Path
 from typing import Generator
 from urllib.request import urlopen
 
-import httpx
 import pytest
 from _pytest.reports import TestReport
 
 from shared import canonical_fixture
+from shared.cert_envelope import read_server_version
 from shared.postgis import PostGISFixture
 from shared.server import HonuaServer
 from shared.process_ports import server_port
@@ -270,20 +270,7 @@ def _utc_now_compact() -> str:
 
 
 def _read_server_version(base_url: str) -> str:
-    configured = os.getenv("HONUA_PYQGIS_SERVER_VERSION")
-    if configured:
-        return configured
-    try:
-        response = httpx.get(f"{base_url}/api/v1/admin/version", timeout=15.0)
-        response.raise_for_status()
-        payload = response.json()
-        return (
-            payload.get("data", {}).get("version")
-            or payload.get("version")
-            or "unknown"
-        )
-    except (httpx.HTTPError, ValueError, TypeError):
-        return "unknown"
+    return read_server_version(base_url, override_env="HONUA_PYQGIS_SERVER_VERSION")
 
 
 def _read_server_commit(project_root: Path) -> str:
@@ -607,10 +594,7 @@ def make_wfs_layer(base_url: str, typename: str, *, extra_params: str = ""):
 
 
 def render_layer_headless(layer, width: int = 256, height: int = 256) -> bytes:
-    """Render a QGIS vector layer to a PNG image and return raw bytes.
-
-    Returns empty bytes if rendering fails. The caller asserts on the result.
-    """
+    """Render a QGIS vector layer to a PNG image, returning empty bytes on error."""
     from qgis.core import (
         QgsCoordinateReferenceSystem,
         QgsCoordinateTransform,
@@ -623,32 +607,29 @@ def render_layer_headless(layer, width: int = 256, height: int = 256) -> bytes:
 
     project = QgsProject.instance()
     project.addMapLayer(layer, False)
+    try:
+        # setExtent does not reproject: an untransformed lon/lat extent would collapse to a
+        # tiny strip and the features would render outside the view.
+        target_crs = QgsCoordinateReferenceSystem("EPSG:3857")
+        extent_xform = QgsCoordinateTransform(layer.crs(), target_crs, project)
+        extent_in_target = extent_xform.transformBoundingBox(layer.extent())
 
-    # Visual / style slice geodesy lock — render in EPSG:3857 so the slice
-    # scenarios match the JS lanes that use Web Mercator. The OAPIF provider
-    # sources EPSG:4326 features and QGIS reprojects them on the fly.
-    # QgsMapSettings.setExtent stores its argument as-is and the renderer
-    # interprets the values in the destination CRS, so the layer extent must
-    # be projected into EPSG:3857 before it is handed to setExtent — without
-    # the transform, a 4326 lon/lat rectangle would collapse to a sub-meter
-    # strip near the prime meridian and the features would render outside
-    # the visible region.
-    target_crs = QgsCoordinateReferenceSystem("EPSG:3857")
-    extent_xform = QgsCoordinateTransform(layer.crs(), target_crs, project)
-    extent_in_target = extent_xform.transformBoundingBox(layer.extent())
+        settings = QgsMapSettings()
+        settings.setDestinationCrs(target_crs)
+        settings.setLayers([layer])
+        settings.setOutputSize(QSize(width, height))
+        settings.setExtent(extent_in_target)
 
-    settings = QgsMapSettings()
-    settings.setDestinationCrs(target_crs)
-    settings.setLayers([layer])
-    settings.setOutputSize(QSize(width, height))
-    settings.setExtent(extent_in_target)
+        job = QgsMapRendererSequentialJob(settings)
+        job.start()
+        job.waitForFinished()
 
-    job = QgsMapRendererSequentialJob(settings)
-    job.start()
-    job.waitForFinished()
+        if job.errors():
+            return b""
 
-    image: QImage = job.renderedImage()
-    project.takeMapLayer(layer)
+        image: QImage = job.renderedImage()
+    finally:
+        project.takeMapLayer(layer)
 
     buf = QBuffer()
     buf.open(QIODevice.WriteOnly)

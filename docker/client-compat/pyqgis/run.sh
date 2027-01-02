@@ -6,6 +6,7 @@ set -euo pipefail
 : "${HONUA_BASE_URL:=http://honua:5000}"
 : "${HONUA_PYQGIS_SERVICE_ID:=test_service}"
 : "${HONUA_PYQGIS_COLLECTION_ID:=0}"
+: "${HONUA_ADMIN_API_KEY:=ClientCompatAdmin123!}"
 
 cd /workspace
 
@@ -24,6 +25,7 @@ mkdir -p /output
 export HONUA_PYQGIS_BASE_URL="${HONUA_BASE_URL}"
 export HONUA_PYQGIS_SERVICE_ID
 export HONUA_PYQGIS_COLLECTION_ID
+export HONUA_ADMIN_API_KEY
 export HONUA_PYQGIS_REQUIRE_WFS=1
 export HONUA_PYQGIS_OUTPUT_DIR=/output
 export QT_QPA_PLATFORM=offscreen
