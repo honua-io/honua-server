@@ -62,6 +62,40 @@ public sealed class RecentErrorsEndpointTests
         entry.Message.Should().NotContain("test@example.com");
         entry.Message.Should().NotContain("SuperSecret");
         entry.Message.Should().NotContain("abc123");
+        entry.Message.Should().NotContain("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9");
+        entry.Message.Should().Contain("bearer ***");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/observability/errors")]
+    public async Task RecentErrorsEndpoint_RedactsAuthorizationHeader()
+    {
+        using var factory = CreateFactory(capacity: 5);
+        using var scope = factory.Services.CreateScope();
+        var buffer = scope.ServiceProvider.GetRequiredService<RecentErrorBuffer>();
+
+        var context = CreateContext("/api/v1/tiles", "trace-auth");
+        var message = "Upstream rejected Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig and Authorization=Basic dXNlcjpwYXNz";
+        var errorResponse = new StandardErrorResponse(
+            StatusCodes.Status500InternalServerError,
+            "Internal Server Error",
+            message);
+
+        buffer.Record(context, errorResponse);
+
+        using var client = factory.CreateClient();
+        var response = await client.GetAsync("/api/v1/admin/observability/errors");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var payload = await response.Content.ReadAsStringAsync();
+        var result = JsonSerializer.Deserialize<RecentErrorsResponse>(payload, _jsonOptions);
+
+        result.Should().NotBeNull();
+        var entry = result!.Errors.Should().ContainSingle().Subject;
+        entry.Message.Should().NotContain("eyJhbGciOiJIUzI1NiJ9");
+        entry.Message.Should().NotContain("dXNlcjpwYXNz");
+        entry.Message.Should().Contain("Authorization:***");
+        entry.Message.Should().Contain("Authorization=***");
     }
 
     [IntegrationTest]

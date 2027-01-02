@@ -342,7 +342,7 @@ public class SecurityHeadersMiddlewareTests
         Assert.False(context.Response.Headers.ContainsKey("X-XSS-Protection"));
     }
 
-    [Fact]
+    [UnitTest]
     public void SecurityHeadersOptions_Validate_WithValidConfiguration_DoesNotThrow()
     {
         // Arrange
@@ -357,10 +357,51 @@ public class SecurityHeadersMiddlewareTests
             .Build();
 
         var services = new ServiceCollection();
+        services.AddSecurityHeaders(configuration);
+        using var provider = services.BuildServiceProvider();
 
-        // Act & Assert - Should not throw
-        var exception = Record.Exception(() => services.AddSecurityHeaders(configuration));
+        // Act & Assert - Resolving Value triggers deferred validation
+        SecurityHeadersOptions? resolved = null;
+        var exception = Record.Exception(() =>
+            resolved = provider.GetRequiredService<IOptions<SecurityHeadersOptions>>().Value);
         Assert.Null(exception);
+        Assert.NotNull(resolved);
+    }
+
+    [UnitTheory]
+    [InlineData("SecurityHeaders:HstsMaxAge", "0", "HSTS max-age")]
+    [InlineData("SecurityHeaders:HstsMaxAge", "86399", "HSTS max-age")]
+    [InlineData("SecurityHeaders:ContentSecurityPolicy", "", "Content Security Policy")]
+    [InlineData("SecurityHeaders:ContentSecurityPolicy", "   ", "Content Security Policy")]
+    [InlineData("SecurityHeaders:XFrameOptions", "", "X-Frame-Options")]
+    [InlineData("SecurityHeaders:XFrameOptions", "   ", "X-Frame-Options")]
+    [InlineData("SecurityHeaders:CustomHeaders:X-Frame-Options", "SAMEORIGIN", "conflicts with built-in security header")]
+    [InlineData("SecurityHeaders:CustomHeaders:content-security-policy", "default-src *", "conflicts with built-in security header")]
+    public void SecurityHeadersOptions_Validate_WithInvalidConfiguration_ThrowsInvalidOperationException(
+        string key,
+        string value,
+        string expectedMessageFragment)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["SecurityHeaders:EnableHsts"] = "true",
+            ["SecurityHeaders:HstsMaxAge"] = "86400",
+            ["SecurityHeaders:ContentSecurityPolicy"] = "default-src 'self'",
+            ["SecurityHeaders:XFrameOptions"] = "DENY",
+            [key] = value
+        };
+
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(settings)
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddSecurityHeaders(configuration);
+        using var provider = services.BuildServiceProvider();
+
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            _ = provider.GetRequiredService<IOptions<SecurityHeadersOptions>>().Value);
+        Assert.Contains(expectedMessageFragment, exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     private IOptions<SecurityHeadersOptions> CreateDefaultOptions()

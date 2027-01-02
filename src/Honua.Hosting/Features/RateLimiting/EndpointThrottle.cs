@@ -10,5 +10,6 @@ internal enum EndpointThrottle
     BearerIssuance,
     InvalidCredential,
     PortalToken,
-    AiChat
+    AiChat,
+    CspViolationReport
 }

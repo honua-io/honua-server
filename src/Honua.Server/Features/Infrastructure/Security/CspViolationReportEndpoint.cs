@@ -4,6 +4,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using Honua.Infrastructure.RateLimiting;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Infrastructure.Security;
@@ -22,10 +23,11 @@ public static class CspViolationReportEndpoint
             .WithDescription("Receives and logs Content Security Policy violation reports from browsers")
             .WithTags("Security")
             .ExcludeFromDescription() // Don't include in OpenAPI docs for security
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.CspViolationReport))
             .AllowAnonymous(); // CSP reports come from browsers without authentication
     }
 
-    private static async Task<IResult> HandleCspViolationReport(
+    internal static async Task<IResult> HandleCspViolationReport(
         HttpRequest request,
         [FromServices] ILogger<CspViolationReport> logger,
         HttpContext context)
@@ -56,49 +58,19 @@ public static class CspViolationReportEndpoint
                 payload,
                 CspViolationJsonContext.Default.CspViolationReport);
 
-            if (violationReport?.CspReport != null)
-            {
-                var violation = violationReport.CspReport;
-
-                // Log the violation with structured data
-                CspViolationReportLog.CspViolationReported(
-                    logger,
-                    SanitizeForLog(violation.BlockedUri, MaxLogFieldLength),
-                    SanitizeForLog(violation.ViolatedDirective, MaxLogFieldLength),
-                    SanitizeForLog(violation.OriginalPolicy, MaxLogFieldLength),
-                    SanitizeForLog(violation.DocumentUri, MaxLogFieldLength),
-                    clientInfo.IpAddress,
-                    clientInfo.UserAgent);
-
-                // In production environments, you might want to:
-                // 1. Store violations in a database for analysis
-                // 2. Send alerts for critical violations
-                // 3. Aggregate violations for policy tuning
-                // 4. Rate limit violation reports to prevent abuse
-
-                // Example: Check for potentially malicious patterns
-                if (IsSuspiciousViolation(violation))
-                {
-                    CspViolationReportLog.SuspiciousCspViolation(
-                        logger,
-                        SanitizeForLog(violation.BlockedUri, MaxLogFieldLength),
-                        SanitizeForLog(violation.SourceFile, MaxLogFieldLength),
-                        clientInfo.IpAddress,
-                        clientInfo.UserAgent);
-                }
-            }
-            else if (violationReport == null)
-            {
-                CspViolationReportLog.EmptyViolationReport(logger, clientInfo);
-            }
-            else
-            {
-                CspViolationReportLog.InvalidViolationReport(logger, "<unavailable>", clientInfo);
-            }
+            LogViolationReport(logger, violationReport, clientInfo);
         }
         catch (JsonException ex)
         {
             CspViolationReportLog.ViolationReportParsingError(logger, ex.Message, clientInfo);
+        }
+        catch (OperationCanceledException)
+        {
+            return Results.NoContent();
+        }
+        catch (IOException)
+        {
+            return Results.NoContent();
         }
         // Intentional broad catch: this is a best-effort CSP violation report ingestion endpoint (after
         // the more specific JsonException case above); any failure while processing the browser-supplied
@@ -111,6 +83,46 @@ public static class CspViolationReportEndpoint
         // Always return 204 No Content to acknowledge receipt
         // Don't provide details about processing to avoid information leakage
         return Results.NoContent();
+    }
+
+    private static void LogViolationReport(
+        ILogger<CspViolationReport> logger,
+        CspViolationReport? violationReport,
+        (string IpAddress, string UserAgent) clientInfo)
+    {
+        if (violationReport?.CspReport != null)
+        {
+            var violation = violationReport.CspReport;
+            var blockedUri = SanitizeForLog(violation.BlockedUri, MaxLogFieldLength);
+
+            CspViolationReportLog.CspViolationReported(
+                logger,
+                blockedUri,
+                SanitizeForLog(violation.ViolatedDirective, MaxLogFieldLength),
+                SanitizeForLog(violation.OriginalPolicy, MaxLogFieldLength),
+                SanitizeForLog(violation.DocumentUri, MaxLogFieldLength),
+                clientInfo.IpAddress,
+                clientInfo.UserAgent);
+
+            if (IsSuspiciousViolation(violation) && logger.IsEnabled(LogLevel.Information))
+            {
+                var sourceFile = SanitizeForLog(violation.SourceFile, MaxLogFieldLength);
+                CspViolationReportLog.SuspiciousCspViolation(
+                    logger,
+                    blockedUri,
+                    sourceFile,
+                    clientInfo.IpAddress,
+                    clientInfo.UserAgent);
+            }
+        }
+        else if (violationReport == null)
+        {
+            CspViolationReportLog.EmptyViolationReport(logger, clientInfo);
+        }
+        else
+        {
+            CspViolationReportLog.InvalidViolationReport(logger, "<unavailable>", clientInfo);
+        }
     }
 
     private static bool IsSuspiciousViolation(CspViolationDetails violation)
@@ -273,7 +285,7 @@ internal static partial class CspViolationReportLog
 
     [LoggerMessage(
         EventId = 4301,
-        Level = LogLevel.Error,
+        Level = LogLevel.Information,
         Message = "Suspicious CSP violation detected - Blocked URI: {BlockedUri}, Source: {SourceFile}, Client IP: {ClientIp}, User Agent: {UserAgent}")]
     public static partial void SuspiciousCspViolation(
         ILogger logger,
@@ -296,7 +308,7 @@ internal static partial class CspViolationReportLog
 
     [LoggerMessage(
         EventId = 4304,
-        Level = LogLevel.Error,
+        Level = LogLevel.Debug,
         Message = "Failed to parse CSP violation report JSON - Error: {ErrorMessage}, Client: {ClientInfo}")]
     public static partial void ViolationReportParsingError(ILogger logger, string errorMessage, (string IpAddress, string UserAgent) clientInfo);
 

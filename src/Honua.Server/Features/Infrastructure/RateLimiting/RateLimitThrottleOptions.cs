@@ -31,6 +31,8 @@ internal sealed class RateLimitThrottleOptions
 
     public int AiChatPerMinute { get; set; } = 30;
 
+    public int CspViolationReportPerMinute { get; set; } = 60;
+
     internal int LimitFor(EndpointThrottle throttle) => throttle switch
     {
         EndpointThrottle.PasswordSignIn => PasswordSignInPerMinute,
@@ -39,16 +41,19 @@ internal sealed class RateLimitThrottleOptions
         EndpointThrottle.InvalidCredential => InvalidCredentialPerMinute,
         EndpointThrottle.PortalToken => PortalTokenPerMinute,
         EndpointThrottle.AiChat => AiChatPerMinute,
+        EndpointThrottle.CspViolationReport => CspViolationReportPerMinute,
         _ => throw new ArgumentOutOfRangeException(nameof(throttle), throttle, null)
     };
 
     internal static string SettingFor(EndpointThrottle throttle) => $"{SectionName}:{throttle}PerMinute";
 
-    // Credential submissions are counted per source address even when the caller already holds a session,
-    // so extra identities cannot buy extra attempts; issuance and AI chat are counted per signed-in user.
+    // Credential submissions and anonymous CSP violation reports are counted per source address even
+    // when the caller already holds a session, so extra identities cannot buy extra attempts;
+    // issuance and AI chat are counted per signed-in user.
     internal static bool IsKeyedBySourceAddress(EndpointThrottle throttle)
         => throttle is EndpointThrottle.PasswordSignIn or EndpointThrottle.SingleSignOn
-            or EndpointThrottle.InvalidCredential or EndpointThrottle.PortalToken;
+            or EndpointThrottle.InvalidCredential or EndpointThrottle.PortalToken
+            or EndpointThrottle.CspViolationReport;
 }
 
 internal sealed class RateLimitThrottleOptionsValidator : IValidateOptions<RateLimitThrottleOptions>
