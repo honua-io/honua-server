@@ -59,8 +59,7 @@ public static partial class MetadataCompatibilityAnalyzer
     public static MetadataCompatibilityReport CreateDisallowedTargetReport(
         MetadataReleasePackage package,
         string targetEnvironment,
-        DateTimeOffset generatedAt,
-        int scriptCount)
+        (DateTimeOffset GeneratedAt, int ScriptCount) scan)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentNullException.ThrowIfNull(targetEnvironment);
@@ -72,11 +71,11 @@ public static partial class MetadataCompatibilityAnalyzer
             normalizedTarget,
             targetRevision: null,
             targetEtag: null,
-            generatedAt,
+            scan.GeneratedAt,
             [finding],
             Array.Empty<MetadataAffectedDependent>(),
             Array.Empty<MetadataDataScriptEntry>(),
-            scriptCount);
+            scan.ScriptCount);
     }
 
     private static MetadataCompatibilityFinding BuildDisallowedTargetFinding(
