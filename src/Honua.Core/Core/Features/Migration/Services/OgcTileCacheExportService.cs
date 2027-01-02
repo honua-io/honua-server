@@ -74,7 +74,6 @@ public sealed partial class OgcTileCacheExportService
             : request.JobId;
         var safeSourceUrl = ToSafeSourceUrl(request.ServiceUrl);
         var tileFormat = string.IsNullOrWhiteSpace(request.TileFormat) ? DefaultTileFormat : request.TileFormat;
-        var styleIdentifier = string.IsNullOrWhiteSpace(request.StyleIdentifier) ? DefaultStyle : request.StyleIdentifier;
 
         Log.ExportStarting(_logger, safeSourceUrl, jobId, request.DryRun);
 
@@ -128,6 +127,7 @@ public sealed partial class OgcTileCacheExportService
         var tilesPersisted = 0;
         var tilesAlreadyPresent = 0;
         var tilesFailed = 0;
+        var tileSetExceptions = 0;
 
         var requestedLayers = ToOrdinalSet(request.LayerIdentifiers);
         var requestedTileMatrixSets = ToOrdinalSet(request.TileMatrixSetIdentifiers);
@@ -232,6 +232,7 @@ public sealed partial class OgcTileCacheExportService
                         continue;
                     }
 
+                    var layerStyleIdentifier = ResolveLayerStyleIdentifier(request.StyleIdentifier, inventory, layerResource);
                     OgcTileCacheExportedTileSet outcome;
                     try
                     {
@@ -241,7 +242,7 @@ public sealed partial class OgcTileCacheExportService
                             layerResource,
                             tileSetEntry,
                             tileFormat,
-                            styleIdentifier,
+                            layerStyleIdentifier,
                             safeSourceUrl,
                             cancellationToken).ConfigureAwait(false);
                     }
@@ -254,6 +255,7 @@ public sealed partial class OgcTileCacheExportService
                         // Intentionally broad: one tile-set's export (many tile fetches + sink
                         // writes) must not abort the rest of the plan. Any failure is recorded as
                         // a manual-review outcome for this tile-set only; the loop continues.
+                        tileSetExceptions++;
                         Log.TileSetExportFailed(_logger, layerResource.Name, tileSetEntry.SourceId, ex);
                         outcome = new OgcTileCacheExportedTileSet
                         {
@@ -287,22 +289,22 @@ public sealed partial class OgcTileCacheExportService
         stopwatch.Stop();
         Log.ExportCompleted(_logger, safeSourceUrl, tileSetsExported, tileSetsSkipped, tilesPersisted, tilesAlreadyPresent, tilesFailed, stopwatch.Elapsed.TotalSeconds);
 
-        return new OgcTileCacheExportResult
+        return BuildCompletedExportResult(new ExportCompletionContext
         {
-            Success = true,
-            WasDryRun = request.DryRun,
-            SourceServiceUrl = safeSourceUrl,
+            Request = request,
+            SafeSourceUrl = safeSourceUrl,
             TileSetsPlanned = tileSetsPlanned,
             TileSetsExported = tileSetsExported,
             TileSetsSkipped = tileSetsSkipped,
             TilesPersisted = tilesPersisted,
             TilesAlreadyPresent = tilesAlreadyPresent,
             TilesFailed = tilesFailed,
+            TileSetExceptions = tileSetExceptions,
             TileSets = perTileSet,
             Warnings = topLevelWarnings,
             Manifest = manifest,
             Duration = stopwatch.Elapsed
-        };
+        });
     }
 
     private async Task<OgcTileCacheExportedTileSet> ExportTileSetAsync(
@@ -316,8 +318,8 @@ public sealed partial class OgcTileCacheExportService
         CancellationToken cancellationToken)
     {
         var warnings = new List<string>();
-        var zoomZeroColumnCount = ResolveZoomZeroColumnCount(inventory, tileSetEntry);
-        var template = ResolveTileTemplate(inventory, layerResource, tileFormat);
+        var tileMatrixDependency = FindTileMatrixDependency(inventory, tileSetEntry);
+        var zoomZeroColumnCount = ResolveZoomZeroColumnCount(tileMatrixDependency);
         var descriptor = new OgcTileCacheDescriptor
         {
             LayerIdentifier = layerResource.Name,
@@ -329,43 +331,29 @@ public sealed partial class OgcTileCacheExportService
             MaxZoom = request.MaxZoom
         };
 
+        var address = new TileAddressContext
+        {
+            Template = ResolveTileTemplate(inventory, layerResource, tileFormat),
+            ServiceUri = new Uri(request.ServiceUrl, UriKind.Absolute),
+            LayerIdentifier = layerResource.Name,
+            TileMatrixSetIdentifier = descriptor.TileMatrixSetIdentifier,
+            StyleIdentifier = styleIdentifier,
+            TileFormat = tileFormat
+        };
+        var linkedUrlPolicy = new MigrationLinkedUrlPolicy(request.AllowUnsafeLocalUrls, request.AllowedServiceHostSuffixes);
+        var (sampleMinCol, _, sampleMinRow, _) = ResolveWindow(request.Window, request.MinZoom, zoomZeroColumnCount);
+        var sampleTileMatrixId = OgcWmtsMigrationPlanner.ResolveTileMatrixIdentifier(tileMatrixDependency, request.MinZoom)
+            ?? request.MinZoom.ToString(CultureInfo.InvariantCulture);
+        var sampleTileUri = BuildTileUri(address, new TileCoordinate(sampleTileMatrixId, sampleMinCol, sampleMinRow));
+        if (!linkedUrlPolicy.Allows(sampleTileUri))
+        {
+            return BuildDisallowedHostOutcome(descriptor, sampleTileUri.Host);
+        }
+
         string? targetTileCacheId = null;
         if (!request.DryRun)
         {
             targetTileCacheId = await _sink.EnsureTileCacheAsync(descriptor, cancellationToken).ConfigureAwait(false);
-        }
-
-        var serviceUri = new Uri(request.ServiceUrl, UriKind.Absolute);
-        var linkedUrlPolicy = new MigrationLinkedUrlPolicy(request.AllowUnsafeLocalUrls, request.AllowedServiceHostSuffixes);
-        var (sampleMinCol, _, sampleMinRow, _) = ResolveWindow(request.Window, request.MinZoom, zoomZeroColumnCount);
-        var sampleTileUri = BuildTileUri(
-            template,
-            serviceUri,
-            layerResource.Name,
-            descriptor.TileMatrixSetIdentifier,
-            styleIdentifier,
-            tileFormat,
-            request.MinZoom,
-            sampleMinCol,
-            sampleMinRow);
-        if (!linkedUrlPolicy.Allows(sampleTileUri))
-        {
-            warnings.Add(
-                $"WMTS tile URL host '{sampleTileUri.Host}' is not allowed by the migration host policy. Tile fetches were skipped.");
-            return new OgcTileCacheExportedTileSet
-            {
-                LayerIdentifier = layerResource.Name,
-                TileMatrixSetIdentifier = descriptor.TileMatrixSetIdentifier,
-                TargetTileCacheId = targetTileCacheId,
-                MinZoom = request.MinZoom,
-                MaxZoom = request.MaxZoom,
-                TilesPersisted = 0,
-                TilesAlreadyPresent = 0,
-                TilesFailed = 0,
-                Classification = MigrationFidelityAutomationStatuses.ManualReview,
-                Code = ImportCompatibilityCodes.OgcWmtsTileCacheFetchFailed,
-                Warnings = [.. warnings]
-            };
         }
 
         var inserted = 0;
@@ -377,13 +365,23 @@ public sealed partial class OgcTileCacheExportService
             cancellationToken.ThrowIfCancellationRequested();
 
             var (minCol, maxCol, minRow, maxRow) = ResolveWindow(request.Window, z, zoomZeroColumnCount);
+            var tileMatrixIdentifier = OgcWmtsMigrationPlanner.ResolveTileMatrixIdentifier(tileMatrixDependency, z);
+            if (tileMatrixIdentifier is null)
+            {
+                AddWarningIfEmpty(
+                    warnings,
+                    $"Tile matrix set '{descriptor.TileMatrixSetIdentifier}' does not advertise a tile matrix for zoom level {z}.");
+                failed += checked((maxCol - minCol + 1) * (maxRow - minRow + 1));
+                continue;
+            }
+
             for (var x = minCol; x <= maxCol; x++)
             {
                 for (var y = minRow; y <= maxRow; y++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    var tileUri = BuildTileUri(template, serviceUri, layerResource.Name, descriptor.TileMatrixSetIdentifier, styleIdentifier, tileFormat, z, x, y);
+                    var tileUri = BuildTileUri(address, new TileCoordinate(tileMatrixIdentifier, x, y));
                     if (!linkedUrlPolicy.Allows(tileUri))
                     {
                         if (warnings.Count == 0)
@@ -403,7 +401,7 @@ public sealed partial class OgcTileCacheExportService
 
                     try
                     {
-                        var bytes = await FetchTileAsync(
+                        var fetchedTile = await FetchTileAsync(
                             new TileFetchRequest(tileUri, tileFormat, request.RequestTimeoutSeconds),
                             cancellationToken).ConfigureAwait(false);
                         var status = await _sink.WriteTileAsync(new OgcTileCacheRecord
@@ -412,9 +410,9 @@ public sealed partial class OgcTileCacheExportService
                             Z = z,
                             X = x,
                             Y = y,
-                            ContentType = tileFormat,
-                            Content = bytes,
-                            SourceUrl = ToSafeSourceUrl(tileUri.AbsoluteUri)
+                            ContentType = fetchedTile.ContentType,
+                            Content = fetchedTile.Content,
+                            SourceUrl = MigrationSourceUrls.ToSafeSourceUrl(tileUri)
                         }, cancellationToken).ConfigureAwait(false);
 
                         if (status == OgcTileCacheWriteStatus.Inserted)
@@ -472,7 +470,7 @@ public sealed partial class OgcTileCacheExportService
 
     private readonly record struct TileFetchRequest(Uri TileUri, string ExpectedFormat, int TimeoutSeconds);
 
-    private async Task<byte[]> FetchTileAsync(TileFetchRequest request, CancellationToken cancellationToken)
+    private async Task<FetchedTilePayload> FetchTileAsync(TileFetchRequest request, CancellationToken cancellationToken)
     {
         using var requestMessage = new HttpRequestMessage(HttpMethod.Get, request.TileUri);
         requestMessage.Headers.Accept.Clear();
@@ -488,7 +486,7 @@ public sealed partial class OgcTileCacheExportService
         return await ReadValidatedTilePayloadAsync(response, request.ExpectedFormat, timeout.Token).ConfigureAwait(false);
     }
 
-    private static async Task<byte[]> ReadValidatedTilePayloadAsync(
+    private static async Task<FetchedTilePayload> ReadValidatedTilePayloadAsync(
         HttpResponseMessage response,
         string expectedFormat,
         CancellationToken cancellationToken)
@@ -512,18 +510,17 @@ public sealed partial class OgcTileCacheExportService
         }
 
         var payload = buffer.ToArray();
-        OgcTileResponseValidator.ValidatePayload(payload, expectedFormat);
-        return payload;
+        var detectedContentType = OgcTileResponseValidator.ValidatePayload(payload, expectedFormat);
+        return new FetchedTilePayload(payload, detectedContentType);
     }
 
     private static int ResolveZoomZeroColumnCount(
         MigrationSourceInventoryArtifact inventory,
         MigrationManifestPlanEntry tileSetEntry)
-    {
-        var dependency = inventory.ExternalDependencies.FirstOrDefault(candidate =>
-            string.Equals(candidate.Id, tileSetEntry.SourceId, StringComparison.Ordinal));
-        return dependency is null ? 1 : OgcWmtsMigrationPlanner.ResolveZoomZeroColumnCount(dependency) ?? 1;
-    }
+        => ResolveZoomZeroColumnCount(FindTileMatrixDependency(inventory, tileSetEntry));
+
+    private static int ResolveZoomZeroColumnCount(MigrationExternalDependency? dependency)
+        => dependency is null ? 1 : OgcWmtsMigrationPlanner.ResolveZoomZeroColumnCount(dependency) ?? 1;
 
     private static (int MinCol, int MaxCol, int MinRow, int MaxRow) ResolveWindow(
         OgcTileCacheTileWindow? window,
@@ -597,48 +594,6 @@ public sealed partial class OgcTileCacheExportService
         }
 
         return null;
-    }
-
-    private static Uri BuildTileUri(
-        string? template,
-        Uri serviceUri,
-        string layerIdentifier,
-        string tileMatrixSetIdentifier,
-        string styleIdentifier,
-        string tileFormat,
-        int z,
-        int x,
-        int y)
-    {
-        if (!string.IsNullOrWhiteSpace(template))
-        {
-            var resolved = ReplaceTemplatePlaceholder(template, "TileMatrixSet", tileMatrixSetIdentifier);
-            resolved = ReplaceTemplatePlaceholder(resolved, "TileMatrix", z.ToString(CultureInfo.InvariantCulture));
-            resolved = ReplaceTemplatePlaceholder(resolved, "TileCol", x.ToString(CultureInfo.InvariantCulture));
-            resolved = ReplaceTemplatePlaceholder(resolved, "TileRow", y.ToString(CultureInfo.InvariantCulture));
-            resolved = ReplaceTemplatePlaceholder(resolved, "Style", styleIdentifier);
-            resolved = ReplaceTemplatePlaceholder(resolved, "Layer", layerIdentifier);
-            if (!MigrationSourceUrls.IsSourceRelativeHref(resolved) && Uri.TryCreate(resolved, UriKind.Absolute, out var templateUri))
-            {
-                return templateUri;
-            }
-        }
-
-        var query = string.Create(CultureInfo.InvariantCulture,
-            $"service=WMTS&version=1.0.0&request=GetTile&layer={Uri.EscapeDataString(layerIdentifier)}&style={Uri.EscapeDataString(styleIdentifier)}&tilematrixset={Uri.EscapeDataString(tileMatrixSetIdentifier)}&tilematrix={z}&tilerow={y}&tilecol={x}&format={Uri.EscapeDataString(tileFormat)}");
-        var builder = new UriBuilder(serviceUri) { Query = query };
-        return builder.Uri;
-    }
-
-    private static string ReplaceTemplatePlaceholder(string template, string placeholderName, string value)
-    {
-        var escaped = Uri.EscapeDataString(value);
-        return template
-            .Replace($"{{{placeholderName}}}", escaped, StringComparison.Ordinal)
-            .Replace($"%7B{placeholderName}%7D", escaped, StringComparison.Ordinal)
-            .Replace($"%7b{placeholderName}%7d", escaped, StringComparison.Ordinal)
-            .Replace($"%7B{placeholderName}%7d", escaped, StringComparison.Ordinal)
-            .Replace($"%7b{placeholderName}%7D", escaped, StringComparison.Ordinal);
     }
 
     private static bool MatchesIdentifierFilter(IReadOnlySet<string>? requested, params ReadOnlySpan<string?> candidates)
