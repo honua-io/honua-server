@@ -101,6 +101,39 @@ public sealed class OutputCacheInvalidationWave4Tests
         cdnCaptured.Should().NotContain("#honua-scope:rest/services/svc-a");
     }
 
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EditOfRowsPublishedAsTwoLayers_PurgesTheTilesOfBoth(bool throughStorageLayer)
+    {
+        var cdnCaptured = new List<string>();
+        using var scopeProvider = CreateProvider(BuildTwoLayersOfOneDatasetGraph());
+        var sut = CreateService(new RecordingOutputCacheStore(), null, scopeProvider, CreateTagCdnService(cdnCaptured));
+
+        await (throughStorageLayer
+            ? sut.InvalidateEditedStorageLayerAsync(7, CancellationToken.None)
+            : sut.InvalidateEditedLayerAsync("svc", 0, CancellationToken.None));
+
+        cdnCaptured.Should().Contain(["#honua-scope:tiles/7", "#honua-scope:tiles/12"]);
+    }
+
+    private static MetadataV2Graph BuildTwoLayersOfOneDatasetGraph()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("res", "parcels", MetadataV2ObjectType.FeatureDataset)
+            .AddStorageBinding("bind", "res", "parcels", storageLayerId: 7)
+            .AddService("svc", "svc", protocols: [ServiceProtocols.FeatureServer, ServiceProtocols.OData])
+            .AddPublication("pub-all", "svc", "res", layerIndex: 0, storageBindingId: "bind", serviceLocalId: "0")
+            .AddPublication("pub-open", "svc", "res", layerIndex: 12, storageBindingId: "bind", serviceLocalId: "12")
+            .Build();
+        return graph with
+        {
+            Publications = [.. graph.Publications.Select(publication => publication.Metadata.Id == "pub-all"
+                ? publication with { IsPrimary = true }
+                : publication with { IsPrimary = false, PermanentFilter = new MetadataV2PermanentFilter { Expression = "status = 'open'" } })]
+        };
+    }
+
     [UnitTest]
     public async Task InvalidateCollectionAsync_NumericLayerIndexWithDistinctStorageBindings_DoesNotFanOutAcrossTenants()
     {
