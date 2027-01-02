@@ -9,6 +9,7 @@ internal static class ClientCertificateTrustMutations
         => existing is null ? profile with { Revision = Math.Max(1, profile.Revision) } : profile with
         {
             Revision = existing.Revision + 1,
+            AwaitsConfirmation = existing.AwaitsConfirmation && !profile.Enabled,
             PrincipalMappings = profile.PrincipalMappings.Count == 0 ? existing.PrincipalMappings : profile.PrincipalMappings,
             Revocations = profile.Revocations.Count == 0 ? existing.Revocations : profile.Revocations
         };

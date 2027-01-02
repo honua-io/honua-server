@@ -78,6 +78,22 @@ public sealed class PostgresAlertEventQueryAndDagHardeningTests
     }
 
     [UnitTest]
+    public void ReadRasterGeometryColumn_MultiPointAboveBufferSize_IsReadInFull()
+    {
+        var multiPoint = new NetTopologySuite.Geometries.GeometryFactory(new(), 4326)
+            .CreateMultiPointFromCoords([new(1, 2), new(3, 4), new(5, 6)]);
+        var ewkb = new NetTopologySuite.IO.WKBWriter(NetTopologySuite.IO.ByteOrder.LittleEndian, handleSRID: true).Write(multiPoint);
+        var received = new List<byte[]>();
+        var batch = new RasterPointBatch(8, span => received.Add(span.ToArray()), (_, _) => { });
+        using var reader = CreateGeometryBytesReader(ewkb);
+
+        var omitted = PostgresStorageMappedFeatureReader.ReadRasterGeometryColumn(reader, new byte[42], batch);
+
+        omitted.Should().BeFalse();
+        received.Should().ContainSingle().Which.Should().Equal(ewkb);
+    }
+
+    [UnitTest]
     public void ReadRasterGeometryColumn_EmptyGeometryPayload_IncrementsOmittedCount()
     {
         var received = new List<byte[]>();

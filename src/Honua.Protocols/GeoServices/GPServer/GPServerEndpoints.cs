@@ -369,6 +369,9 @@ internal static partial class GPServerEndpoints
                 LogAndReturn(logger, operation, canceledEx.Message,
                     StandardErrorHelpers.CreateRequestTimeout(context, "The request timed out.")),
 
+            _ when ExceptionMapper.IsRetryableServiceUnavailable(ex) =>
+                LogAndReturn(logger, operation, ex.Message, StandardErrorHelpers.CreateFromException(context, ex)),
+
             _ => LogAndReturn(logger, operation, ex.Message,
                 StandardErrorHelpers.CreateInternalServerError(context,
                     "An error occurred while processing the GP request."))

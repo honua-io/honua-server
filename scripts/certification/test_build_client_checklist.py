@@ -139,6 +139,59 @@ class ExclusionReviewTests(unittest.TestCase):
         cell.update(cell["previous_exclusion"])
         self.assertTrue(any("disputed exclusion" in error for error in checklist.validate(rows)))
 
+    def test_pending_exclusion_review_cannot_close_as_not_applicable(self):
+        rows = copy.deepcopy(checklist.build_rows(apply_results=False))
+        cell = next(row["lanes"]["pyqgis"] for row in rows
+                    if row["protocol"] == "geocodeserver" and row["operation"] == "findAddressCandidates")
+        self.assertEqual("blocked", cell["state"])
+        self.assertTrue(cell["citation"].startswith("Exclusion evidence review pending"))
+        self.assertEqual([], checklist.validate(rows))
+        for closed_state in ("n/a-no-client", "n/a-superseded"):
+            with self.subTest(state=closed_state):
+                mutated = copy.deepcopy(rows)
+                target = next(row["lanes"]["pyqgis"] for row in mutated
+                              if row["protocol"] == "geocodeserver"
+                              and row["operation"] == "findAddressCandidates")
+                target["state"] = closed_state
+                problems = checklist.validate(mutated)
+                self.assertTrue(
+                    any("review is still pending" in error for error in problems),
+                    problems,
+                )
+
+    def test_committed_results_have_no_pending_exclusions_or_capability_only_edit_passes(self):
+        rows = checklist.build_rows()
+        self.assertEqual([], checklist.validate(rows))
+        for protocol, operation in (
+            ("wfs", "Transaction-Insert"),
+            ("wfs", "Transaction-Update"),
+            ("wfs", "Transaction-Delete"),
+            ("featureserver", "applyEdits"),
+        ):
+            with self.subTest(protocol=protocol, operation=operation):
+                row = next(r for r in rows if r["protocol"] == protocol and r["operation"] == operation)
+                cell = row["lanes"]["pyqgis"]
+                self.assertEqual("blocked", cell["state"])
+                self.assertEqual("pass", cell["previous_pass"]["state"])
+                self.assertTrue(cell["citation"])
+        for protocol, operation in (
+            ("ogc-api-coverages", "coverage"),
+            ("ogc-api-maps", "map"),
+        ):
+            with self.subTest(protocol=protocol, operation=operation, lane="qgis-ui"):
+                row = next(r for r in rows if r["protocol"] == protocol and r["operation"] == operation)
+                cell = row["lanes"]["qgis-ui"]
+                self.assertEqual("blocked", cell["state"])
+                self.assertTrue(cell["citation"].startswith("Exclusion evidence review pending"))
+                self.assertEqual("n/a-no-client", cell["previous_exclusion"]["state"])
+        processes = next(
+            r for r in rows
+            if r["protocol"] == "ogc-api-processes" and r["operation"] == "processes-execute"
+        )["lanes"]["qgis-ui"]
+        self.assertEqual("n/a-no-client", processes["state"])
+        self.assertEqual("n/a-no-client", processes["previous_exclusion"]["state"])
+        self.assertEqual("blocked", processes["previous_review"]["state"])
+
     def test_numeric_sampling_does_not_certify_imageserver_identify(self):
         rows = checklist.build_rows(apply_results=False)
         elevation = next(row for row in rows if row["protocol"] == "elevation")

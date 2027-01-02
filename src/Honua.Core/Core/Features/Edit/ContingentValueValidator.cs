@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.AttributeRules;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.Edit;
 
@@ -35,6 +36,7 @@ public static class ContingentValueValidator
         }
 
         var normalized = AttributeRuleEngine.EnsureCaseInsensitive(attributes);
+        var context = new ValidationContext(normalized, BuildFieldTypeIndex(resource));
         var subtypeField = resource.Subtypes?.SubtypeField;
         object? subtypeValue = null;
         if (!string.IsNullOrEmpty(subtypeField))
@@ -64,7 +66,7 @@ public static class ContingentValueValidator
                 }
 
                 hadCandidate = true;
-                if (CombinationMatches(group, combination, normalized))
+                if (CombinationMatches(group, combination, context))
                 {
                     matchedAny = true;
                     break;
@@ -86,14 +88,29 @@ public static class ContingentValueValidator
             (IReadOnlyList<ContingentValueViolation>?)violations ?? Array.Empty<ContingentValueViolation>());
     }
 
+    private static Dictionary<string, MetadataV2FieldType> BuildFieldTypeIndex(MetadataV2Object resource)
+    {
+        var index = new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in resource.SchemaFields)
+        {
+            index[field.Name] = field.Type;
+        }
+
+        return index;
+    }
+
+    private readonly record struct ValidationContext(
+        IReadOnlyDictionary<string, object?> Attributes,
+        IReadOnlyDictionary<string, MetadataV2FieldType> FieldTypes);
+
     private static bool CombinationMatches(
         MetadataV2ContingentValueGroup group,
         MetadataV2ContingentValue combination,
-        IReadOnlyDictionary<string, object?> attributes)
+        ValidationContext context)
     {
         foreach (var field in group.Fields)
         {
-            attributes.TryGetValue(field, out var value);
+            context.Attributes.TryGetValue(field, out var value);
 
             // A field not constrained by this combination accepts any value (wildcard).
             var (found, allowed) = FindAllowedEntry(combination.Values, field);
@@ -102,7 +119,10 @@ public static class ContingentValueValidator
                 continue;
             }
 
-            if (allowed is null || !FieldValueMatches(value, allowed))
+            MetadataV2FieldType? fieldType = context.FieldTypes.TryGetValue(field, out var resolvedType)
+                ? resolvedType
+                : null;
+            if (allowed is null || !FieldValueMatches(value, allowed, fieldType))
             {
                 return false;
             }
@@ -137,7 +157,10 @@ public static class ContingentValueValidator
         return (false, null);
     }
 
-    private static bool FieldValueMatches(object? value, MetadataV2ContingentFieldValue allowed)
+    private static bool FieldValueMatches(
+        object? value,
+        MetadataV2ContingentFieldValue allowed,
+        MetadataV2FieldType? fieldType)
     {
         switch (allowed.Type?.ToLowerInvariant())
         {
@@ -147,12 +170,26 @@ public static class ContingentValueValidator
             case "null":
                 return value is null;
             case "code":
-                return allowed.Code is { } code && JsonElementMatches(value, code);
+                return allowed.Code is { } code && CodeMatches(value, code, fieldType);
             case "range":
                 return allowed.Range is { Count: 2 } range && InRange(value, range[0], range[1]);
             default:
                 return false;
         }
+    }
+
+    private static bool CodeMatches(object? value, JsonElement code, MetadataV2FieldType? fieldType)
+    {
+        if (JsonElementMatches(value, code))
+        {
+            return true;
+        }
+
+        return fieldType is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.Time
+            && FeatureAttributeValidator.TryCanonicalizeTemporalValue(
+                fieldType.Value, value, AttributeValidationProfile.GeoServices) is { } canonicalValue
+            && FeatureAttributeValidator.TryCanonicalizeTemporalValue(
+                fieldType.Value, JsonElementConverter.ConvertToScalar(code), AttributeValidationProfile.GeoServices) == canonicalValue;
     }
 
     internal static bool JsonElementMatches(object? value, JsonElement element)

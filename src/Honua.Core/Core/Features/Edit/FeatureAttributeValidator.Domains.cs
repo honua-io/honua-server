@@ -67,7 +67,7 @@ public static partial class FeatureAttributeValidator
 
     // One instant has several spellings, and a value may be judged after it was put in canonical form.
     private static bool MatchesTemporalCode(MetadataV2Field field, MetadataV2FieldDomain domain, object value)
-        => field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date &&
+        => field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date or MetadataV2FieldType.Time &&
            TryCanonicalizeTemporalValue(field.Type, value, AttributeValidationProfile.GeoServices) is { } canonical &&
            domain.CodedValues.Any(coded => TryCanonicalizeTemporalValue(
                field.Type, JsonElementConverter.ConvertToScalar(coded.Code), AttributeValidationProfile.GeoServices) == canonical);

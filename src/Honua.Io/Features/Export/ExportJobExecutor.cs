@@ -398,7 +398,7 @@ internal sealed class ExportJobExecutor(
 
         public ExportProgress Processing { get; } = processing;
 
-        public string ScratchDir { get; } = Path.Join(Path.GetTempPath(), "honua-export", $"{request.JobId}-{Guid.NewGuid():N}");
+        public string ScratchDir { get; } = ExportScratch.NewPath();
 
         public string? UploadedFileId { get; set; }
 

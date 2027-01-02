@@ -324,7 +324,7 @@ Migrate-only mode works the same way in the native-AOT and JIT images. It:
 - ignores `HONUA_SKIP_MIGRATIONS`, so it can share the serving replicas' environment;
 - refuses to run inside AWS Lambda, where a failed init is retried. Run it as a container task or Job.
 
-Standard output carries one JSON line; logs go to standard error. The summary (`format: honua.migrate-only/v1`) has these fields:
+Standard output carries one JSON line; logs go to standard error, one JSON object per line outside Development. The summary (`format: honua.migrate-only/v1`) has these fields:
 
 | Field | Meaning |
 |---|---|

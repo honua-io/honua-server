@@ -21,6 +21,7 @@ internal sealed class TemporaryStorageHealthCheck(IOptions<TemporaryFileOptions>
             : new HealthCheckResult(
                 context.Registration.FailureStatus,
                 $"The directory in {string.Join(" and ", faults.Select(static fault => fault.Setting))} cannot be created or "
-                + "belongs to another user. Uploads and exports that need it fail. Set a directory that the service user owns."));
+                + "written to, is full, or belongs to another user. Uploads and exports that need it fail. Free some space, or set "
+                + "a directory that the service user owns and can write to."));
     }
 }

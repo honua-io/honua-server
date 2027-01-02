@@ -418,6 +418,10 @@ See [Scale and tune performance](../../guides/deploy/scaling-and-performance.md#
 
 `SceneService` (`ListScenes`, `GetScene`, `ResolveScene`), `TileService` (`GetTile`, `StreamTiles`), and `ElevationService` (`GetElevation`, `GetElevationProfile`) expose the same scene/tile/elevation reads over gRPC — see [gRPC](grpc.md) and [3D in Honua](../../guides/3d-in-honua.md#5-grpc-geospatialv1). `SceneService` needs `scene.catalog` and `TileService` needs `serve.3d-tiles-scene` ([enable the 3D surfaces](#enable-the-3d-surfaces)); `ElevationService` is always on.
 
+`TileService` cannot send a tile's `transform`. A scene that positions any tile with one, in the main tileset or in a
+nested tileset, is refused with `FAILED_PRECONDITION` and a message that names the tile. Read such a scene over HTTP,
+which serves the original files. Scenes made from an imported model are positioned this way.
+
 ## OGC API - 3D GeoVolumes
 
 **Experimental.** This surface lets an OGC client discover published 3D scenes and
