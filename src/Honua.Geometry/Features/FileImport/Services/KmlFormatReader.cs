@@ -631,6 +631,8 @@ internal static partial class KmlFormatReader
     {
         private readonly HashSet<string> _placemarkFields = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _renamedFields = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _usedNames = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, int> _nextSuffixes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _extendedDataKeys = new(StringComparer.OrdinalIgnoreCase);
         private List<(string SourceName, string RenamedName)>? _collisions;
 
@@ -674,16 +676,16 @@ internal static partial class KmlFormatReader
         {
             var stem = "extended_" + sourceName.ToLowerInvariant();
             var candidate = stem;
-            for (var suffix = 2; HasAttributeIgnoreCase(candidate); suffix++)
+            var suffix = _nextSuffixes.GetValueOrDefault(stem, 2);
+            while (_usedNames.Contains(candidate))
             {
                 candidate = stem + "_" + suffix.ToString(CultureInfo.InvariantCulture);
+                suffix++;
             }
 
+            _nextSuffixes[stem] = suffix;
             return candidate;
         }
-
-        private bool HasAttributeIgnoreCase(string name)
-            => Attributes.GetNames().Any(existing => existing.Equals(name, StringComparison.OrdinalIgnoreCase));
 
         private void RecordCollision(string sourceName, string renamedName)
         {
@@ -695,6 +697,7 @@ internal static partial class KmlFormatReader
         private void AddOrReplace(string name, object? value)
         {
             budget.AddAttribute(name);
+            _usedNames.Add(name);
             if (Attributes.Exists(name))
             {
                 Attributes.DeleteAttribute(name);

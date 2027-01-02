@@ -148,4 +148,23 @@ public sealed partial class KmlFormatReaderTests
         attributes["extended_name"].Should().Be("J. Alvarez");
         attributes["extended_extended_name"].Should().Be("Long name");
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_ManyExtendedDataFieldsNamedLikeThePlacemarkName_KeepsEveryValue()
+    {
+        const int repeats = 20_000;
+        var data = string.Concat(Enumerable.Range(0, repeats).Select(static i => $"<Data name=\"name\"><value>v{i}</value></Data>"));
+
+        var features = await ReadAllAsync($"""
+            <kml xmlns="http://www.opengis.net/kml/2.2"><Placemark>
+              <name>A</name><ExtendedData>{data}</ExtendedData>
+              <Point><coordinates>1,2</coordinates></Point>
+            </Placemark></kml>
+            """).WaitAsync(TimeSpan.FromSeconds(60));
+
+        var attributes = features.Should().ContainSingle().Subject.Attributes;
+        attributes["extended_name"].Should().Be("v0");
+        attributes[$"extended_name_{repeats}"].Should().Be($"v{repeats - 1}");
+    }
 }

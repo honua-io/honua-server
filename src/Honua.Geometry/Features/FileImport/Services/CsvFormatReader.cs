@@ -19,6 +19,7 @@ using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Core.Features.FileImport.Services;
@@ -403,19 +404,26 @@ internal static partial class CsvFormatReader
             }
         }
 
-        // A complete lon/lat or x/y pair wins over a mixed one, so an unrelated "x" column is not coupled with "lat".
-        var (longitudeIndex, latitudeIndex) = SelectCoordinatePair((geoLonIndex, geoLatIndex), (xyLonIndex, xyLatIndex));
+        var geographic = (geoLonIndex, geoLatIndex);
+        var cartesian = (xyLonIndex, xyLatIndex);
+        var (longitudeIndex, latitudeIndex) = ReadsGeographicColumns(options)
+            ? SelectCoordinatePair(geographic, cartesian)
+            : SelectCoordinatePair(cartesian, geographic);
         return new CsvColumnMapping(wktIndex, longitudeIndex, latitudeIndex);
     }
 
+    private static bool ReadsGeographicColumns(CsvImportOptions? options)
+        => options is null || GeographicSridClassifier.IsGeographicSrid(options.CoordinateColumnSrid);
+
+    // A complete lon/lat or x/y pair wins over a mixed one, so an unrelated "x" column is not coupled with "lat".
     private static (int? LongitudeIndex, int? LatitudeIndex) SelectCoordinatePair(
-        (int? Lon, int? Lat) geographic,
-        (int? Lon, int? Lat) cartesian)
-        => (geographic, cartesian) switch
+        (int? Lon, int? Lat) preferred,
+        (int? Lon, int? Lat) other)
+        => (preferred, other) switch
         {
             ((int lon, int lat), _) => (lon, lat),
-            (_, (int x, int y)) => (x, y),
-            _ when (geographic.Lon ?? cartesian.Lon) is { } lon && (geographic.Lat ?? cartesian.Lat) is { } lat => (lon, lat),
+            (_, (int lon, int lat)) => (lon, lat),
+            _ when (preferred.Lon ?? other.Lon) is { } lon && (preferred.Lat ?? other.Lat) is { } lat => (lon, lat),
             _ => (null, null)
         };
 

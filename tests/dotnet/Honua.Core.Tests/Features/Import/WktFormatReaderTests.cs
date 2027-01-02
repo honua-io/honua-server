@@ -297,6 +297,16 @@ public sealed class WktFormatReaderTests
         (features.Count + diagnostics.UnparseableRecords).Should().Be(2);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_UnclosedRecordBeforeJoinedDimensionKeywords_KeepsTheLaterRecords()
+    {
+        var features = await ReadAllAsync("POLYGONZ((0 0 1, 1 0 1\nPOINTZ(1 2 3)\nPOINTZ(4 5 6)");
+
+        features.Select(static feature => feature.Geometry).OfType<Point>()
+            .Select(static point => point.X).Should().Equal(1d, 4d);
+    }
+
     private static async Task<List<IFeature>> ReadAllAsync(string content)
     {
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));

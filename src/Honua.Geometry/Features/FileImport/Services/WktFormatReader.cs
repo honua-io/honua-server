@@ -168,7 +168,7 @@ internal static class WktFormatReader
         }
 
         var parts = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length is < 1 or > 2 || !WktGeometryKeywords.Contains(parts[0]))
+        if (parts.Length is < 1 or > 2 || !WktGeometryKeywords.Contains(WithoutDimensionSuffix(parts[0])))
         {
             return false;
         }
@@ -213,9 +213,12 @@ internal static class WktFormatReader
         }
 
         return end == trimmed.Length || char.IsWhiteSpace(trimmed[end]) || trimmed[end] == '('
-            ? trimmed[..end]
+            ? WithoutDimensionSuffix(trimmed[..end])
             : string.Empty;
     }
+
+    private static string WithoutDimensionSuffix(string keyword)
+        => keyword.TrimEnd('Z', 'z', 'M', 'm');
 
     // Strips an optional EWKT SRID header, returning null when the input cannot be an incomplete prefix.
     private static string? StripEwktSridPrefix(string text)
