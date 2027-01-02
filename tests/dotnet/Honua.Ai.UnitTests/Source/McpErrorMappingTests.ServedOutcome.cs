@@ -5,6 +5,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Exceptions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Middleware;
