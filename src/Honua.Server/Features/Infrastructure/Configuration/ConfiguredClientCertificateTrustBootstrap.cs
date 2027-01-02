@@ -36,7 +36,7 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
         throw new InvalidOperationException("Concurrent trust configuration updates exceeded the retry limit.");
     }
 
-    // A profile that the configuration no longer names needs no administrator.
+    // A profile that is absent from the configuration needs no administrator.
     public static async Task<IReadOnlyList<string>> FindUnconfirmedAsync(PostgresConfigurationDocuments documents, CancellationToken token)
     {
         var manifest = await documents.FindAsync(_manifests, ManifestKey, token).ConfigureAwait(false);
