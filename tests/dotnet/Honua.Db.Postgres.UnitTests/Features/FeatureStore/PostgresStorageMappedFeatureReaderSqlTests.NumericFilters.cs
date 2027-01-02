@@ -86,7 +86,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
 
         var sql = BuildFeatureSelect(CreateReader(resource), new FeatureQuery { SqlFilter = filter });
 
-        sql.Should().Contain("(\"tags\")::jsonb @> $");
+        sql.Should().Contain("((\"tags\")::jsonb) @> $");
         sql.Should().NotContain("\"attributes\" -> 'tags'");
     }
 
@@ -107,6 +107,6 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
 
         var sql = BuildFeatureSelect(CreateReader(resource, attributesColumn: "attributes"), new FeatureQuery { SqlFilter = filter });
 
-        sql.Should().Contain("\"attributes\" -> 'tags' @> $");
+        sql.Should().Contain("(\"attributes\" -> 'tags') @> $");
     }
 }

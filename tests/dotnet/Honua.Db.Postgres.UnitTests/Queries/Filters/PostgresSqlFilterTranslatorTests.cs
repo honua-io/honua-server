@@ -1125,7 +1125,7 @@ public partial class PostgresSqlFilterTranslatorTests
 
         var result = jsonTranslator.Translate(predicate, _resource);
 
-        result.Sql.Should().Be("\"attributes\" -> 'tags' @> @p0::jsonb");
+        result.Sql.Should().Be("(\"attributes\" -> 'tags') @> @p0::jsonb");
     }
 
     [Fact]
@@ -1542,6 +1542,42 @@ public partial class PostgresSqlFilterTranslatorTests
         result.Sql.Should().NotContain("OR 1=1");
         result.Parameters[0].Should().Be("' OR 1=1 --");
         result.Parameters[1].Should().Be("x' ; DROP TABLE features --");
+    }
+
+    [Fact]
+    public void Translate_ArrayContainedByOnJsonField_WithJsonAttributes_ParenthesizesAttributePath()
+    {
+        var jsonTranslator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
+        var array = new ArrayLiteral([
+            new Literal("a", LiteralType.Text),
+            new Literal("b", LiteralType.Text),
+        ]);
+        var predicate = new ArrayPredicate(
+            ArrayOperator.ContainedBy,
+            new PropertyReference("tags"),
+            array);
+
+        var result = jsonTranslator.Translate(predicate, _resource);
+
+        result.Sql.Should().Be("@p0::jsonb @> (\"attributes\" -> 'tags')");
+    }
+
+    [Fact]
+    public void Translate_ArrayContainsLiteralOnJsonField_WithJsonAttributes_ParenthesizesAttributePath()
+    {
+        var jsonTranslator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
+        var array = new ArrayLiteral([
+            new Literal("a", LiteralType.Text),
+            new Literal("b", LiteralType.Text),
+        ]);
+        var predicate = new ArrayPredicate(
+            ArrayOperator.Contains,
+            array,
+            new PropertyReference("tags"));
+
+        var result = jsonTranslator.Translate(predicate, _resource);
+
+        result.Sql.Should().Be("@p0::jsonb @> (\"attributes\" -> 'tags')");
     }
 
     [Theory]
