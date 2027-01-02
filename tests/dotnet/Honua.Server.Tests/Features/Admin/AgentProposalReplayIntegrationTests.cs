@@ -66,6 +66,7 @@ public sealed partial class AgentProposalReplayIntegrationTests : IAsyncLifetime
 
     private readonly WebAppFixture _fixture = new WebAppFixture().WithProductionJobSubstrate().UsePrivateDatabase();
     private readonly AdminAuthEndpointsTests.StubHttpClientFactory _identity = AdminAuthEndpointsTests.CreateStubFactory();
+    private readonly RefusableLayerAccess _layerAccess = new();
     private HumanApprovalHttpClient _approver = null!;
     private IOperationProposalStore _proposals = null!;
 
@@ -73,7 +74,8 @@ public sealed partial class AgentProposalReplayIntegrationTests : IAsyncLifetime
     {
         HumanApprovalHttpClient.ConfigureKestrel(_fixture, _identity)
             .ConfigureWebHost(ConfigureIdentity)
-            .ConfigureServices(ConfigureReplayServices);
+            .ConfigureServices(ConfigureReplayServices)
+            .ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton(_layerAccess.Evaluator)));
         await _fixture.InitializeAsync();
         await _fixture.Postgres.DataSource.ClearJobSubstrateAsync();
         _proposals = _fixture.Services.GetRequiredService<IOperationProposalStore>();
