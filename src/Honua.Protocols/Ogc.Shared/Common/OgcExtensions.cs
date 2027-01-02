@@ -61,24 +61,4 @@ public static class OgcExtensions
         string strId => strId,
         _ => null
     };
-
-    public static GeoJsonFeatureBase ToGeoJsonFeatureBase(this GeoJsonFeature ogcFeature)
-    {
-        // Convert object? id back to the shared model's expected type
-        object? id = ogcFeature.Id switch
-        {
-            long l => l,
-            int i => (long)i,
-            string s => s,
-            _ => ogcFeature.Id
-        };
-
-        return GeoJsonFeatureBase.Create(
-            id,
-            ogcFeature.Properties.AsReadOnly(),
-            ogcFeature.Geometry != null);
-    }
-
-    public static PagedResponseBase ToPagedResponseBase(long? numberMatched, int numberReturned)
-        => PagedResponseBase.Create(numberReturned, numberMatched);
 }

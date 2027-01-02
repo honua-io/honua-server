@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace Honua.Server.Features.Admin.Services;
 
 // A value is masked when its name is sensitive or the value itself looks like a credential, so a new field is covered without being added to a list.
-internal static class ConfigurationSecretRedactor
+internal static partial class ConfigurationSecretRedactor
 {
     internal const string Mask = "***";
 
@@ -28,9 +28,8 @@ internal static class ConfigurationSecretRedactor
     ];
 
     // scheme://user:pass@host — credentials embedded in a URI authority.
-    private static readonly Regex UriCredentialPattern = new(
-        @"[a-zA-Z][a-zA-Z0-9+.\-]*://[^/\s:@]+:[^/\s:@]+@",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"[a-zA-Z][a-zA-Z0-9+.\-]*://[^/\s:@]+:[^/\s:@]+@", RegexOptions.CultureInvariant)]
+    private static partial Regex UriCredentialPattern();
 
     internal static bool IsSensitiveName(string? propertyName)
     {
@@ -57,7 +56,7 @@ internal static class ConfigurationSecretRedactor
             return true;
         }
 
-        return UriCredentialPattern.IsMatch(value)
+        return UriCredentialPattern().IsMatch(value)
             || LooksLikeConnectionString(lowered)
             || LooksLikeHighEntropySecret(value);
     }

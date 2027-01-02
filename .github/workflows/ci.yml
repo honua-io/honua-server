@@ -1830,11 +1830,11 @@ jobs:
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Pull GDAL proof image
+        id: gdal-tests-ready
         timeout-minutes: 5
         run: scripts/ci/pull-gdal-proof-image.sh
 
       - name: Run Worker GDAL tests
-        id: run-tests
         timeout-minutes: 10
         run: |
           python3 scripts/ci/run-quarantine-filtered-tests.py dotnet test tests/dotnet/Honua.Worker.Gdal.Tests/Honua.Worker.Gdal.Tests.csproj \
@@ -1854,11 +1854,11 @@ jobs:
         # nothing and when every matched case skips, so the counts — not the exit
         # code — are the assertion. Same idiom as warehouse-nightly.yml.
         #
-        # Runs whenever the main test step ran, pass or fail: a failing run can
-        # still have skipped every real-GDAL case, and that is the regression
-        # being guarded. Skipped when the build produced nothing, so a build break
+        # Runs whenever the setup above succeeded, also after a failed test step: a
+        # failing run can still have skipped every real-GDAL case, and that is the
+        # regression being guarded. Skipped when the setup failed, so a build break
         # reports once instead of twice.
-        if: ${{ !cancelled() && steps.run-tests.conclusion != 'skipped' }}
+        if: ${{ !cancelled() && steps.gdal-tests-ready.outcome == 'success' }}
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -1905,6 +1905,7 @@ jobs:
 
       - name: Prove raster execution with production GDAL
         id: raster-execution-proof
+        if: ${{ !cancelled() && steps.gdal-tests-ready.outcome == 'success' }}
         timeout-minutes: 10
         run: |
           dotnet test tests/dotnet/Honua.Worker.Gdal.Tests/Honua.Worker.Gdal.Tests.csproj \
@@ -1956,6 +1957,7 @@ jobs:
 
       - name: Prove PDAL execution with production native tools
         id: pdal-execution-proof
+        if: ${{ !cancelled() && steps.gdal-tests-ready.outcome == 'success' }}
         timeout-minutes: 10
         run: |
           dotnet test tests/dotnet/Honua.Worker.Gdal.Tests/Honua.Worker.Gdal.Tests.csproj \
@@ -2033,6 +2035,7 @@ jobs:
           pip install -r tests/python/requirements.txt
 
       - name: Prepare Python Testcontainers images
+        id: python-tests-ready
         timeout-minutes: 7
         run: scripts/ci/prepare-testcontainer-images.sh ryuk postgis16
 
@@ -2048,6 +2051,7 @@ jobs:
           python ../../scripts/ci/check-geoparquet-interop.py "${report}" "${status}" "$(git rev-parse HEAD)"
 
       - name: Run Python Integration Tests (OGC + FeatureServer + GDAL)
+        if: ${{ !cancelled() && steps.python-tests-ready.outcome == 'success' }}
         run: pytest --tb=short --ignore=feature_server/test_geoparquet_interop.py
         working-directory: tests/python
 
@@ -2536,11 +2540,9 @@ jobs:
         with:
           port: ${{ job.services.postgres.ports['5432'] }}
 
-      # Design: skip-if-absent is intentional for cross-repo coordination.
-      # Test code lives in honua-sdk-js; this repo provides only CI jobs,
-      # seed data, and docs (AC 8). The action inspects package.json
-      # BEFORE npm ci so the skip path cannot fail on missing deps.
-      # See docs/internal/contributor/mcp-certification.md.
+      # The certification suite lives in honua-sdk-js; this repository provides the
+      # job and the seed data. The action reads package.json before npm ci, so an SDK
+      # revision without the suite is reported as such.
       - name: Setup Honua MCP environment
         id: setup
         uses: ./.github/actions/setup-honua-mcp
@@ -2564,12 +2566,12 @@ jobs:
             echo "::error::Invalid SDK ref format."
             exit 1
           fi
-          echo "::warning::test:certification script not found in honua-sdk-js/mcp — certification skipped"
+          echo "::error::test:certification script not found in honua-sdk-js/mcp, so nothing was certified"
           echo "## ⚠️ MCP Certification Skipped (${TRANSPORT})" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "The \`test:certification\` script was not found in \`honua-sdk-js/mcp\` (ref: \`${SDK_REF}\`)." >> "$GITHUB_STEP_SUMMARY"
           echo "**No certification tests were executed and no artifacts were produced.**" >> "$GITHUB_STEP_SUMMARY"
-          echo "Land the certification scripts in \`honua-sdk-js\` to activate this gate." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       - name: Warn if SDK ref is not pinned
         if: steps.setup.outputs.cert-available == 'true'
@@ -2586,8 +2588,14 @@ jobs:
             echo "::warning::MCP_SDK_REF (${SDK_REF}) appears to be a branch name. Pin to a tag or commit SHA for reproducible release-evidence certification."
           fi
 
+      - name: Prove the server's own MCP endpoint
+        # The certification suite runs the SDK's MCP server against the server's REST API. This step calls /mcp.
+        run: |
+          ln -s "${GITHUB_WORKSPACE}/honua-sdk-js/mcp/node_modules" scripts/qualification/mcp/node_modules
+          node scripts/qualification/mcp/server-endpoint-proof.mjs
+
       - name: Run MCP Certification Tests
-        if: steps.setup.outputs.cert-available == 'true'
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.setup.outputs.cert-available == 'true' }}
         run: npm run test:certification
         working-directory: honua-sdk-js/mcp
 
@@ -3198,6 +3206,7 @@ jobs:
 
       # Warm PostGIS for the remote-source, layer and fidelity proofs.
       - name: Pre-pull Testcontainers PostGIS image (background)
+        id: runtime-proofs-ready
         run: scripts/ci/prepull-testcontainers-postgis.sh
 
       - name: Prove remote source execution with real HTTP and PostGIS
@@ -3216,6 +3225,7 @@ jobs:
 
       - name: Prove server execution with production GDAL
         id: server-execution-proof
+        if: ${{ !cancelled() && steps.runtime-proofs-ready.outcome == 'success' }}
         timeout-minutes: 10
         run: |
           scripts/ci/pull-gdal-proof-image.sh
@@ -3366,6 +3376,7 @@ jobs:
 
       - name: Execute import and independent vector export fidelity proofs
         id: fidelity-proof
+        if: ${{ !cancelled() && steps.runtime-proofs-ready.outcome == 'success' }}
         timeout-minutes: 25
         run: |
           python3 tests/python/unit/test_import_export_fidelity_proof.py
@@ -3378,12 +3389,13 @@ jobs:
         with:
           name: import-export-fidelity-proof
           path: artifacts/import-export-fidelity/
-          # Missing evidence is an error only when the proof itself ran. When an
-          # earlier step failed (or timed out) the proof never runs, and an error
-          # here would bury that step's real failure under a second one.
+          # Missing evidence is an error only when the proof itself ran. When the
+          # setup failed the proof never runs, and an error here would bury the
+          # setup's real failure under a second one.
           if-no-files-found: ${{ steps.fidelity-proof.outcome != 'skipped' && 'error' || 'warn' }}
 
       - name: Verify default PostGIS store profile
+        if: ${{ !cancelled() && steps.runtime-proofs-ready.outcome == 'success' }}
         env:
           HONUA_EXPECTED_STORE_PROFILE: postgis
         run: |

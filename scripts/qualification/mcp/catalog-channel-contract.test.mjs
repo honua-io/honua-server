@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { requiredInputs, verifyCatalogChannels } from './catalog-channel-contract.mjs';
+import { requiredInputs, requireMirroredPayload, verifyCatalogChannels } from './catalog-channel-contract.mjs';
 
 function fixture(change = result => result) {
   const calls = [];
@@ -40,11 +40,23 @@ for (const [name, mutate, code] of [
   ['summary-only elision', result => ({ ...result, content: result.content.slice(0, 1) }), 'missing-or-duplicate-payload-mirror'],
   ['changed text payload', result => ({ ...result, content: [{ type: 'text', text: '{"changed":true}' }] }), 'missing-or-duplicate-payload-mirror'],
   ['duplicate JSON mirrors', result => ({ ...result, content: [...result.content, result.content[1]] }), 'missing-or-duplicate-payload-mirror'],
+  ['contradictory extra JSON block', result => ({ ...result, content: [...result.content, { type: 'text', text: '{"ok":false}' }] }), 'missing-or-duplicate-payload-mirror'],
 ]) {
   test(`rejects ${name}`, async () => {
     await assert.rejects(verifyCatalogChannels(fixture(mutate)), { message: code });
   });
 }
+
+test('requireMirroredPayload rejects a matching mirror paired with a contradictory JSON text block', () => {
+  const structuredContent = { ok: true };
+  const matching = { type: 'text', text: JSON.stringify(structuredContent) };
+  const contradictory = { type: 'text', text: '{"ok":false}' };
+  const prose = { type: 'text', text: 'Human summary' };
+
+  assert.equal(requireMirroredPayload({ structuredContent, content: [prose, matching] }), Buffer.byteLength(JSON.stringify(structuredContent)));
+  assert.throws(() => requireMirroredPayload({ structuredContent, content: [matching, contradictory] }), { message: 'missing-or-duplicate-payload-mirror' });
+  assert.throws(() => requireMirroredPayload({ structuredContent, content: [contradictory, matching] }), { message: 'missing-or-duplicate-payload-mirror' });
+});
 
 test('rejects missing, duplicate or wrong-view tools against the canonical denominator', async () => {
   for (const names of [['read'], ['read', 'read'], ['read', 'other']]) {

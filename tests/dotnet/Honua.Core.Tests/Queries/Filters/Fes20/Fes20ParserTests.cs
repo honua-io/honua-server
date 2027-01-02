@@ -950,6 +950,46 @@ public sealed class Fes20ParserTests
             .Which.Message.Should().Contain(FilterParserGuard.MaxFilterTextLength.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
+    [UnitTheory]
+    [InlineData("<fes:PropertyIsEqualTo><fes:ValueReference>status</fes:ValueReference><fes:Literal>closed</fes:Literal></fes:PropertyIsEqualTo><fes:PropertyIsLessThan><fes:ValueReference>year</fes:ValueReference><fes:Literal>2000</fes:Literal></fes:PropertyIsLessThan>", "Filter")]
+    [InlineData("<fes:ResourceId rid=\"layer.1\"/><fes:PropertyIsEqualTo><fes:ValueReference>status</fes:ValueReference><fes:Literal>closed</fes:Literal></fes:PropertyIsEqualTo>", "Filter")]
+    [InlineData("<fes:Not><fes:PropertyIsEqualTo><fes:ValueReference>status</fes:ValueReference><fes:Literal>closed</fes:Literal></fes:PropertyIsEqualTo><fes:PropertyIsLessThan><fes:ValueReference>year</fes:ValueReference><fes:Literal>2000</fes:Literal></fes:PropertyIsLessThan></fes:Not>", "Not")]
+    [InlineData("<fes:PropertyIsNull><fes:ValueReference>first_name</fes:ValueReference><fes:ValueReference>last_name</fes:ValueReference></fes:PropertyIsNull>", "PropertyIsNull")]
+    [InlineData("<fes:PropertyIsBetween><fes:ValueReference>year</fes:ValueReference><fes:LowerBoundary><fes:Literal>1990</fes:Literal></fes:LowerBoundary><fes:UpperBoundary><fes:Literal>2000</fes:Literal></fes:UpperBoundary><fes:PropertyIsEqualTo><fes:ValueReference>status</fes:ValueReference><fes:Literal>closed</fes:Literal></fes:PropertyIsEqualTo></fes:PropertyIsBetween>", "PropertyIsBetween")]
+    [InlineData("<fes:PropertyIsBetween><fes:ValueReference>year</fes:ValueReference><fes:LowerBoundary><fes:Literal>1990</fes:Literal></fes:LowerBoundary><fes:LowerBoundary><fes:Literal>1995</fes:Literal></fes:LowerBoundary><fes:UpperBoundary><fes:Literal>2000</fes:Literal></fes:UpperBoundary></fes:PropertyIsBetween>", "PropertyIsBetween")]
+    [InlineData("<fes:PropertyIsBetween><fes:ValueReference>year</fes:ValueReference><fes:LowerBoundary><fes:Literal>1990</fes:Literal><fes:Literal>1995</fes:Literal></fes:LowerBoundary><fes:UpperBoundary><fes:Literal>2000</fes:Literal></fes:UpperBoundary></fes:PropertyIsBetween>", "LowerBoundary")]
+    [InlineData("<fes:PropertyIsBetween><fes:ValueReference>year</fes:ValueReference><fes:LowerBoundary><fes:Literal>1990</fes:Literal></fes:LowerBoundary><fes:UpperBoundary><fes:Literal>2000</fes:Literal><fes:Literal>2010</fes:Literal></fes:UpperBoundary></fes:PropertyIsBetween>", "UpperBoundary")]
+    public void ParseFilter_MultipleChildPredicates_ThrowsReportableParseException(string innerXml, string expectedElement)
+    {
+        var filterXml = $"<fes:Filter xmlns:fes=\"http://www.opengis.net/fes/2.0\">{innerXml}</fes:Filter>";
+
+        var act = () => Fes20Parser.ParseFilter(filterXml);
+
+        var reason = act.Should().Throw<Fes20ParseException>().Which.ClientReason;
+        reason.Should().Contain(expectedElement);
+        reason.Should().Contain("exactly 1");
+    }
+
+    [UnitTest]
+    public void ParseFilter_MultipleResourceIdChildrenUnderFilter_CombinesWithOr()
+    {
+        const string filterXml = """
+            <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">
+              <fes:ResourceId rid="layer.1"/>
+              <fes:ResourceId rid="layer.2"/>
+              <fes:ResourceId rid="layer.3"/>
+            </fes:Filter>
+            """;
+
+        var outerOr = Fes20Parser.ParseFilter(filterXml).Should().BeOfType<BinaryExpression>().Subject;
+        outerOr.Operator.Should().Be(BinaryOperator.Or);
+        var innerOr = outerOr.Left.Should().BeOfType<BinaryExpression>().Subject;
+        innerOr.Operator.Should().Be(BinaryOperator.Or);
+        innerOr.Left.Should().Be(new BinaryExpression(new PropertyReference("id"), BinaryOperator.Equal, new Literal("layer.1", LiteralType.Text)));
+        innerOr.Right.Should().Be(new BinaryExpression(new PropertyReference("id"), BinaryOperator.Equal, new Literal("layer.2", LiteralType.Text)));
+        outerOr.Right.Should().Be(new BinaryExpression(new PropertyReference("id"), BinaryOperator.Equal, new Literal("layer.3", LiteralType.Text)));
+    }
+
     private static LineString ParseLine(string gmlLineString)
         => ParseGeometry($"""
             <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
