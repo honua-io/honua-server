@@ -61,11 +61,16 @@ internal sealed partial class FeatureQueryBuilder
                 sql.Append(' ');
             }
 
+            var isKRing = h3Query.KRingDistance.HasValue && h3Query.KRingDistance.Value > 0;
             // Outer SELECT references pre-computed cell alias from subquery
             sql.Append("SELECT _h3cell::text AS \"cellIndex\"");
             sql.Append(", ST_AsGeoJSON(h3_cell_to_boundary(_h3cell)::geometry) AS \"cellGeometry\"");
 
             AppendH3AggregationColumns(sql, h3Query, ref paramIndex, parameters);
+            if (isKRing)
+            {
+                AppendH3KRingInnerMomentColumns(sql, h3Query);
+            }
 
             // Inner subquery: compute cell once per row, carry all columns for statistics
             sql.Append(CultureInfo.InvariantCulture,
@@ -91,7 +96,7 @@ internal sealed partial class FeatureQueryBuilder
             // GROUP BY pre-computed cell
             sql.Append(" GROUP BY _h3cell");
 
-            if (h3Query.KRingDistance.HasValue && h3Query.KRingDistance.Value > 0)
+            if (isKRing)
             {
                 // Wrap entire query to expand each result cell to its k-ring neighbors.
                 // When polyfill is active, the inner SQL already starts with
@@ -118,19 +123,17 @@ internal sealed partial class FeatureQueryBuilder
                 }
 
                 var kRingParam = $"${paramIndex++}";
-                parameters.Add(h3Query.KRingDistance.Value);
+                parameters.Add(h3Query.KRingDistance!.Value);
 
                 // Expand each aggregated cell to its k-ring neighbors using LATERAL,
-                // then GROUP BY neighbor to deduplicate cells that appear in
-                // multiple source cells' neighborhoods. Statistics are re-aggregated
-                // with type-appropriate functions (SUM for counts/sums, MIN/MAX
-                // preserved, AVG approximated as average-of-averages).
+                // then GROUP BY neighbor to deduplicate cells that appear in multiple
+                // source cells' neighborhoods. Order deterministically before LIMIT.
                 sql.Append(") SELECT neighbor::text AS \"cellIndex\"");
                 sql.Append(", ST_AsGeoJSON(h3_cell_to_boundary(neighbor)::geometry) AS \"cellGeometry\"");
                 AppendH3KRingReaggregate(sql, h3Query);
                 sql.Append(CultureInfo.InvariantCulture,
                     $" FROM aggregated a, LATERAL h3_grid_disk(a.\"cellIndex\"::h3index, {kRingParam}) AS neighbor");
-                sql.Append(" GROUP BY neighbor");
+                sql.Append(" GROUP BY neighbor ORDER BY SUM(a.\"_h3_count\") DESC, neighbor ASC");
 
                 // Apply max-cells limit to the kRing-expanded result
                 if (h3Query.MaxCells.HasValue && h3Query.MaxCells.Value > 0)
@@ -197,10 +200,15 @@ internal sealed partial class FeatureQueryBuilder
             parameters.Add(resolution);  // $8
             var paramIndex = 9;
 
+            var sourceFilterBufferMapUnits = bufferMapUnits + ComputeH3MaxCellDiameterWebMercator(resolution, tileBounds.YMin, tileBounds.YMax);
+            var sourceBufferParam = $"${paramIndex++}";
+            parameters.Add(sourceFilterBufferMapUnits);
+
             var tileEnvelope = "ST_TileEnvelope($2, $3, $4)";
             // Clamp the buffered Web Mercator envelope to the valid EPSG:3857 world extent
             // so low-zoom (z=0..2) transforms to geographic layers cannot exceed +/-180/+/-90.
             var tileEnvelopeWithBuffer = $"ST_Intersection(ST_Expand({tileEnvelope}, $5), ST_TileEnvelope(0, 0, 0))";
+            var tileEnvelopeForSource = $"ST_Intersection(ST_Expand({tileEnvelope}, {sourceBufferParam}), ST_TileEnvelope(0, 0, 0))";
 
             // Build source geometry expression, transforming to WGS 84 (4326) for H3.
             // When SpatialReferenceSrid is null, geometry is assumed already in 4326.
@@ -213,25 +221,20 @@ internal sealed partial class FeatureQueryBuilder
             // H3 cell computed once per row in inner subquery
             var h3CellExpr = $"h3_lat_lng_to_cell(ST_Centroid({geoExpr}), $8)";
 
-            // Filter envelope in source SRID for index use.
-            // When the layer SRID is known and differs from Web Mercator (3857),
-            // transform the tile envelope into the layer's CRS so the && bbox
-            // filter can use the spatial index. When SRID is unknown, assume
-            // WGS 84 (consistent with EnsureWgs84) and transform accordingly.
-            var tileEnvelopeForFilter = tileEnvelopeWithBuffer;
+            // Filter envelope in source SRID widened by one H3 cell diameter so cells straddling
+            // tile edges include all of their features before grouping.
+            var tileEnvelopeForFilter = tileEnvelopeForSource;
             if (query.HasValue && query.Value.SpatialReferenceSrid.HasValue)
             {
                 var layerSrid = query.Value.SpatialReferenceSrid.Value;
                 if (layerSrid != 3857)
                 {
-                    tileEnvelopeForFilter = $"ST_Transform({tileEnvelopeWithBuffer}, {layerSrid})";
+                    tileEnvelopeForFilter = $"ST_Transform({tileEnvelopeForSource}, {layerSrid})";
                 }
             }
             else
             {
-                // No SRID available — EnsureWgs84 assumes 4326, so transform
-                // the tile envelope to match for a correct bbox comparison.
-                tileEnvelopeForFilter = $"ST_Transform({tileEnvelopeWithBuffer}, 4326)";
+                tileEnvelopeForFilter = $"ST_Transform({tileEnvelopeForSource}, 4326)";
             }
 
             var h3BoundaryWebMercator = DatumTransformSql.CachedTransformExpression(
@@ -269,7 +272,7 @@ internal sealed partial class FeatureQueryBuilder
 
             sql.Append(") _src");
             sql.Append(CultureInfo.InvariantCulture,
-                $" GROUP BY _h3cell");
+                $" GROUP BY _h3cell HAVING ST_Intersects({h3BoundaryWebMercator}, {tileEnvelopeWithBuffer})");
 
             // Limit the number of aggregated H3 cells per tile (not source rows).
             // Applied after GROUP BY so that counts per cell remain accurate.
@@ -622,55 +625,5 @@ internal sealed partial class FeatureQueryBuilder
         SpatialAggregationSummaryKind.Min => StatisticType.Min,
         SpatialAggregationSummaryKind.Max => StatisticType.Max,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Summary kind is not a metric statistic.")
-    };
-
-    private static void AppendH3KRingReaggregate(System.Text.StringBuilder sql, H3AggregationQuery h3Query)
-    {
-        if (h3Query.SummaryDefinitions.HasValue && !h3Query.SummaryDefinitions.Value.IsDefaultOrEmpty)
-        {
-            foreach (var summary in h3Query.SummaryDefinitions.Value)
-            {
-                var alias = SanitizeAlias(summary.Id);
-                var outerAgg = summary.Kind is SpatialAggregationSummaryKind.Category
-                    or SpatialAggregationSummaryKind.Histogram
-                    or SpatialAggregationSummaryKind.Range
-                    ? "MAX"
-                    : GetKRingReaggregateFunction(ToStatisticType(summary.Kind));
-                sql.Append(CultureInfo.InvariantCulture,
-                    $", {outerAgg}(a.{alias}) AS {alias}");
-            }
-        }
-        else if (h3Query.OutStatistics.HasValue && !h3Query.OutStatistics.Value.IsDefaultOrEmpty)
-        {
-            foreach (var stat in h3Query.OutStatistics.Value)
-            {
-                var outerAgg = GetKRingReaggregateFunction(stat.StatisticType);
-                var alias = SanitizeAlias(stat.OutStatisticFieldName);
-                sql.Append(CultureInfo.InvariantCulture,
-                    $", {outerAgg}(a.{alias}) AS {alias}");
-            }
-        }
-        else
-        {
-            sql.Append(", SUM(a.\"count\") AS \"count\"");
-        }
-    }
-
-    private static string GetKRingReaggregateFunction(StatisticType statisticType) => statisticType switch
-    {
-        StatisticType.Count => "SUM",
-        StatisticType.Sum => "SUM",
-        StatisticType.Min => "MIN",
-        StatisticType.Max => "MAX",
-        // Average-of-averages is an approximation; exact weighted average
-        // would require carrying per-cell counts which adds query complexity.
-        // For the visualization-oriented kRing use case this is acceptable.
-        StatisticType.Avg => "AVG",
-        // Stddev/Var: AVG-of-stddevs (or variances) is NOT a valid pooled
-        // statistic — the correct formula needs per-cell counts and means.
-        // Used here as a rough central-tendency proxy for visualization only.
-        StatisticType.Stddev => "AVG",
-        StatisticType.Var => "AVG",
-        _ => "SUM"
     };
 }
