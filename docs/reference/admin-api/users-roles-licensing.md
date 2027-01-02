@@ -79,8 +79,9 @@ Full-administrator credential authority is one of:
 - the bootstrap credential (`HONUA_ADMIN_PASSWORD`);
 - a client certificate or a human administrator session in the `admin` role with no
   narrower permission claims;
-- an approved operation: after a separate approver accepts a proposal for one of these
-  routes, Honua replays it with a short-lived credential bound to that exact method and
+- an approved operation: after an authorized approver accepts a proposal for one of these
+  routes (separate-principal approval applies when `Operations:Approval:AllowSelfApproval`
+  is `false`), Honua replays it with a short-lived credential bound to that exact method and
   path.
 
 Keys holding only `admin:write`, `admin:manage`, `admin:read` or `admin:approve` receive

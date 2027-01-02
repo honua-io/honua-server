@@ -70,7 +70,10 @@ internal sealed partial class ZarrCoverageService
         (ZarrCoverageTarget Target, ZarrTileSlicePlan Slice, ZarrGeoTiffOutput Output) plan,
         CancellationToken cancellationToken)
     {
-        var subset = await ReadSubsetAsync(context, (plan.Target, plan.Slice.Plan.Request), cancellationToken)
+        var subset = await ReadSubsetAsync(
+                context,
+                (plan.Target, plan.Slice.Plan.Request, CoverageSubsetLimits with { MaxOutputBytes = MaxGeoTiffReadBytes }),
+                cancellationToken)
             .ConfigureAwait(false);
         if (subset.Error is not null)
         {

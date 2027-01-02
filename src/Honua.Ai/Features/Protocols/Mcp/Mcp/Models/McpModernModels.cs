@@ -19,4 +19,7 @@ internal sealed class McpDiscoverResult
                 new Dictionary<string, System.Text.Json.JsonElement>(), McpJsonContext.Default.DictionaryStringJsonElement)
         }
     };
+
+    [JsonPropertyName("instructions")]
+    public required string Instructions { get; init; }
 }

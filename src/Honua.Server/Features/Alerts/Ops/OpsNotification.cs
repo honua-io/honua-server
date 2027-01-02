@@ -30,6 +30,7 @@ internal sealed record OpsNotification
     public string? CorrelationId { get; init; }
     public string? AuditId { get; init; }
     public string? ProposalId { get; init; }
+    public string? FindingId { get; init; }
 
     public IReadOnlyDictionary<string, string>? Attributes { get; init; }
 }

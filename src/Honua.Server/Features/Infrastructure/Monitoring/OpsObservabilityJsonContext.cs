@@ -12,6 +12,7 @@ namespace Honua.Infrastructure.Monitoring;
 [JsonSerializable(typeof(OpsHealthSnapshotResponse))]
 [JsonSerializable(typeof(OpsHealthHistoryResponse))]
 [JsonSerializable(typeof(OpsFindingsListResponse))]
+[JsonSerializable(typeof(OpsStoredEventListResponse))]
 [JsonSerializable(typeof(OpsFindingProposeResponse))]
 [JsonSerializable(typeof(OpsFindingAcknowledgeResponse))]
 [JsonSerializable(typeof(OpsFindingProposeRequest))]

@@ -180,6 +180,7 @@ internal static class McpServiceCollectionExtensions
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, OpsFindingsTool>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, AlertEventsTool>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, OperateEventsTool>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, OpsEventsTool>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, OpsRecentErrorsTool>());
         }
 

@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Server.Hosting.KeyRingReset;
 using Honua.Server.Hosting.MigrateOnly;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -11,13 +12,15 @@ using Honua.TestKit.Constants;
 namespace Honua.Server.Tests.Hosting;
 
 [Protocol(TestProtocols.Infrastructure)]
-public sealed class MigrateOnlyProcessTests
+public sealed class OneOffCommandProcessTests
 {
+    private const string UnreachableDatabase = "Host=127.0.0.1;Port=1;Database=none;Username=none;Password=none;Timeout=2";
+
     [IntegrationTest]
     [Operation(Operations.ContractTesting)]
     public async Task MigrateOnly_WithoutConnectionString_ExitsWithTypedCodeAndNeverListens()
     {
-        var run = await RunServerAsync(connectionString: null);
+        var run = await RunMigrateOnlyAsync(connectionString: null);
 
         run.ExitCode.Should().Be(MigrateOnlyOutcome.InvalidConfiguration.ExitCode, run.Describe());
         run.Summary.GetProperty("code").GetString().Should().Be("invalid-configuration");
@@ -30,15 +33,53 @@ public sealed class MigrateOnlyProcessTests
     [Operation(Operations.ContractTesting)]
     public async Task MigrateOnly_WithUnreachableDatabase_ExitsDatabaseUnavailable()
     {
-        var run = await RunServerAsync("Host=127.0.0.1;Port=1;Database=none;Username=none;Password=none;Timeout=2");
+        var run = await RunMigrateOnlyAsync(UnreachableDatabase);
 
         run.ExitCode.Should().Be(MigrateOnlyOutcome.DatabaseUnavailable.ExitCode, run.Describe());
         run.Summary.GetProperty("code").GetString().Should().Be("database-unavailable");
         run.Summary.GetProperty("message").GetString().Should().NotContain("Password", "the summary never echoes the connection string");
         run.StandardError.Should().NotContain("Now listening on:");
+        LogMessages(run).Should().Contain(static message => message.StartsWith("Migrate-only", StringComparison.Ordinal));
     }
 
-    private static async Task<ServerRun> RunServerAsync(string? connectionString)
+    [IntegrationTest]
+    [Operation(Operations.ContractTesting)]
+    public async Task KeyRingReset_WithUnreachableDatabase_WritesOnlyJsonLines()
+    {
+        var run = await RunServerAsync(new()
+        {
+            ["DOTNET_ENVIRONMENT"] = "Test",
+            [KeyRingResetMode.SwitchKey] = "true",
+            [KeyRingResetMode.ConfirmKey] = KeyRingResetMode.ExpectedConfirmation,
+            ["ConnectionStrings__DefaultConnection"] = UnreachableDatabase
+        });
+
+        run.ExitCode.Should().Be(KeyRingResetOutcome.Failed.ExitCode, run.Describe());
+        LogMessages(run).Should().Contain(static message => message.Contains("reset", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static List<string> LogMessages(ServerRun run)
+        => run.StandardError.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(static line => JsonSerializer.Deserialize<JsonElement>(line))
+            .Select(static entry => entry.GetProperty("@mt").GetString()!)
+            .ToList();
+
+    private static Task<ServerRun> RunMigrateOnlyAsync(string? connectionString)
+    {
+        var settings = new Dictionary<string, string>
+        {
+            [MigrateOnlyMode.SwitchKey] = "true",
+            ["Database__StartupResilience__DatabaseStartingWait"] = "00:00:01"
+        };
+        if (connectionString != null)
+        {
+            settings["ConnectionStrings__DefaultConnection"] = connectionString;
+        }
+
+        return RunServerAsync(settings);
+    }
+
+    private static async Task<ServerRun> RunServerAsync(Dictionary<string, string> settings)
     {
         var serverDirectory = AppContext.BaseDirectory;
         var serverAssembly = Path.Join(serverDirectory, "Honua.Server.dll");
@@ -61,11 +102,9 @@ public sealed class MigrateOnlyProcessTests
         start.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
         start.Environment["DOTNET_ENVIRONMENT"] = "Production";
         start.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
-        start.Environment[MigrateOnlyMode.SwitchKey] = "true";
-        start.Environment["Database__StartupResilience__DatabaseStartingWait"] = "00:00:01";
-        if (connectionString != null)
+        foreach (var (key, value) in settings)
         {
-            start.Environment["ConnectionStrings__DefaultConnection"] = connectionString;
+            start.Environment[key] = value;
         }
 
         using var process = new Process { StartInfo = start };
@@ -80,7 +119,7 @@ public sealed class MigrateOnlyProcessTests
         catch (OperationCanceledException)
         {
             process.Kill(entireProcessTree: true);
-            throw new TimeoutException("The migrate-only process did not exit: " + await stderrTask);
+            throw new TimeoutException("The process did not exit: " + await stderrTask);
         }
 
         var stdout = await stdoutTask;
@@ -92,7 +131,7 @@ public sealed class MigrateOnlyProcessTests
         return new ServerRun(process.ExitCode, document.RootElement.Clone(), stderr);
     }
 
-    // Inherited test-runner configuration (connection strings, Redis, skip/approval switches) must
+    // Inherited test-runner configuration (connection strings, skip/approval switches) must
     // not reach the child; it runs with only what each case sets.
     private static bool IsInheritedHonuaSetting(string key)
         => key.StartsWith("HONUA_", StringComparison.OrdinalIgnoreCase) ||

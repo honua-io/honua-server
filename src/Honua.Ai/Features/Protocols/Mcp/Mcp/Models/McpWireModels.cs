@@ -212,6 +212,9 @@ internal sealed class McpInitializeResult
     [JsonPropertyName("serverInfo")]
     public McpServerInfo ServerInfo { get; set; } = new();
 
+    [JsonPropertyName("instructions")]
+    public required string Instructions { get; init; }
+
     [JsonPropertyName("_meta")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public McpInitializeResultMeta? Meta { get; set; }

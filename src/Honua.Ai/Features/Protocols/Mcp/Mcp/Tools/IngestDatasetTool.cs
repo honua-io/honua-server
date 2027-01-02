@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Geocoding.Features.Geocoding.Abstractions;
 using Honua.Geocoding.Features.Geocoding.Domain;
 using Honua.Geoprocessing;
@@ -231,6 +232,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
         return new ImportRequest
         {
             FileStream = data,
+            TenantId = httpContext.RequestServices.GetService<ITenantContext>()?.TenantId,
             FileName = $"{validated.DatasetName}.{validated.Format}",
             TableName = validated.DatasetName,
             SourceKind = "mcp-inline",

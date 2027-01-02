@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.AuditLog.Abstractions;
@@ -14,6 +15,8 @@ using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.ControlPlane;
 using Honua.Geoprocessing.Diagnostics;
+using Honua.Server.Features.Admin;
+using Honua.Server.Features.Admin.Models;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Infrastructure.Monitoring;
@@ -801,19 +804,20 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
 
     private static OperateEvent MapAlertEvent(AlertEventSummary summary)
     {
-        var ref_ = "alert/" + summary.EventId.ToString(CultureInfo.InvariantCulture);
+        var details = ObservabilityAlertEventResponseMapper.Map(summary);
         return new OperateEvent
         {
             EventId = "alert:" + summary.EventId.ToString(CultureInfo.InvariantCulture),
             Kind = OperateEventKind.Alert,
             Severity = MapAlertSeverity(summary.Severity),
             OccurredAt = summary.OccurredAt,
-            Title = $"{summary.TriggerType} alert on layer {summary.LayerId.ToString(CultureInfo.InvariantCulture)}",
-            Summary = summary.RuleName,
+            Title = details.Title ?? string.Create(CultureInfo.InvariantCulture, $"{summary.TriggerType} alert on layer {summary.LayerId}"),
+            Summary = details.Body ?? summary.RuleName,
             ServiceId = summary.ServiceId,
             LayerId = summary.LayerId,
             ObjectId = summary.ObjectId,
-            ResourceRef = ref_
+            ResourceRef = details.ResourceRef,
+            DetailsJson = JsonSerializer.Serialize(details, ObservabilityJsonContext.Default.ObservabilityAlertEventResponse)
         };
     }
 

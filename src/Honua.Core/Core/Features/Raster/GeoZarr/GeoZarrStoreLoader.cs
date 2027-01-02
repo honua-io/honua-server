@@ -26,7 +26,7 @@ internal static class GeoZarrStoreLoader
 
         public required List<ZarrArrayMetadata> Arrays { get; init; }
 
-        public ZarrArrayMetadata? DefaultPrimary { get; init; }
+        public required ZarrArrayMetadata Primary { get; init; }
 
         public required RasterExtent Extent { get; init; }
 
@@ -67,6 +67,7 @@ internal static class GeoZarrStoreLoader
         var rootCrs = GeoZarrCrsParser.Parse(input.RootAttributes);
         var (xDim, yDim) = GeoZarrSpatialParser.ResolveAxisNames(input.ParsedRoot.Spatial.SpatialDimensions);
         var loadedArraysByLevel = new ZarrArrayMetadata[multiscales.Layout.Length][];
+        var sampleArraysByLevel = new ZarrArrayMetadata[multiscales.Layout.Length];
         var hydratedLevels = new GeoZarrMultiscaleLevel[multiscales.Layout.Length];
         var resolvedByAsset = new Dictionary<string, GeoZarrMultiscaleLevel>(StringComparer.Ordinal);
         GeoZarrMultiscaleLevel? baseLevel = null;
@@ -78,25 +79,22 @@ internal static class GeoZarrStoreLoader
             var loaded = await GeoZarrStoreAssetReader
                 .ReadLevelAssetsAsync(input.Context, level.AssetPath, cancellationToken)
                 .ConfigureAwait(false);
-
             ValidateLevel(input.Context.Format, rootCrs, (level.AssetPath, loaded));
             loadedArraysByLevel[i] = loaded.Arrays;
-
-            var hydrated = GeoZarrLevelGeometryBuilder.HydrateLevelGeometry(new GeoZarrLevelHydrationInput
+            var (hydrated, sampleArray) = GeoZarrLevelGeometryBuilder.HydrateLevelGeometry(new GeoZarrLevelHydrationInput
             {
                 RootSpatial = input.ParsedRoot.Spatial,
                 Level = level,
                 Loaded = loaded,
-                SampleArray = loaded.Arrays[0],
                 ParentLevel = ResolveParentLevel(level, resolvedByAsset, baseLevel),
             });
-
             hydratedLevels[i] = hydrated;
+            sampleArraysByLevel[i] = sampleArray;
             resolvedByAsset[level.AssetPath] = hydrated;
             baseLevel ??= hydrated;
         }
 
-        var assigned = AssignMultiscaleLogicalArrayNames(hydratedLevels, loadedArraysByLevel);
+        var assigned = AssignMultiscaleLogicalArrayNames(hydratedLevels, loadedArraysByLevel, sampleArraysByLevel);
         return FinalizeMultiscaleStore(input, (assigned.AllArrays, hydratedLevels, assigned.FinestLevelIndex, assigned.DefaultPrimary), (xDim, yDim));
     }
 
@@ -110,6 +108,7 @@ internal static class GeoZarrStoreLoader
         var effectiveSpatial = GeoZarrLevelGeometryBuilder.MergeRootSpatial(input.ParsedRoot.Spatial, finestLevel);
         var extent = GeoZarrLevelGeometryBuilder.BuildExtent(effectiveSpatial, finestLevel);
         var yAscending = finestLevel.SpatialTransform is { Length: 6 } tf && tf[4] > 0.0;
+        var primary = ResolvePrimaryArray(input.RootAttributes, hydrated.AllArrays, (hydrated.DefaultPrimary, axes.XDim, axes.YDim));
         var tms = input.ParsedRoot.TileMatrixSet ?? GeoZarrMultiscaleResolver.BuildTileMatrixSet(new GeoZarrTileMatrixSetInput
         {
             Spatial = effectiveSpatial,
@@ -117,6 +116,7 @@ internal static class GeoZarrStoreLoader
             Levels = hydrated.Levels,
             Arrays = hydrated.AllArrays,
             PreferredId = multiscales.TileMatrixSetId,
+            PrimaryVariable = primary.Name,
         });
 
         var geoZarr = input.ParsedRoot with
@@ -130,7 +130,7 @@ internal static class GeoZarrStoreLoader
         {
             Hydration = input,
             Arrays = hydrated.AllArrays,
-            DefaultPrimary = hydrated.DefaultPrimary,
+            Primary = primary,
             Extent = extent,
             XDim = axes.XDim,
             YDim = axes.YDim,
@@ -143,9 +143,9 @@ internal static class GeoZarrStoreLoader
         GeoZarrHydrationInput input,
         List<ZarrArrayMetadata> arrays)
     {
-        var primary = ResolvePrimaryArray(input.RootAttributes, arrays, defaultPrimary: null);
         var spatial = input.ParsedRoot.Spatial;
         var (xDim, yDim) = GeoZarrSpatialParser.ResolveAxisNames(spatial.SpatialDimensions);
+        var primary = ResolvePrimaryArray(input.RootAttributes, arrays, (null, xDim, yDim));
         var actualShape = GeoZarrLevelGeometryBuilder.ExtractSpatialShape(primary, xDim, yDim);
         ValidateDeclaredSpatialShape(spatial.SpatialShape, actualShape);
 
@@ -160,12 +160,14 @@ internal static class GeoZarrStoreLoader
             Extent = extent,
             Levels = [syntheticLevel with { ArrayNames = [primary.Name] }],
             Arrays = arrays,
+            PrimaryVariable = primary.Name,
         });
 
         return BuildStoreMetadata(new StoreBuildInput
         {
             Hydration = input,
             Arrays = arrays,
+            Primary = primary,
             Extent = extent,
             XDim = xDim,
             YDim = yDim,
@@ -217,7 +219,8 @@ internal static class GeoZarrStoreLoader
     private static (List<ZarrArrayMetadata> AllArrays, int FinestLevelIndex, ZarrArrayMetadata? DefaultPrimary)
         AssignMultiscaleLogicalArrayNames(
             GeoZarrMultiscaleLevel[] hydratedLevels,
-            ZarrArrayMetadata[][] loadedArraysByLevel)
+            ZarrArrayMetadata[][] loadedArraysByLevel,
+            ZarrArrayMetadata[] sampleArraysByLevel)
     {
         var finestLevelIndex = GeoZarrMultiscaleResolver.FindFinestLevelIndex(hydratedLevels);
         var allArrays = new List<ZarrArrayMetadata>();
@@ -229,7 +232,8 @@ internal static class GeoZarrStoreLoader
                 : loadedArraysByLevel[i];
             if (i == finestLevelIndex && levelArrays.Length > 0)
             {
-                defaultPrimary = levelArrays[0];
+                var sampleIndex = Array.IndexOf(loadedArraysByLevel[i], sampleArraysByLevel[i]);
+                defaultPrimary = sampleIndex >= 0 ? levelArrays[sampleIndex] : levelArrays[0];
             }
 
             allArrays.AddRange(levelArrays);
@@ -259,7 +263,7 @@ internal static class GeoZarrStoreLoader
 
     private static ZarrStoreMetadata BuildStoreMetadata(StoreBuildInput input)
     {
-        var primary = ResolvePrimaryArray(input.Hydration.RootAttributes, input.Arrays, input.DefaultPrimary);
+        var primary = input.Primary;
         var xDim = input.XDim ?? (primary.DimensionNames.Length >= 1 ? primary.DimensionNames[^1] : null);
         var yDim = input.YDim ?? (primary.DimensionNames.Length >= 2 ? primary.DimensionNames[^2] : null);
         var temporalAndAxes = ZarrMetadataExtractor.ResolveTemporalAndAdditionalAxes(
@@ -285,7 +289,7 @@ internal static class GeoZarrStoreLoader
     private static ZarrArrayMetadata ResolvePrimaryArray(
         JsonElement rootAttributes,
         List<ZarrArrayMetadata> arrays,
-        ZarrArrayMetadata? defaultPrimary)
+        (ZarrArrayMetadata? DefaultPrimary, string? XDim, string? YDim) fallback)
     {
         var declared = rootAttributes.ValueKind == JsonValueKind.Object
             && rootAttributes.TryGetProperty("primary_variable", out var el)
@@ -301,6 +305,7 @@ internal static class GeoZarrStoreLoader
             }
         }
 
-        return defaultPrimary ?? arrays[0];
+        return fallback.DefaultPrimary
+            ?? GeoZarrLevelGeometryBuilder.SelectSpatialArray(arrays, (fallback.XDim, fallback.YDim));
     }
 }

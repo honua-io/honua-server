@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Core.Features.Authorization.Domain;
@@ -96,7 +98,7 @@ internal sealed class StartProcessTool : IMcpProposingTool
             + "and promote verified outputs with honua_publish_result.",
         InputSchema = InputSchemaDoc,
         OutputSchema = McpToolOutputSchemas.StartProcessOutputSchema,
-        // Non-idempotent because without the optional idempotencyKey a repeat files a second proposal/job.
+        // Non-idempotent because without the optional idempotencyKey a repeat files a second proposal/job once the first has ended.
         Annotations = McpToolAnnotationSets.Write("Start catalog process", destructive: false, idempotent: false)
     };
 
@@ -168,6 +170,7 @@ internal sealed class StartProcessTool : IMcpProposingTool
         {
             ProposalId = proposal.ProposalId,
             PolicyRef = proposal.PolicyRef,
+            AlreadyFiled = proposal.AlreadyFiled,
             Summary = $"Start async process '{processId}'{estimateNote}.",
             NextStep = $"Read {McpResourceUris.ProposalUri(proposal.ProposalId)} until status is Succeeded; its "
                 + "executionOperationId is the jobId to poll with honua://jobs/{jobId}. " + McpApprovalProposals.Unresolved,
@@ -233,9 +236,7 @@ internal sealed class StartProcessTool : IMcpProposingTool
         }
 
         var idempotencyKey = string.IsNullOrWhiteSpace(parsed.IdempotencyKey) ? null : parsed.IdempotencyKey.Trim();
-        var planId = idempotencyKey is null
-            ? $"start-{definition.ProcessId}-{Guid.NewGuid():N}"
-            : $"start-{definition.ProcessId}-{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{definition.ProcessId}:{idempotencyKey}")))[..16]}";
+        var planId = $"start-{definition.ProcessId}-{Digest($"{definition.ProcessId}:{idempotencyKey ?? CanonicalInputs(inputs)}")}";
 
         var plan = new AnalysisPlan
         {
@@ -256,5 +257,26 @@ internal sealed class StartProcessTool : IMcpProposingTool
 
         var dryRun = _jobService.DryRunPlan(plan, principal);
         return (principal, definition.ProcessId, plan, idempotencyKey, dryRun, parsed.ConfirmHeavyOperation == true);
+    }
+
+    private static string Digest(string value)
+        => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..16];
+
+    // Equal inputs get an equal plan id, so a repeated call can be recognized as the same request.
+    private static string CanonicalInputs(IReadOnlyDictionary<string, string> inputs)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            foreach (var (name, value) in inputs.OrderBy(static input => input.Key, StringComparer.Ordinal))
+            {
+                writer.WriteString(name, value);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray());
     }
 }

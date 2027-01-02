@@ -93,8 +93,9 @@ internal static class BaseUrlResolver
     public static bool TryGetConfiguredBaseUrl(HttpRequest request, out string baseUrl)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var configuration = request.HttpContext.RequestServices.GetRequiredService<IConfiguration>();
-        return TryGetConfiguredBaseUrl(configuration, out baseUrl);
+        baseUrl = string.Empty;
+        return request.HttpContext.RequestServices?.GetService<IConfiguration>() is { } configuration
+            && TryGetConfiguredBaseUrl(configuration, out baseUrl);
     }
 
     internal static bool TryGetConfiguredBaseUrl(IConfiguration configuration, out string baseUrl)

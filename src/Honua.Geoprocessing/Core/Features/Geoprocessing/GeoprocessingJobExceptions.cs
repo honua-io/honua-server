@@ -60,6 +60,8 @@ internal sealed class GeoprocessingApprovalRequiredException : Exception
 
     public string? ProposalId { get; }
 
+    public bool AlreadyFiled { get; init; }
+
     public GeoprocessingApprovalRequiredException(string policyRef, string? detail = null, string? proposalId = null)
         : base($"This operation requires approval (policy: {policyRef}). " +
                (proposalId != null
