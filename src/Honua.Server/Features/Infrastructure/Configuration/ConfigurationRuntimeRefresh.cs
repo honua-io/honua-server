@@ -155,7 +155,8 @@ internal sealed partial class ConfigurationRuntimeRefresh(
         Volatile.Write(ref _trustRefreshPending, 0);
         if (Interlocked.Exchange(ref _trustRefreshFailing, 0) != 0)
         {
-            LogTrustSnapshotRefreshRecovered(Volatile.Read(ref _trustRefreshLogger));
+            var logger = Volatile.Read(ref _trustRefreshLogger);
+            LogTrustSnapshotRefreshRecovered(logger);
         }
     }
 
