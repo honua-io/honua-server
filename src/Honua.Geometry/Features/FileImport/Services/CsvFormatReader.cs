@@ -403,8 +403,7 @@ internal static partial class CsvFormatReader
             }
         }
 
-        // Prefer a complete geographic lon/lat pair over a cartesian x/y pair, and never pair
-        // across families so an unrelated "x" column cannot be coupled with "lat".
+        // A complete lon/lat or x/y pair wins over a mixed one, so an unrelated "x" column is not coupled with "lat".
         var (longitudeIndex, latitudeIndex) = SelectCoordinatePair((geoLonIndex, geoLatIndex), (xyLonIndex, xyLatIndex));
         return new CsvColumnMapping(wktIndex, longitudeIndex, latitudeIndex);
     }
@@ -416,6 +415,7 @@ internal static partial class CsvFormatReader
         {
             ((int lon, int lat), _) => (lon, lat),
             (_, (int x, int y)) => (x, y),
+            _ when (geographic.Lon ?? cartesian.Lon) is { } lon && (geographic.Lat ?? cartesian.Lat) is { } lat => (lon, lat),
             _ => (null, null)
         };
 

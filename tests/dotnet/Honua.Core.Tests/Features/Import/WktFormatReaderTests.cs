@@ -261,6 +261,42 @@ public sealed class WktFormatReaderTests
         diagnostics.UnparseableRecords.Should().Be(0);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_LineWithOneVertexPerLine_DoesNotCopyTheRecordForEveryLine()
+    {
+        const int vertices = 60_000;
+        var ring = string.Join(",\n", Enumerable.Range(0, vertices).Select(static i => $"{i} {i % 7}"));
+        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+
+        var features = await ReadAllAsync($"LINESTRING(\n{ring}\n)");
+
+        features.Should().ContainSingle().Which.Geometry.NumPoints.Should().Be(vertices);
+        (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore).Should().BeLessThan(500_000_000);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_MultiLineCurveWithTaggedMembers_StaysOneRecord()
+    {
+        var diagnostics = new WktGeometryDiagnostics();
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""
+            CURVEPOLYGON(
+            COMPOUNDCURVE((0 0, 2 0),
+            CIRCULARSTRING(2 0, 1 1, 0 0)))
+            POINT(1 2)
+            """));
+
+        var features = new List<IFeature>();
+        await foreach (var feature in WktFormatReader.ReadStreamingAsync(stream, diagnostics, CancellationToken.None))
+        {
+            features.Add(feature);
+        }
+
+        features[^1].Geometry.Should().BeOfType<Point>().Which.X.Should().Be(1);
+        (features.Count + diagnostics.UnparseableRecords).Should().Be(2);
+    }
+
     private static async Task<List<IFeature>> ReadAllAsync(string content)
     {
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));

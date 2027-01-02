@@ -151,7 +151,7 @@ internal sealed partial class StreamingFileImportService
                 source.Stream, delimiterOverride: null, diagnostics: null,
                 LimitedCsvOptions(source.CsvOptions) with { AddressGeocoder = null }, cancellationToken),
             SupportedFileFormat.Wkt => WktFormatReader.ReadStreamingAsync(source.Stream, WktOptionsFor(diagnostics: null), cancellationToken),
-            _ => GmlFormatReader.ReadStreamingAsync(source.Stream, _limits, cancellationToken)
+            _ => GmlFormatReader.ReadStreamingAsync(source.Stream, new GmlReadOptions(_limits, WorldGeodeticSrid), cancellationToken)
         };
 
     private sealed class CoordinateScan

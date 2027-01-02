@@ -124,4 +124,28 @@ public sealed partial class KmlFormatReaderTests
         feature.Should().BeOfType<KmlExtendedDataCollisionFeature>()
             .Which.RenamedExtendedData.Should().ContainSingle().Which.Should().Be(("name", "extended_name"));
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_ExtendedDataNamedLikeARenamedField_KeepsBothValues()
+    {
+        var features = await ReadAllAsync("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2">
+              <Placemark>
+                <name>Station 12</name>
+                <ExtendedData>
+                  <Data name="name"><value>J. Alvarez</value></Data>
+                  <Data name="extended_name"><value>Long name</value></Data>
+                </ExtendedData>
+                <Point><coordinates>-157.8,21.3</coordinates></Point>
+              </Placemark>
+            </kml>
+            """);
+
+        var attributes = features.Should().ContainSingle().Subject.Attributes;
+        attributes["name"].Should().Be("Station 12");
+        attributes["extended_name"].Should().Be("J. Alvarez");
+        attributes["extended_extended_name"].Should().Be("Long name");
+    }
 }

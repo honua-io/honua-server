@@ -282,6 +282,7 @@ internal static partial class GmlFormatReader
             or "OrientableSurface" or "OrientableCurve"
             or "MultiPoint" or "MultiLineString" or "MultiCurve" or "CompositeCurve"
             or "MultiPolygon" or "MultiSurface" or "CompositeSurface"
+            or "MultiGeometry" or "GeometryCollection"
             or "LinearRing";
 
     private static GeometryCollection? BuildGeometryCollection(

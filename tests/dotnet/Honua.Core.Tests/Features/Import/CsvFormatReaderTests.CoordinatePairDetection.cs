@@ -65,4 +65,17 @@ public sealed partial class CsvFormatReaderTests
         feature.Attributes["y"].Should().Be("99");
         diagnostics.UnparseableGeometryRows.Should().Be(0);
     }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("id,x,lat")]
+    [InlineData("id,lon,y")]
+    public async Task ReadStreamingAsync_OnlyAMixedPair_StillReadsPoints(string header)
+    {
+        var (features, _) = await ReadAllAsync($"{header}\n1,-157.8,21.3");
+
+        var point = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<Point>().Subject;
+        point.X.Should().BeApproximately(-157.8, 1e-6);
+        point.Y.Should().BeApproximately(21.3, 1e-6);
+    }
 }

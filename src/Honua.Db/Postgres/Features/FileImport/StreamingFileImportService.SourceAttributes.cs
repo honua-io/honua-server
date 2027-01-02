@@ -27,7 +27,7 @@ internal sealed partial class StreamingFileImportService
             foreach (var (sourceName, renamedName) in kmlCollision.RenamedExtendedData)
             {
                 warnings.TryAdd($"kml_extended:{sourceName}:{renamedName}",
-                    $"KML ExtendedData field '{sourceName}' conflicted with the placemark '{sourceName.ToLowerInvariant()}' element and was preserved as '{renamedName}'.");
+                    $"KML ExtendedData field '{sourceName}' has the same name as another field of its placemark and was preserved as '{renamedName}'.");
             }
         }
     }

@@ -133,7 +133,14 @@ internal static partial class GmlFormatReader
             }
             else if (property.Node.Children != null)
             {
-                AddAttribute(attributes, attributeName, SerializePropertyNode(property.Node));
+                if (SerializePropertyNode(property.Node) is { } structure)
+                {
+                    AddAttribute(attributes, attributeName, structure);
+                }
+                else
+                {
+                    unreadableReason ??= $"the property '{attributeName}' is nested too deeply to store";
+                }
             }
             else if (property.Node.Text != null)
             {
@@ -186,7 +193,10 @@ internal static partial class GmlFormatReader
         context.Budget.StartGeometry();
         try
         {
-            return (await TryParseGeometryAsync(context, 0, cancellationToken), null);
+            var geometry = await TryParseGeometryAsync(context, 0, cancellationToken);
+            return geometry is null && IsGeometryElement(localName)
+                ? (null, $"the {localName} geometry has no readable member")
+                : (geometry, null);
         }
         catch (UnreadableGeometryException ex)
         {
@@ -253,6 +263,7 @@ internal static partial class GmlFormatReader
     private sealed class XmlPropertyNode
     {
         public bool IsNil { get; init; }
+        public bool IsGmlElement { get; init; }
         public StringBuilder? Text { get; set; }
         public Dictionary<string, List<XmlPropertyNode>>? Children { get; set; }
 
@@ -266,6 +277,17 @@ internal static partial class GmlFormatReader
             }
 
             list.Add(child);
+        }
+
+        // A GML element around a lone value, such as gml:TimeInstant, adds no structure of its own.
+        public void UnwrapLoneGmlValue()
+        {
+            if (Text is null
+                && Children is { Count: 1 }
+                && Children.Values.First() is [{ IsGmlElement: true, Children: null, Text: { } value }])
+            {
+                (Text, Children) = (value, null);
+            }
         }
     }
 
@@ -286,12 +308,21 @@ internal static partial class GmlFormatReader
         if (reader.IsEmptyElement)
         {
             var isNil = IsNil(reader);
-            return new PropertyReadResult(
-                new XmlPropertyNode { IsNil = isNil, Text = isNil ? null : new StringBuilder() }, null, null);
+            var emptyNode = new XmlPropertyNode
+            {
+                IsNil = isNil,
+                IsGmlElement = IsGmlNamespace(reader.NamespaceURI),
+                Text = isNil ? null : new StringBuilder()
+            };
+            return new PropertyReadResult(emptyNode, null, null);
         }
 
         var (localName, depth) = (reader.LocalName, reader.Depth);
-        var state = new PropertyReadState(new XmlPropertyNode { IsNil = IsNil(reader) });
+        var state = new PropertyReadState(new XmlPropertyNode
+        {
+            IsNil = IsNil(reader),
+            IsGmlElement = IsGmlNamespace(reader.NamespaceURI)
+        });
         while (await reader.ReadAsync())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -312,6 +343,7 @@ internal static partial class GmlFormatReader
             }
         }
 
+        state.Node.UnwrapLoneGmlValue();
         return state.ToResult();
     }
 
@@ -340,7 +372,8 @@ internal static partial class GmlFormatReader
         state.Node.AddChild(childName, child.Node);
     }
 
-    private static JsonElement SerializePropertyNode(XmlPropertyNode node)
+    // Null when the structure is nested deeper than a JSON reader accepts.
+    private static JsonElement? SerializePropertyNode(XmlPropertyNode node)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
@@ -348,8 +381,15 @@ internal static partial class GmlFormatReader
             WritePropertyNode(writer, node);
         }
 
-        using var document = JsonDocument.Parse(buffer.WrittenMemory);
-        return document.RootElement.Clone();
+        try
+        {
+            using var document = JsonDocument.Parse(buffer.WrittenMemory);
+            return document.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static void WritePropertyNode(Utf8JsonWriter writer, XmlPropertyNode node)

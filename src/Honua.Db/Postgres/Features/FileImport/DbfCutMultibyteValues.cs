@@ -9,7 +9,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 // Re-reads raw multibyte character fields that had a character cut at the DBF field width
 // boundary so the incomplete trailing bytes are left out instead of decoded as replacement text.
-internal sealed class DbfCutUtf8Values : IDisposable
+internal sealed class DbfCutMultibyteValues : IDisposable
 {
     private const int MinCharBufferLength = 8;
     private readonly FileStream? _dbf;
@@ -20,7 +20,7 @@ internal sealed class DbfCutUtf8Values : IDisposable
     private readonly Decoder? _strictDecoder;
     private readonly char[] _charBuffer;
 
-    public DbfCutUtf8Values(string dbfPath, DbfStructure structure, Encoding encoding)
+    public DbfCutMultibyteValues(string dbfPath, DbfStructure structure, Encoding encoding)
     {
         _structure = structure;
         _isUtf8 = encoding.CodePage == Encoding.UTF8.CodePage;

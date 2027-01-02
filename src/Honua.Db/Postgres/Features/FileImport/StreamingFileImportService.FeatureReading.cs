@@ -37,7 +37,7 @@ internal sealed partial class StreamingFileImportService
             SupportedFileFormat.Wkt => WktFormatReader.ReadStreamingAsync(context.Source, WktOptionsFor(context.WktDiagnostics), cancellationToken),
             SupportedFileFormat.Kml => KmlFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
             SupportedFileFormat.Gpx => GpxFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
-            SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
+            SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(context.Source, new GmlReadOptions(_limits, context.SourceSrid), cancellationToken),
             SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(context.Source, delimiterOverride: null, context.CsvDiagnostics, CsvOptionsFor(context.Request), cancellationToken),
             SupportedFileFormat.FlatGeobuf => FlatGeobufFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
             SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(context.Shapefile!, context.SourceSrid, cancellationToken),

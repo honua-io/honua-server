@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Frozen;
 using System.Globalization;
 using System.Xml;
 using Honua.Core.Features.Infrastructure.Crs;
@@ -14,7 +13,14 @@ internal static partial class GmlFormatReader
 {
     private readonly record struct GmlSrs(int? Srid, bool SwapAxes, int? SrsDimension = null)
     {
-        public static readonly GmlSrs None = new(null, false, null);
+        // The CRS the caller states for the file. It decides only how many values a position has.
+        public int? StatedSrid { get; init; }
+
+        public int? PositionDimension
+            => SrsDimension ?? DimensionOf(Srid) ?? DimensionOf(StatedSrid);
+
+        private static int? DimensionOf(int? srid)
+            => srid is { } code ? CrsDimensionCatalog.GetDimension(code) : null;
     }
 
     private static GmlSrs ResolveElementSrs(XmlReader reader, GmlSrs inherited)
@@ -40,7 +46,7 @@ internal static partial class GmlFormatReader
             return inherited with { SrsDimension = dimension };
         }
 
-        return new GmlSrs(srid, RequiresAxisSwap(srsName, srid.Value), dimension);
+        return new GmlSrs(srid, RequiresAxisSwap(srsName, srid.Value), dimension) { StatedSrid = inherited.StatedSrid };
     }
 
     private static int? ParseSrsDimension(string? srsDimensionText)
@@ -127,12 +133,7 @@ internal static partial class GmlFormatReader
     private static void EnsureRoomForPositions(XmlFeatureBudget budget, string text)
         => budget.EnsureRoomForVertices(BoundedXmlCoordinateTextReader.CountTokens(text) / MaxPositionOrdinates);
 
-    private static readonly FrozenSet<int> _known3DSrids = FrozenSet.ToFrozenSet(
-    [
-        4327, 4937, 4957, 4959, 4965, 4978, 4979, 5498, 6319, 6667, 7405, 7843, 7912, 9989
-    ]);
-
-    private static Coordinate[] ParsePosList(string text, int? srsDimension = null, int? srid = null)
+    private static Coordinate[] ParsePosList(string text, int? srsDimension, GmlSrs srs)
     {
         var trimmed = text.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -147,7 +148,7 @@ internal static partial class GmlFormatReader
         }
 
         // GML 3 posList: flat space-separated ordinates
-        return ParseGml3PosList(trimmed, srsDimension, srid);
+        return ParseGml3PosList(trimmed, srsDimension, srs);
     }
 
     private static Coordinate[] EnsureClosedRing(Coordinate[] coordinates)
@@ -208,10 +209,10 @@ internal static partial class GmlFormatReader
             ? value
             : throw new UnreadableGeometryException("the posList holds a value that is not a finite number");
 
-    private static Coordinate[] ParseGml3PosList(string text, int? srsDimension = null, int? srid = null)
+    private static Coordinate[] ParseGml3PosList(string text, int? srsDimension, GmlSrs srs)
     {
         var parts = text.Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
-        var stride = ResolvePosListStride(parts.Length, srsDimension, srid);
+        var stride = ResolvePosListStride(parts.Length, srsDimension, srs);
         if (parts.Length % stride != 0)
         {
             throw new UnreadableGeometryException($"the posList has {parts.Length} values, not a whole number of {stride}-value positions");
@@ -227,7 +228,7 @@ internal static partial class GmlFormatReader
         return coords.ToArray();
     }
 
-    private static int ResolvePosListStride(int ordinateCount, int? srsDimension, int? srid)
+    private static int ResolvePosListStride(int ordinateCount, int? srsDimension, GmlSrs srs)
     {
         if (srsDimension is 2 or 3)
         {
@@ -236,34 +237,12 @@ internal static partial class GmlFormatReader
 
         if (ordinateCount >= 6 && ordinateCount % 6 == 0)
         {
-            return ResolveCrsDimension(srid)
+            return srs.PositionDimension
                 ?? throw new UnreadableGeometryException(
                     $"the posList has {ordinateCount} values without srsDimension or a CRS whose dimension is known");
         }
 
         return ordinateCount >= 3 && ordinateCount % 3 == 0 && ordinateCount % 2 != 0 ? 3 : 2;
-    }
-
-    private static int? ResolveCrsDimension(int? srid)
-    {
-        if (srid is null)
-        {
-            return null;
-        }
-
-        if (_known3DSrids.Contains(srid.Value))
-        {
-            return 3;
-        }
-
-        if (GeoParquetProjJsonCatalog.IsSupported(srid.Value)
-            || EpsgAxisOrderCatalog.ResolveOfficialEpsgAxisOrder(srid.Value) is not null
-            || EpsgLinearUnitCatalog.GetLinearUnitToMeters(srid.Value) is not null)
-        {
-            return 2;
-        }
-
-        return null;
     }
 
     // -----------------------------------------------------------------------

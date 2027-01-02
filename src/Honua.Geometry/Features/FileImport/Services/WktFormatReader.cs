@@ -76,10 +76,11 @@ internal static class WktFormatReader
         private int _depth;
         private bool _sawParen;
         private bool _isIncompletePrefix;
+        private bool _nestsTaggedGeometries;
 
         public (IFeature? Broken, IFeature? Completed) ConsumeLine(string line)
         {
-            var broken = _depth > 0 && !IsGeometryCollectionRecord(_buffer) && StartsWithWktRecordPrefix(line)
+            var broken = _depth > 0 && !_nestsTaggedGeometries && StartsWithWktRecordPrefix(line)
                 ? Flush()
                 : null;
             if (WouldExceedLimit(line))
@@ -105,9 +106,10 @@ internal static class WktFormatReader
             }
 
             _accumulatedBytes += AppendRecordLine(_buffer, line);
-            if (line.IndexOfAny(['(', ')']) >= 0)
+            if (!_sawParen && line.IndexOfAny(['(', ')']) >= 0)
             {
                 _sawParen = true;
+                _nestsTaggedGeometries = NestsTaggedGeometries(_buffer);
             }
 
             _depth += ParenDelta(line);
@@ -132,6 +134,7 @@ internal static class WktFormatReader
             _depth = 0;
             _sawParen = false;
             _isIncompletePrefix = false;
+            _nestsTaggedGeometries = false;
             return feature;
         }
     }
@@ -143,6 +146,12 @@ internal static class WktFormatReader
         "CIRCULARSTRING", "COMPOUNDCURVE", "CURVEPOLYGON",
         "MULTICURVE", "MULTISURFACE", "TRIANGLE", "TIN",
         "POLYHEDRALSURFACE"
+    };
+
+    // Their members carry their own keyword, so a line that starts with one is not a new record.
+    private static readonly HashSet<string> TaggedMemberKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "GEOMETRYCOLLECTION", "COMPOUNDCURVE", "CURVEPOLYGON", "MULTICURVE", "MULTISURFACE"
     };
 
     private static bool IsIncompleteWktPrefix(StringBuilder buffer)
@@ -167,10 +176,10 @@ internal static class WktFormatReader
         return parts.Length == 1 || parts[1].ToUpperInvariant() is "Z" or "M" or "ZM";
     }
 
-    private static bool IsGeometryCollectionRecord(StringBuilder buffer)
+    private static bool NestsTaggedGeometries(StringBuilder buffer)
     {
         var text = StripEwktSridPrefix(buffer.ToString().TrimStart());
-        return text is not null && string.Equals(ReadLeadingKeyword(text), "GEOMETRYCOLLECTION", StringComparison.OrdinalIgnoreCase);
+        return text is not null && TaggedMemberKeywords.Contains(ReadLeadingKeyword(text));
     }
 
     private static bool StartsWithWktRecordPrefix(string line)

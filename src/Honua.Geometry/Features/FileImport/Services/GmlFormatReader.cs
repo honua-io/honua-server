@@ -10,6 +10,8 @@ using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Features.FileImport.Services;
 
+internal readonly record struct GmlReadOptions(ImportLimits Limits, int? StatedSrid);
+
 internal static partial class GmlFormatReader
 {
     internal const string GmlNs3 = "http://www.opengis.net/gml";
@@ -83,9 +85,13 @@ internal static partial class GmlFormatReader
     internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(Stream stream, CancellationToken cancellationToken)
         => ReadStreamingAsync(stream, ImportLimits.Default, cancellationToken);
 
+    internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(
+        Stream stream, ImportLimits limits, CancellationToken cancellationToken)
+        => ReadStreamingAsync(stream, new GmlReadOptions(limits, StatedSrid: null), cancellationToken);
+
     internal static async IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
-        ImportLimits limits,
+        GmlReadOptions options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var settings = BuildXmlReaderSettings();
@@ -94,7 +100,7 @@ internal static partial class GmlFormatReader
 
         // Detect the global srsName on the FeatureCollection element so features without an
         // explicit per-geometry srsName get the right default CRS and axis order.
-        var collectionSrs = GmlSrs.None;
+        var collectionSrs = new GmlSrs(null, false) { StatedSrid = options.StatedSrid };
         var collectionSrsResolved = false;
         var featureIndex = 0;
 
@@ -134,7 +140,7 @@ internal static partial class GmlFormatReader
             // Enter a featureMember / member / featureMembers wrapper
             if (localName is "featureMember" or "member" or "featureMembers")
             {
-                var source = new GmlFeatureSource(reader, geometryFactory, collectionSrs) { Limits = limits };
+                var source = new GmlFeatureSource(reader, geometryFactory, collectionSrs) { Limits = options.Limits };
                 await foreach (var feature in ReadFeatureMemberAsync(source, cancellationToken))
                 {
                     yield return UnreadableSourceFeature.AtIndex(feature, featureIndex++);

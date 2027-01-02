@@ -630,6 +630,7 @@ internal static partial class KmlFormatReader
     private sealed class KmlPlacemarkAttributes(XmlFeatureBudget budget)
     {
         private readonly HashSet<string> _placemarkFields = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _renamedFields = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> _extendedDataKeys = new(StringComparer.OrdinalIgnoreCase);
         private List<(string SourceName, string RenamedName)>? _collisions;
 
@@ -652,7 +653,7 @@ internal static partial class KmlFormatReader
 
         public void AddExtendedDataField(string name, object? value)
         {
-            if (_placemarkFields.Contains(name))
+            if (_placemarkFields.Contains(name) || _renamedFields.Contains(name))
             {
                 var renamed = NextExtendedDataName(name);
                 AddOrReplace(renamed, value);
@@ -686,6 +687,7 @@ internal static partial class KmlFormatReader
 
         private void RecordCollision(string sourceName, string renamedName)
         {
+            _renamedFields.Add(renamedName);
             _collisions ??= [];
             _collisions.Add((sourceName, renamedName));
         }
