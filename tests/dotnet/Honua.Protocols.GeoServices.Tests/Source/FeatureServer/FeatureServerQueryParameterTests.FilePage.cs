@@ -10,9 +10,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
-[Protocol(TestProtocols.FeatureServer)]
-[Collection("Database")]
-public sealed class FeatureServerDistinctFilePageTests
+public sealed partial class FeatureServerQueryParameterTests
 {
     [IntegrationTheory]
     [InlineData("parquet")]

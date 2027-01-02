@@ -18,7 +18,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
 [Protocol(TestProtocols.FeatureServer)]
 [Collection("Database")]
-public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixture>, IAsyncLifetime
+public sealed partial class FeatureServerQueryParameterTests : IClassFixture<WebAppFixture>, IAsyncLifetime
 {
     private static readonly string[] ExpectedIndexedNames = ["indexed-10", "indexed-11", "indexed-12"];
     private readonly WebAppFixture _fixture;
