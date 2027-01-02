@@ -122,7 +122,8 @@ public sealed class DatumAndAntimeridianIntegrationTests(PostgresFixture fixture
             await command.ExecuteNonQueryAsync();
         }
 
-        var selection = DatumOutputSelection.Resolve(GeoServicesDatumTransformationCatalog.Create(), 4267, 3857);
+        var selection = DatumOutputSelection.Resolve(
+            GeoServicesDatumTransformationCatalog.Create(), 4267, 3857, new DatumAreaEnvelope(-100, 40, -100, 40));
         selection.Should().NotBeNull();
         var pipeline = ProjPipelineInverter.Orient(selection!.ProjPipeline!, selection.TransformForward);
         double oracleX;
@@ -170,7 +171,11 @@ public sealed class DatumAndAntimeridianIntegrationTests(PostgresFixture fixture
 
         double identifiedX;
         double identifiedY;
-        var sample = DatumSamplePointSql.Build(3857, 4267);
+        var sample = DatumSamplePointSql.Build(
+            3857, 4267, DatumOutputSelection.AreaForTile(oracleX, oracleY, oracleX, oracleY, 3857));
+        DatumSamplePointSql.Build(4326, 4267, new DatumAreaEnvelope(-150, 62, -150, 62))
+            .Should().Contain("us_noaa_alaska.tif").And.NotContain("us_noaa_conus.tif");
+        DatumSamplePointSql.Build(4326, 4267).Should().NotContain("us_noaa_conus.tif");
         await using (var connection = await grid.DataSource.OpenConnectionAsync())
         {
             await using var command = connection.CreateCommand();

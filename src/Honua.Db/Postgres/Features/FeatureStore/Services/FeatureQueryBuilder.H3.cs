@@ -206,7 +206,9 @@ internal sealed partial class FeatureQueryBuilder
             // When SpatialReferenceSrid is null, geometry is assumed already in 4326.
             var geometryOperand = _geometryProcessor.GetGeometryOperand(
                 geometryStorageType, "f.geometry", query?.SpatialReferenceSrid);
-            var geoExpr = EnsureWgs84(geometryOperand, query?.SpatialReferenceSrid);
+            var tileArea = DatumOutputSelection.AreaForTile(
+                tileBounds.XMin, tileBounds.YMin, tileBounds.XMax, tileBounds.YMax, 3857);
+            var geoExpr = EnsureWgs84(geometryOperand, query?.SpatialReferenceSrid, tileArea);
 
             // H3 cell computed once per row in inner subquery
             var h3CellExpr = $"h3_lat_lng_to_cell(ST_Centroid({geoExpr}), $8)";
@@ -288,14 +290,14 @@ internal sealed partial class FeatureQueryBuilder
         }
     }
 
-    private static string EnsureWgs84(string geometryOperand, int? sourceSrid)
+    private static string EnsureWgs84(string geometryOperand, int? sourceSrid, DatumAreaEnvelope? area = null)
     {
         if (sourceSrid is int from && from != 4326)
         {
             return DatumTransformSql.BuildTransformExpression(
                 geometryOperand,
                 4326,
-                DatumOutputSelection.Resolve(DatumCatalog.Shared, from, 4326),
+                DatumOutputSelection.Resolve(DatumCatalog.Shared, from, 4326, area),
                 from);
         }
 

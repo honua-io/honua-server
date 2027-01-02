@@ -8,7 +8,7 @@ namespace Honua.Db.Postgres.Features.Raster;
 
 internal static class DatumSamplePointSql
 {
-    internal static string Build(int pointSrid, int rasterSrid)
+    internal static string Build(int pointSrid, int rasterSrid, DatumAreaEnvelope? area = null)
     {
         const string point = "ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid)";
         if (rasterSrid <= 0 || pointSrid == rasterSrid)
@@ -16,7 +16,7 @@ internal static class DatumSamplePointSql
             return point;
         }
 
-        var selection = DatumOutputSelection.Resolve(DatumCatalog.Shared, pointSrid, rasterSrid);
+        var selection = DatumOutputSelection.Resolve(DatumCatalog.Shared, pointSrid, rasterSrid, area);
         return DatumTransformSql.BuildTransformExpression(point, rasterSrid, selection, pointSrid);
     }
 }

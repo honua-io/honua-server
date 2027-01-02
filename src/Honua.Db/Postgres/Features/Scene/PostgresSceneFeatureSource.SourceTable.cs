@@ -85,7 +85,7 @@ internal sealed partial class PostgresSceneFeatureSource
             IncludeZ = true,
             OutputSrid = SceneSrid,
             OutputDatumTransformation = resource.ReadSrid() is { } layerSrid
-                ? DatumOutputSelection.Resolve(DatumCatalog.Shared, layerSrid, SceneSrid)
+                ? DatumOutputSelection.Resolve(DatumCatalog.Shared, layerSrid, SceneSrid, DatumAreaFromResource(resource))
                 : null
         };
 }

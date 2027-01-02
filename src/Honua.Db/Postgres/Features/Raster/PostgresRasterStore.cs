@@ -2150,7 +2150,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
         // Raster selection reads a point without a spatial reference in the raster's own CRS, so sampling does too.
         var pointSrid = srid ?? rasterSrid.Value;
-        var samplePoint = DatumSamplePointSql.Build(pointSrid, rasterSrid.Value);
+        var samplePoint = DatumSamplePointSql.Build(
+            pointSrid,
+            rasterSrid.Value,
+            DatumOutputSelection.AreaForTile(x, y, x, y, pointSrid));
 
         // When a renderingRule is supplied the sampled value reflects the rendered output
         // (clip mask -> display stretch -> colormap), matching the export pipeline, instead of
@@ -2263,7 +2266,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         // As in raster selection, a point without a spatial reference is in each raster's own CRS.
         var pointSrid = srid ?? rasterSrid ?? 4326;
         var samplePoint = rasterSrid is int sharedSrid
-            ? DatumSamplePointSql.Build(pointSrid, sharedSrid)
+            ? DatumSamplePointSql.Build(
+                pointSrid,
+                sharedSrid,
+                DatumOutputSelection.AreaForTile(x, y, x, y, pointSrid))
             : MixedSridSamplePoint(srid, "src");
 
         // Apply the renderingRule (clip -> stretch -> colormap) to the merged mosaic so the
