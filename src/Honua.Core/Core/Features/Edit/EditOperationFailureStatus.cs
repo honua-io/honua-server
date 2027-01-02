@@ -31,6 +31,16 @@ public static class EditOperationFailureStatus
             return FeatureEditGate.RejectedErrorCode;
         }
 
+        if (result.IsPreconditionFailure || result.ErrorCode == EditOperationResult.PreconditionFailedErrorCode)
+        {
+            return EditOperationResult.PreconditionFailedErrorCode;
+        }
+
+        if (result.ErrorCode == EditOperationResult.ConcurrentChangeErrorCode)
+        {
+            return EditOperationResult.ConcurrentChangeErrorCode;
+        }
+
         return ClassifyMessage(result.ErrorMessage) ?? ClassifyCode(result.ErrorCode);
     }
 
@@ -54,6 +64,8 @@ public static class EditOperationFailureStatus
     private static int ClassifyCode(int errorCode) => errorCode switch
     {
         EditOperationResult.NotPermittedErrorCode => EditOperationResult.NotPermittedErrorCode,
+        EditOperationResult.ConcurrentChangeErrorCode => EditOperationResult.ConcurrentChangeErrorCode,
+        EditOperationResult.PreconditionFailedErrorCode => EditOperationResult.PreconditionFailedErrorCode,
         >= ServerErrorStatus => ServerErrorStatus,
         _ => 400,
     };

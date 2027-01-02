@@ -290,7 +290,7 @@ public sealed class EdrDepthTests : IClassFixture<EdrDepthTestsFixture>
         var content = await response.Content.ReadAsStringAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("application/prs.coveragejson+json");
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/prs.coverage+json");
 
         using var doc = JsonDocument.Parse(content);
         var range = doc.RootElement.GetProperty("ranges").GetProperty("band_1");

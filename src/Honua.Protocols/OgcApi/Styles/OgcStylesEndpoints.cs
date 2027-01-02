@@ -82,11 +82,12 @@ public static partial class OgcStylesEndpoints
             .WithDisplayName("Get Stylesheet")
             .WithName("GetStylesheet")
             .WithSummary("Get a stylesheet")
-            .WithDescription("Returns the stylesheet for a style. The encoding is selected by the Accept header: MapLibre JSON (default), derived SLD 1.0/1.1, or derived Esri drawingInfo.")
+            .WithDescription("Returns the stylesheet for a style. The encoding is selected by the f query parameter or the Accept header: MapLibre JSON (default), derived SLD 1.0/1.1, or derived Esri drawingInfo.")
             .Produces<object>(StatusCodes.Status200OK, MediaTypes.GlStyle)
             .Produces(StatusCodes.Status200OK, contentType: MediaTypes.Sld10)
             .Produces(StatusCodes.Status200OK, contentType: MediaTypes.Sld11)
             .Produces(StatusCodes.Status200OK, contentType: MediaTypes.GeoServicesDrawingInfo)
+            .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status406NotAcceptable)
             .CacheOutput("OgcStylesStylesheet");
@@ -331,7 +332,18 @@ public static partial class OgcStylesEndpoints
             return new(OgcStyleEncoding.GlStyle, StylesheetView.Published, StandardErrorHelpers.CreateBadRequest(context, storedError));
         }
 
-        if (!TryNegotiateEncoding(context, out var encoding))
+        var (requestedEncoding, formatError) = ReadStylesheetFormat(context.Request);
+        if (formatError is not null)
+        {
+            return new(OgcStyleEncoding.GlStyle, StylesheetView.Published, StandardErrorHelpers.CreateBadRequest(context, formatError));
+        }
+
+        OgcStyleEncoding encoding;
+        if (requestedEncoding is { } explicitEncoding)
+        {
+            encoding = explicitEncoding;
+        }
+        else if (!TryNegotiateEncoding(context, out encoding))
         {
             return new(OgcStyleEncoding.GlStyle, StylesheetView.Published, StandardErrorHelpers.CreateNotAcceptable(
                 context,
@@ -344,6 +356,33 @@ public static partial class OgcStylesEndpoints
                 "Query parameter 'stored=true' is only supported for MapLibre JSON stylesheets."))
             : new(encoding, view, null);
     }
+
+    private static (OgcStyleEncoding? Encoding, string? Error) ReadStylesheetFormat(HttpRequest request)
+    {
+        if (!request.Query.TryGetValue("f", out var values))
+        {
+            return (null, null);
+        }
+
+        if (values.Count != 1 || string.IsNullOrWhiteSpace(values[0]))
+        {
+            return (null, "Query parameter 'f' must specify a single supported stylesheet format.");
+        }
+
+        var normalized = values[0]!.Trim();
+        return MapStylesheetFormat(normalized) is { } encoding
+            ? (encoding, null)
+            : (null, $"Unsupported stylesheet format '{normalized}'. Supported values are 'mapbox', 'maplibre', 'glstyle', 'sld10', 'sld11', and 'drawinginfo'.");
+    }
+
+    private static OgcStyleEncoding? MapStylesheetFormat(string format) => format.ToLowerInvariant() switch
+    {
+        "mapbox" or "maplibre" or "glstyle" or "json" or MediaTypes.GlStyle => OgcStyleEncoding.GlStyle,
+        "sld" or "sld10" or "sld1.0" or MediaTypes.Sld10 => OgcStyleEncoding.Sld10,
+        "sld11" or "sld1.1" or MediaTypes.Sld11 => OgcStyleEncoding.Sld11,
+        "drawinginfo" or MediaTypes.GeoServicesDrawingInfo => OgcStyleEncoding.GeoServicesDrawingInfo,
+        _ => null
+    };
 
     private static (StylesheetView View, string? Error) ReadStylesheetView(HttpRequest request)
     {
@@ -823,22 +862,22 @@ public static partial class OgcStylesEndpoints
         var stylesheetHref = $"{baseUrl}/ogc/styles/{encoded}";
         var links = ImmutableArray.CreateBuilder<Link>(5);
         links.Add(Link.Create(
-            href: stylesheetHref,
+            href: $"{stylesheetHref}?f=mapbox",
             rel: RelationTypes.Stylesheet,
             type: MediaTypes.GlStyle,
             title: "MapLibre stylesheet"));
         links.Add(Link.Create(
-            href: stylesheetHref,
+            href: $"{stylesheetHref}?f=sld10",
             rel: RelationTypes.Stylesheet,
             type: MediaTypes.Sld10,
             title: "SLD 1.0 stylesheet (derived)"));
         links.Add(Link.Create(
-            href: stylesheetHref,
+            href: $"{stylesheetHref}?f=sld11",
             rel: RelationTypes.Stylesheet,
             type: MediaTypes.Sld11,
             title: "SLD 1.1 stylesheet (derived)"));
         links.Add(Link.Create(
-            href: stylesheetHref,
+            href: $"{stylesheetHref}?f=drawinginfo",
             rel: RelationTypes.Stylesheet,
             type: MediaTypes.GeoServicesDrawingInfo,
             title: "Esri drawingInfo stylesheet (derived)"));
@@ -1094,7 +1133,8 @@ public static partial class OgcStylesEndpoints
         }
 
         var mediaType = media.MediaType.Value ?? string.Empty;
-        return mediaType is "application/vnd.mapbox.style+json" or "application/json";
+        return string.Equals(mediaType, MediaTypes.GlStyle, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mediaType, MediaTypes.Json, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsEsriDrawingInfoContentType(string? contentType)

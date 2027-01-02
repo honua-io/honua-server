@@ -276,10 +276,10 @@ internal static class OutputCachingRegistration
             options.AddPolicy("OgcStylesStylesheet", policy =>
             {
                 policy.Expire(ttl.OgcStylesStylesheet);
-                // Vary by every behavior-changing input: the style identifier, stored view flag,
-                // and negotiated encoding (Accept selects MapLibre vs SLD 1.0/1.1).
+                // Vary by every behavior-changing input: the style identifier, format override,
+                // stored view flag, and negotiated encoding (f or Accept selects MapLibre vs SLD 1.0/1.1).
                 policy.SetVaryByRouteValue("styleId");
-                policy.SetVaryByQuery("stored");
+                policy.SetVaryByQuery("f", "stored");
                 policy.SetVaryByHeader("Accept");
                 policy.Tag("ogc-styles");
             });

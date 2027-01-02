@@ -227,7 +227,7 @@
           "200": {
             "description": "A PointSeries coverage, or a coverage collection for MULTIPOINT",
             "content": {
-              "application/prs.coveragejson+json": {
+              "application/prs.coverage+json": {
                 "schema": {
                   "$ref": "#/components/schemas/CoverageJson"
                 }
@@ -312,7 +312,7 @@
           "200": {
             "description": "A Grid coverage",
             "content": {
-              "application/prs.coveragejson+json": {
+              "application/prs.coverage+json": {
                 "schema": {
                   "$ref": "#/components/schemas/CoverageJson"
                 }
@@ -393,8 +393,8 @@
           "enum": [
             "CoverageJSON",
             "covjson",
-            "application/prs.coveragejson+json",
-            "application/prs.coverage+json"
+            "application/prs.coverage+json",
+            "application/prs.coveragejson+json"
           ],
           "default": "CoverageJSON"
         }

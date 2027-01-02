@@ -151,6 +151,8 @@ public sealed class FeatureIdConverter : JsonConverter<object?>
 
 public sealed record GeoJsonFeature
 {
+    private Dictionary<string, object?> _properties = new();
+
     [JsonPropertyName("type")]
     public string Type { get; init; } = "Feature";
 
@@ -163,7 +165,11 @@ public sealed record GeoJsonFeature
     public SimpleGeoJsonGeometry? Geometry { get; init; }
 
     [JsonPropertyName("properties")]
-    public Dictionary<string, object?> Properties { get; init; } = new();
+    public Dictionary<string, object?> Properties
+    {
+        get => _properties;
+        init => _properties = value ?? new();
+    }
 
     [JsonPropertyName("links")]
     public ImmutableArray<Link>? Links { get; init; }

@@ -8,12 +8,18 @@ using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Geoprocessing;
+using Honua.Geoprocessing.Execution;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using NetTopologySuite.Features;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Processes;
 
@@ -112,6 +118,84 @@ public sealed class OgcProcessesDurableRuntimeTests
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.ProcessExecution)]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    [Endpoint("GET /ogc/processes/jobs/{jobId}")]
+    [Endpoint("GET /ogc/processes/jobs/{jobId}/results")]
+    public async Task GetResults_WhenFeatureStreamReadFails_ReturnsGeneric500AndLogsJobIdAndException()
+    {
+        using var logs = new LogEventCapture();
+        var fixture = CreateFailingFeatureStreamFixture(logs);
+
+        await PostgresJobHost.StartAsync(fixture);
+        try
+        {
+            using var client = fixture.CreateAdminClient();
+            client.Timeout = TimeSpan.FromSeconds(30);
+
+            var jobId = await SubmitAsyncBufferJobAsync(client);
+            using var terminalStatus = await PollUntilSucceededAsync(client, jobId);
+
+            using var result = await client.GetAsync($"/ogc/processes/jobs/{jobId}/results");
+            var body = await result.Content.ReadAsStringAsync();
+
+            result.StatusCode.Should().Be(HttpStatusCode.InternalServerError, body);
+            body.Should().Contain("The feature stream output is unavailable.");
+            body.Should().NotContain("secret-stream-path");
+            logs.Events.Should().ContainSingle(entry =>
+                entry.Level == LogLevel.Error &&
+                entry.Exception is IOException &&
+                Equals(entry.Properties.GetValueOrDefault("JobId"), jobId));
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static WebAppFixture CreateFailingFeatureStreamFixture(ILoggerProvider logProvider)
+    {
+        var streamReader = Substitute.For<IGeoprocessingFeatureStreamReader>();
+        streamReader.ReadAsync(
+                Arg.Any<string>(),
+                Arg.Any<ExecutionJobRecord>(),
+                Arg.Any<long>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new FailingAsyncEnumerable<IFeature>());
+
+        return PostgresJobHost.Create()
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<IJobExecutor>();
+                services.AddSingleton<IJobExecutor, FeatureStreamReferenceExecutor>();
+                services.RemoveAll<IGeoprocessingFeatureStreamReader>();
+                services.AddSingleton(streamReader);
+                services.AddSingleton(logProvider);
+            });
+    }
+
+    private static async Task<string> SubmitAsyncBufferJobAsync(HttpClient client)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            "/ogc/processes/processes/geometry.buffer/execution");
+        request.Headers.Add("Prefer", "respond-async");
+        request.Content = new StringContent(
+            "{\"response\":\"document\",\"inputs\":{\"wkb\":\"" +
+            PointWkbBase64 +
+            "\",\"srid\":4326,\"distance\":25.5}}",
+            Encoding.UTF8,
+            "application/json");
+
+        using var submit = await client.SendAsync(request);
+        submit.StatusCode.Should().Be(HttpStatusCode.Created);
+        using var submitDoc = JsonDocument.Parse(await submit.Content.ReadAsStringAsync());
+        var jobId = submitDoc.RootElement.GetProperty("jobID").GetString();
+        jobId.Should().NotBeNullOrWhiteSpace();
+        return jobId!;
+    }
+
     private static async Task<JsonDocument> PollUntilSucceededAsync(HttpClient client, string jobId)
     {
         var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
@@ -149,5 +233,43 @@ public sealed class OgcProcessesDurableRuntimeTests
             await context.PublishArtifactAsync(OutputArtifactUri, cancellationToken);
             return JobExecutionResult.Succeeded();
         }
+    }
+
+    private sealed class FeatureStreamReferenceExecutor : IJobExecutor
+    {
+        public ExecutionJobKind Kind => ExecutionJobKind.Geoprocessing;
+
+        public async Task<JobExecutionResult> ExecuteAsync(
+            ExecutionJobRecord job,
+            IJobExecutionContext context,
+            CancellationToken cancellationToken)
+        {
+            var streamReference = new DurableFeatureStream
+            {
+                JobId = job.OperationId,
+                Attempt = 1,
+                ObjectKey = "streams/missing.ndjson",
+                StoreReference = "test-store",
+                Provider = CloudStorageProvider.Local,
+                Count = 1,
+                Bytes = 64,
+                Sha256 = new string('a', 64)
+            }.Serialize();
+
+            await context.PublishArtifactAsync(streamReference, cancellationToken);
+            return JobExecutionResult.Succeeded();
+        }
+    }
+
+    private sealed class FailingAsyncEnumerable<T> : IAsyncEnumerable<T>, IAsyncEnumerator<T>
+    {
+        public T Current => throw new InvalidOperationException();
+
+        public IAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default) => this;
+
+        public ValueTask<bool> MoveNextAsync()
+            => ValueTask.FromException<bool>(new IOException("secret-stream-path /var/lib/honua/missing.ndjson"));
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

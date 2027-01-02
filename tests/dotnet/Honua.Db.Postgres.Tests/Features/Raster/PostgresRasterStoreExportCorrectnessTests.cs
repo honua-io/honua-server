@@ -153,6 +153,87 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
     }
 
     [IntegrationTest]
+    public async Task ExportImageAsync_WholeCellTrimAcrossTheCentralMeridian_KeepsRowsUnderTheCurvedParallel()
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertGridRasterAsync(
+                schemaName,
+                "utm-whole-cell-trim",
+                new RasterGrid(
+                    "'8BUI'::text, 0, NULL",
+                    "ARRAY[[0,1,2,3],[4,5,6,7],[8,9,10,11],[12,13,14,15]]::double precision[][]")
+                {
+                    Side = 4,
+                    Georeference = "300000, 4174000, 100000, -1000, 0, 0, 32610"
+                });
+
+            // Latitude 37.69 has northing 4171.4 km on the central meridian and 4173.9 km at the corners.
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId,
+                rasterId,
+                new RasterQuery
+                {
+                    OutputFormat = RasterFormat.TIFF,
+                    ClipRegion = new RasterClipRegion
+                    {
+                        Geometry = CreateEnvelopeWkb((-125.3, 37.69, -120.7, 37.7)),
+                        Srid = 4326,
+                        WholeCells = true
+                    }
+                });
+
+            var (_, values) = await ReadBandValuesAsync(schemaName, exported.Data);
+            values.Should().Be("{{0,1,2,3},{4,5,6,7},{8,9,10,11}}");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ExportImageAsync_ClipInTwoPartsAcrossTheAntimeridian_KeepsTheGapBetweenTheParts()
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertGridRasterAsync(
+                schemaName,
+                "global-two-part-clip",
+                new RasterGrid(
+                    "'16BSI'::text, 0, -1",
+                    "ARRAY[[0,1,2,3],[4,5,6,7],[8,9,10,11],[12,13,14,15]]::double precision[][]")
+                {
+                    Side = 4,
+                    Georeference = "-180, 90, 90, -45, 0, 0, 4326"
+                });
+            var eastAndWest = new GeometryFactory().BuildGeometry(
+            [
+                new WKBReader().Read(CreateEnvelopeWkb((90, 0, 180, 90))),
+                new WKBReader().Read(CreateEnvelopeWkb((-180, 0, -90, 90)))
+            ]);
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId,
+                rasterId,
+                new RasterQuery
+                {
+                    OutputFormat = RasterFormat.TIFF,
+                    ClipRegion = new RasterClipRegion { Geometry = new WKBWriter().Write(eastAndWest), Srid = 4326 }
+                });
+
+            var (_, values) = await ReadBandValuesAsync(schemaName, exported.Data);
+            values.Should().Be("{{0,-1,-1,3},{4,-1,-1,7}}");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
     public async Task ExportImageAsync_WholeCellTrimBesideTheRaster_ReturnsNoData()
     {
         var schemaName = await CreateIsolatedRasterSchemaAsync();
@@ -558,6 +639,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
     {
         public int Side { get; init; } = 2;
         public int FirstCell { get; init; } = 1;
+        public string? Georeference { get; init; }
     }
 
     private async Task<long> InsertGridRasterAsync(string schemaName, string name, RasterGrid grid)
@@ -570,7 +652,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
                 @name,
                 ST_SetValues(
                     ST_AddBand(
-                        ST_MakeEmptyRaster({grid.Side}, {grid.Side}, 0, {grid.Side}, 1, -1, 0, 0, 4326),
+                        ST_MakeEmptyRaster({grid.Side}, {grid.Side}, {grid.Georeference ?? $"0, {grid.Side}, 1, -1, 0, 0, 4326"}),
                         {grid.BandSpecSql}),
                     1, {grid.FirstCell}, {grid.FirstCell},
                     {grid.ValuesSql}),

@@ -82,4 +82,7 @@ internal static partial class OgcProcessesLog
     // 8180-8189: Staged output artifacts
     [LoggerMessage(8180, LogLevel.Warning, "OGC Processes staged artifact store unavailable for job {JobId}, artifact index {ArtifactIndex}")]
     public static partial void ArtifactStoreUnavailable(ILogger logger, string jobId, int artifactIndex);
+
+    [LoggerMessage(8181, LogLevel.Error, "OGC Processes feature stream materialization failed for job {JobId}, object {ObjectKey}")]
+    public static partial void FeatureStreamMaterializationFailed(ILogger logger, string jobId, string objectKey, Exception exception);
 }

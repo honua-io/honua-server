@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Diagnostics;
+using Honua.Core.Features.AttributeRules;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -786,7 +787,9 @@ public sealed class EditProcessor : IEditProcessor
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(attributes);
 
-        var calculatedFields = ImmediateInsertCalculationFields(resource);
+        var calculatedFields = ImmediateCalculationRules(resource, AttributeRuleEditEvent.Insert)
+            .Select(static rule => rule.FieldName!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (calculatedFields.Count == 0)
         {
             return null;
@@ -814,7 +817,9 @@ public sealed class EditProcessor : IEditProcessor
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(attributes);
 
-        var missingFields = FindMissingRequiredFields(resource, attributes, ReplaceServerFields(resource))
+        var serverFilledFields = ReplaceServerFields(resource);
+        serverFilledFields.UnionWith(ReplaceCalculatedFields(resource, attributes));
+        var missingFields = FindMissingRequiredFields(resource, attributes, serverFilledFields)
             .Where(name => resource.FindVisibleSchemaField(name) is { } field && !AttributeMutationPolicy.IsReadOnlyOnUpdate(resource, field))
             .ToList();
         return missingFields.Count > 0
@@ -879,29 +884,22 @@ public sealed class EditProcessor : IEditProcessor
     private static HashSet<string> CreateDeferredFields(MetadataV2Object resource)
     {
         var names = ServerStampedFields(resource);
-        names.UnionWith(ImmediateInsertCalculationFields(resource));
+        names.UnionWith(ImmediateCalculationRules(resource, AttributeRuleEditEvent.Insert).Select(static rule => rule.FieldName!));
         return names;
     }
 
-    private static HashSet<string> ImmediateInsertCalculationFields(MetadataV2Object resource)
-    {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var rule in resource.AttributeRules)
-        {
-            if (rule.IsEnabled
-                && !rule.Batch
-                && rule.Type == MetadataV2AttributeRuleType.Calculation
-                && !string.IsNullOrWhiteSpace(rule.FieldName)
-                && AppliesToInsert(rule))
-            {
-                names.Add(rule.FieldName);
-            }
-        }
+    // An unsupported expression writes nothing, and a replacement would then clear the stored value,
+    // so only a rule that can run excuses the client from sending its field.
+    private static IEnumerable<string> ReplaceCalculatedFields(
+        MetadataV2Object resource, IReadOnlyDictionary<string, object?> attributes)
+        => ImmediateCalculationRules(resource, AttributeRuleEditEvent.Update)
+            .Where(rule => AttributeRuleExpression.Evaluate(rule.ScriptExpression, attributes, expectBoolean: false).Status
+                != AttributeRuleExpressionStatus.Unsupported)
+            .Select(static rule => rule.FieldName!);
 
-        return names;
-    }
-
-    private static bool AppliesToInsert(MetadataV2AttributeRule rule)
-        => rule.TriggeringEvents.Count == 0
-            || rule.TriggeringEvents.Any(static ev => string.Equals(ev, "insert", StringComparison.OrdinalIgnoreCase));
+    private static IEnumerable<MetadataV2AttributeRule> ImmediateCalculationRules(
+        MetadataV2Object resource, AttributeRuleEditEvent editEvent)
+        => resource.AttributeRules.Where(rule => rule.Type == MetadataV2AttributeRuleType.Calculation
+            && !string.IsNullOrWhiteSpace(rule.FieldName)
+            && AttributeRuleEngine.ShouldApply(rule, AttributeRulePass.Immediate, editEvent));
 }

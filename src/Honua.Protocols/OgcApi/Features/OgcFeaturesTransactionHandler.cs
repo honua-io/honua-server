@@ -299,7 +299,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
             }
             context.Response.Headers["Content-Crs"] = $"<{inputCrs.Uri}>";
-            HonuaTelemetry.SetSuccess(activity, response.SuccessCount);
+            RecordBatchOutcome(activity, collectionId, (response, statusCode));
             return Results.Json(response, OgcJsonContext.Default.BatchOperationResponse, statusCode: statusCode);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -308,13 +308,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
         catch (ResourceAccessDeniedException ex)
         {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
         }
-        catch (Exception ex) when (HasClientFacingMapping(ex))
+        catch (Exception ex) when (OgcFeatureEditFailureMapper.HasClientFacingMapping(ex))
         {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
@@ -326,10 +324,23 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
     }
 
-    private static bool HasClientFacingMapping(Exception exception)
-        => exception is NotSupportedException
-            || ExceptionMapper.IsLayerSourceRefusal(exception)
-            || ExceptionMapper.IsRetryableServiceUnavailable(exception);
+    private void RecordBatchOutcome(
+        Activity? activity,
+        string collectionId,
+        (BatchOperationResponse Response, int StatusCode) outcome)
+    {
+        if (!outcome.Response.HasErrors)
+        {
+            HonuaTelemetry.SetSuccess(activity, outcome.Response.SuccessCount);
+            return;
+        }
+
+        HonuaTelemetry.SetError(activity);
+        if (outcome.StatusCode >= StatusCodes.Status500InternalServerError)
+        {
+            Log.BatchTransactionFailedStatus(_logger, collectionId, outcome.StatusCode);
+        }
+    }
 
     private static async Task<IResult?> AuthorizeBatchOperationKindsAsync(
         HttpContext context,
@@ -611,6 +622,12 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             var inputCrs = buildResult.InputCrs!.Value;
             var feature = buildResult.Feature
                 ?? throw new InvalidOperationException("Feature build result was missing the feature payload.");
+            var callerSchema = await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken).ConfigureAwait(false);
+            if (callerSchema is not null &&
+                EditProcessor.DescribeReplaceAttributeRejection(callerSchema, feature.Attributes) is { } missingRequiredError)
+            {
+                return StandardErrorHelpers.CreateBadRequest(context, missingRequiredError);
+            }
 
             try
             {
@@ -646,7 +663,9 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
                     if (updateResult.IsPreconditionFailure)
                     {
-                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch, resource);
+                        return OgcFeatureEditFailureMapper.CreateConcurrentUpdateResult(
+                            (updateResult.PreconditionFailureFeature, ifMatch, OgcFeatureEditFailureMapper.ResolveEffectiveIfNoneMatch(context, ifNoneMatch)),
+                            (_etagService, resource));
                     }
 
                     if (IsNotFound(updateResult))
@@ -677,7 +696,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 HonuaTelemetry.RecordException(Activity.Current, new ResourceNotFoundException($"Feature '{featureId}' not found."));
                 return StandardErrorHelpers.CreateNotFound(context, $"Feature '{featureId}' not found.");
             }
-            catch (InvalidOperationException ex)
+            catch (InvalidOperationException ex) when (!OgcFeatureEditFailureMapper.HasClientFacingMapping(ex))
             {
                 Log.ReplaceFeatureFailed(_logger, collectionId, ex);
                 HonuaTelemetry.RecordException(Activity.Current, ex);
@@ -696,13 +715,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
         catch (ResourceAccessDeniedException ex)
         {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
         }
-        catch (Exception ex) when (HasClientFacingMapping(ex))
+        catch (Exception ex) when (OgcFeatureEditFailureMapper.HasClientFacingMapping(ex))
         {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
@@ -713,25 +730,6 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while replacing the feature.");
         }
-    }
-
-    private IResult CreateConcurrentUpdateResult(Feature? current, string? ifMatch, MetadataV2Object resource)
-    {
-        var conditionFailed = false;
-        if (!string.IsNullOrWhiteSpace(ifMatch))
-        {
-            conditionFailed = !current.HasValue || !OgcFeatureEntityTag.MatchesEntityOrRepresentation(
-                ifMatch, OgcFeatureEntityTag.Compute(current.Value, _etagService, resource), _etagService);
-        }
-        return !conditionFailed
-            ? Results.Problem(
-                statusCode: StatusCodes.Status409Conflict,
-                title: "Conflict",
-                detail: EditOperationResult.ConcurrentChangeMessage)
-            : Results.Problem(
-                statusCode: StatusCodes.Status412PreconditionFailed,
-                title: "Precondition Failed",
-                detail: "The resource has been modified since the provided ETag.");
     }
 
     public async Task<IResult> HandlePatchFeatureAsync(
@@ -975,7 +973,9 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
                     if (updateResult.IsPreconditionFailure)
                     {
-                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch, resource);
+                        return OgcFeatureEditFailureMapper.CreateConcurrentUpdateResult(
+                            (updateResult.PreconditionFailureFeature, ifMatch, OgcFeatureEditFailureMapper.ResolveEffectiveIfNoneMatch(context, ifNoneMatch)),
+                            (_etagService, resource));
                     }
 
                     if (IsNotFound(updateResult))
@@ -1006,7 +1006,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 HonuaTelemetry.RecordException(Activity.Current, new ResourceNotFoundException($"Feature '{featureId}' not found."));
                 return StandardErrorHelpers.CreateNotFound(context, $"Feature '{featureId}' not found.");
             }
-            catch (InvalidOperationException ex)
+            catch (InvalidOperationException ex) when (!OgcFeatureEditFailureMapper.HasClientFacingMapping(ex))
             {
                 Log.PatchFeatureFailed(_logger, collectionId, ex);
                 HonuaTelemetry.RecordException(Activity.Current, ex);
@@ -1025,13 +1025,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
         catch (ResourceAccessDeniedException ex)
         {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
         }
-        catch (Exception ex) when (HasClientFacingMapping(ex))
+        catch (Exception ex) when (OgcFeatureEditFailureMapper.HasClientFacingMapping(ex))
         {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
@@ -1057,23 +1055,15 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     {
         ArgumentNullException.ThrowIfNull(resource);
 
-        var editAdapterResult = await _editParameterAdapter.ConvertAsync(request, resource, cancellationToken);
-        if (!editAdapterResult.IsSuccess || editAdapterResult.EditRequest == null)
-        {
-            throw new InvalidOperationException(editAdapterResult.ErrorMessage ?? "Invalid edit request.");
-        }
-
-        var optimizedEdit = _editProcessor.OptimizeEdit(editAdapterResult.EditRequest.Value, resource);
-        var editValidation = _editProcessor.ValidateEdit(optimizedEdit, resource);
-        if (!editValidation.IsValid)
-        {
-            throw new InvalidOperationException(editValidation.ErrorMessage ?? "Invalid edit request.");
-        }
+        var preparedBatch = await OgcFeatureEditFailureMapper.BuildValidatedEditBatchAsync(
+            (_editParameterAdapter, _editProcessor),
+            (request, resource),
+            cancellationToken);
 
         var gateTarget = new OgcFeatureEditGate.Target(context, resource, request) { LayerId = layerId, Reader = _featureReader };
         var (editBatch, ended) = await OgcFeatureEditGate.PrepareAsync(
             gateTarget,
-            _editProcessor.ToFeatureEditBatch(optimizedEdit, resource),
+            preparedBatch,
             cancellationToken).ConfigureAwait(false);
         if (ended is { } stopped)
         {
@@ -1320,6 +1310,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
         var feature = buildResult.Feature
             ?? throw new InvalidOperationException("Feature build result was missing the feature payload.");
+        if (EditProcessor.DescribeCreateAttributeRejection(resource, feature.Attributes) is { } requiredError)
+        {
+            return PreparedBatchValidationResult.Failure(CreateBatchFailure(operation.Id, requiredError, 400));
+        }
 
         return PreparedBatchValidationResult.Success(new PreparedBatchOperation(
             OperationKind: BatchOperationKind.Create,
@@ -1401,6 +1395,12 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
         var feature = buildResult.Feature
             ?? throw new InvalidOperationException("Feature build result was missing the feature payload.");
+        if (state.CallerSchema is { } callerSchema &&
+            EditProcessor.DescribeReplaceAttributeRejection(callerSchema, feature.Attributes) is { } missingRequiredError)
+        {
+            return PreparedBatchValidationResult.Failure(CreateBatchFailure(operation.Id, missingRequiredError, 400));
+        }
+
         return PreparedBatchValidationResult.Success(new PreparedBatchOperation(
             OperationKind: BatchOperationKind.Update,
             Operation: operation,
@@ -1530,7 +1530,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     {
         var preparedOperations = ImmutableArray.CreateBuilder<PreparedBatchOperation>(batchRequest.Operations.Count);
         var validationResults = new BatchOperationResult?[batchRequest.Operations.Count];
-        var validationState = new BatchPreparationState();
+        var validationState = new BatchPreparationState
+        {
+            CallerSchema = await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken).ConfigureAwait(false)
+        };
         var processedCount = batchRequest.Operations.Count;
         var validationFailed = false;
 
@@ -2365,6 +2368,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
     private sealed class BatchPreparationState
     {
+        public required MetadataV2Object? CallerSchema { get; init; }
         public HashSet<long> DeletedObjectIds { get; } = [];
     }
 
@@ -2421,5 +2425,8 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
         [LoggerMessage(EventId = 5233, Level = LogLevel.Warning, Message = "Feature-change publish failed after OGC mutation succeeded for layer {LayerId}, object {ObjectId}.")]
         public static partial void FeatureChangePublishFailed(ILogger logger, int layerId, long objectId, Exception exception);
+
+        [LoggerMessage(EventId = 5234, Level = LogLevel.Error, Message = "OGC batch transaction failed for collection {CollectionId} with status {StatusCode}")]
+        public static partial void BatchTransactionFailedStatus(ILogger logger, string collectionId, int statusCode);
     }
 }

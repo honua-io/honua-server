@@ -1337,7 +1337,7 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
         await AssertDurableJobStoreUnavailableAsync(response);
     }
 
-    private static async Task AssertDurableJobStoreUnavailableAsync(HttpResponseMessage response)
+    internal static async Task AssertDurableJobStoreUnavailableAsync(HttpResponseMessage response)
     {
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "Body: {0}", body);

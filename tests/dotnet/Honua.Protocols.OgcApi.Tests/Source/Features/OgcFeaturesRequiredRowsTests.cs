@@ -150,6 +150,11 @@ public sealed class OgcFeaturesRequiredRowsTests : IAsyncLifetime
     [InlineData("""{"collections":["1","2"]}""")]
     [InlineData("""{"collections":["1"],"where":"1=1"}""")]
     [InlineData("""{"collections":["1"],"filter":5}""")]
+    [InlineData("""{"collections":["1"],"properties":["GEOMETRY"]}""")]
+    [InlineData("""{"collections":["1"],"properties":["geometry","geometry"]}""")]
+    [InlineData("""{"collections":["1"],"properties":[null]}""")]
+    [InlineData("""{"collections":["1"],"properties":["name",null]}""")]
+    [InlineData("""{"collections":["1"],"properties":[""]}""")]
     [InlineData("[]")]
     [Endpoint("POST /ogc/features/query")]
     public async Task PostQuery_WithABodyItCannotAnswer_IsRefused(string body)

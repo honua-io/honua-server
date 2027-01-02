@@ -84,6 +84,29 @@ public sealed partial class OgcFeaturesTransactionExceptionMappingTests
         }
     }
 
+    [IntegrationTheory]
+    [InlineData("PUT", MediaTypes.GeoJson)]
+    [InlineData("PATCH", "application/merge-patch+json")]
+    [Operation(Operations.Update)]
+    [Endpoint("PUT /ogc/features/collections/{collectionId}/items/{featureId}")]
+    [Endpoint("PATCH /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task UpdateFeature_WhenTheEditIsInvalid_ReturnsBadRequest(string method, string mediaType)
+    {
+        await using var fixture = CreateFixtureWithUpdateException(() => new ValidationException("The edit is invalid."));
+        await fixture.InitializeAsync();
+        var existingId = await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, "Update Target");
+        using var request = new HttpRequestMessage(
+            new HttpMethod(method),
+            $"/ogc/features/collections/{WebAppFixture.TestLayerId}/items/{existingId}")
+        {
+            Content = new StringContent(CreateGeoJsonFeaturePayload(existingId, "Updated"), Encoding.UTF8, mediaType)
+        };
+
+        using var response = await fixture.Client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
+    }
+
     [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("PATCH /ogc/features/collections/{collectionId}/items/{featureId}")]

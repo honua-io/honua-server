@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Events;
 using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Ogc.Api.Features;
@@ -13,14 +14,13 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.Core.Features.Licensing.Domain;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
 [Protocol(TestProtocols.OgcApiFeatures)]
 [Collection("Database")]
-public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTransactionTestsFixture>
+public sealed partial class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTransactionTestsFixture>
 {
     private readonly WebAppFixture _fixture;
     private const int TestLayerId = 0;

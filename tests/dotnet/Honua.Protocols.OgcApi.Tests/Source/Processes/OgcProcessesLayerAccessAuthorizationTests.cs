@@ -116,7 +116,7 @@ public sealed class OgcProcessesLayerAccessAuthorizationTests
 
         var response = await client.SendAsync(request);
 
-        response.StatusCode.Should().NotBe(HttpStatusCode.Forbidden);
+        await OgcProcessesEndpointsTests.AssertDurableJobStoreUnavailableAsync(response);
     }
 
     [IntegrationTest]
@@ -133,7 +133,7 @@ public sealed class OgcProcessesLayerAccessAuthorizationTests
 
         var response = await client.SendAsync(request);
 
-        response.StatusCode.Should().NotBe(HttpStatusCode.Forbidden);
+        await OgcProcessesEndpointsTests.AssertDurableJobStoreUnavailableAsync(response);
     }
 
     private static Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> CreateFactory()

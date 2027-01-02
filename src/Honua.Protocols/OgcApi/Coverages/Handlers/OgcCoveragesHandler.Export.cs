@@ -13,6 +13,7 @@ using Honua.Protocols.Ogc.Api.Coverages.Models;
 using Honua.Protocols.Ogc.Common;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.DependencyInjection;
+using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
 namespace Honua.Protocols.Ogc.Api.Coverages.Handlers;
@@ -23,7 +24,6 @@ internal sealed partial class OgcCoveragesHandler
     {
         public required string CollectionId { get; init; }
         public required RasterInfo Raster { get; init; }
-        public required IReadOnlyDictionary<string, CrsDefinition> SupportedCrs { get; init; }
         public required int StorageSrid { get; init; }
         public required RasterQuery Query { get; init; }
     }
@@ -40,7 +40,18 @@ internal sealed partial class OgcCoveragesHandler
                 target.Format,
                 cancellationToken)
             .ConfigureAwait(false);
-        target.Telemetry.SetSuccess(1);
+        var statusCode = zarrResult is BackpressureHttpResult
+            ? StatusCodes.Status503ServiceUnavailable
+            : (zarrResult as IStatusCodeHttpResult)?.StatusCode ?? StatusCodes.Status200OK;
+        if (statusCode is >= 200 and < 300)
+        {
+            target.Telemetry.SetSuccess(1);
+        }
+        else
+        {
+            target.Telemetry.SetError();
+        }
+
         return zarrResult;
     }
 
@@ -49,13 +60,7 @@ internal sealed partial class OgcCoveragesHandler
         CoverageScalingInput input,
         CancellationToken cancellationToken)
     {
-        var scalingResult = await TryApplyScalingAsync(
-                context,
-                input.Raster,
-                input.SupportedCrs,
-                input.StorageSrid,
-                input.Query,
-                cancellationToken)
+        var scalingResult = await TryApplyScalingAsync(context, input, cancellationToken)
             .ConfigureAwait(false);
         if (!scalingResult.Success)
         {
@@ -163,38 +168,85 @@ internal sealed partial class OgcCoveragesHandler
         CancellationToken cancellationToken)
     {
         var (raster, storageSrid, clip) = input;
-        if (raster.Extent is not { } extent || extent.Srid.GetValueOrDefault(storageSrid) != storageSrid ||
-            raster.Width <= 0 || raster.Height <= 0 ||
-            // codeql[cs/equality-on-floats]: exact zero shear means an axis-aligned grid; a tolerance would serve a rotated grid as north-up
-            (raster.GeoTransform is { Length: >= 6 } transform && (transform[2] != 0 || transform[4] != 0)))
+        if (!HasAxisAlignedNativeGrid(raster, storageSrid))
         {
             return null;
         }
 
-        var nativeWidth = extent.XMax - extent.XMin;
-        var nativeHeight = extent.YMax - extent.YMin;
-        if (!IsFinitePositive(nativeWidth) || !IsFinitePositive(nativeHeight))
+        if (await ResolveExportedClipBoundsAsync(clip, storageSrid, cancellationToken).ConfigureAwait(false) is not { Bounds: var bounds })
         {
             return null;
         }
 
-        var envelope = new WKBReader().Read(clip.Geometry).EnvelopeInternal;
-        var clipSrid = clip.Srid ?? storageSrid;
-        var bounds = clipSrid == storageSrid
-            ? (MinX: envelope.MinX, MinY: envelope.MinY, MaxX: envelope.MaxX, MaxY: envelope.MaxY)
-            : await _coordinateTransformService.TransformExtentAsync(
-                envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY,
-                clipSrid, storageSrid, cancellationToken).ConfigureAwait(false);
-        if (!bounds.HasValue)
-        {
-            return null;
-        }
-
-        var width = Math.Ceiling((Math.Clamp(bounds.Value.MaxX, extent.XMin, extent.XMax) - extent.XMin) / nativeWidth * raster.Width) -
-                    Math.Floor((Math.Clamp(bounds.Value.MinX, extent.XMin, extent.XMax) - extent.XMin) / nativeWidth * raster.Width);
-        var height = Math.Ceiling((Math.Clamp(bounds.Value.MaxY, extent.YMin, extent.YMax) - extent.YMin) / nativeHeight * raster.Height) -
-                     Math.Floor((Math.Clamp(bounds.Value.MinY, extent.YMin, extent.YMax) - extent.YMin) / nativeHeight * raster.Height);
+        var extent = raster.Extent!.Value;
+        var width = CountNativeCells((bounds.MinX, bounds.MaxX), (extent.XMin, extent.XMax), raster.Width);
+        var height = CountNativeCells((bounds.MinY, bounds.MaxY), (extent.YMin, extent.YMax), raster.Height);
         return double.IsFinite(width) && double.IsFinite(height) ? (width, height) : null;
+    }
+
+    private static bool HasAxisAlignedNativeGrid(RasterInfo raster, int storageSrid)
+        => raster.Extent is { } extent &&
+           extent.Srid.GetValueOrDefault(storageSrid) == storageSrid &&
+           raster.Width > 0 &&
+           raster.Height > 0 &&
+           IsFinitePositive(extent.XMax - extent.XMin) &&
+           IsFinitePositive(extent.YMax - extent.YMin) &&
+           // codeql[cs/equality-on-floats]: exact zero shear means an axis-aligned grid; a tolerance would serve a rotated grid as north-up
+           (raster.GeoTransform is not { Length: >= 6 } transform || (transform[2] == 0 && transform[4] == 0));
+
+    private static double CountNativeCells((double Min, double Max) window, (double Min, double Max) extent, int cells)
+    {
+        var span = extent.Max - extent.Min;
+        return Math.Ceiling((Math.Clamp(window.Max, extent.Min, extent.Max) - extent.Min) / span * cells) -
+               Math.Floor((Math.Clamp(window.Min, extent.Min, extent.Max) - extent.Min) / span * cells);
+    }
+
+    private async ValueTask<(double Width, double Height)?> ResolveExportedClipSizeAsync(
+        CoverageScalingInput input,
+        RasterClipRegion clip,
+        CancellationToken cancellationToken)
+    {
+        if (await ResolveExportedClipBoundsAsync(clip, input.StorageSrid, cancellationToken).ConfigureAwait(false) is not { } exported)
+        {
+            return null;
+        }
+
+        var (width, height) = (exported.Bounds.Width, exported.Bounds.Height);
+        if (exported.PartCount > 1 && HasAxisAlignedNativeGrid(input.Raster, input.StorageSrid))
+        {
+            // The box around both halves spans the globe; the export is no larger than the raster it is cut from.
+            var extent = input.Raster.Extent!.Value;
+            width = Math.Min(width, extent.XMax - extent.XMin);
+            height = Math.Min(height, extent.YMax - extent.YMin);
+        }
+
+        return IsFinitePositive(width) && IsFinitePositive(height) ? (width, height) : null;
+    }
+
+    // The store crops the output to one box around every clip part, so a window across the antimeridian
+    // is exported with the gap between its two halves and must be sized with it.
+    private async ValueTask<(Envelope Bounds, int PartCount)?> ResolveExportedClipBoundsAsync(
+        RasterClipRegion clip,
+        int storageSrid,
+        CancellationToken cancellationToken)
+    {
+        var geometry = new WKBReader().Read(clip.Geometry);
+        var exported = new Envelope();
+        for (var i = 0; i < geometry.NumGeometries; i++)
+        {
+            var part = geometry.GetGeometryN(i).EnvelopeInternal;
+            var transformed = await _coordinateTransformService.TransformExtentAsync(
+                part.MinX, part.MinY, part.MaxX, part.MaxY,
+                clip.Srid ?? storageSrid, storageSrid, cancellationToken).ConfigureAwait(false);
+            if (transformed is not { } box)
+            {
+                return null;
+            }
+
+            exported.ExpandToInclude(new Envelope(box.MinX, box.MaxX, box.MinY, box.MaxY));
+        }
+
+        return (exported, geometry.NumGeometries);
     }
 
     private async ValueTask<(double Width, double Height)> ResolveDerivedOutputDimensionsAsync(

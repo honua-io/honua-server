@@ -1,18 +1,24 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Exceptions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Infrastructure.Middleware;
 using Honua.Protocols.Ogc.Api.Features;
 using Honua.Protocols.Ogc.Api.Features.Models;
 using Honua.Protocols.Ogc.Common;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Npgsql;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
@@ -55,6 +61,78 @@ public sealed partial class OgcFeaturesTransactionExceptionMappingTests
     [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
     public Task Batch_WhenCommitOutcomeIsUnknown_ReportsEveryRowAsUnknownAndInvalidatesCache()
         => AssertUnknownCommitIsReportedAsync(SendBatchAsync, expectedMessageCount: 3);
+
+    [IntegrationTheory]
+    [InlineData("PUT")]
+    [InlineData("PATCH")]
+    [Operation(Operations.Update)]
+    [Endpoint("PUT /ogc/features/collections/{collectionId}/items/{featureId}")]
+    [Endpoint("PATCH /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task UpdateFeature_WhenTheServiceIsUnavailable_Returns503(string method)
+    {
+        await using var fixture = CreateFixtureWithUpdateException(() => new ServiceUnavailableException("The store is unavailable."));
+        await fixture.InitializeAsync();
+
+        using var response = method == "PUT" ? await SendReplaceAsync(fixture) : await SendPatchAsync(fixture);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, await response.Content.ReadAsStringAsync());
+    }
+
+    [IntegrationTheory]
+    [InlineData("UPDATE", 412)]
+    [InlineData("UPDATE", 409)]
+    [InlineData("DELETE", 412)]
+    [InlineData("DELETE", 409)]
+    [Operation(Operations.BulkUpdate)]
+    [Operation(Operations.BulkDelete)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
+    public async Task Batch_WhenWriterReturnsConflictOrPreconditionFailure_PreservesStatusCode(string operationType, int expectedItemStatus)
+    {
+        var writer = Substitute.For<IFeatureWriter>();
+        await using var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ReplaceService<IFeatureWriter>(writer);
+        await fixture.InitializeAsync();
+
+        var existingId = await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, "Batch Conflict Target");
+        var failure = expectedItemStatus == 412
+            ? EditOperationResult.PreconditionFailed(existingId)
+            : EditOperationResult.Failure(EditOperationResult.ConcurrentChangeMessage, EditOperationResult.ConcurrentChangeErrorCode, existingId);
+        writer.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(
+            Task.FromResult(CreateRolledBackResult(operationType, failure)));
+
+        var batchRequest = new BatchRequest
+        {
+            Operations =
+            [
+                new BatchOperation
+                {
+                    Id = "op-conflict",
+                    Type = operationType,
+                    FeatureId = existingId.ToString(CultureInfo.InvariantCulture),
+                    Feature = operationType == "UPDATE"
+                        ? new GeoJsonFeature { Type = "Feature", Properties = new Dictionary<string, object?> { ["name"] = "Updated" } }
+                        : null
+                }
+            ]
+        };
+        using var content = new StringContent(JsonSerializer.Serialize(batchRequest, OgcJsonContext.Default.BatchRequest), Encoding.UTF8, MediaTypes.Json);
+        using var response = await fixture.Client.PostAsync($"/ogc/features/collections/{WebAppFixture.TestLayerId}/items/batch", content);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict, body);
+        JsonSerializer.Deserialize(body, OgcJsonContext.Default.BatchOperationResponse)!.Results.Should().ContainSingle()
+            .Which.StatusCode.Should().Be(expectedItemStatus);
+    }
+
+    private static FeatureEditResult CreateRolledBackResult(string operationType, EditOperationResult failure)
+        => new()
+        {
+            CreatedCount = 0,
+            UpdatedCount = 0,
+            DeletedCount = 0,
+            UpdateResults = operationType == "UPDATE" ? [failure] : [],
+            DeleteResults = operationType == "DELETE" ? [failure] : [],
+            WasRolledBack = true
+        };
 
     private static async Task AssertTransientWriteFailureIsRetryableAsync(
         Func<WebAppFixture, Task<HttpResponseMessage>> sendWriteAsync)

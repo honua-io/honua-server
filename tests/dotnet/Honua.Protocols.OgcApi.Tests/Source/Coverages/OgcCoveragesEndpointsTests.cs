@@ -19,7 +19,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Coverages;
 
 [Collection("Database.OgcApiData")]
 [Protocol(TestProtocols.OgcApiCoverages)]
-public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
+public sealed partial class OgcCoveragesEndpointsTests : IAsyncLifetime
 {
     private const long TestRasterId = 521;
     private readonly IRasterStore _rasterStore = Substitute.For<IRasterStore>();
@@ -231,7 +231,6 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         reader.GetInt32(1).Should().Be(1);
         reader.GetInt64(2).Should().Be(64);
     }
-
 
     [IntegrationTheory]
     [InlineData("EPSG:4326", "http://www.opengis.net/def/crs/EPSG/0/4326", "37.7,-122.5,37.9,-122.3")]

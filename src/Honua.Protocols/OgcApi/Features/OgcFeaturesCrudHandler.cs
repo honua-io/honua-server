@@ -143,19 +143,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
         {
             throw;
         }
-        catch (ValidationException ex)
-        {
-            // Client-side edit-validation failure (e.g. a genuinely-missing required attribute):
-            // map to a 4xx problem response rather than a 500.
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateValidationError(context, ex);
-        }
         catch (ResourceConflictException ex)
-        {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
-        }
-        catch (NotSupportedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -165,10 +153,9 @@ internal sealed partial class OgcFeaturesCrudHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex) || ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        catch (Exception ex) when (OgcFeatureEditFailureMapper.HasClientFacingMapping(ex))
         {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
@@ -305,25 +292,14 @@ internal sealed partial class OgcFeaturesCrudHandler(
         {
             throw;
         }
-        catch (ValidationException ex)
-        {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateValidationError(context, ex);
-        }
-        catch (NotSupportedException ex)
-        {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
-        }
         catch (ResourceAccessDeniedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex) || ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        catch (Exception ex) when (OgcFeatureEditFailureMapper.HasClientFacingMapping(ex))
         {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
@@ -386,25 +362,15 @@ internal sealed partial class OgcFeaturesCrudHandler(
     {
         ArgumentNullException.ThrowIfNull(resource);
 
-        var editAdapterResult = await _editParameterAdapter.ConvertAsync(request, resource, cancellationToken);
-        if (!editAdapterResult.IsSuccess || editAdapterResult.EditRequest == null)
-        {
-            // Adapter/validation failures are client-input errors: surface as ValidationException so
-            // the handler maps them to a 4xx problem response rather than a generic 500.
-            throw new ValidationException(editAdapterResult.ErrorMessage ?? "Invalid edit request.");
-        }
-
-        var optimizedEdit = _editProcessor.OptimizeEdit(editAdapterResult.EditRequest.Value, resource);
-        var editValidation = _editProcessor.ValidateEdit(optimizedEdit, resource);
-        if (!editValidation.IsValid)
-        {
-            throw new ValidationException(editValidation.ErrorMessage ?? "Invalid edit request.");
-        }
+        var preparedBatch = await OgcFeatureEditFailureMapper.BuildValidatedEditBatchAsync(
+            (_editParameterAdapter, _editProcessor),
+            (request, resource),
+            cancellationToken);
 
         var gateTarget = new OgcFeatureEditGate.Target(context, resource, request) { LayerId = layerId, Reader = _featureReader };
         var (editBatch, ended) = await OgcFeatureEditGate.PrepareAsync(
             gateTarget,
-            _editProcessor.ToFeatureEditBatch(optimizedEdit, resource),
+            preparedBatch,
             cancellationToken).ConfigureAwait(false);
         if (ended is { } stopped)
         {

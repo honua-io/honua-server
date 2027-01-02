@@ -267,10 +267,15 @@ public sealed class OgcRecordsDepthTests : IClassFixture<OgcRecordsEndpointTests
     [Endpoint("GET /ogc/records/collections/{collectionId}/items/{recordId}")]
     public async Task GetItem_WithNonServiceRecordId_IsCaseSensitive()
     {
-        var response = await _fixture.Client.GetAsync(
-            $"/ogc/records/collections/{CatalogId}/items/{Uri.EscapeDataString($"LAYER:{WebAppFixture.TestLayerId}")}");
+        var canonicalId = $"layer:pub-layer-{WebAppFixture.TestLayerId}";
+        var canonical = await _fixture.Client.GetAsync(
+            $"/ogc/records/collections/{CatalogId}/items/{Uri.EscapeDataString(canonicalId)}");
+        await AssertOkAsync(canonical);
 
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var uppercased = await _fixture.Client.GetAsync(
+            $"/ogc/records/collections/{CatalogId}/items/{Uri.EscapeDataString($"LAYER:pub-layer-{WebAppFixture.TestLayerId}")}");
+
+        uppercased.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [IntegrationTest]
@@ -278,7 +283,7 @@ public sealed class OgcRecordsDepthTests : IClassFixture<OgcRecordsEndpointTests
     [Endpoint("GET /ogc/records/collections/{collectionId}/items")]
     public async Task GetItems_WithIds_PreservesLegacyServiceCaseInsensitivityOnly()
     {
-        var ids = Uri.EscapeDataString($"SERVICE:TEST,LAYER:{WebAppFixture.TestLayerId}");
+        var ids = Uri.EscapeDataString($"SERVICE:TEST,LAYER:pub-layer-{WebAppFixture.TestLayerId}");
         var matched = await GetRecordIdsAsync($"ids={ids}&limit=100");
 
         matched.Should().Contain("service:test");

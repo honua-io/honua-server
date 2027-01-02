@@ -19,8 +19,8 @@ internal sealed partial class EdrHandler
 {
     private const string CoveragesProtocol = "OGC-API-Coverages";
     private const string Crs84 = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
-    private const string CoverageJsonMediaType = "application/prs.coveragejson+json";
-    private const string AlternateCoverageJsonMediaType = "application/prs.coverage+json";
+    private const string CoverageJsonMediaType = "application/prs.coverage+json";
+    private const string AlternateCoverageJsonMediaType = "application/prs.coveragejson+json";
     private const string CoverageJsonFormat = "CoverageJSON";
     private const string Crs84Code = "CRS84";
 

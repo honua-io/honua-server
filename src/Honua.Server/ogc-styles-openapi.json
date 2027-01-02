@@ -117,6 +117,7 @@
       "get": {
         "summary": "Get a stylesheet",
         "parameters": [
+          { "$ref": "#/components/parameters/stylesheetFormat" },
           { "$ref": "#/components/parameters/stored" }
         ],
         "responses": {
@@ -135,6 +136,7 @@
               "application/vnd.esri.drawinginfo+json": { "schema": { "type": "object" } }
             }
           },
+          "400": { "$ref": "#/components/responses/BadRequest" },
           "404": { "$ref": "#/components/responses/NotFound" },
           "406": { "$ref": "#/components/responses/NotAcceptable" }
         }
@@ -282,6 +284,16 @@
         "schema": {
           "type": "string",
           "enum": ["true", "yes", "strict"]
+        }
+      },
+      "stylesheetFormat": {
+        "name": "f",
+        "in": "query",
+        "required": false,
+        "description": "Stylesheet encoding override; takes precedence over the Accept header",
+        "schema": {
+          "type": "string",
+          "enum": ["mapbox", "maplibre", "glstyle", "sld10", "sld11", "drawinginfo"]
         }
       },
       "stored": {

@@ -19,6 +19,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Caching;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Query;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
@@ -243,19 +244,53 @@ public sealed class AuditFixOgcApiBatch3Tests
             .AddService("svc-maps", "maps", protocols: [ServiceProtocols.OgcApiMaps])
             .AddPublication("pub-private", "svc-maps", "res-private", layerIndex: 7, storageBindingId: "bind-private")
             .BuildProvider();
-
-        var services = new ServiceCollection()
-            .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
-            .BuildServiceProvider();
-        var ctx = new DefaultHttpContext
+        var snapshot = await graphProvider.GetCurrentAsync();
+        graphProvider.SetGraph(snapshot.Graph with
         {
-            RequestServices = services,
-            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "viewer")], "test"))
-        };
+            Resources = snapshot.Graph.Resources
+                .Select(r => r with { Metadata = r.Metadata with { Tenant = "tenant-a" } })
+                .ToArray()
+        });
 
-        var denied = await OgcStylesEndpoints.AuthorizeStyleAsync(ctx, "style-layer-7", graphProvider, CancellationToken.None);
+        var wrongRoleCtx = CreateMirroredStyleAuthContext("tenant-a", "viewer");
+        var denied = await OgcStylesEndpoints.AuthorizeStyleAsync(wrongRoleCtx, "style-layer-7", graphProvider, CancellationToken.None);
         denied.Should().BeAssignableTo<IStatusCodeHttpResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+
+        var otherTenantCtx = CreateMirroredStyleAuthContext("tenant-b", "gis-admin");
+        var hidden = await OgcStylesEndpoints.AuthorizeStyleAsync(otherTenantCtx, "style-layer-7", graphProvider, CancellationToken.None);
+        hidden.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
+
+        var allowedCtx = CreateMirroredStyleAuthContext("tenant-a", "gis-admin");
+        var allowed = await OgcStylesEndpoints.AuthorizeStyleAsync(allowedCtx, "style-layer-7", graphProvider, CancellationToken.None);
+        allowed.Should().BeNull();
+    }
+
+    private static DefaultHttpContext CreateMirroredStyleAuthContext(string tenantId, string role)
+    {
+        var tenantContext = Substitute.For<ITenantContext>();
+        tenantContext.TenantId.Returns(tenantId);
+        var services = new ServiceCollection()
+            .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
+            .AddSingleton(tenantContext)
+            .AddSingleton(Options.Create(new TenantContextOptions
+            {
+                Enabled = true,
+                TenantClaimTypes = ["tenant_id"]
+            }))
+            .BuildServiceProvider();
+
+        return new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [
+                    new Claim(ClaimTypes.Role, role),
+                    new Claim("tenant_id", tenantId)
+                ],
+                "test"))
+        };
     }
 
     [UnitTest]
