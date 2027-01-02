@@ -4,7 +4,6 @@
 using System.Data;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.TestKit.Attributes;
-using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
@@ -40,8 +39,8 @@ public sealed partial class PostgresRowSecurityWriteCheckIntegrationTests
         await InstallConnectionLossAsync();
         var transaction = await _store.BeginTransactionAsync(IsolationLevel.ReadCommitted);
 
-        var write = () => transaction.ApplyEditsAsync(LayerId, FeatureEditBatch.Create(creates: [Row(0, "north", "lost")]));
-        await write.Should().ThrowAsync<NpgsqlException>();
+        var result = await transaction.ApplyEditsAsync(LayerId, FeatureEditBatch.Create(creates: [Row(0, "north", "lost")]));
+        result.StoppedByUnavailableDatabase.Should().BeTrue();
 
         var rollBackAndDispose = async () =>
         {

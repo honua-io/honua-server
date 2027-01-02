@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -191,8 +192,15 @@ public sealed partial class Wfs20TransactionRegressionTests
         tx.RollbackCount.Should().Be(1);
     }
 
-    [UnitTest]
-    public async Task HandleTransactionAsync_DatabaseLostOnSecondLayer_IsRetryable()
+    public static TheoryData<Exception> LostDatabaseFailures => new()
+    {
+        new PostgresException("connection failure", "FATAL", "FATAL", "08006"),
+        new ServiceUnavailableException("No database connection can be opened."),
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(LostDatabaseFailures))]
+    public async Task HandleTransactionAsync_DatabaseLostOnSecondLayer_IsRetryable(Exception lostDatabase)
     {
         var provider = CreateMultiLayerProvider();
         var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>
@@ -202,7 +210,7 @@ public sealed partial class Wfs20TransactionRegressionTests
         });
         var tx = new RecordingWriterTransaction(layerId => layerId == 1
             ? FeatureEditResult.Success(0, 1, 0, updateResults: [EditOperationResult.Success(1)])
-            : throw new PostgresException("connection failure", "FATAL", "FATAL", "08006"));
+            : throw lostDatabase);
         var handler = CreateLoggedHandler((provider, new RecordingTransactionalWriter(tx), reader), NullLogger<Wfs20Handler>.Instance);
 
         var (status, response) = await ExecuteAsync(TwoLayerUpdateBody, provider, handler);
