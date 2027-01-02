@@ -280,6 +280,24 @@ internal static class GeoServicesJsonFormatReader
 
     private static NtsGeometry AssemblePolygons(IReadOnlyList<LinearRing> rings, GeometryFactory factory)
     {
+        var polygons = ClassifyPolygonRings(rings, factory)
+            .Select(entry => factory.CreatePolygon(
+                entry.Shell,
+                entry.Holes.Count == 0 ? Array.Empty<LinearRing>() : [.. entry.Holes]))
+            .ToArray();
+
+        return polygons.Length == 1 ? polygons[0] : factory.CreateMultiPolygon(polygons);
+    }
+
+    internal static IReadOnlyList<(LinearRing Shell, IReadOnlyList<LinearRing> Holes)> ClassifyPolygonRings(
+        IReadOnlyList<LinearRing> rings,
+        GeometryFactory factory)
+    {
+        if (rings.Count == 0)
+        {
+            return [];
+        }
+
         var holes = rings.Where(static ring => Orientation.IsCCW(ring.CoordinateSequence)).ToList();
         var shells = rings.Where(static ring => !Orientation.IsCCW(ring.CoordinateSequence)).ToList();
         if (shells.Count == 0)
@@ -288,7 +306,14 @@ internal static class GeoServicesJsonFormatReader
             holes.Clear();
         }
 
-        var lookup = new ShellContainmentLookup(shells, factory, new RingCoverageTester(RingCoverageTester.DefaultWorkLimit));
+        var coverage = new RingCoverageTester(RingCoverageTester.DefaultWorkLimit);
+        var reversedLookup = ShellContainmentLookup.CreateForReversedWinding((shells, holes), factory, coverage);
+        if (reversedLookup is not null)
+        {
+            (shells, holes) = (holes, shells);
+        }
+
+        var lookup = reversedLookup ?? new ShellContainmentLookup(shells, factory, coverage);
         var holesAreMarked = holes.Count > 0;
         lookup.AssignHoles(holes);
         // Equal rings share their holes.
@@ -298,13 +323,11 @@ internal static class GeoServicesJsonFormatReader
             AssignSameWindingHoles(shells, holeAssignments, lookup);
         }
 
-        var polygons = shells.Select(shell =>
+        return shells.Select(shell =>
         {
             holeAssignments.TryGetValue(shell, out var assigned);
-            return factory.CreatePolygon(shell, assigned?.ToArray() ?? Array.Empty<LinearRing>());
+            return (shell, (IReadOnlyList<LinearRing>)(assigned ?? []));
         }).ToArray();
-
-        return polygons.Length == 1 ? polygons[0] : factory.CreateMultiPolygon(polygons);
     }
 
     private static List<LinearRing> ReadPolygonRings(
