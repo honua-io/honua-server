@@ -2197,15 +2197,24 @@ internal static partial class FeatureServerEndpoints
 
         var replicaAccess = await ResolveReplicaLayerAccessAsync(context, service, snapshot, AccessScope.Write, cancellationToken).ConfigureAwait(false);
 
-        if (!TryResolveReplicaLayersV2(context, service, snapshot, replica, replicaAccess, out var replicaLayers, out var replicaLayerError))
+        var serviceLayersById = ResolveServiceReplicaLayersV2(service, snapshot, context)
+            .ToDictionary(layer => layer.PublicLayerId);
+        var routableReplicaLayers = replica.LayerIds
+            .Distinct()
+            .Where(serviceLayersById.ContainsKey)
+            .Select(id => serviceLayersById[id])
+            .ToArray();
+
+        var accessError = RequireAccessToEach(replicaAccess, routableReplicaLayers);
+        if (accessError != null)
         {
-            return replicaLayerError ?? ReplicaNotFound(context, replicaId);
+            return accessError;
         }
 
         var unregisterRbacError = await RequireReplicaWriteAccessV2Async(
             context,
             service,
-            replicaLayers,
+            routableReplicaLayers,
             cancellationToken);
         if (unregisterRbacError != null)
         {
