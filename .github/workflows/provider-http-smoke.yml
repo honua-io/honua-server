@@ -73,7 +73,16 @@ jobs:
             --configuration Release \
             --logger "trx;LogFileName=ProviderSmoke.trx" \
             --logger "console;verbosity=normal" \
-            --results-directory ./artifacts/test-results
+            --results-directory ./artifacts/test-results \
+            -- RunConfiguration.TreatNoTestsAsError=true
+
+      - name: Verify provider-smoke tests executed
+        run: |
+          python3 scripts/ci/assert-trx-executed.py \
+            --label "Provider Smoke Suite (DuckDB/MySql/SqlServer)" \
+            --trx ./artifacts/test-results/ProviderSmoke.trx \
+            --min-passed 1 \
+            --max-skipped 0
 
       - name: Surface pass/fail/skip counts in summary
         if: always()
@@ -138,7 +147,16 @@ jobs:
             --filter "Category=Oracle" \
             --logger "trx;LogFileName=OracleRealDb.trx" \
             --logger "console;verbosity=normal" \
-            --results-directory ./artifacts/test-results
+            --results-directory ./artifacts/test-results \
+            -- RunConfiguration.TreatNoTestsAsError=true
+
+      - name: Verify Oracle real-database tests executed
+        run: |
+          python3 scripts/ci/assert-trx-executed.py \
+            --label "Oracle Real-Database Lane" \
+            --trx ./artifacts/test-results/OracleRealDb.trx \
+            --min-passed 1 \
+            --max-skipped 0
 
       - name: Surface pass/fail/skip counts in summary
         if: always()
