@@ -102,11 +102,6 @@ internal sealed partial class ODataBatchHandler
             {
                 return $"Batch request '{request.Id}' must specify a non-empty 'method'.";
             }
-
-            if (string.IsNullOrWhiteSpace(request.Url))
-            {
-                return $"Batch request '{request.Id}' must specify a non-empty 'url'.";
-            }
         }
 
         return null;

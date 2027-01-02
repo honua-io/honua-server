@@ -79,13 +79,15 @@ public sealed class ODataBatchOwnAddressTests(ODataProHost host, ITestOutputHelp
         (await response.Content.ReadAsStringAsync()).Should().Contain("\"status\":201");
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("null")]
+    [InlineData("\"group\"")]
     [Operation(Operations.ODataBatch)]
     [Endpoint("POST /odata/$batch")]
-    public async Task JsonBatch_PartWithoutAUrlInAGroup_IsRefusedAndTheOthersRun()
+    public async Task JsonBatch_PartWithoutAUrl_IsRefusedAndTheOthersRun(string atomicityGroup)
     {
-        const string batch = """
-            {"requests":[{"id":"1","atomicityGroup":"group","method":"POST","url":null,"body":{"LayerId":0}},{"id":"2","method":"GET","url":"/odata/Features(0,1)"}]}
+        var batch = $$$"""
+            {"requests":[{"id":"1","atomicityGroup":{{{atomicityGroup}}},"method":"POST","url":null,"body":{"LayerId":0}},{"id":"2","method":"GET","url":"/odata/Features(0,1)"}]}
             """;
         using var content = new StringContent(batch, Encoding.UTF8, "application/json");
 

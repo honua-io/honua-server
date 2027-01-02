@@ -71,9 +71,8 @@ public sealed class ODataContextAndBatchBoundsTests
 
     [UnitTheory]
     [InlineData("""{"requests":[{"id":null,"atomicityGroup":"g1","method":"PATCH","url":"Layers(1)/Features(5)","body":{"Attributes":{"name":"x"}}}]}""")]
-    [InlineData("""{"requests":[{"id":"1","method":"POST","url":"Layers(1)/Features","body":{"Attributes":{"name":"ok"}}},{"id":"2","method":"GET","url":null}]}""")]
     [InlineData("""{"requests":[{"id":"1","method":"POST","url":"Layers(1)/Features","body":{"Attributes":{"name":"ok"}}},{"id":"2","method":"","url":"Layers(1)/Features"}]}""")]
-    public async Task HandleBatchRequestAsync_NullOrEmptyIdMethodOrUrl_ReturnsBadRequestWithoutWrites(string batchJson)
+    public async Task HandleBatchRequestAsync_NullOrEmptyIdOrMethod_ReturnsBadRequestWithoutWrites(string batchJson)
     {
         var reader = Substitute.For<IFeatureReader>();
         var writer = Substitute.For<IFeatureWriter>();
