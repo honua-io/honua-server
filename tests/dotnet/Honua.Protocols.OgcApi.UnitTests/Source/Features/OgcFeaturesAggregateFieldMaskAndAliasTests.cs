@@ -84,6 +84,23 @@ public sealed class OgcFeaturesAggregateFieldMaskAndAliasTests
         translatedFields.Should().Equal("category", "category");
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/aggregate")]
+    public async Task HandleAggregateAsync_TransientDatabaseOutage_PropagatesExceptionInsteadOfReturning200()
+    {
+        var (handler, services, reader, _) = CreateHarness(maskedFields: [], aliases: null);
+        await using var _ = services;
+        var outage = new TimeoutException("database timed out");
+        reader.QueryStatisticsAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns<ImmutableArray<IReadOnlyDictionary<string, object?>>>(_ => throw outage);
+
+        var act = () => PostAggregateAsync(handler, services, string.Empty);
+
+        await act.Should().ThrowAsync<TimeoutException>().Where(ex => ReferenceEquals(ex, outage));
+        await reader.Received(1).QueryStatisticsAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+    }
+
     private static (OgcFeaturesQueryHandler Handler, ServiceProvider Services, IFeatureReader Reader, List<string> TranslatedFields)
         CreateHarness(string[] maskedFields, IReadOnlyDictionary<string, string>? aliases)
     {
