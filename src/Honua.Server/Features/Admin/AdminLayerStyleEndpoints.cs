@@ -30,9 +30,10 @@ internal static class AdminLayerStyleEndpoints
             .WithSummary("[Deprecated] Get layer style metadata by storageLayerId")
             .WithDescription("DEPRECATED storageLayerId-keyed alias. Use the canonical styleId surface GET /ogc/styles/{styleId} (ADR-0048). Kept working for back-compat; emits advisory Deprecation/Sunset headers.");
 
-        var setStyle = AdminHttpOperationRouteBinding.ForApi("admin.layer.style.set", "/metadata/layers", "/{storageLayerId:int}/style");
+        var setStyle = AdminHttpOperationRouteBinding.ForApi(LayerStyleProposalAuthorization.SetOperationId, "/metadata/layers", "/{storageLayerId:int}/style");
         _ = group.MapMethods(setStyle.RoutePattern, setStyle.Methods, HandleUpdateLayerStyle)
             .WithAdminOperation(setStyle.Definition)
+            .AddEndpointFilter(new ApprovedOperationRequesterFilter(setStyle.Definition, LayerStyleProposalAuthorization.MatchesStylePlan))
             .WithSummary("[Deprecated] Update layer style metadata by storageLayerId")
             .WithDescription("DEPRECATED storageLayerId-keyed alias. Use the canonical styleId surface PUT /ogc/styles/{styleId} (ADR-0048). Kept working for back-compat; emits advisory Deprecation/Sunset headers.");
     }

@@ -64,7 +64,7 @@ public sealed partial class AgentProposalReplayIntegrationTests
         using var agent = ApiKeyClient(await CreateKeyAsync(layerIsMissing ? ReaderAgent : ["agent", "ops:propose", "read:*"]));
         var layerId = layerIsMissing ? WebAppFixture.TestLayerId + 1000 : WebAppFixture.TestLayerId;
 
-        var answer = await CallMcpAsync(agent, ExportArguments(exportId, layerId));
+        var answer = await CallMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId, layerId));
 
         answer.Should().Contain(refusal, reason);
         (await _proposals.ListActiveAsync()).Should().NotContain(
@@ -81,7 +81,7 @@ public sealed partial class AgentProposalReplayIntegrationTests
         using var agent = ApiKeyClient(await CreateKeyAsync(ReaderAgent));
         _layerAccess.IsRefused = static caller => ApiKeyActorOf(caller) is not null;
 
-        var answer = await CallMcpAsync(agent, ExportArguments(exportId));
+        var answer = await CallMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId));
 
         answer.Should().Contain(ExportProposalAuthorization.RequesterRefused);
         (await _proposals.ListActiveAsync()).Should().NotContain(
@@ -253,14 +253,14 @@ public sealed partial class AgentProposalReplayIntegrationTests
         maxZoom = 1,
     };
 
-    private static async Task<string> CallMcpAsync(HttpClient agent, object arguments)
+    private static async Task<string> CallMcpAsync(HttpClient agent, string tool, object arguments)
     {
         var request = JsonSerializer.Serialize(new
         {
             jsonrpc = "2.0",
             id = 1,
             method = "tools/call",
-            @params = new { name = "honua_admin_exports_create", arguments },
+            @params = new { name = tool, arguments },
         });
         using var content = new StringContent(request, Encoding.UTF8, "application/json");
         using var response = await agent.PostAsync("/mcp", content);

@@ -5,10 +5,7 @@ using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
-using Honua.Infrastructure.Authentication;
-using Honua.Infrastructure.Security;
 using Honua.Server.Features.Operations;
-using Microsoft.AspNetCore.Authorization;
 
 namespace Honua.Server.Features.Admin.Exports;
 
@@ -23,22 +20,13 @@ internal static class ExportProposalAuthorization
     internal static async Task<string?> RefusalAsync(
         OperationGatewayRequest request, HttpContext? context, CancellationToken cancellationToken)
     {
-        if (context?.User.Identity?.IsAuthenticated != true
-            || context.User.IsInRole(AdminApiKeyPermission.ApprovedOperationRole)
-            || CanonicalSecurityActor.Resolve(context.User) is not { IsDurablyRevalidatable: true } actor
-            || actor.ActorId != request.RequestedBy)
+        if (!ApprovedOperationRequester.IsSignedIn(request, context))
         {
             return AuthenticatedRequesterRequired;
         }
 
-        if (ReadRequest(request.Plan?.ExecutionPayload ?? request.ExecutionPayload) is not { } export)
-        {
-            return RequesterRefused;
-        }
-
-        var admitted = await context.RequestServices.GetRequiredService<IAuthorizationService>()
-            .AuthorizeAsync(context.User, context, AuthenticationExtensions.AdminPolicy).ConfigureAwait(false);
-        if (!admitted.Succeeded)
+        if (ReadRequest(request.Plan?.ExecutionPayload ?? request.ExecutionPayload) is not { } export
+            || !await ApprovedOperationRequester.MayAdministerAsync(context.User, context).ConfigureAwait(false))
         {
             return RequesterRefused;
         }
@@ -62,15 +50,9 @@ internal static class ExportProposalAuthorization
 
     private static ExportCreateRequest? ReadRequest(string? executionPayload)
     {
-        if (executionPayload is null)
-        {
-            return null;
-        }
-
         try
         {
-            var parameters = JsonSerializer.Deserialize(
-                executionPayload, AdminApiOperationApprovalJsonContext.Default.AdminApiOperationApprovalPayload)?.Parameters;
+            var parameters = ApprovedOperationRequester.ReadParameters(executionPayload);
             return parameters is null ? null : new ExportCreateRequest
             {
                 Source = ReadSource(parameters.GetValueOrDefault("source")),

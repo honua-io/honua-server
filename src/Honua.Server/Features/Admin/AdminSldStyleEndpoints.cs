@@ -25,8 +25,6 @@ namespace Honua.Server.Features.Admin;
 
 internal static class AdminSldStyleEndpoints
 {
-    private const int MaxSldBytes = 1_048_576; // 1 MiB cap; aligns with SldParser.
-
     public static void MapAdminSldStyleEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/metadata/layers")
@@ -35,9 +33,10 @@ internal static class AdminSldStyleEndpoints
             .WithTags("Admin", "Metadata", "Styles", "Migration")
             .RequireAdminAuthorization();
 
-        var importSld = AdminHttpOperationRouteBinding.ForApi("admin.layer.style.import-sld", "/metadata/layers", "/{storageLayerId:int}/style/import-sld");
+        var importSld = AdminHttpOperationRouteBinding.ForApi(LayerStyleProposalAuthorization.ImportSldOperationId, "/metadata/layers", "/{storageLayerId:int}/style/import-sld");
         _ = group.MapMethods(importSld.RoutePattern, importSld.Methods, HandleImportSld)
             .WithAdminOperation(importSld.Definition)
+            .AddEndpointFilter(new ApprovedOperationRequesterFilter(importSld.Definition, LayerStyleProposalAuthorization.MatchesSldPlan))
             .WithSummary("Import an SLD/SE document and convert it to a MapLibre style.")
             .Accepts<string>("application/xml", "text/xml")
             .Produces<ApiResponse<SldImportResponse>>(StatusCodes.Status200OK)
@@ -58,6 +57,7 @@ internal static class AdminSldStyleEndpoints
 
     private static async Task<IResult> HandleImportSld(
         int storageLayerId,
+        SldImportBody body,
         HttpContext context,
         [FromServices] ILayerStyleService styleService,
         [FromServices] OutputCacheInvalidationService cacheInvalidator,
@@ -79,10 +79,9 @@ internal static class AdminSldStyleEndpoints
             return layerValidation.ErrorResult!;
         }
 
-        var sldXml = await BoundedRequestBodyReader.ReadTextAsync(context.Request, MaxSldBytes, cancellationToken).ConfigureAwait(false);
-        if (sldXml is null)
+        if (body.Xml is not { } sldXml)
         {
-            return BoundedRequestBodyReader.PayloadTooLarge(context, "SLD payload", MaxSldBytes);
+            return BoundedRequestBodyReader.PayloadTooLarge(context, "SLD payload", SldImportBody.MaxBytes);
         }
 
         if (string.IsNullOrWhiteSpace(sldXml))

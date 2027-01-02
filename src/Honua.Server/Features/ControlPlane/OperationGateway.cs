@@ -23,7 +23,6 @@ using Honua.Core.Features.Operations.Policy;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Operations;
 using Honua.Server.Features.Admin;
-using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.MultiTenancy;
@@ -863,14 +862,14 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             }
             : null;
 
-    // Refuses before a person is asked to approve something the requester may not do.
+    // Refuses before a person is asked to approve something the requester may not do, or that cannot succeed.
     private async Task<OperationGatewayResult?> TryRefuseRequesterAsync(
         OperationGatewayRequest request, GuardrailDecision decision, CancellationToken cancellationToken)
     {
-        if (!ApprovedOperationRequester.ChecksRequesterRights(request.OperationId)) return null;
+        if (ProposalFilingChecks.Find(request.OperationId) is not { } refusalAsync) return null;
         await using var scope = _scopeFactory.CreateAsyncScope();
         var context = scope.ServiceProvider.GetService<IHttpContextAccessor>()?.HttpContext;
-        return await ExportProposalAuthorization.RefusalAsync(request, context, cancellationToken).ConfigureAwait(false) is { } refusal
+        return await refusalAsync(request, context, cancellationToken).ConfigureAwait(false) is { } refusal
             ? new OperationGatewayResult { Outcome = OperationGatewayOutcome.Blocked, Decision = decision, Message = refusal }
             : null;
     }
