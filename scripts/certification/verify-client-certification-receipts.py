@@ -498,6 +498,61 @@ def _receipt_result_defects(
     return list(dict.fromkeys(defects))
 
 
+def _requirement_identity(row: dict) -> tuple[str, str, str, str]:
+    return (row["client_lane"], row["surface"], row["client_version"], row["deployment_target"])
+
+
+def _readable_test_ids(envelope: dict) -> set[str] | None:
+    results, extensions = envelope.get("results"), envelope.get("extensions", [])
+    if not isinstance(results, list) or not isinstance(extensions, list):
+        return None
+    observations = [*results, *extensions]
+    if not observations or any(
+        not isinstance(item, dict) or not isinstance(item.get("test_case_id"), str)
+        or not item["test_case_id"].strip()
+        for item in observations
+    ):
+        return None
+    return {item["test_case_id"] for item in observations}
+
+
+def _rejected_claims_cell(
+    envelope: dict, requirement: dict, governed_test_ids: set[str],
+) -> bool:
+    identity = (
+        envelope.get("runner_lane"), envelope.get("protocol"),
+        envelope.get("client_version"), envelope.get("deployment_target"),
+    )
+    if identity != _requirement_identity(requirement):
+        return False
+    claimed_ids = _readable_test_ids(envelope)
+    if claimed_ids is None or not (claimed_ids & governed_test_ids):
+        return True
+    return bool(claimed_ids & set(requirement.get("test_ids") or ()))
+
+
+def _rejected_claim_blockers(
+    claiming_rejects: dict[str, list[str]], admitted_names: set[str],
+) -> list[dict]:
+    blockers = [
+        _blocker(
+            code if code in REASON_CODES else "receipt-rejected",
+            f"{name}: the whole receipt was refused - {detail or defect}",
+            "honua-io/honua-server")
+        for name, defects in sorted(claiming_rejects.items())
+        for defect in defects
+        for code, _, detail in (defect.partition(": "),)
+    ]
+    if admitted_names:
+        claimants = sorted(admitted_names | set(claiming_rejects))
+        blockers.append(_blocker(
+            "ambiguous-cell",
+            f"{len(claimants)} receipts claim this cell (including rejected receipts): "
+            + ", ".join(claimants),
+            "honua-io/honua-server"))
+    return blockers
+
+
 def verify_release(
     requirements: dict, receipts: list[tuple[str, dict]], candidate: dict,
     full_requirements: dict | None = None,
@@ -505,6 +560,10 @@ def verify_release(
     """Apply the governed join to real receipts and emit one verdict per governed row."""
     verdicts: list[dict] = []
     admitted, rejected = admit_receipts(requirements, receipts, candidate, full_requirements)
+    by_name = dict(receipts)
+    governed_ids: dict[tuple[str, str, str, str], set[str]] = {}
+    for row in admission_requirements(requirements, full_requirements)["requirements"]:
+        governed_ids.setdefault(_requirement_identity(row), set()).update(row.get("test_ids") or ())
 
     for requirement in requirements["requirements"]:
         binding = requirement["receiptBinding"]["denominatorJoin"]
@@ -517,15 +576,10 @@ def verify_release(
                 binding["reason"], "honua-io/honua-release")]))
             continue
 
-        # A rejected receipt that claims this cell is reported against the cell, so
-        # a producer sees why its evidence was refused instead of a bare "missing".
-        by_name = dict(receipts)
+        governed_test_ids = governed_ids.get(_requirement_identity(requirement), set())
         claiming_rejects = {
             name: defects for name, defects in rejected.items()
-            if by_name[name].get("runner_lane") == requirement["client_lane"]
-            and by_name[name].get("protocol") == requirement["surface"]
-            and by_name[name].get("client_version") == requirement["client_version"]
-            and by_name[name].get("deployment_target") == requirement["deployment_target"]
+            if _rejected_claims_cell(by_name[name], requirement, governed_test_ids)
         }
 
         matches = [
@@ -540,20 +594,14 @@ def verify_release(
             and result.get("status") != "not_applicable"
         ]
 
+        if claiming_rejects:
+            verdicts.append(_verdict(
+                requirement, "fail",
+                blockers=_rejected_claim_blockers(
+                    claiming_rejects, {name for name, _, _ in matches})))
+            continue
+
         if not matches:
-            if claiming_rejects:
-                # The specific code survives: "this receipt was refused, and here is
-                # each reason" is what a producer can act on. `receipt-rejected` is
-                # only the fallback for a defect with no parsable code.
-                verdicts.append(_verdict(requirement, "fail", blockers=[
-                    _blocker(
-                        code if code in REASON_CODES else "receipt-rejected",
-                        f"{name}: the whole receipt was refused - {detail or defect}",
-                        "honua-io/honua-server")
-                    for name, defects in sorted(claiming_rejects.items())
-                    for defect in defects
-                    for code, _, detail in (defect.partition(": "),)]))
-                continue
             target_mismatch = [
                 name for name, envelope in admitted
                 if envelope.get("runner_lane") == requirement["client_lane"]

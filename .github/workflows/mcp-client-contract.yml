@@ -49,7 +49,7 @@ jobs:
         with:
           node-version: '22.19.0'
       - name: Check contract failure controls
-        run: node --test scripts/qualification/mcp/catalog-channel-contract.test.mjs scripts/qualification/mcp/inspector-result.test.mjs scripts/qualification/mcp/inspector-rate-budget.test.mjs
+        run: node --test scripts/qualification/mcp/catalog-channel-contract.test.mjs scripts/qualification/mcp/inspector-result.test.mjs scripts/qualification/mcp/inspector-rate-budget.test.mjs scripts/qualification/mcp/server-endpoint-contract.test.mjs
       # PRs may not commit the roster and the nightly writer lands it after
       # merge, so every event projects it before the strict drift test.
       - name: Generate the roster projection before the strict roster test

@@ -68,6 +68,8 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture publish-authorization "${PYTHON_BIN}" scripts/ci/check-publish-authorization.py
   run_fixture trivy-release-gate "${PYTHON_BIN}" scripts/ci/trivy-release-gate.test.py
   run_fixture hygiene-cancellation "${PYTHON_BIN}" scripts/ci/fixtures/test-repo-hygiene-cancellation.py
+  run_fixture server-test-skips-tests "${PYTHON_BIN}" scripts/ci/check-server-test-skips.test.py
+  run_fixture independent-proof-steps "${PYTHON_BIN}" scripts/ci/test-independent-proof-steps.py
   run_fixture workflow-env-binding "${PYTHON_BIN}" scripts/ci/test_workflow_env_binding.py
   run_fixture cert-verify-fixture-manifest "${PYTHON_BIN}" scripts/certification/test_verify_fixture_manifest.py
   run_fixture cert-verify-fixture-expansion-v2 "${PYTHON_BIN}" scripts/certification/test_verify_fixture_expansion_v2.py

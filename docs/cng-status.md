@@ -337,13 +337,10 @@ bad candidate; it did not certify all four GA formats. The writer now builds the
 receipt under [Current evidence status](#current-evidence-status).
 
 The validator's own tests (`test_validate_canonical_artifacts.py`) were in no
-`testpaths` and in no workflow. They now run as the `validator-selftest` job in
-`cng-conformance.yml`, on every change to `scripts/conformance/cng/**`, and the
-heavyweight lane job `needs:` them. That cheap job and the heavyweight lane sit in
-**separate concurrency groups** (honua-server#4479): both are reachable on
-`refs/heads/trunk`, and with one shared group and `cancel-in-progress` a push
-touching the lane paths cancelled an in-flight scheduled run whose result the
-replacement push run — which skips the `cng` job entirely — could not reproduce.
+`testpaths` and in no workflow. They now run in `cng-validator-selftest.yml`, on
+every change to `scripts/conformance/cng/**`, and the heavyweight lane job `needs:`
+them. They have a workflow of their own, so a push can neither cancel a running
+lane nor leave a green `cng-conformance.yml` run that tested no server.
 
 ## Local validation evidence (2026-09-07, honua-server#4398)
 

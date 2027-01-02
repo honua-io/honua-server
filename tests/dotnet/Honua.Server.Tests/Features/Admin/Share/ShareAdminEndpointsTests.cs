@@ -1084,12 +1084,6 @@ public sealed class ShareExportRunPersistFailureTests : IAsyncLifetime
         job!.Status.Should().Be(ExecutionJobStatus.Failed);
     }
 
-    private static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response)
-    {
-        var payload = await response.Content.ReadAsStringAsync();
-        return JsonDocument.Parse(payload);
-    }
-
     private sealed class SupportedDestinationResolver : IShareExportDestinationResolver
     {
         public ShareExportDestinationStatus Resolve(ShareExportDestinationType destinationType)

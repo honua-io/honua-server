@@ -53,7 +53,7 @@ public static class UpdateEchoes
             return uuid;
         }
 
-        if (field.Type is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime &&
+        if (field.Type is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.Time &&
             FeatureAttributeValidator.TryCanonicalizeTemporalValue(
                 field.Type,
                 converted,

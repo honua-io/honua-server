@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text.Json;
 using FluentAssertions;
 using Xunit;
 
@@ -11,23 +10,12 @@ namespace Honua.Architecture.Tests;
 public sealed class DockerfileWritableStorageDirectoryTests
 {
     private const string ReadOnlyRootLabel = "security.read-only-root=\"true\"";
-    private const string AppSettingsRelativePath = "src/Honua.Server/appsettings.json";
+    private static readonly string[] _storageSettings = ["TemporaryFiles__StorageDirectory", "FileStorage__LocalStorage__BasePath"];
 
     [ArchitectureTest]
-    public void ReadOnlyRootDockerfiles_ProvisionEveryDefaultLocalStorageDirectory()
+    public void ReadOnlyRootDockerfiles_SetAndProvisionEveryLocalStorageDirectory()
     {
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var appSettingsPath = ArchitectureTestHelpers.CombinePath(
-            repositoryRoot,
-            AppSettingsRelativePath.Replace('/', Path.DirectorySeparatorChar));
-
-        File.Exists(appSettingsPath).Should().BeTrue(
-            "the server appsettings.json must exist at the canonical path: {0}", appSettingsPath);
-
-        var requiredDirectories = ReadRequiredStorageDirectories(appSettingsPath);
-        requiredDirectories.Should().NotBeEmpty(
-            "appsettings.json must declare the default local storage directories this test protects.");
-
         var readOnlyRootDockerfiles = DiscoverReadOnlyRootDockerfiles(repositoryRoot);
         readOnlyRootDockerfiles.Should().NotBeEmpty(
             "at least the root container Dockerfile declares {0}; if the label moved, update this test.",
@@ -42,19 +30,25 @@ public sealed class DockerfileWritableStorageDirectoryTests
             }
             var relativePath = Path.GetRelativePath(repositoryRoot, dockerfilePath);
 
-            foreach (var (configPath, directory) in requiredDirectories)
+            foreach (var setting in _storageSettings)
             {
-                IsProvisionedInDockerfile(dockerfile, directory).Should().BeTrue(
-                    "the default storage directory '{0}' ({1}) must be provisioned as a writable runtime " +
-                    "directory in '{2}' (mkdir -p + chown to the runtime user). That image declares a " +
-                    "read-only root filesystem, so any unprovisioned path is read-only and every rendered " +
-                    "map-image export (href/f=json) that persists to it fails with a 500 (honua-server#2311).",
+                var directory = ReadEnvironmentValue(dockerfile, setting);
+                directory.Should().NotBeNull("'{0}' must set {1}", relativePath, setting);
+                IsProvisionedInDockerfile(dockerfile, directory!).Should().BeTrue(
+                    "'{0}' ({1}) must be created and owned by the runtime user in '{2}': the image has a read-only root " +
+                    "filesystem, so every upload or export that writes there would fail.",
                     directory,
-                    configPath,
+                    setting,
                     relativePath);
             }
         }
     }
+
+    private static string? ReadEnvironmentValue(string dockerfile, string setting)
+        => dockerfile.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Where(token => token.StartsWith(setting + "=", StringComparison.Ordinal))
+            .Select(token => token[(setting.Length + 1)..])
+            .LastOrDefault();
 
     private static List<string> DiscoverReadOnlyRootDockerfiles(string repositoryRoot)
     {
@@ -76,28 +70,6 @@ public sealed class DockerfileWritableStorageDirectoryTests
             .Where(path => File.ReadAllText(path).Contains(ReadOnlyRootLabel, StringComparison.Ordinal))
             .OrderBy(path => path, StringComparer.Ordinal)
             .ToList();
-    }
-
-    private static List<(string ConfigPath, string Directory)> ReadRequiredStorageDirectories(string appSettingsPath)
-    {
-        using var appSettings = JsonDocument.Parse(File.ReadAllText(appSettingsPath));
-        var root = appSettings.RootElement;
-
-        var requiredDirectories = new List<(string ConfigPath, string Directory)>();
-
-        if (TryReadStringPath(root, out var tempDir, "TemporaryFiles", "StorageDirectory") &&
-            IsLocalContainerPath(tempDir))
-        {
-            requiredDirectories.Add(("TemporaryFiles:StorageDirectory", tempDir));
-        }
-
-        if (TryReadStringPath(root, out var storageBasePath, "FileStorage", "LocalStorage", "BasePath") &&
-            IsLocalContainerPath(storageBasePath))
-        {
-            requiredDirectories.Add(("FileStorage:LocalStorage:BasePath", storageBasePath));
-        }
-
-        return requiredDirectories;
     }
 
     // A path is provisioned when it appears both in a `mkdir -p` invocation and a `chown`
@@ -124,42 +96,13 @@ public sealed class DockerfileWritableStorageDirectoryTests
 
             foreach (var token in line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
                 .Select(token => token.Trim('"').Replace("$additions", string.Empty, StringComparison.Ordinal))
-                .Where(token => token.StartsWith("/tmp", StringComparison.Ordinal)))
+                .Where(token => token.StartsWith("/tmp", StringComparison.Ordinal)
+                    || token.StartsWith("/var/lib/", StringComparison.Ordinal)))
             {
                 tokens.Add(token);
             }
         }
 
         return tokens;
-    }
-
-    private static bool IsLocalContainerPath(string? value)
-        => !string.IsNullOrWhiteSpace(value) && value.StartsWith("/tmp/", StringComparison.Ordinal);
-
-    private static bool TryReadStringPath(JsonElement root, out string value, params string[] path)
-    {
-        value = string.Empty;
-        var current = root;
-        // Not a filter: each iteration threads the mutated `current` (TryGetProperty's out
-        // parameter) into the next, so this is a stateful traversal/fold with early exit, not
-        // an expression `.Where(...)` could represent — the cs/linq/missed-where note does not
-        // apply here.
-        foreach (var segment in path)
-        {
-            switch (current.ValueKind == JsonValueKind.Object &&
-                    current.TryGetProperty(segment, out current))
-            {
-                case false:
-                    return false;
-            }
-        }
-
-        if (current.ValueKind != JsonValueKind.String)
-        {
-            return false;
-        }
-
-        value = current.GetString() ?? string.Empty;
-        return true;
     }
 }

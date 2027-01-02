@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import types
@@ -10,6 +11,7 @@ from pathlib import Path
 
 from cog_metadata import gdal_cog_metadata, rio_cogeo_metadata
 
+GDALINFO_OUTPUT = Path(__file__).parent / "fixtures" / "gdalinfo-3.8.4-honua-cog.json"
 EXPECTED_BOUNDS = (-20037508.342789244, 0.0, 0.0, 20037508.342789244)
 DEFAULT_WKT2 = (
     'PROJCRS["WGS 84 / Pseudo-Mercator",'
@@ -60,20 +62,8 @@ class FakeCogDataset:
 
 
 def gdal_cog_info(**overrides):
-    info = {
-        "driverShortName": "GTiff",
-        "size": [256, 256],
-        "coordinateSystem": {"wkt": DEFAULT_WKT2},
-        "cornerCoordinates": {
-            "upperLeft": [EXPECTED_BOUNDS[0], EXPECTED_BOUNDS[3]],
-            "lowerLeft": [EXPECTED_BOUNDS[0], EXPECTED_BOUNDS[1]],
-            "lowerRight": [EXPECTED_BOUNDS[2], EXPECTED_BOUNDS[1]],
-            "upperRight": [EXPECTED_BOUNDS[2], EXPECTED_BOUNDS[3]],
-        },
-        "bands": [{"band": 1, "type": "Float32", "noDataValue": -9999.0, "overviews": []}],
-    }
-    info.update(overrides)
-    return info
+    """What `gdalinfo -json` of GDAL 3.8.4 prints for the COG that Honua writes."""
+    return json.loads(GDALINFO_OUTPUT.read_text(encoding="utf-8")) | overrides
 
 
 def rio_cogeo_info(**overrides):
@@ -122,6 +112,20 @@ def run_validate_cog(module, run_args, gdal_or_spec):
 
 
 class CogMetadataExtractorTests(unittest.TestCase):
+    def test_gdal_bounds_keep_the_precision_of_the_file(self):
+        info = gdal_cog_info()
+        self.assertEqual([-20037508.343, 20037508.343], info["cornerCoordinates"]["upperLeft"])
+        self.assertEqual(list(EXPECTED_BOUNDS), gdal_cog_metadata(info)["bounds"])
+
+    def test_gdal_bounds_include_every_corner_of_a_rotated_raster(self):
+        info = gdal_cog_info(size=[10, 20], geoTransform=[100.0, 1.0, 2.0, 50.0, 3.0, -1.0])
+        self.assertEqual([100.0, 30.0, 150.0, 80.0], gdal_cog_metadata(info)["bounds"])
+
+    def test_gdal_bounds_are_missing_without_a_geotransform(self):
+        info = gdal_cog_info()
+        del info["geoTransform"]
+        self.assertNotIn("bounds", gdal_cog_metadata(info))
+
     def test_gdal_cog_metadata_parses_crs_variants_and_rejects_invalid_payloads(self):
         self.assertEqual("EPSG:3857", gdal_cog_metadata(gdal_cog_info())["crs"])
         wkt1 = 'PROJCS["WGS 84",GEOGCS["WGS 84",AUTHORITY["EPSG","4326"]],AUTHORITY["EPSG","3857"]]'
