@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
 using Honua.Db.Databricks.Features.FeatureStore.Services;
 using Honua.Db.Databricks.Features.Infrastructure;
 using Microsoft.Extensions.Options;
@@ -39,6 +40,45 @@ public sealed class DatabricksStatementCancellationTests
         Assert.Contains(handler.Requests, request =>
             request.Method == HttpMethod.Post &&
             request.RequestUri!.AbsolutePath.EndsWith("/api/2.0/sql/statements/stmt-1/cancel", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_DefaultTimeoutAbortedDuringWait_SubmitsWithoutLongWaitAndCancelsById()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var handler = new WaitAwareSubmitHandler(cancellation);
+        var client = CreateClient(handler, commandTimeoutSeconds: 120);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => client.ExecuteAsync(DatabricksSqlStatement.WithoutParameters("SELECT 1"), cancellation.Token));
+
+        Assert.Contains(handler.Requests, request =>
+            request.Method == HttpMethod.Post &&
+            request.RequestUri!.AbsolutePath.EndsWith("/api/2.0/sql/statements/stmt-async/cancel", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_CancelOnWaitCanceledResponse_ThrowsTimeoutException()
+    {
+        var handler = new CancelOnWaitResponseHandler();
+        var client = CreateClient(handler, commandTimeoutSeconds: 5);
+
+        await Assert.ThrowsAsync<TimeoutException>(
+            () => client.ExecuteAsync(DatabricksSqlStatement.WithoutParameters("SELECT 1"), CancellationToken.None));
+
+        Assert.Equal("CANCEL", handler.SubmittedOnWaitTimeout);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ExternalCanceledWithoutCancelOnWait_ThrowsInvalidOperationException()
+    {
+        var handler = new CancelOnWaitResponseHandler();
+        var client = CreateClient(handler, commandTimeoutSeconds: 120);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => client.ExecuteAsync(DatabricksSqlStatement.WithoutParameters("SELECT 1"), CancellationToken.None));
+
+        Assert.Null(handler.SubmittedOnWaitTimeout);
     }
 
     private static DatabricksStatementClient CreateClient(HttpMessageHandler handler, int commandTimeoutSeconds)
@@ -79,6 +119,63 @@ public sealed class DatabricksStatementCancellationTests
             var content = new StringContent("""{"statement_id":"stmt-1","status":{"state":"RUNNING"}}""");
             content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        }
+    }
+
+    private sealed class WaitAwareSubmitHandler(CancellationTokenSource callerCts) : HttpMessageHandler
+    {
+        public List<HttpRequestMessage> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            if (request.Method == HttpMethod.Post && request.RequestUri?.AbsolutePath.EndsWith("/statements/", StringComparison.Ordinal) == true)
+            {
+                var body = await request.Content!.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(body);
+                var waitTimeout = doc.RootElement.GetProperty("wait_timeout").GetString();
+                if (!string.Equals(waitTimeout, "0s", StringComparison.Ordinal))
+                {
+                    callerCts.CancelAfter(TimeSpan.FromMilliseconds(50));
+                    await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+                }
+
+                var submitContent = new StringContent("""{"statement_id":"stmt-async","status":{"state":"RUNNING"}}""");
+                submitContent.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = submitContent };
+            }
+
+            if (request.Method == HttpMethod.Get && request.RequestUri?.AbsolutePath.Contains("/statements/stmt-async", StringComparison.Ordinal) == true)
+            {
+                callerCts.Cancel();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            var content = new StringContent("""{"statement_id":"stmt-async","status":{"state":"CANCELED"}}""");
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }
+    }
+
+    private sealed class CancelOnWaitResponseHandler : HttpMessageHandler
+    {
+        public string? SubmittedOnWaitTimeout { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Content is not null)
+            {
+                var body = await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("on_wait_timeout", out var prop))
+                {
+                    SubmittedOnWaitTimeout = prop.GetString();
+                }
+            }
+
+            var content = new StringContent("""{"statement_id":"stmt-cancel","status":{"state":"CANCELED"}}""");
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
         }
     }
 }

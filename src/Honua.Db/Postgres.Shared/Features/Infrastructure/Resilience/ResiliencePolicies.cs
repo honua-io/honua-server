@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Honua.Core.Features.Infrastructure.Resilience;
 using Npgsql;
 using Polly;
+using Polly.CircuitBreaker;
 
 namespace Honua.Db.Postgres.Features.Infrastructure.Resilience;
 
@@ -17,8 +18,20 @@ internal static class ResiliencePolicies
     // soon as their owning data source is disposed/GC'd. This matters for the
     // SecureConnectionDataSourceCache, which can churn data source instances
     // when secure connection registry entries are rotated.
-    private static readonly ConditionalWeakTable<NpgsqlDataSource, IAsyncPolicy> _connectionPolicies = new();
+    private sealed record ConnectionPolicyBundle(IAsyncPolicy Policy, AsyncCircuitBreakerPolicy CircuitBreaker);
+
+    private static readonly ConditionalWeakTable<NpgsqlDataSource, ConnectionPolicyBundle> _connectionPolicies = new();
     private static readonly ConditionalWeakTable<NpgsqlDataSource, IAsyncPolicy> _deadlockPolicies = new();
+
+    public static ResiliencePolicyOptions ConnectionDefaults { get; } = new()
+    {
+        MaxRetryAttempts = 3,
+        BaseDelay = TimeSpan.FromMilliseconds(100),
+        BackoffExponent = 2.0,
+        JitterPercentage = 0.25,
+        CircuitBreakerFailures = 5,
+        CircuitBreakDuration = TimeSpan.FromSeconds(5)
+    };
 
     public static ResiliencePolicyOptions DeadlockDefaults { get; } = new()
     {
@@ -33,7 +46,16 @@ internal static class ResiliencePolicies
     public static IAsyncPolicy GetConnectionRetryPolicy(NpgsqlDataSource dataSource)
     {
         ArgumentNullException.ThrowIfNull(dataSource);
-        return _connectionPolicies.GetValue(dataSource, static _ => BuildConnectionRetryPolicy());
+        return _connectionPolicies.GetValue(dataSource, static _ => BuildConnectionPolicyBundle()).Policy;
+    }
+
+    internal static void ResetConnectionCircuitBreaker(NpgsqlDataSource dataSource)
+    {
+        ArgumentNullException.ThrowIfNull(dataSource);
+        if (_connectionPolicies.TryGetValue(dataSource, out var bundle))
+        {
+            bundle.CircuitBreaker.Reset();
+        }
     }
 
     public static IAsyncPolicy GetDeadlockRetryPolicy(NpgsqlDataSource dataSource)
@@ -62,11 +84,21 @@ internal static class ResiliencePolicies
             return IsConnectionErrorSqlState(ex.SqlState);
         }
 
-        // Transport-level transient errors (e.g., RDS Proxy socket recycle or failover drop)
-        // have no SQLSTATE. Exclude wrapped TimeoutException so slow query timeouts are not
-        // misclassified as connection failures.
-        return ex.IsTransient && ex.InnerException is not TimeoutException;
+        // The connection retry policy runs only around OpenConnectionAsync. Count wrapped
+        // connect timeouts so silent packet drops during failover trip the breaker, while
+        // excluding local pool exhaustion so saturation does not open the breaker for healthy
+        // connections.
+        if (StartupDatabaseResilience.IsConnectionPoolExhausted(ex) ||
+            (ex.InnerException is TimeoutException innerTimeout && !IsConnectTimeout(innerTimeout)))
+        {
+            return false;
+        }
+
+        return ex.IsTransient;
     }
+
+    private static bool IsConnectTimeout(TimeoutException ex)
+        => !ex.Message.Contains("connection pool has been exhausted", StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsConnectionErrorSqlState(string? sqlState)
     {
@@ -97,17 +129,17 @@ internal static class ResiliencePolicies
         return ex.SqlState is "40P01" or "40001";
     }
 
-    internal static IAsyncPolicy CreateFreshConnectionRetryPolicy() => BuildConnectionRetryPolicy();
+    internal static IAsyncPolicy CreateFreshConnectionRetryPolicy() => BuildConnectionPolicyBundle().Policy;
 
     internal static IAsyncPolicy CreateFreshDeadlockRetryPolicy() => BuildDeadlockRetryPolicy();
 
-    private static Polly.Wrap.AsyncPolicyWrap BuildConnectionRetryPolicy()
+    private static ConnectionPolicyBundle BuildConnectionPolicyBundle()
     {
         var builder = Policy
             .Handle<NpgsqlException>(IsConnectionError)
-            .Or<TimeoutException>();
+            .Or<TimeoutException>(IsConnectTimeout);
 
-        return BuildPolicyWithContextCallback(builder, ResiliencePolicyOptions.Default);
+        return BuildPolicyWithContextCallback(builder, ConnectionDefaults);
     }
 
     private static Polly.Retry.AsyncRetryPolicy BuildDeadlockRetryPolicy()
@@ -133,13 +165,13 @@ internal static class ResiliencePolicies
             });
     }
 
-    private static Polly.Wrap.AsyncPolicyWrap BuildPolicyWithContextCallback(PolicyBuilder builder, ResiliencePolicyOptions options)
+    private static ConnectionPolicyBundle BuildPolicyWithContextCallback(PolicyBuilder builder, ResiliencePolicyOptions options)
     {
         var retryPolicy = BuildRetryPolicyWithContextCallback(builder, options);
         var circuitPolicy = builder.CircuitBreakerAsync(
             options.CircuitBreakerFailures,
-            options.CircuitBreakDuration);
+            options.GetCircuitBreakDuration());
 
-        return Policy.WrapAsync(retryPolicy, circuitPolicy);
+        return new ConnectionPolicyBundle(Policy.WrapAsync(retryPolicy, circuitPolicy), circuitPolicy);
     }
 }

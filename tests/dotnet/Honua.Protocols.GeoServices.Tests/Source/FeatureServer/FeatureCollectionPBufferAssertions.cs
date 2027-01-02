@@ -23,6 +23,7 @@ internal static class FeatureCollectionPBufferAssertions
         public int? LatestWkid { get; init; }
         public int FieldCount { get; init; }
         public int FeatureCount { get; init; }
+        public IReadOnlyList<long?> ObjectIds { get; init; } = [];
     }
 
     internal sealed class DecodedExtentCountResult
@@ -96,10 +97,9 @@ internal static class FeatureCollectionPBufferAssertions
     private static DecodedFeatureResult DecodeFeatureResult(ReadOnlySpan<byte> payload)
     {
         var objectIdFieldName = string.Empty;
-        int? wkid = null;
-        int? latestWkid = null;
-        var fieldCount = 0;
-        var featureCount = 0;
+        (int? Wkid, int? LatestWkid) spatialReference = default;
+        var fieldNames = new List<string>();
+        var integerAttributes = new List<Dictionary<int, long>>();
 
         ForEachField(payload, (field, bytes) =>
         {
@@ -111,15 +111,15 @@ internal static class FeatureCollectionPBufferAssertions
                     break;
                 case 8:
                     field.WireType.Should().Be(2, "FeatureResult.spatialReference must be length-delimited");
-                    (wkid, latestWkid) = DecodeSpatialReference(bytes);
+                    spatialReference = DecodeSpatialReference(bytes);
                     break;
                 case 13:
                     field.WireType.Should().Be(2, "FeatureResult.fields entry must be length-delimited");
-                    fieldCount++;
+                    fieldNames.Add(DecodeFieldName(bytes));
                     break;
                 case 15:
                     field.WireType.Should().Be(2, "FeatureResult.features entry must be length-delimited");
-                    featureCount++;
+                    integerAttributes.Add(DecodeIntegerAttributes(bytes));
                     break;
             }
         });
@@ -127,11 +127,63 @@ internal static class FeatureCollectionPBufferAssertions
         return new DecodedFeatureResult
         {
             ObjectIdFieldName = objectIdFieldName,
-            Wkid = wkid,
-            LatestWkid = latestWkid,
-            FieldCount = fieldCount,
-            FeatureCount = featureCount
+            Wkid = spatialReference.Wkid,
+            LatestWkid = spatialReference.LatestWkid,
+            FieldCount = fieldNames.Count,
+            FeatureCount = integerAttributes.Count,
+            ObjectIds = SelectValues(integerAttributes, fieldNames.IndexOf(objectIdFieldName))
         };
+    }
+
+    private static long?[] SelectValues(List<Dictionary<int, long>> integerAttributes, int fieldIndex)
+        => [.. integerAttributes.Select(values => values.TryGetValue(fieldIndex, out var value) ? value : (long?)null)];
+
+    private static string DecodeFieldName(ReadOnlySpan<byte> payload)
+    {
+        var name = string.Empty;
+        ForEachField(payload, (field, bytes) =>
+        {
+            if (field.FieldNumber == 1)
+            {
+                name = Encoding.UTF8.GetString(bytes);
+            }
+        });
+        return name;
+    }
+
+    private static Dictionary<int, long> DecodeIntegerAttributes(ReadOnlySpan<byte> payload)
+    {
+        var valuesByFieldIndex = new Dictionary<int, long>();
+        ForEachField(payload, (field, bytes) =>
+        {
+            if (field.FieldNumber == 1 && DecodeIntegerValue(bytes) is var (fieldIndex, value) && value is { } integer)
+            {
+                valuesByFieldIndex[fieldIndex] = integer;
+            }
+        });
+        return valuesByFieldIndex;
+    }
+
+    private static (int FieldIndex, long? Value) DecodeIntegerValue(ReadOnlySpan<byte> payload)
+    {
+        var fieldIndex = -1;
+        long? value = null;
+        ForEachField(payload, (field, _) =>
+        {
+            switch (field.FieldNumber)
+            {
+                case 4:
+                    value = (long)(field.Varint >> 1) ^ -(long)(field.Varint & 1);
+                    break;
+                case 5 or 6 or 7:
+                    value = unchecked((long)field.Varint);
+                    break;
+                case 11:
+                    fieldIndex = checked((int)field.Varint);
+                    break;
+            }
+        });
+        return (fieldIndex, value);
     }
 
     private static DecodedExtentCountResult DecodeExtentCountResult(ReadOnlySpan<byte> payload)

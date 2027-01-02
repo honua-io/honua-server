@@ -569,4 +569,62 @@ public sealed class StreamingGeoJsonReaderTests
         root.GetProperty("list").GetRawText().Should().Be("""["y",4]""");
         root.GetProperty("duration").GetString().Should().Be("00:05:00");
     }
+
+    [UnitTheory]
+    [InlineData("""{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2],},"properties":{"name":"a",},},]}""")]
+    [InlineData("""{"type":"FeatureCollection","features":[{"type":"Feature",/* comment */"geometry":{"type":"Point","coordinates":[1,2]},"properties":{"name":"a"}}]}""")]
+    public async Task ReadAndValidate_FeatureWithTrailingCommaOrComment_ValidatesAndReadsCleanly(string json)
+    {
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        var reader = new StreamingGeoJsonReader();
+
+        var validation = await reader.ValidateAsync(stream);
+        var features = new List<NetTopologySuite.Features.IFeature>();
+        await foreach (var feature in reader.ReadFeaturesAsync(stream))
+        {
+            features.Add(feature);
+        }
+
+        validation.IsValid.Should().BeTrue();
+        validation.FeatureCount.Should().Be(1);
+        var only = features.Should().ContainSingle().Subject;
+        only.Should().NotBeOfType<UnreadableSourceFeature>();
+        only.Geometry.Coordinate.X.Should().Be(1);
+        only.Geometry.Coordinate.Y.Should().Be(2);
+        only.Attributes["name"].Should().Be("a");
+    }
+
+    [UnitTheory]
+    [InlineData("urn:ogc:def:crs:EPSG:8.9:32633", 32633)]
+    [InlineData("http://www.opengis.net/def/crs/EPSG/0/32633", 32633)]
+    [InlineData("https://www.opengis.net/def/crs/EPSG/0/4326", 4326)]
+    [InlineData("urn:ogc:def:crs:OGC:1.3:CRS84", 4326)]
+    [InlineData("urn:ogc:def:crs:OGC::CRS84h", 4326)]
+    [InlineData("http://www.opengis.net/def/crs/OGC/0/CRS84h", 4326)]
+    [InlineData("urn:ogc:def:crs:EPSG:32633", 32633)]
+    [InlineData("EPSG 32633", 32633)]
+    public async Task InspectCoordinateSystemAsync_NamedCrs_DetectsExpectedSrid(string crsName, int expectedSrid)
+    {
+        var json = $$$"""{"type":"FeatureCollection","crs":{"type":"name","properties":{"name":"{{{crsName}}}"}},"features":[]}""";
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+
+        var coordinateSystem = await StreamingGeoJsonReader.InspectCoordinateSystemAsync(stream, CancellationToken.None);
+
+        coordinateSystem.DetectedSrid.Should().Be(expectedSrid);
+        coordinateSystem.SourceCrsDeclared.Should().BeTrue();
+        coordinateSystem.RequiresSourceOverride.Should().BeFalse();
+    }
+
+    [UnitTheory]
+    [InlineData("""{"version":"8","name":"EPSG:32633"}""")]
+    [InlineData("""{"name":"EPSG:32633","version":"8"}""")]
+    public async Task InspectCoordinateSystemAsync_BareNumberBesideCrsName_ReadsOnlyTheName(string properties)
+    {
+        var json = $$$"""{"type":"FeatureCollection","crs":{"type":"name","properties":{{{properties}}}},"features":[]}""";
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+
+        var coordinateSystem = await StreamingGeoJsonReader.InspectCoordinateSystemAsync(stream, CancellationToken.None);
+
+        coordinateSystem.DetectedSrid.Should().Be(32633);
+    }
 }

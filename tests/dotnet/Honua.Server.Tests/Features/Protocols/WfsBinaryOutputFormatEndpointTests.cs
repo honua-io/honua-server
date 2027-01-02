@@ -101,6 +101,36 @@ public sealed class WfsBinaryOutputFormatEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     [Endpoint("GET /wfs")]
+    public async Task GetFeature_BinaryFormatWithAliasesAndComputedField_WritesExposedColumnsAndValues()
+    {
+        await PublishGeometryKindAsync(MetadataV2GeometryType.Point, GeometryKinds[0].Wkt, FeaturesPerGeometryType);
+        PublishAliasesAndComputedField();
+        string[] titles = ["feature-1", "feature-2", "feature-3"];
+        string[] upperTitles = ["FEATURE-1", "FEATURE-2", "FEATURE-3"];
+
+        var (gpkg, _) = await GetFeatureFileAsync(GeoPackageFormat);
+        var rows = await ReadGeoPackageRowsAsync(gpkg);
+        rows.Should().OnlyContain(static row => !row.ContainsKey("name") && !row.ContainsKey("objectid"));
+        rows.Select(static row => row["title"]).Should().BeEquivalentTo(titles);
+        rows.Select(static row => row["name_upper"]).Should().BeEquivalentTo(upperTitles);
+        rows.Select(static row => row["site_id"]).Should().OnlyHaveUniqueItems().And.NotContain(DBNull.Value);
+
+        var (fgb, _) = await GetFeatureFileAsync(FlatGeobufFormat);
+        var decoded = DecodeFlatGeobuf(fgb);
+        decoded.Should().OnlyContain(static feature => !feature.Attributes.Exists("name"));
+        decoded.Select(static feature => feature.Attributes["title"]).Should().BeEquivalentTo(titles);
+        decoded.Select(static feature => feature.Attributes["name_upper"]).Should().BeEquivalentTo(upperTitles);
+
+        var (zip, _) = await GetFeatureFileAsync(ShapefileFormat);
+        using var zipStream = new MemoryStream(zip);
+        using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read);
+        var dbf = System.Text.Encoding.ASCII.GetString(ReadZipEntry(archive, ".dbf"));
+        dbf.Should().ContainEquivalentOf("title").And.ContainEquivalentOf("name_upper").And.Contain("FEATURE-1");
+    }
+
+    [IntegrationTest]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Endpoint("GET /wfs")]
     public async Task GetFeature_BinaryFormatWithNoMatchingFeatures_ReturnsValidEmptyFiles()
     {
         await PublishGeometryKindAsync(MetadataV2GeometryType.Point, GeometryKinds[0].Wkt, featureCount: 0);
@@ -195,6 +225,31 @@ public sealed class WfsBinaryOutputFormatEndpointTests : IAsyncLifetime
             fixture.CurrentSchema);
     }
 
+    private void PublishAliasesAndComputedField()
+    {
+        var snapshot = _fixture.GetCurrentV2GraphSnapshot();
+        var publication = snapshot.Graph.Publications.First(static p => p.LayerIndex == WebAppFixture.TestLayerId);
+        var resource = snapshot.Graph.Resources.Single(r => r.Metadata.Id == publication.ResourceId);
+        MetadataV2Field[] fields =
+        [
+            new() { Name = "objectid", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] },
+            .. resource.SchemaFields.Where(static field => field.Name != "objectid"),
+            new()
+            {
+                Name = "name_upper",
+                Type = MetadataV2FieldType.String,
+                Nullable = true,
+                Expression = "Upper($feature.name)",
+            },
+        ];
+        var aliases = new Dictionary<string, string> { ["name"] = "title", ["objectid"] = "site_id" };
+        _fixture.MutateV2Graph(graph => graph with
+        {
+            Resources = [.. graph.Resources.Select(r => r.Metadata.Id == resource.Metadata.Id ? r with { SchemaFields = fields } : r)],
+            Publications = [.. graph.Publications.Select(p => p.ResourceId == resource.Metadata.Id ? p with { FieldAliases = aliases } : p)],
+        });
+    }
+
     private Task<(byte[] Bytes, string? ContentType)> GetFeatureFileAsync(string outputFormat)
         => GetFeatureFileAsync(_fixture, outputFormat, string.Empty);
 
@@ -227,6 +282,9 @@ public sealed class WfsBinaryOutputFormatEndpointTests : IAsyncLifetime
     }
 
     private static async Task<long> CountGeoPackageFeaturesAsync(byte[] bytes)
+        => (await ReadGeoPackageRowsAsync(bytes)).Count;
+
+    private static async Task<List<Dictionary<string, object>>> ReadGeoPackageRowsAsync(byte[] bytes)
     {
         var path = Path.Join(Path.GetTempPath(), $"honua-wfs-gpkg-{Guid.NewGuid():N}.gpkg");
         try
@@ -237,9 +295,16 @@ public sealed class WfsBinaryOutputFormatEndpointTests : IAsyncLifetime
             await using var tables = connection.CreateCommand();
             tables.CommandText = "SELECT table_name FROM gpkg_contents WHERE data_type = 'features'";
             var tableName = (string)(await tables.ExecuteScalarAsync())!;
-            await using var count = connection.CreateCommand();
-            count.CommandText = $"SELECT COUNT(*) FROM \"{tableName}\"";
-            return (long)(await count.ExecuteScalarAsync())!;
+            await using var select = connection.CreateCommand();
+            select.CommandText = $"SELECT * FROM \"{tableName}\"";
+            await using var reader = await select.ExecuteReaderAsync();
+            var rows = new List<Dictionary<string, object>>();
+            while (await reader.ReadAsync())
+            {
+                rows.Add(Enumerable.Range(0, reader.FieldCount).ToDictionary(reader.GetName, reader.GetValue));
+            }
+
+            return rows;
         }
         finally
         {

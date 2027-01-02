@@ -109,6 +109,8 @@ public readonly record struct FeatureQuery
 
     public ImmutableArray<string>? GroupByFields { get; init; }
 
+    public ImmutableDictionary<string, MetadataV2FieldType>? GroupByFieldTypes { get; init; }
+
     public ImmutableArray<HavingCondition>? Having { get; init; }
 
     public TopFilter? TopFilter { get; init; }
