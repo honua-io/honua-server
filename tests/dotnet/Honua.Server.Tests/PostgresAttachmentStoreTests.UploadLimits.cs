@@ -131,6 +131,7 @@ public partial class PostgresAttachmentStoreTests
         var context = new DefaultHttpContext
         {
             RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider(),
+            Request = { Path = "/rest/services/default/FeatureServer/1/10/updateAttachment" },
             Response = { Body = new MemoryStream() }
         };
         var bytes = Encoding.UTF8.GetBytes("hello");

@@ -150,8 +150,12 @@ internal static partial class AttachmentHandler
             call.Context,
             new AttachmentFileValidationRequest
             {
-                File = file, Limits = call.Limits, SecurityOptions = call.SecurityOptions,
-                Logger = call.Logger, LayerId = call.LayerId, FeatureId = call.FeatureId,
+                File = file,
+                Limits = call.Limits,
+                SecurityOptions = call.SecurityOptions,
+                Logger = call.Logger,
+                LayerId = call.LayerId,
+                FeatureId = call.FeatureId,
             },
             cancellationToken);
         if (validationError is not null)
