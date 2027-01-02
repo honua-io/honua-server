@@ -192,19 +192,17 @@ api_contract_checks() {
     fi
 
     # Check if OpenAPI contains expected info
-    if command -v jq >/dev/null 2>&1; then
-        if ! json_check "$BASE_URL/openapi.json" '(.openapi | startswith("3.0."))' "true" "OGC OpenAPI major/minor version"; then
+    if ! json_check "$BASE_URL/openapi.json" '(.openapi | startswith("3.0."))' "true" "OGC OpenAPI major/minor version"; then
+        ((failed_checks++))
+    fi
+
+    if [[ ${#ADMIN_AUTH_ARGS[@]} -gt 0 ]]; then
+        if ! http_check "$BASE_URL/api/v1/admin/openapi.json" 200 "Admin OpenAPI specification" "${ADMIN_AUTH_ARGS[@]}"; then
             ((failed_checks++))
         fi
 
-        if [[ ${#ADMIN_AUTH_ARGS[@]} -gt 0 ]]; then
-            if ! http_check "$BASE_URL/api/v1/admin/openapi.json" 200 "Admin OpenAPI specification" "${ADMIN_AUTH_ARGS[@]}"; then
-                ((failed_checks++))
-            fi
-
-            if ! json_check "$BASE_URL/api/v1/admin/openapi.json" '.paths | has("/deploy/preflight")' "true" "Admin deploy preflight path" "${ADMIN_AUTH_ARGS[@]}"; then
-                ((failed_checks++))
-            fi
+        if ! json_check "$BASE_URL/api/v1/admin/openapi.json" '.paths | has("/deploy/preflight")' "true" "Admin deploy preflight path" "${ADMIN_AUTH_ARGS[@]}"; then
+            ((failed_checks++))
         fi
     fi
 
@@ -350,10 +348,8 @@ monitoring_checks() {
         ((failed_checks++))
     fi
 
-    if command -v jq >/dev/null 2>&1; then
-        if ! json_check "$BASE_URL/api/v1/metrics/health" ".status" "healthy" "Metrics health status" "${ADMIN_AUTH_ARGS[@]}"; then
-            ((failed_checks++))
-        fi
+    if ! json_check "$BASE_URL/api/v1/metrics/health" ".status" "healthy" "Metrics health status" "${ADMIN_AUTH_ARGS[@]}"; then
+        ((failed_checks++))
     fi
 
     return $failed_checks
@@ -378,18 +374,16 @@ deploy_control_checks() {
         ((failed_checks++))
     fi
 
-    if command -v jq >/dev/null 2>&1; then
-        if ! json_check "$BASE_URL/api/v1/admin/deploy/preflight" ".readyForCoordinatedDeploy" "true" "Deploy preflight readiness" "${ADMIN_AUTH_ARGS[@]}"; then
-            ((failed_checks++))
-        fi
+    if ! json_check "$BASE_URL/api/v1/admin/deploy/preflight" ".readyForCoordinatedDeploy" "true" "Deploy preflight readiness" "${ADMIN_AUTH_ARGS[@]}"; then
+        ((failed_checks++))
+    fi
 
-        if ! json_check "$BASE_URL/api/v1/admin/observability/migrations" ".planAvailable" "true" "Migration plan availability" "${ADMIN_AUTH_ARGS[@]}"; then
-            ((failed_checks++))
-        fi
+    if ! json_check "$BASE_URL/api/v1/admin/observability/migrations" ".planAvailable" "true" "Migration plan availability" "${ADMIN_AUTH_ARGS[@]}"; then
+        ((failed_checks++))
+    fi
 
-        if ! json_check "$BASE_URL/api/v1/admin/observability/migrations" ".upgradeRequired" "false" "No pending migration drift" "${ADMIN_AUTH_ARGS[@]}"; then
-            ((failed_checks++))
-        fi
+    if ! json_check "$BASE_URL/api/v1/admin/observability/migrations" ".upgradeRequired" "false" "No pending migration drift" "${ADMIN_AUTH_ARGS[@]}"; then
+        ((failed_checks++))
     fi
 
     return $failed_checks
@@ -407,10 +401,8 @@ version_checks() {
             ((failed_checks++))
         fi
 
-        if command -v jq >/dev/null 2>&1; then
-            if ! json_check "$BASE_URL/api/v1/admin/version" ".success" "true" "Admin version payload status" "${ADMIN_AUTH_ARGS[@]}"; then
-                ((failed_checks++))
-            fi
+        if ! json_check "$BASE_URL/api/v1/admin/version" ".success" "true" "Admin version payload status" "${ADMIN_AUTH_ARGS[@]}"; then
+            ((failed_checks++))
         fi
     else
         echo "🔍 Checking application version..."
@@ -565,6 +557,10 @@ main() {
 # Check dependencies
 if ! command -v curl >/dev/null 2>&1; then
     echo "❌ curl not found. Please install curl."
+    exit 1
+fi
+if ! command -v jq >/dev/null 2>&1; then
+    echo "❌ jq not found. Please install jq."
     exit 1
 fi
 

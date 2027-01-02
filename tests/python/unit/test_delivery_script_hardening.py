@@ -50,6 +50,28 @@ class PostDeploymentVerificationTests(unittest.TestCase):
                     self.assertNotIn(secret, combined)
                     self.assertIn(expected, combined)
 
+    def test_missing_jq_fails_fast_with_clear_error(self) -> None:
+        script = ROOT / "scripts/cloud/post-deployment-verification.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "bin"
+            fake_bin.mkdir()
+            _write_executable(fake_bin / "curl", "#!/bin/sh\nexit 7\n")
+            proc = subprocess.run(
+                ["/bin/bash", str(script)],
+                env={
+                    "HOME": os.environ.get("HOME", tmp),
+                    "PATH": str(fake_bin),
+                    "BASE_URL": "http://127.0.0.1:9",
+                    "VERIFICATION_TIMEOUT": "0",
+                },
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            combined = proc.stdout + proc.stderr
+            self.assertNotEqual(0, proc.returncode)
+            self.assertIn("jq", combined)
+
 
 def _write_fake_dotnet(fake_bin: Path, record: Path) -> None:
     _write_executable(
