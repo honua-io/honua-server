@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -143,6 +144,55 @@ public sealed class OgcFeaturesTransactionExceptionMappingTests
         {
             await fixture.DisposeAsync();
         }
+    }
+
+    [IntegrationTheory]
+    [InlineData("UPDATE", 412)]
+    [InlineData("UPDATE", 409)]
+    [InlineData("DELETE", 412)]
+    [InlineData("DELETE", 409)]
+    [Operation(Operations.BulkUpdate)]
+    [Operation(Operations.BulkDelete)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
+    public async Task Batch_WhenWriterReturnsConflictOrPreconditionFailure_PreservesStatusCode(string operationType, int expectedItemStatus)
+    {
+        var writer = Substitute.For<IFeatureWriter>();
+        await using var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ReplaceService<IFeatureWriter>(writer);
+        await fixture.InitializeAsync();
+
+        var existingId = await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, "Batch Conflict Target");
+        var failure = expectedItemStatus == 412
+            ? EditOperationResult.PreconditionFailed(existingId)
+            : EditOperationResult.Failure(EditOperationResult.ConcurrentChangeMessage, EditOperationResult.ConcurrentChangeErrorCode, existingId);
+        writer.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(Task.FromResult(new FeatureEditResult
+        {
+            UpdateResults = operationType == "UPDATE" ? [failure] : [],
+            DeleteResults = operationType == "DELETE" ? [failure] : [],
+            WasRolledBack = true
+        }));
+
+        var batchRequest = new BatchRequest
+        {
+            Operations =
+            [
+                new BatchOperation
+                {
+                    Id = "op-conflict",
+                    Type = operationType,
+                    FeatureId = existingId.ToString(CultureInfo.InvariantCulture),
+                    Feature = operationType == "UPDATE"
+                        ? new GeoJsonFeature { Type = "Feature", Properties = new Dictionary<string, object?> { ["name"] = "Updated" } }
+                        : null
+                }
+            ]
+        };
+        using var content = new StringContent(JsonSerializer.Serialize(batchRequest, OgcJsonContext.Default.BatchRequest), Encoding.UTF8, MediaTypes.Json);
+        using var response = await fixture.Client.PostAsync($"/ogc/features/collections/{WebAppFixture.TestLayerId}/items/batch", content);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict, body);
+        JsonSerializer.Deserialize(body, OgcJsonContext.Default.BatchOperationResponse)!.Results.Should().ContainSingle()
+            .Which.StatusCode.Should().Be(expectedItemStatus);
     }
 
     private static WebAppFixture CreateFixtureWithUpdateException(Func<Exception> exceptionFactory)
