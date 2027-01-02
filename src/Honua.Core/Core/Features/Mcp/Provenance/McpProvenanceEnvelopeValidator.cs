@@ -156,6 +156,8 @@ public static partial class McpProvenanceEnvelopeValidator
             ValidateQueryCanonical(request.QueryCanonical, index, errors);
         }
 
+        ValidateQueryDigest(request, index, errors);
+
         if (request.BodySha256 is not null && !Sha256DigestRegex().IsMatch(request.BodySha256))
         {
             errors.Add($"executed_requests[{index}].body_sha256 must be a lowercase sha256 digest.");
@@ -184,6 +186,24 @@ public static partial class McpProvenanceEnvelopeValidator
                 errors.Add($"executed_requests[{index}].query_canonical must not contain credentials.");
                 return;
             }
+        }
+    }
+
+    private static void ValidateQueryDigest(McpReplayableRequest request, int index, List<string> errors)
+    {
+        if (request.QueryCanonicalSha256 is null)
+        {
+            return;
+        }
+
+        if (!Sha256DigestRegex().IsMatch(request.QueryCanonicalSha256))
+        {
+            errors.Add($"executed_requests[{index}].query_canonical_sha256 must be a lowercase sha256 digest.");
+        }
+
+        if (request.QueryCanonical is not null)
+        {
+            errors.Add($"executed_requests[{index}] must not carry both query_canonical and query_canonical_sha256.");
         }
     }
 
@@ -243,23 +263,32 @@ public static partial class McpProvenanceEnvelopeValidator
 
         for (var i = 0; i < gp.Artifacts.Count; i++)
         {
-            var artifact = gp.Artifacts[i];
-            if (artifact is null)
-            {
-                errors.Add($"geoprocessing.artifacts[{i}] must be an object.");
-                continue;
-            }
+            ValidateArtifact(gp.Artifacts[i], $"geoprocessing.artifacts[{i}]", errors);
+        }
+    }
 
-            ValidateStringBounds(artifact.ArtifactId, new StringBounds(1, 200, $"geoprocessing.artifacts[{i}].artifact_id"), errors);
-            if (!Sha256DigestRegex().IsMatch(artifact.Sha256 ?? string.Empty))
-            {
-                errors.Add($"geoprocessing.artifacts[{i}].sha256 must be a lowercase sha256 digest.");
-            }
+    private static void ValidateArtifact(McpGeoprocessingArtifactDigest? artifact, string path, List<string> errors)
+    {
+        if (artifact is null)
+        {
+            errors.Add($"{path} must be an object.");
+            return;
+        }
 
-            if (artifact.Bytes is < 0)
-            {
-                errors.Add($"geoprocessing.artifacts[{i}].bytes must be a non-negative integer.");
-            }
+        ValidateStringBounds(artifact.ArtifactId, new StringBounds(1, 200, $"{path}.artifact_id"), errors);
+        if (artifact.Sha256 is not null && !Sha256DigestRegex().IsMatch(artifact.Sha256))
+        {
+            errors.Add($"{path}.sha256 must be a lowercase sha256 digest.");
+        }
+
+        if (artifact.ReferenceSha256 is not null && !Sha256DigestRegex().IsMatch(artifact.ReferenceSha256))
+        {
+            errors.Add($"{path}.reference_sha256 must be a lowercase sha256 digest.");
+        }
+
+        if (artifact.Bytes is < 0)
+        {
+            errors.Add($"{path}.bytes must be a non-negative integer.");
         }
     }
 

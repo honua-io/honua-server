@@ -30,7 +30,7 @@ additive alongside the existing `geospatial-mcp` `ProvenanceRecord` resource
 | `schema` | Constant `"honua.mcp-answer-provenance/v1"`. |
 | `candidate` | Immutable `source_sha` (40-char lowercase hex), `image_digest` (`sha256:<64 hex>`), and optional timezone-aware `candidate_cut_at`. |
 | `layers` | Non-empty array of unique `{ layer_id, version, resource_uri?, source_revision? }` entries. |
-| `executed_requests` | Non-empty array of sanitized replayable protocol requests (`protocol`, `method`, `path`, optional `query_canonical`, optional `body_sha256`, required `response_sha256`). |
+| `executed_requests` | Non-empty array of sanitized replayable protocol requests (`protocol`, `method`, `path`, optional `query_canonical` or `query_canonical_sha256`, optional `body_sha256`, required `response_sha256`, optional `partial_response`). |
 | `result_digest` | Lowercase `sha256:<64 hex>` digest over the canonical serialized tool result payload. |
 | `receipt_id` | Opaque receipt identifier resolvable through the Honua evidence surface. |
 | `executed_at` | Timezone-aware RFC 3339 timestamp (`executed_at >= candidate.candidate_cut_at` when both are present). |
@@ -39,9 +39,22 @@ Optional fields:
 
 - `evidence_receipt_schema`: `"honua.certification-evidence-receipt/v2"` when
   linked to a v2 certification/evidence receipt.
-- `geoprocessing`: `{ job_id, status?, artifacts: [{ artifact_id, sha256, bytes? }] }`
-  for geoprocessing tool answers and terminal failure receipts.
+- `geoprocessing`: `{ job_id, status?, artifacts: [{ artifact_id, sha256?, bytes?, reference_sha256? }] }`
+  for geoprocessing tool answers and terminal failure receipts. `sha256` and
+  `bytes` describe the artifact content and appear only for inline artifacts,
+  whose content the server holds while it answers. `reference_sha256` is the
+  digest of the stored artifact reference, not of its content.
 - `legacy_provenance_uri`: pointer to `honua://results/<id>/provenance`.
+
+`query_canonical` is always complete. When the canonical query is longer than
+4096 characters it is left out and `query_canonical_sha256` carries the digest
+of the full string, so a reader can tell that the request had parameters that
+the envelope does not list.
+
+A `honua_render_map` answer that draws layers from several services records one
+export request per service. No single request returns the combined image, so
+each one sets `partial_response: true` and `response_sha256` is the digest of
+the combined image.
 
 ## Security rules
 

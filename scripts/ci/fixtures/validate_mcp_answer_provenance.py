@@ -59,6 +59,16 @@ REQUIRED_TOP_KEYS = {
     "receipt_id",
     "executed_at",
 }
+REQUEST_KEYS = {
+    "protocol",
+    "method",
+    "path",
+    "query_canonical",
+    "query_canonical_sha256",
+    "body_sha256",
+    "response_sha256",
+    "partial_response",
+}
 OPTIONAL_TOP_KEYS = {"evidence_receipt_schema", "geoprocessing", "legacy_provenance_uri"}
 
 
@@ -185,13 +195,27 @@ def _check_query_canonical(query: Any, idx: int) -> None:
             raise ValueError(f"executed_requests[{idx}].query_canonical must not contain credentials ({decoded})")
 
 
+def _check_digest(value: Any, label: str) -> None:
+    if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
+        raise ValueError(f"{label} must be a lowercase sha256 digest")
+
+
+def _check_request_digests(req: dict[str, Any], idx: int) -> None:
+    _check_digest(req.get("response_sha256"), f"executed_requests[{idx}].response_sha256")
+    for field in ("body_sha256", "query_canonical_sha256"):
+        if field in req:
+            _check_digest(req[field], f"executed_requests[{idx}].{field}")
+    if "query_canonical" in req and "query_canonical_sha256" in req:
+        raise ValueError(f"executed_requests[{idx}] must not carry both query_canonical and query_canonical_sha256")
+
+
 def _validate_requests(requests: Any) -> None:
     if not isinstance(requests, list) or not requests:
         raise ValueError("executed_requests must be a non-empty array")
     for idx, req in enumerate(requests):
         if not isinstance(req, dict):
             raise ValueError(f"executed_requests[{idx}] must be an object")
-        if set(req) - {"protocol", "method", "path", "query_canonical", "body_sha256", "response_sha256"}:
+        if set(req) - REQUEST_KEYS:
             raise ValueError(f"executed_requests[{idx}] has unknown properties")
         if req.get("protocol") not in ALLOWED_PROTOCOLS:
             raise ValueError(f"executed_requests[{idx}].protocol is invalid")
@@ -201,10 +225,9 @@ def _validate_requests(requests: Any) -> None:
             raise ValueError(f"executed_requests[{idx}].path must be a sanitized absolute path without query/fragment")
         if "query_canonical" in req:
             _check_query_canonical(req["query_canonical"], idx)
-        if not isinstance(req.get("response_sha256"), str) or not SHA256_RE.fullmatch(req["response_sha256"]):
-            raise ValueError(f"executed_requests[{idx}].response_sha256 must be a lowercase sha256 digest")
-        if "body_sha256" in req and (not isinstance(req["body_sha256"], str) or not SHA256_RE.fullmatch(req["body_sha256"])):
-            raise ValueError(f"executed_requests[{idx}].body_sha256 must be a lowercase sha256 digest")
+        _check_request_digests(req, idx)
+        if "partial_response" in req and not isinstance(req["partial_response"], bool):
+            raise ValueError(f"executed_requests[{idx}].partial_response must be a boolean")
 
 
 def _validate_geoprocessing(gp: Any) -> None:
@@ -220,11 +243,12 @@ def _validate_geoprocessing(gp: Any) -> None:
     if not isinstance(artifacts, list):
         raise ValueError("geoprocessing.artifacts must be an array")
     for idx, art in enumerate(artifacts):
-        if not isinstance(art, dict) or set(art) - {"artifact_id", "sha256", "bytes"}:
+        if not isinstance(art, dict) or set(art) - {"artifact_id", "sha256", "bytes", "reference_sha256"}:
             raise ValueError(f"geoprocessing.artifacts[{idx}] is invalid")
         _check_str_bounds(art.get("artifact_id"), (1, 200), f"geoprocessing.artifacts[{idx}].artifact_id")
-        if not isinstance(art.get("sha256"), str) or not SHA256_RE.fullmatch(art["sha256"]):
-            raise ValueError(f"geoprocessing.artifacts[{idx}].sha256 must be a lowercase sha256 digest")
+        for field in ("sha256", "reference_sha256"):
+            if field in art:
+                _check_digest(art[field], f"geoprocessing.artifacts[{idx}].{field}")
         if "bytes" in art and (not isinstance(art["bytes"], int) or isinstance(art["bytes"], bool) or art["bytes"] < 0):
             raise ValueError(f"geoprocessing.artifacts[{idx}].bytes must be a non-negative integer")
 
@@ -312,6 +336,36 @@ class McpProvenanceContractTests(unittest.TestCase):
             ],
         }
         validate_envelope(env, expected_result_payload=payload)
+
+    def test_query_digest_replaces_an_over_limit_query(self) -> None:
+        env = _sample_envelope({"ok": True})
+        request = env["executed_requests"][0]
+        request["query_canonical_sha256"] = "sha256:" + ("e" * 64)
+        with self.assertRaisesRegex(ValueError, "must not carry both"):
+            validate_envelope(env)
+        del request["query_canonical"]
+        validate_envelope(env)
+        request["query_canonical_sha256"] = "truncated"
+        with self.assertRaisesRegex(ValueError, "query_canonical_sha256"):
+            validate_envelope(env)
+
+    def test_artifact_without_content_digest_carries_only_its_reference(self) -> None:
+        env = _sample_envelope({"ok": True})
+        artifact = {"artifact_id": "remote.tif", "reference_sha256": "sha256:" + ("f" * 64)}
+        env["geoprocessing"] = {"job_id": "gp_42", "artifacts": [artifact]}
+        validate_envelope(env)
+        for field in ("sha256", "reference_sha256"):
+            env["geoprocessing"]["artifacts"] = [{**artifact, field: "not-a-digest"}]
+            with self.assertRaisesRegex(ValueError, field):
+                validate_envelope(env)
+
+    def test_partial_response_must_be_a_boolean(self) -> None:
+        env = _sample_envelope({"ok": True})
+        env["executed_requests"][0]["partial_response"] = True
+        validate_envelope(env)
+        env["executed_requests"][0]["partial_response"] = "yes"
+        with self.assertRaisesRegex(ValueError, "partial_response"):
+            validate_envelope(env)
 
     def test_rejects_missing_required_fields(self) -> None:
         for field in ("receipt_id", "layers", "executed_requests", "result_digest"):

@@ -93,11 +93,17 @@ public sealed record McpReplayableRequest
     [JsonPropertyName("query_canonical")]
     public string? QueryCanonical { get; init; }
 
+    [JsonPropertyName("query_canonical_sha256")]
+    public string? QueryCanonicalSha256 { get; init; }
+
     [JsonPropertyName("body_sha256")]
     public string? BodySha256 { get; init; }
 
     [JsonPropertyName("response_sha256")]
     public required string ResponseSha256 { get; init; }
+
+    [JsonPropertyName("partial_response")]
+    public bool? PartialResponse { get; init; }
 }
 
 public sealed record McpGeoprocessingProvenance
@@ -118,10 +124,13 @@ public sealed record McpGeoprocessingArtifactDigest
     public required string ArtifactId { get; init; }
 
     [JsonPropertyName("sha256")]
-    public required string Sha256 { get; init; }
+    public string? Sha256 { get; init; }
 
     [JsonPropertyName("bytes")]
     public long? Bytes { get; init; }
+
+    [JsonPropertyName("reference_sha256")]
+    public string? ReferenceSha256 { get; init; }
 }
 
 public sealed record McpProvenanceReceiptView

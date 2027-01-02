@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text;
-
 namespace Honua.Core.Features.Mcp.Provenance;
 
 public sealed record McpReplayableRequestInput
@@ -20,6 +18,8 @@ public sealed record McpReplayableRequestInput
     public string? BodySha256 { get; init; }
 
     public required string ResponseSha256 { get; init; }
+
+    public bool IsPartialResponse { get; init; }
 }
 
 public static class McpReplayableRequestSanitizer
@@ -185,15 +185,18 @@ public static class McpReplayableRequestSanitizer
         var query = input.QueryParameters is not null
             ? CanonicalizeQuery(input.QueryParameters)
             : CanonicalizeRawQuery(input.RawQueryString);
+        var queryExceedsLimit = query is { Length: > MaxCanonicalQueryLength };
 
         return new McpReplayableRequest
         {
             Protocol = input.Protocol,
             Method = normalizedMethod,
             Path = sanitizedPath,
-            QueryCanonical = query,
+            QueryCanonical = queryExceedsLimit ? null : query,
+            QueryCanonicalSha256 = queryExceedsLimit ? McpCanonicalDigest.ComputeText(query!) : null,
             BodySha256 = input.BodySha256,
             ResponseSha256 = input.ResponseSha256,
+            PartialResponse = input.IsPartialResponse ? true : null,
         };
     }
 
@@ -210,25 +213,8 @@ public static class McpReplayableRequestSanitizer
             return keyCmp != 0 ? keyCmp : string.CompareOrdinal(left.Value, right.Value);
         });
 
-        var builder = new StringBuilder();
-        for (var i = 0; i < pairs.Count; i++)
-        {
-            var encodedPair = Uri.EscapeDataString(pairs[i].Key) + "=" + Uri.EscapeDataString(pairs[i].Value);
-            var separatorLength = builder.Length > 0 ? 1 : 0;
-            if (builder.Length + separatorLength + encodedPair.Length > MaxCanonicalQueryLength)
-            {
-                break;
-            }
-
-            if (separatorLength > 0)
-            {
-                builder.Append('&');
-            }
-
-            builder.Append(encodedPair);
-        }
-
-        return builder.Length == 0 ? null : builder.ToString();
+        return string.Join('&', pairs.Select(static pair =>
+            Uri.EscapeDataString(pair.Key) + "=" + Uri.EscapeDataString(pair.Value)));
     }
 
     private static bool ContainsWhitespaceOrControl(string text)

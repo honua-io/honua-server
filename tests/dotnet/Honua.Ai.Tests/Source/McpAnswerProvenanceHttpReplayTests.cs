@@ -174,7 +174,7 @@ public sealed partial class McpAnswerProvenanceHttpReplayTests : IAsyncLifetime
         env.Geoprocessing!.JobId.Should().Be(SucceededJobId);
         env.Geoprocessing.Status.Should().Be("succeeded");
         env.Geoprocessing.Artifacts.Should().ContainSingle(
-            static a => a.ArtifactId == "buffer.geojson" && a.Sha256.StartsWith("sha256:", StringComparison.Ordinal));
+            static a => a.ArtifactId == "buffer.geojson" && a.Sha256!.StartsWith("sha256:", StringComparison.Ordinal));
         env.LegacyProvenanceUri.Should().Be("honua://results/pkg_http_ok/provenance");
 
         using var ogcReplay = await alice.GetAsync(BuildReplayUri(env.ExecutedRequests[0]));

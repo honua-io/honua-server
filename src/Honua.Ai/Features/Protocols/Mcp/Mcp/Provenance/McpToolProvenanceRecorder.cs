@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.Json;
 using Honua.Ai.Protocols.Mcp.MapTools;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
@@ -149,27 +150,37 @@ internal static class McpToolProvenanceRecorder
             return;
         }
 
-        var layerRefs = RecordRenderLayers(scope, context);
-        var primaryService = context.Snapshot.Graph.Services.FirstOrDefault(service =>
-            string.Equals(service.Metadata.Id, context.RenderedLayers[0].ServiceId, StringComparison.OrdinalIgnoreCase));
-        var servicePath = primaryService is not null
-            ? SanitizeServicePath(context.Snapshot.Graph, primaryService)
-            : "/rest/services/" + AgentNoteUntrustedTextSanitizer.SanitizeUriPathSegment(context.RenderedLayers[0].ServiceId, 128);
-
-        scope.RecordRequest(new McpReplayableRequestInput
+        RecordRenderLayers(scope, context);
+        var imageDigest = McpCanonicalDigest.ComputeBytes(imageBytes);
+        var layersByService = context.RenderedLayers
+            .GroupBy(static layer => layer.ServiceId, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        foreach (var serviceLayers in layersByService)
         {
-            Protocol = "geoservices-rest",
-            Method = "GET",
-            Path = $"{servicePath}/MapServer/export",
-            QueryParameters = BuildRenderQueryParams(context, layerRefs),
-            ResponseSha256 = McpCanonicalDigest.ComputeBytes(imageBytes),
-        });
+            scope.RecordRequest(new McpReplayableRequestInput
+            {
+                Protocol = "geoservices-rest",
+                Method = "GET",
+                Path = $"{ResolveRenderServicePath(context.Snapshot.Graph, serviceLayers.Key)}/MapServer/export",
+                QueryParameters = BuildRenderQueryParams(context, serviceLayers),
+                ResponseSha256 = imageDigest,
+                IsPartialResponse = layersByService.Length > 1,
+            });
+        }
     }
 
-    private static List<string> RecordRenderLayers(McpProvenanceScope scope, RenderProvenanceContext context)
+    private static string ResolveRenderServicePath(MetadataV2Graph graph, string serviceId)
+    {
+        var service = graph.Services.FirstOrDefault(candidate =>
+            string.Equals(candidate.Metadata.Id, serviceId, StringComparison.OrdinalIgnoreCase));
+        return service is not null
+            ? SanitizeServicePath(graph, service)
+            : "/rest/services/" + AgentNoteUntrustedTextSanitizer.SanitizeUriPathSegment(serviceId, 128);
+    }
+
+    private static void RecordRenderLayers(McpProvenanceScope scope, RenderProvenanceContext context)
     {
         var version = FormatSnapshotVersion(context.Snapshot);
-        var layerRefs = new List<string>(context.RenderedLayers.Count);
         foreach (var layer in context.RenderedLayers)
         {
             var layerId = AgentNoteUntrustedTextSanitizer.SanitizeIdentifier(
@@ -182,21 +193,20 @@ internal static class McpToolProvenanceRecorder
                 ResourceUri = McpResourceUris.LayerAgentNoteUri(layerId),
                 SourceRevision = context.Snapshot.Revision.ToString(CultureInfo.InvariantCulture),
             });
-            layerRefs.Add(layer.ServiceLayerIndex.ToString(CultureInfo.InvariantCulture));
         }
-
-        return layerRefs;
     }
 
     private static List<KeyValuePair<string, string?>> BuildRenderQueryParams(
         RenderProvenanceContext context,
-        List<string> layerRefs) =>
+        IEnumerable<McpRenderedLayer> serviceLayers) =>
     [
         new("bbox", string.Join(',', context.Bbox.Select(static v => v.ToString("R", CultureInfo.InvariantCulture)))),
         new("bboxSR", context.BboxSrid.ToString(CultureInfo.InvariantCulture)),
         new("f", "image"),
         new("format", "png"),
-        new("layers", "show:" + string.Join(',', layerRefs)),
+        new("imageSR", context.BboxSrid.ToString(CultureInfo.InvariantCulture)),
+        new("layers", "show:" + string.Join(',', serviceLayers.Select(static layer =>
+            layer.ServiceLayerIndex.ToString(CultureInfo.InvariantCulture)))),
         new("size", string.Create(CultureInfo.InvariantCulture, $"{context.Width},{context.Height}")),
         new("transparent", context.Transparent ? "true" : "false"),
     ];
@@ -213,7 +223,8 @@ internal static class McpToolProvenanceRecorder
         }
 
         RecordJobLayers(scope, package, output.JobId);
-        var gpArtifacts = BuildGeoprocessingArtifacts(output);
+        var gpArtifacts = McpArtifactProvenance.DescribeArtifacts(
+            package.Artifacts.Take(output.Artifacts.Count));
         var normalizedStatus = NormalizeJobStatus(package.Status);
         var legacyUri = IsValidResultPackageId(package.ResultPackageId)
             ? $"honua://results/{package.ResultPackageId}/provenance"
@@ -300,6 +311,14 @@ internal static class McpToolProvenanceRecorder
             parameters.Add(new("inSR", (context.Argument.BboxSrid ?? 4326).ToString(CultureInfo.InvariantCulture)));
             parameters.Add(new("spatialRel", "esriSpatialRelIntersects"));
         }
+        else if (context.Argument.Geometry is { ValueKind: JsonValueKind.Object } geometry)
+        {
+            var filter = GeoServicesFilterGeometry.FromGeoJson(geometry);
+            parameters.Add(new("geometry", filter.Json));
+            parameters.Add(new("geometryType", filter.GeometryType));
+            parameters.Add(new("inSR", (context.Argument.GeometrySrid ?? 4326).ToString(CultureInfo.InvariantCulture)));
+            parameters.Add(new("spatialRel", "esriSpatialRelIntersects"));
+        }
 
         return parameters;
     }
@@ -335,42 +354,6 @@ internal static class McpToolProvenanceRecorder
                 Version = package.Status.ToString().ToLowerInvariant(),
             });
         }
-    }
-
-    private static List<McpGeoprocessingArtifactDigest> BuildGeoprocessingArtifacts(McpJobResultsResource output)
-    {
-        var artifacts = new List<McpGeoprocessingArtifactDigest>(output.Artifacts.Count);
-        foreach (var artifact in output.Artifacts)
-        {
-            if (string.IsNullOrWhiteSpace(artifact.ArtifactId))
-            {
-                continue;
-            }
-
-            var digest = NormalizeArtifactDigest(artifact);
-
-            artifacts.Add(new McpGeoprocessingArtifactDigest
-            {
-                ArtifactId = AgentNoteUntrustedTextSanitizer.SanitizeSingleLine(artifact.ArtifactId, 200),
-                Sha256 = digest,
-                Bytes = artifact.UriLength,
-            });
-        }
-
-        return artifacts;
-    }
-
-    private static string NormalizeArtifactDigest(McpArtifactRef artifact)
-    {
-        if (string.IsNullOrWhiteSpace(artifact.ReferenceSha256))
-        {
-            return McpCanonicalDigest.ComputeText(artifact.ArtifactId);
-        }
-
-        var normalized = artifact.ReferenceSha256.Trim().ToLowerInvariant();
-        return normalized.StartsWith(McpCanonicalDigest.Prefix, StringComparison.Ordinal)
-            ? normalized
-            : McpCanonicalDigest.Prefix + normalized;
     }
 
     private static string? NormalizeJobStatus(GeoprocessingWorkflowStatus status) => status switch

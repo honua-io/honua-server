@@ -22,7 +22,8 @@ internal sealed record McpProvenanceEnrichRequest
 
 internal static class McpProvenanceEnricher
 {
-    public const int EnvelopeBudgetReserveBytes = 2048;
+    public const int EnvelopeBudgetReserveBytes =
+        2048 + McpReplayableRequestSanitizer.MaxCanonicalQueryLength;
 
     public static readonly TimeSpan DefaultReceiptTtl = TimeSpan.FromDays(30);
 
