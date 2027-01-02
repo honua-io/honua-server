@@ -6,7 +6,10 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Server.Features.Admin.TileOperations;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -166,22 +169,52 @@ public sealed class TileOperationsEndpointsTests(TileOperationsEndpointsTests.Ti
     [Endpoint("POST /api/v1/admin/tile-operations/jobs/{jobId}/cancel")]
     public async Task CancelJob_ActiveJob_ReturnsOk()
     {
-        var jobId = await StartInvalidateJobAsync();
+        // Seed a Queued TileCache record without enqueueing it so the worker cannot race ahead of cancel.
+        var jobId = await SeedTileJobAsync(ExecutionJobStatus.Queued);
         var response = await _client.PostAsJsonAsync($"/api/v1/admin/tile-operations/jobs/{jobId}/cancel", new { });
 
-        // Job may complete before cancel arrives (race), returning 400
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.Accepted, HttpStatusCode.BadRequest);
-        var body = await response.Content.ReadAsStringAsync();
-        using var json = JsonDocument.Parse(body);
-        if (response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted)
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        GetPropertyCaseInsensitive(json.RootElement, "jobId").GetString().Should().Be(jobId);
+        GetPropertyCaseInsensitive(json.RootElement, "message").GetString().Should().Be("Cancellation requested.");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/tile-operations/jobs/{jobId}/cancel")]
+    public async Task CancelJob_TerminalJob_ReturnsBadRequest()
+    {
+        var jobId = await SeedTileJobAsync(ExecutionJobStatus.Succeeded);
+        var response = await _client.PostAsJsonAsync($"/api/v1/admin/tile-operations/jobs/{jobId}/cancel", new { });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        GetPropertyCaseInsensitive(json.RootElement, "detail").GetString().Should().Contain("cannot be cancelled");
+    }
+
+    private async Task<string> SeedTileJobAsync(ExecutionJobStatus status)
+    {
+        var jobId = $"tile-cancel-{Guid.NewGuid():N}";
+        var now = DateTimeOffset.UtcNow;
+        var spec = TileCacheExecutionSpecBuilder.Build(
+            new TileOperationStartRequest
+            {
+                Operation = "invalidate",
+                LayerId = WebAppFixture.TestLayerId
+            },
+            schemaName: null,
+            new TileCacheBatchOptions());
+        var jobStore = _fixture.GetService<IExecutionJobStore>();
+        await jobStore.TryCreateAsync(new ExecutionJobRecord
         {
-            GetPropertyCaseInsensitive(json.RootElement, "jobId").GetString().Should().Be(jobId);
-            GetPropertyCaseInsensitive(json.RootElement, "message").GetString().Should().Be("Cancellation requested.");
-        }
-        else
-        {
-            GetPropertyCaseInsensitive(json.RootElement, "detail").GetString().Should().Contain("cannot be cancelled");
-        }
+            OperationId = jobId,
+            Status = status,
+            CreatedAt = now,
+            UpdatedAt = now,
+            CompletedAt = status.IsTerminal() ? now : null,
+            CurrentPhase = status.ToString(),
+            Spec = spec
+        });
+        return jobId;
     }
 
     private async Task<HttpResponseMessage> PostTileOperationAsync(string body)
