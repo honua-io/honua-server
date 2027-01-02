@@ -14,6 +14,9 @@ public interface IOperationApprovalBridge
         OperationPolicyContext context,
         PolicyDecision decision,
         CancellationToken cancellationToken = default);
+
+    // False when the proposal is decided, expired or missing.
+    Task<bool> IsOpenAsync(string proposalId, CancellationToken cancellationToken = default) => Task.FromResult(true);
 }
 
 public sealed record OperationApprovalBridgeResult

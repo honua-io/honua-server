@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Observability;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -94,6 +95,65 @@ public sealed class PostgresOpsExternalEventStoreTests(PostgresFixture fixture)
             second.Select(e => e.Id).Should().Equal("b-same-time", "c-same-time");
             third.Select(e => e.Id).Should().Equal("d-same-time", "a-oldest");
             fourth.Should().BeEmpty();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ListStoredAsync_PagesThroughEveryKind_NewestFirstWithoutGapsOrRepeats()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresOpsExternalEventStoreTests));
+        try
+        {
+            await ApplyMigrationAsync(schema);
+            var store = new PostgresOpsExternalEventStore(new TestDatabaseConnectionProvider(fixture.DataSource, () => schema), schema);
+            var now = DateTimeOffset.UtcNow;
+            await AppendMixedKindsAsync(store, now);
+
+            var listed = new List<string>();
+            TimeOrderedCursor? after = null;
+            do
+            {
+                var page = await store.ListStoredAsync(new OpsStoredEventQuery { After = after, PageSize = 3 });
+                page.Events.Should().HaveCountLessThanOrEqualTo(3).And.OnlyContain(e => e.ReceivedAt >= now.AddMinutes(-1));
+                listed.AddRange(page.Events.Select(e => e.Event.Id));
+                after = page.Next is null ? null : TimeOrderedCursor.Decode(page.Next.Encode());
+            }
+            while (after is not null);
+
+            listed.Should().Equal(
+                "f-newest", "x-other-type", "y-other-source", "a-same-time", "b-same-time", "c-same-time", "d-same-time", "a-oldest");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ListStoredAsync_KeepsOnlyTheRequestedTimeWindowAndKind()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresOpsExternalEventStoreTests));
+        try
+        {
+            await ApplyMigrationAsync(schema);
+            var store = new PostgresOpsExternalEventStore(new TestDatabaseConnectionProvider(fixture.DataSource, () => schema), schema);
+            var now = DateTimeOffset.UtcNow;
+            await AppendMixedKindsAsync(store, now);
+
+            var page = await store.ListStoredAsync(new OpsStoredEventQuery
+            {
+                From = now.AddMinutes(-2.5),
+                To = now.AddMinutes(-0.5),
+                Kind = "wanted",
+                PageSize = 50,
+            });
+
+            page.Next.Should().BeNull();
+            page.Events.Select(e => e.Event.Id).Should().Equal("y-other-source", "a-same-time", "b-same-time", "d-same-time");
         }
         finally
         {

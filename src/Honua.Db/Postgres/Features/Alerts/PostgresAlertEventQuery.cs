@@ -19,16 +19,29 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
     internal const int DefaultPageSize = 50;
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
-    private readonly string _eventsTable;
-    private readonly string _lifecycleTable;
-    private readonly string _rulesTable;
+    private readonly string _selectEvents;
 
     public PostgresAlertEventQuery(IAdoNetDatabaseConnectionProvider connectionProvider, string? schemaName = null)
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
-        _eventsTable = SchemaSearchPath.QualifyTable("alert_events", schemaName);
-        _lifecycleTable = SchemaSearchPath.QualifyTable("alert_event_lifecycle", schemaName);
-        _rulesTable = SchemaSearchPath.QualifyTable("alert_rules", schemaName);
+        _selectEvents = $"""
+            SELECT e.event_id, e.rule_id, r.rule_name, e.zone_id, e.service_id, e.layer_id, e.objectid,
+                   e.trigger_type, e.severity, e.occurred_at, e.incident_status, e.incident_duration_ms,
+                   COALESCE(l.lifecycle_status, 0) AS lifecycle_status,
+                   l.acknowledged_at, l.acknowledged_by, l.suppressed_until, l.resolved_at, l.resolved_by,
+                   CASE WHEN e.source = 'ops' THEN e.payload::text END AS notice,
+                   d.channels, d.statuses, d.delivered_at
+            FROM {SchemaSearchPath.QualifyTable("alert_events", schemaName)} e
+            LEFT JOIN {SchemaSearchPath.QualifyTable("alert_event_lifecycle", schemaName)} l ON l.event_id = e.event_id
+            LEFT JOIN {SchemaSearchPath.QualifyTable("alert_rules", schemaName)} r ON r.rule_id = e.rule_id
+            LEFT JOIN LATERAL (
+                SELECT array_agg(channel_type ORDER BY dispatch_id) AS channels,
+                       array_agg(status ORDER BY dispatch_id) AS statuses,
+                       array_agg(delivered_at ORDER BY dispatch_id) AS delivered_at
+                FROM {SchemaSearchPath.QualifyTable("alert_dispatch", schemaName)}
+                WHERE event_id = e.event_id
+            ) d ON TRUE
+            """;
     }
 
     public async Task<AlertEventPage> ListAsync(AlertEventFilter filter, CancellationToken cancellationToken = default)
@@ -38,14 +51,7 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
         var pageSize = ClampPageSize(filter.PageSize);
         var cursor = AlertEventCursor.TryDecode(filter.Cursor);
 
-        var sql = new StringBuilder();
-        sql.Append("SELECT e.event_id, e.rule_id, r.rule_name, e.zone_id, e.service_id, e.layer_id, e.objectid,");
-        sql.Append(" e.trigger_type, e.severity, e.occurred_at, e.incident_status, e.incident_duration_ms,");
-        sql.Append(" COALESCE(l.lifecycle_status, 0) AS lifecycle_status,");
-        sql.Append(" l.acknowledged_at, l.acknowledged_by, l.suppressed_until, l.resolved_at, l.resolved_by");
-        sql.Append(" FROM ").Append(_eventsTable).Append(" e");
-        sql.Append(" LEFT JOIN ").Append(_lifecycleTable).Append(" l ON l.event_id = e.event_id");
-        sql.Append(" LEFT JOIN ").Append(_rulesTable).Append(" r ON r.rule_id = e.rule_id");
+        var sql = new StringBuilder(_selectEvents);
         sql.Append(" WHERE 1=1");
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -88,21 +94,8 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
 
     public async Task<AlertEventSummary?> GetAsync(long eventId, CancellationToken cancellationToken = default)
     {
-        var sql = $"""
-            SELECT e.event_id, e.rule_id, r.rule_name, e.zone_id, e.service_id, e.layer_id, e.objectid,
-                   e.trigger_type, e.severity, e.occurred_at, e.incident_status, e.incident_duration_ms,
-                   COALESCE(l.lifecycle_status, 0) AS lifecycle_status,
-                   l.acknowledged_at, l.acknowledged_by,
-                   l.suppressed_until,
-                   l.resolved_at, l.resolved_by
-            FROM {_eventsTable} e
-            LEFT JOIN {_lifecycleTable} l ON l.event_id = e.event_id
-            LEFT JOIN {_rulesTable} r ON r.rule_id = e.rule_id
-            WHERE e.event_id = @event_id
-            """;
-
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(_selectEvents + " WHERE e.event_id = @event_id", connection);
         command.Parameters.AddWithValue("event_id", NpgsqlDbType.Bigint, eventId);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -124,18 +117,23 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
         return Math.Min(MaxPageSize, Math.Max(MinPageSize, requested));
     }
 
+    // An Ops event has no layer, object or trigger; its row holds zeros, because the columns do not take NULL.
     private static AlertEventSummary MapSummary(NpgsqlDataReader reader)
     {
+        var notice = reader.IsDBNull(18) ? null : reader.GetString(18);
         return new AlertEventSummary
         {
+            Source = notice is null ? AlertEventSource.Gis : AlertEventSource.Ops,
+            NoticeJson = notice,
+            Deliveries = MapDeliveries(reader),
             EventId = reader.GetInt64(0),
             RuleId = reader.IsDBNull(1) ? null : reader.GetInt64(1),
             RuleName = reader.IsDBNull(2) ? null : reader.GetString(2),
             ZoneId = reader.IsDBNull(3) ? null : reader.GetInt64(3),
             ServiceId = reader.GetString(4),
-            LayerId = reader.GetInt32(5),
-            ObjectId = reader.GetInt64(6),
-            TriggerType = AlertStoreConversions.ToTriggerType(reader.GetInt16(7)),
+            LayerId = notice is null ? reader.GetInt32(5) : null,
+            ObjectId = notice is null ? reader.GetInt64(6) : null,
+            TriggerType = notice is null ? AlertStoreConversions.ToTriggerType(reader.GetInt16(7)) : null,
             Severity = AlertStoreConversions.ToSeverity(reader.GetString(8)),
             OccurredAt = reader.GetFieldValue<DateTimeOffset>(9),
             IncidentStatus = AlertStoreConversions.ToIncidentStatus(reader.GetInt16(10)),
@@ -147,6 +145,21 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
             ResolvedAt = reader.IsDBNull(16) ? null : reader.GetFieldValue<DateTimeOffset>(16),
             ResolvedBy = reader.IsDBNull(17) ? null : reader.GetString(17)
         };
+    }
+
+    private static AlertEventDelivery[] MapDeliveries(NpgsqlDataReader reader)
+    {
+        if (reader.IsDBNull(19))
+        {
+            return [];
+        }
+
+        var statuses = reader.GetFieldValue<short[]>(20);
+        var deliveredAt = reader.GetFieldValue<DateTimeOffset?[]>(21);
+        return [.. reader.GetFieldValue<short[]>(19).Select((channel, index) => new AlertEventDelivery(
+            AlertStoreConversions.ToChannelType(channel),
+            AlertStoreConversions.ToDispatchStatus(statuses[index]),
+            deliveredAt[index]))];
     }
 
     private static void AppendTimeRangeFilters(AlertEventFilter filter, StringBuilder sql, NpgsqlCommand command)
@@ -174,13 +187,13 @@ internal sealed class PostgresAlertEventQuery : IAlertEventQuery
 
         if (filter.LayerId is { } layerId)
         {
-            sql.Append(" AND e.layer_id = @layer_id");
+            sql.Append(" AND e.layer_id = @layer_id AND e.source IS DISTINCT FROM 'ops'");
             command.Parameters.AddWithValue("layer_id", NpgsqlDbType.Integer, layerId);
         }
 
         if (filter.ObjectId is { } objectId)
         {
-            sql.Append(" AND e.objectid = @object_id");
+            sql.Append(" AND e.objectid = @object_id AND e.source IS DISTINCT FROM 'ops'");
             command.Parameters.AddWithValue("object_id", NpgsqlDbType.Bigint, objectId);
         }
     }
