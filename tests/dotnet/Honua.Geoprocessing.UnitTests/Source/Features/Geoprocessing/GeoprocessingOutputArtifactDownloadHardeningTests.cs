@@ -13,12 +13,14 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Geoprocessing;
+using Honua.Geoprocessing.Execution;
 using Honua.Infrastructure.Authentication;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Xunit;
@@ -105,6 +107,101 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         failingStream.WasDisposed.Should().BeTrue();
     }
 
+    [UnitTheory]
+    [InlineData("invalid-data", StatusCodes.Status500InternalServerError)]
+    [InlineData("invalid-operation", StatusCodes.Status500InternalServerError)]
+    [InlineData("unavailable", StatusCodes.Status404NotFound)]
+    public async Task DownloadEndpoint_FeatureStreamSpoolFailure_LogsWarningAndReturnsExpectedStatus(
+        string failureKind,
+        int expectedStatusCode)
+    {
+        var jobId = $"job-stream-{failureKind}";
+        var streamRef = new DurableFeatureStream
+        {
+            JobId = jobId,
+            Attempt = 1,
+            ObjectKey = $"gp/{jobId}/a1/features.ndjson",
+            StoreReference = "gp-outputs",
+            Provider = CloudStorageProvider.Local,
+            Count = 1,
+            Bytes = 32,
+            Sha256 = new string('a', 64),
+        }.Serialize();
+        Exception failure = failureKind switch
+        {
+            "invalid-data" => new InvalidDataException("digest mismatch sentinel"),
+            "invalid-operation" => new InvalidOperationException("corrupt row sentinel"),
+            _ => new InvalidOperationException("The shared feature stream is unavailable."),
+        };
+
+        var reader = Substitute.For<IGeoprocessingFeatureStreamReader>();
+        reader.ReadRowsAsync(streamRef, Arg.Any<ExecutionJobRecord>(), Arg.Any<long>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ThrowingRows(failure));
+
+        var job = new ExecutionJobRecord
+        {
+            OperationId = jobId,
+            Status = ExecutionJobStatus.Succeeded,
+            AttemptCount = 1,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            ArtifactReferences = [streamRef],
+            Spec = new ExecutionJobSpec
+            {
+                Kind = ExecutionJobKind.Geoprocessing,
+                TargetKind = BatchComputeTargetKind.LocalProcess,
+                Backend = "local",
+                WorkloadName = "geometry.buffer",
+            },
+        };
+
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        jobService.GetJobAsync(jobId, Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>()).Returns(job);
+        jobService.GetJobResultsAsync(jobId, Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .Returns(AnalysisResultPackage.CreateCompleted(
+                "pkg-stream",
+                new ResultSummary { Title = "Completed" },
+                [],
+                [],
+                new ProvenanceRecord { Sources = [], ProcessDefinitions = [] }));
+
+        var outputStore = Substitute.For<IGeoprocessingOutputObjectStore>();
+        outputStore.Provider.Returns(CloudStorageProvider.Local);
+        outputStore.StoreReference.Returns("gp-outputs");
+
+        var loggerProvider = new RecordingLoggerProvider();
+        await using var app = BuildDownloadApp(jobService, outputStore, services =>
+        {
+            services.AddLogging(logging => logging.AddProvider(loggerProvider));
+            services.AddSingleton(reader);
+        });
+        var endpoint = ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany(ds => ds.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Single();
+
+        var context = new DefaultHttpContext
+        {
+            RequestServices = app.Services,
+            Response = { Body = new MemoryStream() },
+        };
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = $"/api/geoprocessing/jobs/{jobId}/artifacts/0/content";
+        context.Request.RouteValues["jobId"] = jobId;
+        context.Request.RouteValues["artifactIndex"] = "0";
+
+        await endpoint.RequestDelegate!(context);
+
+        context.Response.StatusCode.Should().Be(expectedStatusCode);
+        var body = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
+        body.Should().NotContain("sentinel");
+        loggerProvider.Entries.Should().ContainSingle(entry =>
+            entry.Level == LogLevel.Warning
+            && ReferenceEquals(entry.Exception, failure)
+            && entry.Message.Contains(jobId, StringComparison.Ordinal)
+            && entry.Message.Contains("artifact 0 ", StringComparison.Ordinal));
+    }
+
     private static async Task<DefaultHttpContext> ExecuteDownloadAsync(
         StagedObjectRasterOutputDescriptor descriptor,
         Stream storedStream)
@@ -131,7 +228,8 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
 
     private static WebApplication BuildDownloadApp(
         IGeoprocessingJobService jobService,
-        IGeoprocessingOutputObjectStore outputStore)
+        IGeoprocessingOutputObjectStore outputStore,
+        Action<IServiceCollection>? configureServices = null)
     {
         var auth = Substitute.For<IOperatorAuthorizationEvaluator>();
         auth.EvaluateAsync(
@@ -147,6 +245,7 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         builder.Services.AddLogging();
         builder.Services.AddSingleton(jobService);
         builder.Services.AddSingleton(outputStore);
+        configureServices?.Invoke(builder.Services);
         builder.Services.AddSingleton(new OperatorApprovalGate(auth, approval, NullLogger<OperatorApprovalGate>.Instance));
         var app = builder.Build();
         app.MapGeoprocessingOutputArtifactEndpoints();
@@ -237,6 +336,39 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private static async IAsyncEnumerable<VerifiedFeatureRow> ThrowingRows(Exception failure)
+    {
+        await Task.CompletedTask;
+        throw failure;
+#pragma warning disable CS0162
+        yield break;
+#pragma warning restore CS0162
+    }
+
+    private sealed class RecordingLoggerProvider : ILoggerProvider
+    {
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => new RecordingLogger(Entries);
+
+        public void Dispose() { }
+
+        private sealed class RecordingLogger(List<(LogLevel Level, string Message, Exception? Exception)> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+                => entries.Add((logLevel, formatter(state, exception), exception));
+        }
     }
 
     private sealed class FailingSeekableMemoryStream(byte[] data) : MemoryStream(data, writable: false)
