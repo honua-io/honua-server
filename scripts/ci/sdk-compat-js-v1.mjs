@@ -1,4 +1,5 @@
 import path from "node:path";
+import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { mkdir, writeFile } from "node:fs/promises";
 
@@ -41,6 +42,18 @@ async function verifyFeatureAndOgcSurfaces(honua, config) {
   const featureQuery = await featureLayer.query();
   if (!Array.isArray(featureQuery.features) || featureQuery.features.length === 0) {
     throw new Error("JS SDK v1 FeatureServer query returned no seeded features.");
+  }
+
+  // Older SDKs in the compatibility matrix predate the service-scoped layer contract.
+  if (config.serviceScopedLayers) {
+    const layer = honua.layer(config.serviceId, config.layerId);
+    const page = await layer.query();
+    const ids = new Set(featureQuery.features.map((row) => row.id));
+    if (layer.id !== featureLayer.id || layer.id !== `${config.serviceId}:${config.layerId}`
+        || !Array.isArray(page.features) || page.features.length !== featureQuery.features.length
+        || ids.size !== page.features.length || !page.features.every((row) => row.id != null && ids.delete(row.id))) {
+      throw new Error("Default layer lookup and URL lookup disagree on service identity or seeded features.");
+    }
   }
 
   const collectionsResponse = await fetch(`${config.baseUrl}/ogc/features/collections`);
@@ -100,6 +113,7 @@ async function main() {
     baseUrl: requireEnv("HONUA_SERVER_BASE_URL"),
     apiKey: requireEnv("HONUA_ADMIN_API_KEY"),
     serviceId: requireEnv("HONUA_SDK_SERVICE_ID"),
+    serviceScopedLayers: existsSync(path.resolve(sdkDir, "packages/sdk/test/fixtures/sdk-contract/behavior.v1.json")),
     layerId: Number(requireEnv("HONUA_SDK_LAYER_ID")),
   };
   const admin = createAdminClient({ baseUrl: config.baseUrl, apiKey: config.apiKey });

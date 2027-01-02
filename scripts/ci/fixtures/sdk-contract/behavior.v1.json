@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "paging": {
+    "ids": [1, 2, 3, 4, 5, 6],
+    "serverCap": 2,
+    "cases": [
+      { "offset": 0, "limit": null, "expectedIds": [1, 2, 3, 4, 5, 6] },
+      { "offset": 0, "limit": 0, "expectedIds": [] },
+      { "offset": 1, "limit": 3, "expectedIds": [2, 3, 4] },
+      { "offset": 2, "limit": 2, "expectedIds": [3, 4] },
+      { "offset": 4, "limit": 9, "expectedIds": [5, 6] },
+      { "offset": 6, "limit": null, "expectedIds": [] }
+    ]
+  },
+  "identity": {
+    "services": ["parks", "roads"],
+    "storageId": 37,
+    "serviceLayerIndex": 0
+  },
+  "extent": { "xmin": 1, "ymin": 2, "xmax": 5, "ymax": 6 },
+  "odata": {
+    "key": ["LayerId", "ObjectId"],
+    "largeId": "9007199254740993",
+    "geometryField": "Geometry"
+  },
+  "edit": {
+    "requestedIds": [1, 2, 3],
+    "committedIds": [1],
+    "failedIds": [2],
+    "unconfirmedIds": [3],
+    "automaticReplayIds": []
+  }
+}
