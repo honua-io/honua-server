@@ -1,3 +1,5 @@
+import { clearMergeCertFiles } from '../shared/evidence.js';
+
 async function isHealthy(baseUrl: string): Promise<boolean> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 3000);
@@ -21,4 +23,6 @@ export default async function globalSetup(): Promise<void> {
         'Set HONUA_BASE_URL to a running instance.',
     );
   }
+
+  clearMergeCertFiles(undefined, process.env.CERT_RUN_ID || process.env.GITHUB_RUN_ID || undefined);
 }

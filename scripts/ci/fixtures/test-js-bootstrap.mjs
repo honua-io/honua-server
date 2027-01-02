@@ -8,7 +8,7 @@ import test from 'node:test';
 import { bootstrapHonuaServer } from '../../../tests/shared/js-bootstrap.ts';
 import openlayersSetup from '../../../tests/js/openlayers/rendering/global-setup.ts';
 
-const variables = ['CI', 'HONUA_BASE_URL', 'HONUA_TEST_PORT', 'HONUA_SERVICE_ID', 'HONUA_LAYER_ID'];
+const variables = ['CI', 'HONUA_BASE_URL', 'HONUA_TEST_PORT', 'HONUA_SERVICE_ID', 'HONUA_LAYER_ID', 'HONUA_API_KEY'];
 const ownedServer = `
 import json,os
 from http.server import BaseHTTPRequestHandler,HTTPServer
@@ -58,6 +58,24 @@ test('an implicit healthy default listener cannot replace the owned bootstrap', 
     retain(await bootstrapHonuaServer(options(projectRoot, port)));
     assert.notEqual(new URL(process.env.HONUA_BASE_URL).port, String(port));
     assert.equal(process.env.HONUA_SERVICE_ID, 'owned-fixture');
+  });
+});
+
+test('bootstrap publishes api_key to HONUA_API_KEY without overriding an explicit value', async () => {
+  const withKey = ownedServer.replace(
+    "'layer_id':42",
+    "'layer_id':42,'api_key':'bootstrap-key'",
+  );
+  await fixture(async ({ projectRoot, helper, port, retain }) => {
+    await writeFile(helper, withKey);
+    retain(await bootstrapHonuaServer(options(projectRoot, port)));
+    assert.equal(process.env.HONUA_API_KEY, 'bootstrap-key');
+  });
+  await fixture(async ({ projectRoot, helper, port, retain }) => {
+    process.env.HONUA_API_KEY = 'explicit-key';
+    await writeFile(helper, withKey);
+    retain(await bootstrapHonuaServer(options(projectRoot, port)));
+    assert.equal(process.env.HONUA_API_KEY, 'explicit-key');
   });
 });
 

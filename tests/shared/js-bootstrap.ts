@@ -178,7 +178,7 @@ export async function bootstrapHonuaServer(
 
   try {
     const line = await readBootstrapLine(child, stderrBuffer);
-    const info: { base_url: string; service_id: string; layer_id: number } = JSON.parse(line);
+    const info: { base_url: string; service_id: string; layer_id: number; api_key?: string } = JSON.parse(line);
     const ownsListener = () => {
       if (child.exitCode !== null || child.signalCode !== null) throw new Error('Bootstrap process exited.');
       const proof = spawnSync(python, [ownershipScript, 'check', '--pid', String(child.pid),
@@ -190,6 +190,9 @@ export async function bootstrapHonuaServer(
     process.env.HONUA_BASE_URL = info.base_url;
     process.env.HONUA_SERVICE_ID = info.service_id;
     process.env.HONUA_LAYER_ID = String(info.layer_id);
+    if (info.api_key) {
+      process.env.HONUA_API_KEY ??= info.api_key;
+    }
     return { teardown: () => stopBootstrap(child) };
   } catch (error) {
     const stderr = stderrBuffer.join('');

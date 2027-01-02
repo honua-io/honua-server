@@ -113,6 +113,8 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
             connection.close()
 
     def tunnel_upgrade(self, exchange: Exchange) -> None:
+        if exchange.kind and exchange.kind != "cut":
+            self.withdraw_fault(exchange)
         upstream = urlsplit(self.context.settings.upstream)
         try:
             upstream_sock = socket.create_connection((upstream.hostname, upstream.port))

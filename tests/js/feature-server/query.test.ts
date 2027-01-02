@@ -16,7 +16,8 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import {
   FeatureServerClient,
-  assertEsriFeatureSet,
+  config,
+  assertFeatureSet,
   assertGeoJsonFeatureCollection,
   assertGeoServicesError,
 } from '../shared/client';
@@ -53,17 +54,17 @@ describe('Query Basic', () => {
   describe('HTTP Methods', () => {
     it('should return 200 for GET request', async () => {
       const response = await client.query({ where: '1=1' });
-      expect(response.status).toBe(200);
+      assertFeatureSet(response);
     });
 
     it('should return 200 for POST request', async () => {
       const response = await client.queryPost({ where: '1=1' });
-      expect(response.status).toBe(200);
+      assertFeatureSet(response);
     });
 
     it('should return features array', async () => {
       const response = await client.query({ where: '1=1' });
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       expect(Array.isArray(data.features)).toBe(true);
     });
 
@@ -72,7 +73,7 @@ describe('Query Basic', () => {
         where: '1=1',
         resultRecordCount: 10,
       });
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
 
       for (const feature of data.features) {
         expect(feature).toHaveProperty('attributes');
@@ -99,7 +100,7 @@ describe('WHERE Clause', () => {
       it(`should accept: ${where}`, async () => {
         const response = await client.query({ where });
         expect(response.status).toBe(200);
-        assertEsriFeatureSet(response);
+        assertFeatureSet(response);
       });
     });
   });
@@ -118,21 +119,21 @@ describe('WHERE Clause', () => {
       const response = await client.query({
         where: "((name = 'a' OR name = 'b') AND count > 0) OR status = 'active'",
       });
-      expect(response.status).toBe(200);
+      assertFeatureSet(response);
     });
 
     it('should handle multiple AND conditions', async () => {
       const response = await client.query({
         where: 'count > 0 AND count < 100 AND name IS NOT NULL',
       });
-      expect(response.status).toBe(200);
+      assertFeatureSet(response);
     });
 
     it('should handle multiple OR conditions', async () => {
       const response = await client.query({
         where: "name = 'a' OR name = 'b' OR name = 'c' OR name = 'd'",
       });
-      expect(response.status).toBe(200);
+      assertFeatureSet(response);
     });
 
     it('should handle LIKE with wildcards', async () => {
@@ -141,7 +142,7 @@ describe('WHERE Clause', () => {
         const response = await client.query({
           where: `name LIKE '${pattern}'`,
         });
-        expect(response.status).toBe(200);
+        assertFeatureSet(response);
       }
     });
 
@@ -149,21 +150,21 @@ describe('WHERE Clause', () => {
       const response = await client.query({
         where: "name IN ('a', 'b', 'c', 'd', 'e')",
       });
-      expect(response.status).toBe(200);
+      assertFeatureSet(response);
     });
 
     it('should handle NOT IN', async () => {
       const response = await client.query({
         where: "name NOT IN ('excluded1', 'excluded2')",
       });
-      expect(response.status).toBe(200);
+      assertFeatureSet(response);
     });
 
     it('should handle BETWEEN with numbers', async () => {
       const response = await client.query({
         where: 'count BETWEEN 10 AND 50',
       });
-      expect(response.status).toBe(200);
+      assertFeatureSet(response);
     });
   });
 });
@@ -185,7 +186,7 @@ describe('Spatial Queries', () => {
       });
 
       expect(response.status).toBe(200);
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
 
     it('should support esriSpatialRelContains with envelope', async () => {
@@ -198,7 +199,7 @@ describe('Spatial Queries', () => {
         spatialRel: 'esriSpatialRelContains',
       });
 
-      expect(response.status).toBe(200);
+      assertFeatureSet(response);
     });
   });
 
@@ -213,7 +214,7 @@ describe('Spatial Queries', () => {
         spatialRel: 'esriSpatialRelIntersects',
       });
 
-      expect(response.status).toBe(200);
+      assertFeatureSet(response);
     });
   });
 
@@ -228,7 +229,7 @@ describe('Spatial Queries', () => {
         spatialRel: 'esriSpatialRelIntersects',
       });
 
-      expect(response.status).toBe(200);
+      assertFeatureSet(response);
     });
   });
 
@@ -243,7 +244,7 @@ describe('Spatial Queries', () => {
         spatialRel: 'esriSpatialRelIntersects',
       });
 
-      expect(response.status).toBe(200);
+      assertFeatureSet(response);
     });
   });
 });
@@ -251,6 +252,41 @@ describe('Spatial Queries', () => {
 // =============================================================================
 // Output Control Tests
 // =============================================================================
+
+function assertProjectedFields(
+  data: { objectIdFieldName?: string; features: Array<{ attributes: Record<string, unknown> }> },
+  expectedFields: string[],
+): void {
+  expect(data.features.length).toBeGreaterThan(0);
+  const expectedLower = expectedFields.map((field) => field.toLowerCase());
+  const allowed = new Set([
+    ...expectedLower,
+    'objectid',
+    'id',
+    (data.objectIdFieldName ?? 'OBJECTID').toLowerCase(),
+  ]);
+  for (const feature of data.features) {
+    const keys = new Set(Object.keys(feature.attributes).map((key) => key.toLowerCase()));
+    for (const key of keys) {
+      expect(allowed.has(key)).toBe(true);
+    }
+    for (const expectedField of expectedLower) {
+      expect(keys.has(expectedField)).toBe(true);
+    }
+  }
+}
+
+function assertFeaturesHaveGeometry(response: { status: number; data: unknown }, format: string): void {
+  const data = format === 'json' ? assertFeatureSet(response) : assertGeoJsonFeatureCollection(response);
+  let nonNullGeometryCount = 0;
+  for (const feature of data.features) {
+    expect(feature).toHaveProperty('geometry');
+    if (feature.geometry != null) {
+      nonNullGeometryCount++;
+    }
+  }
+  expect(nonNullGeometryCount).toBeGreaterThan(0);
+}
 
 describe('Output Control', () => {
   describe('outFields Parameter', () => {
@@ -260,7 +296,7 @@ describe('Output Control', () => {
         outFields: '*',
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       if (data.features.length > 0) {
         expect(Object.keys(data.features[0].attributes).length).toBeGreaterThan(0);
       }
@@ -272,8 +308,7 @@ describe('Output Control', () => {
         outFields: 'name',
       });
 
-      expect(response.status).toBe(200);
-      // Note: OBJECTID may also be included
+      assertProjectedFields(assertFeatureSet(response), ['name']);
     });
 
     it('should return multiple specific fields', async () => {
@@ -282,7 +317,7 @@ describe('Output Control', () => {
         outFields: 'name,count',
       });
 
-      expect(response.status).toBe(200);
+      assertProjectedFields(assertFeatureSet(response), ['name', 'count']);
     });
   });
 
@@ -293,7 +328,7 @@ describe('Output Control', () => {
         returnGeometry: true,
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       for (const feature of data.features) {
         expect(feature).toHaveProperty('geometry');
       }
@@ -305,7 +340,7 @@ describe('Output Control', () => {
         returnGeometry: false,
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       for (const feature of data.features) {
         expect(feature.geometry === undefined || feature.geometry === null).toBe(true);
       }
@@ -368,7 +403,7 @@ describe('Pagination', () => {
           resultOffset: offset,
         });
 
-        const data = assertEsriFeatureSet(response);
+        const data = assertFeatureSet(response);
         expect(data.features.length).toBeLessThanOrEqual(count);
       });
     });
@@ -388,8 +423,8 @@ describe('Pagination', () => {
         resultOffset: 2,
       });
 
-      const data1 = assertEsriFeatureSet(page1Response);
-      const data2 = assertEsriFeatureSet(page2Response);
+      const data1 = assertFeatureSet(page1Response);
+      const data2 = assertFeatureSet(page2Response);
 
       if (data1.features.length > 0 && data2.features.length > 0) {
         const getIds = (features: any[]) => features.map((f) => readObjectId(f.attributes));
@@ -422,7 +457,7 @@ describe('Pagination', () => {
         resultRecordCount: 5,
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
 
       const ids = data.features
         .map((f) => readObjectId(f.attributes))
@@ -442,7 +477,7 @@ describe('Pagination', () => {
         resultRecordCount: 5,
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
 
       const ids = data.features
         .map((f) => readObjectId(f.attributes))
@@ -472,7 +507,7 @@ describe('Response Formats', () => {
       expect(response.status).toBe(200);
 
       if (format === 'json') {
-        const data = assertEsriFeatureSet(response);
+        const data = assertFeatureSet(response);
         if (data.features.length > 0) {
           expect(data.features[0]).toHaveProperty('attributes');
         }
@@ -492,7 +527,7 @@ describe('Response Formats', () => {
         f: format,
       });
 
-      expect(response.status).toBe(200);
+      assertFeaturesHaveGeometry(response, format);
     });
   });
 
@@ -504,7 +539,7 @@ describe('Response Formats', () => {
         f: 'json',
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
 
       for (const feature of data.features) {
         if (feature.geometry) {
@@ -576,7 +611,7 @@ describe('Response Formats', () => {
 describe('Edge Cases', () => {
   it('should handle empty WHERE clause', async () => {
     const response = await client.query({});
-    expect([200, 400]).toContain(response.status);
+    assertFeatureSet(response);
   });
 
   it('should handle empty geometry filter', async () => {
@@ -584,39 +619,102 @@ describe('Edge Cases', () => {
       where: '1=1',
       geometry: '',
     });
-    expect([200, 400]).toContain(response.status);
+    assertFeatureSet(response);
   });
 
   it('should handle special characters in WHERE clause', async () => {
     const response = await client.query({
-      where: "name = 'test''s value'", // Escaped single quote
+      where: "name = 'test''s value'",
     });
-    expect(response.status).toBe(200);
+    assertFeatureSet(response);
   });
 
-  it('should handle unicode in WHERE clause', async () => {
+  it('should reject NUL character in WHERE clause', async () => {
     const response = await client.query({
       where: "name = 'test\u0000' OR name = 'normal'",
     });
-    // May succeed or fail depending on handling
-    expect([200, 400]).toContain(response.status);
+    assertGeoServicesError(response, { bodyCodes: [400] });
   });
 
   it('should clamp a very large resultRecordCount to maxRecordCount', async () => {
-    // A resultRecordCount beyond the layer maxRecordCount is clamped (OGC fc-limit-response-1
-    // / GSR maxRecordCount semantics) — the server returns 200 with a capped page, not 400.
-    const response = await client.query({
-      where: '1=1',
-      resultRecordCount: 1000000,
-    });
-    expect(response.status).toBe(200);
+    await assertOversizedRecordCountClamped();
   });
 
-  it('should handle negative resultOffset', async () => {
+  it('should reject negative resultOffset', async () => {
     const response = await client.query({
       where: '1=1',
       resultOffset: -1,
     });
-    expect([200, 400]).toContain(response.status);
+    assertGeoServicesError(response, { bodyCodes: [400] });
   });
 });
+
+async function assertOversizedRecordCountClamped(): Promise<void> {
+  // A resultRecordCount beyond the layer maxRecordCount is clamped (OGC fc-limit-response-1
+  // / GSR maxRecordCount semantics) — the server returns 200 with a capped page, not 400.
+  const countResponse = await client.query({ where: '1=1', returnCountOnly: true });
+  expect(countResponse.status).toBe(200);
+  const totalCount = (countResponse.data as { count?: number }).count ?? 0;
+  expect(totalCount).toBeGreaterThan(1);
+
+  const clampLimit = Math.min(3, totalCount - 1);
+  const original = await getRuntimeServerSettings();
+  await putRuntimeServerSettings({ defaultMaxRecordCount: clampLimit });
+  try {
+    await waitForLayerMaxRecordCount(clampLimit);
+    const response = await client.query({ where: '1=1', resultRecordCount: 1000000 });
+    const data = assertFeatureSet(response);
+    expect(data.features.length).toBe(clampLimit);
+    expect(data.exceededTransferLimit).toBe(true);
+  } finally {
+    const restore = original.source === 'configuration'
+      ? { resetDefaultMaxRecordCount: true }
+      : { defaultMaxRecordCount: original.defaultMaxRecordCount };
+    await putRuntimeServerSettings(restore);
+    await waitForLayerMaxRecordCount(original.defaultMaxRecordCount);
+  }
+}
+
+interface RuntimeSettingsSnapshot {
+  source: string;
+  defaultMaxRecordCount: number;
+}
+
+function runtimeSettingsHeaders(): Record<string, string> {
+  return {
+    'Content-Type': 'application/json',
+    ...(config.apiKey ? { 'X-API-Key': config.apiKey } : {}),
+  };
+}
+
+async function getRuntimeServerSettings(): Promise<RuntimeSettingsSnapshot> {
+  const response = await fetch(`${config.baseUrl}/api/v1/admin/server/settings`, {
+    headers: runtimeSettingsHeaders(),
+  });
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as { data: RuntimeSettingsSnapshot };
+  return body.data;
+}
+
+async function putRuntimeServerSettings(payload: Record<string, unknown>): Promise<void> {
+  const response = await fetch(`${config.baseUrl}/api/v1/admin/server/settings`, {
+    method: 'PUT',
+    headers: runtimeSettingsHeaders(),
+    body: JSON.stringify(payload),
+  });
+  expect(response.status).toBe(200);
+}
+
+async function waitForLayerMaxRecordCount(expected: number): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  let observed: number | undefined;
+  while (Date.now() < deadline) {
+    const metadata = await client.getLayerMetadata();
+    expect(metadata.status).toBe(200);
+    expect(metadata.data).not.toHaveProperty('error');
+    observed = (metadata.data as { maxRecordCount?: number }).maxRecordCount;
+    if (observed === expected) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  expect(observed).toBe(expected);
+}

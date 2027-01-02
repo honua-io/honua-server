@@ -123,11 +123,10 @@ class CertReporter implements Reporter {
 
     const status: CertResult['status'] =
       result.status === 'passed' ? 'pass'
-      : result.status === 'failed' ? 'fail'
       : result.status === 'skipped' ? 'skip'
-      : 'skip';
+      : 'fail';
 
-    const notes = result.status === 'failed'
+    const notes = status === 'fail'
       ? result.errors.map((e) => e.message ?? '').join('; ').slice(0, 500)
       : '';
 
@@ -148,7 +147,12 @@ class CertReporter implements Reporter {
     this.extByProtocol.set(protocol, protocolExtMap);
   }
 
-  async onEnd(_result: FullResult): Promise<void> {
+  async onEnd(result: FullResult): Promise<void> {
+    if (result.status === 'interrupted' || result.status === 'timedout') {
+      console.warn(`\n⚠️  Skipping evidence emission: run ${result.status}`);
+      return;
+    }
+
     const runDate = new Date();
     const runId = process.env.CERT_RUN_ID
       ?? process.env.GITHUB_RUN_ID

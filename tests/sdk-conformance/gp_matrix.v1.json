@@ -278,9 +278,26 @@
   ],
   "excluded": [
     { "processId": "analytics.density", "tier": "native-raster-tier", "reason": "Requires the native raster worker profile." },
+    { "processId": "conversion.polygonize", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "conversion.raster-format", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "conversion.raster-reproject", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "imagery.classify", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
     { "processId": "import.dataset", "tier": "native-raster-tier", "reason": "Optional rasterLayerId targets the native raster import tier." },
-    { "processId": "pcloud.translate", "tier": "native-raster-tier", "reason": "Requires the native point-cloud worker profile." },
+    { "processId": "raster.clip", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "raster.histogram", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "raster.reclassify", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "raster.reproject", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "raster.resample", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "raster.statistics", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
     { "processId": "raster.zonal-statistics", "tier": "native-raster-tier", "reason": "Requires the native raster worker profile." },
-    { "processId": "source.honua-layer", "tier": "workflow-only-source", "reason": "Workflow DAG source node; not directly executable over OGC API Processes." }
+    { "processId": "source.honua-layer", "tier": "workflow-only-source", "reason": "Workflow DAG source node; not directly executable over OGC API Processes." },
+    { "processId": "surface.aspect", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "surface.contour", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "surface.hillshade", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "surface.roughness", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "surface.rugosity-tpi", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "surface.rugosity-tri", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "surface.slope", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." },
+    { "processId": "surface.viewshed", "tier": "native-raster-tier", "reason": "Optional layerId targets the native raster worker profile." }
   ]
 }

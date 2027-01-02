@@ -133,11 +133,7 @@ export function geojsonToEsri(geojson: Geometry | null): EsriGeometry {
       };
 
     case 'GeometryCollection':
-      // GSR doesn't support GeometryCollection directly
-      // Return the first geometry or null
-      if (geojson.geometries.length > 0) {
-        return geojsonToEsri(geojson.geometries[0] as Geometry);
-      }
+      // GSR JSON has no GeometryCollection representation; do not downgrade to the first member.
       return null;
 
     default:

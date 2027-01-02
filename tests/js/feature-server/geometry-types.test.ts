@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { FeatureServerClient, assertEsriFeatureSet, assertGeoJsonFeatureCollection } from '../shared/client';
+import { FeatureServerClient, assertFeatureSet, assertGeoJsonFeatureCollection } from '../shared/client';
 import { GeometryGenerator, TestGeometry } from '../shared/geometry';
 import { ALL_GEOMETRY_METHODS, GEOMETRY_TYPE_CASES } from '../shared/constants';
 
@@ -50,13 +50,104 @@ afterAll(async () => {
 // Geometry Roundtrip Helper
 // =============================================================================
 
-async function verifyGeometryRoundtrip(
-  testGeom: TestGeometry,
-  options: { mayFail?: boolean } = {},
-): Promise<void> {
-  const { mayFail = false } = options;
+const COORDINATE_TOLERANCE = 1e-6;
 
-  // Add the feature
+function expectPositionClose(actual: number[], expected: number[]): void {
+  expect(actual.length).toBeGreaterThanOrEqual(2);
+  expect(actual[0]).toBeCloseTo(expected[0], 6);
+  expect(actual[1]).toBeCloseTo(expected[1], 6);
+}
+
+function positionMatches(a: number[], b: number[]): boolean {
+  return (
+    a.length >= 2 &&
+    b.length >= 2 &&
+    Math.abs(a[0] - b[0]) <= COORDINATE_TOLERANCE &&
+    Math.abs(a[1] - b[1]) <= COORDINATE_TOLERANCE
+  );
+}
+
+function expectRingClose(actual: number[][], expected: number[][]): void {
+  expect(actual).toHaveLength(expected.length);
+  if (expected.length === 0) return;
+
+  expect(positionMatches(actual[0], actual[actual.length - 1]), 'Ring must be closed').toBe(true);
+  const actualOpen = actual.slice(0, -1);
+  const expectedOpen = expected.slice(0, -1);
+  const matchesFrom = (candidate: number[][], start: number): boolean =>
+    candidate.every((pos, idx) => positionMatches(pos, expectedOpen[(start + idx) % expectedOpen.length]));
+
+  const reversed = [...actualOpen].reverse();
+  const matched =
+    actualOpen.some((_, start) => matchesFrom(actualOpen, start)) ||
+    reversed.some((_, start) => matchesFrom(reversed, start));
+  expect(matched, 'Ring coordinates did not match expected ring').toBe(true);
+}
+
+function expectLineClose(actual: number[][], expected: number[][]): void {
+  expect(actual).toHaveLength(expected.length);
+  actual.forEach((pos, idx) => expectPositionClose(pos, expected[idx]));
+}
+
+function expectPolygonRingsClose(actualRings: number[][][], expectedRings: number[][][]): void {
+  expect(actualRings).toHaveLength(expectedRings.length);
+  actualRings.forEach((ring, idx) => expectRingClose(ring, expectedRings[idx]));
+}
+
+function expectPolygonsMatch(actual: Record<string, any>, expected: Record<string, any>): void {
+  const isMulti = expected.type === 'MultiPolygon';
+  const allowedTypes = isMulti
+    ? ['MultiPolygon', ...(expected.coordinates.length === 1 ? ['Polygon'] : [])]
+    : ['Polygon', 'MultiPolygon'];
+  expect(allowedTypes).toContain(actual.type);
+  const actualPolygons: number[][][][] =
+    actual.type === 'Polygon' ? [actual.coordinates] : actual.coordinates;
+  const expectedPolygons: number[][][][] =
+    isMulti ? expected.coordinates : [expected.coordinates];
+  expect(actualPolygons).toHaveLength(expectedPolygons.length);
+  actualPolygons.forEach((actualRings, idx) => expectPolygonRingsClose(actualRings, expectedPolygons[idx]));
+}
+
+function expectGeometryMatches(actual: Record<string, any>, expected: Record<string, any>): void {
+  const actualType = actual.type as string;
+  const expectedType = expected.type as string;
+
+  if (expectedType === 'Point') {
+    expect(actualType).toBe('Point');
+    expectPositionClose(actual.coordinates, expected.coordinates);
+    return;
+  }
+  if (expectedType === 'MultiPoint') {
+    const allowedTypes = ['MultiPoint', ...(expected.coordinates.length === 1 ? ['Point'] : [])];
+    expect(allowedTypes).toContain(actualType);
+    const actualPoints = actualType === 'Point' ? [actual.coordinates] : actual.coordinates;
+    expect(actualPoints).toHaveLength(expected.coordinates.length);
+    actualPoints.forEach((pos: number[], idx: number) => expectPositionClose(pos, expected.coordinates[idx]));
+    return;
+  }
+  if (expectedType === 'LineString' || expectedType === 'MultiLineString') {
+    const isMulti = expectedType === 'MultiLineString';
+    const allowedTypes = isMulti
+      ? ['MultiLineString', ...(expected.coordinates.length === 1 ? ['LineString'] : [])]
+      : ['LineString', 'MultiLineString'];
+    expect(allowedTypes).toContain(actualType);
+    const actualLines = actualType === 'LineString' ? [actual.coordinates] : actual.coordinates;
+    const expectedLines = isMulti ? expected.coordinates : [expected.coordinates];
+    expect(actualLines).toHaveLength(expectedLines.length);
+    actualLines.forEach((line: number[][], idx: number) => expectLineClose(line, expectedLines[idx]));
+    return;
+  }
+  if (expectedType === 'Polygon' || expectedType === 'MultiPolygon') {
+    expectPolygonsMatch(actual, expected);
+    return;
+  }
+  throw new Error(`Unsupported expected geometry type in roundtrip verification: ${expectedType}`);
+}
+
+async function verifyGeometryRoundtrip(testGeom: TestGeometry): Promise<void> {
+  expect(testGeom.geojson).not.toBeNull();
+  expect(testGeom.esriJson).not.toBeNull();
+
   const addResponse = await client.applyEdits({
     adds: [
       {
@@ -66,26 +157,14 @@ async function verifyGeometryRoundtrip(
     ],
   });
 
-  if (mayFail && addResponse.status !== 200) {
-    // Skip if geometry type not supported
-    return;
-  }
-
   expect(addResponse.status).toBe(200);
   const addResult = addResponse.data.addResults?.[0];
-
-  if (mayFail && !addResult?.success) {
-    // Skip if add failed
-    return;
-  }
-
   expect(addResult?.success).toBe(true);
   expect(addResult?.objectId).toBeDefined();
 
   const objectId = addResult!.objectId!;
   createdObjectIds.push(objectId);
 
-  // Query back the feature in GeoJSON format
   const queryResponse = await client.queryGeoJson({
     where: `OBJECTID = ${objectId}`,
     returnGeometry: true,
@@ -96,16 +175,34 @@ async function verifyGeometryRoundtrip(
 
   expect(data.features).toHaveLength(1);
   expect(data.features[0].geometry).toBeTruthy();
-  const retrievedGeom = data.features[0].geometry!;
-  expect(retrievedGeom.type).toBeDefined();
-  const hasCoordinates = 'coordinates' in retrievedGeom;
-  const hasGeometries = 'geometries' in retrievedGeom;
-  expect(hasCoordinates || hasGeometries).toBe(true);
+  const retrievedGeom = data.features[0].geometry! as Record<string, any>;
+  expectGeometryMatches(retrievedGeom, testGeom.geojson! as Record<string, any>);
 }
 
 // =============================================================================
 // Individual Geometry Type Tests
 // =============================================================================
+
+function assertGeometryCollectionAddRejected(addResponse: {
+  status: number;
+  data: { addResults?: Array<{ success?: boolean }>; error?: unknown };
+}): void {
+  expect([200, 400]).toContain(addResponse.status);
+  if (addResponse.status === 200) {
+    const result = addResponse.data.addResults?.[0];
+    expect(result?.success === false || addResponse.data.error !== undefined).toBe(true);
+  }
+}
+
+async function verifyGeometryCollectionRejected(): Promise<void> {
+  const geomColl = geometryGenerator.geometryCollection('geocollection_roundtrip');
+  expect(geomColl.geojson?.type).toBe('GeometryCollection');
+  expect(geomColl.esriJson).toBeNull();
+  const addResponse = await client.applyEdits({
+    adds: [{ geometry: geomColl.geojson, attributes: { name: geomColl.name } }],
+  });
+  assertGeometryCollectionAddRejected(addResponse);
+}
 
 describe('Geometry Types - Individual Tests', () => {
   describe('Point Geometry', () => {
@@ -211,9 +308,8 @@ describe('Geometry Types - Individual Tests', () => {
   });
 
   describe('GeometryCollection', () => {
-    it('should add and retrieve a GeometryCollection (may not be supported)', async () => {
-      const geomColl = geometryGenerator.geometryCollection('geocollection_roundtrip');
-      await verifyGeometryRoundtrip(geomColl, { mayFail: true });
+    it('should not downgrade GeometryCollection and should reject it on FeatureServer applyEdits', async () => {
+      await verifyGeometryCollectionRejected();
     });
   });
 
@@ -242,7 +338,7 @@ describe('Geometry Types - Individual Tests', () => {
         });
 
         expect(queryResponse.status).toBe(200);
-        const data = assertEsriFeatureSet(queryResponse);
+        const data = assertFeatureSet(queryResponse);
         expect(data.features).toHaveLength(1);
         expect(data.features[0].geometry).toBeNull();
       } else {
@@ -271,7 +367,7 @@ describe('Geometry Type Matrix - Query Coverage', () => {
         });
 
         expect(response.status).toBe(200);
-        assertEsriFeatureSet(response);
+        assertFeatureSet(response);
       });
 
       it('should return features in Esri JSON format', async () => {
@@ -287,7 +383,7 @@ describe('Geometry Type Matrix - Query Coverage', () => {
         });
 
         expect(response.status).toBe(200);
-        const data = assertEsriFeatureSet(response);
+        const data = assertFeatureSet(response);
 
         // Validate GSR geometry structure if features returned
         for (const feature of data.features) {
@@ -350,23 +446,22 @@ describe('All Geometry Methods - Roundtrip Matrix', () => {
       const addResponse = await client.applyEdits({
         adds: [
           {
-            geometry: geomWithUniqueName.esriJson,
+            geometry: method === 'geometryCollection' ? geomWithUniqueName.geojson : geomWithUniqueName.esriJson,
             attributes: { name: geomWithUniqueName.name },
           },
         ],
       });
 
-      // GeometryCollection may not be supported
-      if (method === 'geometryCollection' && addResponse.status !== 200) {
+      if (method === 'geometryCollection') {
+        assertGeometryCollectionAddRejected(addResponse);
         return;
       }
 
       expect(addResponse.status).toBe(200);
       const addResult = addResponse.data.addResults?.[0];
-
-      if (addResult?.success && addResult?.objectId) {
-        createdObjectIds.push(addResult.objectId);
-      }
+      expect(addResult?.success).toBe(true);
+      expect(addResult?.objectId).toBeDefined();
+      createdObjectIds.push(addResult!.objectId!);
     });
   });
 });
@@ -422,7 +517,7 @@ describe('Geometry Validity', () => {
     });
 
     expect(response.status).toBe(200);
-    const data = assertEsriFeatureSet(response);
+    const data = assertFeatureSet(response);
 
     for (const feature of data.features) {
       if (feature.geometry) {

@@ -39,25 +39,72 @@ class MatrixError(RuntimeError):
     """The geoprocessing conformance matrix or its answer key failed validation."""
 
 
-def _extract_id_set(text: str, name: str) -> set[str]:
-    match = re.search(rf"{name}\s*=\s*IdSet\((.*?)\);", text, re.DOTALL)
+def _extract_string_array(text: str, name: str) -> set[str]:
+    match = re.search(rf"string\[\]\s+{re.escape(name)}\s*=\s*\[(.*?)\];", text, re.DOTALL)
     return set(re.findall(r'"([^"]+)"', match.group(1))) if match else set()
+
+
+def _extract_id_set(text: str, name: str) -> set[str]:
+    match = re.search(rf"{re.escape(name)}\s*=\s*IdSet\((.*?)\);", text, re.DOTALL)
+    if not match:
+        return set()
+    body = match.group(1)
+    ids = set(re.findall(r'"([^"]+)"', body))
+    for spread in re.findall(r"\.\.\s*(\w+)", body):
+        ids.update(_extract_string_array(text, spread))
+    return ids
+
+
+def extract_execution_kinds(capability_path: Path) -> dict[str, str]:
+    """Map every categorized process ID in the capability catalog to its execution kind."""
+    capability = capability_path.read_text(encoding="utf-8")
+    kinds: dict[str, str] = {}
+    for pid in _extract_id_set(capability, "WorkflowOnlyProcessIds"):
+        kinds[pid] = "workflow"
+    for pid in _extract_id_set(capability, "ProtocolOnlyProcessIds"):
+        kinds[pid] = "protocol"
+    for pid in _extract_id_set(capability, "JobProcessIds"):
+        kinds[pid] = "job"
+    return kinds
+
+
+def _extract_process_catalog_sections(catalog: str) -> tuple[str, str]:
+    start = re.search(r"ProcessDefinition\[\]\s+BuildDefinitions\(\)\s*=>\s*\[", catalog)
+    if not start:
+        return catalog, ""
+    end = re.search(r"\n    \];\s*\n", catalog[start.end():])
+    if not end:
+        return catalog[start.end():], ""
+    body_end = start.end() + end.start()
+    return catalog[start.end():body_end], catalog[start.end() + end.end():]
+
+
+def _extract_layer_id_parameter_arrays(helpers_text: str) -> set[str]:
+    return {
+        match.group(1)
+        for match in re.finditer(r"ProcessParameterSpec\[\]\s+(\w+)\s*=\s*\[(.*?)\n    \];", helpers_text, re.DOTALL)
+        if "ProcessParameterValueType.LayerId" in match.group(2)
+    }
 
 
 def extract_layer_aware_processes(catalog_path: Path, capability_path: Path) -> dict[str, str]:
     """Return every LayerId-typed ProcessDefinition mapped to its execution kind."""
     catalog = catalog_path.read_text(encoding="utf-8")
-    capability = capability_path.read_text(encoding="utf-8")
-    job_ids = _extract_id_set(capability, "JobProcessIds")
-    protocol_ids = _extract_id_set(capability, "ProtocolOnlyProcessIds")
-    workflow_ids = _extract_id_set(capability, "WorkflowOnlyProcessIds")
+    body, helpers_text = _extract_process_catalog_sections(catalog)
+    layer_helpers = _extract_layer_id_parameter_arrays(helpers_text)
+    execution_kinds = extract_execution_kinds(capability_path)
     found: dict[str, str] = {}
-    for block in re.split(r"(?=new\s+ProcessDefinition\b)", catalog)[1:]:
+    for block in re.split(r"(?=new\s+ProcessDefinition\b)", body)[1:]:
         match = re.search(r'ProcessId\s*=\s*"([^"]+)"', block)
-        if not match or "ProcessParameterValueType.LayerId" not in block:
+        if not match:
+            continue
+        has_layer_param = "ProcessParameterValueType.LayerId" in block or any(
+            re.search(rf"\.\.\s*{re.escape(helper)}\b", block) for helper in layer_helpers
+        )
+        if not has_layer_param:
             continue
         pid = match.group(1)
-        found[pid] = "job" if pid in job_ids else "protocol" if pid in protocol_ids else "workflow" if pid in workflow_ids else "other"
+        found[pid] = execution_kinds.get(pid, "other")
     return found
 
 

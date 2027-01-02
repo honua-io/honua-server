@@ -137,12 +137,12 @@ test.describe('FeatureLayer Query and Filter', () => {
       });
     }) as unknown[];
 
-    // Pages should have different content (if enough data exists)
-    if (firstPage.length > 0 && secondPage.length > 0) {
-      const firstSet = new Set(firstPage.map(String));
-      const hasOverlap = secondPage.some(id => firstSet.has(String(id)));
-      expect(hasOverlap).toBe(false);
-    }
+    expect(firstPage.length).toBeGreaterThan(0);
+    expect(secondPage.length).toBeGreaterThan(0);
+
+    const firstSet = new Set(firstPage.map(String));
+    const hasOverlap = secondPage.some(id => firstSet.has(String(id)));
+    expect(hasOverlap).toBe(false);
   });
 
   test('[CERT-ERRH-02] Malformed filter yields error', async ({ page, staticUrl, config }) => {

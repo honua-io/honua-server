@@ -17,7 +17,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 [Collection("Database")]
-public sealed class DemoStacSeedPostgresTests(PostgresFixture fixture)
+public sealed partial class DemoStacSeedPostgresTests(PostgresFixture fixture)
 {
     [IntegrationTest]
     public async Task Apply_MissingFeatureRelation_IsIdempotentAndAtomic()
@@ -1034,6 +1034,7 @@ public sealed class DemoStacSeedPostgresTests(PostgresFixture fixture)
         CREATE TRIGGER trigger_track_feature_changes
             AFTER INSERT OR DELETE OR UPDATE OF objectid ON honua.features
             FOR EACH ROW
+            WHEN (current_setting('honua.snapshot_load', true) IS DISTINCT FROM 'on')
             EXECUTE FUNCTION honua.track_feature_changes();
         """;
 
@@ -1043,6 +1044,7 @@ public sealed class DemoStacSeedPostgresTests(PostgresFixture fixture)
         CREATE TRIGGER trigger_track_feature_changes
             AFTER INSERT OR UPDATE OR DELETE ON honua.features
             FOR EACH ROW
+            WHEN (current_setting('honua.snapshot_load', true) IS DISTINCT FROM 'on')
             EXECUTE FUNCTION honua.track_feature_changes();
         """;
 
@@ -1058,6 +1060,7 @@ public sealed class DemoStacSeedPostgresTests(PostgresFixture fixture)
         CREATE TRIGGER trigger_track_feature_changes
             AFTER INSERT OR UPDATE OR DELETE ON honua.features
             FOR EACH ROW
+            WHEN (current_setting('honua.snapshot_load', true) IS DISTINCT FROM 'on')
             EXECUTE FUNCTION honua.hostile_track_feature_changes();
         """;
 

@@ -9,6 +9,7 @@ export default defineConfig({
     passWithNoTests: false,
     allowOnly: false,
     include: [
+      'cert-reporters.test.ts',
       'openlayers/rendering/fixture-geometry-oracle.test.ts',
       'openlayers/rendering/rendering-oracle.test.ts',
       'openlayers/shared/evidence.test.ts',

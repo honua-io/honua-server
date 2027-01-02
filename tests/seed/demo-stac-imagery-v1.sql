@@ -201,14 +201,16 @@ BEGIN
     IF NOT FOUND THEN
         EXECUTE 'CREATE TRIGGER trigger_track_feature_changes '
              || 'AFTER INSERT OR UPDATE OR DELETE ON honua.features '
-             || 'FOR EACH ROW EXECUTE FUNCTION honua.track_feature_changes()';
+             || 'FOR EACH ROW '
+             || 'WHEN (current_setting(''honua.snapshot_load'', true) IS DISTINCT FROM ''on'') '
+             || 'EXECUTE FUNCTION honua.track_feature_changes()';
     ELSIF existing_trigger.tgfoid <> 'honua.track_feature_changes()'::regprocedure::oid
        OR existing_trigger.tgtype <> 29
        OR existing_trigger.tgattr <> ''::int2vector
        OR existing_trigger.tgenabled <> 'O'
        OR existing_trigger.tgnargs <> 0
-       OR (existing_trigger.tgqual IS NOT NULL
-           AND pg_get_triggerdef(existing_trigger.oid) !~ 'WHEN \(\((?:pg_catalog\.)?current_setting\(''honua\.snapshot_load''::text, true\) IS DISTINCT FROM ''on''::text\)\) EXECUTE FUNCTION')
+       OR existing_trigger.tgqual IS NULL
+       OR pg_get_triggerdef(existing_trigger.oid) !~ 'WHEN \(\((?:pg_catalog\.)?current_setting\(''honua\.snapshot_load''::text, true\) IS DISTINCT FROM ''on''::text\)\) EXECUTE FUNCTION'
        OR existing_trigger.tgconstraint <> 0
        OR existing_trigger.tgoldtable IS NOT NULL
        OR existing_trigger.tgnewtable IS NOT NULL THEN
