@@ -29,6 +29,38 @@ class GpMatrixDefinitionTests(unittest.TestCase):
     def test_matrix_is_valid_against_schema_and_live_catalog(self):
         self.assertEqual([], gp_matrix.validate_matrix(MATRIX, SCHEMA, CATALOG))
 
+    def test_extracts_spread_layer_parameters_and_excludes_non_layer_processes(self):
+        spread_processes = {
+            "conversion.polygonize",
+            "conversion.raster-format",
+            "conversion.raster-reproject",
+            "imagery.classify",
+            "raster.clip",
+            "raster.histogram",
+            "raster.reclassify",
+            "raster.reproject",
+            "raster.resample",
+            "raster.statistics",
+            "surface.aspect",
+            "surface.contour",
+            "surface.hillshade",
+            "surface.roughness",
+            "surface.rugosity-tpi",
+            "surface.rugosity-tri",
+            "surface.slope",
+            "surface.viewshed",
+        }
+        self.assertTrue(spread_processes.issubset(CATALOG.keys()), sorted(spread_processes - CATALOG.keys()))
+        self.assertNotIn("pcloud.translate", CATALOG)
+        self.assertEqual(len(CATALOG), 32)
+
+    def test_expands_non_vector_job_process_ids_spread(self):
+        kinds = gp_matrix.extract_execution_kinds(gp_matrix.CAPABILITY_CATALOG_PATH)
+        for pid in ("import.dataset", "pcloud.translate", "raster.zonal-statistics"):
+            self.assertEqual(kinds.get(pid), "job", pid)
+        self.assertEqual(CATALOG["import.dataset"], "job")
+        self.assertEqual(CATALOG["raster.zonal-statistics"], "job")
+
     def test_missing_tool_row_fails_validation(self):
         broken = copy.deepcopy(MATRIX)
         removed = broken["tools"].pop()
