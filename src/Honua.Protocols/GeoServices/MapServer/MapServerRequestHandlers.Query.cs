@@ -68,7 +68,7 @@ internal static partial class MapServerEndpoints
         }
 
         var cancellationToken = GeoServicesRequestValueHelpers.GetTimeoutAwareCancellationToken(context);
-        var (values, readError) = await GeoServicesRequestValueHelpers.TryReadRequestValuesAsync(context.Request, cancellationToken);
+        var (values, readError) = await TryReadMapServerRequestValuesAsync(context);
         if (values == null)
         {
             if (GeoServicesRequestValueHelpers.TryGetUnsupportedMediaType(readError, out var receivedContentType))
@@ -93,16 +93,10 @@ internal static partial class MapServerEndpoints
         }
 
         var queryHandler = context.RequestServices.GetRequiredService<IFeatureQueryDispatcher>();
-        var mergedValues = GeoServicesRequestValueHelpers.ToCaseInsensitiveDictionary(context.Request.Query);
-        foreach (var pair in values)
-        {
-            mergedValues[pair.Key] = pair.Value;
-        }
-
         return await queryHandler.HandleQueryFeaturesAsync(
             serviceId,
             layerId,
-            mergedValues,
+            values,
             context,
             queryValidator,
             ServiceProtocols.MapServer,
@@ -178,8 +172,8 @@ internal static partial class MapServerEndpoints
         }
 
         var cancellationToken = GeoServicesRequestValueHelpers.GetTimeoutAwareCancellationToken(context);
-        var (bodyValues, readError) = await GeoServicesRequestValueHelpers.TryReadRequestValuesAsync(context.Request, cancellationToken);
-        if (bodyValues == null)
+        var (values, readError) = await TryReadMapServerRequestValuesAsync(context);
+        if (values == null)
         {
             if (GeoServicesRequestValueHelpers.TryGetUnsupportedMediaType(readError, out var receivedContentType))
             {
@@ -192,7 +186,7 @@ internal static partial class MapServerEndpoints
         }
 
         if (!GeoServicesRequestValueHelpers.TryValidateAllowedParameters(
-                bodyValues,
+                values,
                 queryValidator,
                 GeoServicesRequestValueHelpers.ServiceQueryAllowedParameters,
                 out error))
@@ -202,20 +196,14 @@ internal static partial class MapServerEndpoints
                 [error ?? "Invalid query parameter."]);
         }
 
-        var mergedValues = GeoServicesRequestValueHelpers.ToCaseInsensitiveDictionary(context.Request.Query);
-        foreach (var pair in bodyValues)
-        {
-            mergedValues[pair.Key] = pair.Value;
-        }
-
-        if (!TryResolveServiceLayerId(mergedValues, out var layerId, out var layerError))
+        if (!TryResolveServiceLayerId(values, out var layerId, out var layerError))
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 "Invalid query parameters",
                 [layerError ?? "layerId parameter is required."]);
         }
 
-        if (!TryApplyServiceLayerDefinition(mergedValues, layerId, queryValidator, out var layerDefsError))
+        if (!TryApplyServiceLayerDefinition(values, layerId, queryValidator, out var layerDefsError))
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 "Invalid query parameters",
@@ -226,7 +214,7 @@ internal static partial class MapServerEndpoints
         return await queryHandler.HandleQueryFeaturesAsync(
             serviceId,
             layerId,
-            mergedValues,
+            values,
             context,
             queryValidator,
             ServiceProtocols.MapServer,
