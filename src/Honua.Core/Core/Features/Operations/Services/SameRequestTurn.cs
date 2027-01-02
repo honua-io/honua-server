@@ -16,12 +16,13 @@ internal sealed class SameRequestTurn : IAsyncDisposable
 
     private readonly IOperationInstanceStore _instances;
     private readonly string _leaseId;
-    private readonly string _owner = Guid.NewGuid().ToString("N");
+    private readonly string _owner;
 
-    private SameRequestTurn(IOperationInstanceStore instances, string requestHash)
+    private SameRequestTurn(IOperationInstanceStore instances, string leaseId, string owner)
     {
         _instances = instances;
-        _leaseId = "same-request:" + requestHash;
+        _leaseId = leaseId;
+        _owner = owner;
     }
 
     internal static async Task<SameRequestTurn?> TakeAsync(
@@ -30,9 +31,10 @@ internal sealed class SameRequestTurn : IAsyncDisposable
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        var turn = new SameRequestTurn(instances, requestHash);
+        var leaseId = "same-request:" + requestHash;
+        var owner = Guid.NewGuid().ToString("N");
         var giveUpAt = clock.GetUtcNow() + Timeout;
-        while (!await instances.TryAcquireLeaseAsync(turn._leaseId, turn._owner, Duration, cancellationToken).ConfigureAwait(false))
+        while (!await instances.TryAcquireLeaseAsync(leaseId, owner, Duration, cancellationToken).ConfigureAwait(false))
         {
             if (clock.GetUtcNow() >= giveUpAt)
             {
@@ -42,7 +44,7 @@ internal sealed class SameRequestTurn : IAsyncDisposable
             await Task.Delay(RetryDelay, clock, cancellationToken).ConfigureAwait(false);
         }
 
-        return turn;
+        return new SameRequestTurn(instances, leaseId, owner);
     }
 
     public async ValueTask DisposeAsync()
