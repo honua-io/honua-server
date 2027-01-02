@@ -53,12 +53,18 @@ public static class OutStatisticsJsonParser
         }
 
         var definitions = ImmutableArray.CreateBuilder<StatisticDefinition>(count);
+        var seenOutputNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in entries.EnumerateArray())
         {
             var (definition, error) = ParseEntry(entry, isAllowedFieldName);
             if (error is not null)
             {
                 return Failure(error);
+            }
+
+            if (!seenOutputNames.Add(definition.OutStatisticFieldName))
+            {
+                return Failure($"Duplicate outStatisticFieldName: '{LogValueRedactor.SanitizeForLog(definition.OutStatisticFieldName, 64)}'.");
             }
 
             definitions.Add(definition);
