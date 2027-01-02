@@ -135,7 +135,7 @@ public sealed class FeatureDataAccessEditIsolationTests
         thrown.Should().BeSameAs(serializationFailure);
         dbTransaction.RollbackCalls.Should().Be(0);
         dbTransaction.Disposed.Should().BeTrue();
-        connection.Disposed.Should().BeTrue();
+        connection.WasDisposed.Should().BeTrue();
     }
 
     [Fact]
@@ -159,7 +159,7 @@ public sealed class FeatureDataAccessEditIsolationTests
         await act.Should().ThrowAsync<OperationCanceledException>();
         dbTransaction.RollbackCalls.Should().Be(1);
         dbTransaction.Disposed.Should().BeTrue();
-        connection.Disposed.Should().BeTrue();
+        connection.WasDisposed.Should().BeTrue();
     }
 
     [Fact]
@@ -265,7 +265,7 @@ public sealed class FeatureDataAccessEditIsolationTests
 
     private sealed class StubDbConnection : DbConnection
     {
-        public bool Disposed { get; private set; }
+        public bool WasDisposed { get; private set; }
 
         [AllowNull]
         public override string ConnectionString { get; set; } = string.Empty;
@@ -289,10 +289,10 @@ public sealed class FeatureDataAccessEditIsolationTests
 
         protected override DbCommand CreateDbCommand() => throw new NotSupportedException();
 
-        public override ValueTask DisposeAsync()
+        public override async ValueTask DisposeAsync()
         {
-            Disposed = true;
-            return ValueTask.CompletedTask;
+            WasDisposed = true;
+            await base.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -339,10 +339,10 @@ public sealed class FeatureDataAccessEditIsolationTests
             return Task.CompletedTask;
         }
 
-        public override ValueTask DisposeAsync()
+        public override async ValueTask DisposeAsync()
         {
             Disposed = true;
-            return ValueTask.CompletedTask;
+            await base.DisposeAsync().ConfigureAwait(false);
         }
     }
 }
