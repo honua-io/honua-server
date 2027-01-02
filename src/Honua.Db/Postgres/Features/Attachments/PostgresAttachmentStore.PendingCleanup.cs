@@ -265,4 +265,43 @@ internal sealed partial class PostgresAttachmentStore
         await remove.ExecuteNonQueryAsync(context.Token).ConfigureAwait(false);
         await ClearCleanupRetryAsync(context.Connection, context.Tables.Cleanup, storagePath).ConfigureAwait(false);
     }
+
+    private readonly record struct FailedBlobDelete(string StoragePath, int LayerId, long FeatureId, string Reason);
+
+    private async Task RecordFailedBlobDeleteAsync(FailedBlobDelete failed)
+    {
+        using var timeout = new CancellationTokenSource(CompensationCleanupTimeout);
+        try
+        {
+            await using var connection = await _connectionProvider
+                .OpenNpgsqlConnectionAsync(timeout.Token).ConfigureAwait(false);
+            var tables = await ResolveTablesAsync(connection, null, true, timeout.Token).ConfigureAwait(false);
+            await using var queue = new NpgsqlCommand($"""
+                WITH queued AS (
+                    INSERT INTO {tables.Cleanup} (storage_path, layer_id, feature_id)
+                    VALUES ($1, $2, $3) ON CONFLICT (storage_path) DO NOTHING
+                )
+                INSERT INTO {CleanupRetriesTable} AS r (cleanup_authority, storage_path, next_attempt_at)
+                VALUES ($4, $1, clock_timestamp())
+                ON CONFLICT (cleanup_authority, storage_path)
+                DO UPDATE SET next_attempt_at = LEAST(r.next_attempt_at, EXCLUDED.next_attempt_at)
+                """, connection);
+            queue.Parameters.AddWithValue(failed.StoragePath);
+            queue.Parameters.AddWithValue(failed.LayerId);
+            queue.Parameters.AddWithValue(failed.FeatureId);
+            queue.Parameters.AddWithValue(tables.Cleanup);
+            await queue.ExecuteNonQueryAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception dbEx) when (dbEx is not OutOfMemoryException)
+        {
+            AttachmentLog.AttachmentCleanupFailed(_logger, dbEx, failed.StoragePath);
+        }
+
+        await RecordOrphanAsync(
+            failed.StoragePath,
+            failed.LayerId,
+            failed.FeatureId,
+            AttachmentOrphanKind.UndeletedObject,
+            failed.Reason).ConfigureAwait(false);
+    }
 }

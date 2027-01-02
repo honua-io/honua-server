@@ -70,23 +70,21 @@ internal sealed partial class PostgresAttachmentStore
             }
             catch (OperationCanceledException ex)
             {
-                await RecordOrphanAsync(
+                await RecordFailedBlobDeleteAsync(new FailedBlobDelete(
                     blob.StoragePath,
                     blob.LayerId,
                     blob.FeatureId,
-                    AttachmentOrphanKind.UndeletedObject,
-                    $"storage delete was canceled after the attachment row was committed away ({ex.GetType().Name})").ConfigureAwait(false);
+                    $"storage delete was canceled after the attachment row was committed away ({ex.GetType().Name})")).ConfigureAwait(false);
             }
-            // codeql[cs/catch-of-all-exceptions]: any storage failure becomes an orphan record so the committed feature delete is not failed
+            // codeql[cs/catch-of-all-exceptions]: any storage failure becomes a persisted retry and orphan record so the committed feature delete is not failed
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, blob.StoragePath);
-                await RecordOrphanAsync(
+                await RecordFailedBlobDeleteAsync(new FailedBlobDelete(
                     blob.StoragePath,
                     blob.LayerId,
                     blob.FeatureId,
-                    AttachmentOrphanKind.UndeletedObject,
-                    ex.Message).ConfigureAwait(false);
+                    ex.Message)).ConfigureAwait(false);
             }
         }
     }

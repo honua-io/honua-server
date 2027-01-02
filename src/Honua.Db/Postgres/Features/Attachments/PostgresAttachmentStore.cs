@@ -365,24 +365,22 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             }
             catch (OperationCanceledException ex)
             {
-                await RecordOrphanAsync(
+                await RecordFailedBlobDeleteAsync(new FailedBlobDelete(
                     previousStoragePath,
                     layerId,
                     featureId,
-                    AttachmentOrphanKind.UndeletedObject,
-                    $"superseded-object delete was canceled after the metadata update committed ({ex.GetType().Name})").ConfigureAwait(false);
+                    $"superseded-object delete was canceled after the metadata update committed ({ex.GetType().Name})")).ConfigureAwait(false);
                 throw;
             }
-            // codeql[cs/catch-of-all-exceptions]: any storage failure becomes an orphan record so the committed metadata update is not rolled back
+            // codeql[cs/catch-of-all-exceptions]: any storage failure becomes a persisted retry and orphan record so the committed metadata update is not rolled back
             catch (Exception ex)
             {
                 AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, previousStoragePath);
-                await RecordOrphanAsync(
+                await RecordFailedBlobDeleteAsync(new FailedBlobDelete(
                     previousStoragePath,
                     layerId,
                     featureId,
-                    AttachmentOrphanKind.UndeletedObject,
-                    ex.Message).ConfigureAwait(false);
+                    ex.Message)).ConfigureAwait(false);
             }
         }
 
@@ -423,27 +421,22 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         }
         catch (OperationCanceledException ex)
         {
-            // The row was committed away before storage deletion began, so a cancellation
-            // mid-delete leaves an object nothing references. Record it before rethrowing:
-            // this is exactly the divergence the ledger exists to surface.
-            await RecordOrphanAsync(
+            await RecordFailedBlobDeleteAsync(new FailedBlobDelete(
                 storagePath,
                 layerId,
                 featureId,
-                AttachmentOrphanKind.UndeletedObject,
-                $"storage delete was canceled after the metadata row was committed away ({ex.GetType().Name})").ConfigureAwait(false);
+                $"storage delete was canceled after the metadata row was committed away ({ex.GetType().Name})")).ConfigureAwait(false);
             throw;
         }
-        // codeql[cs/catch-of-all-exceptions]: any storage failure becomes an orphan record so the committed metadata delete is not rolled back
+        // codeql[cs/catch-of-all-exceptions]: any storage failure becomes a persisted retry and orphan record so the committed metadata delete is not rolled back
         catch (Exception ex)
         {
             AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, storagePath);
-            await RecordOrphanAsync(
+            await RecordFailedBlobDeleteAsync(new FailedBlobDelete(
                 storagePath,
                 layerId,
                 featureId,
-                AttachmentOrphanKind.UndeletedObject,
-                ex.Message).ConfigureAwait(false);
+                ex.Message)).ConfigureAwait(false);
         }
 
         return true;
