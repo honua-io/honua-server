@@ -29,4 +29,6 @@ public sealed record RasterImportRequest
 
     // A default import does not build overview pyramids, because those levels have no native-source lineage and nothing reads them.
     public int[] OverviewFactors { get; init; } = [];
+
+    public TimeSpan LayerBusyWait { get; init; } = TimeSpan.FromSeconds(30);
 }

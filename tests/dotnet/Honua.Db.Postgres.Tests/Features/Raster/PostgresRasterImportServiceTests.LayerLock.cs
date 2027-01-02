@@ -33,7 +33,8 @@ public sealed partial class PostgresRasterImportServiceTests
 
             var service = CreateService(schemaName);
             var waited = Stopwatch.StartNew();
-            var refused = await service.ImportAsync(CreateRequest(filePath, srid: 4326));
+            var refused = await service.ImportAsync(
+                CreateRequest(filePath, srid: 4326) with { LayerBusyWait = TimeSpan.FromSeconds(5) });
             waited.Stop();
             await holding.RollbackAsync();
             var retried = await service.ImportAsync(CreateRequest(filePath, srid: 4326));

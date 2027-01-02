@@ -100,12 +100,7 @@ internal sealed partial class PostgresRasterImportService
         var statistics = new List<RasterStatistics>();
         await using var command = request.Connection.CreateCommand();
         command.Transaction = request.Transaction;
-#pragma warning disable S2077 // Table name is validated by SchemaSearchPath; value is parameterized.
-        command.CommandText = $"""
-            SELECT band_number, min_value, max_value FROM {_rasterStatisticsTable}
-            WHERE raster_data_id = @rasterId ORDER BY band_number
-            """;
-#pragma warning restore S2077
+        command.CommandText = BandRangeSql();
         command.AddParameter("@rasterId", request.RasterId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -120,6 +115,12 @@ internal sealed partial class PostgresRasterImportService
 
         return statistics;
     }
+
+    private string BandRangeSql()
+        => $"""
+            SELECT band_number, min_value, max_value FROM {_rasterStatisticsTable}
+            WHERE raster_data_id = @rasterId ORDER BY band_number
+            """;
 
     private static async Task<long?> RaiseTileGenerationTimeoutAsync(TileGenerationRequest request, CancellationToken cancellationToken)
     {

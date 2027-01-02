@@ -99,14 +99,7 @@ internal sealed partial class PostgresRasterStore
     {
         await using var command = scope.Connection.CreateCommand();
         command.Transaction = scope.Transaction;
-#pragma warning disable S2077 // Table name is validated by SchemaSearchPath and SET clauses are constant literals; values are parameterized.
-        command.CommandText = $"""
-            UPDATE {_rasterDataTable}
-            SET {string.Join(", ", query.SetClauses)}
-            WHERE layer_id = @layerId AND id = @rasterId
-            RETURNING {RasterHeaderSelectColumns()}
-            """;
-#pragma warning restore S2077
+        command.CommandText = UpdateMetadataSql(query.SetClauses);
         AddParameter(command, "@layerId", query.LayerId);
         AddParameter(command, "@rasterId", query.RasterId);
         foreach (var (parameterName, value) in query.Parameters)
@@ -117,6 +110,14 @@ internal sealed partial class PostgresRasterStore
         var rows = await ReadRasterInfosAsync(command, cancellationToken).ConfigureAwait(false);
         return rows is [var info, ..] ? info : null;
     }
+
+    private string UpdateMetadataSql(IReadOnlyList<string> setClauses)
+        => $"""
+            UPDATE {_rasterDataTable}
+            SET {string.Join(", ", setClauses)}
+            WHERE layer_id = @layerId AND id = @rasterId
+            RETURNING {RasterHeaderSelectColumns()}
+            """;
 
     private string InvalidateLayerStatisticsSql()
         => $"""

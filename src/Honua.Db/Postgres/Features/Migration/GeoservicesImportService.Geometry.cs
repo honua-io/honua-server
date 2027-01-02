@@ -262,28 +262,6 @@ internal sealed partial class GeoservicesImportService
         }
     }
 
-    private static bool HasHigherDimensionCoordinates(JsonElement geometry)
-    {
-        try
-        {
-            if (HasFalseProperty(geometry, "hasZ"))
-            {
-                return false;
-            }
-
-            return geometry.TryGetProperty("z", out _)
-                || HasCoordinateArrayLongerThan(geometry, maxAllowedLength: 2);
-        }
-        catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
-        {
-            // Intentionally generic: this only feeds a diagnostic higher-dimension-count statistic,
-            // not the actual geometry insert path; malformed geometry JSON here safely degrades to
-            // "no Z observed" rather than failing the import (the geometry conversion itself has its
-            // own error handling/logging).
-            return false;
-        }
-    }
-
     private static bool HasTrueProperty(JsonElement geometry, string propertyName)
         => geometry.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.True;
 

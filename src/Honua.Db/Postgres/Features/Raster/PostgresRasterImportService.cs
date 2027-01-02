@@ -98,7 +98,7 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
             long rasterId;
             try
             {
-                await AcquireLayerImportLockAsync(transaction, request.LayerId, cancellationToken).ConfigureAwait(false);
+                await AcquireLayerImportLockAsync(transaction, request, cancellationToken).ConfigureAwait(false);
 
                 rasterId = await InsertRasterDataAsync(
                     connection, transaction, request, ingest with { FileBytes = fileBytes }, cancellationToken).ConfigureAwait(false);
@@ -809,30 +809,7 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
                         // ground resolution. ground_resolution caches the resulting metres/pixel so the
                         // read path can pick a level without detoasting the raster payload. The factor is
                         // skipped when it would not coarsen the source (target res <= source res).
-                        var mercatorRaster = RasterWebMercatorSql.BuildRasterExpression(_blocks.All("r"), sourceSrid);
-                        command.CommandText = $"""
-                            WITH src AS (
-                                SELECT {mercatorRaster} AS rast
-                                FROM {_rasterDataTable} r
-                                WHERE r.id = @rasterId
-                            ),
-                            scaled AS (
-                                SELECT
-                                    GREATEST(abs(ST_ScaleX(rast)) * @factor, abs(ST_ScaleX(rast))) AS target_res,
-                                    rast
-                                FROM src
-                            )
-                            INSERT INTO {_rasterOverviewsTable} (raster_data_id, overview_factor, raster, ground_resolution)
-                            SELECT @rasterId, @factor,
-                                   ST_Rescale(rast, target_res, -target_res, 'NearestNeighbor'),
-                                   target_res
-                            FROM scaled
-                            WHERE target_res > abs(ST_ScaleX(rast))
-                            ON CONFLICT (raster_data_id, overview_factor) DO UPDATE SET
-                                raster = EXCLUDED.raster,
-                                ground_resolution = EXCLUDED.ground_resolution,
-                                created_at = NOW()
-                            """;
+                        command.CommandText = StoreOverviewSql(sourceSrid);
                         command.AddParameter("@rasterId", scope.RasterId);
                         command.AddParameter("@factor", factor);
 
@@ -844,6 +821,31 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
 
         PostgresRasterImportLog.OverviewsBuilt(_logger, scope.RasterId, built, factors.Length);
     }
+
+    private string StoreOverviewSql(int sourceSrid)
+        => $"""
+            WITH src AS (
+                SELECT {RasterWebMercatorSql.BuildRasterExpression(_blocks.All("r"), sourceSrid)} AS rast
+                FROM {_rasterDataTable} r
+                WHERE r.id = @rasterId
+            ),
+            scaled AS (
+                SELECT
+                    GREATEST(abs(ST_ScaleX(rast)) * @factor, abs(ST_ScaleX(rast))) AS target_res,
+                    rast
+                FROM src
+            )
+            INSERT INTO {_rasterOverviewsTable} (raster_data_id, overview_factor, raster, ground_resolution)
+            SELECT @rasterId, @factor,
+                   ST_Rescale(rast, target_res, -target_res, 'NearestNeighbor'),
+                   target_res
+            FROM scaled
+            WHERE target_res > abs(ST_ScaleX(rast))
+            ON CONFLICT (raster_data_id, overview_factor) DO UPDATE SET
+                raster = EXCLUDED.raster,
+                ground_resolution = EXCLUDED.ground_resolution,
+                created_at = NOW()
+            """;
 
     // Building a pyramid level runs ST_Rescale across the full raster; give it the same generous
     // budget the statistics backfill uses so county-scale imagery finishes within the import.
@@ -872,21 +874,7 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
                     : $"Footprint/seamline store skipped: {ex.SqlState}.",
                 Work = async command =>
                 {
-                    command.CommandText = $"""
-                        INSERT INTO {_rasterFootprintsTable} (raster_data_id, footprint, seamline, srid, updated_at)
-                        SELECT @rasterId, hull, hull, @srid, NOW()
-                        FROM (
-                            SELECT convex_hull AS hull
-                            FROM {_rasterDataTable}
-                            WHERE id = @rasterId
-                        ) AS f
-                        WHERE hull IS NOT NULL
-                        ON CONFLICT (raster_data_id) DO UPDATE SET
-                            footprint = EXCLUDED.footprint,
-                            seamline = EXCLUDED.seamline,
-                            srid = EXCLUDED.srid,
-                            updated_at = NOW()
-                        """;
+                    command.CommandText = StoreFootprintSql();
                     command.AddParameter("@rasterId", scope.RasterId);
                     command.AddParameter("@srid", srid);
 
@@ -895,6 +883,23 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
             },
             cancellationToken).ConfigureAwait(false);
     }
+
+    private string StoreFootprintSql()
+        => $"""
+            INSERT INTO {_rasterFootprintsTable} (raster_data_id, footprint, seamline, srid, updated_at)
+            SELECT @rasterId, hull, hull, @srid, NOW()
+            FROM (
+                SELECT convex_hull AS hull
+                FROM {_rasterDataTable}
+                WHERE id = @rasterId
+            ) AS f
+            WHERE hull IS NOT NULL
+            ON CONFLICT (raster_data_id) DO UPDATE SET
+                footprint = EXCLUDED.footprint,
+                seamline = EXCLUDED.seamline,
+                srid = EXCLUDED.srid,
+                updated_at = NOW()
+            """;
 
     // =============================================================================
     // Progress reporting

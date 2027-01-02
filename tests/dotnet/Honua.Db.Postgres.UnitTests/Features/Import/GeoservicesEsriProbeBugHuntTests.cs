@@ -219,7 +219,7 @@ public sealed class GeoservicesEsriProbeBugHuntTests
     }
 
     [Fact]
-    public void HasHigherDimensionCoordinates_Distinguishes2DAnd3DCurveGeometries()
+    public void HasDroppedHigherDimensionCoordinates_Distinguishes2DAnd3DCurveGeometries()
     {
         using var curve2D = JsonDocument.Parse("""
             {"curvePaths": [[[0, 0], {"c": [[10, 0], [5, 5]]}]]}
@@ -230,10 +230,12 @@ public sealed class GeoservicesEsriProbeBugHuntTests
         using var curveMOnly = JsonDocument.Parse("""
             {"hasZ": false, "hasM": true, "curvePaths": [[[0, 0, 100], {"c": [[10, 0, 200], [5, 5, 150]]}]]}
             """);
+        var planar = new GeoservicesImportService.GeometryDimensions();
+        var measured = new GeoservicesImportService.GeometryDimensions { HasM = true };
 
-        Assert.False((bool)InvokePrivate("HasHigherDimensionCoordinates", curve2D.RootElement)!);
-        Assert.True((bool)InvokePrivate("HasHigherDimensionCoordinates", curve3D.RootElement)!);
-        Assert.False((bool)InvokePrivate("HasHigherDimensionCoordinates", curveMOnly.RootElement)!);
+        Assert.False((bool)InvokePrivate("HasDroppedHigherDimensionCoordinates", curve2D.RootElement, planar)!);
+        Assert.True((bool)InvokePrivate("HasDroppedHigherDimensionCoordinates", curve3D.RootElement, planar)!);
+        Assert.False((bool)InvokePrivate("HasDroppedHigherDimensionCoordinates", curveMOnly.RootElement, measured)!);
     }
 
     [Fact]

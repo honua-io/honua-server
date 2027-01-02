@@ -3998,18 +3998,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         return bands;
     }
 
-    private async Task<RasterHistogram[]> GetHistogramsBatchedAsync(
-        DbConnection connection,
-        int layerId,
-        long rasterId,
-        int[] effectiveBands,
-        int binCount,
-        CancellationToken cancellationToken)
-    {
-        var distinctBands = effectiveBands.Distinct().ToArray();
-
-        await using var batchCommand = connection.CreateCommand();
-        batchCommand.CommandText = $"""
+    private string BatchedHistogramSql()
+        => $"""
             SELECT b.band,
                    (h).min   AS bin_min,
                    (h).max   AS bin_max,
@@ -4024,6 +4014,19 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             CROSS JOIN LATERAL ST_Histogram(r.raster, b.band, @binCount, false) AS h
             ORDER BY b.ord
             """;
+
+    private async Task<RasterHistogram[]> GetHistogramsBatchedAsync(
+        DbConnection connection,
+        int layerId,
+        long rasterId,
+        int[] effectiveBands,
+        int binCount,
+        CancellationToken cancellationToken)
+    {
+        var distinctBands = effectiveBands.Distinct().ToArray();
+
+        await using var batchCommand = connection.CreateCommand();
+        batchCommand.CommandText = BatchedHistogramSql();
         AddParameter(batchCommand, "@layerId", layerId);
         AddParameter(batchCommand, "@rasterId", rasterId);
         AddParameter(batchCommand, "@bands", distinctBands);

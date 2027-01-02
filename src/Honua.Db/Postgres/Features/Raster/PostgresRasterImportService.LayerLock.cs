@@ -13,22 +13,21 @@ internal sealed partial class PostgresRasterImportService
     // Stable namespace for PostgreSQL two-key advisory locks used by raster imports.
     internal const int RasterImportLayerLockNamespace = 0x0484_5221;
 
-    private static readonly TimeSpan _layerLockWait = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan _layerLockPollInterval = TimeSpan.FromMilliseconds(250);
 
     // The holder keeps the lock for its whole import, so waiting is bounded and the caller is told to retry.
     private static async Task AcquireLayerImportLockAsync(
         DbTransaction transaction,
-        int layerId,
+        RasterImportRequest request,
         CancellationToken cancellationToken)
     {
         var waited = Stopwatch.StartNew();
-        while (!await TryAcquireLayerImportLockAsync(transaction, layerId, cancellationToken).ConfigureAwait(false))
+        while (!await TryAcquireLayerImportLockAsync(transaction, request.LayerId, cancellationToken).ConfigureAwait(false))
         {
-            if (waited.Elapsed >= _layerLockWait)
+            if (waited.Elapsed >= request.LayerBusyWait)
             {
                 throw new RasterImportRequestException(new RasterImportRefusal(
-                    $"Another raster import into layer {layerId} is still running. Retry after it completes.",
+                    $"Another raster import into layer {request.LayerId} is still running. Retry after it completes.",
                     RasterImportFailureKind.LayerBusy));
             }
 

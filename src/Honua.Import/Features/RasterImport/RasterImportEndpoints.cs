@@ -26,6 +26,7 @@ internal static partial class RasterImportEndpoints
     private const string InvalidRasterImportRequestMessage = "Raster import request is invalid.";
     private const int MaxSidecarFileSizeBytes = 64 * 1024;
     internal const int LayerBusyRetryAfterSeconds = 10;
+    private static readonly TimeSpan _interactiveLayerBusyWait = TimeSpan.FromSeconds(5);
 
     internal sealed class RasterImportEndpointsLog
     {
@@ -536,7 +537,8 @@ internal static partial class RasterImportEndpoints
                 AcquisitionDate = acquisitionDate,
                 WorldFileContent = worldFileContent,
                 PrjFileContent = prjFileContent,
-                TileZoomLevels = tileZoomLevels
+                TileZoomLevels = tileZoomLevels,
+                LayerBusyWait = _interactiveLayerBusyWait
             };
 
             return RasterImportParseResult.Success(request);
