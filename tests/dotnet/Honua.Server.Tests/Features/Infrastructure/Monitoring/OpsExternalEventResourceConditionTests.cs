@@ -187,9 +187,9 @@ public sealed class OpsExternalEventResourceConditionTests
 
     internal static IReadOnlyList<OpsFinding> Findings(DateTimeOffset now, params EventReport[] reports)
         => OpsExternalEventMapper.MapRecent(
-            reports.Select((report, index) => OpsExternalEventMapper.Parse(
+            reports.Select(static report => OpsExternalEventMapper.Parse(
                 $$"""
-                {"id":"event-{{index}}","source":"{{report.Source}}","detail-type":"{{report.Type}}","time":"{{Start + report.After:yyyy-MM-ddTHH:mm:ssZ}}","resources":["{{report.Resource}}"],"detail":{{report.Detail}}}
+                {"id":"event-{{report.GetHashCode():x}}","source":"{{report.Source}}","detail-type":"{{report.Type}}","time":"{{Start + report.After:yyyy-MM-ddTHH:mm:ssZ}}","resources":["{{report.Resource}}"],"detail":{{report.Detail}}}
                 """)).ToArray(),
             now);
 }
