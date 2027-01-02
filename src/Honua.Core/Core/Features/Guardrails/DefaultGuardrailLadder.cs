@@ -5,28 +5,45 @@ using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Core.Features.Guardrails;
 
-public sealed class DefaultGuardrailLadder : IGuardrailLadder
+public sealed record GuardrailLadderServices(
+    IOpsActionGuardrailCatalog? ActionCatalog = null,
+    ILogger<DefaultGuardrailLadder>? Logger = null);
+
+public sealed partial class DefaultGuardrailLadder : IGuardrailLadder
 {
     public const string DefaultPolicySource = "default-policy";
+    public const string InvalidOverrideSource = "invalid-override-fail-closed";
 
     private readonly ILicenseEntitlementService _entitlements;
     private readonly GuardrailLadderOptions _options;
     private readonly IOpsActionGuardrailCatalog? _actionCatalog;
+    private readonly ILogger<DefaultGuardrailLadder>? _logger;
 
     public DefaultGuardrailLadder(
         ILicenseEntitlementService entitlements,
         IOptions<GuardrailLadderOptions> options,
         IOpsActionGuardrailCatalog? actionCatalog = null)
+        : this(entitlements, options, new GuardrailLadderServices(actionCatalog))
+    {
+    }
+
+    public DefaultGuardrailLadder(
+        ILicenseEntitlementService entitlements,
+        IOptions<GuardrailLadderOptions> options,
+        GuardrailLadderServices services)
     {
         ArgumentNullException.ThrowIfNull(entitlements);
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(services);
         _entitlements = entitlements;
         _options = options.Value;
-        _actionCatalog = actionCatalog;
+        _actionCatalog = services.ActionCatalog;
+        _logger = services.Logger;
     }
 
     public GuardrailDecision Resolve(OperationClass operationClass)
@@ -85,13 +102,24 @@ public sealed class DefaultGuardrailLadder : IGuardrailLadder
                 : new GuardrailDecision(GuardrailTier.DirectExecute, operationClass, edition, "dev-open-unknown-class");
         }
 
-        // Operator override takes precedence when present and parseable.
-        if (TryResolveOverride(operationClass, edition, out var overridden))
+        if (ResolveOverride(operationClass, edition) is { } overridden)
         {
             return overridden;
         }
 
         return new GuardrailDecision(ResolveDefaultTier(edition), operationClass, edition, DefaultPolicySource);
+    }
+
+    internal static GuardrailTier? ParseGuardrailTier(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        return Enum.TryParse<GuardrailTier>(raw.Trim(), ignoreCase: true, out var tier) && Enum.IsDefined(tier)
+            ? tier
+            : null;
     }
 
     private static GuardrailTier ResolveDefaultTier(HonuaEdition edition) => edition switch
@@ -106,30 +134,65 @@ public sealed class DefaultGuardrailLadder : IGuardrailLadder
         _ => GuardrailTier.RequiresApproval,
     };
 
-    private bool TryResolveOverride(
-        OperationClass operationClass,
-        HonuaEdition edition,
-        out GuardrailDecision decision)
+    private GuardrailDecision? ResolveOverride(OperationClass operationClass, HonuaEdition edition)
     {
-        decision = default!;
-        if (_options.Overrides.Count == 0)
+        if (_options.Overrides.Count == 0 ||
+            !_options.Overrides.TryGetValue(operationClass.ToString(), out var raw))
         {
-            return false;
+            return null;
         }
 
-        if (!_options.Overrides.TryGetValue(operationClass.ToString(), out var raw) ||
-            string.IsNullOrWhiteSpace(raw))
+        if (ParseGuardrailTier(raw) is { } tier)
         {
-            return false;
+            return new GuardrailDecision(tier, operationClass, edition, "operator-override");
         }
 
-        if (!Enum.TryParse<GuardrailTier>(raw.Trim(), ignoreCase: true, out var tier) ||
-            !Enum.IsDefined(tier))
+        if (_logger is not null)
         {
-            return false;
+            LogInvalidOverride(_logger, operationClass, raw ?? string.Empty);
         }
 
-        decision = new GuardrailDecision(tier, operationClass, edition, "operator-override");
-        return true;
+        return new GuardrailDecision(GuardrailTier.RequiresApproval, operationClass, edition, InvalidOverrideSource);
+    }
+
+    [LoggerMessage(
+        EventId = 8872,
+        Level = LogLevel.Warning,
+        Message = "Invalid guardrail override tier '{RawTier}' configured for operation class {OperationClass}; failing closed to RequiresApproval.")]
+    private static partial void LogInvalidOverride(ILogger logger, OperationClass operationClass, string rawTier);
+}
+
+public sealed class GuardrailLadderOptionsValidator : IValidateOptions<GuardrailLadderOptions>
+{
+    public ValidateOptionsResult Validate(string? name, GuardrailLadderOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Overrides.Count == 0)
+        {
+            return ValidateOptionsResult.Success;
+        }
+
+        var failures = new List<string>();
+        foreach (var (key, value) in options.Overrides)
+        {
+            ValidateOverrideEntry(key, value, failures);
+        }
+
+        return failures.Count == 0
+            ? ValidateOptionsResult.Success
+            : ValidateOptionsResult.Fail(failures);
+    }
+
+    private static void ValidateOverrideEntry(string key, string? value, List<string> failures)
+    {
+        if (!Enum.GetNames<OperationClass>().Contains(key, StringComparer.OrdinalIgnoreCase))
+        {
+            failures.Add($"Guardrails:Overrides key '{key}' is not a valid OperationClass.");
+        }
+
+        if (DefaultGuardrailLadder.ParseGuardrailTier(value) is null)
+        {
+            failures.Add($"Guardrails:Overrides:{key} value '{value}' is not a valid GuardrailTier.");
+        }
     }
 }

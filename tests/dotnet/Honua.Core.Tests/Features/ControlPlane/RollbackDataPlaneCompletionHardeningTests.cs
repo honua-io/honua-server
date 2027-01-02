@@ -4,6 +4,8 @@
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Core.Tests.Features.ControlPlane;
 
@@ -83,5 +85,159 @@ public sealed class RollbackDataPlaneCompletionHardeningTests
             Now);
 
         decision.Disposition.Should().Be(RollbackDataPlaneDisposition.AwaitingDataPlane);
+    }
+
+    [UnitTest]
+    public void Evaluate_HealthyEndpointsWithUnprovenIdentityAtTimeout_ReturnsIdentityUnproven()
+    {
+        var decision = RollbackDataPlaneCompletion.Evaluate(
+            new RollbackDataPlaneEvidence
+            {
+                RoutingConverged = true,
+                PriorRevisionIdentityProven = false,
+                ServingIdentityMismatched = false,
+                ServingRevision = null,
+                HealthyEndpointCount = 2,
+                RegisteredEndpointCount = 2,
+                FunctionalQuery = RollbackFunctionalQueryVerdict.MatchedPriorMarker,
+                RollbackStartedAt = Now.AddMinutes(-10),
+                Window = TimeSpan.FromMinutes(5),
+            },
+            Now);
+
+        decision.Disposition.Should().Be(RollbackDataPlaneDisposition.ManualInterventionRequired);
+        decision.ReasonCode.Should().Be(RollbackDataPlaneCompletion.ReasonIdentityUnproven);
+        decision.Message.Should().Contain(RollbackDataPlaneCompletion.ReasonIdentityUnproven);
+    }
+
+    [UnitTest]
+    public async Task ProbeFunctionalQueryDetailAsync_PreservesProbeDetailAndLogsThrownException()
+    {
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [RollbackDataPlaneCompletion.FunctionalQueryUrlParameterKey] = "https://service.example/query",
+            [RollbackDataPlaneCompletion.FunctionalQueryExpectedContainsParameterKey] = "prior-marker",
+        };
+        var logger = new RecordingLogger();
+
+        var detailProbe = new StubRollbackProbe
+        {
+            FunctionalResult = new RollbackFunctionalProbeResult
+            {
+                Verdict = RollbackFunctionalQueryVerdict.ServedOtherMarker,
+                Detail = "Golden-query response body missed prior-marker."
+            }
+        };
+        var preserved = await RollbackDataPlaneCompletion.ProbeFunctionalQueryDetailAsync(
+            new RollbackProbeContext(detailProbe, parameters, logger),
+            CancellationToken.None);
+        preserved.Verdict.Should().Be(RollbackFunctionalQueryVerdict.ServedOtherMarker);
+        preserved.Detail.Should().Be("Golden-query response body missed prior-marker.");
+        logger.Entries.Should().BeEmpty();
+
+        var throwingProbe = new StubRollbackProbe { FunctionalException = new InvalidOperationException("dns lookup failed") };
+        var caught = await RollbackDataPlaneCompletion.ProbeFunctionalQueryDetailAsync(
+            new RollbackProbeContext(throwingProbe, parameters, logger),
+            CancellationToken.None);
+        caught.Verdict.Should().Be(RollbackFunctionalQueryVerdict.Unreachable);
+        caught.Detail.Should().Contain("InvalidOperationException").And.Contain("dns lookup failed");
+        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.EventId.Id == 8870);
+    }
+
+    [UnitTest]
+    public async Task ProbeReadinessDetailAsync_PreservesProbeDetailAndLogsThrownException()
+    {
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [RollbackDataPlaneCompletion.ReadinessUrlParameterKey] = "https://service.example/healthz",
+        };
+        var logger = new RecordingLogger();
+
+        var detailProbe = new StubRollbackProbe
+        {
+            ReadinessResult = new RollbackReadinessProbeResult
+            {
+                Proven = false,
+                Detail = "Synthetic health probe URL must be HTTPS."
+            }
+        };
+        var preserved = await RollbackDataPlaneCompletion.ProbeReadinessDetailAsync(
+            new RollbackProbeContext(detailProbe, parameters, logger),
+            CancellationToken.None);
+        preserved.Should().NotBeNull();
+        preserved!.Proven.Should().BeFalse();
+        preserved.Detail.Should().Be("Synthetic health probe URL must be HTTPS.");
+        logger.Entries.Should().BeEmpty();
+
+        var throwingProbe = new StubRollbackProbe { ReadinessException = new TimeoutException("readiness timed out") };
+        var caught = await RollbackDataPlaneCompletion.ProbeReadinessDetailAsync(
+            new RollbackProbeContext(throwingProbe, parameters, logger),
+            CancellationToken.None);
+        caught.Should().NotBeNull();
+        caught!.Proven.Should().BeFalse();
+        caught.Detail.Should().Contain("TimeoutException").And.Contain("readiness timed out");
+        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.EventId.Id == 8871);
+    }
+
+    [UnitTest]
+    public void Evaluate_SurfacesProbeDetailsWhenNotRolledBack()
+    {
+        var decision = RollbackDataPlaneCompletion.Evaluate(
+            new RollbackDataPlaneEvidence
+            {
+                RoutingConverged = true,
+                PriorRevisionIdentityProven = true,
+                ServingRevision = "rev-1",
+                HealthyEndpointCount = 0,
+                RegisteredEndpointCount = 1,
+                FunctionalQuery = RollbackFunctionalQueryVerdict.Unreachable,
+                ReadinessProbeDetail = "HTTP 503 from /healthz",
+                FunctionalQueryDetail = "Checksum mismatch",
+                RollbackStartedAt = Now.AddMinutes(-10),
+                Window = TimeSpan.FromMinutes(5),
+            },
+            Now);
+
+        decision.Disposition.Should().Be(RollbackDataPlaneDisposition.ManualInterventionRequired);
+        decision.Message.Should().Contain("readinessDetail=HTTP 503 from /healthz");
+        decision.Message.Should().Contain("functionalQueryDetail=Checksum mismatch");
+    }
+
+    private sealed class StubRollbackProbe : IRollbackDataPlaneProbe
+    {
+        public RollbackReadinessProbeResult? ReadinessResult { get; init; }
+
+        public RollbackFunctionalProbeResult? FunctionalResult { get; init; }
+
+        public Exception? ReadinessException { get; init; }
+
+        public Exception? FunctionalException { get; init; }
+
+        public Task<RollbackReadinessProbeResult> ProbeReadinessAsync(
+            RollbackReadinessProbeRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            if (ReadinessException is not null)
+            {
+                throw ReadinessException;
+            }
+
+            return Task.FromResult(ReadinessResult ?? new RollbackReadinessProbeResult { Proven = true });
+        }
+
+        public Task<RollbackFunctionalProbeResult> ProbeFunctionalQueryAsync(
+            RollbackFunctionalProbeRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            if (FunctionalException is not null)
+            {
+                throw FunctionalException;
+            }
+
+            return Task.FromResult(FunctionalResult ?? new RollbackFunctionalProbeResult
+            {
+                Verdict = RollbackFunctionalQueryVerdict.MatchedPriorMarker
+            });
+        }
     }
 }

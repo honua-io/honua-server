@@ -187,9 +187,8 @@ internal sealed partial class AwsEcsAlbDeployBackend
                 target.Region,
                 cancellationToken)
             .ConfigureAwait(false);
-        var functionalQuery = await RollbackDataPlaneCompletion.ProbeFunctionalQueryAsync(
-                DataPlaneProbe,
-                spec.Parameters,
+        var functionalQuery = await RollbackDataPlaneCompletion.ProbeFunctionalQueryDetailAsync(
+                new RollbackProbeContext(DataPlaneProbe, spec.Parameters, logger),
                 cancellationToken)
             .ConfigureAwait(false);
         var identityProven = identityAuthoritative &&
@@ -203,7 +202,8 @@ internal sealed partial class AwsEcsAlbDeployBackend
                 ServingRevision = stableTaskDefinition,
                 HealthyEndpointCount = health.HealthyCount,
                 RegisteredEndpointCount = health.RegisteredCount,
-                FunctionalQuery = functionalQuery,
+                FunctionalQuery = functionalQuery.Verdict,
+                FunctionalQueryDetail = functionalQuery.Detail,
                 RollbackStartedAt = RollbackDataPlaneCompletion.ReadObservationStartedAt(spec.Parameters),
                 Window = RollbackDataPlaneCompletion.ReadObservationWindow(spec.Parameters)
             },

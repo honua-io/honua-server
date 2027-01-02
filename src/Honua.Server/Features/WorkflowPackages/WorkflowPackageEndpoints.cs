@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Capabilities;
+using Honua.Core.Features.Orchestration.Domain;
 using Honua.Core.Features.WorkflowPackages.Abstractions;
 using Honua.Core.Features.WorkflowPackages.Domain;
 using Honua.Geoprocessing;
@@ -591,6 +592,10 @@ internal static class WorkflowPackageEndpoints
         catch (GeoprocessingValidationException ex)
         {
             return BadRequest(context, ex.Message);
+        }
+        catch (WorkflowDefinitionValidationException ex)
+        {
+            return BadRequest(context, ex.Failures.Count > 0 ? string.Join("; ", ex.Failures) : ex.Message);
         }
         // A publication target whose durable store was never composed is refused with the
         // capability-unavailable receipt rather than a bare 503, so a terminal

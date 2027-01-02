@@ -19,6 +19,10 @@ public readonly record struct BinDefinition
 
     public ImmutableArray<double>? Boundaries { get; init; }
 
+    // The first and last fixed-boundary bins also take every finite value beyond the outer boundaries,
+    // so rounding an observed minimum or maximum to a double cannot leave out its row.
+    public bool OuterBinsAreOpen { get; init; }
+
     public int? NumBins { get; init; }
 
     public DateBinDefinition? DateBin { get; init; }

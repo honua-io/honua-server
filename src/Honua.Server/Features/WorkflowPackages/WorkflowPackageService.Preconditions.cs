@@ -84,10 +84,12 @@ internal sealed partial class WorkflowPackageService
     }
 
     private static Dictionary<string, string> PreserveIdempotencyHash(
-        IReadOnlyDictionary<string, string> existing,
+        IReadOnlyDictionary<string, string>? existing,
         Dictionary<string, string> incoming)
     {
-        if (existing.TryGetValue(WorkflowPackageEndpoints.IdempotencyHashMetadataKey, out var originalHash))
+        incoming.Remove(WorkflowPackageEndpoints.IdempotencyHashMetadataKey);
+        if (existing is not null
+            && existing.TryGetValue(WorkflowPackageEndpoints.IdempotencyHashMetadataKey, out var originalHash))
         {
             incoming[WorkflowPackageEndpoints.IdempotencyHashMetadataKey] = originalHash;
         }

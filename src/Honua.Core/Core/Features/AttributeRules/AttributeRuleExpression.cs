@@ -39,7 +39,7 @@ public enum AttributeRuleExpressionStatus
 }
 
 // Expressions outside the allow-list do no I/O and are skipped rather than executed or failing the edit.
-public static class AttributeRuleExpression
+public static partial class AttributeRuleExpression
 {
     public static AttributeRuleExpressionResult Evaluate(
         string? expression,
@@ -122,49 +122,6 @@ public static class AttributeRuleExpression
 
         return trimmed;
     }
-
-    internal static decimal? TryParseDecimal(object? value) => value switch
-    {
-        decimal m => m,
-        long l => l,
-        int i => i,
-        short s => s,
-        byte b => b,
-        string str when decimal.TryParse(str, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
-        System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } el
-            when el.TryGetDecimal(out var parsed) => parsed,
-        System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } el
-            when decimal.TryParse(el.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
-        _ => null
-    };
-
-    internal static bool TryToDouble(object? value, out double result)
-    {
-        var parsed = value switch
-        {
-            ExactRuleNumber exact => exact.ToDouble(),
-            double d => d,
-            float f => f,
-            decimal m => (double)m,
-            long l => l,
-            int i => i,
-            short s => s,
-            byte b => b,
-            System.Text.Json.JsonElement el => ParseJsonDouble(el),
-            string str when double.TryParse(str, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) => d,
-            _ => (double?)null
-        };
-        result = parsed.GetValueOrDefault();
-        return parsed.HasValue;
-    }
-
-    private static double? ParseJsonDouble(System.Text.Json.JsonElement element) => element.ValueKind switch
-    {
-        System.Text.Json.JsonValueKind.Number when element.TryGetDouble(out var parsed) => parsed,
-        System.Text.Json.JsonValueKind.String
-            when double.TryParse(element.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
-        _ => null
-    };
 
     private enum ParseOutcome
     {
@@ -637,7 +594,7 @@ public static class AttributeRuleExpression
                 return Fail();
             }
 
-            var fieldValue = _attributes.GetValueOrDefault(fieldName);
+            var fieldValue = UnwrapJsonScalar(_attributes.GetValueOrDefault(fieldName));
             return _numberMode == RuleNumberMode.ExactDecimal && ExactRuleNumber.FromStoredNumber(fieldValue) is { } exact
                 ? exact
                 : fieldValue;
@@ -797,22 +754,31 @@ public static class AttributeRuleExpression
                 return op == "==" ? equal : !equal;
             }
 
+            return CompareOrdered(left, right, op);
+        }
+
+        private object? CompareOrdered(object? left, object? right, string op)
+        {
+            if (TryParseTemporalInstant(left) is { } lt && TryParseTemporalInstant(right) is { } rt)
+            {
+                return EvaluateOrder(lt.CompareTo(rt), op);
+            }
+
             if (ExactRuleNumber.FromOperand(left) is { } ld && ExactRuleNumber.FromOperand(right) is { } rd)
             {
                 return EvaluateOrder(ld.Value.CompareTo(rd.Value), op);
             }
 
-            if (!TryToDouble(left, out var l) || !TryToDouble(right, out var r))
+            if (TryToDouble(left, out var l) && TryToDouble(right, out var r))
             {
-                return RuntimeFail();
+                return double.IsNaN(l) || double.IsNaN(r)
+                    ? (op is "<" or "<=" or ">" or ">=" ? false : Fail())
+                    : EvaluateOrder(l.CompareTo(r), op);
             }
 
-            if (double.IsNaN(l) || double.IsNaN(r))
-            {
-                return op is "<" or "<=" or ">" or ">=" ? false : Fail();
-            }
-
-            return EvaluateOrder(l.CompareTo(r), op);
+            return IsTextValue(left) && IsTextValue(right)
+                ? EvaluateOrder(string.CompareOrdinal(AsString(left), AsString(right)), op)
+                : RuntimeFail();
         }
 
         private object? EvaluateOrder(int comparison, string op) => op switch
@@ -832,6 +798,11 @@ public static class AttributeRuleExpression
             if (left is null || right is null)
             {
                 return left is null && right is null;
+            }
+
+            if (TryParseTemporalInstant(left) is { } lt && TryParseTemporalInstant(right) is { } rt)
+            {
+                return lt == rt;
             }
 
             if (IsTextValue(left) && IsTextValue(right))

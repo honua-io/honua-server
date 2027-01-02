@@ -201,9 +201,16 @@ instead of silently retaining their defaults: `Alerts` (including delivery chann
 `Geoprocessing:Workspace`.
 
 Review those values before upgrading, especially environment variables already present
-in deployment manifests. Defaults are unchanged when a key is absent. Existing
-`Alerts:Enabled` / `Alerts__Enabled` behavior is unchanged; this correction applies to
-the nested evaluation, dispatch, delivery-channel, and operations settings.
+in deployment manifests. Defaults are unchanged when a key is absent. Out-of-range
+values under `Limits:Validation` and `Alerts` now fail startup validation instead of
+being ignored. Existing `Alerts:Enabled` / `Alerts__Enabled` behavior is unchanged;
+this correction applies to the nested evaluation, dispatch, delivery-channel, and
+operations settings.
+
+`Guardrails:Overrides` is checked at startup too. A key that is not an operation class,
+or a value that is not `DirectExecute`, `RequiresApproval` or `Blocked`, stops startup.
+Remove `Guardrails__Overrides__StudioDraftMutation`: that operation class no longer
+exists.
 
 ### Single-tenant deployments are the default
 
@@ -708,7 +715,7 @@ The functional query is not inferred. Configure it on the deploy operation's par
 | `telemetry.golden_query.url` with `telemetry.golden_query.expected_contains` or `expected_sha256` (and optionally `forbidden_contains`) | Cloud backends; also the candidate correctness gate | Public HTTPS query and expectations. They must also hold for the restored prior revision. |
 | `rollback.functional_query.expected_contains`, `rollback.functional_query.expected_sha256`, `rollback.functional_query.forbidden_contains` | Cloud backends | Rollback-only expectations for the `telemetry.golden_query.url` query. Each is read only when the matching `telemetry.golden_query.*` expectation is not set. |
 
-An expectation the correct answer cannot meet, such as the same text as both expected and forbidden, makes every rollback fail. The rollback window is `deployment.rollback.observation_timeout_seconds` (default 300, at most 1800). If proof does not arrive in time, the operation does not report a restore. It becomes `Failed` with `rollback.functional_query_failed` when the functional query got a wrong answer, an error envelope or no answer from the restored target. It becomes `ManualInterventionRequired` with `rollback.functional_query_unproven` when no functional query was configured or attempted, or with `rollback.readiness_unproven` when no restored endpoint was healthy. A serving revision that is not the prior one is `ManualInterventionRequired` with `rollback.identity_mismatch` at once.
+An expectation the correct answer cannot meet, such as the same text as both expected and forbidden, makes every rollback fail. The rollback window is `deployment.rollback.observation_timeout_seconds` (default 300, at most 1800). If proof does not arrive in time, the operation does not report a restore. It becomes `Failed` with `rollback.functional_query_failed` when the functional query got a wrong answer, an error envelope or no answer from the restored target. It becomes `ManualInterventionRequired` with `rollback.functional_query_unproven` when no functional query was configured or attempted, with `rollback.readiness_unproven` when no restored endpoint was healthy, or with `rollback.identity_unproven` when restored endpoints are healthy but the restored revision identity could not be proven. A serving revision that is not the prior one is `ManualInterventionRequired` with `rollback.identity_mismatch` at once.
 
 To return to an image that is not [eligible](#rollback-target-eligibility), stop all database writers and restore its matching verified backup before starting it. Validate schema/version alignment and retained data, then readmit traffic — see [Back up and restore](backup-and-restore.md).
 

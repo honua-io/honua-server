@@ -55,7 +55,7 @@ public sealed partial class WorkflowPackageEndpointsTests
             publicationId,
             target = "Schedule",
             enabled = false,
-            schedule = new { cronExpression = "0 0 * * *", timeZone = "UTC", enabled = false }
+            schedule = new { cronExpression = "0 0 * * *", timeZone = "UTC", enabled = true }
         });
         using var agent = await CreateWorkflowAgentAsync();
         using var response = await agent.PostAsJsonAsync(

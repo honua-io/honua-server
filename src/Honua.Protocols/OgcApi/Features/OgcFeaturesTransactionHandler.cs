@@ -455,7 +455,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         var resource = target.Validation.Resource!;
         await _mutationEventService.InvalidatePublishedLayerAsync(target.Validation.Publication!, layerId);
         var updated = await CommittedEditReadback.ReadOrFallbackAsync(
-            () => _featureReader.GetAsync(layerId, row.ObjectId, cancellationToken), null).ConfigureAwait(false);
+            () => _featureReader.GetAsync(layerId, row.ObjectId, cancellationToken), null, _logger).ConfigureAwait(false);
         await PublishUpdateMutationAsync(target, response, updated).ConfigureAwait(false);
         HonuaTelemetry.SetSuccess(response.Activity);
         var hasQueryAccess = await AccessPolicyHelpers.IsResourceAccessibleAsync(
@@ -494,7 +494,8 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         var projected = await CommittedEditReadback.ReadOrFallbackAsync(
             () => OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
                 _featureReader, target.Storage.LayerId, payload.Resource, target.Storage.Feature.ObjectId, crs, cancellationToken),
-            null).ConfigureAwait(false);
+            null,
+            _logger).ConfigureAwait(false);
         if (projected is not { } projectedFeature)
         {
             return Results.NoContent();
@@ -1701,7 +1702,8 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     createdObjectIds,
                     inputCrs,
                     cancellationToken),
-                ImmutableDictionary<long, Feature>.Empty).ConfigureAwait(false)
+                ImmutableDictionary<long, Feature>.Empty,
+                _logger).ConfigureAwait(false)
             : ImmutableDictionary<long, Feature>.Empty;
 
         var results = new BatchOperationResult[operationCount];

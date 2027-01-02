@@ -58,4 +58,6 @@ public static class MetadataCompatibilityCode
     public const string PolicyReferenceMissing = "metadata.compat.policy.reference_missing";
 
     public const string ScriptBeforeContractMismatch = "metadata.compat.script.before_contract_mismatch";
+
+    public const string TargetEnvironmentNotAllowed = "metadata.compat.target_environment.not_allowed";
 }

@@ -185,6 +185,15 @@ public static partial class MetadataCompatibilityAnalyzer
         IReadOnlyList<MetadataDataScriptEntry> dataScripts)
     {
         if (findings.Any(static finding =>
+            finding.Code == MetadataCompatibilityCode.TargetEnvironmentNotAllowed))
+        {
+            return Rollback(
+                MetadataRollbackReadinessClassification.Manual,
+                "Target environment is not included in the release package's declared target environments.",
+                requiresManualAction: true);
+        }
+
+        if (findings.Any(static finding =>
             finding.Code == MetadataCompatibilityCode.StateUnavailable ||
             finding.Code == MetadataCompatibilityCode.ScriptBeforeContractMismatch ||
             finding.CoverageState == MetadataCompatibilityCoverageState.Unknown))

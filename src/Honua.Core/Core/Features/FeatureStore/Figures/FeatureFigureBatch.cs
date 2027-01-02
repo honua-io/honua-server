@@ -2,10 +2,12 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Data.Common;
 using System.Globalization;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Resilience;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 
@@ -17,7 +19,7 @@ public sealed record FeatureFigureSource(IFeatureReader Reader, int LayerId, Fea
 // row filters and field masks to each figure as to a feature query. Scalar figures share one
 // statistics query; a figure that fails is reported on its own and the others still run.
 [RequiresPublishedLayerScope]
-public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Object resource, FeatureFigureLimits limits)
+public sealed partial class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Object resource, FeatureFigureLimits limits)
 {
     private const string GroupCountAlias = "figure_count";
     private const string GroupValueAlias = "figure_value";
@@ -25,6 +27,8 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
     private const string RangeMaxAlias = "figure_max";
     private const string BinIndexColumn = "bin_idx";
     private const string BinCountColumn = "count";
+    private const string StatementCanceledSqlState = "57014";
+    private const int StatementTimeoutRetryAfterSeconds = 5;
 
     private readonly FeatureFigureSource _source = source with { Query = WithoutPaging(source.Query) };
 
@@ -35,6 +39,23 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(figures);
+        try
+        {
+            return await RunFiguresAsync(figures, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException && IsStatementTimeout(exception))
+        {
+            throw new ServiceUnavailableException(
+                "The figures exceeded the database statement time limit. Narrow the request or retry later.",
+                StatementTimeoutRetryAfterSeconds,
+                exception);
+        }
+    }
+
+    private async Task<IReadOnlyList<FeatureFigureOutcome>> RunFiguresAsync(
+        IReadOnlyList<FeatureFigureRequest> figures,
+        CancellationToken cancellationToken)
+    {
         var outcomes = new FeatureFigureOutcome?[figures.Count];
         var scalars = new List<ScalarFigure>();
         for (var index = 0; index < figures.Count; index++)
@@ -266,99 +287,6 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
         _ => [new(columns.Order)],
     };
 
-    private async Task<FeatureFigureOutcome> RunHistogramAsync(
-        FeatureFigureRequest figure,
-        MetadataV2Field field,
-        CancellationToken cancellationToken)
-    {
-        var range = figure is { Min: { } min, Max: { } max }
-            ? new HistogramRange(min, max, Count: null)
-            : await ReadRangeAsync(field, cancellationToken).ConfigureAwait(false);
-        if (range is null)
-        {
-            return new HistogramFigureOutcome(figure.Name, []);
-        }
-
-        if (!double.IsFinite(range.Min) || !double.IsFinite(range.Max))
-        {
-            throw new InvalidOperationException("Histogram range bounds must be finite numbers.");
-        }
-
-        if (range.Max <= range.Min)
-        {
-            return new HistogramFigureOutcome(figure.Name, [new FeatureFigureBin(range.Min, range.Max, range.Count ?? 0)]);
-        }
-
-        var boundaries = Boundaries(range, FeatureFigureRules.HistogramBins(figure));
-        var bin = new BinDefinition { Type = BinType.FixedBoundaries, Field = field.Name, Boundaries = boundaries };
-        var rows = await _source.Reader.QueryBinsAsync(_source.LayerId, _source.Query, bin, cancellationToken).ConfigureAwait(false);
-        return new HistogramFigureOutcome(figure.Name, CountIntoBins(boundaries, rows));
-    }
-
-    private sealed record HistogramRange(double Min, double Max, long? Count);
-
-    private async Task<HistogramRange?> ReadRangeAsync(MetadataV2Field field, CancellationToken cancellationToken)
-    {
-        var query = _source.Query with
-        {
-            OutStatistics =
-            [
-                Statistic(StatisticType.Min, field.Name, RangeMinAlias) with { FieldType = field.Type },
-                Statistic(StatisticType.Max, field.Name, RangeMaxAlias) with { FieldType = field.Type },
-                Statistic(StatisticType.Count, field.Name, GroupCountAlias),
-            ],
-        };
-        var row = await ReadSingleRowAsync(query, cancellationToken).ConfigureAwait(false);
-        return row?.GetValueOrDefault(RangeMinAlias) is { } min && row.GetValueOrDefault(RangeMaxAlias) is { } max
-            ? new HistogramRange(
-                Convert.ToDouble(min, CultureInfo.InvariantCulture),
-                Convert.ToDouble(max, CultureInfo.InvariantCulture),
-                Convert.ToInt64(row.GetValueOrDefault(GroupCountAlias) ?? 0L, CultureInfo.InvariantCulture))
-            : null;
-    }
-
-    private static ImmutableArray<double> Boundaries(HistogramRange range, int bins)
-    {
-        // Divide by bins before multiplying by step so wide finite ranges (e.g. [0, 1e308]
-        // or [-1e308, 1e308]) never overflow (range.Max - range.Min) * step to Infinity.
-        var width = (range.Max / bins) - (range.Min / bins);
-        var builder = ImmutableArray.CreateBuilder<double>(bins + 1);
-        builder.Add(range.Min);
-        for (var step = 1; step < bins; step++)
-        {
-            var boundary = range.Min + (width * step);
-            if (!double.IsFinite(boundary))
-            {
-                var t = (double)step / bins;
-                boundary = ((1.0 - t) * range.Min) + (t * range.Max);
-            }
-
-            builder.Add(boundary);
-        }
-
-        builder.Add(range.Max);
-        return builder.MoveToImmutable();
-    }
-
-    private static FeatureFigureBin[] CountIntoBins(
-        ImmutableArray<double> boundaries,
-        ImmutableArray<IReadOnlyDictionary<string, object?>> rows)
-    {
-        var counts = new long[boundaries.Length - 1];
-        foreach (var row in rows)
-        {
-            if (row.GetValueOrDefault(BinIndexColumn) is { } index)
-            {
-                counts[Convert.ToInt32(index, CultureInfo.InvariantCulture)] +=
-                    Convert.ToInt64(row.GetValueOrDefault(BinCountColumn) ?? 0L, CultureInfo.InvariantCulture);
-            }
-        }
-
-        return counts
-            .Select((count, index) => new FeatureFigureBin(boundaries[index], boundaries[index + 1], count))
-            .ToArray();
-    }
-
     private async Task<IReadOnlyDictionary<string, object?>?> ReadSingleRowAsync(
         FeatureQuery query,
         CancellationToken cancellationToken)
@@ -382,7 +310,50 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
     }
 
     private static bool IsFigureFault(Exception exception)
-        => exception is not (OperationCanceledException or OutOfMemoryException);
+        => exception is not (OperationCanceledException or OutOfMemoryException or ServiceUnavailableException)
+            && !IsTransientStoreOutage(exception);
+
+    private static bool IsTransientStoreOutage(Exception exception)
+    {
+        if (StartupDatabaseResilience.IsTransientDatabaseConnectivityError(exception)
+            || StartupDatabaseResilience.IsTransientConnectivityError(exception))
+        {
+            return true;
+        }
+
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is AggregateException aggregate && aggregate.InnerExceptions.Count > 0)
+            {
+                return aggregate.InnerExceptions.Any(IsTransientStoreOutage);
+            }
+
+            if (current is DbException dbException && IsTransientDbFailure(dbException))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsTransientDbFailure(DbException exception)
+        => exception.IsTransient
+            || exception.SqlState == StatementCanceledSqlState
+            || StartupDatabaseResilience.IsTransientSqlState(exception.SqlState);
+
+    private static bool IsStatementTimeout(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is DbException { SqlState: StatementCanceledSqlState })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static FailedFigureOutcome Failure(FeatureFigureRequest figure, Exception exception) => exception switch
     {

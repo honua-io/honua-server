@@ -416,12 +416,13 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
 
     private static WorkflowPackageService CreateService(
         IWorkflowPackageStore packages,
-        IWorkflowDefinitionStore definitions)
+        IWorkflowDefinitionStore definitions,
+        TimeProvider? clock = null)
         => new(
             packages,
             new EchoNodeRegistry(),
             new AllowingJobService(),
-            TimeProvider.System,
+            clock ?? TimeProvider.System,
             NullLogger<WorkflowPackageService>.Instance,
             definitions);
 
@@ -646,9 +647,11 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
 
     private sealed class HookedDefinitionStore(
         FakeWorkflowDefinitionStore inner,
-        Func<int, WorkflowDefinition, CancellationToken, Task> beforeSet) : IWorkflowDefinitionStore
+        Func<int, WorkflowDefinition, CancellationToken, Task> beforeSet,
+        Func<int, string, CancellationToken, Task>? beforeHold = null) : IWorkflowDefinitionStore
     {
         private int _sets;
+        private int _holds;
 
         public int Removals { get; private set; }
 
@@ -742,7 +745,15 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
             CancellationToken cancellationToken = default)
             => inner.ReleaseTriggerClaimAsync(workflowId, cursorKind, marker, cancellationToken);
 
-        public Task<ResourceHold?> TryHoldScheduleChangesAsync(string packageId, CancellationToken cancellationToken = default)
-            => inner.TryHoldScheduleChangesAsync(packageId, cancellationToken);
+        public async Task<ResourceHold?> TryHoldScheduleChangesAsync(string packageId, CancellationToken cancellationToken = default)
+        {
+            var call = Interlocked.Increment(ref _holds);
+            if (beforeHold is not null)
+            {
+                await beforeHold(call, packageId, cancellationToken).ConfigureAwait(false);
+            }
+
+            return await inner.TryHoldScheduleChangesAsync(packageId, cancellationToken).ConfigureAwait(false);
+        }
     }
 }

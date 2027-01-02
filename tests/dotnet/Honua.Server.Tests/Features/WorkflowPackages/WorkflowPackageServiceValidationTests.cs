@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.WorkflowPackages.Domain;
 using Honua.Server.Features.WorkflowPackages;
+using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Features.WorkflowPackages;
 
@@ -104,5 +105,37 @@ public sealed class WorkflowPackageServiceValidationTests
 
         WorkflowPackageService.BuildRunProvenance(publicationProvenance, requestParameters: null)
             .Should().BeEquivalentTo(publicationProvenance);
+    }
+
+    [UnitTheory]
+    [InlineData("MULTI_STEP_NOT_EXECUTABLE", WorkflowPublicationTarget.Job)]
+    [InlineData("MULTI_STEP_NOT_EXECUTABLE", WorkflowPublicationTarget.ProcessEndpoint)]
+    [InlineData("GEOPROCESS_STEP_NOT_FIRST", WorkflowPublicationTarget.Job)]
+    [InlineData("NO_EXECUTABLE_STEP", WorkflowPublicationTarget.ProcessEndpoint)]
+    public void IsDirectSubmitOnlyValidation_DirectSubmitCodes_RetainedForDirectTargets(
+        string code,
+        WorkflowPublicationTarget target)
+    {
+        var failure = new GeoprocessingValidationFailure { Code = code, Message = "Direct submit unsupported.", FieldPath = "steps" };
+
+        WorkflowPackageService.IsDirectSubmitOnlyValidation(failure, target, orchestrationAvailable: true)
+            .Should().BeFalse();
+    }
+
+    [UnitTheory]
+    [InlineData("MULTI_STEP_NOT_EXECUTABLE")]
+    [InlineData("GEOPROCESS_STEP_NOT_FIRST")]
+    [InlineData("NO_EXECUTABLE_STEP")]
+    public void IsDirectSubmitOnlyValidation_DirectSubmitCodes_SuppressedForPackageValidationAndSchedule(
+        string code)
+    {
+        var failure = new GeoprocessingValidationFailure { Code = code, Message = "Direct submit unsupported.", FieldPath = "steps" };
+
+        WorkflowPackageService.IsDirectSubmitOnlyValidation(failure, target: null, orchestrationAvailable: false)
+            .Should().BeTrue();
+        WorkflowPackageService.IsDirectSubmitOnlyValidation(failure, WorkflowPublicationTarget.Schedule, orchestrationAvailable: true)
+            .Should().BeTrue();
+        WorkflowPackageService.IsDirectSubmitOnlyValidation(failure, WorkflowPublicationTarget.Schedule, orchestrationAvailable: false)
+            .Should().BeTrue();
     }
 }

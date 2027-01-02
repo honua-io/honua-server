@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -231,7 +230,7 @@ internal sealed partial class FeatureQueryBuilder
         }
     }
 
-    private static ImmutableArray<double> ValidateFixedBoundaries(BinDefinition bin)
+    private static void ValidateFixedBoundaries(BinDefinition bin)
     {
         if (!bin.Boundaries.HasValue || bin.Boundaries.Value.IsDefault || bin.Boundaries.Value.Length < 2)
         {
@@ -251,45 +250,58 @@ internal sealed partial class FeatureQueryBuilder
                 throw new ArgumentException("Bin boundary values must be strictly increasing.", nameof(bin));
             }
         }
-
-        return boundaries;
     }
 
-    private static void AppendFixedBoundaryCases(StringBuilder sql, string numericExpr, ImmutableArray<double> boundaries)
+    private static string SqlBoundary(double boundary) => boundary.ToString(CultureInfo.InvariantCulture);
+
+    private static string FixedBoundaryCondition(string numericExpr, BinDefinition bin, int binIndex)
     {
-        sql.Append("SELECT CASE ");
-        for (var i = 0; i < boundaries.Length - 1; i++)
+        var boundaries = bin.Boundaries!.Value;
+        var isLast = binIndex == boundaries.Length - 2;
+        var conditions = new List<string>();
+        if (binIndex > 0 || !bin.OuterBinsAreOpen)
         {
-            var lower = boundaries[i].ToString(CultureInfo.InvariantCulture);
-            var upper = boundaries[i + 1].ToString(CultureInfo.InvariantCulture);
-            sql.Append(CultureInfo.InvariantCulture,
-                $"WHEN {numericExpr} >= {lower} AND {numericExpr} < {upper} THEN {i} ");
+            conditions.Add($"{numericExpr} >= {SqlBoundary(boundaries[binIndex])}");
         }
 
-        var lastLower = boundaries[^2].ToString(CultureInfo.InvariantCulture);
-        var lastUpper = boundaries[^1].ToString(CultureInfo.InvariantCulture);
-        sql.Append(CultureInfo.InvariantCulture,
-            $"WHEN {numericExpr} >= {lastLower} AND {numericExpr} <= {lastUpper} THEN {boundaries.Length - 2} END AS bin_idx, CASE ");
-        for (var i = 0; i < boundaries.Length - 1; i++)
+        if (!isLast || !bin.OuterBinsAreOpen)
         {
-            var lower = boundaries[i].ToString(CultureInfo.InvariantCulture);
-            var op = i == boundaries.Length - 2 ? "<=" : "<";
-            var upper = boundaries[i + 1].ToString(CultureInfo.InvariantCulture);
-            sql.Append(CultureInfo.InvariantCulture,
-                $"WHEN {numericExpr} >= {lower} AND {numericExpr} {op} {upper} THEN {lower}::double precision ");
+            conditions.Add($"{numericExpr} {(isLast ? "<=" : "<")} {SqlBoundary(boundaries[binIndex + 1])}");
         }
 
-        sql.Append("END AS \"lowerBoundary\", CASE ");
-        for (var i = 0; i < boundaries.Length - 1; i++)
+        return conditions.Count == 0 ? $"{numericExpr} IS NOT NULL" : string.Join(" AND ", conditions);
+    }
+
+    private static string FixedBoundaryRange(string numericExpr, BinDefinition bin)
+        => bin.OuterBinsAreOpen
+            ? $"{numericExpr} NOT IN ('NaN', 'Infinity', '-Infinity')"
+            : $"{numericExpr} >= {SqlBoundary(bin.Boundaries!.Value[0])} AND {numericExpr} <= {SqlBoundary(bin.Boundaries!.Value[^1])}";
+
+    private static void AppendFixedBoundaryCases(StringBuilder sql, string numericExpr, BinDefinition bin)
+    {
+        var boundaries = bin.Boundaries!.Value;
+        var conditions = Enumerable.Range(0, boundaries.Length - 1)
+            .Select(binIndex => FixedBoundaryCondition(numericExpr, bin, binIndex))
+            .ToArray();
+
+        sql.Append("SELECT ");
+        AppendBinCase(sql, conditions, static binIndex => binIndex.ToString(CultureInfo.InvariantCulture));
+        sql.Append(" AS bin_idx, ");
+        AppendBinCase(sql, conditions, binIndex => $"{SqlBoundary(boundaries[binIndex])}::double precision");
+        sql.Append(" AS \"lowerBoundary\", ");
+        AppendBinCase(sql, conditions, binIndex => $"{SqlBoundary(boundaries[binIndex + 1])}::double precision");
+        sql.Append(" AS \"upperBoundary\"");
+    }
+
+    private static void AppendBinCase(StringBuilder sql, string[] conditions, Func<int, string> valueForBin)
+    {
+        sql.Append("CASE ");
+        for (var binIndex = 0; binIndex < conditions.Length; binIndex++)
         {
-            var lower = boundaries[i].ToString(CultureInfo.InvariantCulture);
-            var op = i == boundaries.Length - 2 ? "<=" : "<";
-            var upper = boundaries[i + 1].ToString(CultureInfo.InvariantCulture);
-            sql.Append(CultureInfo.InvariantCulture,
-                $"WHEN {numericExpr} >= {lower} AND {numericExpr} {op} {upper} THEN {upper}::double precision ");
+            sql.Append(CultureInfo.InvariantCulture, $"WHEN {conditions[binIndex]} THEN {valueForBin(binIndex)} ");
         }
 
-        sql.Append("END AS \"upperBoundary\"");
+        sql.Append("END");
     }
 
     private CoreParameterizedQuery BuildFixedBoundariesBinsQuery(
@@ -298,7 +310,7 @@ internal sealed partial class FeatureQueryBuilder
         BinDefinition bin,
         CoreGeometryStorageType geometryStorageType)
     {
-        var boundaries = ValidateFixedBoundaries(bin);
+        ValidateFixedBoundaries(bin);
 
         var sql = _stringBuilderPool.Get();
         try
@@ -308,7 +320,7 @@ internal sealed partial class FeatureQueryBuilder
             var fieldExpr = GetFieldExpression(bin.Field);
             var numericExpr = BuildNullableBinNumericExpression(fieldExpr);
 
-            AppendFixedBoundaryCases(sql, numericExpr, boundaries);
+            AppendFixedBoundaryCases(sql, numericExpr, bin);
             AppendBinStatisticsColumns(sql, bin);
 
             sql.Append(CultureInfo.InvariantCulture,
@@ -318,10 +330,7 @@ internal sealed partial class FeatureQueryBuilder
             AppendTemporalFilter(sql, query, ref paramIndex, parameters);
             AppendSpatialFilter(sql, query, geometryStorageType, ref paramIndex, parameters);
 
-            var rangeLower = boundaries[0].ToString(CultureInfo.InvariantCulture);
-            var rangeUpper = boundaries[^1].ToString(CultureInfo.InvariantCulture);
-            sql.Append(CultureInfo.InvariantCulture,
-                $" AND {numericExpr} >= {rangeLower} AND {numericExpr} <= {rangeUpper}");
+            sql.Append(CultureInfo.InvariantCulture, $" AND {FixedBoundaryRange(numericExpr, bin)}");
 
             sql.Append(" GROUP BY bin_idx, \"lowerBoundary\", \"upperBoundary\"");
             sql.Append(" ORDER BY bin_idx");

@@ -197,7 +197,8 @@ internal sealed partial class ODataBatchHandler
 
         var reloaded = await CommittedEditReadback.ReadOrFallbackAsync(
             () => outcome.Layer.Reader.GetAsync(outcome.Layer.StorageLayerId, outcome.ObjectId, cancellationToken),
-            null).ConfigureAwait(false);
+            null,
+            _logger).ConfigureAwait(false);
         return reloaded is { } createdFeature
             ? FormatCommittedCreateResponse(outcome, createdFeature, cancellationToken)
             : CreateIdentityOnlyAcknowledgement(outcome, headers);
@@ -259,7 +260,8 @@ internal sealed partial class ODataBatchHandler
 
         var persistedFeature = await CommittedEditReadback.ReadOrFallbackAsync(
             () => outcome.Layer.Reader.GetAsync(outcome.Layer.StorageLayerId, outcome.PersistedObjectId, cancellationToken),
-            null).ConfigureAwait(false);
+            null,
+            _logger).ConfigureAwait(false);
         return persistedFeature.HasValue
             ? FormatCommittedUpdateResponse(outcome, persistedFeature.Value, cancellationToken)
             : CreateNoContentUpdateResponse(outcome);

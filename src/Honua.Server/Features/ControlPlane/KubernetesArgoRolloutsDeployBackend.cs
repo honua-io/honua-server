@@ -427,9 +427,8 @@ internal sealed partial class KubernetesArgoRolloutsDeployBackend(
         }
 
         var ready = rollout.Phase == ArgoRolloutPhase.Healthy;
-        var functionalQuery = await RollbackDataPlaneCompletion.ProbeFunctionalQueryAsync(
-                dataPlaneProbe,
-                spec.Parameters,
+        var functionalQuery = await RollbackDataPlaneCompletion.ProbeFunctionalQueryDetailAsync(
+                new RollbackProbeContext(dataPlaneProbe, spec.Parameters, logger),
                 cancellationToken)
             .ConfigureAwait(false);
         var decision = RollbackDataPlaneCompletion.Evaluate(
@@ -440,7 +439,8 @@ internal sealed partial class KubernetesArgoRolloutsDeployBackend(
                 ServingRevision = observedImage,
                 HealthyEndpointCount = ready ? 1 : 0,
                 RegisteredEndpointCount = 1,
-                FunctionalQuery = functionalQuery,
+                FunctionalQuery = functionalQuery.Verdict,
+                FunctionalQueryDetail = functionalQuery.Detail,
                 RollbackStartedAt = RollbackDataPlaneCompletion.ReadObservationStartedAt(spec.Parameters),
                 Window = RollbackDataPlaneCompletion.ReadObservationWindow(spec.Parameters)
             },

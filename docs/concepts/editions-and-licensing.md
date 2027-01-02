@@ -52,14 +52,11 @@ name, including Production and Staging, refuses startup, including when Mode is 
 Disabled mode also sets the default guardrail posture, because the guardrail ladder
 treats the host as Enterprise-equivalent. Administrative configuration changes,
 deploy and rollback, metadata release, seed and service publish operations route
-through approval by default. Studio draft composition is the exception. An
-authorized owner creates, updates, validates, previews, saves, reopens and deletes
-drafts directly, as on a Community host. Studio publication and rollback still wait
-for approval, and so does every agent publication proposal.
+through approval by default.
 `Guardrails__Overrides__<OperationClass>` still takes precedence and applies to the
-whole class. `Guardrails__Overrides__StudioDraftMutation=RequiresApproval` puts
-composition behind approval too. `DirectExecute` on that class removes the approval
-step from Studio publication and rollback; agent publication proposals keep theirs.
+whole class. The classes are `AdminConfigChange`, `Deploy`, `MetadataRelease`, `Seed`,
+`Geoprocess`, `ServicePublish` and `DataImport`. Unrecognized override operation classes or tier values fail startup validation, and
+unparseable runtime overrides log a warning and fail closed to `RequiresApproval`.
 
 Honua does not meter usage or capacity. A signed license that carries capacity terms
 is accepted and those terms are ignored. The edition and signed-license behavior below applies
