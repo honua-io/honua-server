@@ -79,6 +79,7 @@ internal sealed partial class OpsJobTerminalCallback : IJobTerminalCallback
             Body = $"The import{file} into {dataset} did not finish, so the Dataset was not changed.",
             WhatToDo = "Open the Dataset's import report to see why each row or the whole file was rejected, fix the file and import it again.",
             DedupeIdentifier = $"{job.OperationId}:{job.Status}",
+            JobId = job.OperationId,
             OperationInstanceId = job.Audit.OperationInstanceId,
             CorrelationId = job.Audit.CorrelationId,
             AuditId = job.Audit.AuditId,

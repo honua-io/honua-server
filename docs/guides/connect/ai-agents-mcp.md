@@ -275,7 +275,7 @@ Read-only ops tools give an agent the same operational posture a human sees in C
 
 - `honua_ops_health` and `honua://ops/health` — current operational posture.
 - `honua_ops_findings` and `honua://ops/findings` — deterministic findings and recommended actions where real executors exist.
-- `honua_alert_events` — Preview customer GIS alert events and ops notifications. Customer alerting requires explicit opt-in for 2026.1.
+- `honua_alert_events` — Preview customer GIS alert events and ops notifications. Customer alerting requires explicit opt-in for 2026.1. An ops notification carries its title, body, next step, what it is about, and each channel with its delivery status.
 - `honua_operate_events` — fused Operate timeline events.
 - `honua_supported_operation_kinds` — the live catalog of operation classes that can actually be routed.
 
