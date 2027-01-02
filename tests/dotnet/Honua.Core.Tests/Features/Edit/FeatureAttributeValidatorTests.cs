@@ -456,7 +456,7 @@ public sealed class FeatureAttributeValidatorTests
         {
             Name = "shift_times",
             Type = "codedValue",
-            CodedValues = [new MetadataV2CodedValue { Name = "NoonHalf", Code = JsonDocument.Parse("\"12:30\"").RootElement.Clone() }]
+            CodedValues = [new MetadataV2CodedValue { Name = "NoonHalf", Code = JsonElement.Parse("\"12:30\"") }]
         };
         var resource = new MetadataV2Object
         {
