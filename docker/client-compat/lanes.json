@@ -8,6 +8,9 @@
       "paths": [
         "docker/client-compat/gdal/",
         "tests/python/gdal_ogr/",
+        "tests/python/requirements.txt",
+        "tests/python/pytest.ini",
+        "tests/python/conftest.py",
         "scripts/client-compat/convert-gdal-results.py"
       ]
     },
@@ -16,7 +19,11 @@
       "skip_allowance": 7,
       "paths": [
         "docker/client-compat/pyqgis/",
-        "tests/python/pyqgis/"
+        "tests/python/pyqgis/",
+        "tests/python/requirements.txt",
+        "tests/python/pytest.ini",
+        "tests/python/conftest.py",
+        "tests/python/unit/test_pyqgis_evidence_output.py"
       ]
     },
     "openlayers": {
@@ -25,7 +32,19 @@
       "paths": [
         "docker/client-compat/openlayers/",
         "tests/js/openlayers/",
-        "tests/js-browser/maplibre/"
+        "tests/js/package.json",
+        "tests/js/package-lock.json",
+        "tests/js/tsconfig.json",
+        "tests/js/vitest.config.ts",
+        "tests/js/vitest.global.ts",
+        "tests/shared/js-bootstrap.ts",
+        "tests/shared/package.json",
+        "scripts/ci/owned-server.py",
+        "tests/js-browser/maplibre/",
+        "tests/js-browser/package.json",
+        "tests/js-browser/package-lock.json",
+        "tests/js-browser/tsconfig.json",
+        "tests/js-browser/playwright.maplibre.config.ts"
       ]
     },
     "leaflet-gsr": {
@@ -34,9 +53,13 @@
       "paths": [
         "docker/client-compat/leaflet-gsr/",
         "tests/js-browser/leaflet-client/",
+        "tests/js-browser/fixtures/",
         "tests/js-browser/package.json",
         "tests/js-browser/package-lock.json",
-        "tests/js-browser/playwright.config.ts"
+        "tests/js-browser/tsconfig.json",
+        "tests/js-browser/playwright.config.ts",
+        "tests/shared/js-bootstrap.ts",
+        "tests/shared/package.json"
       ]
     },
     "cesium": {
@@ -59,7 +82,9 @@
       "skip_allowance": 1,
       "paths": [
         "docker/client-compat/geopandas/",
-        "tests/python/geopandas_client/"
+        "tests/python/geopandas_client/",
+        "tests/python/pytest.ini",
+        "tests/python/conftest.py"
       ]
     },
     "owslib": {
@@ -67,7 +92,8 @@
       "skip_allowance": 0,
       "paths": [
         "docker/client-compat/owslib/",
-        "tests/python/owslib_client/"
+        "tests/python/owslib_client/",
+        "tests/python/pytest.ini"
       ]
     },
     "duckdb": {
@@ -75,7 +101,8 @@
       "skip_allowance": 0,
       "paths": [
         "docker/client-compat/duckdb/",
-        "tests/python/duckdb_client/"
+        "tests/python/duckdb_client/",
+        "tests/python/pytest.ini"
       ]
     },
     "r-sf": {
@@ -90,7 +117,10 @@
       "skip_allowance": 0,
       "paths": [
         "docker/client-compat/pystac/",
-        "tests/python/stac_client/"
+        "tests/python/stac_client/",
+        "tests/python/pytest.ini",
+        "tests/python/conftest.py",
+        "tests/python/unit/test_stac_validation_outcomes.py"
       ]
     },
     "rustgis": {
@@ -98,7 +128,8 @@
       "skip_allowance": 0,
       "paths": [
         "docker/client-compat/rustgis/",
-        "tests/python/rustgis_client/"
+        "tests/python/rustgis_client/",
+        "tests/python/pytest.ini"
       ]
     },
     "frost": {
@@ -115,6 +146,7 @@
     "docker/client-compat/lanes.json",
     "docker/client-compat/seed/",
     "scripts/client-compat/",
+    "tests/baselines/client-compat/expected-pairs.json",
     "tests/seed/",
     "tests/python/shared/",
     ".github/workflows/client-lanes.yml",

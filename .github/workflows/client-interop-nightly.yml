@@ -47,6 +47,7 @@ jobs:
             docker/client-compat
             scripts/client-compat
             .github/ci-shards.json
+            tests/baselines/client-compat/expected-pairs.json
           sparse-checkout-cone-mode: false
 
       - name: Resolve lanes

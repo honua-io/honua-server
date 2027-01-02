@@ -42,15 +42,62 @@ class PullRequestLaneSelectionTests(unittest.TestCase):
     def test_any_file_that_can_reach_the_image_keeps_the_routed_lanes(self) -> None:
         for path in ("src/Honua.Server/Program.cs", "Dockerfile", "docker/Dockerfile.aot", ".dockerignore",
                      "Directory.Packages.props", "eng/nuget-locks/server.json",
-                     "tests/fixtures/ai-builder/plan.json", "tests/python/requirements.txt"):
+                     "tests/fixtures/ai-builder/plan.json"):
             with self.subTest(path=path):
                 self.assertEqual(["gdal", "owslib"], self.select("tests/dotnet/A.cs", path))
+        self.assertEqual(
+            ["gdal", "pyqgis", "owslib"],
+            self.select("tests/dotnet/A.cs", "tests/python/requirements.txt"),
+        )
 
     def test_an_unknown_change_keeps_the_routed_lanes(self) -> None:
         self.assertEqual(["gdal", "owslib"], self.select())
 
     def test_a_changed_lane_runs_without_being_routed(self) -> None:
         self.assertIn("duckdb", self.select("tests/dotnet/A.cs", "tests/python/duckdb_client/test_wfs.py"))
+
+    def test_openlayers_shared_js_configs_and_lockfiles_select_openlayers_lane(self) -> None:
+        for path in (
+            "tests/js/package.json",
+            "tests/js/package-lock.json",
+            "tests/js/tsconfig.json",
+            "tests/js/vitest.config.ts",
+            "tests/js/vitest.global.ts",
+            "tests/shared/js-bootstrap.ts",
+            "tests/shared/package.json",
+            "scripts/ci/owned-server.py",
+            "tests/js-browser/package.json",
+            "tests/js-browser/package-lock.json",
+            "tests/js-browser/tsconfig.json",
+            "tests/js-browser/playwright.maplibre.config.ts",
+        ):
+            with self.subTest(path=path):
+                selected = client_lanes.pull_request_lanes(self.manifest, [], [path])
+                self.assertIn("openlayers", selected)
+
+    def test_sibling_lanes_select_shared_configs_requirements_and_fixtures(self) -> None:
+        cases = (
+            ("tests/shared/js-bootstrap.ts", {"openlayers", "leaflet-gsr"}),
+            ("tests/shared/package.json", {"openlayers", "leaflet-gsr"}),
+            ("tests/js-browser/tsconfig.json", {"openlayers", "leaflet-gsr"}),
+            ("tests/js-browser/fixtures/test-page.html", {"leaflet-gsr"}),
+            ("tests/python/requirements.txt", {"gdal", "pyqgis"}),
+            ("tests/python/conftest.py", {"gdal", "pyqgis", "geopandas", "pystac"}),
+            (
+                "tests/python/pytest.ini",
+                {"gdal", "pyqgis", "geopandas", "owslib", "duckdb", "pystac", "rustgis"},
+            ),
+            ("tests/python/unit/test_pyqgis_evidence_output.py", {"pyqgis"}),
+            ("tests/python/unit/test_stac_validation_outcomes.py", {"pystac"}),
+            ("tests/baselines/client-compat/expected-pairs.json", set(self.manifest["lanes"])),
+        )
+        for path, expected_lanes in cases:
+            with self.subTest(path=path):
+                selected = set(client_lanes.pull_request_lanes(self.manifest, [], [path]))
+                self.assertTrue(
+                    expected_lanes.issubset(selected),
+                    f"{path} selected {sorted(selected)}, missing {sorted(expected_lanes - selected)}",
+                )
 
     def test_the_image_leaves_out_every_path_named_as_outside(self) -> None:
         patterns = [line.strip() for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()]
@@ -231,6 +278,80 @@ class WorkflowTests(unittest.TestCase):
                 self.assertFalse(aot_probes.validate_reply(
                     spec, aot_probes.HttpReply(500, {"content-type": "application/json"}, b'{"title":"Error"}', 1.0)
                 )[0])
+
+    def test_client_interop_nightly_sparse_checkout_includes_expected_pairs(self) -> None:
+        nightly = (ROOT / ".github/workflows/client-interop-nightly.yml").read_text(encoding="utf-8")
+        self.assertIn("tests/baselines/client-compat/expected-pairs.json", nightly)
+
+
+class ExpectedPairsContractTests(unittest.TestCase):
+    def test_client_lanes_check_rejects_lane_missing_from_expected_pairs(self) -> None:
+        lanes = {
+            "gdal": {"client_lane": "cli", "skip_allowance": 0, "paths": ["docker/client-compat/gdal/"]},
+            "leaflet-gsr": {
+                "client_lane": "js-leaflet-gsr",
+                "skip_allowance": 0,
+                "paths": ["docker/client-compat/leaflet-gsr/"],
+            },
+        }
+        compose_text = (
+            "services:\n"
+            '  gdal:\n    profiles: ["matrix", "gdal"]\n'
+            '  leaflet-gsr:\n    profiles: ["matrix", "leaflet-gsr"]\n'
+        )
+        shards = {"shards": [{"name": "geoservices", "client_lanes": ["gdal", "leaflet-gsr"]}]}
+        expected_pairs = [{"client_lane": "cli", "protocol": "featureserver"}]
+        inputs = client_lanes.LaneCheckInputs(compose_text=compose_text, shards=shards, expected_pairs=expected_pairs)
+        found = client_lanes.problems(lanes, inputs)
+        self.assertTrue(
+            any("leaflet-gsr" in msg and "js-leaflet-gsr" in msg for msg in found),
+            f"expected missing-expected-pairs problem for leaflet-gsr, got: {found}",
+        )
+
+    def test_client_lanes_check_cli_succeeds_for_repository_manifest(self) -> None:
+        result = subprocess.run(
+            ["python3", str(ROOT / "scripts/client-compat/client_lanes.py"), "check"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_diff_baselines_strict_rejects_leaflet_gsr_when_mapserver_is_dropped(self) -> None:
+        envelope = {
+            "schema_version": "1.0",
+            "client_lane": "js-leaflet-gsr",
+            "protocol": "featureserver",
+            "client_version": "test",
+            "results": [{"test_case_id": "CONN-01", "status": "pass"}],
+            "summary": {"passed": 1, "failed": 0, "skipped": 0},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            current = root / "current/leaflet-gsr"
+            current.mkdir(parents=True)
+            (current / "run-js-leaflet-gsr-featureserver.cert.json").write_text(
+                json.dumps(envelope), encoding="utf-8"
+            )
+            result = subprocess.run(
+                [
+                    "python3",
+                    str(ROOT / "scripts/client-compat/diff-baselines.py"),
+                    "--baselines",
+                    str(ROOT / "tests/baselines/client-compat"),
+                    "--current",
+                    str(root / "current"),
+                    "--gap-report",
+                    str(root / "gap.md"),
+                    "--client-lanes",
+                    "js-leaflet-gsr",
+                    "--allow-missing-baselines",
+                    "--strict",
+                ],
+                capture_output=True,
+                text=True,
+            )
+        self.assertNotEqual(0, result.returncode, "dropping mapserver envelope must fail strict gate")
+        self.assertIn("js-leaflet-gsr/mapserver", result.stderr)
 
 
 if __name__ == "__main__":

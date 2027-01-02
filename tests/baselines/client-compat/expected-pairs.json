@@ -63,6 +63,16 @@
       "nightly_only": true
     },
     {
+      "client_lane": "js-leaflet-gsr",
+      "protocol": "featureserver",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "js-leaflet-gsr",
+      "protocol": "mapserver",
+      "nightly_only": true
+    },
+    {
       "client_lane": "desktop-qgis",
       "protocol": "ogc-features"
     },
