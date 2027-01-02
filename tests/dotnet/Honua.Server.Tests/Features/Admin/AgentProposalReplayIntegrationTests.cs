@@ -97,6 +97,7 @@ public sealed partial class AgentProposalReplayIntegrationTests : IAsyncLifetime
         builder.UseSetting("Oidc:Generic:Authority", Issuer);
         builder.UseSetting("Oidc:Generic:ClientId", Audience);
         builder.UseSetting("Oidc:Generic:DisplayName", "Test IdP");
+        builder.UseSetting("Authentication:PortalToken:RequireHttps", "false");
         builder.UseSetting("Authentication:OperatorBearer:Enabled", "true");
         builder.UseSetting("Authentication:OperatorBearer:SigningKey", OperatorBearerSigningKey);
     }
