@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -184,5 +185,85 @@ internal sealed partial class ODataSearchService
         return groupContext.ExpandOptions.SelectFields is { Count: > 0 } selectedFields
             ? ODataUtilityService.ApplySelect(payload, string.Join(",", selectedFields))
             : payload;
+    }
+
+    private const string ExpandFormatItemKey = "OData.Search.ExpandFormat";
+
+    [RequiresPublishedLayerScope]
+    private async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandWithFormatAsync(
+        (string Expand, MetadataV2Object Resource, int SourceStorageLayerId) target,
+        (long[] ObjectIds, HttpContext? Context, string? Format) request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Context is null || request.Format is null)
+        {
+            return await ProcessExpandAsync(
+                target.Expand, target.Resource, target.SourceStorageLayerId, request.ObjectIds, request.Context, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var hadPrevious = request.Context.Items.TryGetValue(ExpandFormatItemKey, out var previous);
+        request.Context.Items[ExpandFormatItemKey] = request.Format;
+        try
+        {
+            return await ProcessExpandAsync(
+                target.Expand, target.Resource, target.SourceStorageLayerId, request.ObjectIds, request.Context, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            if (hadPrevious)
+            {
+                request.Context.Items[ExpandFormatItemKey] = previous;
+            }
+            else
+            {
+                request.Context.Items.Remove(ExpandFormatItemKey);
+            }
+        }
+    }
+
+    private static string? ResolveExpandFormat(HttpContext context)
+        => context.Items.TryGetValue(ExpandFormatItemKey, out var formatObj) && formatObj is string format
+            ? format
+            : ODataRequestValidation.GetQueryValue(context.Request.Query, "$format");
+
+    internal static string? ResolveEffectiveExpandForContext(string? expand, MetadataV2Object resource)
+    {
+        if (string.IsNullOrWhiteSpace(expand))
+        {
+            return expand;
+        }
+
+        var expandedSegments = new List<string>();
+        foreach (var raw in ODataContextSelection.SplitTopLevel(expand))
+        {
+            var trimmed = raw.Trim();
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            AppendExpandedSegment(trimmed, resource, expandedSegments);
+        }
+
+        return expandedSegments.Count == 0 ? null : string.Join(",", expandedSegments);
+    }
+
+    private static void AppendExpandedSegment(string trimmed, MetadataV2Object resource, List<string> expandedSegments)
+    {
+        var optionIndex = trimmed.IndexOf('(');
+        var name = optionIndex < 0 ? trimmed : trimmed[..optionIndex].Trim();
+        var suffix = optionIndex < 0 ? string.Empty : trimmed[optionIndex..];
+        if (!name.Equals("*", StringComparison.Ordinal))
+        {
+            expandedSegments.Add(trimmed);
+            return;
+        }
+
+        foreach (var relationship in resource.Relationships)
+        {
+            expandedSegments.Add($"{relationship.Name}{suffix}");
+        }
     }
 }

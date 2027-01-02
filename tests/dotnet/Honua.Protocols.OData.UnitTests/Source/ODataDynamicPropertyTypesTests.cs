@@ -186,5 +186,26 @@ public sealed class ODataDynamicPropertyTypesTests
             .Should().BeFalse();
     }
 
+    [Fact]
+    public void ApplySelect_RetainsTypeAnnotationsForSelectedFieldsAndDropsUnselected()
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["ObjectId"] = 7L,
+            ["LayerId"] = 0,
+            ["opened@odata.type"] = "#Date",
+            ["opened"] = "2026-01-31",
+            ["amount@odata.type"] = "#Decimal",
+            ["amount"] = 12.5m
+        };
+
+        var selected = Honua.Protocols.OData.Services.ODataUtilityService.ApplySelect(payload, "opened");
+
+        selected.Should().ContainKey("opened");
+        selected.Should().ContainKey("opened@odata.type");
+        selected.Should().NotContainKey("amount");
+        selected.Should().NotContainKey("amount@odata.type");
+    }
+
     private static JsonElement Element(string json) => JsonElement.Parse(json);
 }

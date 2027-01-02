@@ -784,7 +784,11 @@ internal sealed partial class ODataQueryHandler(
             var response = new ODataResponse
             {
                 Context = ODataUtilityService.ShouldIncludeContext(context.Request, format)
-                    ? ODataUtilityService.BuildContextUrl(baseUrl, "Features", select: select, expand: expand)
+                    ? ODataUtilityService.BuildContextUrl(
+                        baseUrl,
+                        "Features",
+                        select: select,
+                        expand: ODataSearchService.ResolveEffectiveExpandForContext(expand, resource))
                     : null,
                 Count = count == true ? queryResult.TotalCount : null,
                 NextLink = nextLink,
@@ -924,7 +928,11 @@ internal sealed partial class ODataQueryHandler(
         var response = new ODataResponse
         {
             Context = ODataUtilityService.ShouldIncludeContext(context.Request, format)
-                ? ODataUtilityService.BuildContextUrl(baseUrl, "Features", select: select, expand: expand)
+                ? ODataUtilityService.BuildContextUrl(
+                    baseUrl,
+                    "Features",
+                    select: select,
+                    expand: ODataSearchService.ResolveEffectiveExpandForContext(expand, resource))
                 : null,
             Count = totalCount,
             NextLink = null,

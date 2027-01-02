@@ -3,7 +3,6 @@
 
 using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -35,6 +34,7 @@ internal sealed record ODataSearchRequest(
     public string? OrderBy { get; init; }
     public string? Select { get; init; }
     public string? Expand { get; init; }
+    public string? Format { get; init; }
     public BoundingBox? Bbox { get; init; }
     public HttpContext? Context { get; init; }
 }
@@ -186,7 +186,8 @@ internal sealed partial class ODataSearchService
             cancellationToken).ConfigureAwait(false);
 
         var hiddenFields = resource.HiddenSchemaFieldNames();
-        var propertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, format: null)
+        var includeContext = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, request.Format);
+        var propertyTypes = includeContext
             ? ODataDynamicPropertyTypes.From(resource)
             : ODataDynamicPropertyTypes.None;
 
@@ -208,12 +209,9 @@ internal sealed partial class ODataSearchService
         if (!string.IsNullOrWhiteSpace(expand))
         {
             var objectIds = result.Items.Select(feature => feature.Id).ToArray();
-            var expanded = await ProcessExpandAsync(
-                expand,
-                resource,
-                resolvedLayer.StorageLayerId,
-                objectIds,
-                context,
+            var expanded = await ProcessExpandWithFormatAsync(
+                (expand, resource, resolvedLayer.StorageLayerId),
+                (objectIds, context, request.Format),
                 cancellationToken).ConfigureAwait(false);
 
             foreach (var featureData in featuresData)
@@ -255,12 +253,19 @@ internal sealed partial class ODataSearchService
                 orderby,
                 count,
                 expand,
+                format: request.Format,
                 search: searchExpression);
         }
 
         return new ODataSearchResult
         {
-            Context = ODataUtilityService.BuildContextUrl(baseUrl, "Features", select: select, expand: expand),
+            Context = includeContext
+                ? ODataUtilityService.BuildContextUrl(
+                    baseUrl,
+                    "Features",
+                    select: select,
+                    expand: ResolveEffectiveExpandForContext(expand, resource))
+                : null,
             Count = totalCount,
             Value = selected,
             NextLink = nextLink
@@ -742,7 +747,7 @@ internal sealed partial class ODataSearchService
                     RequestedIds = requestedIds,
                     AxisOrder = relatedAxisOrder,
                     HiddenFields = relatedHiddenFields,
-                    PropertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, format: null)
+                    PropertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, ResolveExpandFormat(context))
                         ? ODataDynamicPropertyTypes.From(related.Resource)
                         : ODataDynamicPropertyTypes.None
                 },
@@ -888,9 +893,13 @@ internal sealed partial class ODataSearchService
             return sanitizedOptions;
         }
 
-        return optionsByName.TryGetValue(names.MetadataName, out var metadataOptions) ? metadataOptions : null;
-    }
+        if (optionsByName.TryGetValue(names.MetadataName, out var metadataOptions))
+        {
+            return metadataOptions;
+        }
 
-    [GeneratedRegex(@"""[^""]+""|\(|\)|[^\s()""]+", RegexOptions.CultureInvariant)]
-    private static partial Regex SearchTokenRegex();
+        return optionsByName.TryGetValue("*", out var wildcardOptions)
+            ? wildcardOptions with { Name = names.RelationshipName }
+            : null;
+    }
 }

@@ -22,7 +22,7 @@ using Honua.Protocols.OData.Services;
 namespace Honua.Server.Tests.Features.Protocols.OData;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public sealed class ODataSearchServiceSqlTests
+public sealed partial class ODataSearchServiceSqlTests
 {
     [Theory]
     [InlineData(true)]
