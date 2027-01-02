@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
@@ -10,6 +11,9 @@ using Honua.Db.Postgres.Features.Infrastructure.Transforms;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using NSubstitute;
+using Polly.CircuitBreaker;
 
 namespace Honua.Db.Postgres.Tests.Features.Infrastructure.Transforms;
 
@@ -590,5 +594,63 @@ public sealed class PostGisCoordinateTransformServiceTests : IAsyncLifetime
         var x = longitude * Math.PI / 180.0 * earthRadius;
         var y = Math.Log(Math.Tan((90.0 + clampedLat) * Math.PI / 360.0)) * earthRadius;
         return (x, y);
+    }
+}
+
+public sealed class PostGisCoordinateTransformServiceOutageTests
+{
+    [UnitTest]
+    public async Task PostGisFallback_WhenServiceUnavailableWithoutInner_PropagatesAcrossAllTransformMethods()
+    {
+        var service = CreateFailingService(new ServiceUnavailableException("Database circuit open."));
+
+        await AssertPropagatesAsync<ServiceUnavailableException>(service);
+    }
+
+    [UnitTest]
+    public async Task PostGisFallback_WhenBrokenCircuit_PropagatesAcrossAllTransformMethods()
+    {
+        var service = CreateFailingService(new BrokenCircuitException("Database circuit open."));
+
+        await AssertPropagatesAsync<BrokenCircuitException>(service);
+    }
+
+    [UnitTest]
+    public async Task PostGisFallback_WhenTransientNpgsqlException_PropagatesAcrossAllTransformMethods()
+    {
+        var service = CreateFailingService(new NpgsqlException("Connection reset by peer", new IOException("Connection reset")));
+
+        await AssertPropagatesAsync<NpgsqlException>(service);
+    }
+
+    [UnitTest]
+    public async Task PostGisFallback_WhenPermanentError_ReturnsNullOrFalseAcrossAllTransformMethods()
+    {
+        var service = CreateFailingService(
+            new PostgresException("Cannot find SRID (999999) in spatial_ref_sys", "ERROR", "ERROR", PostgresErrorCodes.RaiseException));
+
+        (await service.TransformExtentAsync(-101, 39, -99, 41, 4267, 4269)).Should().BeNull();
+        (await service.TransformPointAsync(-100, 40, 4267, 4269)).Should().BeNull();
+        (await service.TransformPointsAsync([-100.0], [40.0], 4267, 4269)).Should().BeFalse();
+    }
+
+    private static PostGisCoordinateTransformService CreateFailingService(Exception failure)
+    {
+        var provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
+        provider.OpenConnectionAsync(Arg.Any<CancellationToken>())
+            .Returns<Task<System.Data.Common.DbConnection>>(_ => Task.FromException<System.Data.Common.DbConnection>(failure));
+        return new PostGisCoordinateTransformService(provider, NullLogger<PostGisCoordinateTransformService>.Instance);
+    }
+
+    private static async Task AssertPropagatesAsync<TException>(PostGisCoordinateTransformService service)
+        where TException : Exception
+    {
+        var extentAct = async () => await service.TransformExtentAsync(-101, 39, -99, 41, 4267, 4269);
+        var pointAct = async () => await service.TransformPointAsync(-100, 40, 4267, 4269);
+        var batchAct = async () => await service.TransformPointsAsync([-100.0], [40.0], 4267, 4269);
+
+        await extentAct.Should().ThrowAsync<TException>();
+        await pointAct.Should().ThrowAsync<TException>();
+        await batchAct.Should().ThrowAsync<TException>();
     }
 }

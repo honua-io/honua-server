@@ -150,3 +150,34 @@ public sealed class DatumGridProvisioningTests : IAsyncLifetime
         throw new DirectoryNotFoundException("The default datum grid image build context was not found.");
     }
 }
+
+[Protocol(ProtocolNames.TestQuality)]
+[Operation(Operations.Project)]
+public sealed class DatumGridExceptionClassificationTests
+{
+    [UnitTheory]
+    [InlineData(PostgresErrorCodes.UndefinedColumn, "column \"grid_id\" does not exist")]
+    [InlineData(PostgresErrorCodes.UndefinedTable, "relation \"power_grid\" does not exist")]
+    [InlineData(PostgresErrorCodes.InvalidTextRepresentation, "invalid input syntax for type integer: \"grid\"")]
+    [InlineData(PostgresErrorCodes.InternalError, "unexpected error reading power_grid cache")]
+    [InlineData(PostgresErrorCodes.InternalError, "project grid table not found")]
+    [InlineData(PostgresErrorCodes.InternalError, "PROJ: point outside of grid coverage")]
+    public void IsMissingGrid_NonProjOrNonInternalError_ReturnsFalse(string sqlState, string messageText)
+    {
+        var exception = new PostgresException(messageText, "ERROR", "ERROR", sqlState);
+
+        DatumGridException.IsMissingGrid(exception).Should().BeFalse();
+    }
+
+    [UnitTheory]
+    [InlineData("transform: failed to load datum shift file (-38)")]
+    [InlineData("lwgeom_transform_pipeline: could not parse proj string '+proj=pipeline +step +proj=hgridshift +grids=us_noaa_conus.tif'")]
+    [InlineData("PROJ: grid us_noaa_conus.tif not found")]
+    [InlineData("transform: failed to load grid us_noaa_hawaii.tif")]
+    public void IsMissingGrid_InternalProjMissingGridError_ReturnsTrue(string messageText)
+    {
+        var exception = new PostgresException(messageText, "ERROR", "ERROR", PostgresErrorCodes.InternalError);
+
+        DatumGridException.IsMissingGrid(exception).Should().BeTrue();
+    }
+}

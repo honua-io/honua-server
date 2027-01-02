@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -165,6 +166,56 @@ public sealed class Wfs20TransactionRegressionTests
         var attrs = captured!.Value.Operations.Single().Feature!.Value.Attributes;
         attrs["boundedBy"].Should().Be("new-bb");
         attrs[ValidationExtensions.WfsGmlIdentifierAttributeName].Should().Be("id-9");
+    }
+
+    [UnitTest]
+    public async Task HandleTransactionAsync_TransformServiceUnavailableDuringPreparation_Returns503WithoutWriting()
+    {
+        var resource = CreateResourceWithFields("cities",
+            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, SemanticRoles = ["id.primary"] },
+            new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "geom", Type = MetadataV2FieldType.Geometry });
+        var provider = BuildSingleLayerProvider(resource);
+        var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>());
+        var writer = new OutboxCapableRecordingWriter((_, _) => throw new InvalidOperationException("should not write"));
+        var transform = Substitute.For<ICoordinateTransformService>();
+#pragma warning disable CA2012 // NSubstitute setup for a ValueTask-returning member.
+        transform.TransformPointsAsync(Arg.Any<double[]>(), Arg.Any<double[]>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ValueTask.FromException<bool>(new ServiceUnavailableException("Database query slot timed out.", retryAfterSeconds: 4)));
+#pragma warning restore CA2012
+        var queryServices = new Wfs20QueryServices(
+            reader, provider, Substitute.For<IFilterExpressionService>(),
+            new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
+            new QueryProcessor(Substitute.For<IFilterExpressionTranslator>(), reader, NullLogger<QueryProcessor>.Instance, provider),
+            Options.Create(new Wfs20Options()), Substitute.For<IConfiguration>());
+        var handler = Wfs20HandlerTestFactory.Create(queryServices, writer, transform);
+        const string action = """
+            <wfs:Insert xmlns:gml="http://www.opengis.net/gml/3.2"><cities:cities>
+              <cities:name>created</cities:name>
+              <cities:geom><gml:Point srsName="EPSG:3857"><gml:pos>1000 2000</gml:pos></gml:Point></cities:geom>
+            </cities:cities></wfs:Insert>
+            """;
+
+        var (status, response) = await ExecuteAsync(action, provider, handler);
+
+        status.Should().Be(StatusCodes.Status503ServiceUnavailable, response);
+        writer.ApplyCount.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task HandleTransactionAsync_ServiceUnavailableDuringApply_Returns500()
+    {
+        var provider = CreateSingleLayerProvider();
+        var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>());
+        var writer = new OutboxCapableRecordingWriter((_, _) =>
+            throw new ServiceUnavailableException("Connection dropped during commit.", retryAfterSeconds: 4));
+        var handler = Wfs20WriteTestHandler.Create(provider, writer, reader);
+        const string action = "<wfs:Insert><cities:cities><cities:name>created</cities:name></cities:cities></wfs:Insert>";
+
+        var (status, response) = await ExecuteAsync(action, provider, handler);
+
+        status.Should().Be(StatusCodes.Status500InternalServerError, response);
+        writer.ApplyCount.Should().Be(1);
     }
 
     private static bool CaptureGeometryChangedFlag(FeatureEditBatch batch)
