@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Data.Common;
 using System.Globalization;
@@ -103,13 +104,31 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
             return true;
         }
 
-        // DrawStreamedPointsAsync runs only on Point layers; skip larger non-point EWKB rows without allocating.
+        // DrawStreamedPointsAsync runs only on Point layers; skip larger EWKB rows that hold no points without allocating.
         if (length < buffer.Length)
         {
             batch.AddGeometry(buffer.AsSpan(0, length));
         }
+        else if (IsMultiPoint(buffer))
+        {
+            var multiPoint = new byte[reader.GetBytes(1, 0, null, 0, 0)];
+            reader.GetBytes(1, 0, multiPoint, 0, multiPoint.Length);
+            batch.AddGeometry(multiPoint);
+        }
 
         return false;
+    }
+
+    private static bool IsMultiPoint(ReadOnlySpan<byte> ewkb)
+    {
+        const uint MultiPointType = 4;
+        const uint TypeWithoutDimensionAndSridFlags = 0x0FFF_FFFF;
+        const uint IsoDimensionStep = 1000;
+        var typeCode = ewkb[1..];
+        var type = ewkb[0] == 1
+            ? BinaryPrimitives.ReadUInt32LittleEndian(typeCode)
+            : BinaryPrimitives.ReadUInt32BigEndian(typeCode);
+        return (type & TypeWithoutDimensionAndSridFlags) % IsoDimensionStep == MultiPointType;
     }
 
     private bool ReadRasterPoint(NpgsqlDataReader reader, RasterPointReadState state)

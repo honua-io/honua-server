@@ -2,11 +2,14 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Geoprocessing;
 using Honua.Protocols.GeoServices.GPServer;
 using Honua.Protocols.GeoServices.NAServer;
+using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
 using Honua.TestKit.Attributes;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.NAServer;
 
@@ -27,6 +30,32 @@ public sealed class NAServerMetadataTests
 
         document["results"]![0]!["value"]!["features"]!.AsArray().Should().BeEmpty();
         document["results"]![1]!["value"]!.GetValue<string>().Should().BeEmpty();
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public async Task DescribedNetwork_RegisteredOneIsNotActive_IsNotReplacedByTheBuiltInOne()
+    {
+        var datasets = Substitute.For<INetworkDatasetResolver>();
+        datasets.ResolveAsync(NetworkDataset.DefaultId, Arg.Any<CancellationToken>()).Returns((NetworkDataset?)null);
+
+        var describe = () => NAServerEndpoints.ResolveDatasetAsync(datasets, new RoutingConfiguration(), CancellationToken.None);
+
+        await describe.Should().ThrowAsync<ServiceUnavailableException>();
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public async Task DescribedNetwork_ListCannotBeRead_IsNotReplacedByTheBuiltInOne()
+    {
+        var failure = new TimeoutException();
+        var datasets = Substitute.For<INetworkDatasetResolver>();
+        datasets.ResolveAsync(NetworkDataset.DefaultId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<NetworkDataset?>(failure));
+
+        var describe = () => NAServerEndpoints.ResolveDatasetAsync(datasets, new RoutingConfiguration(), CancellationToken.None);
+
+        (await describe.Should().ThrowAsync<TimeoutException>()).Which.Should().BeSameAs(failure);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]

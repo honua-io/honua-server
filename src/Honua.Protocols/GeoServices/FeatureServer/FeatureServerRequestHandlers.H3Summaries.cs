@@ -477,7 +477,7 @@ internal static partial class FeatureServerEndpoints
                     break;
                 case SpatialAggregationSummaryKind.Category:
                     totals[summary.Id] = await BuildCategoryTotalAsync(
-                        (featureReader, resource, storageLayerId, featureQuery), summary, cancellationToken);
+                        (featureReader, resource, storageLayerId, featureQuery), (context, degraded, sourceId, summary), cancellationToken);
                     break;
                 case SpatialAggregationSummaryKind.Histogram:
                     totals[summary.Id] = await BuildHistogramTotalAsync(
@@ -505,41 +505,35 @@ internal static partial class FeatureServerEndpoints
     [RequiresPublishedLayerScope]
     private static async Task<SpatialAggregationSummaryValueResponse> BuildCategoryTotalAsync(
         (IFeatureReader Reader, MetadataV2Object Resource, int LayerId, FeatureQuery Query) source,
-        SpatialAggregationSummaryDefinition summary,
+        (HttpContext Context, List<SpatialAggregationDegradedReasonResponse> Degraded, string SourceId, SpatialAggregationSummaryDefinition Summary) request,
         CancellationToken cancellationToken)
     {
+        var summarySource = CreateCategorySummarySource(source, request);
+        var summary = request.Summary;
         var countAlias = $"{summary.Id}_count";
-        var isCountAsc = string.Equals(summary.CategoryOrderBy, "count-asc", StringComparison.OrdinalIgnoreCase);
-        var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(source.Resource);
-        var rows = await source.Reader.QueryStatisticsAsync(
-            source.LayerId,
-            source.Query with
-            {
-                GroupByFields = ImmutableArray.Create(summary.Field!),
-                OutStatistics = ImmutableArray.Create(new StatisticDefinition
-                {
-                    StatisticType = StatisticType.Count,
-                    OnStatisticField = objectIdField,
-                    OutStatisticFieldName = countAlias
-                }),
-                OrderBy = ImmutableArray.Create(
-                    new OrderByClause(countAlias, ascending: isCountAsc),
-                    new OrderByClause(summary.Field!, ascending: true)),
-                Limit = MaxGroupedSummaryRows
-            },
+        var valueField = summary.Field!;
+        var rows = await summarySource.Reader.QueryStatisticsAsync(
+            summarySource.LayerId,
+            BuildCategorySummaryQuery(summarySource, summary, countAlias),
             cancellationToken);
 
-        var valueField = summary.Field!;
         var buckets = BuildCategoryBuckets(rows, summary, countAlias);
-        var nullCount = rows
-            .Where(row => !row.TryGetValue(valueField, out var value) || value is null)
-            .Sum(row => ToLong(row.GetValueOrDefault(countAlias)));
+        var nullCount = await ResolveCategoryNullCountAsync(
+            new CategoryNullCountInput
+            {
+                Source = summarySource,
+                SummaryId = summary.Id,
+                Rows = rows,
+                ValueField = valueField,
+                CountAlias = countAlias
+            },
+            cancellationToken);
         var otherCount = await ResolveCategoryOtherCountAsync(
             new CategoryOtherCountInput
             {
-                FeatureReader = source.Reader,
-                StorageLayerId = source.LayerId,
-                FeatureQuery = source.Query,
+                FeatureReader = summarySource.Reader,
+                StorageLayerId = summarySource.LayerId,
+                FeatureQuery = summarySource.Query,
                 Rows = rows,
                 Buckets = buckets,
                 ValueField = valueField,

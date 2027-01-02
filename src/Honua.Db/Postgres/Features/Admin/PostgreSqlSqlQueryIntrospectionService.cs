@@ -7,6 +7,7 @@ using System.Text;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
@@ -28,11 +29,13 @@ internal sealed record SqlQueryIntrospectionResult
     public required ColumnInfo PrimaryKeyColumn { get; init; }
     public ColumnInfo? GeometryColumn { get; init; }
     public bool IsGeography { get; init; }
+    public int? GeometrySrid { get; init; }
 }
 
 internal static class PostgreSqlSqlQueryIntrospectionService
 {
     private const string IntrospectionAlias = "__honua_introspect";
+    private const int SridSampleRows = 1000;
 
     internal static async Task<SqlQueryIntrospectionResult> IntrospectAsync(
         NpgsqlConnection connection,
@@ -43,24 +46,8 @@ internal static class PostgreSqlSqlQueryIntrospectionService
         ArgumentNullException.ThrowIfNull(request);
 
         var (compiled, resolved) = CompileAndValidateDefaults(request.SqlQuery);
-        var columns = await ReadSchemaColumnsAsync(connection, (compiled, resolved, request), cancellationToken)
+        return await InspectQueryAsync(connection, (compiled, resolved, request), cancellationToken)
             .ConfigureAwait(false);
-        if (columns.Count == 0)
-        {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation,
-                "SQL query returned no columns.");
-        }
-
-        var primaryKey = ResolveIntegerPrimaryKey(columns, request.RequestedPrimaryKey);
-        var (geometryColumn, isGeography) = ResolveGeometryColumn(columns, request.RequestedGeometryColumn);
-        return new SqlQueryIntrospectionResult
-        {
-            Columns = columns,
-            PrimaryKeyColumn = primaryKey,
-            GeometryColumn = geometryColumn,
-            IsGeography = isGeography
-        };
     }
 
     private static (CompiledSqlQuery Compiled, ResolvedSqlQueryParameters Resolved) CompileAndValidateDefaults(
@@ -92,7 +79,7 @@ internal static class PostgreSqlSqlQueryIntrospectionService
         }
     }
 
-    private static async Task<List<ColumnInfo>> ReadSchemaColumnsAsync(
+    private static async Task<SqlQueryIntrospectionResult> InspectQueryAsync(
         NpgsqlConnection connection,
         (CompiledSqlQuery Compiled, ResolvedSqlQueryParameters Resolved, SqlQueryIntrospectionRequest Request) input,
         CancellationToken cancellationToken)
@@ -104,13 +91,7 @@ internal static class PostgreSqlSqlQueryIntrospectionService
                 transaction, input.Request.TimeoutMs, cancellationToken).ConfigureAwait(false);
             await ApplyOptionalSearchPathAsync(transaction, input.Request.SearchPath, cancellationToken)
                 .ConfigureAwait(false);
-
-            await using var command = BuildIntrospectionCommand(transaction, input.Compiled, input.Resolved);
-            await using var reader = await command.ExecuteReaderAsync(
-                CommandBehavior.SingleRow, cancellationToken).ConfigureAwait(false);
-            var schema = await reader.GetColumnSchemaAsync(cancellationToken).ConfigureAwait(false);
-            _ = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-            return MapColumns(schema);
+            return await InspectInTransactionAsync(transaction, input, cancellationToken).ConfigureAwait(false);
         }
         catch (PostgresException ex)
         {
@@ -122,6 +103,93 @@ internal static class PostgreSqlSqlQueryIntrospectionService
         {
             await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
         }
+    }
+
+    private static async Task<SqlQueryIntrospectionResult> InspectInTransactionAsync(
+        NpgsqlTransaction transaction,
+        (CompiledSqlQuery Compiled, ResolvedSqlQueryParameters Resolved, SqlQueryIntrospectionRequest Request) input,
+        CancellationToken cancellationToken)
+    {
+        var columns = await ReadSchemaColumnsAsync(
+            transaction, (input.Compiled, input.Resolved), cancellationToken).ConfigureAwait(false);
+        if (columns.Count == 0)
+        {
+            throw new LayerPublishingException(
+                LayerPublishingErrorKind.Validation,
+                "SQL query returned no columns.");
+        }
+
+        var primaryKey = ResolveIntegerPrimaryKey(columns, input.Request.RequestedPrimaryKey);
+        var (geometryColumn, isGeography) = ResolveGeometryColumn(columns, input.Request.RequestedGeometryColumn);
+        var geometrySrid = geometryColumn is null
+            ? (int?)null
+            : await ReadGeometrySridAsync(
+                transaction,
+                (input.Compiled, input.Resolved, geometryColumn.Name),
+                cancellationToken).ConfigureAwait(false);
+
+        return new SqlQueryIntrospectionResult
+        {
+            Columns = columns,
+            PrimaryKeyColumn = primaryKey,
+            GeometryColumn = geometryColumn,
+            IsGeography = isGeography,
+            GeometrySrid = geometrySrid
+        };
+    }
+
+    private static async Task<List<ColumnInfo>> ReadSchemaColumnsAsync(
+        NpgsqlTransaction transaction,
+        (CompiledSqlQuery Compiled, ResolvedSqlQueryParameters Resolved) query,
+        CancellationToken cancellationToken)
+    {
+        await using var command = BuildIntrospectionCommand(transaction, query.Compiled, query.Resolved);
+        await using var reader = await command.ExecuteReaderAsync(
+            CommandBehavior.SingleRow, cancellationToken).ConfigureAwait(false);
+        var schema = await reader.GetColumnSchemaAsync(cancellationToken).ConfigureAwait(false);
+        _ = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        return MapColumns(schema);
+    }
+
+    // Returns null when no sampled row has a geometry. The reader compares and transforms the geometry as the query
+    // returns it, so rows without an SRID, or with different ones, can be published but not read.
+    private static async Task<int?> ReadGeometrySridAsync(
+        NpgsqlTransaction transaction,
+        (CompiledSqlQuery Compiled, ResolvedSqlQueryParameters Resolved, string GeometryColumnName) input,
+        CancellationToken cancellationToken)
+    {
+        var geometry = $"{IntrospectionAlias}.{SqlIdentifier.QuoteIdentifier(input.GeometryColumnName)}";
+        var sql = new StringBuilder($"SELECT min(srid), max(srid) FROM (SELECT ST_SRID({geometry}::geometry)::int AS srid FROM (");
+        var parameterValues = AppendCompiledSubquery(sql, input.Compiled, input.Resolved);
+        sql.Append(CultureInfo.InvariantCulture, $") AS {IntrospectionAlias} LIMIT {SridSampleRows}) AS sampled");
+        var commandText = sql.ToString();
+        PostgresSqlSafety.ValidateReadOnlySingleStatement(commandText);
+
+        await using var command = CreateCommandWithParameters(transaction, commandText, parameterValues);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (await reader.IsDBNullAsync(0, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return RequireOneSrid(reader.GetInt32(0), reader.GetInt32(1));
+    }
+
+    private static int RequireOneSrid(int lowest, int highest)
+    {
+        if (lowest == 0)
+        {
+            throw new LayerPublishingException(
+                LayerPublishingErrorKind.Validation,
+                "The SQL query returns geometries without an SRID. Tag them in the query, for example with ST_SetSRID(geom, 4326).");
+        }
+
+        return lowest == highest
+            ? lowest
+            : throw new LayerPublishingException(
+                LayerPublishingErrorKind.Validation,
+                $"The SQL query returns geometries in more than one SRID, among them {lowest} and {highest}. Return one SRID, for example with ST_Transform.");
     }
 
     private static async Task ApplyOptionalSearchPathAsync(
@@ -147,9 +215,21 @@ internal static class PostgreSqlSqlQueryIntrospectionService
         CompiledSqlQuery compiled,
         ResolvedSqlQueryParameters resolved)
     {
+        var sql = new StringBuilder("SELECT * FROM (");
+        var parameterValues = AppendCompiledSubquery(sql, compiled, resolved);
+        sql.Append(") AS ").Append(IntrospectionAlias).Append(" LIMIT 1");
+        var commandText = sql.ToString();
+        PostgresSqlSafety.ValidateReadOnlySingleStatement(commandText);
+        return CreateCommandWithParameters(transaction, commandText, parameterValues);
+    }
+
+    private static List<object> AppendCompiledSubquery(
+        StringBuilder sql,
+        CompiledSqlQuery compiled,
+        ResolvedSqlQueryParameters resolved)
+    {
         var placeholderByParamIndex = new string?[compiled.Parameters.Length];
         var parameterValues = new List<object>();
-        var sql = new StringBuilder("SELECT * FROM (");
         foreach (var segment in compiled.Segments)
         {
             sql.Append(segment.LiteralSql);
@@ -163,10 +243,14 @@ internal static class PostgreSqlSqlQueryIntrospectionService
             sql.Append(placeholderByParamIndex[parameterIndex]);
         }
 
-        sql.Append(") AS ").Append(IntrospectionAlias).Append(" LIMIT 1");
-        var commandText = sql.ToString();
-        PostgresSqlSafety.ValidateReadOnlySingleStatement(commandText);
+        return parameterValues;
+    }
 
+    private static NpgsqlCommand CreateCommandWithParameters(
+        NpgsqlTransaction transaction,
+        string commandText,
+        List<object> parameterValues)
+    {
         var command = new NpgsqlCommand(commandText, transaction.Connection!, transaction);
         foreach (var value in parameterValues)
         {
