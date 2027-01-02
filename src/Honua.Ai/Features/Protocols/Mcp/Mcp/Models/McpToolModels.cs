@@ -138,6 +138,24 @@ internal sealed class McpOperateEventsArgument
     public string? Cursor { get; set; }
 }
 
+internal sealed class McpOpsEventsArgument
+{
+    [JsonPropertyName("from")]
+    public DateTimeOffset? From { get; set; }
+
+    [JsonPropertyName("to")]
+    public DateTimeOffset? To { get; set; }
+
+    [JsonPropertyName("kind")]
+    public string? Kind { get; set; }
+
+    [JsonPropertyName("pageSize")]
+    public int? PageSize { get; set; }
+
+    [JsonPropertyName("cursor")]
+    public string? Cursor { get; set; }
+}
+
 internal sealed class McpDeployOperationsArgument
 {
     [JsonPropertyName("operationId")]

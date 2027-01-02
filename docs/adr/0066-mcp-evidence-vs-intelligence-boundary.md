@@ -38,8 +38,8 @@ What the surface actually dispatches:
   `honua_list_jobs`, grounding), and the authoring/packaging tools. This is the
   implementation of the `geospatial-mcp` open standard, which is scoped to
   *"analyst, map, and app-builder workflows"* — i.e. studio.
-- **8 bounded, read-only ops *evidence* tools** — `honua_ops_health`,
-  `honua_ops_findings`, `honua_alert_events`, `honua_operate_events`,
+- **9 bounded, read-only ops *evidence* tools** — `honua_ops_health`,
+  `honua_ops_findings`, `honua_alert_events`, `honua_operate_events`, `honua_ops_events`,
   `honua_platform_release_status`, `honua_deploy_operations`,
   `honua_supported_operation_kinds`, `honua_propose_rollback`. These read
   operational state and, at most, *propose* a control-plane action that still
@@ -84,7 +84,7 @@ so we do not choose a second name that ages as badly as the first.
 | | Evidence (open) | Intelligence (proprietary) |
 |---|---|---|
 | **Where** | `honua-server`, this MCP surface + the SDK data-access MCP package (`@honua/mcp-server`) | `honua-devops` (private) |
-| **What** | Studio/data-access tools + 8 bounded read-only ops-evidence tools | Diagnose, tune, upgrade planning with rollback gates, GitOps rollout, remediation planning, requirements analysis |
+| **What** | Studio/data-access tools + 9 bounded read-only ops-evidence tools | Diagnose, tune, upgrade planning with rollback gates, GitOps rollout, remediation planning, requirements analysis |
 | **Transport** | HTTP `POST /mcp` (Streamable HTTP), authenticated per ADR-0026 | MCP stdio (`--mcp`), ~35 operator tools |
 | **Posture** | Read state; at most *propose* an action that a human approves through Console (ADR-0062) | Reasons over evidence and drives the day-2 loop; consumes our evidence tools via `honua_observe_diagnose_propose` |
 | **Licensing** | Fair Source (FCL-1.0-ALv2), included in Community (ADR-0080) | Private enterprise tooling on top of the public control-plane API |

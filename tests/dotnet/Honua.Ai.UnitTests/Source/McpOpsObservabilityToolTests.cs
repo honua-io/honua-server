@@ -92,6 +92,35 @@ public sealed class McpOpsObservabilityToolTests
     }
 
     [UnitTest]
+    public async Task OpsEventsTool_Invoke_PassesFiltersToReader()
+    {
+        var reader = new FakeOpsObservabilityReader();
+        var tool = new OpsEventsTool(NullLogger<OpsEventsTool>.Instance);
+        var arguments = Json(
+            """
+            {
+              "from": "2026-07-01T00:00:00Z",
+              "to": "2026-07-02T00:00:00Z",
+              "kind": "CloudWatch Alarm State Change",
+              "pageSize": 40,
+              "cursor": "next-1"
+            }
+            """);
+
+        var result = await tool.InvokeAsync(BuildContext(reader), arguments, CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        reader.OpsEventsArgument.Should().BeEquivalentTo(new McpOpsEventsArgument
+        {
+            From = DateTimeOffset.Parse("2026-07-01T00:00:00Z", CultureInfo.InvariantCulture),
+            To = DateTimeOffset.Parse("2026-07-02T00:00:00Z", CultureInfo.InvariantCulture),
+            Kind = "CloudWatch Alarm State Change",
+            PageSize = 40,
+            Cursor = "next-1",
+        });
+    }
+
+    [UnitTest]
     public async Task OperateEventsTool_Invoke_PassesFiltersToReader()
     {
         var reader = new FakeOpsObservabilityReader();
@@ -224,6 +253,8 @@ public sealed class McpOpsObservabilityToolTests
 
         public McpOperateEventsArgument? OperateArgument { get; private set; }
 
+        public McpOpsEventsArgument? OpsEventsArgument { get; private set; }
+
         public McpOpsRecentErrorsArgument? RecentErrorsArgument { get; private set; }
 
         public Task<JsonElement> GetOpsHealthAsync(
@@ -263,6 +294,16 @@ public sealed class McpOpsObservabilityToolTests
             LastPrincipal = principal;
             OperateArgument = argument;
             return Task.FromResult(Json("""{"items":[],"partialResult":false}"""));
+        }
+
+        public Task<JsonElement> ListOpsEventsAsync(
+            ClaimsPrincipal principal,
+            McpOpsEventsArgument argument,
+            CancellationToken cancellationToken)
+        {
+            LastPrincipal = principal;
+            OpsEventsArgument = argument;
+            return Task.FromResult(Json("""{"items":[],"hasMore":false}"""));
         }
 
         public Task<JsonElement> ListRecentErrorsAsync(

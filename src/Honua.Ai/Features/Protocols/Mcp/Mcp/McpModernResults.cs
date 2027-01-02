@@ -11,8 +11,8 @@ internal static class McpModernResults
 {
     internal const string InputRequiredResultType = "input_required";
 
-    internal static JsonElement Discover() => JsonSerializer.SerializeToElement(
-        new McpDiscoverResult(), McpJsonContext.Default.McpDiscoverResult);
+    internal static JsonElement Discover(string instructions) => JsonSerializer.SerializeToElement(
+        new McpDiscoverResult { Instructions = instructions }, McpJsonContext.Default.McpDiscoverResult);
 
     internal static JsonElement Complete(JsonElement result, JsonElement request)
     {

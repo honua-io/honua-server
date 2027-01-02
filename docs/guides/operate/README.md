@@ -111,6 +111,7 @@ The useful split is:
 | Task | Console `/operate` | MCP agent seat |
 |---|---|---|
 | Read current posture | Status, health, findings, alerts, timeline | `honua_ops_health`, `honua_ops_findings`, `honua_alert_events`, `honua_operate_events` |
+| See what happened earlier | `GET /api/v1/admin/observability/ops-events` | `honua_ops_events` |
 | Investigate evidence | Drill into the endpoint named by `source` or `evidenceRefs` | Read the same resources and include evidence in the proposal rationale |
 | Discover routable fixes | Operator action catalogs | `honua_supported_operation_kinds` (read-only, live executor catalog) |
 | Propose a fix | `findings/{id}/propose` and approval inbox actions | `honua_propose_finding` plus the typed deploy/release proposal tools |
@@ -120,6 +121,20 @@ The useful split is:
 Current MCP status: observability read tools and schema-closed proposal tools are
 present. `honua_supported_operation_kinds` reports the actually routable operation
 classes without requiring write authority; do not assume unsupported kinds.
+
+### See what happened earlier
+
+A finding closes when its problem ends. To see events after that, list what the server stored with
+`GET /api/v1/admin/observability/ops-events`. The [admin API contract](../../developer/api-specs/admin-api.json)
+describes its parameters and answer.
+
+The answer is newest first. `kind`, `from` and `to` narrow it, and `nextCursor` fetches the next page. Each
+event names its alarm, deployment or resource when it has one, and the finding it led to. Account numbers are left out.
+
+- Events are deleted 30 days after the server received them. The latest event of a condition that is still open is kept.
+- `collecting` is `false` when the server has no operations event queue. An empty list then does not mean that nothing happened.
+
+An agent reads the same list with `honua_ops_events`.
 
 ## The autonomy ladder
 
@@ -157,6 +172,7 @@ Current rung by concern:
 | Key-ring access | L1 | `key-ring-unavailable` reports a failed wrap and unwrap probe against the configured key service. |
 | Sign-in provider discovery | L1 | `idp-unreachable` reports an enabled provider whose public HTTPS discovery document cannot be read or has a mismatched issuer. |
 | Object storage access | L1 | `object-storage-unreachable` reports, once a minute, that the server cannot list the object storage it writes exports and analysis results to. The next successful probe clears it. |
+| Temporary storage | L1 | `temporary-storage-unusable` reports, once a minute, that the server running the check cannot write to the directory in `TMPDIR` or `TemporaryFiles__StorageDirectory`, for example because the disk is full. The next successful check clears it. |
 | Repeated sign-in failures | L1 | `repeated-sign-in-failures` raises a Warning when one or more client sources exceed the failed sign-in threshold and enter lockout, and clears once the lockout windows expire. |
 | Available Honua release | L1 | `honua-release-available` links to public release notes. Upgrades require human approval. |
 | Pending contract migrations | L1 | Contracting is operator-sequenced. It must not be auto-applied. |

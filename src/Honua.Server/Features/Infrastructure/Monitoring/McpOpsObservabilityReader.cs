@@ -189,6 +189,27 @@ internal sealed partial class McpOpsObservabilityReader(
         };
     }
 
+    public async Task<JsonElement> ListOpsEventsAsync(
+        ClaimsPrincipal principal,
+        McpOpsEventsArgument argument,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(argument);
+        await EnsureOpsReadAsync(principal, cancellationToken).ConfigureAwait(false);
+
+        var response = await _services.GetRequiredService<OpsStoredEventReader>().ListAsync(
+            new OpsStoredEventFilter
+            {
+                From = argument.From,
+                To = argument.To,
+                Kind = argument.Kind,
+                Cursor = argument.Cursor,
+                PageSize = argument.PageSize,
+            },
+            cancellationToken).ConfigureAwait(false);
+        return Serialize(response, OpsObservabilityJsonContext.Default.OpsStoredEventListResponse);
+    }
+
     private async Task EnsureOpsReadAsync(ClaimsPrincipal principal, CancellationToken cancellationToken)
     {
         await EnsurePolicyAuthorizedAsync(

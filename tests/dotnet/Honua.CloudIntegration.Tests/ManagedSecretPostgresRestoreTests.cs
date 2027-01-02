@@ -65,6 +65,55 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         }
     }
 
+    [SkippableTheory]
+    [InlineData("configuration_documents")]
+    [InlineData("configuration_document_revisions")]
+    public async Task Validate_DamagedSavedSetting_StartsUnlessAnotherRecordNeedsAMissingKey(string table)
+    {
+        Skip.IfNot(postgres.Available, "A PostGIS Testcontainer is required.");
+
+        using var custody = new ManagedSecretRestoreCustody();
+        var database = await postgres.CreateMigratedServerDatabaseAsync();
+        await WriteProtectedRecordsAsync(database, custody);
+        await ExecuteAsync(database, $"UPDATE honua.{table} SET payload = '\\x00'");
+
+        await using (var services = CreateServices(database, custody.Open()))
+        {
+            await ManagedSecretStartup.ValidateAsync(services, CancellationToken.None);
+        }
+
+        await ExecuteAsync(database, "DELETE FROM honua.data_protection_keys");
+        await AssertRefusedAsync(database, custody.Open(), "the persisted key ring");
+    }
+
+    [SkippableFact]
+    public async Task Validate_DamagedSecurityToken_IsRefused()
+    {
+        Skip.IfNot(postgres.Available, "A PostGIS Testcontainer is required.");
+
+        using var custody = new ManagedSecretRestoreCustody();
+        var database = await postgres.CreateMigratedServerDatabaseAsync();
+        await WriteProtectedRecordsAsync(database, custody);
+        await ExecuteAsync(database, "UPDATE honua.security_tokens SET payload = '\\x00' WHERE payload IS NOT NULL");
+
+        await AssertRefusedAsync(database, custody.Open(), "the persisted key ring");
+    }
+
+    private static async Task WriteProtectedRecordsAsync(string database, ManagedSecretRestoreCustody custody)
+    {
+        await using var writer = CreateServices(database, custody.Open());
+        await ManagedSecretStartup.ValidateAsync(writer, CancellationToken.None);
+        await ManagedSecretStartup.EnsureRingReadyAsync(writer, CancellationToken.None);
+        await WriteAsync(writer, "damaged");
+    }
+
+    private static async Task ExecuteAsync(string database, string sql)
+    {
+        await using var dataSource = NpgsqlDataSource.Create(database);
+        await using var command = dataSource.CreateCommand(sql);
+        await command.ExecuteNonQueryAsync();
+    }
+
     private async Task<RestoreSample> CaptureAsync(
         string source, ManagedSecretRestoreCustody custody, RestoreSnapshot snapshot)
     {

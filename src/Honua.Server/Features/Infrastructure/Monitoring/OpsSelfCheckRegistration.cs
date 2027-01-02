@@ -7,6 +7,7 @@ using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.FileStorage;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Services;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -25,6 +26,7 @@ internal static class OpsSelfCheckRegistration
         {
             AlertSubscription = OpsNoticesUseOnlyTheAlertTopic(sp) ? sp.GetService<IAlertSubscriptionHealthReader>() : null,
             ObjectStorage = sp.GetService<ObjectStorageGeoprocessingOutputStoreHealthCheck>(),
+            TemporaryFiles = sp.GetService<IOptions<TemporaryFileOptions>>()?.Value,
             AuthenticationFailureLimiter = sp.GetService<IAuthenticationFailureLimiter>(),
             AuthenticationFailureLedger = sp.GetService<IAuthenticationFailureLedger>(),
             AlertDeliveryHealth = sp.GetService<IAlertDeliveryHealthTracker>(),

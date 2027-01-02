@@ -123,6 +123,39 @@ internal static class McpOpsObservabilitySchemas
         }
         """);
 
+    public static readonly JsonElement OpsEventsInputSchema = Parse(
+        """
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Only events that occurred at or after this time."
+            },
+            "to": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Only events that occurred at or before this time."
+            },
+            "kind": {
+              "type": "string",
+              "description": "Only events of this kind, exactly as kind reads in an answer, for example 'CloudWatch Alarm State Change'."
+            },
+            "pageSize": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "cursor": {
+              "type": "string",
+              "description": "nextCursor from the previous answer, with the same filters."
+            }
+          },
+          "additionalProperties": false
+        }
+        """);
+
     public static readonly JsonElement OpsRecentErrorsInputSchema = Parse(
         """
         {
@@ -225,7 +258,12 @@ internal static class McpOpsObservabilitySchemas
               "items": {
                 "type": "object",
                 "additionalProperties": true,
-                "required": ["eventId", "ruleId", "serviceId", "layerId", "objectId", "triggerType", "severity", "occurredAt", "incidentStatus", "incidentDurationMs", "lifecycleStatus", "resourceRef"]
+                "required": ["eventId", "ruleId", "source", "serviceId", "severity", "occurredAt", "incidentStatus", "incidentDurationMs", "lifecycleStatus", "resourceRef"],
+                "if": { "properties": { "source": { "const": "ops" } } },
+                "then": {
+                  "not": { "anyOf": [{ "required": ["layerId"] }, { "required": ["objectId"] }, { "required": ["triggerType"] }] }
+                },
+                "else": { "required": ["layerId", "objectId", "triggerType"] }
               }
             },
             "nextCursor": {
@@ -260,6 +298,42 @@ internal static class McpOpsObservabilitySchemas
               "type": "object",
               "additionalProperties": { "type": "string" }
             }
+          }
+        }
+        """);
+
+    public static readonly JsonElement OpsEventsOutputSchema = Parse(
+        """
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["items", "hasMore", "retentionDays", "keptSince", "collecting"],
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "kind", "source", "occurredAt", "receivedAt"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "kind": { "type": "string" },
+                  "source": { "type": "string" },
+                  "occurredAt": { "type": "string", "format": "date-time" },
+                  "receivedAt": { "type": "string", "format": "date-time" },
+                  "alarm": { "type": "string" },
+                  "deployment": { "type": "string" },
+                  "resource": { "type": "string" },
+                  "findingId": { "type": "string" },
+                  "findingTitle": { "type": "string" }
+                }
+              }
+            },
+            "hasMore": { "type": "boolean" },
+            "nextCursor": { "type": "string" },
+            "retentionDays": { "type": "integer" },
+            "keptSince": { "type": "string", "format": "date-time" },
+            "collecting": { "type": "boolean" }
           }
         }
         """);

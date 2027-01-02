@@ -49,7 +49,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         }
 
         counts.Should().Equal(3, 3, 1);
-        rows.Single().Should().Equal(page[1].Geometry!);
+        rows.Should().BeEquivalentTo([page[1].Geometry!, page[3].Geometry!], static options => options.WithStrictOrdering());
         var wkb = new WKBReader();
         AssertProjectedLikePostGis(coordinates, [.. new[] { page[0], page[5], page[6] }
             .Select(row => wkb.Read(row.Geometry!).Coordinate).Select(point => (point.X, point.Y))]);

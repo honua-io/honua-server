@@ -462,6 +462,51 @@ public sealed class PostgresConfigurationStoreTests(DatabaseFixtureAdapter datab
             && call.Message.Contains("CORS settings could not be decrypted or parsed", StringComparison.Ordinal));
     }
 
+    [IntegrationTest]
+    public async Task RuntimeCorsSettings_UnreadableDocument_IsReadAgainOnlyAfterTheConfigurationChanges()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var documents = harness.CreateConfigurationDocuments();
+        using var refresh = new ConfigurationRuntimeRefresh(documents, new OidcRuntimeProviderRegistry());
+        await new PostgresRuntimeCorsSettingsStore(documents, refresh).SaveAsync(new RuntimeCorsSettings
+        {
+            AllowedOrigins = ["https://example.com"],
+            AllowCredentials = false,
+            PreflightMaxAgeMinutes = 0
+        });
+        await harness.ExecuteAsync($"UPDATE {harness.Table("configuration_documents")} SET payload = '\\x00'");
+        await refresh.RefreshAsync(default);
+        var logger = new Honua.Server.Tests.Infrastructure.MockLogger<PostgresRuntimeCorsSettingsStore>();
+        var store = new PostgresRuntimeCorsSettingsStore(documents, refresh, logger);
+
+        (await store.GetAsync())!.AllowedOrigins.Should().BeEmpty();
+        (await store.GetAsync())!.AllowedOrigins.Should().BeEmpty();
+        logger.LogCalls.Should().ContainSingle();
+
+        await new PostgresRateLimitPolicyStore(documents).CreatePolicyAsync(Policy(10));
+        (await store.GetAsync())!.AllowedOrigins.Should().BeEmpty();
+        logger.LogCalls.Should().HaveCount(2);
+    }
+
+    [IntegrationTest]
+    public async Task ListReadablePoliciesAsync_OneUnreadablePolicy_KeepsTheOthersAndReadsItOnceForEachChange()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var readable = await CreateRateStore(harness).CreatePolicyAsync(Policy(10));
+        var foreign = new PostgresRateLimitPolicyStore(harness.CreateConfigurationDocuments(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider()));
+        await foreign.CreatePolicyAsync(Policy(20, name: "Foreign"));
+        var logger = new Honua.Server.Tests.Infrastructure.MockLogger<PostgresConfigurationDocuments>();
+        var store = new PostgresRateLimitPolicyStore(harness.CreateConfigurationDocuments(logger));
+
+        (await store.ListReadablePoliciesAsync()).Should().ContainSingle().Which.PolicyId.Should().Be(readable.PolicyId);
+        (await store.ListReadablePoliciesAsync()).Should().ContainSingle();
+        logger.LogCalls.Should().ContainSingle();
+
+        await CreateRateStore(harness).CreatePolicyAsync(Policy(30, name: "Later"));
+        (await store.ListReadablePoliciesAsync()).Should().HaveCount(2);
+        logger.LogCalls.Should().HaveCount(2);
+    }
+
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()
         => ControlPlaneStateHarness.CreateAsync(database, nameof(PostgresConfigurationStoreTests));
 

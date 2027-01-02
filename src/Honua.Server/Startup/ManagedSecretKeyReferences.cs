@@ -8,15 +8,42 @@ using Npgsql;
 
 namespace Honua.Server.Startup;
 
+internal enum SavedSettingCopy
+{
+    Current,
+    History
+}
+
+internal readonly record struct DamagedSetting(SavedSettingCopy Copy, string Kind, string Key);
+
 internal sealed class ManagedSecretKeyReferences(NpgsqlDataSource dataSource)
 {
+    private const int HeaderLength = 20;
+
+    private static readonly (SavedSettingCopy Copy, string Table)[] _settingTables =
+    [
+        (SavedSettingCopy.Current, "configuration_documents"),
+        (SavedSettingCopy.History, "configuration_document_revisions")
+    ];
+
     public HashSet<Guid> KeyIds { get; } = [];
+    public HashSet<DamagedSetting> DamagedSettings { get; } = [];
     public bool HasExecutionJobs { get; private set; }
 
     public static async Task<ManagedSecretKeyReferences> ReadAsync(
         NpgsqlDataSource dataSource, JobStoreDatabase database, CancellationToken token)
     {
         var result = new ManagedSecretKeyReferences(dataSource);
+        foreach (var (copy, table) in _settingTables)
+        {
+            await result.ReadRowsAsync($"""
+                SELECT DISTINCT kind, key, substring(payload from 1 for {HeaderLength})
+                FROM {database.Table(table)}
+                WHERE payload IS NOT NULL
+                """, row => result.AddSetting(new(copy, row.GetString(0), row.GetString(1)), row.GetFieldValue<byte[]>(2)),
+                token).ConfigureAwait(false);
+        }
+
         foreach (var sql in HeaderQueries(database))
         {
             await result.ReadRowsAsync(sql, row =>
@@ -40,14 +67,11 @@ internal sealed class ManagedSecretKeyReferences(NpgsqlDataSource dataSource)
 
     private static IEnumerable<string> HeaderQueries(JobStoreDatabase database)
     {
-        foreach (var table in new[] { "configuration_documents", "configuration_document_revisions", "security_tokens" })
-        {
-            yield return $"""
-                SELECT DISTINCT substring(payload from 1 for 20)
-                FROM {database.Table(table)}
-                WHERE payload IS NOT NULL
-                """;
-        }
+        yield return $"""
+            SELECT DISTINCT substring(payload from 1 for {HeaderLength})
+            FROM {database.Table("security_tokens")}
+            WHERE payload IS NOT NULL
+            """;
 
         yield return $"""
             SELECT DISTINCT translate(left(protected_value, 28), '-_', '+/')
@@ -105,16 +129,34 @@ internal sealed class ManagedSecretKeyReferences(NpgsqlDataSource dataSource)
         }
     }
 
+    // A damaged header names no key, so it says nothing about whether the key ring is the right one.
+    private void AddSetting(DamagedSetting candidate, byte[] header)
+    {
+        if (!TryAddHeader(header))
+        {
+            DamagedSettings.Add(candidate);
+        }
+    }
+
     private void AddHeader(byte[] header)
     {
-        // ASP.NET Core Data Protection prefixes each payload with a magic header and its key id.
-        ReadOnlySpan<byte> magic = [0x09, 0xf0, 0xc9, 0xf0];
-        if (header.Length < 20 || !header.AsSpan().StartsWith(magic))
+        if (!TryAddHeader(header))
         {
             throw new InvalidOperationException("A protected record has an invalid data protection header.");
         }
+    }
 
-        KeyIds.Add(new Guid(header.AsSpan(4, 16)));
+    private bool TryAddHeader(byte[] header)
+    {
+        // ASP.NET Core Data Protection prefixes each payload with a magic header and its key id.
+        ReadOnlySpan<byte> magic = [0x09, 0xf0, 0xc9, 0xf0];
+        if (header.Length < HeaderLength || !header.AsSpan().StartsWith(magic))
+        {
+            return false;
+        }
+
+        KeyIds.Add(new Guid(header.AsSpan(magic.Length, 16)));
+        return true;
     }
 
     private async Task ReadRowsAsync(string sql, Action<NpgsqlDataReader> read, CancellationToken token)

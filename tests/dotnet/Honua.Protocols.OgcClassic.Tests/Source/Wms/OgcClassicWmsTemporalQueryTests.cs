@@ -114,6 +114,28 @@ public sealed class OgcClassicWmsTemporalQueryTests : IAsyncLifetime
         await reader.DidNotReceiveWithAnyArgs().QueryAsync(default, default!, default);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task Wms_GetMap_NearestTime_PrefersCloserIntervalEndOverLaterStart()
+    {
+        await InsertIntervalFeatureAsync(9201, "2030-01-01T00:00:00Z", "2030-01-10T00:00:00Z");
+        await InsertIntervalFeatureAsync(9202, "2030-01-15T00:00:00Z", "2030-01-20T00:00:00Z");
+        _fixture.UpdateV2ResourceMetadata(WebAppFixture.TestLayerId, temporal: new MetadataV2ObjectTemporal
+        {
+            StartTimeField = "timestamp",
+            EndTimeField = "event_date",
+        });
+
+        using var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=8&HEIGHT=8&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&TIME=2030-01-11T00:00:00Z");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        response.Headers.TryGetValues("Warning", out var warnings).Should().BeTrue();
+        warnings.Should().Contain(warning => warning.Contains("2030-01-10T00:00:00Z", StringComparison.Ordinal));
+    }
+
     private static IFeatureReader CreateFailingTemporalExtentReader()
     {
         var reader = Substitute.For<IFeatureReader>();
@@ -139,5 +161,22 @@ public sealed class OgcClassicWmsTemporalQueryTests : IAsyncLifetime
             StartTimeField = "timestamp",
         });
         return fixture;
+    }
+
+    private async Task InsertIntervalFeatureAsync(long objectId, string startTime, string endTime)
+    {
+        var schema = _fixture.CurrentSchema ?? throw new InvalidOperationException("Schema was not initialized.");
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(schema);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO features (objectid, layer_id, geometry, attributes)
+            VALUES (@objectId, @layerId, ST_SetSRID(ST_MakePoint(-122.5, 37.5), 4326),
+                jsonb_build_object('objectid', @objectId, 'timestamp', @startTime, 'event_date', @endTime))
+            """;
+        command.Parameters.AddWithValue("objectId", objectId);
+        command.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
+        command.Parameters.AddWithValue("startTime", startTime);
+        command.Parameters.AddWithValue("endTime", endTime);
+        await command.ExecuteNonQueryAsync();
     }
 }
