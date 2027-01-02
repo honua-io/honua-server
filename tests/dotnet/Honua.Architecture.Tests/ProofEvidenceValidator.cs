@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
 namespace Honua.Architecture.Tests;
 
 internal enum EvidenceKind
@@ -163,8 +165,7 @@ internal static class ProofEvidenceValidator
     private static bool WorkflowMatchesLane(string workflowPath, string laneCore)
     {
         var stem = Path.GetFileNameWithoutExtension(workflowPath);
-        return stem.Contains(laneCore, StringComparison.OrdinalIgnoreCase)
-            || laneCore.Contains(stem, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(stem, laneCore, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsAutomatedLaneToken(string token) =>
@@ -199,7 +200,10 @@ internal static class ProofEvidenceValidator
         if (normalized.StartsWith("tests/dotnet/Honua.Architecture.Tests/", StringComparison.OrdinalIgnoreCase)
             && normalized.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
         {
-            return EvidenceKind.ArchitectureTest;
+            var absolutePath = ArchitectureTestHelpers.CombinePath(repoRoot, evidenceLocation);
+            return normalized.EndsWith("Tests.cs", StringComparison.OrdinalIgnoreCase) || HasTestAttribute(absolutePath)
+                ? EvidenceKind.ArchitectureTest
+                : EvidenceKind.Other;
         }
 
         if (normalized.StartsWith("tests/dotnet/", StringComparison.OrdinalIgnoreCase)
@@ -248,8 +252,7 @@ internal static class ProofEvidenceValidator
         {
             var name = Path.GetFileName(normalizedPath);
             return name.StartsWith("test_", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith("_test.py", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(name, "conftest.py", StringComparison.OrdinalIgnoreCase);
+                || name.EndsWith("_test.py", StringComparison.OrdinalIgnoreCase);
         }
 
         if ((normalizedPath.StartsWith("tests/js/", StringComparison.OrdinalIgnoreCase)
@@ -262,6 +265,45 @@ internal static class ProofEvidenceValidator
 
         return false;
     }
+
+    private static readonly HashSet<string> ArchitectureTestAttributeNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Fact",
+        "FactAttribute",
+        "Theory",
+        "TheoryAttribute",
+        "ArchitectureTest",
+        "ArchitectureTestAttribute",
+    };
+
+    private static bool HasTestAttribute(string absolutePath)
+    {
+        try
+        {
+            var syntaxRoot = ArchitectureTestHelpers.ParseSyntaxTree(File.ReadAllText(absolutePath));
+            return syntaxRoot.DescendantNodes()
+                .OfType<MethodDeclarationSyntax>()
+                .SelectMany(method => method.AttributeLists)
+                .SelectMany(list => list.Attributes)
+                .Any(attribute => ArchitectureTestAttributeNames.Contains(GetAttributeShortName(attribute.Name)));
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static string GetAttributeShortName(NameSyntax name) => name switch
+    {
+        IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
+        QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
+        AliasQualifiedNameSyntax aliased => aliased.Name.Identifier.ValueText,
+        _ => name.ToString(),
+    };
 
     private static bool IsSourceGeneratedContract(string absolutePath)
     {
