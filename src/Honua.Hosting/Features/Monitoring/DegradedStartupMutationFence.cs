@@ -28,11 +28,8 @@ internal sealed partial class DegradedStartupMutationFenceMiddleware(
             var reasonCode = degraded.ReasonCode ?? ReadinessReasonCodes.DatabaseStartupDegraded;
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             context.Response.Headers[ReadinessReasonCodes.HeaderName] = reasonCode;
-            if (logger.IsEnabled(LogLevel.Information))
-            {
-                LogWriteRefused(logger, context.Request.Method, LogValueRedactor.SanitizeForLog(context.Request.Path.Value), reasonCode);
-            }
-
+            var requestPath = LogValueRedactor.SanitizeForLog(context.Request.Path.Value);
+            LogWriteRefused(logger, context.Request.Method, requestPath, reasonCode);
             return;
         }
 

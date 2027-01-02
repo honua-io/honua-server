@@ -22,13 +22,13 @@ internal sealed partial class UnfinishedRequestWarningMiddleware(
     private void WarnUnfinished(object? state)
     {
         var context = (HttpContext)state!;
-        if (RequestTelemetryClassifier.IsLongLivedConnection(context) || !logger.IsEnabled(LogLevel.Warning))
+        if (RequestTelemetryClassifier.IsLongLivedConnection(context))
         {
             return;
         }
 
-        LogUnfinished(logger, context.Request.Method, LogValueRedactor.SanitizeForLog(context.Request.Path.Value),
-            context.TraceIdentifier, Threshold.TotalSeconds);
+        var requestPath = LogValueRedactor.SanitizeForLog(context.Request.Path.Value);
+        LogUnfinished(logger, context.Request.Method, requestPath, context.TraceIdentifier, Threshold.TotalSeconds);
     }
 
     [LoggerMessage(
