@@ -56,7 +56,13 @@ public sealed partial class OData401Wave3RegressionTests
         var names = ODataNavigationNames.For(resource).Select(static navigation => navigation.Name).ToArray();
         var metadata = new ODataMetadataService(NullLogger<ODataMetadataLog>.Instance).GenerateMetadataDocumentV2(
             [resource],
-            new DescriptiveMetadata { Identifier = "catalog", Kind = DescribedItemKind.Catalog, Title = "Catalog" });
+            new DescriptiveMetadata
+            {
+                Identifier = "catalog",
+                Kind = DescribedItemKind.Catalog,
+                Title = "Catalog",
+                MetadataDate = DateTimeOffset.UnixEpoch
+            });
 
         names.Should().Equal("Children_rfirst", "Children_rsecond", "InspectionHistory");
         names.Should().OnlyContain(name => metadata.Contains($"<NavigationProperty Name=\"{name}\"", StringComparison.Ordinal));
