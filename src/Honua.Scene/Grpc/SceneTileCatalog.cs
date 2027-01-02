@@ -168,8 +168,9 @@ internal static class SceneTileCatalog
         return string.Join('/', segments);
     }
 
-    private static void ValidateNode(Domain.TileNode node, NodeTarget target)
+    private static void ValidateNode(NodeTarget target)
     {
+        var node = target.Node!;
         if (target.Position.Depth > MaxNestingDepth)
         {
             throw new InvalidDataException($"The tileset nests more than {MaxNestingDepth} levels deep.");
@@ -308,7 +309,7 @@ internal static class SceneTileCatalog
             return;
         }
 
-        ValidateNode(target.Node, target);
+        ValidateNode(target);
         var parts = CollectLocalNodeParts(target);
         AddEntriesWithCap(
             accumulator,
@@ -339,7 +340,7 @@ internal static class SceneTileCatalog
         }
 
         context.State.CancellationToken.ThrowIfCancellationRequested();
-        ValidateNode(target.Node, target);
+        ValidateNode(target);
 
         var parts = CollectExpandableNodeParts(target);
         AddEntriesWithCap(

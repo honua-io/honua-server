@@ -37,7 +37,7 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
         throw new InvalidOperationException("Concurrent trust configuration updates exceeded the retry limit.");
     }
 
-    // The profiles that were created again from configuration and that no administrator has saved since.
+    // The profiles that were created again from configuration and that no administrator has enabled since.
     public static async Task<IReadOnlyList<string>> FindUnconfirmedAsync(PostgresConfigurationDocuments documents, CancellationToken token)
     {
         var manifest = await documents.FindAsync(_manifests, ManifestKey, token).ConfigureAwait(false);
@@ -48,7 +48,7 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
     }
 
     private static bool IsUnconfirmed(ConfiguredTrustManifest? manifest, ConfigurationDocument<ClientCertificateTrustProfile> profile)
-        => manifest is not null && manifest.Recreated.TryGetValue(profile.Key, out var revision) && revision == profile.Value.Revision;
+        => !profile.Value.Enabled && manifest?.Recreated.Contains(profile.Key) == true;
 
     private readonly record struct SavedProfiles(
         ConfigurationSnapshot<ClientCertificateTrustProfile> Snapshot, IReadOnlySet<string> KeysEverSaved);
@@ -69,9 +69,9 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
             var lost = current is null && saved.KeysEverSaved.Contains(key);
             var initial = lost ? configured with { Enabled = false } : configured;
             var merged = current is null ? initial : PostgresClientCertificateTrustStore.ApplyConfigured(current.Value, configured, formerlyConfigured);
-            if (lost || (current is not null && IsUnconfirmed(previous?.Value, current)))
+            if (configured.Enabled && (lost || (current is not null && IsUnconfirmed(previous?.Value, current))))
             {
-                next.Recreated[key] = merged.Revision;
+                next.Recreated.Add(key);
             }
 
             if (!ReferenceEquals(merged, current?.Value))
@@ -97,7 +97,7 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
 
     private void LogRecreated(ConfiguredTrustManifest manifest)
     {
-        foreach (var key in manifest.Recreated.Keys)
+        foreach (var key in manifest.Recreated)
         {
             ProfileRecreated(logger, key);
         }
@@ -105,6 +105,7 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
 
     [LoggerMessage(Level = LogLevel.Error,
         Message = "The saved client-certificate trust profile {ProfileKey} was lost, so it was created again from configuration. "
-            + "Its saved revocations are gone. It stays disabled until an administrator checks and saves it.")]
+            + "Its saved revocations are gone, and mappings that an administrator had disabled are enabled again. "
+            + "It stays disabled until an administrator checks it and saves it as enabled.")]
     private static partial void ProfileRecreated(ILogger logger, string profileKey);
 }

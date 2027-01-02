@@ -216,8 +216,10 @@ internal static class NAServerEndpoints
         }
 
         var capabilities = await routing.GetCapabilitiesAsync(ct).ConfigureAwait(false);
-        var dataset = await ResolveDatasetAsync(datasets, configuration, ct).ConfigureAwait(false);
-        var document = NAServerMetadata.BuildLayerResource(layerName, capabilities, dataset, configuration);
+        var document = NAServerMetadata.IsSupportedLayer(layerName, capabilities)
+            ? NAServerMetadata.BuildLayerResource(
+                layerName, capabilities, await ResolveDatasetAsync(datasets, configuration, ct).ConfigureAwait(false), configuration)
+            : null;
         if (document is null)
         {
             return SetSpanErrorAndReturn(

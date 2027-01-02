@@ -208,7 +208,7 @@ public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter dat
     }
 
     [IntegrationTest]
-    public async Task Bootstrap_AfterTheRepairDeletedTheSavedProfile_KeepsItDisabledUntilAnAdministratorSavesIt()
+    public async Task Bootstrap_AfterTheRepairDeletedTheSavedProfile_KeepsItDisabledUntilAnAdministratorEnablesIt()
     {
         await using var harness = await CreateHarnessAsync();
         var options = TrustOptions(mappingEnabled: true);
@@ -230,6 +230,9 @@ public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter dat
         options.Value.TrustProfilesRevision = 2;
         var redeployed = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), options);
         (await redeployed.GetProfileAsync("partner"))!.Enabled.Should().BeFalse();
+        (await CheckSavedSettingsAsync(harness)).Status.Should().Be(HealthStatus.Degraded);
+
+        await redeployed.UpsertProfileAsync(recreated with { DisplayName = "Checked in part" });
         (await CheckSavedSettingsAsync(harness)).Status.Should().Be(HealthStatus.Degraded);
 
         await redeployed.UpsertProfileAsync(recreated with { Enabled = true });

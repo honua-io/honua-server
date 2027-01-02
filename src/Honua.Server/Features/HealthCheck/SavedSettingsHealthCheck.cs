@@ -41,7 +41,8 @@ internal sealed class SavedSettingsHealthCheck(IServiceProvider services) : IHea
         return new HealthCheckResult(
             context.Registration.FailureStatus,
             $"Client-certificate trust profiles were lost and created again from configuration: {names}. "
-            + "They stay disabled, without their saved revocations, until an administrator checks and saves them.",
+            + "Their saved revocations are gone, and mappings that an administrator had disabled are enabled again. "
+            + "The profiles stay disabled until an administrator checks them and saves them as enabled.",
             data: new Dictionary<string, object> { [UnconfirmedTrustProfilesDataKey] = names });
     }
 
