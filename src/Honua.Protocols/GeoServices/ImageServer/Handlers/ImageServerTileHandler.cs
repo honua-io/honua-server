@@ -115,11 +115,12 @@ internal sealed class ImageServerTileHandler
             var (resolvedLayer, rasterFormat, timestamp, timeStart, parsedMosaicRule, mergeStrategy, selectedRasters) =
                 (tile.ResolvedLayer, tile.RasterFormat, tile.Timestamp, tile.TimeStart, tile.MosaicRule, tile.MergeStrategy, tile.SelectedRasters);
             var isLockRaster = parsedMosaicRule.Method == MosaicMethod.LockRaster;
+            var hasTimeFilter = timestamp.HasValue || timeStart.HasValue;
             var tileCacheLayerId = resolvedLayer.Publication.LayerIndex ?? layerId;
 
             ImageServerLog.ImageTileRequested(_logger, layerId, level, row, col);
 
-            if (selectedRasters.Length == 0 && (isLockRaster || _cogTileResolver == null))
+            if (selectedRasters.Length == 0 && (isLockRaster || hasTimeFilter || _cogTileResolver == null))
             {
                 ImageServerLog.NoRastersFound(_logger, layerId);
                 return CreateMissingTileResponse(context, "No rasters found for layer.");
@@ -227,12 +228,15 @@ internal sealed class ImageServerTileHandler
                 }
             }
 
-            var cogRequest = new CogLayerTileRequest { LayerId = layerId, Level = level, Row = row, Col = col, Format = rasterFormat };
-            var cogTile = await TryServeCogTileAsync((context, scope), (snapshot, resolvedLayer.Publication, cogRequest), cancellationToken)
-                .ConfigureAwait(false);
-            if (cogTile is not null)
+            if (selectedRasters.Length == 0 && !hasTimeFilter)
             {
-                return cogTile;
+                var cogRequest = new CogLayerTileRequest { LayerId = layerId, Level = level, Row = row, Col = col, Format = rasterFormat };
+                var cogTile = await TryServeCogTileAsync((context, scope), (snapshot, resolvedLayer.Publication, cogRequest), cancellationToken)
+                    .ConfigureAwait(false);
+                if (cogTile is not null)
+                {
+                    return cogTile;
+                }
             }
 
             ImageServerLog.ImageTileNotFound(_logger, layerId, level, row, col);
@@ -318,13 +322,14 @@ internal sealed class ImageServerTileHandler
             var (resolvedLayer, rasterFormat, timestamp, timeStart, parsedMosaicRule, mergeStrategy, selectedRasters) =
                 (tile.ResolvedLayer, tile.RasterFormat, tile.Timestamp, tile.TimeStart, tile.MosaicRule, tile.MergeStrategy, tile.SelectedRasters);
             var isLockRaster = parsedMosaicRule.Method == MosaicMethod.LockRaster;
+            var hasTimeFilter = timestamp.HasValue || timeStart.HasValue;
             var tileCacheLayerId = resolvedLayer.Publication.LayerIndex ?? layerId;
 
             ImageServerLog.ImageTileRequested(_logger, layerId, level, row, col);
 
             if (selectedRasters.Length == 0)
             {
-                if (!isLockRaster)
+                if (!isLockRaster && !hasTimeFilter)
                 {
                     var cogRequest = new CogLayerTileRequest { LayerId = layerId, TileMatrixSetId = grid.Id, Level = level, Row = row, Col = col, Format = rasterFormat };
                     var cogTile = await TryServeCogTileAsync((context, scope), (snapshot, resolvedLayer.Publication, cogRequest), cancellationToken)
@@ -471,7 +476,8 @@ internal sealed class ImageServerTileHandler
     {
         if (_cogTileResolver is null
             || layer.Snapshot.ResolveStorageLayerId(layer.Publication) is not { } storageLayerId
-            || CogPublicationBinding.Resolve(layer.Snapshot, storageLayerId)?.Metadata.Id != layer.Publication.Metadata.Id)
+            || CogPublicationBinding.Resolve(layer.Snapshot, storageLayerId)?.Metadata.Id != layer.Publication.Metadata.Id
+            || await ImageServerCogRasters.HasStoredRastersAsync(_rasterStore, (layer.Snapshot, layer.Publication), cancellationToken).ConfigureAwait(false))
         {
             return null;
         }

@@ -26,6 +26,11 @@ internal sealed partial class ODataBatchHandler
         string baseUrl,
         CancellationToken cancellationToken)
     {
+        if (TryCreateDuplicateRequestIdErrors(requests) is { } duplicateErrors)
+        {
+            return duplicateErrors;
+        }
+
         var responses = new List<ODataBatchResponseItem>();
         var rollback = false;
         var createRequests = new Dictionary<int, List<(string requestId, Feature feature, bool geometryChanged)>>();
@@ -33,6 +38,7 @@ internal sealed partial class ODataBatchHandler
         var deleteRequests = new Dictionary<int, List<(string requestId, long objectId, Feature existingFeature)>>();
         var preconditionsByLayer = new Dictionary<int, List<FeatureEditPrecondition>>();
         var preparedFeatures = new Dictionary<(int LayerId, long ObjectId), Feature?>();
+        var stagedUpdates = new Dictionary<(int LayerId, long ObjectId), Feature>();
         var writeLayerIds = new HashSet<int>();
         var layerCache = new Dictionary<(int layerId, string normalizedMethod), ODataBatchLayerContext>();
         var layerMetaCache = new Dictionary<int, ODataBatchLayerContext>();
@@ -80,14 +86,9 @@ internal sealed partial class ODataBatchHandler
                     continue;
                 }
 
-                if (parsed.Tail != ODataPathTailKind.None &&
-                    !request.Method.Equals("GET", StringComparison.OrdinalIgnoreCase))
+                if (TryRejectUnsupportedAtomicPath(request, parsed) is { } pathError)
                 {
-                    responses.Add(CreateErrorResponse(
-                        request.Id,
-                        405,
-                        "MethodNotAllowed",
-                        "Only GET is supported for $ref and $value requests."));
+                    responses.Add(pathError);
                     rollback = true;
                     continue;
                 }
@@ -331,8 +332,12 @@ internal sealed partial class ODataBatchHandler
                                 updateRequests[canonicalLayerId] = updateList;
                             }
 
-                            updateList.Add((request.Id, objectId.Value, feature, requestGeometryChanged));
-                            preparedFeatures[target] = feature;
+                            var stagedFeature = isPatch && stagedUpdates.TryGetValue(target, out var priorUpdate)
+                                ? MergeCumulativeUpdate(priorUpdate, feature)
+                                : feature;
+                            updateList.Add((request.Id, objectId.Value, stagedFeature, requestGeometryChanged));
+                            stagedUpdates[target] = stagedFeature;
+                            preparedFeatures[target] = isPatch ? MergePreparedSnapshot(existing, feature) : feature;
                             // Only the first mutation depends on the external read snapshot.
                             // Earlier writes hold the row lock until this atomic group commits;
                             // later conditions were validated against their prepared results.
@@ -412,6 +417,7 @@ internal sealed partial class ODataBatchHandler
 
                             deleteList.Add((request.Id, deleteValidation.Batch.Value.Deletes[0], existing));
                             preparedFeatures[target] = null;
+                            stagedUpdates.Remove(target);
                             if (isFirstMutation)
                             {
                                 RegisterPrecondition(preconditionsByLayer, canonicalLayerId, deleteValidation.Batch.Value.Deletes[0], ConditionsOf(request), existing);
@@ -435,16 +441,13 @@ internal sealed partial class ODataBatchHandler
                 rollback = true;
                 responses.Add(CreateForbiddenResponse(request.Id));
             }
-            // Intentional broad catch: a single malformed request within a changeset must not
-            // abort the rest of the batch; already logged (Log.BatchRequestParseFailed) and
-            // mapped to a per-request OData-format 400 error, with atomicity rollback below.
+            // Intentional broad catch: a single failed sub-request within a changeset must not
+            // abort the rest of the batch; logged and mapped to 400 for input errors or 500/refusal
+            // for infrastructure failures, with atomicity rollback below.
             catch (Exception ex) when (IsHandledBatchException(ex, cancellationToken))
             {
-                Log.BatchRequestParseFailed(_logger, request.Id, ex);
                 rollback = true;
-                responses.Add(ExceptionMapper.ExplainsFailedWrite(ex)
-                    ? CreateExplainedFailureResponse(request.Id, ExceptionMapper.Map(ex))
-                    : CreateErrorResponse(request.Id, 400, "InvalidRequest", "Failed to parse request."));
+                responses.Add(HandleAtomicPrepareException(request.Id, ex));
             }
         }
 
@@ -635,6 +638,9 @@ internal sealed partial class ODataBatchHandler
                     perOperationRequestIds: perOperationRequestIds,
                     perOperationGeometryChanged: perOperationGeometryChanged,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
+                var readbackMode = (layerCreates is { Count: > 0 } || layerUpdates is { Count: > 0 })
+                    ? await ResolveUpdateReadbackModeAsync(context, layer, cancellationToken).ConfigureAwait(false)
+                    : ODataReadbackMode.AcknowledgementOnly;
                 using var atomicOutboxScope = Honua.Core.Features.Infrastructure.Events.Outbox.FeatureMutationOutboxScope.BeginIfNotNull(atomicOutboxScopeData);
                 var result = await _featureWriter.ApplyEditsAsync(layer.StorageLayerId, batch, cancellationToken);
                 if (!result.WasRolledBack)
@@ -659,15 +665,14 @@ internal sealed partial class ODataBatchHandler
                                     Layer = layer,
                                     AxisOrder = axisOrder,
                                     BaseUrl = baseUrl,
-                                    ReadbackMode = await ResolveUpdateReadbackModeAsync(
-                                        context, layer, cancellationToken).ConfigureAwait(false)
+                                    ReadbackMode = readbackMode
                                 },
                                 cancellationToken).ConfigureAwait(false));
                             AppendAtomicFollowUpResponses(contentIdState, (requestId, createResult.ObjectId.Value, baseUrl, layer.PublicLayerId), responses);
                         }
                         else
                         {
-                            responses.Add(CreateRowFailureResponse(requestId, createResult, "Create"));
+                            responses.Add(CreateWriteFailureResponse(requestId, createResult, CreateFailureSpec));
                         }
                     }
                 }
@@ -701,8 +706,7 @@ internal sealed partial class ODataBatchHandler
                                     Layer = layer,
                                     AxisOrder = axisOrder,
                                     BaseUrl = baseUrl,
-                                    ReadbackMode = await ResolveUpdateReadbackModeAsync(
-                                        context, layer, cancellationToken).ConfigureAwait(false)
+                                    ReadbackMode = readbackMode
                                 },
                                 cancellationToken).ConfigureAwait(false));
                         }
@@ -722,7 +726,7 @@ internal sealed partial class ODataBatchHandler
                         }
                         else
                         {
-                            responses.Add(CreateRowFailureResponse(requestId, updateResult, "Update"));
+                            responses.Add(CreateWriteFailureResponse(requestId, updateResult, UpdateFailureSpec));
                         }
                     }
                 }
@@ -753,7 +757,7 @@ internal sealed partial class ODataBatchHandler
                         }
                         else
                         {
-                            responses.Add(CreateRowFailureResponse(requestId, deleteResult, "Delete"));
+                            responses.Add(CreateWriteFailureResponse(requestId, deleteResult, DeleteFailureSpec));
                         }
                     }
                 }
@@ -807,15 +811,6 @@ internal sealed partial class ODataBatchHandler
 
         return responses.ToImmutableArray();
     }
-
-    private static ODataBatchResponseItem CreateRowFailureResponse(string requestId, EditOperationResult row, string operation)
-        => EditOperationFailureStatus.Of(row) == EditOperationFailureStatus.DatabaseUnavailableStatus
-            ? CreateErrorResponse(
-                requestId,
-                EditOperationFailureStatus.DatabaseUnavailableStatus,
-                "ServiceUnavailable",
-                ExceptionMapper.InterruptedWriteDetail)
-            : CreateErrorResponse(requestId, 400, $"{operation}Failed", row.ErrorMessage ?? $"{operation} operation failed.");
 
     private static ODataBatchResponseItem CreateAtomicGroupFailureResponse(string requestId, Exception failure)
         => ExceptionMapper.ExplainsFailedWrite(failure)

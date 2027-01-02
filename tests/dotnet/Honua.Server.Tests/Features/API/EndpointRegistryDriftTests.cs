@@ -25,8 +25,6 @@ public sealed class EndpointRegistryDriftTests(WebAppFixture fixture) : IClassFi
         new(@"^\s*\[IntegrationTest\]", RegexOptions.Compiled);
     private static readonly Regex _methodDeclarationRegex =
         new(@"^\s*(?:public|private|internal|protected)\s+(?:async\s+)?(?:Task|ValueTask|void)\s+\w+\s*\(", RegexOptions.Compiled);
-    private static readonly Regex _endpointAttributeRegex =
-        new(@"\[Endpoint\(""([^""]+)""\)\]", RegexOptions.Compiled);
 
     // HTTP-verb call-site patterns per method, shared by every method body scan.
     private static readonly ConcurrentDictionary<string, Regex[]> _verbInvocationPatterns = new(StringComparer.Ordinal);

@@ -1313,6 +1313,11 @@ def validate(rows: list[dict]) -> list[str]:
             }:
                 problems.append(
                     f"{where}/{lane}: disputed exclusion requires operation-specific evidence review")
+            if state.startswith("n/a-") and (cell.get("citation") or "").lstrip().startswith(
+                "Exclusion evidence review pending"
+            ):
+                problems.append(
+                    f"{where}/{lane}: exclusion evidence review is still pending and cannot close as {state}")
             if state.startswith("n/a-") and (row["protocol"], row["version"], row["operation"], lane) in OPERATION_EXCLUSION_REVIEWS:
                 problems.append(f"{where}/{lane}: native operation entrypoint disproves the exclusion")
             if state in NEEDS_CITATION and not (

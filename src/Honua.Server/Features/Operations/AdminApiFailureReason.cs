@@ -46,43 +46,41 @@ internal static partial class AdminApiFailureReason
     private static string ReadShownText(string payload)
         => ReadRefusalText(payload) is { Length: <= MaxShownLength } text
             && DiagnosticTextRedactor.ScrubText(text) is { Length: <= MaxShownLength } scrubbed
-            && IsPlainSentence(scrubbed)
+            && PlainSentence().IsMatch(scrubbed)
+            && !UnsafeShape().IsMatch(scrubbed)
                 ? ErrorMessageSanitizer.Sanitize(scrubbed, fallback: string.Empty, MaxShownLength)
                 : string.Empty;
 
-    private static bool IsPlainSentence(string text)
-    {
-        try
-        {
-            return PlainSentence().IsMatch(text);
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return false;
-        }
-    }
-
+    // Linear-time patterns: a regex timeout here could only be met by dropping the reason, and a stalled thread, not the
+    // text, would decide when that happens.
+    //
     // Admin API refusals are sentences of words, numbers, ids and single-quoted names. Addresses, paths, connection
-    // settings and most database messages need other characters. The lookahead refuses the SQL, ports, credential values
-    // and runtime argument texts that can be written with these. It knows shapes only: a short secret, a bare host name
-    // or a database message in plain words passes.
+    // settings and most database messages need other characters.
     [GeneratedRegex(
         """
         \A
-        (?! .* (?: \d: | \bselect\b.*\bfrom\b | \bdelete\s+from\b | \binsert\s+into\b | \bupdate\b.*\bset\b
-                | \b(?:for|create|alter|drop|truncate)\s+table\b | \bport\s+\d
-                | \bvalue\s+cannot\s+be\s+(?:null|an\s+empty|the\s+empty)\b
-                | \bwas\s+out\s+of\s+(?:the\s+)?range\b | \bdoes\s+not\s+fall\s+within\s+the\s+expected\s+range\b
-                | \b(?:key|token|secret|credential|password)s?\b
-                  (?: :?(?:\s+\p{L}+){0,2}:?\s*(?<!\p{L})' | \s+[\p{L}\d-]{12,} ) ) )
         (?: \(?
-            (?> [0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}
+            (?: [0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}
               | \p{L}[\p{L}'’-]{0,39}\d{0,3}
               | '[\p{L}\p{N}\ _*-]{1,128}'
               | \d{1,12}(?:\.\d{1,6})?%? )
             (?:\(s\))? \)? [.,;:!?]* (?: \ + | \z )
         )+ \z
         """,
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace, 100)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace | RegexOptions.NonBacktracking)]
     private static partial Regex PlainSentence();
+
+    // The SQL, ports, credential values and runtime argument texts that can be written as a plain sentence. This knows
+    // shapes only: a short secret, a bare host name or a database message in plain words passes.
+    [GeneratedRegex(
+        """
+        \d: | \bselect\b.*\bfrom\b | \bdelete\s+from\b | \binsert\s+into\b | \bupdate\b.*\bset\b
+        | \b(?:for|create|alter|drop|truncate)\s+table\b | \bport\s+\d
+        | \bvalue\s+cannot\s+be\s+(?:null|an\s+empty|the\s+empty)\b
+        | \bwas\s+out\s+of\s+(?:the\s+)?range\b | \bdoes\s+not\s+fall\s+within\s+the\s+expected\s+range\b
+        | \b(?:key|token|secret|credential|password)s?\b
+          (?: :?(?:\s+\p{L}+){0,2}(?::\s*|\s+)' | \s+[\p{L}\d-]{12,} )
+        """,
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace | RegexOptions.NonBacktracking)]
+    private static partial Regex UnsafeShape();
 }

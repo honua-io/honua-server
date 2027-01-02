@@ -22,7 +22,6 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -40,7 +39,6 @@ public sealed class CustomCodeArtifactEndpointsTests : IAsyncLifetime
     private readonly ConcurrentDictionary<string, byte[]> _objects = new(StringComparer.Ordinal);
     private readonly ICloudFileStorage _storage = Substitute.For<ICloudFileStorage>();
     private readonly ICustomCodeArtifactIngestor _ingestor = Substitute.For<ICustomCodeArtifactIngestor>();
-    private readonly MemoryCache _cache = new(new MemoryCacheOptions());
     private readonly ScopedJobTokenIssuer _issuer;
     private readonly WebAppFixture _fixture;
     private HttpClient _worker = null!;
@@ -165,7 +163,6 @@ public sealed class CustomCodeArtifactEndpointsTests : IAsyncLifetime
         finally
         {
             await _fixture.DisposeAsync();
-            _cache.Dispose();
         }
     }
 
