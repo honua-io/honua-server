@@ -240,11 +240,17 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         };
 
         var coverages = new List<OgcCoverageDescription>();
-        if (root.TryGetProperty("collections", out var collections) &&
+        if (root.ValueKind == JsonValueKind.Object &&
+            root.TryGetProperty("collections", out var collections) &&
             collections.ValueKind == JsonValueKind.Array)
         {
             foreach (var collection in collections.EnumerateArray())
             {
+                if (collection.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
                 var id = ReadJsonString(collection, "id");
                 if (string.IsNullOrWhiteSpace(id))
                 {
@@ -502,6 +508,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                     Kind = "tile-matrix-set",
                     Name = identifier,
                     DependencyType = "WMTS TileMatrixSet",
+                    Metadata = BuildOptionalMetadata(("wellKnownScaleSet", ChildValue(element, "WellKnownScaleSet"))),
                     Compatibility = MigrationInventoryHelpers.Partial(
                         "WMTS tile matrix set metadata was captured for manual service migration planning.",
                         [],
@@ -733,9 +740,9 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         int timeoutSeconds,
         CancellationToken cancellationToken)
     {
+        var url = BuildDescribeCoverageUrl(serviceUri, version, coverageId);
         try
         {
-            var url = BuildDescribeCoverageUrl(serviceUri, version, coverageId);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds <= 0 ? 60 : timeoutSeconds));
             var coverageXml = await GetBoundedStringAsync(url, request, timeout.Token).ConfigureAwait(false);
@@ -744,6 +751,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         }
         catch (Exception ex) when (IsRecoverableDescribeCoverageException(ex, cancellationToken))
         {
+            Log.DescribeCoverageFailed(_logger, coverageId, ToSafeCapabilitiesUrl(url), ex);
             return new OgcCoverageDescription
             {
                 CoverageId = coverageId,
@@ -757,8 +765,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         XDocument document,
         OgcCoverageFormatMetadata[] serviceFormats)
     {
-        var coverageElement = Descendants(document, "CoverageDescription").FirstOrDefault() ??
-                              Descendants(document, "CoverageOffering").FirstOrDefault() ??
+        var coverageElement = Descendants(document, "CoverageOffering").FirstOrDefault() ??
+                              Descendants(document, "CoverageDescription").FirstOrDefault() ??
                               document.Root;
         var coverageId = coverageElement == null
             ? fallbackCoverageId
@@ -767,15 +775,15 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                 ChildValue(coverageElement, "Identifier"),
                 ChildValue(coverageElement, "name"),
                 fallbackCoverageId)!;
-        var axes = coverageElement == null ? Array.Empty<OgcCoverageAxisMetadata>() : ReadWcsAxes(coverageElement);
         var ranges = coverageElement == null ? Array.Empty<OgcCoverageRangeMetadata>() : ReadWcsRanges(coverageElement);
         var formats = coverageElement == null ? serviceFormats : ReadWcsCoverageFormats(coverageElement, serviceFormats);
         var crs = coverageElement == null ? Array.Empty<OgcCoverageCrsMetadata>() : ReadWcsCoverageCrs(coverageElement);
+        var axes = coverageElement == null ? Array.Empty<OgcCoverageAxisMetadata>() : ReadWcsAxes(coverageElement, crs);
 
         return new OgcCoverageDescription
         {
             CoverageId = coverageId,
-            Title = coverageElement == null ? null : ChildValue(coverageElement, "Title"),
+            Title = coverageElement == null ? null : ChildValue(coverageElement, "Title") ?? ChildValue(coverageElement, "label"),
             Description = coverageElement == null ? null : ChildValue(coverageElement, "Abstract") ?? ChildValue(coverageElement, "description"),
             CoverageType = coverageElement?.Name.LocalName,
             NativeFormat = formats.FirstOrDefault(static format => format.IsNative == true)?.Format,
@@ -789,36 +797,32 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     private static OgcCoverageCrsMetadata[] ReadWcsCoverageCrs(XElement coverageElement)
     {
         var values = new List<OgcCoverageCrsMetadata>();
-        var envelope = Descendants(coverageElement, "Envelope").FirstOrDefault();
-        var envelopeCrs = envelope?.Attribute("srsName")?.Value;
-        // envelope is never null here: envelopeCrs is derived from envelope, so a non-blank
-        // envelopeCrs implies envelope was present. Spelling out `envelope is not null`
-        // (rather than relying on that implicit invariant) makes the non-null access below
-        // provably safe instead of just incidentally always-non-null.
-        if (envelope is not null && !string.IsNullOrWhiteSpace(envelopeCrs))
-        {
-            values.Add(new OgcCoverageCrsMetadata
-            {
-                Role = "native",
-                Crs = envelopeCrs.Trim(),
-                AxisLabels = SplitTokens(envelope.Attribute("axisLabels")?.Value)
-            });
-        }
+        var primaryNativeCrs = AddWcsPrimaryNativeCrs(values, coverageElement);
 
         foreach (var crsElement in Descendants(coverageElement, "SupportedCRS")
                      .Concat(Descendants(coverageElement, "supportedCRS"))
                      .Concat(Descendants(coverageElement, "nativeCRS")))
         {
             var value = crsElement.Value.Trim();
-            if (!string.IsNullOrWhiteSpace(value))
+            if (string.IsNullOrWhiteSpace(value))
             {
-                values.Add(new OgcCoverageCrsMetadata
-                {
-                    Role = crsElement.Name.LocalName.Contains("native", StringComparison.OrdinalIgnoreCase) ? "native" : "supported",
-                    Crs = value
-                });
+                continue;
             }
+
+            var isNativeElement = crsElement.Name.LocalName.Contains("native", StringComparison.OrdinalIgnoreCase);
+            if (isNativeElement && primaryNativeCrs is not null && AreEquivalentCrs(value, primaryNativeCrs))
+            {
+                continue;
+            }
+
+            values.Add(new OgcCoverageCrsMetadata
+            {
+                Role = isNativeElement && primaryNativeCrs is null ? "native" : "supported",
+                Crs = value
+            });
         }
+
+        values.AddRange(ReadWcs10SupportedCrs(coverageElement, primaryNativeCrs));
 
         return values
             .GroupBy(static item => $"{item.Role}\u001f{item.Crs}", StringComparer.Ordinal)
@@ -828,24 +832,25 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .ToArray();
     }
 
-    private static OgcCoverageAxisMetadata[] ReadWcsAxes(XElement coverageElement)
+    private static OgcCoverageAxisMetadata[] ReadWcsAxes(
+        XElement coverageElement,
+        OgcCoverageCrsMetadata[] crs)
     {
-        var envelope = Descendants(coverageElement, "Envelope")
-            .Concat(Descendants(coverageElement, "EnvelopeWithTimePeriod"))
-            .MaxBy(static element => element.Attribute("axisLabels") is not null);
+        var gridCrs = ReadWcsGridCrs(coverageElement);
+        var declaredNativeCrs = ReadWcsDeclaredNativeCrs(coverageElement);
+        var primaryCrs = ResolvePrimaryWcsCrs(crs);
+        var envelope = SelectWcsEnvelope(coverageElement, gridCrs, declaredNativeCrs)
+            ?? SelectLonLatFallbackEnvelope(coverageElement, primaryCrs);
         var gridLabels = Descendants(coverageElement, "axisLabels")
+            .Concat(Descendants(coverageElement, "axisName"))
             .SelectMany(static element => SplitTokens(element.Value))
+            .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var lower = SplitTokens(envelope is null ? null : ChildValue(envelope, "lowerCorner"));
-        var upper = SplitTokens(envelope is null ? null : ChildValue(envelope, "upperCorner"));
-
-        // Corner coordinates follow the envelope's axis order, which the grid's own labels need not share.
-        // An envelope that names no axes can only be read in the order of the grid labels.
-        var envelopeLabels = SplitTokens(envelope?.Attribute("axisLabels")?.Value);
-        if (envelopeLabels.Length == 0 && gridLabels.Length == lower.Length)
-        {
-            envelopeLabels = gridLabels;
-        }
+        var bounds = ReadWcsEnvelopeBounds(envelope);
+        var resolutions = ShouldEmitWcsGridResolutions(envelope, coverageElement, primaryCrs)
+            ? ReadWcsGridResolutions(coverageElement)
+            : [];
+        var envelopeLabels = ResolveWcsEnvelopeLabels(envelope, gridLabels, bounds);
 
         return gridLabels
             .Concat(envelopeLabels)
@@ -853,12 +858,14 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Select(axis =>
             {
                 var position = Array.FindIndex(envelopeLabels, label => string.Equals(label, axis, StringComparison.OrdinalIgnoreCase));
+                var gridPosition = Array.FindIndex(gridLabels, label => string.Equals(label, axis, StringComparison.OrdinalIgnoreCase));
                 return new OgcCoverageAxisMetadata
                 {
                     Name = axis,
                     AxisType = NormalizeAxisType(axis),
-                    LowerBound = lower.ElementAtOrDefault(position),
-                    UpperBound = upper.ElementAtOrDefault(position),
+                    LowerBound = bounds.Lower.ElementAtOrDefault(position),
+                    UpperBound = bounds.Upper.ElementAtOrDefault(position),
+                    Resolution = gridPosition >= 0 && gridPosition < resolutions.Length ? resolutions[gridPosition] : null,
                     Subsettable = true
                 };
             })
@@ -888,10 +895,11 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         var formats = Descendants(coverageElement, "format")
             .Concat(Descendants(coverageElement, "SupportedFormat"))
             .Select(element => BuildCoverageFormat(element.Value, isNative: null))
+            .Concat(ReadWcs10CoverageFormats(coverageElement))
             .Concat(serviceFormats)
             .Where(static format => !string.IsNullOrWhiteSpace(format.Format))
             .GroupBy(static format => NormalizeFormatKey(format.Format), StringComparer.Ordinal)
-            .Select(static group => group.First())
+            .Select(static group => group.OrderByDescending(static format => format.IsNative == true).First())
             .OrderBy(static format => format.Format, StringComparer.Ordinal)
             .ToArray();
         return formats.Length == 0 ? serviceFormats : formats;
@@ -1517,7 +1525,11 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
 
     private static Uri BuildDescribeCoverageUrl(Uri serviceUri, string version, string coverageId)
     {
-        var isWcs2 = version.StartsWith("2.", StringComparison.Ordinal);
+        var coverageParameter = version.StartsWith("2.", StringComparison.Ordinal)
+            ? "coverageId"
+            : version.StartsWith("1.1", StringComparison.Ordinal)
+                ? "identifiers"
+                : "coverage";
         var builder = new UriBuilder(serviceUri)
         {
             Query = MigrationSourceUrls.BuildQuery(
@@ -1527,7 +1539,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                     ["service"] = "WCS",
                     ["version"] = version.Equals("unknown", StringComparison.OrdinalIgnoreCase) ? null : version,
                     ["request"] = "DescribeCoverage",
-                    [isWcs2 ? "coverageId" : "coverage"] = coverageId
+                    [coverageParameter] = coverageId
                 })
         };
         return builder.Uri;
@@ -1547,7 +1559,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
 
     private static string? ReadJsonString(JsonElement element, string propertyName)
     {
-        if (!element.TryGetProperty(propertyName, out var property))
+        if (element.ValueKind != JsonValueKind.Object ||
+            !element.TryGetProperty(propertyName, out var property))
         {
             return null;
         }
@@ -1560,6 +1573,12 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     private static OgcCoverageCrsMetadata[] ReadOgcApiCoverageCrs(JsonElement collection)
     {
         var values = new List<OgcCoverageCrsMetadata>();
+        var storageCrs = ReadJsonString(collection, "storageCrs");
+        if (!string.IsNullOrWhiteSpace(storageCrs))
+        {
+            values.Add(new OgcCoverageCrsMetadata { Role = "native", Crs = storageCrs });
+        }
+
         if (collection.TryGetProperty("crs", out var crs) && crs.ValueKind == JsonValueKind.Array)
         {
             foreach (var value in crs.EnumerateArray()
@@ -1573,7 +1592,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         var extentCrs = TryReadNestedString(collection, "extent", "spatial", "crs");
         if (!string.IsNullOrWhiteSpace(extentCrs))
         {
-            values.Add(new OgcCoverageCrsMetadata { Role = "native", Crs = extentCrs });
+            values.Add(new OgcCoverageCrsMetadata { Role = "extent", Crs = extentCrs });
         }
 
         return values
@@ -1587,7 +1606,9 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     private static OgcCoverageAxisMetadata[] ReadOgcApiCoverageAxes(JsonElement collection)
     {
         if (!collection.TryGetProperty("extent", out var extent) ||
+            extent.ValueKind != JsonValueKind.Object ||
             !extent.TryGetProperty("spatial", out var spatial) ||
+            spatial.ValueKind != JsonValueKind.Object ||
             !spatial.TryGetProperty("bbox", out var bbox) ||
             bbox.ValueKind != JsonValueKind.Array ||
             bbox.GetArrayLength() == 0)
@@ -1651,8 +1672,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         var resolved = path.Aggregate(
             (JsonElement?)element,
             (current, segment) =>
-                current.HasValue &&
-                current.Value.TryGetProperty(segment, out var child)
+                current is { ValueKind: JsonValueKind.Object } obj &&
+                obj.TryGetProperty(segment, out var child)
                     ? child
                     : null);
 
@@ -1902,5 +1923,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     {
         [LoggerMessage(22101, LogLevel.Warning, "OGC migration scan failed for {SourceKind} source {SourceUrl}")]
         public static partial void ScanFailed(ILogger logger, string sourceKind, string sourceUrl, Exception exception);
+
+        [LoggerMessage(22102, LogLevel.Warning, "OGC WCS DescribeCoverage failed for coverage {CoverageId} at {DescribeCoverageUrl}")]
+        public static partial void DescribeCoverageFailed(ILogger logger, string coverageId, string describeCoverageUrl, Exception exception);
     }
 }
