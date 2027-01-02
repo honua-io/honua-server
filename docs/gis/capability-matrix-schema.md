@@ -145,7 +145,7 @@ file (drift gate), printing the regeneration command above.
 |---|---|---|
 | `key`, `displayName`, `category`, `edition` | string | Copied from `capability-keys.v1.json`. |
 | `status` | string \| null | Explicit public release posture copied from `capability-keys.v1.json`; `null` when the key has no explicit override. Current values: `preview` (real but not covered by the release compatibility promise), `experimental` (for example the warehouse providers, `collaboration.map-sessions`, `serve.i3s-scene` and `streaming.feature-subscriptions`), `live` (`format.geoarrow`) and `internal` (`admin.multi-tenancy`, not a customer capability). |
-| `releaseMaturity` | string | Canonical release maturity shared by generated docs and the runtime manifest (`ga`, `live`, `preview`, `experimental`, `deferred`, `internal`). |
+| `releaseMaturity` | string | Canonical release maturity shared by generated docs and the runtime manifest (`ga`, `live`, `preview`, `experimental`, `deferred`, `planned`, `internal`). |
 | `entryCount` | number | Count of `feature-catalog.json` entries stamped with this capability. |
 | `provingTestCount` | number | Sum of `proving_tests` across those entries. |
 | `securityTestCount` | number | Count of distinct explicit security proving tests (`security_tests`) across those entries. |

@@ -163,7 +163,7 @@ class SharedProjectionAndReleaseValidationTests(unittest.TestCase):
     def test_generated_matrix_passes_fail_closed_release_validation(self):
         self.assertEqual(MODULE.validate_release_evidence(self.matrix), [])
         self.assertEqual(self.matrix["schemaVersion"], "1.3.0")
-        self.assertEqual(len(self.matrix["manifestProjection"]), 51)
+        self.assertEqual(len(self.matrix["manifestProjection"]), 55)
         wms = self._cap(self.matrix, "serve.wms")
         self.assertEqual(wms["releaseMaturity"], "ga")
         self.assertEqual(wms["certification"]["status"], "verified")

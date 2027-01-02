@@ -58,6 +58,19 @@ class CapabilityProjectionTests(unittest.TestCase):
         self.assertEqual(by_mid["collaboration.feature-locks"]["releaseMaturity"], "experimental")
         self.assertTrue(by_mid["scene.catalog"]["optInRequired"])
 
+    def test_operation_capability_ids_are_bound_to_their_capability_keys(self) -> None:
+        projection = mod.build_projection()
+        by_mid = {entry["manifestId"]: entry for entry in projection["manifestProjection"]}
+        by_key = {cap["key"]: cap for cap in projection["capabilities"]}
+
+        for manifest_id in ("operations.proposals", "ops.findings", "ops.autonomy", "deploy.rollback"):
+            self.assertIn(manifest_id, by_mid)
+            self.assertEqual(by_mid[manifest_id]["releaseMaturity"], "ga")
+        self.assertEqual(
+            [binding["manifestId"] for binding in by_key["operations.proposals"]["manifestBindings"]],
+            ["operations.proposals"],
+        )
+
     def test_derive_release_maturity_prefers_most_conservative_axis(self) -> None:
         self.assertEqual(
             mod.derive_release_maturity({"key": "x"}, None, []),

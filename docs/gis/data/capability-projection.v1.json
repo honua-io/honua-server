@@ -12,7 +12,7 @@
   ],
   "summary": {
     "capabilityCount": 121,
-    "manifestIdCount": 51,
+    "manifestIdCount": 55,
     "gaCapabilityCount": 85,
     "certificationRequiredCount": 61,
     "byReleaseMaturity": {
@@ -32,6 +32,15 @@
       "releaseMaturity": "ga",
       "manifestBindings": [
         {
+          "manifestId": "deploy.rollback",
+          "category": "deploy",
+          "kind": "Feature",
+          "resolution": "mapped",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        },
+        {
           "manifestId": "gitops.release-manifest",
           "category": "gitops",
           "kind": "Feature",
@@ -42,6 +51,24 @@
         },
         {
           "manifestId": "operate.status",
+          "category": "operate",
+          "kind": "Feature",
+          "resolution": "mapped",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        },
+        {
+          "manifestId": "ops.autonomy",
+          "category": "operate",
+          "kind": "Feature",
+          "resolution": "mapped",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        },
+        {
+          "manifestId": "ops.findings",
           "category": "operate",
           "kind": "Feature",
           "resolution": "mapped",
@@ -1153,7 +1180,17 @@
       "category": "ControlPlane",
       "edition": "Community",
       "releaseMaturity": "ga",
-      "manifestBindings": [],
+      "manifestBindings": [
+        {
+          "manifestId": "operations.proposals",
+          "category": "operate",
+          "kind": "Feature",
+          "resolution": "direct",
+          "registryMaturity": "implemented",
+          "optInRequired": false,
+          "implementationStatus": "served"
+        }
+      ],
       "certificationPolicy": {
         "required": false,
         "minProvingTests": 0,
@@ -2462,6 +2499,18 @@
       "certificationRequired": false
     },
     {
+      "manifestId": "deploy.rollback",
+      "capabilityKey": "admin.control-plane",
+      "resolution": "mapped",
+      "category": "deploy",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
       "manifestId": "edit.features",
       "capabilityKey": "editing.featureserver-edits",
       "resolution": "entitlement",
@@ -2523,6 +2572,42 @@
     },
     {
       "manifestId": "operate.status",
+      "capabilityKey": "admin.control-plane",
+      "resolution": "mapped",
+      "category": "operate",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "operations.proposals",
+      "capabilityKey": "operations.proposals",
+      "resolution": "direct",
+      "category": "operate",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": false
+    },
+    {
+      "manifestId": "ops.autonomy",
+      "capabilityKey": "admin.control-plane",
+      "resolution": "mapped",
+      "category": "operate",
+      "kind": "Feature",
+      "registryMaturity": "implemented",
+      "releaseMaturity": "ga",
+      "optInRequired": false,
+      "implementationStatus": "served",
+      "certificationRequired": true
+    },
+    {
+      "manifestId": "ops.findings",
       "capabilityKey": "admin.control-plane",
       "resolution": "mapped",
       "category": "operate",

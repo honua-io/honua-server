@@ -64,6 +64,20 @@ def test_the_ids_the_program_singled_out_resolve():
         )
 
 
+def test_operation_capability_ids_resolve():
+    payload, _ = build_quiet()
+    capability_by_id = {e["manifestId"]: e.get("capability") for e in payload["entries"]}
+    expected = {
+        "operations.proposals": "operations.proposals",
+        "ops.findings": "admin.control-plane",
+        "ops.autonomy": "admin.control-plane",
+        "deploy.rollback": "admin.control-plane",
+    }
+    for manifest_id, capability in expected.items():
+        actual = capability_by_id.get(manifest_id)
+        assert_that(actual == capability, f"{manifest_id} -> {actual}")
+
+
 def test_not_licensable_entries_carry_a_reason():
     payload, _ = build_quiet()
     for e in payload["entries"]:

@@ -40,6 +40,17 @@ public sealed class CapabilityManifestProjectionTests
 {
     private static readonly CapabilityProjectionCatalog Projection = new();
 
+    private static readonly string[] DocumentedReleaseMaturities =
+        ["ga", "live", "preview", "experimental", "deferred", "planned", "internal"];
+
+    private static readonly string[] RuntimeComposedCapabilityIds =
+    [
+        CapabilityManifestService.BackgroundImportCapabilityId,
+        CapabilityManifestService.ObjectStoreImportCapabilityId,
+        CapabilityManifestService.AggregateCapabilityId,
+        CapabilityManifestService.TravelTimeAreasCapabilityId,
+    ];
+
     [Fact]
     public void ApplyTo_ProjectsFourAxesFromSharedProjectionWithoutCollapsingAvailability()
     {
@@ -89,6 +100,19 @@ public sealed class CapabilityManifestProjectionTests
         proposals.Certification!.Required.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData("ops.findings")]
+    [InlineData("ops.autonomy")]
+    [InlineData("deploy.rollback")]
+    public void ManifestRoutedCapabilityIndex_OperationCapability_FollowsAdminControlPlaneRoutes(string manifestId)
+    {
+        var index = new ManifestRoutedCapabilityIndex(new DeploymentCapabilityRouteCatalog(), Projection);
+
+        index.TryGetRoutedCapability(manifestId, out var routedKey).Should().BeTrue();
+
+        routedKey.Should().Be("admin.control-plane");
+    }
+
     [Fact]
     public void ManifestRoutedCapabilityIndex_UsesSharedProjectionAndPreservesMtlsExemption()
     {
@@ -113,16 +137,7 @@ public sealed class CapabilityManifestProjectionTests
         {
             FromRegistry = string.Equals(fromRegistry, "true", StringComparison.Ordinal)
         };
-        var service = CreateManifestService(featureOptions);
-        var request = new CapabilityManifestRequest(
-            new ClaimsPrincipal(new ClaimsIdentity()),
-            TenantId: null,
-            TenantContextSource.Anonymous,
-            Environment: null,
-            WorkspaceId: null,
-            Authenticated: false);
-
-        var manifest = await service.GetManifestAsync(request);
+        var manifest = await CreateManifestService(featureOptions).GetManifestAsync(AnonymousRequest());
 
         manifest.Projection.Should().NotBeNull();
         manifest.Projection!.SchemaVersion.Should().Be(Projection.SchemaVersion);
@@ -144,6 +159,35 @@ public sealed class CapabilityManifestProjectionTests
         jobsRunner.ReleaseMaturity.Should().Be("ga");
         jobsRunner.Certification!.Required.Should().BeFalse();
     }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    public async Task CapabilityManifestService_EmittedCapabilities_AreProjectedWithDocumentedReleaseMaturity(string fromRegistry)
+    {
+        var featureOptions = new CapabilityManifestFeatureOptions
+        {
+            FromRegistry = string.Equals(fromRegistry, "true", StringComparison.Ordinal)
+        };
+
+        var manifest = await CreateManifestService(featureOptions).GetManifestAsync(AnonymousRequest());
+
+        var emittedIds = manifest.Capabilities.Select(static c => c.Id).ToArray();
+        emittedIds.Should().OnlyHaveUniqueItems();
+        emittedIds.Should().Contain(Projection.ManifestEntries.Select(static entry => entry.ManifestId));
+        emittedIds.Where(static id => Projection.FindManifestEntry(id) is null)
+            .Where(static id => !id.StartsWith(CapabilityRegistry.DataFormatIdPrefix, StringComparison.Ordinal))
+            .Should().BeEquivalentTo(RuntimeComposedCapabilityIds);
+        manifest.Capabilities.Select(static c => c.ReleaseMaturity).Should().BeSubsetOf(DocumentedReleaseMaturities);
+    }
+
+    private static CapabilityManifestRequest AnonymousRequest() => new(
+        new ClaimsPrincipal(new ClaimsIdentity()),
+        TenantId: null,
+        TenantContextSource.Anonymous,
+        Environment: null,
+        WorkspaceId: null,
+        Authenticated: false);
 
     private static CapabilityManifestCapability RawCapability(string id, string category, string lifecycle) => new()
     {
