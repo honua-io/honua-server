@@ -3,6 +3,7 @@
 
 using System.Text.Json.Serialization;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Core.Features.Operations.Services;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
@@ -15,6 +16,8 @@ internal sealed record McpProposalReceipt
     public required string NextStep { get; init; }
 
     public string? PolicyRef { get; init; }
+
+    public bool AlreadyFiled { get; init; }
 }
 
 internal static class McpApprovalProposals
@@ -41,7 +44,9 @@ internal static class McpApprovalProposals
                 ProposalId = receipt.ProposalId,
                 ProposalUri = McpResourceUris.ProposalUri(receipt.ProposalId),
                 Summary = receipt.Summary,
-                NextStep = receipt.NextStep,
+                NextStep = receipt.AlreadyFiled
+                    ? OperationDispatcher.AlreadyFiledReason + " " + receipt.NextStep
+                    : receipt.NextStep,
                 PolicyRef = receipt.PolicyRef,
             },
             McpJsonContext.Default.McpApprovalProposalOutput);

@@ -318,6 +318,10 @@ public readonly record struct EditOperationResult
     [JsonIgnore]
     public ImmutableArray<FeatureOperationEvidence> OperationEvidence { get; init; }
 
+    // State token of the row as this update left it. Only an update with a precondition has one.
+    [JsonIgnore]
+    public string? WrittenStateToken { get; init; }
+
     // Callers must keep the idempotency reservation while the commit outcome is unknown, because the database may have committed.
     public bool IsCommitOutcomeUnknown { get; init; }
 

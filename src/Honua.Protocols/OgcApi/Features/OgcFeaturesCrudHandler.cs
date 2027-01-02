@@ -283,6 +283,11 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var deleteResult = editResult.DeleteResults.FirstOrDefault();
             if (!deleteResult.IsSuccess)
             {
+                if (editResult.MayHaveCommitted)
+                {
+                    await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId).ConfigureAwait(false);
+                }
+
                 return MapDeleteFailure(context, deleteResult, featureId);
             }
 
@@ -440,6 +445,18 @@ internal sealed partial class OgcFeaturesCrudHandler(
 
     internal static IResult MapDeleteFailure(HttpContext context, EditOperationResult deleteResult, string featureId)
     {
+        if (OgcFeatureEditFailureMapper.DetermineStatus(deleteResult) == EditOperationFailureStatus.DatabaseUnavailableStatus)
+        {
+            return StandardErrorHelpers.CreateInterruptedWrite(context);
+        }
+
+        if (deleteResult.IsCommitOutcomeUnknown)
+        {
+            return StandardErrorHelpers.CreateInternalServerError(
+                context,
+                OgcFeatureEditFailureMapper.CommitOutcomeUnknownMessage);
+        }
+
         if (deleteResult.IsPreconditionFailure)
         {
             return Results.Problem(
@@ -460,11 +477,6 @@ internal sealed partial class OgcFeaturesCrudHandler(
             return StandardErrorHelpers.CreateBadRequest(
                 context,
                 string.IsNullOrWhiteSpace(deleteResult.ErrorMessage) ? "The delete was rejected." : deleteResult.ErrorMessage);
-        }
-
-        if (OgcFeatureEditFailureMapper.DetermineStatus(deleteResult) == EditOperationFailureStatus.DatabaseUnavailableStatus)
-        {
-            return StandardErrorHelpers.CreateInterruptedWrite(context);
         }
 
         return IsNotFound(deleteResult)

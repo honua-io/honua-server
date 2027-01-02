@@ -106,7 +106,7 @@ public sealed class Wfs20StoredQueryParameterIsolationTests
         body.Should().Contain("cities");
     }
 
-    private static async Task SeedManagedQueryAsync(InMemoryWfsStoredQueryStore store, string id)
+    internal static async Task SeedManagedQueryAsync(InMemoryWfsStoredQueryStore store, string id)
     {
         var definition = new Wfs20Handler.StoredQueryDefinition(
             Id: id,
@@ -124,12 +124,18 @@ public sealed class Wfs20StoredQueryParameterIsolationTests
             CancellationToken.None);
     }
 
-    private static async Task<(int Status, string Body)> PostXmlAsync(
+    private static Task<(int Status, string Body)> PostXmlAsync(
         IServiceProvider services,
         Wfs20Handler handler,
         string xml)
+        => PostXmlAsync(services, handler, (xml, string.Empty));
+
+    internal static async Task<(int Status, string Body)> PostXmlAsync(
+        IServiceProvider services,
+        Wfs20Handler handler,
+        (string Xml, string QueryString) request)
     {
-        var bytes = Encoding.UTF8.GetBytes(xml);
+        var bytes = Encoding.UTF8.GetBytes(request.Xml);
         var context = new DefaultHttpContext
         {
             RequestServices = services,
@@ -140,6 +146,7 @@ public sealed class Wfs20StoredQueryParameterIsolationTests
         context.Request.Host = new HostString("example.test");
         context.Request.Method = HttpMethods.Post;
         context.Request.Path = "/wfs";
+        context.Request.QueryString = new QueryString(request.QueryString);
         context.Request.ContentType = "application/xml";
         context.Request.Body = new MemoryStream(bytes);
         context.Request.ContentLength = bytes.Length;

@@ -514,6 +514,41 @@ public sealed class GeoServicesFieldSerializationTests
         attributes.GetProperty("tags").GetString().Should().Be(rawJson);
     }
 
+    [UnitTest]
+    public async Task Streaming_Json_NumericJsonFieldScalar_IsEmittedAsStringMatchingMaterialized()
+    {
+        var resource = CreateResource(
+            new MetadataV2Field { Name = FieldNames.ObjectId, Type = MetadataV2FieldType.Integer, Nullable = false },
+            new MetadataV2Field { Name = "payload", Type = MetadataV2FieldType.Json });
+
+        using var scalarDocument = JsonDocument.Parse("5");
+        var feature = Feature.Create(1, geometry: null, new Dictionary<string, object?>
+        {
+            ["objectid"] = 1L,
+            ["payload"] = scalarDocument.RootElement.Clone()
+        }.ToImmutableDictionary());
+
+        var (materializedFormatter, _) = CreateFormatter();
+        var (materializedResponse, _) = await materializedFormatter.FormatQueryResultAsync(
+            QueryResult<Feature>.Create(1, [feature]), resource, "json", false, null, false, false, null, null);
+        var materializedJson = JsonSerializer.Serialize(
+            materializedResponse, FeatureServerJsonContext.Default.QueryResponse);
+        var streamingJson = await StreamGeoServicesJsonAsync(
+            new StreamingQueryFormatter(Options.Create(new LimitsOptions())), feature, resource);
+
+        using var materializedDoc = JsonDocument.Parse(materializedJson);
+        using var streamingDoc = JsonDocument.Parse(streamingJson);
+        var materializedValue = materializedDoc.RootElement.GetProperty("features")[0]
+            .GetProperty("attributes").GetProperty("payload");
+        var streamingValue = streamingDoc.RootElement.GetProperty("features")[0]
+            .GetProperty("attributes").GetProperty("payload");
+
+        materializedValue.ValueKind.Should().Be(JsonValueKind.String);
+        materializedValue.GetString().Should().Be("5");
+        streamingValue.ValueKind.Should().Be(JsonValueKind.String);
+        streamingValue.GetString().Should().Be("5");
+    }
+
     [UnitTheory]
     [InlineData("buffered", "[1,2]", JsonValueKind.Array)]
     [InlineData("streaming", "[1,2]", JsonValueKind.Array)]

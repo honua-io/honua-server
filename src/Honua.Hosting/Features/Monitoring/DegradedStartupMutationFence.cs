@@ -1,12 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text;
 using Honua.Core.Features.Infrastructure.Health;
 using Honua.Core.Features.Infrastructure.Logging;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 
 namespace Honua.Infrastructure.Monitoring;
 
@@ -117,12 +118,24 @@ internal sealed partial class DegradedStartupMutationFenceMiddleware(
             || operation.Equals("DescribeStoredQueries", StringComparison.OrdinalIgnoreCase);
 
     private static string? QueryOperation(HttpRequest request)
-    {
-        if (!request.Query.TryGetValue("request", out var values) || values.Count == 0)
-        {
-            return null;
-        }
+        => SelectOperation(request.Query["request"]);
 
+    // Reads through the same parser as the WFS handler, so both see the same operation.
+    private static async Task<string?> ReadFormOperationAsync(HttpRequest request)
+    {
+        try
+        {
+            var form = await request.ReadFormAsync(request.HttpContext.RequestAborted).ConfigureAwait(false);
+            return SelectOperation(form["request"]);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException and not BadHttpRequestException)
+        {
+            return UnreadableOperation;
+        }
+    }
+
+    private static string? SelectOperation(StringValues values)
+    {
         string? read = null;
         foreach (var value in values)
         {
@@ -156,30 +169,33 @@ internal sealed partial class DegradedStartupMutationFenceMiddleware(
             return UnreadableOperation;
         }
 
+        if (request.HasFormContentType)
+        {
+            return await ReadFormOperationAsync(request).ConfigureAwait(false);
+        }
+
         var buffer = new byte[4096];
         try
         {
-            var read = await request.Body.ReadAsync(buffer.AsMemory(0, buffer.Length), request.HttpContext.RequestAborted)
-                .ConfigureAwait(false);
-            if (read == 0)
+            var totalRead = await ReadPrefixBytesAsync(request, buffer).ConfigureAwait(false);
+            if (totalRead == 0)
             {
                 return null;
             }
 
-            var text = Encoding.UTF8.GetString(buffer, 0, read);
-            if (text.Length > 0 && text[0] == '\uFEFF')
+            var text = RemoteXmlDocumentParser.TryDecodePrefixForInspection(
+                buffer.AsSpan(0, totalRead), request.ContentType);
+            if (text is null)
             {
-                text = text[1..];
+                return UnreadableOperation;
             }
 
             if (string.IsNullOrWhiteSpace(text))
             {
-                return null;
+                return totalRead == buffer.Length ? UnreadableOperation : null;
             }
 
-            return LooksLikeXml(request.ContentType, text)
-                ? ReadXmlRootLocalName(text)
-                : ReadFormRequestParameter(text);
+            return ReadXmlRootLocalName(text);
         }
         finally
         {
@@ -190,24 +206,23 @@ internal sealed partial class DegradedStartupMutationFenceMiddleware(
         }
     }
 
-    private static bool LooksLikeXml(string? contentType, string text)
+    private static async Task<int> ReadPrefixBytesAsync(HttpRequest request, byte[] buffer)
     {
-        if (contentType is not null && contentType.Contains("xml", StringComparison.OrdinalIgnoreCase))
+        var totalRead = 0;
+        while (totalRead < buffer.Length)
         {
-            return true;
-        }
-
-        foreach (var ch in text)
-        {
-            if (char.IsWhiteSpace(ch))
+            var chunk = await request.Body.ReadAsync(
+                buffer.AsMemory(totalRead, buffer.Length - totalRead),
+                request.HttpContext.RequestAborted).ConfigureAwait(false);
+            if (chunk == 0)
             {
-                continue;
+                break;
             }
 
-            return ch == '<';
+            totalRead += chunk;
         }
 
-        return false;
+        return totalRead;
     }
 
     private static string ReadXmlRootLocalName(string text)
@@ -275,45 +290,6 @@ internal sealed partial class DegradedStartupMutationFenceMiddleware(
         }
 
         return UnreadableOperation;
-    }
-
-    private static string? ReadFormRequestParameter(string text)
-    {
-        string? read = null;
-        foreach (var pair in text.Split('&'))
-        {
-            var separator = pair.IndexOf('=');
-            if (separator <= 0)
-            {
-                continue;
-            }
-
-            string key;
-            string value;
-            try
-            {
-                key = Uri.UnescapeDataString(pair[..separator].Replace('+', ' '));
-                value = Uri.UnescapeDataString(pair[(separator + 1)..].Replace('+', ' ')).Trim();
-            }
-            catch (UriFormatException)
-            {
-                return UnreadableOperation;
-            }
-
-            if (!key.Equals("request", StringComparison.OrdinalIgnoreCase) || value.Length == 0)
-            {
-                continue;
-            }
-
-            if (!IsWfsReadOperation(value))
-            {
-                return value;
-            }
-
-            read ??= value;
-        }
-
-        return read;
     }
 }
 

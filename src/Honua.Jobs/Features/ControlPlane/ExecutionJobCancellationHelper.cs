@@ -86,7 +86,17 @@ internal static class ExecutionJobCancellationHelper
         => string.Equals(job.ErrorMessage, LicenseExpiredError, StringComparison.Ordinal)
             || job.ErrorMessage?.StartsWith(TimeoutErrorPrefix, StringComparison.Ordinal) == true;
 
-    internal static ExecutionJobRecord KeepPolicyFailure(ExecutionJobRecord job, ExecutionJobRecord settled)
+    // A provisional raster summary must not outlive the job it describes.
+    internal static ExecutionJobRecord SettleTerminal(ExecutionJobRecord job, ExecutionJobRecord settled)
+    {
+        var outcome = KeepPolicyFailure(job, settled);
+        return outcome with
+        {
+            RasterExecutionJson = RasterBatchSummaryMerger.Merge(outcome.RasterExecutionJson, outcome.Status, null)
+        };
+    }
+
+    private static ExecutionJobRecord KeepPolicyFailure(ExecutionJobRecord job, ExecutionJobRecord settled)
     {
         if (settled.Status is not (ExecutionJobStatus.Cancelled or ExecutionJobStatus.Failed) || job.CommittedEffectReferences.Count > 0 || !WasCancelledByPolicy(job))
         {
@@ -209,7 +219,9 @@ internal static class ExecutionJobCancellationHelper
                     Status = ExecutionJobStatus.Cancelled,
                     UpdatedAt = now,
                     CompletedAt = now,
-                    CurrentPhase = cancelledPhase
+                    CurrentPhase = cancelledPhase,
+                    RasterExecutionJson = RasterBatchSummaryMerger.Merge(
+                        current.RasterExecutionJson, ExecutionJobStatus.Cancelled, null)
                 };
 
                 if (await jobStore.TrySetAsync(cancelled, cancellationToken: cancellationToken).ConfigureAwait(false))
@@ -326,33 +338,39 @@ internal static class ExecutionJobCancellationHelper
         var errorMessage = status == ExecutionJobStatus.Failed
             ? observation.Message ?? job.ErrorMessage
             : job.ErrorMessage;
+        var rasterExecutionJson = RasterBatchSummaryMerger.Merge(
+            job.RasterExecutionJson, status, observation.BatchTelemetry);
         var terminal = status.IsTerminal();
         var newCancellationRequestedAt = terminal
             ? job.CancellationRequestedAt
             : (job.CancellationRequestedAt ?? now);
 
-        if (status == job.Status
-            && string.Equals(providerId, job.ProviderOperationId, StringComparison.Ordinal)
-            && Math.Abs((percent ?? 0d) - (job.PercentComplete ?? 0d)) < 0.0001
-            && string.Equals(phase, job.CurrentPhase, StringComparison.Ordinal)
-            && string.Equals(errorMessage, job.ErrorMessage, StringComparison.Ordinal)
-            && newCancellationRequestedAt == job.CancellationRequestedAt)
-        {
-            return job;
-        }
-
-        return KeepPolicyFailure(job, job with
+        var candidate = job with
         {
             Status = status,
             UpdatedAt = now,
             CompletedAt = terminal ? now : job.CompletedAt,
             ProviderOperationId = providerId,
+            RasterExecutionJson = rasterExecutionJson,
             PercentComplete = percent,
             CurrentPhase = phase,
             ErrorMessage = errorMessage,
             CancellationRequestedAt = newCancellationRequestedAt
-        });
+        };
+
+        return HasUnchangedCancelObservation(job, candidate)
+            ? job
+            : SettleTerminal(job, candidate);
     }
+
+    private static bool HasUnchangedCancelObservation(ExecutionJobRecord existing, ExecutionJobRecord candidate)
+        => candidate.Status == existing.Status
+            && string.Equals(candidate.ProviderOperationId, existing.ProviderOperationId, StringComparison.Ordinal)
+            && Math.Abs((candidate.PercentComplete ?? 0d) - (existing.PercentComplete ?? 0d)) < 0.0001
+            && string.Equals(candidate.CurrentPhase, existing.CurrentPhase, StringComparison.Ordinal)
+            && string.Equals(candidate.ErrorMessage, existing.ErrorMessage, StringComparison.Ordinal)
+            && string.Equals(candidate.RasterExecutionJson, existing.RasterExecutionJson, StringComparison.Ordinal)
+            && candidate.CancellationRequestedAt == existing.CancellationRequestedAt;
 
     public static async Task<BackendCancelApplyResult> TryApplyBackendCancelAsync(
         IExecutionJobStore jobStore,
@@ -374,11 +392,7 @@ internal static class ExecutionJobCancellationHelper
 
         if (await jobStore.TrySetAsync(merged, cancellationToken: cancellationToken).ConfigureAwait(false))
         {
-            ControlPlaneTelemetry.RecordExecutionTransition(job, merged);
-            return new(BackendCancelApplyOutcome.Applied, merged)
-            {
-                TerminalTransition = !job.Status.IsTerminal() && merged.Status.IsTerminal() ? merged : null
-            };
+            return AppliedBackendCancel(job, merged);
         }
 
         return await RetryBackendCancelAsync(jobStore, new BackendCancelRetry(job, observation), cancellationToken).ConfigureAwait(false);
@@ -432,6 +446,7 @@ internal static class ExecutionJobCancellationHelper
     private static BackendCancelApplyResult AppliedBackendCancel(ExecutionJobRecord previous, ExecutionJobRecord current)
     {
         ControlPlaneTelemetry.RecordExecutionTransition(previous, current);
+        RasterBatchSummaryMerger.RecordCommittedObservation(previous, current);
         return new(BackendCancelApplyOutcome.Applied, current)
         {
             TerminalTransition = !previous.Status.IsTerminal() && current.Status.IsTerminal() ? current : null

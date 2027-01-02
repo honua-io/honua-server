@@ -50,6 +50,10 @@ def load_entrypoint(
 
     try:
         module = importlib.import_module(module_name)
+    except SystemExit as exc:
+        raise EntrypointError(
+            f"entrypoint module {module_name!r} called sys.exit({exc.code})."
+        ) from exc
     except Exception as exc:  # noqa: BLE001 - user import errors surface verbatim
         raise EntrypointError(
             f"failed to import entrypoint module {module_name!r}: {exc}"
@@ -88,6 +92,10 @@ def _verify_spec_under_root(module_name: str, source_root: Path) -> None:
         prefix = ".".join(parts[:idx])
         try:
             spec = importlib.util.find_spec(prefix)
+        except SystemExit as exc:
+            raise EntrypointError(
+                f"baked entrypoint module {prefix!r} called sys.exit({exc.code})."
+            ) from exc
         except Exception as exc:  # noqa: BLE001
             raise EntrypointError(
                 f"failed to locate baked entrypoint module {prefix!r}: {exc}"

@@ -461,9 +461,14 @@ internal sealed partial class FeatureQueryBuilder
         var min = summary.HistogramMin;
         var max = summary.HistogramMax;
         if (bins <= 0 || !min.HasValue || !max.HasValue || !double.IsFinite(min.Value) ||
-            !double.IsFinite(max.Value) || min.Value >= max.Value)
+            !double.IsFinite(max.Value) || min.Value > max.Value)
         {
             throw new ArgumentException("Histogram summaries require finite min/max bounds and a positive bin count.", nameof(summary));
+        }
+
+        if (min.Value.CompareTo(max.Value) == 0)
+        {
+            return (min.Value, max.Value, 1, 0d);
         }
 
         var width = (max.Value - min.Value) / bins;

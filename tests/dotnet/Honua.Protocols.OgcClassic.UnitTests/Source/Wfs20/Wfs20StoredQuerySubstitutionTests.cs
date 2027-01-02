@@ -71,6 +71,94 @@ public sealed class Wfs20StoredQuerySubstitutionTests
         CollectLiterals(translated!).Should().Equal("${second}", "INJECTED");
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Endpoint("GET /wfs")]
+    public async Task StoredQuery_NoParametersSupplied_ReturnsMissingParameterValue()
+    {
+        var (status, body, translated) = await ExecuteManagedStoredQueryAsync(string.Empty);
+
+        status.Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("exceptionCode=\"MissingParameterValue\"");
+        body.Should().Contain("locator=\"first\"");
+        body.Should().Contain("first");
+        translated.Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Endpoint("GET /wfs")]
+    public async Task StoredQuery_SubsetOfParametersSupplied_ReturnsMissingParameterValueForOmittedParameter()
+    {
+        var (status, body, translated) = await ExecuteManagedStoredQueryAsync("?first=Honolulu");
+
+        status.Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("exceptionCode=\"MissingParameterValue\"");
+        body.Should().Contain("locator=\"second\"");
+        body.Should().Contain("second");
+        translated.Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetPropertyValue")]
+    [Endpoint("GET /wfs")]
+    public async Task StoredQueryGetPropertyValue_ParameterOmitted_ReturnsMissingParameterValue()
+    {
+        var (status, body, translated) = await ExecuteManagedStoredQueryAsync(
+            "?first=Honolulu",
+            static (handler, context, storedQueryId) => handler.HandleStoredQueryGetPropertyValueAsync(
+                context,
+                new StoredQueryGetPropertyValueRequest
+                {
+                    StoredQueryId = storedQueryId,
+                    ValueReference = "name",
+                    ValueReferenceSpecified = true
+                }));
+
+        status.Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("exceptionCode=\"MissingParameterValue\"").And.Contain("locator=\"second\"");
+        translated.Should().BeNull();
+    }
+
+    private static Task<(int Status, string Body, FilterExpression? Translated)> ExecuteManagedStoredQueryAsync(
+        string queryString)
+        => ExecuteManagedStoredQueryAsync(
+            queryString,
+            static (handler, context, storedQueryId) => handler.HandleStoredQueryGetFeatureAsync(
+                context,
+                storedQueryId,
+                featureId: null,
+                typeNames: null,
+                outputFormat: "application/geo+json",
+                count: null,
+                cancellationToken: CancellationToken.None));
+
+    private static async Task<(int Status, string Body, FilterExpression? Translated)> ExecuteManagedStoredQueryAsync(
+        string queryString,
+        Func<Wfs20Handler, HttpContext, string, Task<IResult>> execute)
+    {
+        FilterExpression? translated = null;
+        var handler = CreateHandler(expression => translated = expression);
+        var storedQueries = new InMemoryWfsStoredQueryStore();
+        var definition = CreateDefinition();
+        await storedQueries.TryCreateAsync(
+            new WfsStoredQueryEntry(
+                new WfsStoredQueryKey("__global__", definition.Id),
+                Wfs20Handler.SerializeStoredQueryDefinition(definition)),
+            CancellationToken.None);
+
+        await using var services = CreateServices(storedQueries);
+        var context = CreateContext(services, queryString);
+        var result = await execute(handler, context, definition.Id);
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body);
+        return (context.Response.StatusCode, await reader.ReadToEndAsync(), translated);
+    }
+
     private static Wfs20Handler.StoredQueryDefinition CreateDefinition() => new(
         Id: "urn:test:single-pass",
         Title: "Single pass test",

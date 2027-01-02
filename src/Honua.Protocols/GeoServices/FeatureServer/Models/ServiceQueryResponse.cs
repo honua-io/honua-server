@@ -17,6 +17,10 @@ public sealed class ServiceQueryLayerResponse
     [JsonPropertyName("id")]
     public int Id { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonPropertyName("transform")]
+    public GeoServicesTransform? Transform { get; init; }
+
     public string? GeometryType { get; init; }
 
     public GeoServicesSpatialReference? SpatialReference { get; init; }

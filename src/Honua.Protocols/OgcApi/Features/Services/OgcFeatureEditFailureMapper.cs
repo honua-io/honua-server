@@ -11,9 +11,17 @@ internal static class OgcFeatureEditFailureMapper
 {
     internal const string InvalidDataMessage = EditOperationFailureStatus.InvalidDataMessage;
 
+    internal const string CommitOutcomeUnknownMessage =
+        "The commit outcome is unknown; the write may have been applied. Query the resource before retrying.";
+
     internal static IResult ToResult(HttpContext context, EditOperationResult result, string serverDetail)
     {
         var status = DetermineStatus(result);
+        if (result.IsCommitOutcomeUnknown && status != EditOperationFailureStatus.DatabaseUnavailableStatus)
+        {
+            return StandardErrorHelpers.CreateInternalServerError(context, CommitOutcomeUnknownMessage);
+        }
+
         var clientDetail = string.IsNullOrWhiteSpace(result.ErrorMessage) ? serverDetail : result.ErrorMessage;
         return status switch
         {

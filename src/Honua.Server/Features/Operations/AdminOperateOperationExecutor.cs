@@ -10,6 +10,7 @@ using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.WorkflowPackages.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin.TileOperations;
+using Honua.Server.Features.Infrastructure.Authentication;
 
 namespace Honua.Server.Features.Operations;
 
@@ -361,7 +362,7 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
         if (ResolveLoopbackCredentialName(current.User, context, (method, receivedPath)) is { } credentialName)
         {
             var issued = await _adminApiKeyStore!.CreateAsync(
-                credentialName, AdminApiKeyPermission.CreateApprovedOperationGrants(method, receivedPath, context.TenantId),
+                credentialName, CreateGrants(context, (method, receivedPath)),
                 _clock.GetUtcNow().AddMinutes(5), context.PrincipalId, cancellationToken).ConfigureAwait(false);
             message.Headers.TryAddWithoutValidation("X-API-Key", issued.Key);
             if (!string.IsNullOrWhiteSpace(context.TenantId))
@@ -373,6 +374,15 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
         CopyHeader(current, message, "X-API-Key");
         CopyHeader(current, message, "X-Honua-Tenant");
         return null;
+    }
+
+    // The proposal grant opens no route; it lets the endpoint find whose rights to check.
+    private string[] CreateGrants(OperationPolicyContext context, (string Method, string ReceivedPath) route)
+    {
+        var grants = AdminApiKeyPermission.CreateApprovedOperationGrants(route.Method, route.ReceivedPath, context.TenantId);
+        return ApprovedOperationRequester.ChecksRequesterRights(OperationId) && !string.IsNullOrWhiteSpace(context.ApprovedProposalId)
+            ? [.. grants, FolderOperationCredential.ProposalGrant(context.ApprovedProposalId)]
+            : grants;
     }
 
     private string? ResolveLoopbackCredentialName(

@@ -374,7 +374,7 @@ internal static class OpsExternalEventMapper
         };
     }
 
-    private static string Resource(JsonElement root, JsonElement detail)
+    internal static string Resource(JsonElement root, JsonElement detail)
     {
         var group = Text(detail, "group");
         if (group.StartsWith("service:", StringComparison.Ordinal) && Text(detail, "clusterArn") is { Length: > 0 } cluster)

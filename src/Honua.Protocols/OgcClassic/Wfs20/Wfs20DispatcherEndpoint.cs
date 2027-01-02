@@ -145,16 +145,19 @@ internal static partial class Wfs20DispatcherEndpoint
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         try
         {
-            var parameters = await ReadRequestParametersAsync(context, cancellationToken);
-            var requestParam = parameters.Get(Wfs20Utilities.ParameterNames.Request);
-            if (!string.IsNullOrWhiteSpace(requestParam))
+            WfsRequestParameters parameters;
+            try
             {
-                context.Items[RequestTelemetryClassifier.OperationItemKey] =
-                    requestParam.AsSpan().Trim().Length > 32
-                        ? "wfs.unsupported"
-                        : RequestTelemetryClassifier.ResolveBoundedOgcOperation("wfs", requestParam);
+                parameters = await ReadRequestParametersAsync(context, cancellationToken);
+            }
+            catch (ArgumentException ex)
+            {
+                Wfs20DispatcherLog.TypeNamesRefused(logger, ex);
+                return CreateRefusedTypeNamesResult(context, ex.Message);
             }
 
+            var requestParam = parameters.Get(Wfs20Utilities.ParameterNames.Request);
+            RecordOperationForTelemetry(context, requestParam);
             if (string.IsNullOrEmpty(requestParam))
             {
                 var malformedLegacyVersion = GetLegacyVersionForMalformedRequest(parameters);
@@ -222,6 +225,22 @@ internal static partial class Wfs20DispatcherEndpoint
             return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process WFS request");
         }
     }
+
+    private static void RecordOperationForTelemetry(HttpContext context, string? operation)
+    {
+        if (!string.IsNullOrWhiteSpace(operation))
+        {
+            context.Items[RequestTelemetryClassifier.OperationItemKey] =
+                operation.AsSpan().Trim().Length > 32
+                    ? "wfs.unsupported"
+                    : RequestTelemetryClassifier.ResolveBoundedOgcOperation("wfs", operation);
+        }
+    }
+
+    private static IResult CreateRefusedTypeNamesResult(HttpContext context, string message)
+        => ResolveLegacyVersionForEarlyError(context) is { } legacyVersion
+            ? Wfs20Handler.CreateLegacyWfsException(legacyVersion, "InvalidParameterValue", message, "typeName")
+            : Wfs20ErrorResults.CreateBadRequest(context, "InvalidParameterValue", message, "typeNames");
 
     private static async Task<IResult> HandleLegacyWfsRequest(
         HttpContext context,
@@ -302,7 +321,6 @@ internal static partial class Wfs20DispatcherEndpoint
                 var sortBy = parameters.Get(Wfs20Utilities.ParameterNames.SortBy);
                 var bbox = parameters.Get(Wfs20Utilities.ParameterNames.BBox);
                 var filter = parameters.Get(Wfs20Utilities.ParameterNames.Filter);
-                WfsCqlFilterHelper.SetRequestCqlFilter(context, parameters.Get(Wfs20Utilities.ParameterNames.CqlFilter));
                 var featureId = parameters.Get(
                     Wfs20Utilities.ParameterNames.FeatureId,
                     Wfs20Utilities.ParameterNames.ResourceId);
@@ -429,27 +447,9 @@ internal static partial class Wfs20DispatcherEndpoint
         }
 
         var updateSequence = parameters.Get(Wfs20Utilities.ParameterNames.UpdateSequence);
-        var updateSequenceComparison = Wfs20Utilities.CompareUpdateSequence(updateSequence, Wfs20Utilities.CurrentUpdateSequence);
-        if (updateSequenceComparison == 0)
-        {
-            return Wfs20ErrorResults.CreateBadRequest(
-                context,
-                "CurrentUpdateSequence",
-                $"UPDATESEQUENCE '{updateSequence}' is current.",
-                "updateSequence");
-        }
-
-        if (updateSequenceComparison > 0)
-        {
-            return Wfs20ErrorResults.CreateBadRequest(
-                context,
-                "InvalidUpdateSequence",
-                $"UPDATESEQUENCE '{updateSequence}' is newer than the current capabilities document.",
-                "updateSequence");
-        }
-
         return await handler.HandleGetCapabilitiesResultAsync(
-            context, requestedSections, baseUrl).ConfigureAwait(false);
+            context,
+            new WfsCapabilitiesRequest(requestedSections, baseUrl, updateSequence)).ConfigureAwait(false);
     }
 
     private static async Task<IResult> HandleDescribeFeatureType(
@@ -565,7 +565,6 @@ internal static partial class Wfs20DispatcherEndpoint
             var sortBy = parameters.Get(Wfs20Utilities.ParameterNames.SortBy);
             var bbox = parameters.Get(Wfs20Utilities.ParameterNames.BBox);
             var filter = parameters.Get(Wfs20Utilities.ParameterNames.Filter);
-            WfsCqlFilterHelper.SetRequestCqlFilter(context, parameters.Get(Wfs20Utilities.ParameterNames.CqlFilter));
             var resourceId = parameters.Get(
                 Wfs20Utilities.ParameterNames.ResourceId,
                 Wfs20Utilities.ParameterNames.FeatureId);
@@ -899,7 +898,7 @@ internal static partial class Wfs20DispatcherEndpoint
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.WfsRequestFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process CreateStoredQuery request");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process CreateStoredQuery request");
         }
     }
 
@@ -951,7 +950,7 @@ internal static partial class Wfs20DispatcherEndpoint
             // Intentional catch-all: outermost per-operation dispatcher boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.WfsRequestFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process DropStoredQuery request");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process DropStoredQuery request");
         }
     }
 
@@ -1035,6 +1034,20 @@ internal static partial class Wfs20DispatcherEndpoint
         }
 
         return null;
+    }
+
+    private static string? ResolveLegacyVersionForEarlyError(HttpContext context)
+    {
+        if (context.Items.TryGetValue(RequestParameterValuesItemKey, out var raw) &&
+            raw is IReadOnlyDictionary<string, string> values &&
+            values.TryGetValue(Wfs20Utilities.ParameterNames.Version, out var parsedVersion) &&
+            IsLegacyWfsVersion(parsedVersion))
+        {
+            return parsedVersion.Trim();
+        }
+
+        var queryVersion = Wfs20Utilities.GetQueryValue(context.Request.Query, Wfs20Utilities.ParameterNames.Version);
+        return IsLegacyWfsVersion(queryVersion) ? queryVersion!.Trim() : null;
     }
 
     private static string? GetLegacyVersionForMalformedRequest(WfsRequestParameters parameters)
@@ -1210,6 +1223,22 @@ internal static partial class Wfs20DispatcherEndpoint
                 "releaseAction is not supported because this WFS endpoint does not implement LockFeature.");
         }
 
+        if (parameters.Get(Wfs20Utilities.ParameterNames.CqlFilter) is not null)
+        {
+            return new WfsValidationError(
+                "InvalidParameterValue",
+                "cql_filter",
+                "CQL_FILTER does not apply to Transaction. Select features with the Filter of each Update, Replace or Delete.");
+        }
+
+        if (parameters.Get(Wfs20Utilities.ParameterNames.ViewParams) is not null)
+        {
+            return new WfsValidationError(
+                "InvalidParameterValue",
+                "viewparams",
+                "VIEWPARAMS does not apply to Transaction.");
+        }
+
         return null;
     }
 
@@ -1233,8 +1262,8 @@ internal static partial class Wfs20DispatcherEndpoint
 
         if (!isPost)
         {
-            BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
+            WfsTypeNameBinding.BindParameters(values);
             return new WfsRequestParameters(query, values);
         }
 
@@ -1253,21 +1282,22 @@ internal static partial class Wfs20DispatcherEndpoint
                 values[key] = value?.Trim() ?? string.Empty;
             }
 
-            BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
+            WfsTypeNameBinding.BindParameters(values);
             return new WfsRequestParameters(query, values);
         }
 
         var document = await WfsXmlRequestBody.ReadAsync(context, cancellationToken).ConfigureAwait(false);
         if (document is null)
         {
-            BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
+            WfsTypeNameBinding.BindParameters(values);
             return new WfsRequestParameters(query, values);
         }
 
         var root = document.Root ?? throw new InvalidDataException("Invalid WFS XML request body.");
         context.Items[ParsedXmlDocumentItemKey] = document;
+        context.Items[RequestParameterValuesItemKey] = values;
         var storedQueryParameters = ApplyXmlParameters(context, root, values);
         StoreParsedXmlParameters(context, values, storedQueryParameters);
         return new WfsRequestParameters(query, values);
@@ -1298,14 +1328,16 @@ internal static partial class Wfs20DispatcherEndpoint
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.UpdateSequence, "updateSequence");
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.TypeNames, "typeNames");
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.TypeName, "typeName");
-        BindTypeNames(values, WfsTypeNameBinding.InScopeOf(root));
+        var typeNameBudget = new WfsTypeNameBudget();
+        WfsTypeNameBinding.BindParameters(values, WfsTypeNameBinding.InScopeOf(root), typeNameBudget);
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.StoredQueryId, "storedQueryId");
 
         var typeNames = root
             .Elements()
             .Where(element => string.Equals(element.Name.LocalName, "TypeName", StringComparison.OrdinalIgnoreCase))
-            .Select(element => WfsTypeNameBinding.Bind(element.Value, WfsTypeNameBinding.InScopeOf(element)))
-            .Where(value => value.Length > 0)
+            .Select(element => WfsTypeNameBinding.BindList(
+                element.Value.Trim(), WfsTypeNameBinding.InScopeOf(element), typeNameBudget))
+            .Where(value => !string.IsNullOrEmpty(value))
             .ToArray();
         if (typeNames.Length > 0)
         {
@@ -1318,16 +1350,12 @@ internal static partial class Wfs20DispatcherEndpoint
             .ToArray();
         if (queries.Length > 0)
         {
-            var parsedQueries = ParseXmlQueries(queries);
+            var parsedQueries = ParseXmlQueries(queries, typeNameBudget);
             context.Items[ParsedXmlQueriesItemKey] = parsedQueries;
 
-            var queryTypeNames = queries
-                .SelectMany(query => query.Attributes()
-                    .Where(attribute =>
-                        string.Equals(attribute.Name.LocalName, "typeNames", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(attribute.Name.LocalName, "typeName", StringComparison.OrdinalIgnoreCase))
-                    .Select(attribute => NormalizeXmlTypeNames(query, attribute.Value) ?? string.Empty))
-                .Where(value => value.Length > 0)
+            var queryTypeNames = parsedQueries
+                .Select(query => query.TypeNames)
+                .Where(value => !string.IsNullOrWhiteSpace(value))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
             if (queryTypeNames.Length > 0)
@@ -1347,31 +1375,7 @@ internal static partial class Wfs20DispatcherEndpoint
                 SetValue(values, Wfs20Utilities.ParameterNames.PropertyName, string.Join(",", propertyNames));
             }
 
-            var srsName = queries
-                .SelectMany(query => query.Attributes()
-                    .Where(attribute => string.Equals(attribute.Name.LocalName, "srsName", StringComparison.OrdinalIgnoreCase))
-                    .Select(attribute => attribute.Value.Trim()))
-                .FirstOrDefault(value => value.Length > 0);
-            if (!string.IsNullOrWhiteSpace(srsName))
-            {
-                SetValue(values, Wfs20Utilities.ParameterNames.SrsName, srsName);
-            }
-
-            var filter = parsedQueries
-                .Select(query => query.Filter)
-                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
-            if (!string.IsNullOrWhiteSpace(filter))
-            {
-                SetValue(values, Wfs20Utilities.ParameterNames.Filter, filter);
-            }
-
-            var sortBy = parsedQueries
-                .Select(query => query.SortBy)
-                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
-            if (!string.IsNullOrWhiteSpace(sortBy))
-            {
-                SetValue(values, Wfs20Utilities.ParameterNames.SortBy, sortBy);
-            }
+            ApplySingleOrMultiQueryParameters(values, parsedQueries);
         }
 
         var storedQuery = root.Elements()
@@ -1410,7 +1414,7 @@ internal static partial class Wfs20DispatcherEndpoint
         return storedQueryParameters;
     }
 
-    private static Wfs20XmlQueryParameters[] ParseXmlQueries(XElement[] queries)
+    private static Wfs20XmlQueryParameters[] ParseXmlQueries(XElement[] queries, WfsTypeNameBudget typeNameBudget)
     {
         var remainingFilterBudget = (int)MaxXmlRequestBodyBytes;
         var parsed = new Wfs20XmlQueryParameters[queries.Length];
@@ -1428,7 +1432,7 @@ internal static partial class Wfs20DispatcherEndpoint
                     .FirstOrDefault(attribute =>
                         string.Equals(attribute.Name.LocalName, "typeNames", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(attribute.Name.LocalName, "typeName", StringComparison.OrdinalIgnoreCase))
-                    ?.Value),
+                    ?.Value, typeNameBudget),
                 string.Join(",", query.Elements()
                     .Where(element => string.Equals(element.Name.LocalName, "PropertyName", StringComparison.OrdinalIgnoreCase))
                     .Select(element => element.Value.Trim())
@@ -1520,36 +1524,22 @@ internal static partial class Wfs20DispatcherEndpoint
         }
     }
 
-    private static string? NormalizeXmlTypeNames(XElement query, string? typeNames)
+    private static string? NormalizeXmlTypeNames(XElement query, string? typeNames, WfsTypeNameBudget budget)
     {
         if (string.IsNullOrWhiteSpace(typeNames))
         {
             return null;
         }
 
-        var namespaceOfPrefix = WfsTypeNameBinding.InScopeOf(query);
-        return string.Join(",", typeNames
-            .Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(typeName => WfsTypeNameBinding.Bind(typeName, namespaceOfPrefix)));
-    }
-
-    private static void BindKvpTypeNames(Dictionary<string, string> values)
-    {
-        if (WfsTypeNameBinding.FromParameters(values) is { } namespaceOfPrefix)
+        var bound = WfsTypeNameBinding.BindList(typeNames, WfsTypeNameBinding.InScopeOf(query), budget);
+        if (string.IsNullOrWhiteSpace(bound))
         {
-            BindTypeNames(values, namespaceOfPrefix);
+            return null;
         }
-    }
 
-    private static void BindTypeNames(Dictionary<string, string> values, Func<string, string?> namespaceOfPrefix)
-    {
-        foreach (var name in new[] { Wfs20Utilities.ParameterNames.TypeNames, Wfs20Utilities.ParameterNames.TypeName })
-        {
-            if (values.TryGetValue(name, out var typeNames) && !string.IsNullOrWhiteSpace(typeNames))
-            {
-                values[name] = WfsTypeNameBinding.BindList(typeNames, namespaceOfPrefix)!;
-            }
-        }
+        return string.Join(
+            ",",
+            bound.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
     }
 
     private static string? ParseXmlSortBy(XElement query)
@@ -1594,6 +1584,45 @@ internal static partial class Wfs20DispatcherEndpoint
         }
 
         return $"{valueReference} A";
+    }
+
+    private static void ApplySingleOrMultiQueryParameters(
+        Dictionary<string, string> values,
+        Wfs20XmlQueryParameters[] parsedQueries)
+    {
+        if (parsedQueries.Length == 1)
+        {
+            var singleQuery = parsedQueries[0];
+            SetIfNonWhiteSpace(values, Wfs20Utilities.ParameterNames.SrsName, singleQuery.SrsName);
+            SetIfNonWhiteSpace(values, Wfs20Utilities.ParameterNames.Filter, singleQuery.Filter);
+            SetIfNonWhiteSpace(values, Wfs20Utilities.ParameterNames.SortBy, singleQuery.SortBy);
+            return;
+        }
+
+        SetIfNonWhiteSpace(
+            values,
+            Wfs20Utilities.ParameterNames.Filter,
+            parsedQueries.Select(query => query.Filter).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)));
+
+        if (values.TryGetValue(Wfs20Utilities.ParameterNames.Version, out var version) && IsLegacyWfsVersion(version))
+        {
+            SetIfNonWhiteSpace(
+                values,
+                Wfs20Utilities.ParameterNames.SrsName,
+                parsedQueries.Select(query => query.SrsName).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)));
+            SetIfNonWhiteSpace(
+                values,
+                Wfs20Utilities.ParameterNames.SortBy,
+                parsedQueries.Select(query => query.SortBy).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)));
+        }
+    }
+
+    private static void SetIfNonWhiteSpace(Dictionary<string, string> values, string key, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            SetValue(values, key, value);
+        }
     }
 
     private static bool TryGetParsedXmlQueries(HttpContext context, out Wfs20XmlQueryParameters[] queries)

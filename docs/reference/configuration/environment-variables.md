@@ -235,7 +235,7 @@ usage counts that `GET /api/v1/operate/status` reports under `agentUsage`.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `FileStorage__Provider` | `Local` | File storage backend: `Local` or S3-compatible (`AwsS3`). |
-| `FileStorage__LocalStorage__BasePath` | `/tmp/honua-storage` | Root directory for local file storage. The repo Compose path overrides this to `/var/lib/honua/storage` and mounts a persistent named volume; production deployments using Local must likewise choose a durable mount. |
+| `FileStorage__LocalStorage__BasePath` | `honua-storage-<user>` in the temporary directory (`TMPDIR`, or `/tmp`) | Root directory for local file storage. Each account on a machine has its own default. The repo Compose path overrides this to `/var/lib/honua/storage` and mounts a persistent named volume; production deployments using Local must likewise choose a durable mount. |
 | `FileStorage__MaxFileSizeBytes` | `1073741824` | Maximum stored file size (1 GiB shipped default). |
 | `FileStorage__AwsS3__BucketName` | — | S3 bucket name. |
 | `FileStorage__AwsS3__Region` | `us-east-1` | S3 region. |
@@ -244,6 +244,7 @@ usage counts that `GET /api/v1/operate/status` reports under `agentUsage`.
 | `FileStorage__AwsS3__KeyPrefix` | — | Key prefix for objects this server names itself. |
 | `FileStorage__AwsS3__AccessKeyId` / `FileStorage__AwsS3__SecretAccessKey` | — | S3 credentials (prefer instance roles where possible). Without them, the GDAL worker uses its ECS task role: each GDAL process that opens a registered S3 object gets the role's short-lived session credentials, and other GDAL processes get none. |
 | `HONUA_STORAGE_PROVIDER`, `HONUA_S3_BUCKET`, `HONUA_S3_REGION`, `HONUA_S3_SERVICE_URL`, `HONUA_S3_FORCE_PATH_STYLE`, `HONUA_S3_ACCESS_KEY_ID`, `HONUA_S3_SECRET_ACCESS_KEY` | — | Docker Compose convenience aliases for the `FileStorage__AwsS3__*` keys. |
+| `TemporaryFiles__StorageDirectory` | `honua-temp-<user>` in the temporary directory (`TMPDIR`, or `/tmp`) | Directory for exported images and print results handed out as download links. Each account on a machine has its own default. The server must own the directory. |
 | `TemporaryFiles__MaxFileCount` / `TemporaryFiles__MaxTotalStorageBytes` | `5000` / `524288000` | Limits for exported images and print results handed out as download links. Callers share both limits; a caller whose share is full gets `503` with `Retry-After`. |
 | `GeoServices__ExportTiles__AnonymousArtifactsPerHour` | `30` | Archives that anonymous synchronous MapServer and ImageServer `exportTiles` calls may store per server task per hour. Further anonymous calls get `429` with `Retry-After`; signed-in callers are not counted. `0` refuses anonymous synchronous exports. |
 
@@ -392,7 +393,7 @@ Request-rate limiting belongs at your edge proxy, load balancer, or WAF. The ser
 | `RateLimiting__Throttles__BearerIssuancePerMinute` | `60` | Console operator bearer issuance, per signed-in user. |
 | `RateLimiting__Throttles__InvalidCredentialPerMinute` | `1000` | Requests carrying an invalid MCP bearer, portal token or job capability, per source address. |
 | `RateLimiting__Throttles__PortalTokenPerMinute` | `300` | GSR portal `generateToken`, per source address. |
-| `RateLimiting__Throttles__AiChatPerMinute` | `30` | Studio AI chat, per user. |
+| `RateLimiting__Throttles__AiChatPerMinute` | `30` | Retired Studio AI chat throttle (accepted by configuration binding, currently applied by no endpoint). |
 
 Why the general defaults are this high: a desktop GIS paging through a layer asks for one page after another as fast as the server answers, and a web map with ten layers sends a query or tile request per layer on every pan and zoom. Several people behind one office address share an anonymous budget. Limits sized for an API (around 100 queries a minute) refuse that traffic; the defaults above leave room for it while still bounding a single runaway client.
 
