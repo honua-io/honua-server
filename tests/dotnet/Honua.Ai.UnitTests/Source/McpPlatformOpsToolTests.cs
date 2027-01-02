@@ -229,6 +229,15 @@ public sealed class McpPlatformOpsToolTests
         => (await ProposeConvergenceAsync(outcome)).IsError.Should().BeTrue();
 
     [UnitTest]
+    public void OpsHealthAndFindingsTools_SayThatTheyReadNoLayer()
+    {
+        new OpsHealthTool(NullLogger<OpsHealthTool>.Instance).Describe().Description.Should()
+            .Contain("reads no layer").And.Contain("honua_query_features").And.NotContain("Mirrors");
+        new OpsFindingsTool(NullLogger<OpsFindingsTool>.Instance).Describe().Description.Should()
+            .Contain("no longer match its table").And.Contain("no feature is read").And.NotContain("Mirrors");
+    }
+
+    [UnitTest]
     public void ProposeDeployPlanTool_DescribesReadOnlyPreview_AndOmitsProposalOnlyFields()
     {
         var descriptor = new ProposeDeployPlanTool(NullLogger<ProposeDeployPlanTool>.Instance).Describe();
