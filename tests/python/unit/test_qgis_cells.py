@@ -211,8 +211,8 @@ class _RecordingCell:
 
 
 class _FakeExtent:
-    def __init__(self, xmin, ymin, xmax, ymax):
-        self._bounds = (xmin, ymin, xmax, ymax)
+    def __init__(self, bounds):
+        self._bounds = bounds
 
     def xMinimum(self):
         return self._bounds[0]
@@ -230,12 +230,9 @@ class _FakeExtent:
         return str(self._bounds)
 
 
-class _FakeExchange:
-    def __init__(self, method, url, status, content_type):
-        self.method = method
-        self.url = url
-        self.status = status
-        self.content_type = content_type
+def _exchange(method, url, status_and_type):
+    status, content_type = status_and_type
+    return types.SimpleNamespace(method=method, url=url, status=status, content_type=content_type)
 
 
 class _ListRecorder:
@@ -247,7 +244,13 @@ class _ListRecorder:
         return [item for item in self.exchanges if fragment in item.url and (method is None or item.method == method)]
 
 
-def _make_blocking_request_cls(status=200, content_type="image/png", body=PNG_BYTES, error=0):
+def _make_blocking_request_cls(spec=None):
+    cfg = spec or {}
+    status = cfg.get("status", 200)
+    content_type = cfg.get("content_type", "image/png")
+    body = cfg.get("body", PNG_BYTES)
+    error = cfg.get("error", 0)
+
     class _FakeReply:
         def attribute(self, _attr):
             return status
@@ -297,8 +300,12 @@ def _make_strict_modules(layer_cls, recorder, blocking_cls):
 
 
 class QgisMapsAssertionTests(unittest.TestCase):
-    def _run_maps(self, *, authid="EPSG:4326", extent=(-122.45, 37.73, -122.38, 37.80), bands=4,
-                  status=200, content_type="image/png", body=PNG_BYTES):
+    def _run_maps(self, overrides=None):
+        cfg = overrides or {}
+        authid = cfg.get("authid", "EPSG:4326")
+        extent = cfg.get("extent", (-122.45, 37.73, -122.38, 37.80))
+        bands = cfg.get("bands", 4)
+
         class _Layer:
             def __init__(self, *_args):
                 pass
@@ -313,13 +320,13 @@ class QgisMapsAssertionTests(unittest.TestCase):
                 return types.SimpleNamespace(authid=lambda: authid)
 
             def extent(self):
-                return _FakeExtent(*extent)
+                return _FakeExtent(extent)
 
             def bandCount(self):
                 return bands
 
         recorder = _ListRecorder(gdal_fetched=["http://honua:5000/ogc/maps/collections/2000/map?bbox=-122.45,37.73,-122.38,37.80"])
-        blocking_cls = _make_blocking_request_cls(status=status, content_type=content_type, body=body)
+        blocking_cls = _make_blocking_request_cls(cfg)
         modules = _make_strict_modules(_Layer, recorder, blocking_cls)
         cell = _RecordingCell()
         with mock.patch.dict(sys.modules, modules):
@@ -330,40 +337,45 @@ class QgisMapsAssertionTests(unittest.TestCase):
 
     def test_crs_axis_passes_for_lon_lat_extent(self) -> None:
         self.assertEqual("pass", self._run_maps()["crs-axis"].outcome)
-        self.assertEqual("pass", self._run_maps(authid="OGC:CRS84")["crs-axis"].outcome)
+        self.assertEqual("pass", self._run_maps({"authid": "OGC:CRS84"})["crs-axis"].outcome)
 
     def test_crs_axis_fails_for_web_mercator_crs_or_extent(self) -> None:
         web_mercator_extent = (-13631000, 4543000, -13622000, 4552000)
-        self.assertEqual("fail", self._run_maps(authid="EPSG:3857", extent=web_mercator_extent)["crs-axis"].outcome)
-        self.assertEqual("fail", self._run_maps(authid="EPSG:4326", extent=web_mercator_extent)["crs-axis"].outcome)
+        self.assertEqual("fail", self._run_maps({"authid": "EPSG:3857", "extent": web_mercator_extent})["crs-axis"].outcome)
+        self.assertEqual("fail", self._run_maps({"authid": "EPSG:4326", "extent": web_mercator_extent})["crs-axis"].outcome)
 
     def test_media_schema_passes_for_png_with_bands(self) -> None:
         self.assertEqual("pass", self._run_maps()["media-schema"].outcome)
 
     def test_media_schema_fails_for_non_png_or_zero_bands_or_500(self) -> None:
-        self.assertEqual("fail", self._run_maps(content_type="image/jpeg", body=b"\xff\xd8\xffjpeg")["media-schema"].outcome)
-        self.assertEqual("fail", self._run_maps(content_type="image/png", body=b"II*\x00tiff")["media-schema"].outcome)
-        self.assertEqual("fail", self._run_maps(bands=0)["media-schema"].outcome)
-        self.assertEqual("fail", self._run_maps(status=500)["media-schema"].outcome)
+        self.assertEqual("fail", self._run_maps({"content_type": "image/jpeg", "body": b"\xff\xd8\xffjpeg"})["media-schema"].outcome)
+        self.assertEqual("fail", self._run_maps({"content_type": "image/png", "body": b"II*\x00tiff"})["media-schema"].outcome)
+        self.assertEqual("fail", self._run_maps({"bands": 0})["media-schema"].outcome)
+        self.assertEqual("fail", self._run_maps({"status": 500})["media-schema"].outcome)
 
 
 class QgisOwsNegativeAssertionTests(unittest.TestCase):
-    def _run_negative(self, operation_name, exchanges, *, layer_valid=False, render_result=(0, 0)):
+    def _run_invalid_negative(self, operation_name, exchanges):
+        return self._execute_negative(operation_name, exchanges, False)
+
+    def _run_valid_wms_negative(self, exchanges):
+        return self._execute_negative("wms_operation", exchanges, True)
+
+    def _execute_negative(self, operation_name, exchanges, valid):
         class _Layer:
             def __init__(self, *_args):
                 pass
 
             def isValid(self):
-                return layer_valid
+                return valid
 
             def error(self):
                 return _FakeError()
 
         recorder = _ListRecorder(exchanges=exchanges)
-        blocking_cls = _make_blocking_request_cls()
-        modules = _make_strict_modules(_Layer, recorder, blocking_cls)
+        modules = _make_strict_modules(_Layer, recorder, _make_blocking_request_cls())
         modules["qgis.core"].QgsVectorLayer = _Layer
-        modules["qgiskit"].render = lambda *_args, **_kwargs: render_result
+        modules["qgiskit"].render = lambda *_args, **_kwargs: (0, 0)
         modules["qgiskit"].in_fresh_process = lambda *_args: ["invalid", [401]]
         cell = _RecordingCell()
         with mock.patch.dict(sys.modules, modules):
@@ -374,49 +386,48 @@ class QgisOwsNegativeAssertionTests(unittest.TestCase):
 
     def test_negative_fails_on_http_500_for_wfs_wms_wmts(self) -> None:
         cases = (
-            ("wfs_operation", [_FakeExchange("GET", "http://honua:5000/wfs?REQUEST=GetFeature", 500, "text/plain")]),
-            ("wfs_operation", [_FakeExchange("GET", "http://honua:5000/wfs?REQUEST=GetCapabilities", 500, "text/plain")]),
-            ("wms_operation", [_FakeExchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMS?REQUEST=GetMap", 500, "text/plain")]),
-            ("wms_operation", [_FakeExchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMS?REQUEST=GetCapabilities", 500, "text/plain")]),
-            ("wmts_operation", [_FakeExchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMTS/no-such-layer/default/WebMercatorQuad/0/0/0.png", 500, "text/plain")]),
-            ("wmts_operation", [_FakeExchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetCapabilities", 500, "text/plain")]),
+            ("wfs_operation", [_exchange("GET", "http://honua:5000/wfs?REQUEST=GetFeature", (500, "text/plain"))]),
+            ("wfs_operation", [_exchange("GET", "http://honua:5000/wfs?REQUEST=GetCapabilities", (500, "text/plain"))]),
+            ("wms_operation", [_exchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMS?REQUEST=GetMap", (500, "text/plain"))]),
+            ("wms_operation", [_exchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMS?REQUEST=GetCapabilities", (500, "text/plain"))]),
+            ("wmts_operation", [_exchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMTS/no-such-layer/default/WebMercatorQuad/0/0/0.png", (500, "text/plain"))]),
+            ("wmts_operation", [_exchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetCapabilities", (500, "text/plain"))]),
         )
         for operation_name, exchanges in cases:
             with self.subTest(operation=operation_name, url=exchanges[0].url):
-                self.assertEqual("fail", self._run_negative(operation_name, exchanges).outcome)
+                self.assertEqual("fail", self._run_invalid_negative(operation_name, exchanges).outcome)
 
     def test_negative_fails_on_timeout_or_empty_exchanges_for_wfs_wms_wmts(self) -> None:
         for operation_name in ("wfs_operation", "wms_operation", "wmts_operation"):
             with self.subTest(operation=operation_name, case="empty"):
-                self.assertEqual("fail", self._run_negative(operation_name, []).outcome)
+                self.assertEqual("fail", self._run_invalid_negative(operation_name, []).outcome)
             with self.subTest(operation=operation_name, case="none-status"):
-                exchanges = [_FakeExchange("GET", "http://honua:5000/ows?REQUEST=GetCapabilities", None, None)]
-                self.assertEqual("fail", self._run_negative(operation_name, exchanges).outcome)
+                exchanges = [_exchange("GET", "http://honua:5000/ows?REQUEST=GetCapabilities", (None, None))]
+                self.assertEqual("fail", self._run_invalid_negative(operation_name, exchanges).outcome)
 
     def test_wms_negative_fails_when_valid_layer_gets_500_on_getmap(self) -> None:
-        exchanges = [_FakeExchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMS?REQUEST=GetMap", 500, "text/plain")]
-        check = self._run_negative("wms_operation", exchanges, layer_valid=True, render_result=(0, 0))
-        self.assertEqual("fail", check.outcome)
+        exchanges = [_exchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMS?REQUEST=GetMap", (500, "text/plain"))]
+        self.assertEqual("fail", self._run_valid_wms_negative(exchanges).outcome)
 
     def test_negative_passes_on_400_404_or_xml_getcapabilities(self) -> None:
         cases = (
-            ("wfs_operation", [_FakeExchange("GET", "http://honua:5000/wfs?REQUEST=GetFeature", 400, "application/xml")]),
-            ("wfs_operation", [_FakeExchange("GET", "http://honua:5000/wfs?REQUEST=GetCapabilities", 200, "text/xml")]),
-            ("wms_operation", [_FakeExchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMS?REQUEST=GetMap", 400, "text/xml")]),
-            ("wms_operation", [_FakeExchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMS?REQUEST=GetCapabilities", 200, "text/xml")]),
-            ("wmts_operation", [_FakeExchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMTS/no-such-layer/default/WebMercatorQuad/0/0/0.png", 404, "application/xml")]),
-            ("wmts_operation", [_FakeExchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetCapabilities", 200, "application/xml")]),
+            ("wfs_operation", [_exchange("GET", "http://honua:5000/wfs?REQUEST=GetFeature", (400, "application/xml"))]),
+            ("wfs_operation", [_exchange("GET", "http://honua:5000/wfs?REQUEST=GetCapabilities", (200, "text/xml"))]),
+            ("wms_operation", [_exchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMS?REQUEST=GetMap", (400, "text/xml"))]),
+            ("wms_operation", [_exchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMS?REQUEST=GetCapabilities", (200, "text/xml"))]),
+            ("wmts_operation", [_exchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMTS/no-such-layer/default/WebMercatorQuad/0/0/0.png", (404, "application/xml"))]),
+            ("wmts_operation", [_exchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetCapabilities", (200, "application/xml"))]),
         )
         for operation_name, exchanges in cases:
             with self.subTest(operation=operation_name, status=exchanges[0].status):
-                self.assertEqual("pass", self._run_negative(operation_name, exchanges).outcome)
+                self.assertEqual("pass", self._run_invalid_negative(operation_name, exchanges).outcome)
 
     def test_negative_fails_when_data_request_returns_200(self) -> None:
         cases = (
-            ("wfs_operation", [_FakeExchange("GET", "http://honua:5000/wfs?REQUEST=GetFeature", 200, "application/gml+xml")]),
-            ("wms_operation", [_FakeExchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMS?REQUEST=GetMap", 200, "image/png")]),
-            ("wmts_operation", [_FakeExchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMTS/no-such-layer/default/WebMercatorQuad/0/0/0.png", 200, "image/png")]),
+            ("wfs_operation", [_exchange("GET", "http://honua:5000/wfs?REQUEST=GetFeature", (200, "application/gml+xml"))]),
+            ("wms_operation", [_exchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMS?REQUEST=GetMap", (200, "image/png"))]),
+            ("wmts_operation", [_exchange("GET", "http://honua:5000/rest/services/browser_compat/MapServer/WMTS/no-such-layer/default/WebMercatorQuad/0/0/0.png", (200, "image/png"))]),
         )
         for operation_name, exchanges in cases:
             with self.subTest(operation=operation_name):
-                self.assertEqual("fail", self._run_negative(operation_name, exchanges).outcome)
+                self.assertEqual("fail", self._run_invalid_negative(operation_name, exchanges).outcome)

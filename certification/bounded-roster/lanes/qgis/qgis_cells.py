@@ -71,48 +71,44 @@ def _statuses(recorder, fragment: str) -> list:
     return [(item.method, item.status) for item in recorder.matching(fragment)]
 
 
-def _exchange_summary(exchanges: list) -> list[tuple[str, str, int | None, str | None]]:
-    return [(item.method, item.url, item.status, item.content_type) for item in exchanges]
-
-
 def _assert_ows_negative(recorder, data_fragments: tuple[str, ...]) -> list[tuple[str, int | None]]:
     exchanges = list(recorder.exchanges)
-    expect(exchanges, "no HTTP exchange recorded for negative check")
-    expect(
-        all(item.status is not None and 200 <= item.status < 500 for item in exchanges),
-        f"unexpected HTTP failure or timeout in negative check: {_exchange_summary(exchanges)}",
-    )
-    data_exchanges = [item for item in exchanges if any(fragment in item.url.lower() for fragment in data_fragments)]
-    if data_exchanges:
-        expect(
-            all(item.status in (400, 404) for item in data_exchanges),
-            f"expected 400/404 for unknown layer request, got {_exchange_summary(data_exchanges)}",
-        )
-        return [(item.method, item.status) for item in data_exchanges]
-    capabilities = [item for item in exchanges if "request=getcapabilities" in item.url.lower()]
-    expect(
-        capabilities and all(
-            item.status in (400, 404)
-            or (item.status == 200 and "xml" in (item.content_type or "").lower())
-            for item in capabilities
-        ),
-        f"expected 400/404 or XML GetCapabilities response, got {_exchange_summary(exchanges)}",
-    )
-    return [(item.method, item.status) for item in capabilities]
+    summary = [(i.method, i.url, i.status, i.content_type) for i in exchanges]
+    expect(exchanges and all(i.status is not None and 200 <= i.status < 500 for i in exchanges),
+           f"unexpected HTTP failure or timeout in negative check: {summary}")
+    data = [i for i in exchanges if any(f in i.url.lower() for f in data_fragments)]
+    if data:
+        expect(all(i.status in (400, 404) for i in data), f"expected 400/404, got {summary}")
+        return [(i.method, i.status) for i in data]
+    caps = [i for i in exchanges if "request=getcapabilities" in i.url.lower()]
+    expect(caps and all(i.status in (400, 404) or (i.status == 200 and "xml" in (i.content_type or "").lower())
+                        for i in caps), f"expected 400/404 or XML GetCapabilities, got {summary}")
+    return [(i.method, i.status) for i in caps]
 
 
-def _fetch_bytes(target: str) -> tuple[str, bytes]:
+def _assert_map_crs(layer: QgsRasterLayer) -> str:
+    expect(layer.isValid(), layer.error().summary()[:200])
+    authid, ext = layer.crs().authid(), layer.extent()
+    expect(authid in GEOGRAPHIC_CRS_IDS, f"unexpected CRS {authid}")
+    expect(-180 <= ext.xMinimum() < -122.38 and ext.xMinimum() < ext.xMaximum() <= 180
+           and -90 <= ext.yMinimum() < ext.yMaximum() <= 90 and ext.yMaximum() > 37.73,
+           f"extent {ext.toString()} is not a bounded lon/lat extent over the fixture")
+    return f"crs {authid}; extent {ext.toString(4)}"
+
+
+def _assert_map_png(layer: QgsRasterLayer, map_url: str) -> str:
     from qgis.core import QgsBlockingNetworkRequest
     from qgis.PyQt.QtCore import QUrl
     from qgis.PyQt.QtNetwork import QNetworkRequest as Request
-
+    expect(layer.isValid() and layer.bandCount() > 0, f"invalid or bandless layer: {layer.error().summary()[:200]}")
     blocking = QgsBlockingNetworkRequest()
-    expect(blocking.get(Request(QUrl(target))) == QgsBlockingNetworkRequest.NoError, blocking.errorMessage())
+    expect(blocking.get(Request(QUrl(map_url))) == QgsBlockingNetworkRequest.NoError, blocking.errorMessage())
     reply = blocking.reply()
-    status = reply.attribute(Request.HttpStatusCodeAttribute)
-    expect(status == 200, f"{target} returned HTTP {status}")
+    expect(reply.attribute(Request.HttpStatusCodeAttribute) == 200, f"{map_url} returned non-200")
     content_type = bytes(reply.rawHeader(b"Content-Type")).decode("latin-1")
-    return content_type, bytes(reply.content())
+    payload, media = bytes(reply.content()), content_type.split(";", 1)[0].strip().lower()
+    expect(media == "image/png" and payload.startswith(PNG_SIGNATURE), f"{map_url} returned {content_type!r}")
+    return f"bands {layer.bandCount()}; {map_url} -> {media} ({len(payload)} bytes)"
 
 
 # ---------------------------------------------------------------------------
@@ -817,29 +813,11 @@ def maps_service() -> None:
         c.detail = f"{outcomes}"
     with cell.check("crs-axis", "the map is georeferenced over the fixture's lon/lat extent") as c:
         layer, _ = open_map()
-        expect(layer.isValid(), layer.error().summary()[:200])
-        crs_authid = layer.crs().authid()
-        extent = layer.extent()
-        c.detail = f"crs {crs_authid}; extent {extent.toString(4)}"
-        expect(crs_authid in GEOGRAPHIC_CRS_IDS, f"unexpected CRS {crs_authid}")
-        expect(
-            -180 <= extent.xMinimum() < -122.38
-            and extent.xMinimum() < extent.xMaximum() <= 180
-            and -90 <= extent.yMinimum() < extent.yMaximum() <= 90
-            and extent.yMaximum() > 37.73,
-            f"extent {extent.toString()} is not a bounded lon/lat extent over the fixture",
-        )
+        c.detail = _assert_map_crs(layer)
     with cell.check("media-schema", "map responses decode as PNG") as c:
         layer, fetched = open_map()
-        expect(layer.isValid(), layer.error().summary()[:200])
-        bands = layer.bandCount()
-        expect(bands > 0, f"expected raster bands, got {bands}")
         map_url = next((item for item in fetched if "/map" in item.split("?", 1)[0]), target + "/map?width=64&height=64&f=png")
-        content_type, payload = _fetch_bytes(map_url)
-        media_type = content_type.split(";", 1)[0].strip().lower()
-        expect(media_type == "image/png" and payload.startswith(PNG_SIGNATURE),
-               f"{map_url} returned {content_type!r} ({len(payload)} bytes)")
-        c.detail = f"bands {bands}; {map_url} -> {media_type} ({len(payload)} bytes); fetched {fetched}"
+        c.detail = f"{_assert_map_png(layer, map_url)}; fetched {fetched}"
     cell.write()
 
 
