@@ -79,19 +79,6 @@ def test_an_unresolvable_capability_fails_the_run():
         MODULE.known_capability_keys = real
 
 
-def test_ogc_features_analytics_carry_their_enforced_entitlement():
-    collection = "/ogc/features/collections/{collectionId}/"
-    expected = {
-        collection + "buffer-aggregate": "analytics.buffer-aggregate",
-        collection + "clusters": "analytics.clustering",
-        collection + "density": "analytics.density",
-        collection + "spatial-join": "analytics.spatial-join",
-    }
-    operations = json.loads(ARTIFACT.read_text(encoding="utf-8"))["operations"]
-    actual = {row["path"]: row["capability"] for row in operations if row["path"] in expected}
-    assert_that(actual == expected, f"analytics operations are stamped {actual}, expected {expected}")
-
-
 def test_the_committed_artifact_is_current():
     err, out = StringIO(), StringIO()
     with redirect_stderr(err), redirect_stdout(out):

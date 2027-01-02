@@ -231,19 +231,6 @@ public sealed class FeatureCatalogDriftTests
     }
 
     [ArchitectureTest]
-    public void GeneratedCatalog_OgcFeaturesAnalyticsRoutes_CarryTheirEnforcedEntitlement()
-    {
-        const string collection = "POST /ogc/features/collections/{collectionId}";
-        AssertGeneratedCapabilities(new()
-        {
-            [collection + "/buffer-aggregate"] = "analytics.buffer-aggregate",
-            [collection + "/clusters"] = "analytics.clustering",
-            [collection + "/density"] = "analytics.density",
-            [collection + "/spatial-join"] = "analytics.spatial-join",
-        });
-    }
-
-    [ArchitectureTest]
     public void GeneratedCatalog_AliasOfAnotherStandard_KeepsTheCapabilityThatHostsIt()
     {
         const string service = "GET /rest/services/{serviceId}";

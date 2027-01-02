@@ -524,34 +524,6 @@
     },
     {
       "family": "OGC API Features",
-      "routeContains": [
-        "/buffer-aggregate"
-      ],
-      "capability": "analytics.buffer-aggregate"
-    },
-    {
-      "family": "OGC API Features",
-      "routeContains": [
-        "/clusters"
-      ],
-      "capability": "analytics.clustering"
-    },
-    {
-      "family": "OGC API Features",
-      "routeContains": [
-        "/density"
-      ],
-      "capability": "analytics.density"
-    },
-    {
-      "family": "OGC API Features",
-      "routeContains": [
-        "/spatial-join"
-      ],
-      "capability": "analytics.spatial-join"
-    },
-    {
-      "family": "OGC API Features",
       "capability": "serve.ogc-api-features"
     },
     {
