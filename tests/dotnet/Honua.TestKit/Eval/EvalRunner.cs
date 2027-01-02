@@ -9,15 +9,13 @@ using Grpc.Core;
 using Grpc.Net.Client;
 using Grpc.Net.Client.Web;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Infrastructure.Models;
 using Proto = Geospatial.V1;
 
 namespace Honua.TestKit.Eval;
 
 public sealed class EvalRunner
 {
-    private const int GeoServicesInvalidTokenCode = 498;
-    private const int GeoServicesTokenRequiredCode = 499;
-
     public static readonly ActivitySource ActivitySource = new("Honua.Tests.Eval");
 
     private readonly WebAppFixture _fixture;
@@ -765,7 +763,7 @@ public sealed class EvalRunner
         return CreateGPServerProbe($"status-{(int)response.StatusCode}", EvalStageStatus.Failed);
     }
 
-    internal static EvalProtocolProbe ClassifyGPServerOkBody(string body)
+    private static EvalProtocolProbe ClassifyGPServerOkBody(string body)
     {
         try
         {
@@ -800,6 +798,7 @@ public sealed class EvalRunner
     {
         if (errorElement.ValueKind != JsonValueKind.Object
             || !errorElement.TryGetProperty("code", out var codeElement)
+            || codeElement.ValueKind != JsonValueKind.Number
             || !codeElement.TryGetInt32(out var errorCode))
         {
             return CreateGPServerProbe("error-envelope", EvalStageStatus.Failed);
@@ -810,8 +809,8 @@ public sealed class EvalRunner
             (int)HttpStatusCode.ServiceUnavailable => CreateGPServerProbe("service-unavailable", EvalStageStatus.Skipped),
             (int)HttpStatusCode.Unauthorized
                 or (int)HttpStatusCode.Forbidden
-                or GeoServicesInvalidTokenCode
-                or GeoServicesTokenRequiredCode => CreateGPServerProbe("authorization-required", EvalStageStatus.Skipped),
+                or GeoServicesErrorCodes.InvalidToken
+                or GeoServicesErrorCodes.TokenRequired => CreateGPServerProbe("authorization-required", EvalStageStatus.Skipped),
             _ => CreateGPServerProbe($"error-{errorCode}", EvalStageStatus.Failed)
         };
     }

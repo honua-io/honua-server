@@ -165,6 +165,7 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
             geometry.TryGetProperty("geometries", out var geometries).Should().BeTrue();
             geometries.GetArrayLength().Should().Be(2);
             geometries[0].GetProperty("type").GetString().Should().Be("Point");
+            geometries[0].GetProperty("coordinates").EnumerateArray().Select(value => value.GetDouble()).Should().Equal(15.2, 15.2);
             geometries[1].GetProperty("type").GetString().Should().Be("LineString");
             geometry.TryGetProperty("coordinates", out _).Should().BeFalse();
         }

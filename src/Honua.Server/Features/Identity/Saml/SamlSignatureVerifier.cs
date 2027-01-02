@@ -129,7 +129,7 @@ internal static class SamlSignatureVerifier
     {
         // Recompute the digest of the assertion (enveloped-signature transform: the
         // Signature element is excluded during canonicalization) while keeping the
-        // assertion attached to its ancestors so namespace declaration depth stays intact.
+        // assertion attached to its document, which holds the prefixes as they were written.
         var reference = signed.Reference;
         var digestMethod = reference
             .Element(XName.Get("DigestMethod", DsigNs))?

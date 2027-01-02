@@ -115,7 +115,7 @@ public static class SecurityTestScenarios
                     Payload = payload,
                     StatusCode = response.StatusCode,
                     ResponseContent = content,
-                    IsSafe = !IsServerError(response.StatusCode, content)
+                    IsSafe = !GeoServicesErrorEnvelope.IsServerError(response.StatusCode, content)
                         && !content.Contains(payload, StringComparison.OrdinalIgnoreCase)
                 });
             }
@@ -266,7 +266,7 @@ public static class SecurityTestScenarios
     private static bool IsResponseSafe(HttpStatusCode statusCode, string responseContent)
     {
         var code = (int)statusCode;
-        if (IsServerError(statusCode, responseContent) || ContainsLeakedDatabaseOrStackText(responseContent))
+        if (GeoServicesErrorEnvelope.IsServerError(statusCode, responseContent) || ContainsLeakedDatabaseOrStackText(responseContent))
         {
             return false;
         }
@@ -278,9 +278,6 @@ public static class SecurityTestScenarios
 
         return GeoServicesErrorEnvelope.ReadCode(responseContent) is >= 400 and < 500;
     }
-
-    private static bool IsServerError(HttpStatusCode statusCode, string responseContent) =>
-        (int)statusCode >= 500 || GeoServicesErrorEnvelope.ReadCode(responseContent) >= 500;
 
     private static bool ContainsLeakedDatabaseOrStackText(string responseContent) =>
         LeakedErrorMarkers.Any(marker => responseContent.Contains(marker, StringComparison.OrdinalIgnoreCase));

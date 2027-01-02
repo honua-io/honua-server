@@ -114,9 +114,7 @@ public sealed class TestKitScenarioHelperTests
         result.CriticalFailures.Should().HaveCount(3);
     }
 
-    [Theory]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", Tiers.Fast)]
+    [UnitTheory]
     [InlineData(HttpStatusCode.NotFound)]
     [InlineData(HttpStatusCode.InternalServerError)]
     public async Task BenchmarkAsync_HttpErrorStatus_CountsAsError(HttpStatusCode statusCode)
@@ -170,7 +168,7 @@ public sealed class TestKitScenarioHelperTests
             maxP95Time: TimeSpan.FromMilliseconds(100),
             minSuccessRate: 1.0);
 
-        act.Should().Throw<Exception>();
+        act.Should().Throw<Exception>().WithMessage("*P95 time should be under 100ms*");
     }
 
     [UnitTest]
@@ -207,9 +205,7 @@ public sealed class TestKitScenarioHelperTests
         result.AllSafe.Should().BeFalse();
     }
 
-    [Theory]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", Tiers.Fast)]
+    [UnitTheory]
     [InlineData(HttpStatusCode.OK, """{"error":{"code":500,"message":"Query failed"}}""")]
     [InlineData(HttpStatusCode.BadRequest, "NpgsqlException: syntax error at or near 'OR'")]
     public async Task TestCql2SqlInjection_ServerErrorOrLeakedDatabaseText_ReportsUnsafe(
@@ -236,9 +232,7 @@ public sealed class TestKitScenarioHelperTests
         result.AllSafe.Should().BeTrue();
     }
 
-    [Theory]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", Tiers.Fast)]
+    [UnitTheory]
     [InlineData(HttpStatusCode.OK, """{"error":{"code":400,"message":"Invalid where clause"}}""")]
     [InlineData(HttpStatusCode.BadRequest, "")]
     public async Task TestCql2SqlInjection_BadRequestResponse_ReportsRejectedAsBadRequest(
@@ -253,9 +247,7 @@ public sealed class TestKitScenarioHelperTests
         result.AllRejectedAsBadRequest.Should().BeTrue();
     }
 
-    [Theory]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", Tiers.Fast)]
+    [UnitTheory]
     [InlineData(HttpStatusCode.OK, """{"error":{"code":404,"message":"Layer not found"}}""")]
     [InlineData(HttpStatusCode.TooManyRequests, "")]
     public async Task TestCql2SqlInjection_OtherClientErrorResponse_IsNotRejectedAsBadRequest(
@@ -270,9 +262,7 @@ public sealed class TestKitScenarioHelperTests
         result.AllRejectedAsBadRequest.Should().BeFalse();
     }
 
-    [Theory]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", Tiers.Fast)]
+    [UnitTheory]
     [InlineData(HttpStatusCode.InternalServerError, "")]
     [InlineData(HttpStatusCode.OK, """{"error":{"code":500,"message":"Query failed"}}""")]
     public async Task TestXssVulnerability_ServerErrorResponse_ReportsUnsafe(

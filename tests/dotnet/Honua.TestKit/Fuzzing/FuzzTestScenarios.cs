@@ -374,12 +374,9 @@ public static class FuzzTestScenarios
             Input = input,
             StatusCode = response.StatusCode,
             ResponseContent = content,
-            IsValidResponse = !IsServerError(response.StatusCode, content)
+            IsValidResponse = !GeoServicesErrorEnvelope.IsServerError(response.StatusCode, content)
         };
     }
-
-    private static bool IsServerError(HttpStatusCode statusCode, string responseContent) =>
-        (int)statusCode >= 500 || GeoServicesErrorEnvelope.ReadCode(responseContent) >= 500;
 }
 
 public class FuzzTestResult
