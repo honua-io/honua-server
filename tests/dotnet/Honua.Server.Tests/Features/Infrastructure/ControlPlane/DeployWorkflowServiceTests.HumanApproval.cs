@@ -126,7 +126,7 @@ public sealed partial class DeployWorkflowServiceTests
         {
             Kind = kind,
             Deploy = operation.Deploy! with { RequiresApproval = true },
-            Audit = operation.Audit with { RequestedByActorId = await host.IssueKeyAsync(creator) },
+            Audit = operation.Audit with { RequestedByActorId = await host.IssueKeyAsync(creator), TenantId = "tenant-a" },
         };
 
         var decision = new DeployDecision(operation, action);
