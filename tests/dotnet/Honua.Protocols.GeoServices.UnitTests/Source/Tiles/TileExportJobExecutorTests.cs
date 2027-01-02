@@ -1,21 +1,37 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.TestKit.Helpers;
 using System.Collections.Immutable;
+using System.Reflection;
+using System.Security.Claims;
 using FluentAssertions;
-using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Abstractions;
-using Microsoft.Extensions.DependencyInjection;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Validation;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Tiles;
+using Honua.Infrastructure.Validation;
+using Honua.Protocols.GeoServices.MapServer;
+using Honua.Protocols.GeoServices.MapServer.Tiles;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
+using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.Tiles;
@@ -568,6 +584,129 @@ public sealed class TileExportJobExecutorTests
         var factory = Substitute.For<IServiceScopeFactory>();
         factory.CreateScope().Returns(scope);
         return new(storage, producers, [fence], timeProvider, NullLogger<TileExportJobExecutor>.Instance, factory);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task DurableMapExport_WhenServiceMetadataIdDiffersFromName_PassesFenceAndProducerLookup()
+    {
+        const string serviceName = "Roads";
+        const string serviceMetadataId = "svc-publish-Roads";
+        var (snapshot, submissionServices) = await CreateRenamedServiceExportServicesAsync(serviceName, serviceMetadataId);
+        await using var _ = submissionServices;
+
+        var (plan, buildError) = await InvokeTryBuildDurableMapExportPlanAsync(submissionServices);
+
+        buildError.Should().BeNull();
+        plan.Should().NotBeNull();
+        plan!.ResourceId.Should().Be(serviceName);
+
+        var spec = TileExportExecutionSpecBuilder.Build(plan);
+        TileExportExecutionSpecBuilder.TryParse(spec.Parameters, out var parsed, out var parseError).Should().BeTrue(parseError);
+        parsed.Should().NotBeNull();
+
+        var fence = new MapTileExportSourceFence(submissionServices.GetRequiredService<IServiceScopeFactory>());
+        (await fence.IsAvailableAsync(parsed!, CancellationToken.None)).Should().BeTrue();
+
+        using var cts = new CancellationTokenSource();
+        IMetadataV2GraphProvider cancellingProvider = new CancellingGraphProvider(snapshot, cts);
+        await using var producerServices = new ServiceCollection()
+            .AddSingleton(cancellingProvider)
+            .AddLogging()
+            .BuildServiceProvider();
+        var producer = new MapTileExportProducer(producerServices.GetRequiredService<IServiceScopeFactory>());
+        using var destination = new MemoryStream();
+
+        await FluentActions.Awaiting(() => producer.ProduceAsync(parsed!, destination, cts.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private static async Task<(MetadataV2GraphSnapshot Snapshot, ServiceProvider Services)> CreateRenamedServiceExportServicesAsync(
+        string serviceName, string serviceMetadataId)
+    {
+        var graphProvider = BuildRenamedServiceGraphProvider(serviceName, serviceMetadataId);
+        var snapshot = await graphProvider.GetCurrentAsync(CancellationToken.None);
+
+        var routeValidator = Substitute.For<IRouteParameterValidator>();
+        routeValidator.ValidateServiceId(Arg.Any<HttpContext>()).Returns(ValidationResult<string>.Success(serviceName));
+        var resourceValidator = Substitute.For<IResourceValidator>();
+        resourceValidator.ValidateServiceV2Async(serviceName, Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(ResourceValidationResult.Success(snapshot.Graph.Services[0], snapshot));
+        var evaluator = Substitute.For<IAccessPolicyEvaluator>();
+        evaluator.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<AccessPolicy?>(), Arg.Any<AccessPolicy?>(), Arg.Any<object?>())
+            .Returns(AccessDecision.Allowed());
+        var maskSource = Substitute.For<IFieldMaskSource>();
+        maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(ImmutableArray<string>.Empty));
+
+        var services = new ServiceCollection()
+            .AddSingleton<IMetadataV2GraphProvider>(graphProvider)
+            .AddSingleton(routeValidator)
+            .AddSingleton(resourceValidator)
+            .AddSingleton(evaluator)
+            .AddSingleton(maskSource)
+            .AddSingleton(Options.Create(new LimitsOptions()))
+            .AddSingleton(Options.Create(new MapServerDynamicLayersOptions()))
+            .AddLogging()
+            .BuildServiceProvider();
+        return (snapshot, services);
+    }
+
+    private static TestMetadataV2GraphProvider BuildRenamedServiceGraphProvider(string serviceName, string serviceMetadataId)
+        => new TestMetadataV2GraphBuilder()
+            .WithRevision(7)
+            .AddResource(
+                "res-roads",
+                "roads",
+                MetadataV2ObjectType.FeatureDataset,
+                fields: [new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] }],
+                spatial: new MetadataV2ObjectSpatial
+                {
+                    SpatialReference = MetadataV2SpatialReference.Wgs84,
+                    GeometryType = MetadataV2GeometryType.LineString,
+                    Bbox = new MetadataV2Bbox { West = -10, South = -10, East = 10, North = 10 },
+                })
+            .AddStorageBinding("bind-roads", "res-roads", "public.roads", storageLayerId: 7)
+            .AddService(serviceMetadataId, serviceName, protocols: [ServiceProtocols.MapServer])
+            .AddPublication("pub-roads", serviceMetadataId, "res-roads", layerIndex: 0, storageBindingId: "bind-roads")
+            .BuildProvider();
+
+    private sealed class CancellingGraphProvider(MetadataV2GraphSnapshot snapshot, CancellationTokenSource cts)
+        : IMetadataV2GraphProvider
+    {
+        public ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(snapshot);
+
+        public ValueTask<MetadataV2GraphSnapshot?> GetByRevisionAsync(long revision, CancellationToken cancellationToken = default)
+        {
+            if (revision == snapshot.Revision)
+            {
+                cts.Cancel();
+                return ValueTask.FromResult<MetadataV2GraphSnapshot?>(snapshot);
+            }
+
+            return ValueTask.FromResult<MetadataV2GraphSnapshot?>(null);
+        }
+    }
+
+    private static Task<(TileExportJobPlan? Plan, IResult? Error)> InvokeTryBuildDurableMapExportPlanAsync(IServiceProvider services)
+    {
+        var httpContext = new DefaultHttpContext { RequestServices = services };
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["f"] = "json",
+            ["storageFormat"] = "tpkx",
+            ["levels"] = "0,1",
+            ["exportExtent"] = "-10,-10,10,10",
+            ["exportExtentSR"] = "4326",
+            ["maxTiles"] = "100",
+        };
+        var buildMethod = typeof(MapServerEndpoints).GetMethod(
+            "TryBuildDurableMapExportPlanAsync",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        buildMethod.Should().NotBeNull();
+        return (Task<(TileExportJobPlan? Plan, IResult? Error)>)buildMethod!
+            .Invoke(null, [httpContext, values, CancellationToken.None])!;
     }
 
     private static TileExportJobPlan CreatePlan()
