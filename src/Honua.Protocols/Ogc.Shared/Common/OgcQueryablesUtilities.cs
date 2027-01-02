@@ -22,6 +22,23 @@ internal static partial class OgcQueryablesUtilities
             && exception.InnerException is not TimeoutException
             && !IsMissingOrDriftedSource(exception);
 
+    public static bool IsUnavailableCollectionSource(Exception exception, CancellationToken cancellationToken)
+        => !cancellationToken.IsCancellationRequested
+            && (HasInactiveConnection(exception) || IsMissingOrDriftedSource(exception));
+
+    private static bool HasInactiveConnection(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is DataConnectionInactiveException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // Let dropped tables/schemas and schema drift reach callers that omit broken collections
     // from listings while failing direct single-collection requests with 500/502.
     private static bool IsMissingOrDriftedSource(Exception exception)

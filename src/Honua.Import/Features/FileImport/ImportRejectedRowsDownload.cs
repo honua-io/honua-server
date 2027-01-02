@@ -66,7 +66,10 @@ internal static class ImportRejectedRowsDownload
     private sealed record RejectedRowsSource(IImportReportStore Store, ImportReport Report)
     {
         public IAsyncEnumerable<ImportRejectedRow> Rows(CancellationToken cancellationToken)
-            => Store.ReadRejectedRowsAsync(Report.ReportId, cancellationToken);
+            => Store.ReadRejectedRowsAsync(Report.ReportId, cancellationToken).Where(static row => HoldsSource(row));
+
+        // A row that could not be read leaves nothing to correct. Its number and reason are in the report.
+        private static bool HoldsSource(ImportRejectedRow row) => row.SourcePropertiesJson is not null || row.SourceGeometryWkt is not null;
     }
 
     private static async Task WriteCsvAsync(HttpContext context, RejectedRowsSource source)

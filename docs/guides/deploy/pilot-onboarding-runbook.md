@@ -116,13 +116,13 @@ No rows means no active snapshot for that environment. A row in another environm
 
 | Symptom | Likely cause | Confirm | Fix |
 |---|---|---|---|
-| Runtime metadata routes return `500`; logs contain `No Metadata v2 snapshot has been activated for environment '<env>'.` | The running `Metadata__Environment` has no active Metadata v2 snapshot and no compatible legacy catalog to synthesize from. | Inventory endpoint returns `404`; SQL query against `metadata_v2_current` returns no row. | Publish a layer or make a metadata authoring update in the same environment. If this is a restore, restore the metadata-v2 tables with the catalog. |
+| Catalog routes return empty `200` responses; inventory returns `404` | The running `Metadata__Environment` has no active Metadata v2 snapshot and no compatible legacy catalog to synthesize from. | `GET /api/v1/admin/metadata/environments/<env>/inventory` returns `404`; SQL query against `metadata_v2_current` returns no row. | Publish a layer or make a metadata authoring update in the same environment. If this is a restore, restore the metadata-v2 tables with the catalog. |
 | `GET /api/v1/admin/metadata/environments/<env>/inventory` returns `404` with `does not have an active revision` | No active snapshot for the requested environment, or the request used the wrong environment id. | Compare `Metadata__Environment` with rows in `honua.metadata_v2_current`. | Use the correct environment id or activate a snapshot by publishing/updating metadata. |
 | OGC Processes, GPServer async job routes, workflow routes, queued imports, or tile-operation jobs return `503` | A durable PostgreSQL dependency or compatible worker configuration is unavailable. | Inspect server and worker logs, database connectivity, migrations, and the existing job status. | Restore the named dependency or worker configuration. Inspect the previous job outcome before resubmitting. |
 | `503 Distributed import coordination is unavailable` | Queued GeoServices REST/GeoServer import coordination is unavailable. | Inspect import logs, shared PostgreSQL connectivity, and migrations. | Restore the named dependency and inspect the import status before retrying. |
 | `/healthz/ready` returns `503` with body `Not Ready` | Migrations, PostGIS, configured cache, or feature-change storage failed readiness. | Check server logs, database health, and `/api/v1/admin/cache/status`. | Fix the named dependency and restart only if configuration changed. |
 | Admin calls return `401` in a fresh pilot | `HONUA_ADMIN_PASSWORD` was not set in the running container or the request omitted `X-API-Key`. | Check effective deployment env and request headers. | Set the admin password through the deployment secret store and send `X-API-Key: <password>`. |
-| The server refuses to start or cannot read a saved connection | Verify the configured [managed wrapping keys](configuration.md#managed-wrapping-keys), the workload identity and any historical key versions. For a disposable instance using ephemeral protection, reinitialize its state. |
+| The server refuses to start or cannot read a saved connection | Managed wrapping key configuration, workload identity, or historical key version mismatch. | Check startup logs for key-ring errors and verify access to the configured wrapping keys. | Verify the configured [managed wrapping keys](configuration.md#managed-wrapping-keys), the workload identity and any historical key versions. For a disposable instance using ephemeral protection, reinitialize its state. |
 
 ## Before handoff
 
@@ -131,7 +131,7 @@ No rows means no active snapshot for that environment. A row in another environm
 - `/api/v1/admin/cache/status` is healthy and reports `isUsingFallback: false`.
 - The metadata inventory endpoint for `Metadata__Environment` returns `200 OK`.
 - At least one published layer can be fetched through the expected public protocol.
-- Server logs contain no startup validation errors, migration failures, shared-state connection failures, or `No Metadata v2 snapshot has been activated` messages.
+- Server logs contain no startup validation errors, migration failures, or shared-state connection failures.
 
 ## Related pages
 

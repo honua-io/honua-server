@@ -11,6 +11,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.NAServer;
 
@@ -311,6 +312,43 @@ public sealed class NAServerEndpointTests : IClassFixture<NAServerEndpointTestsF
             var body = await response.Content.ReadAsStringAsync();
             body.Should().NotContain("PostGIS");
             body.Should().NotContain("ST_Transform");
+            using var document = JsonDocument.Parse(body);
+            var error = document.RootElement.GetProperty("error");
+            error.GetProperty("code").GetInt32().Should().Be(400);
+            error.GetProperty("details").EnumerateArray().Select(d => d.GetString())
+                .Should().Contain(d => d!.Contains("spatial reference"));
+            document.RootElement.TryGetProperty("routes", out _).Should().BeFalse();
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Directions)]
+    [Endpoint("POST /rest/services/{serviceId}/NAServer/Route/solve")]
+    public async Task RouteSolve_ProviderCannotFindSridInSpatialRefSys_ReturnsSanitized400()
+    {
+        var provider = new TestRoutingProvider(
+            new RoutingProviderCapabilities(SupportsRoute: true, SupportsServiceArea: true),
+            _ => new InvalidOperationException("XX000: Cannot find SRID (999999) in spatial_ref_sys"));
+        var fixture = await CreateFixtureWithRoutingProviderAsync(provider);
+        try
+        {
+            using var payload = new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("f", "json"),
+                new KeyValuePair<string, string>("stops", "-157.858333,21.306944;-157.862,21.31"),
+                new KeyValuePair<string, string>("outSR", "999999"),
+            ]);
+
+            var response = await fixture.Client.PostAsync("/rest/services/Routing/NAServer/Route/solve", payload);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var body = await response.Content.ReadAsStringAsync();
+            body.Should().NotContain("spatial_ref_sys");
+            body.Should().NotContain("XX000");
             using var document = JsonDocument.Parse(body);
             var error = document.RootElement.GetProperty("error");
             error.GetProperty("code").GetInt32().Should().Be(400);
@@ -1046,7 +1084,16 @@ public sealed class NAServerEndpointTestsFixture : IAsyncLifetime
         {
             services.RemoveAll<IRoutingProvider>();
             services.AddScoped<IRoutingProvider, TestRoutingProvider>();
+            services.RemoveAll<INetworkDatasetResolver>();
+            services.AddScoped(_ => ResolverOfTheDefaultNetwork());
         });
+
+    private static INetworkDatasetResolver ResolverOfTheDefaultNetwork()
+    {
+        var networks = Substitute.For<INetworkDatasetResolver>();
+        networks.ResolveAsync(NetworkDataset.DefaultId, Arg.Any<CancellationToken>()).Returns(NetworkDataset.Default);
+        return networks;
+    }
 
     public Task InitializeAsync() => App.InitializeAsync();
 
