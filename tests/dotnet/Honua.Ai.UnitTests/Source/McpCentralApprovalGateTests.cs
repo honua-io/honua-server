@@ -45,7 +45,7 @@ public sealed class McpCentralApprovalGateTests
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(InlineGeoJsonArtifact)));
 
     private static readonly string ValidArtifactArguments =
-        $$"""{"kind":"server-job-artifact","targetId":"target-1","jobId":"job-1","resultPackageId":"job-1:v1","artifactId":"job-1:artifact:1","referenceSha256":"{{InlineGeoJsonArtifactSha256}}","schema":"honua_data","table":"imported_out","intentId":"intent-1","targetSrid":4326}""";
+        $$"""{"kind":"server-job-artifact","targetId":"target-1","jobId":"job-1","resultPackageId":"job-1:v1","artifactId":"job-1:artifact:1","referenceSha256":"{{InlineGeoJsonArtifactSha256}}","schema":"honua_data","table":"imported_out","intentId":"intent-1","targetSrid":4326,"sourceSrid":4326}""";
 
     [UnitTest]
     public void EveryRegisteredTool_SideEffectClassMatchesReadOnlyAnnotation()

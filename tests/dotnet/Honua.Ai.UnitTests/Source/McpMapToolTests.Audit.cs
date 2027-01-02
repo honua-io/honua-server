@@ -47,9 +47,9 @@ public sealed partial class McpMapToolTests
             CancellationToken.None);
 
         response!.Error.Should().BeNull();
+        response.Result!.Value.GetProperty("isError").GetBoolean().Should().BeFalse();
         var structured = response.Result!.Value.GetProperty("structuredContent");
-        structured.TryGetProperty("rowCount", out var rowCount).Should().BeTrue();
-        rowCount.ValueKind.Should().Be(JsonValueKind.Null);
+        structured.TryGetProperty("rowCount", out _).Should().BeFalse();
 
         logger.ReceivedCalls().Any(call =>
             call.GetMethodInfo().Name == nameof(ILogger.Log)

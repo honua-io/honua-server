@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
@@ -12,6 +13,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
@@ -59,9 +61,9 @@ public sealed partial class McpRequestCancellationTests
         var logger = CreateEnabledLogger();
         await using var services = BuildEndpointServices(store, logger);
         var surface = services.GetRequiredService<McpDataAccessSurface>();
-        var principalKey = McpAuthorizationHelper.ResolvePrincipalKey(McpTestFactory.AuthenticatedHttpContext().User);
         var session = await CreateAuthenticatedSessionAsync(services);
         var context = CreatePostContext(services, session, "{}");
+        var principalKey = McpAuthorizationHelper.ResolveSessionBindingKey(context)!;
 
         store.OnRegister = _ => Task.FromResult(McpRequestState.Capacity);
         using var capMsg = JsonDocument.Parse("""{"jsonrpc":"2.0","id":"cap","method":"ping"}""");
@@ -95,9 +97,9 @@ public sealed partial class McpRequestCancellationTests
         var logger = CreateEnabledLogger();
         await using var services = BuildEndpointServices(store, logger);
         var surface = services.GetRequiredService<McpDataAccessSurface>();
-        var principalKey = McpAuthorizationHelper.ResolvePrincipalKey(McpTestFactory.AuthenticatedHttpContext().User);
         var session = await CreateAuthenticatedSessionAsync(services);
         var context = CreatePostContext(services, session, "{}");
+        var principalKey = McpAuthorizationHelper.ResolveSessionBindingKey(context)!;
 
         using var errMsg = JsonDocument.Parse("""{"jsonrpc":"2.0","id":"err","method":"ping"}""");
         var outageResponse = await McpEndpointExtensions.ProcessMessageAsync(
@@ -149,7 +151,7 @@ public sealed partial class McpRequestCancellationTests
     private static async Task<string> CreateAuthenticatedSessionAsync(IServiceProvider services)
     {
         var manager = services.GetRequiredService<McpSessionManager>();
-        var principalKey = McpAuthorizationHelper.ResolvePrincipalKey(McpTestFactory.AuthenticatedHttpContext().User);
+        var principalKey = McpAuthorizationHelper.ResolveSessionBindingKey(CreatePostContext(services, string.Empty, "{}"))!;
         return (await manager.TryCreateSessionAsync(principalKey, false, null, CancellationToken.None))!;
     }
 
@@ -160,6 +162,7 @@ public sealed partial class McpRequestCancellationTests
 
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.AddProvider(provider));
+        services.AddSingleton(Options.Create(new McpOptions()));
         services.AddSingleton(store);
         services.AddSingleton(sp => new McpSessionManager(
             store: store,
@@ -171,6 +174,8 @@ public sealed partial class McpRequestCancellationTests
     private static DefaultHttpContext CreatePostContext(IServiceProvider services, string sessionId, string body)
     {
         var context = McpTestFactory.AuthenticatedHttpContext();
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "test-user")], "Test"));
         context.RequestServices = services;
         context.Request.Method = HttpMethods.Post;
         context.Request.Path = "/mcp";
