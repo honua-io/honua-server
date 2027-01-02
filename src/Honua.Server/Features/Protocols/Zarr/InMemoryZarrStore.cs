@@ -65,34 +65,51 @@ internal sealed class InMemoryZarrStore : IZarrStore
         return Task.FromResult(results);
     }
 
-    public Task UpdateMetadataAsync(long id, ZarrStoreMetadata metadata, CancellationToken cancellationToken = default)
+    public Task<bool> UpdateMetadataAsync(ZarrMetadataUpdate update, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(metadata);
-        _registrations.AddOrUpdate(
-            id,
-            _ => throw new InvalidOperationException($"Zarr registration {id} does not exist."),
-            (_, existing) => existing with
-            {
-                Metadata = metadata,
-                MetadataScannedAt = DateTimeOffset.UtcNow
-            });
-        return Task.CompletedTask;
-    }
-
-    public Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
-        long id,
-        string? rootVersion,
-        CancellationToken cancellationToken = default)
-    {
-        while (_registrations.TryGetValue(id, out var existing))
+        ArgumentNullException.ThrowIfNull(update.Metadata);
+        while (_registrations.TryGetValue(update.RegistrationId, out var existing))
         {
-            if (string.Equals(existing.RootVersion, rootVersion, StringComparison.Ordinal))
+            if (!string.Equals(existing.RootVersion, update.ExpectedRootVersion, StringComparison.Ordinal))
             {
                 return Task.FromResult(false);
             }
 
-            var invalidated = existing with { RootVersion = rootVersion, Metadata = null, MetadataScannedAt = null };
-            if (_registrations.TryUpdate(id, invalidated, existing))
+            var updated = existing with
+            {
+                Metadata = update.Metadata,
+                RetainedMetadata = null,
+                MetadataScannedAt = DateTimeOffset.UtcNow
+            };
+            if (_registrations.TryUpdate(update.RegistrationId, updated, existing))
+            {
+                return Task.FromResult(true);
+            }
+        }
+
+        return Task.FromResult(false);
+    }
+
+    public Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
+        ZarrRootVersionChange change,
+        CancellationToken cancellationToken = default)
+    {
+        while (_registrations.TryGetValue(change.RegistrationId, out var existing))
+        {
+            if (!string.Equals(existing.RootVersion, change.RecordedRootVersion, StringComparison.Ordinal)
+                || string.Equals(existing.RootVersion, change.ResolvedRootVersion, StringComparison.Ordinal))
+            {
+                return Task.FromResult(false);
+            }
+
+            var invalidated = existing with
+            {
+                RootVersion = change.ResolvedRootVersion,
+                RetainedMetadata = existing.Metadata ?? existing.RetainedMetadata,
+                Metadata = null,
+                MetadataScannedAt = null,
+            };
+            if (_registrations.TryUpdate(change.RegistrationId, invalidated, existing))
             {
                 return Task.FromResult(true);
             }

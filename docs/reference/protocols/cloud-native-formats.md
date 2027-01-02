@@ -200,8 +200,16 @@ With PostgreSQL configured, Zarr registrations (including derived Zarr stores) p
 object and the Zarr catalog holds only the derived Zarr root, so
 `/api/v1/admin/multidim-coverages` and `/api/v1/admin/zarr-stores` never list the same root.
 `POST /api/v1/admin/zarr-stores/{id}/refresh` records the provider version of the root metadata
-object (`zarr.json`, else `.zmetadata`, else `.zgroup`); when it changes, the cached metadata is
-dropped before the rescan, so a rewritten root is never served from the previous scan.
+(`zarr.json` for v3, `.zmetadata` for consolidated v2, or a combined digest of `.zgroup`, root
+`.zattrs`, and each discovered array's `.zarray` and `.zattrs` for unconsolidated v2); when it
+changes, the cached metadata is dropped before the rescan so a rewritten root is never served
+from the previous scan. Vertical axes that the refreshed files omit are retained while the array
+dimensions still match, including on a retry after a failed scan. Source georeferencing and time
+are retained the same way, but only for a derived Zarr whose metadata was enriched from its
+HDF5/NetCDF/GRIB source; any other store always follows its own files. A time axis that the files
+declare but that readers cannot index (irregular, descending or non-Gregorian) is never replaced by
+an earlier time extent. Derived stores scanned before this rule was added are recognized after the
+next `/api/v1/admin/multidim-coverages/{id}/refresh`.
 
 ### Public multidimensional scan document and derived serving links
 

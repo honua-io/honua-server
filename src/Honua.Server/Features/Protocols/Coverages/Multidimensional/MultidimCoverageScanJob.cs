@@ -345,7 +345,8 @@ internal static class MultidimCoverageScanJob
         if (rootVersion is not null)
         {
             await input.ZarrStore
-                .InvalidateMetadataIfRootVersionChangedAsync(zarr.Id, rootVersion, cancellationToken)
+                .InvalidateMetadataIfRootVersionChangedAsync(
+                    new ZarrRootVersionChange(zarr.Id, zarr.RootVersion, rootVersion), cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -357,8 +358,25 @@ internal static class MultidimCoverageScanJob
             metadata = EnrichDerivedZarrMetadata(metadata, sourceMetadata);
         }
 
-        await input.ZarrStore.UpdateMetadataAsync(zarr.Id, metadata, cancellationToken).ConfigureAwait(false);
-        return (metadata, rootVersion);
+        var expectedRootVersion = rootVersion ?? zarr.RootVersion;
+        var applied = await input.ZarrStore
+            .UpdateMetadataAsync(new ZarrMetadataUpdate(zarr.Id, metadata, expectedRootVersion), cancellationToken)
+            .ConfigureAwait(false);
+        return applied
+            ? (metadata, rootVersion)
+            : await ReadSupersedingMetadataAsync(input.ZarrStore, zarr.Id, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<(ZarrStoreMetadata Metadata, string? RootVersion)> ReadSupersedingMetadataAsync(
+        IZarrStore store,
+        long registrationId,
+        CancellationToken cancellationToken)
+    {
+        var current = await store.GetAsync(registrationId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"Zarr registration {registrationId} does not exist.");
+        return current.Metadata is { } metadata
+            ? (metadata, current.RootVersion)
+            : throw new InvalidOperationException($"Zarr registration {registrationId} metadata refresh was superseded.");
     }
 
     internal static MultidimensionalCoverageProblem BuildDerivedZarrExceptionProblem(Exception ex)
@@ -449,6 +467,7 @@ internal static class MultidimCoverageScanJob
             Axes = axes,
             YAxisAscending = sourceMetadata.HasYAxisOrientation || hasSourceGrid
                 ? sourceMetadata.YAxisAscending : zarrMetadata.YAxisAscending,
+            EnrichedFromSource = true,
         };
     }
 

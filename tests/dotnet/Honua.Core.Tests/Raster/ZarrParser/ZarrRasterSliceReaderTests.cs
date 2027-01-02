@@ -426,15 +426,13 @@ public sealed class ZarrRasterSliceReaderTests
         public Task<bool> UnregisterAsync(long id, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
-        public Task UpdateMetadataAsync(
-            long id,
-            ZarrStoreMetadata metadata,
+        public Task<bool> UpdateMetadataAsync(
+            ZarrMetadataUpdate update,
             CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
         public Task<bool> InvalidateMetadataIfRootVersionChangedAsync(
-            long id,
-            string? rootVersion,
+            ZarrRootVersionChange change,
             CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
     }
