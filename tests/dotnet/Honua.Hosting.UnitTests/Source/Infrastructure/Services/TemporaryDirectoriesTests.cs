@@ -71,6 +71,49 @@ public sealed class TemporaryDirectoriesTests : IDisposable
     }
 
     [UnitTest]
+    public void Prepare_ExistingTempPathIsReadOnly_ReportsThatSetting()
+    {
+        // Root can write to a read-only directory.
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+        {
+            return;
+        }
+
+        var tempPath = Directory.CreateDirectory(Path.Join(_root, "read-only"), UnixFileMode.UserRead | UnixFileMode.UserExecute).FullName;
+
+        var fault = TemporaryDirectories.Prepare(tempPath, Path.Join(_root, "storage")).Should().ContainSingle().Which;
+
+        fault.Setting.Should().Be(TemporaryDirectories.TempPathSetting);
+        fault.Exception.Should().BeOfType<UnauthorizedAccessException>();
+    }
+
+    [UnitTest]
+    public void Prepare_DiskIsFull_ReportsTheDirectoryOnIt()
+    {
+        var storage = Path.Join(_root, "storage");
+
+        var faults = TemporaryDirectories.Prepare(_root, storage, directory =>
+        {
+            if (directory == storage)
+            {
+                throw new IOException("No space left on device", 28);
+            }
+        });
+
+        faults.Should().ContainSingle().Which.Setting.Should().Be(TemporaryDirectories.StorageSetting);
+    }
+
+    [UnitTest]
+    public void Prepare_UsableDirectories_LeavesNoFileBehind()
+    {
+        var storage = Path.Join(_root, "storage");
+
+        TemporaryDirectories.Prepare(_root, storage).Should().BeEmpty();
+
+        Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories).Should().BeEmpty();
+    }
+
+    [UnitTest]
     public void PrepareAtStartup_StorageDirectoryIsEmpty_LetsTheServerStart()
     {
         using var provider = CreateProvider(options => options.StorageDirectory = string.Empty);
