@@ -27,6 +27,10 @@ internal interface IOpsSelfCheckSource
 
     Task<bool> ReadObjectStorageReachableAsync(CancellationToken cancellationToken);
 
+    bool MonitorsTemporaryStorage => false;
+
+    IReadOnlyList<string> ReadUnusableTemporaryStorageSettings() => [];
+
     bool MonitorsSignInFailures => false;
 
     Task<int> ReadActiveSignInLockoutCountAsync(CancellationToken cancellationToken) => Task.FromResult(0);
@@ -55,6 +59,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     internal const string AlertSubscriptionRule = "ops-alert-subscription-unconfirmed";
     internal const string CollectionRule = "self-check-unavailable";
     internal const string ObjectStorageRule = "object-storage-unreachable";
+    internal const string TemporaryStorageRule = "temporary-storage-unusable";
     internal const string SignInFailuresRule = "repeated-sign-in-failures";
     internal const string AlertDeliveryDegradedRule = "alert-delivery-degraded";
     internal const string AlertSinkUnhealthyRule = "alert-sink-unhealthy";
@@ -65,6 +70,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private const string KeyRingComponent = "key-ring";
     private const string SignInFailuresComponent = "sign-in-failures";
     private const string ObjectStorageComponent = "object-storage";
+    private const string TemporaryStorageComponent = "temporary-storage";
     private const string AlertDeliveryHealthComponent = "alert-delivery-health";
     private const string AlertDeliverySinksComponent = "alert-delivery-sinks";
 
@@ -75,6 +81,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
         [ReleaseRule] = SourceIdPrefix + ReleaseFeedComponent,
         [AlertSubscriptionRule] = SourceIdPrefix + AlertSubscriptionComponent,
         [ObjectStorageRule] = SourceIdPrefix + ObjectStorageComponent,
+        [TemporaryStorageRule] = SourceIdPrefix + TemporaryStorageComponent,
         [SignInFailuresRule] = SourceIdPrefix + SignInFailuresComponent,
         [AlertDeliveryDegradedRule] = SourceIdPrefix + AlertDeliveryHealthComponent,
         [AlertSinkUnhealthyRule] = SourceIdPrefix + AlertDeliverySinksComponent,
@@ -89,6 +96,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private DateTimeOffset? _releaseReadAt;
     private DateTimeOffset? _subscriptionReadAt;
     private DateTimeOffset? _objectStorageReadAt;
+    private DateTimeOffset? _temporaryStorageReadAt;
     private DateTimeOffset? _signInFailuresReadAt;
     private DateTimeOffset? _alertDeliveryHealthReadAt;
     private DateTimeOffset? _alertDeliverySinksReadAt;
@@ -105,6 +113,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private OpsSelfCheckEvaluation _releaseSample = new([], []);
     private OpsSelfCheckEvaluation _subscriptionSample = new([], []);
     private OpsSelfCheckEvaluation _objectStorageSample = new([], []);
+    private OpsSelfCheckEvaluation _temporaryStorageSample = new([], []);
     private OpsSelfCheckEvaluation _signInFailuresSample = new([], []);
     private OpsSelfCheckEvaluation _alertDeliveryHealthSample = new([], []);
     private OpsSelfCheckEvaluation _alertDeliverySinksSample = new([], []);
@@ -137,6 +146,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
                 _keySample,
                 _subscriptionSample,
                 _objectStorageSample,
+                _temporaryStorageSample,
                 _signInFailuresSample,
                 _alertDeliveryHealthSample,
                 _alertDeliverySinksSample,
@@ -189,6 +199,11 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
         {
             (_objectStorageSample, _) = await CollectAsync(new(ReadObjectStorageAsync, ObjectStorageComponent, TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
             _objectStorageReadAt = now;
+        }
+        if (source.MonitorsTemporaryStorage && (_temporaryStorageReadAt is null || now - _temporaryStorageReadAt >= TimeSpan.FromMinutes(1)))
+        {
+            (_temporaryStorageSample, _) = await CollectAsync(new(ReadTemporaryStorageAsync, TemporaryStorageComponent, TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
+            _temporaryStorageReadAt = now;
         }
         if (source.MonitorsAlertDeliveryHealth && (_alertDeliveryHealthReadAt is null || now - _alertDeliveryHealthReadAt >= TimeSpan.FromMinutes(1)))
         {
@@ -346,6 +361,15 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
         return [CreateFinding(new(ObjectStorageRule, new() { WorkloadId = "output-object-store" }, now), new(
             OpsFindingSeverity.Critical, "Honua cannot reach its object storage",
             "Exports, analysis results and large imports that write to object storage will fail. Check that the bucket exists and that the server's role can still list and write it."))];
+    }
+
+    private Task<IReadOnlyList<OpsFinding>> ReadTemporaryStorageAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var settings = source.ReadUnusableTemporaryStorageSettings();
+        return Task.FromResult<IReadOnlyList<OpsFinding>>(settings.Count == 0 ? [] :
+            [CreateFinding(new(TemporaryStorageRule, new() { WorkloadId = TemporaryStorageComponent }, now), new(
+                OpsFindingSeverity.Critical, "Honua cannot write its temporary files",
+                $"Uploads and exports that need temporary files will fail. Check that the directory in {string.Join(" and ", settings)} has free space and that the service user owns it and can write to it."))]);
     }
 
     private async Task<IReadOnlyList<OpsFinding>> ReadSignInFailuresAsync(DateTimeOffset now, CancellationToken cancellationToken)

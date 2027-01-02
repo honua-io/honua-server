@@ -133,9 +133,7 @@ public static class FileStorageServiceCollectionExtensions
         {
             services.AddSingleton(Microsoft.Extensions.Options.Options.Create(new LocalStorageOptions
             {
-                // Path.Combine is safe here: Path.GetTempPath() is the OS temp directory and
-                // "honua-storage" is a fixed relative literal, neither externally controlled.
-                BasePath = Path.Join(Path.GetTempPath(), "honua-storage"),
+                BasePath = LocalStorageDurability.DefaultBasePath,
                 CreateDirectoryIfNotExists = true
             }));
         }

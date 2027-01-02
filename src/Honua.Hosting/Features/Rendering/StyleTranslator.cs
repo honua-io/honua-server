@@ -169,6 +169,10 @@ internal static partial class StyleTranslator
         var antialias = ResolveBool(paint, "fill-antialias", properties, zoom, true);
 
         fillColor = ApplyOpacity(fillColor, fillOpacity);
+        if (outlineColor.HasValue)
+        {
+            outlineColor = ApplyOpacity(outlineColor.Value, fillOpacity);
+        }
 
         return new ResolvedFillStyle
         {
@@ -269,11 +273,8 @@ internal static partial class StyleTranslator
         var strokeWidth = ResolveFloat(paint, "circle-stroke-width", properties, zoom, 0f);
 
         fillColor = ApplyOpacity(fillColor, fillOpacity);
-
-        if (strokeColor.HasValue)
-        {
-            strokeColor = ApplyOpacity(strokeColor.Value, strokeOpacity);
-        }
+        var effectiveStrokeColor = strokeColor ?? (strokeWidth > 0f ? SKColors.Black : (SKColor?)null);
+        strokeColor = effectiveStrokeColor.HasValue ? ApplyOpacity(effectiveStrokeColor.Value, strokeOpacity) : null;
 
         return new ResolvedCircleStyle
         {

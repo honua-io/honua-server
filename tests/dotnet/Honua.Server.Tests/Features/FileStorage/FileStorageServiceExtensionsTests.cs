@@ -7,6 +7,7 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.FileStorage;
 using Honua.TestKit.Attributes;
+using Honua.Core.Features.Security;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -36,8 +37,7 @@ public sealed class FileStorageServiceExtensionsTests
 
         options.Provider.Should().Be(CloudStorageProvider.Local);
         options.LocalStorage.Should().NotBeNull();
-        // Path.Combine args are relative test fixture fragments; no rooted-segment risk.
-        options.LocalStorage!.BasePath.Should().Be(Path.Join(Path.GetTempPath(), "honua-storage"));
+        options.LocalStorage!.BasePath.Should().Be(PrivateTempFile.UserDirectoryPath("honua-storage"));
         options.LocalStorage.CreateDirectoryIfNotExists.Should().BeTrue();
         storage.Should().BeOfType<LocalFileStorage>();
     }

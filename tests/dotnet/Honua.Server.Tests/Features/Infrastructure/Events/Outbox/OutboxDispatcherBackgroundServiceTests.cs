@@ -575,9 +575,6 @@ public sealed class OutboxDispatcherBackgroundServiceTests
 
         public HashSet<Guid> StaleClaims { get; } = new();
 
-        public List<Guid> DispatchedIds => Dispatched.Select(static x => x.OutboxId).ToList();
-        public List<Guid> FailedIds => Failed.Select(static x => x.OutboxId).ToList();
-
         public Guid OnlyOutboxId => Pending.FirstOrDefault()?.OutboxId ?? Dispatched.Select(static x => x.OutboxId).Concat(Failed.Select(static x => x.OutboxId)).Single();
 
         public Func<Exception>? ClaimFailureFactory { get; set; }

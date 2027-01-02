@@ -326,6 +326,14 @@
       "notes": "Read-only, paged fused Operate timeline (filters: kind, correlationId, operationId, releaseId, time range). Mirror of honua-server GET /api/v1/admin/observability/events; the ReleaseId filter is fed by the Release events added in honua-server#2577. Response envelope in tools/operate_events.result.schema.json. Reference surface lands via honua-server#2555 under epic #2552; vendored copy synced per honua-server#2496."
     },
     {
+      "standardName": "ops_events",
+      "referenceToolName": "honua_ops_events",
+      "family": "Platform operations (reference shape)",
+      "schema": "tools/ops_events.schema.json",
+      "implementationStatus": "implemented",
+      "notes": "Honua extension (honua-server#12968): the stored operations events that the installation received, newest first."
+    },
+    {
       "standardName": "platform_release_status",
       "referenceToolName": "honua_platform_release_status",
       "family": "Platform operations (reference shape)",

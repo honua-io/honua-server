@@ -132,6 +132,11 @@ internal sealed partial class AdminOperationApprovalBridge(
         }
     }
 
+    public async Task<bool> IsOpenAsync(string proposalId, CancellationToken cancellationToken = default)
+        => services.GetService<IOperationProposalStore>() is { } proposals
+            && await proposals.GetAsync(proposalId, cancellationToken).ConfigureAwait(false) is { } proposal
+            && !OperationProposalStatuses.HasEnded(proposal.Status);
+
     private static CapabilityUnavailableException ControlPlaneUnavailable()
         => new(
             CapabilityUnavailableCodes.DurableControlPlaneDetail,

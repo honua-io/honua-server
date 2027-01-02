@@ -137,6 +137,7 @@ internal static class FeatureRegistrationExtensions
         services.AddImageServer(configuration);
         services.AddMapServer(configuration);
 #endif
+        services.TryAddSingleton<Honua.Infrastructure.Rendering.RasterRenderCapacityLimiter>();
 #if !HONUA_EXCLUDE_OGC_API
         services.AddOgcCoverages();
         services.AddEdr();

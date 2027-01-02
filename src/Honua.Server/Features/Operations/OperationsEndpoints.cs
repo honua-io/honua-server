@@ -28,8 +28,6 @@ internal static class OperationsEndpoints
     private const string IdempotencyKeyHeader = "Idempotency-Key";
     private const int MaxIdempotencyKeyLength = 200;
 
-    internal sealed class OperationsEndpointsLog;
-
     internal static int SubmissionStatusCode(OperationHandle handle)
         => handle.OperationId == ServicePublishOperation.OperationId
             && handle.Status is OperationHandleStatus.Queued or OperationHandleStatus.Running
