@@ -6,8 +6,11 @@ using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Health;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
@@ -29,6 +32,18 @@ public sealed class DegradedStartupMutationFenceTests
         executed.Should().BeFalse();
         context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         context.Response.Headers[ReadinessReasonCodes.HeaderName].ToString().Should().Be(expectedReason);
+    }
+
+    [UnitTest]
+    public async Task ApplyEdits_WhileAwaitingDatabase_IsLoggedOnceWithItsReason()
+    {
+        var logger = new RecordingLogger<DegradedStartupMutationFenceMiddleware>();
+        var context = Context(HttpMethods.Post, "/rest/services/parcels/FeatureServer/0/applyEdits", Awaiting(ReadinessReasonCodes.SchemaFloor));
+
+        await InvokeAsync(context, () => { }, logger);
+
+        logger.Entries.Should().ContainSingle().Which.Message.Should()
+            .Contain("/rest/services/parcels/FeatureServer/0/applyEdits").And.Contain(ReadinessReasonCodes.SchemaFloor);
     }
 
     [UnitTheory]
@@ -287,14 +302,14 @@ public sealed class DegradedStartupMutationFenceTests
         return reader.ReadToEnd();
     }
 
-    private static Task InvokeAsync(HttpContext context, Action onNext)
+    private static Task InvokeAsync(HttpContext context, Action onNext, ILogger<DegradedStartupMutationFenceMiddleware>? logger = null)
     {
         var middleware = new DegradedStartupMutationFenceMiddleware(ctx =>
         {
             onNext();
             ctx.Response.StatusCode = StatusCodes.Status204NoContent;
             return Task.CompletedTask;
-        });
+        }, logger ?? NullLogger<DegradedStartupMutationFenceMiddleware>.Instance);
         return middleware.InvokeAsync(context);
     }
 }
