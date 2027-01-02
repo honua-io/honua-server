@@ -8,7 +8,7 @@ using System.Text.Json;
 namespace Honua.Ai.Protocols.Mcp.Provenance;
 
 // honua_query_features takes GeoJSON, but the recorded request replays against the GeoServices query
-// endpoint, which reads Esri JSON and tells exterior rings (clockwise) from holes by their winding.
+// endpoint, which reads GeoServices JSON and tells exterior rings (clockwise) from holes by their winding.
 internal readonly record struct GeoServicesFilterGeometry(string GeometryType, string Json)
 {
     public static GeoServicesFilterGeometry FromGeoJson(JsonElement geometry)
